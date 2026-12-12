@@ -139,7 +139,7 @@ class DetectionRepository @Inject constructor(
         // 2. Try existing match strategies (MAC, SSID)
         val existingByMac = detection.macAddress?.let { detectionDao.getUpsertMatchByMac(it, testMode) }
         val existingBySsid = if (existingByMac == null) {
-            detection.ssid?.let { detectionDao.getUpsertMatchBySsid(it, testMode) }
+            DetectionUpsertPolicy.ssidIdentity(detection)?.let { detectionDao.getUpsertMatchBySsid(it, testMode) }
         } else null
 
         // 3. Try service UUID match for BLE devices

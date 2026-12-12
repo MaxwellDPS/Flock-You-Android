@@ -315,7 +315,11 @@ class MapViewModel @Inject constructor(
                             list.filter { it.latitude != null && it.longitude != null }
                         }
                     } else {
-                        repository.detectionsWithLocation
+                        // Plus what the service holds in memory although the mode is off
+                        // (database unavailable); its list is empty otherwise
+                        combine(repository.detectionsWithLocation, serviceConnection.ephemeralDetections) { stored, memory ->
+                            mergeDetectionStores(stored, memory.filter { it.latitude != null && it.longitude != null })
+                        }
                     }
                 }
                 .collect { detections ->
@@ -364,11 +368,14 @@ class MapViewModel @Inject constructor(
                 TimeRange.CUSTOM -> {
                     val start = state.filterCustomStartTime ?: 0L
                     val end = state.filterCustomEndTime ?: Long.MAX_VALUE
-                    detection.timestamp in start..end
+                    // Seen at any time inside the range (first seen to last seen overlaps it)
+                    detection.timestamp <= end && detection.lastSeenTimestamp >= start
                 }
                 else -> {
+                    // By last seen, as the list does: a device first seen earlier and seen
+                    // again inside the range belongs on the map
                     val cutoff = System.currentTimeMillis() - (state.filterTimeRange.durationMs ?: 0L)
-                    detection.timestamp >= cutoff
+                    maxOf(detection.timestamp, detection.lastSeenTimestamp) >= cutoff
                 }
             }
 

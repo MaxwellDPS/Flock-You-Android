@@ -71,7 +71,28 @@ object DetectionUpsertPolicy {
     fun canFuzzyMerge(incoming: Detection, existing: Detection): Boolean =
         canMerge(incoming, existing) &&
             !com.flockyou.detection.remoteid.DroneFlightPattern.isRemoteIdMethod(incoming.detectionMethod) &&
-            !com.flockyou.detection.remoteid.DroneFlightPattern.isRemoteIdMethod(existing.detectionMethod)
+            !com.flockyou.detection.remoteid.DroneFlightPattern.isRemoteIdMethod(existing.detectionMethod) &&
+            !haveDifferentAddresses(incoming, existing)
+
+    /**
+     * Both rows carry an address and the addresses differ: two devices. The fuzzy fallback
+     * scores type, manufacturer and method, which every device of one product shares, so two
+     * cameras of one make passed within the hour became one row holding the position of the
+     * last one, and a drive past many of them left a single row. An address that was seen
+     * before is matched by the exact-address step, so the fallback is only for rows that
+     * cannot be told apart by address.
+     */
+    fun haveDifferentAddresses(incoming: Detection, existing: Detection): Boolean {
+        val a = incoming.macAddress?.takeIf { it.isNotBlank() } ?: return false
+        val b = existing.macAddress?.takeIf { it.isNotBlank() } ?: return false
+        return !a.equals(b, ignoreCase = true)
+    }
+
+    /**
+     * The SSID to match stored rows by, or null. A hidden network reports an empty SSID; that
+     * is no name, and matching on it merged every hidden network into the first one stored.
+     */
+    fun ssidIdentity(detection: Detection): String? = detection.ssid?.takeIf { it.isNotBlank() }
 
     /**
      * Returns the existing row raised to the incoming sighting's severity, or null when the

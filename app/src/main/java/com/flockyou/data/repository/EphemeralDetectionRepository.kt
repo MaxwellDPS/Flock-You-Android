@@ -19,7 +19,10 @@ import javax.inject.Singleton
  * This provides maximum privacy as no data is persisted to disk.
  *
  * Thread-safe: Uses a Mutex to protect concurrent access to the detection list.
- * Memory-safe: Limits the maximum number of detections to prevent unbounded growth.
+ * Memory-safe: holds at most [EphemeralEvictionPolicy.MAX_DETECTIONS] rows. When that is
+ * exceeded the least recently seen, least serious rows are dropped ([EphemeralEvictionPolicy])
+ * and counted in [evictedCount], which the UI shows ("showing N of M") instead of the rows
+ * going away silently.
  */
 @Singleton
 class EphemeralDetectionRepository @Inject constructor(
@@ -28,16 +31,26 @@ class EphemeralDetectionRepository @Inject constructor(
 
     companion object {
         private const val TAG = "EphemeralDetectionRepo"
-        /**
-         * Maximum number of detections to keep in memory.
-         * Older detections are evicted when this limit is reached.
-         */
-        private const val MAX_DETECTIONS = 10_000
         private const val COMPOSITE_KEY_WINDOW_MS = 3600000L  // 1 hour
     }
 
     private val _detections = MutableStateFlow<List<Detection>>(emptyList())
     private val mutex = Mutex()
+
+    private val _evictedCount = MutableStateFlow(0)
+
+    /** Rows dropped by the size cap since the list was last emptied. */
+    val evictedCount: kotlinx.coroutines.flow.StateFlow<Int> = _evictedCount
+
+    /** Store [list], dropping rows by [EphemeralEvictionPolicy] when it is over the cap. Call with the mutex held. */
+    private fun storeCapped(list: List<Detection>) {
+        val trimmed = EphemeralEvictionPolicy.trim(list)
+        if (trimmed.evicted > 0) {
+            Log.w(TAG, "Memory limit reached (${list.size}), dropped ${trimmed.evicted} least recently seen detections")
+            _evictedCount.value += trimmed.evicted
+        }
+        _detections.value = trimmed.kept
+    }
 
     val allDetections: Flow<List<Detection>> = _detections
 
@@ -138,25 +151,13 @@ class EphemeralDetectionRepository @Inject constructor(
         val current = _detections.value.toMutableList()
         // Same level/score rule as the database (ThreatScoring.reconcile)
         current.add(0, com.flockyou.detection.ThreatScoring.reconcile(detection))
-        // Enforce memory limit - keep most recent detections
-        if (current.size > MAX_DETECTIONS) {
-            android.util.Log.d(TAG, "Memory limit reached (${current.size}), evicting ${current.size - MAX_DETECTIONS} oldest detections")
-            _detections.value = current.take(MAX_DETECTIONS)
-        } else {
-            _detections.value = current
-        }
+        storeCapped(current)
     }
 
     suspend fun insertDetections(detections: List<Detection>) = mutex.withLock {
         val current = _detections.value.toMutableList()
         current.addAll(0, detections.map(com.flockyou.detection.ThreatScoring::reconcile))
-        // Enforce memory limit - keep most recent detections
-        if (current.size > MAX_DETECTIONS) {
-            android.util.Log.d(TAG, "Memory limit reached (${current.size}), evicting ${current.size - MAX_DETECTIONS} oldest detections")
-            _detections.value = current.take(MAX_DETECTIONS)
-        } else {
-            _detections.value = current
-        }
+        storeCapped(current)
     }
 
     suspend fun updateDetection(detection: Detection) = mutex.withLock {
@@ -176,6 +177,7 @@ class EphemeralDetectionRepository @Inject constructor(
 
     suspend fun deleteAllDetections() = mutex.withLock {
         _detections.value = emptyList()
+        _evictedCount.value = 0
     }
 
     suspend fun deleteOldDetections(beforeMillis: Long) = mutex.withLock {
@@ -234,7 +236,7 @@ class EphemeralDetectionRepository @Inject constructor(
             // 2. Try existing match strategies (MAC, SSID)
             val existingByMac = detection.macAddress?.let { mac -> candidatesList.find { it.macAddress == mac } }
             val existingBySsid = if (existingByMac == null) {
-                detection.ssid?.let { ssid -> candidatesList.find { it.ssid == ssid } }
+                DetectionUpsertPolicy.ssidIdentity(detection)?.let { ssid -> candidatesList.find { it.ssid == ssid } }
             } else null
 
             // 3. Try service UUID match for BLE devices
@@ -285,13 +287,7 @@ class EphemeralDetectionRepository @Inject constructor(
                 val consistent = com.flockyou.detection.ThreatScoring.reconcile(detection)
                 val mutableList = currentList.toMutableList()
                 mutableList.add(0, consistent)
-                // Enforce memory limit - keep most recent detections
-                if (mutableList.size > MAX_DETECTIONS) {
-                    Log.d(TAG, "Memory limit reached (${mutableList.size}), evicting ${mutableList.size - MAX_DETECTIONS} oldest detections")
-                    _detections.value = mutableList.take(MAX_DETECTIONS)
-                } else {
-                    _detections.value = mutableList
-                }
+                storeCapped(mutableList)
                 UpsertResult(UpsertResult.Outcome.NEW, consistent)
             }
         }
@@ -323,5 +319,6 @@ class EphemeralDetectionRepository @Inject constructor(
      */
     fun clearAll() {
         _detections.value = emptyList()
+        _evictedCount.value = 0
     }
 }

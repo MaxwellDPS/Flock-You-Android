@@ -84,6 +84,7 @@ internal fun ScanningService.startSettingsCollectors(isRestart: Boolean = false)
             if ((isFirstEmission && settings.ephemeralModeEnabled) || (!isFirstEmission && ephemeralToggled)) {
                 ephemeralRepository.clearAll()
                 enrichedDataCache.clear() // Also clear enriched data for privacy
+                sightingLog.clear() // Sightings of the rows that just went away
                 clearCellularSnapshots() // Cell info report, Shannon anomalies / statistics
                 Log.d(TAG, "Ephemeral mode ${if (settings.ephemeralModeEnabled) "active - in-memory storage only" else "disabled - in-memory data cleared"}")
                 broadcastEphemeralDetections(force = true)
@@ -100,6 +101,8 @@ internal fun ScanningService.startSettingsCollectors(isRestart: Boolean = false)
 
             // Update cellular monitor ephemeral mode
             cellularMonitor?.setEphemeralMode(settings.ephemeralModeEnabled)
+            // Positions already held for the detail screen's track go when the setting is switched off
+            if (!settings.storeLocationWithDetections) sightingLog.dropLocations()
             cellularMonitor?.storeLocation = settings.storeLocationWithDetections // stored sightings, towers and events keep the position only then
             joinedNetworkMonitor?.setEphemeralMode(settings.ephemeralModeEnabled)
             // The monitor may never have been created (rogue-WiFi monitoring off)

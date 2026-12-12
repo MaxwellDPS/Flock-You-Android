@@ -261,6 +261,24 @@ class ScanningServiceConnection(private val context: Context) {
     private val _ephemeralDetections = MutableStateFlow<List<com.flockyou.data.model.Detection>>(emptyList())
     val ephemeralDetections: StateFlow<List<com.flockyou.data.model.Detection>> = _ephemeralDetections.asStateFlow()
 
+    /**
+     * Rows the service dropped from its in-memory list because the list was full
+     * (EphemeralEvictionPolicy); the list above is then "N of N + this".
+     */
+    private val _ephemeralEvictedCount = MutableStateFlow(0)
+    val ephemeralEvictedCount: StateFlow<Int> = _ephemeralEvictedCount.asStateFlow()
+
+    /**
+     * The scanning service process went away while it held detections in memory only: how many
+     * were shown here and are lost. For a message to the user; the list above is emptied.
+     */
+    private val _memoryDetectionsLost = kotlinx.coroutines.flow.MutableSharedFlow<Int>(extraBufferCapacity = 1)
+    val memoryDetectionsLost: kotlinx.coroutines.flow.SharedFlow<Int> = _memoryDetectionsLost
+
+    // Assembles the chunked transfers of the in-memory list (ScanningServiceConnectionSync.kt)
+    private val ephemeralSync = EphemeralSyncClient()
+    private val sightingSeriesRequests = SightingSeriesRequests()
+
     // Set by unbind(): this connection object is finished (thread and scope are gone)
     @Volatile
     private var released = false
@@ -316,6 +334,13 @@ class ScanningServiceConnection(private val context: Context) {
             _lastConnectionError.update { "Service disconnected" }
             // The service process is gone and its in-memory sensor streams with it
             resetSensorStreams()
+            // A new service instance starts its list transfers from a snapshot
+            ephemeralSync.onDisconnected()
+            // Its in-memory detections are gone with it: do not keep showing them, and say so
+            val lost = _ephemeralDetections.value.size
+            _ephemeralDetections.update { emptyList() }
+            _ephemeralEvictedCount.update { 0 }
+            if (lost > 0) _memoryDetectionsLost.tryEmit(lost)
 
             // Attempt to reconnect automatically
             scheduleReconnect()
@@ -542,6 +567,8 @@ class ScanningServiceConnection(private val context: Context) {
 
             val msg = Message.obtain(null, ScanningServiceIpc.MSG_REQUEST_STATE)
             msg.replyTo = clientMessenger
+            // Names the in-memory detection list held here, so it is only sent again if it changed
+            msg.data = Bundle().apply { ephemeralSync.describeHeld(this) }
             Log.d(tag, "Sending MSG_REQUEST_STATE, replyTo=$clientMessenger")
             serviceMessenger?.send(msg)
             Log.d(tag, "MSG_REQUEST_STATE sent successfully")
@@ -765,6 +792,7 @@ class ScanningServiceConnection(private val context: Context) {
         }
         // Also clear local state immediately for responsive UI
         _ephemeralDetections.update { emptyList() }
+        _ephemeralEvictedCount.update { 0 }
     }
 
     /** Wipe the service-side WiFi / RF anomaly and event lists (SSIDs, BSSIDs, locations). */
@@ -795,11 +823,18 @@ class ScanningServiceConnection(private val context: Context) {
         }
 
     /** Replace one service-side in-memory detection (review / false-positive / note edits). */
-    fun updateEphemeralDetection(detection: com.flockyou.data.model.Detection) {
+    /**
+     * The service applies the user-editable fields of [detection] to its current row
+     * ([mergeUserEdit]); the copy here is changed the same way until the service's row arrives.
+     *
+     * @return true when the edit was sent to the service
+     */
+    fun updateEphemeralDetection(detection: com.flockyou.data.model.Detection): Boolean {
         val sent = sendDetectionCommand(ScanningServiceIpc.MSG_UPDATE_EPHEMERAL_DETECTION) {
             putString(ScanningServiceIpc.KEY_DETECTION_JSON, ScanningServiceIpc.gson.toJson(detection))
         }
-        if (sent) _ephemeralDetections.update { list -> list.map { if (it.id == detection.id) detection else it } }
+        if (sent) _ephemeralDetections.update { list -> list.map { if (it.id == detection.id) mergeUserEdit(it, detection) else it } }
+        return sent
     }
 
     /** Delete one service-side in-memory detection. */
@@ -816,10 +851,15 @@ class ScanningServiceConnection(private val context: Context) {
             putString(ScanningServiceIpc.KEY_DETECTION_ID, detectionId)
         }
 
-    private fun sendDetectionCommand(what: Int, fill: Bundle.() -> Unit): Boolean {
+    private fun sendDetectionCommand(what: Int, withReply: Boolean = false, fill: Bundle.() -> Unit): Boolean {
         val messenger = serviceMessenger ?: return false
         return try {
-            messenger.send(Message.obtain(null, what).apply { data = Bundle().apply(fill) })
+            messenger.send(
+                Message.obtain(null, what).apply {
+                    data = Bundle().apply(fill)
+                    if (withReply) replyTo = clientMessenger
+                }
+            )
             true
         } catch (e: Exception) {
             // RemoteException, or TransactionTooLargeException for an oversized detection
@@ -912,18 +952,69 @@ class ScanningServiceConnection(private val context: Context) {
         }
     }
 
-    internal fun updateEphemeralDetections(json: String?) {
-        if (json == null) {
-            _ephemeralDetections.update { emptyList() }
+    /**
+     * One chunk of an in-memory detection list transfer (MSG_EPHEMERAL_SYNC). The list is
+     * replaced only when a whole transaction arrived and fits what is held here; otherwise the
+     * service is asked for a snapshot.
+     */
+    internal fun onEphemeralSyncChunk(data: Bundle?) {
+        when (val outcome = ephemeralSync.onChunk(data)) {
+            is EphemeralSyncClient.Outcome.Publish -> {
+                _ephemeralDetections.update { outcome.detections }
+                _ephemeralEvictedCount.update { outcome.evicted }
+            }
+            EphemeralSyncClient.Outcome.RequestSnapshot -> sendDetectionCommand(ScanningServiceIpc.MSG_REQUEST_EPHEMERAL_SNAPSHOT) {
+                ephemeralSync.describeHeld(this)
+            }
+            EphemeralSyncClient.Outcome.Nothing -> Unit
+        }
+    }
+
+    /**
+     * The sightings the service holds in memory for one detection (detail screen timeline and
+     * track). [callback] runs exactly once, on a background thread: with the reply, or with
+     * null when the service is not connected or did not answer.
+     */
+    fun getSightingSeries(detectionId: String, callback: (SightingSeriesReply?) -> Unit) {
+        sightingSeriesRequests.add(detectionId, callback)
+        val sent = sendDetectionCommand(ScanningServiceIpc.MSG_REQUEST_SIGHTING_SERIES, withReply = true) {
+            putString(ScanningServiceIpc.KEY_DETECTION_ID, detectionId)
+        }
+        if (!sent) {
+            sightingSeriesRequests.expire(detectionId, callback)
             return
         }
-        try {
-            val type = object : TypeToken<List<com.flockyou.data.model.Detection>>() {}.type
-            val detections: List<com.flockyou.data.model.Detection> = ScanningServiceIpc.gson.fromJson(json, type)
-            _ephemeralDetections.update { detections }
-        } catch (e: Exception) {
-            Log.e(tag, "Failed to parse ephemeral detections JSON", e)
+        connectionScope.launch(Dispatchers.Default) {
+            kotlinx.coroutines.delay(3000L)
+            sightingSeriesRequests.expire(detectionId, callback)
         }
+    }
+
+    internal fun deliverSightingSeries(data: Bundle?) {
+        val id = data?.getString(ScanningServiceIpc.KEY_DETECTION_ID) ?: return
+        sightingSeriesRequests.complete(id, SightingSeriesWire.fromBundle(data))
+    }
+
+    /**
+     * Tell the service whether the app has anything on screen. Hidden: the service stops
+     * pushing to this client (IpcClientVisibility.kt). Visible again: register and ask for the
+     * full state, which also covers a client the service dropped in the meantime.
+     */
+    fun setAppVisible(visible: Boolean) {
+        if (visible) {
+            requestState()
+        } else {
+            sendDetectionCommand(ScanningServiceIpc.MSG_CLIENT_VISIBILITY, withReply = true) {
+                putBoolean(ScanningServiceIpc.KEY_CLIENT_VISIBLE, false)
+            }
+        }
+    }
+
+    /** Follow the app's activities and report its visibility to the service ([setAppVisible]). */
+    fun followAppVisibility(application: android.app.Application) {
+        application.registerActivityLifecycleCallbacks(
+            AppVisibilityTracker(onVisible = { setAppVisible(true) }, onHidden = { setAppVisible(false) })
+        )
     }
 
     // Internal state update methods called by the handler
