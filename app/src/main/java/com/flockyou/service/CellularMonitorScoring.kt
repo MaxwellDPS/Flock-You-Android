@@ -372,8 +372,7 @@ internal fun CellularMonitor.buildCellularAnalysis(
         timeBetweenMs < SIGNAL_SPIKE_TIME_WINDOW
 
     // Cell trust analysis
-    val cellIdStr = current.cellId?.toString()
-    val trustedInfo = cellIdStr?.let { trustedCells[it] }
+    val trustedInfo = trustedInfoFor(current)
     val cellTrustScore = CellTrust.score(trustedInfo?.seenCount, trustedCellThreshold)
     val cellSeenCount = trustedInfo?.seenCount ?: 0
     val cellAgeSeconds = trustedInfo?.let { (now - it.firstSeen) / 1000 } ?: 0

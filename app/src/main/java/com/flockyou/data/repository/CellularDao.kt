@@ -120,6 +120,10 @@ interface CellularDao {
     @Query("DELETE FROM trusted_cells")
     suspend fun deleteAllTrustedCells()
 
+    /** Removes rows whose key (the cellId column) does not start with [prefix]: see CellTrust.key. */
+    @Query("DELETE FROM trusted_cells WHERE substr(cellId, 1, length(:prefix)) != :prefix")
+    suspend fun deleteTrustedCellsWithoutKeyPrefix(prefix: String)
+
     // ==================== Cellular Events ====================
 
     @Query("SELECT * FROM cellular_events ORDER BY timestamp DESC LIMIT :limit")

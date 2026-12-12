@@ -71,6 +71,25 @@ internal object CellTrust {
     fun isTrusted(seenCount: Int?, trustedThreshold: Int = CellularMonitor.TRUSTED_CELL_THRESHOLD): Boolean =
         score(seenCount, trustedThreshold) >= TRUSTED_SCORE
 
+    /** Start of every key made by [key]. A stored key without it is a bare cell ID of an older build. */
+    const val KEY_PREFIX = "id2|"
+
+    /**
+     * Key of a cell in the trusted-cell table: PLMN, TAC/LAC, cell ID and radio type.
+     *
+     * Trust used to be keyed by the cell ID alone, so a fake cell that copied the cell ID of a
+     * known tower under another PLMN or tracking area was trusted at once. A field the modem
+     * does not report is "?", which only ever matches another sighting without that field.
+     * Null when there is no cell ID: such a cell has no trust record.
+     */
+    fun key(mcc: String?, mnc: String?, lac: Int?, tac: Int?, cellId: Long?, networkType: Int): String? {
+        if (cellId == null) return null
+        val plmn = if (mcc != null && mnc != null) "$mcc-$mnc" else "?"
+        return "$KEY_PREFIX$plmn|${tac ?: lac ?: "?"}|$cellId|$networkType"
+    }
+
+    fun isCurrentKey(storedKey: String): Boolean = storedKey.startsWith(KEY_PREFIX)
+
     /**
      * Note shown under the serving cell, or null for a trusted cell. Only a cell on its first
      * visit is "new"; one seen a few times is known but has not earned trust yet.
