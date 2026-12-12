@@ -232,8 +232,7 @@ private fun DetectionDetailFound(
             com.flockyou.detection.remoteid.DroneFlightPattern.isRemoteIdMethod(detection.detectionMethod)
         ) ({ onNavigate(Route.Map) }) else null,
         onPrioritize = {
-            viewModel.prioritizeEnrichment(detection)
-            showMessage("Queued for enrichment")
+            showMessage(prioritizeResultMessage(viewModel.prioritizeEnrichment(detection)))
         }
     )
 

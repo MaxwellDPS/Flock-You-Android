@@ -45,7 +45,12 @@ class FalsePositivePlaceBaselineTest {
             llmEngineManager = mockk(relaxed = true),
             detectionRepository = { detectionRepository },
             aiSettingsRepository = { mockk(relaxed = true) },
-            placeBaselineRepository = { placeRepository }
+            placeBaselineRepository = { placeRepository },
+            ephemeralRepository = {
+                com.flockyou.data.repository.EphemeralDetectionRepository(
+                    com.flockyou.data.repository.DetectionDeduplicator()
+                )
+            }
         )
     }
 

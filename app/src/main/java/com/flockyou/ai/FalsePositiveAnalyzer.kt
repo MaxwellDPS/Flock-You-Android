@@ -36,7 +36,10 @@ class FalsePositiveAnalyzer @Inject constructor(
     // so the scanning process (rule-based quick checks only) never opens the AI DataStore.
     private val aiSettingsRepository: dagger.Lazy<com.flockyou.data.AiSettingsRepository>,
     // Lazy: place profiles are only read when context is built
-    private val placeBaselineRepository: dagger.Lazy<com.flockyou.data.PlaceBaselineRepository>
+    private val placeBaselineRepository: dagger.Lazy<com.flockyou.data.PlaceBaselineRepository>,
+    // The in-memory store: in ephemeral mode (and while the database is unavailable) the
+    // user's false-positive marks live there, in the scanning process, and Room is empty
+    private val ephemeralRepository: dagger.Lazy<com.flockyou.data.repository.EphemeralDetectionRepository>
 ) {
     companion object {
         private const val TAG = "FalsePositiveAnalyzer"
@@ -68,6 +71,15 @@ class FalsePositiveAnalyzer @Inject constructor(
 
         /** `fpCategory` value written when the user marks a detection as a false positive. */
         internal const val USER_MARKED_FP_CATEGORY = "USER_MARKED_FP"
+
+        /**
+         * The user's located false-positive marks from the database and from the in-memory
+         * store (ephemeral mode), one per detection id. Pure.
+         */
+        internal fun safeAreaMarksOf(stored: List<Detection>, inMemory: List<Detection>): List<Detection> =
+            (stored + inMemory)
+                .filter { it.fpCategory == USER_MARKED_FP_CATEGORY && it.latitude != null && it.longitude != null }
+                .distinctBy { it.id }
 
         /**
          * "Known safe area" = the user has personally marked at least [SAFE_AREA_MIN_MARKS]
@@ -188,22 +200,26 @@ class FalsePositiveAnalyzer @Inject constructor(
         if (safeAreaMarksLoadedAt != 0L && now - safeAreaMarksLoadedAt < SAFE_AREA_CACHE_MS) {
             return safeAreaMarks
         }
-        return try {
-            val marks = withContext(Dispatchers.IO) {
-                detectionRepository.get().getAllDetectionsSnapshot().filter {
-                    it.fpCategory == USER_MARKED_FP_CATEGORY && it.latitude != null && it.longitude != null
-                }
-            }
-            safeAreaMarks = marks
-            safeAreaMarksLoadedAt = now
-            marks
+        // Room first; a locked / wiped database must not hide the marks held in memory
+        val stored = try {
+            withContext(Dispatchers.IO) { detectionRepository.get().getAllDetectionsSnapshot() }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            // Database locked / wiped / ephemeral mode: no corroboration available
             Log.d(TAG, "Could not load user-marked false positives: ${e.message}")
             emptyList()
         }
+        val inMemory = try {
+            ephemeralRepository.get().getAllDetectionsSnapshot()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            emptyList()
+        }
+        val marks = safeAreaMarksOf(stored, inMemory)
+        safeAreaMarks = marks
+        safeAreaMarksLoadedAt = now
+        return marks
     }
 
     /**

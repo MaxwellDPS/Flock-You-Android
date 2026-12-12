@@ -502,10 +502,15 @@ class DetectionAnalyzer @Inject constructor(
      *   process, so in this (UI / WorkManager) process it is normally empty: callers that
      *   fetched the data over IPC pass it here. It is also stored in this process's cache
      *   so a later analysis of the same detection (e.g. by the background worker) uses it.
+     * @param history The detections to build the context from (same device before, others
+     *   nearby) instead of the database. Passed in ephemeral mode, where the database is
+     *   empty by design and the list lives in the scanning service's memory: without it a
+     *   device seen many times was analysed as never seen. Null reads the database.
      */
     suspend fun analyzeDetection(
         detection: Detection,
-        enrichedData: EnrichedDetectorData? = null
+        enrichedData: EnrichedDetectorData? = null,
+        history: List<Detection>? = null
     ): AiAnalysisResult = withContext(Dispatchers.IO) {
         val startTime = System.currentTimeMillis()
         Log.i(TAG, "=== analyzeDetection START ===")
@@ -632,7 +637,7 @@ class DetectionAnalyzer @Inject constructor(
 
             // Get contextual data if enabled
             val contextualInsights = if (settings.enableContextualAnalysis) {
-                gatherContextualInsights(detection, detectionRepository)
+                gatherContextualInsights(detection, detectionRepository, history)
             } else null
 
             // Check for cancellation before generating analysis
