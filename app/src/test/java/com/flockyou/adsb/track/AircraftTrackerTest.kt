@@ -2,6 +2,9 @@ package com.flockyou.adsb.track
 
 import com.flockyou.adsb.decode.AdsbDecoder
 import com.flockyou.adsb.decode.AdsbMessage
+import com.flockyou.adsb.decode.AltitudeSource
+import com.flockyou.adsb.decode.CprFormat
+import com.flockyou.adsb.decode.CprTestEncoder
 import com.flockyou.adsb.decode.GeoPoint
 import com.flockyou.adsb.decode.ModeSFrame
 import org.junit.Assert.assertEquals
@@ -121,5 +124,39 @@ class AircraftTrackerTest {
     fun `great circle distance`() {
         // One minute of latitude is one nautical mile.
         assertEquals(1.0, AircraftTracker.distanceNm(GeoPoint(52.0, 4.0), GeoPoint(52.0 + 1.0 / 60.0, 4.0)), 1e-3)
+    }
+
+    private fun airborne(lat: Double, lon: Double, format: CprFormat) = AdsbMessage.AirbornePosition(
+        icao = 0xABCDEF,
+        typeCode = 11,
+        altitudeFt = 30_000,
+        altitudeSource = AltitudeSource.BAROMETRIC,
+        surveillanceStatus = 0,
+        cpr = CprTestEncoder.encode(lat, lon, format, surface = false),
+    )
+
+    @Test
+    fun `a jump reported with the same timestamp as the last position is rejected`() {
+        // A short pair window keeps the later messages out of global decoding: they decode
+        // locally against the last position.
+        val tracker = AircraftTracker(AircraftTracker.Config(pairWindowMs = 2_000))
+        val home = GeoPoint(52.0, 4.0)
+        tracker.update(airborne(home.lat, home.lon, CprFormat.ODD), t0 - 1_000)
+        tracker.update(airborne(home.lat, home.lon, CprFormat.EVEN), t0)
+        tracker.update(airborne(home.lat, home.lon, CprFormat.EVEN), t0 + 5_000)
+        val fixed = tracker[0xABCDEF]!!
+        assertEquals(t0 + 5_000, fixed.positionAtMs)
+        assertEquals(2, fixed.trail.size)
+
+        // The same position again at the same instant is still accepted.
+        tracker.update(airborne(home.lat, home.lon, CprFormat.EVEN), t0 + 5_000)
+        assertEquals(3, tracker[0xABCDEF]!!.trail.size)
+
+        // 2.5° north (150 NM) within half a zone, so local decoding lands there, at the same instant.
+        tracker.update(airborne(home.lat + 2.5, home.lon, CprFormat.EVEN), t0 + 5_000)
+        val after = tracker[0xABCDEF]!!
+        assertEquals(home.lat, after.position!!.lat, 1e-3)
+        assertEquals(home.lon, after.position!!.lon, 1e-3)
+        assertEquals(3, after.trail.size)
     }
 }

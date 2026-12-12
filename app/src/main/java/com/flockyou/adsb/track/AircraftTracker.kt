@@ -36,6 +36,11 @@ class AircraftTracker(private val config: Config = Config()) {
         val localReferenceMaxAgeMs: Long = 30_000,
         /** Positions implying a faster ground speed than this are rejected. */
         val maxPlausibleSpeedKt: Double = 1_200.0,
+        /**
+         * Shortest interval assumed by the speed check. Reports with the same or a non-increasing
+         * timestamp are judged as if this far apart (1 s at 1,200 kt is about 0.33 NM).
+         */
+        val minPlausibilityIntervalMs: Long = 1_000,
         /** Most aircraft kept at once; the least recently heard are dropped first. */
         val maxAircraft: Int = 1_000,
         /** Trail points kept per aircraft. */
@@ -109,8 +114,11 @@ class AircraftTracker(private val config: Config = Config()) {
         val decoded = global ?: decodeLocal(state, cpr, surface, nowMs) ?: return state
         val previous = state.position
         val previousAt = state.positionAtMs
-        if (previous != null && previousAt != null && nowMs > previousAt) {
-            val hours = (nowMs - previousAt) / 3_600_000.0
+        if (previous != null && previousAt != null) {
+            // Two reports with the same (or an out-of-order) timestamp are still checked: the
+            // interval is floored, so only a jump the aircraft could make in that time passes.
+            val elapsedMs = maxOf(nowMs - previousAt, config.minPlausibilityIntervalMs)
+            val hours = elapsedMs / 3_600_000.0
             if (distanceNm(previous, decoded) / hours > config.maxPlausibleSpeedKt) {
                 entry.even = null
                 entry.odd = null

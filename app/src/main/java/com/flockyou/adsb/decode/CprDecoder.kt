@@ -42,11 +42,14 @@ object CprDecoder {
     /**
      * Global airborne decoding from an even and an odd message of the same aircraft.
      * [latestIsOdd] says which of the two arrived last; its latitude is used.
-     * Returns null when the two lie in different longitude zone bands (wait for a new pair).
+     * Returns null when the two lie in different longitude zone bands (wait for a new pair),
+     * or when a latitude falls outside -90..90 (a corrupt or mismatched pair: the raw
+     * latitudes span 0..360, and only 0..90 and 270..360 are real positions).
      */
     fun globalAirborne(even: CprPosition, odd: CprPosition, latestIsOdd: Boolean): GeoPoint? {
         val candidate = globalLatitudes(even, odd, zoneSpan = 360.0) ?: return null
         val (latEven, latOdd) = normaliseAirborne(candidate.first) to normaliseAirborne(candidate.second)
+        if (!isValidLatitude(latEven) || !isValidLatitude(latOdd)) return null
         if (numberOfLongitudeZones(latEven) != numberOfLongitudeZones(latOdd)) return null
         val lat = if (latestIsOdd) latOdd else latEven
         val lon = globalLongitude(even, odd, lat, latestIsOdd, zoneSpan = 360.0)
@@ -56,12 +59,20 @@ object CprDecoder {
     /**
      * Global surface decoding. [reference] (receiver or last known position) picks the
      * northern or southern latitude and the longitude quadrant nearest to it.
+     *
+     * The hemisphere is chosen once and applied to both the even and the odd latitude, so the
+     * longitude zone check compares NL at the latitudes actually decoded: NL depends on |lat|,
+     * and a southern latitude (lat - 90) has a different NL from its northern twin.
      */
     fun globalSurface(even: CprPosition, odd: CprPosition, latestIsOdd: Boolean, reference: GeoPoint): GeoPoint? {
         val (latEvenNorth, latOddNorth) = globalLatitudes(even, odd, zoneSpan = 90.0) ?: return null
         val latNorth = if (latestIsOdd) latOddNorth else latEvenNorth
-        val lat = listOf(latNorth, latNorth - 90.0).minBy { abs(it - reference.lat) }
-        if (numberOfLongitudeZones(latEvenNorth) != numberOfLongitudeZones(latOddNorth)) return null
+        val offset = listOf(0.0, -90.0).minBy { abs(latNorth + it - reference.lat) }
+        val latEven = latEvenNorth + offset
+        val latOdd = latOddNorth + offset
+        if (!isValidLatitude(latEven) || !isValidLatitude(latOdd)) return null
+        if (numberOfLongitudeZones(latEven) != numberOfLongitudeZones(latOdd)) return null
+        val lat = if (latestIsOdd) latOdd else latEven
         val lonBase = globalLongitude(even, odd, lat, latestIsOdd, zoneSpan = 90.0)
         val lon = (0 until 4)
             .map { normaliseLongitude(lonBase + 90.0 * it) }
@@ -92,14 +103,16 @@ object CprDecoder {
      * Local decoding of one message against a [reference] that is known to be within half a
      * zone: about 180 NM airborne, 45 NM on the surface. The caller decides whether the
      * reference is close enough; a wrong reference gives a wrong position, not an error.
+     * Returns null when the decoded latitude falls outside -90..90.
      */
-    fun local(cpr: CprPosition, reference: GeoPoint, surface: Boolean): GeoPoint {
+    fun local(cpr: CprPosition, reference: GeoPoint, surface: Boolean): GeoPoint? {
         val zoneSpan = if (surface) 90.0 else 360.0
         val f = if (cpr.format == CprFormat.ODD) 1 else 0
         val dLat = zoneSpan / (4 * NZ - f)
         val j = floor(reference.lat / dLat) +
             floor(mod(reference.lat, dLat) / dLat - cpr.latFraction + 0.5)
         val lat = dLat * (j + cpr.latFraction)
+        if (!isValidLatitude(lat)) return null
         val dLon = zoneSpan / maxOf(numberOfLongitudeZones(lat) - f, 1)
         val m = floor(reference.lon / dLon) +
             floor(mod(reference.lon, dLon) / dLon - cpr.lonFraction + 0.5)
@@ -108,6 +121,8 @@ object CprDecoder {
     }
 
     private fun normaliseAirborne(lat: Double): Double = if (lat >= 270.0) lat - 360.0 else lat
+
+    private fun isValidLatitude(lat: Double): Boolean = lat in -90.0..90.0
 
     private fun normaliseLongitude(lon: Double): Double {
         val l = mod(lon + 180.0, 360.0) - 180.0

@@ -1,6 +1,7 @@
 package com.flockyou.adsb.decode
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
@@ -49,7 +50,7 @@ class CprDecoderTest {
 
     @Test
     fun `local airborne decoding`() {
-        val p = CprDecoder.local(airborneEven, GeoPoint(52.258, 3.918), surface = false)
+        val p = CprDecoder.local(airborneEven, GeoPoint(52.258, 3.918), surface = false)!!
         assertEquals(52.2572021484375, p.lat, 1e-9)
         assertEquals(3.91937255859375, p.lon, 1e-9)
     }
@@ -63,8 +64,49 @@ class CprDecoderTest {
 
     @Test
     fun `local surface decoding from the previous position`() {
-        val p = CprDecoder.local(surfaceLocal, GeoPoint(52.320607, 4.734735), surface = true)
+        val p = CprDecoder.local(surfaceLocal, GeoPoint(52.320607, 4.734735), surface = true)!!
         assertEquals(52.320561, p.lat, 1e-6)
         assertEquals(4.735735, p.lon, 1e-6)
+    }
+
+    @Test
+    fun `airborne latitudes outside -90 to 90 are rejected`() {
+        // j = -40: both raw latitudes come out at 120°, which no normalisation makes real.
+        val even = CprPosition(CprFormat.EVEN, 0, 0)
+        val odd = CprPosition(CprFormat.ODD, 87_381, 0)
+        assertNull(CprDecoder.globalAirborne(even, odd, latestIsOdd = false))
+        assertNull(CprDecoder.globalAirborne(even, odd, latestIsOdd = true))
+        // A reference near the pole and a small fraction would decode locally to 90.6°.
+        assertNull(CprDecoder.local(CprPosition(CprFormat.EVEN, 13_107, 0), GeoPoint(89.9, 0.0), surface = false))
+    }
+
+    @Test
+    fun `global surface decoding in the southern hemisphere`() {
+        for (place in listOf(GeoPoint(-33.9461, 151.1772), GeoPoint(-34.8222, -58.5358))) {
+            val even = CprTestEncoder.encode(place.lat, place.lon, CprFormat.EVEN, surface = true)
+            val odd = CprTestEncoder.encode(place.lat, place.lon, CprFormat.ODD, surface = true)
+            val reference = GeoPoint(place.lat + 0.2, place.lon - 0.2)
+            for (latestIsOdd in listOf(false, true)) {
+                val p = CprDecoder.globalSurface(even, odd, latestIsOdd, reference)!!
+                assertEquals(place.lat, p.lat, 1e-4)
+                assertEquals(place.lon, p.lon, 1e-4)
+            }
+        }
+    }
+
+    @Test
+    fun `southern surface pair straddling a longitude zone boundary is rejected`() {
+        // NL changes from 50 to 49 at 33.54°. The even report is just north of -33.54°,
+        // the odd one just south: different NL, so the pair must wait. Their northern twins
+        // (lat + 90°, about 56.46°) share NL 33, which is what the zone check used to compare.
+        val evenLat = -33.5395
+        val oddLat = -33.5405
+        assertNotEquals(CprDecoder.numberOfLongitudeZones(evenLat), CprDecoder.numberOfLongitudeZones(oddLat))
+        assertEquals(CprDecoder.numberOfLongitudeZones(evenLat + 90.0), CprDecoder.numberOfLongitudeZones(oddLat + 90.0))
+        val even = CprTestEncoder.encode(evenLat, 151.0, CprFormat.EVEN, surface = true)
+        val odd = CprTestEncoder.encode(oddLat, 151.0, CprFormat.ODD, surface = true)
+        val reference = GeoPoint(-33.5, 151.1)
+        assertNull(CprDecoder.globalSurface(even, odd, latestIsOdd = false, reference = reference))
+        assertNull(CprDecoder.globalSurface(even, odd, latestIsOdd = true, reference = reference))
     }
 }
