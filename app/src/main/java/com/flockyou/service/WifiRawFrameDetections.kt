@@ -59,6 +59,9 @@ internal suspend fun ScanningService.processRawFrameFindings(batch: MonitorBatch
         for (match in findings.probeMatches) {
             handleDetection(WifiRawFrameReports.probeDetection(match, location?.latitude, location?.longitude, now))
         }
+        for (match in findings.flockStations) {
+            handleDetection(WifiRawFrameReports.flockStationDetection(match, location?.latitude, location?.longitude, now))
+        }
     }
 
     val remoteId = batch.rawFrames.remoteId

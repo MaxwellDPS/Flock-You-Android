@@ -165,7 +165,7 @@ class VehicleWifiRulesTest {
     @Test
     fun `words that only contain an agency token are not emergency vehicles`() {
         for (ssid in listOf("SYSTEMS", "NETGEAR-Systems", "PoliceVan", "FBI Surveillance Van", "Fireplace",
-            "HOME-AVLON", "Smith Family", "", "IBR600C-0b3")) {
+            "HOME-AVLON", "Smith Family", "", "IBR600C-0b3", "IBR200-0c4")) {
             assertNull("$ssid should not match", VehicleWifiRules.emergencyVehicleVerdict(ssid, cradlepointMac, 0.0))
         }
     }
@@ -176,5 +176,24 @@ class VehicleWifiRulesTest {
         assertTrue(VehicleWifiRules.isFleetRouterDefaultSsid("AER1600-0ff-5g"))
         assertTrue(VehicleWifiRules.isFleetRouterDefaultSsid("IBR1100-1a2-5g"))
         assertFalse(VehicleWifiRules.isFleetRouterDefaultSsid("AERO-guest"))
+    }
+
+    @Test
+    fun `vehicle grade router on its maker MAC is a vehicle in the HIGH band, operator unknown`() {
+        for (ssid in listOf("IBR1100-1a2-5g", "IBR900-0f3", "IBR1700-abc", "R1900-12d-5g")) {
+            val verdict = VehicleWifiRules.emergencyVehicleVerdict(ssid, cradlepointMac, spreadMeters = 0.0)!!
+            assertTrue(ssid, verdict.corroborated)
+            assertFalse(verdict.agencyNamed)
+            assertTrue(verdict.threatScore in 70..89)
+            assertTrue(verdict.toPattern().description.contains("Fleet vehicle router"))
+            assertNull("not also a surveillance van", VehicleWifiRules.surveillanceVanVerdict(ssid, cradlepointMac, 0.0))
+        }
+    }
+
+    @Test
+    fun `vehicle grade router name on another vendor MAC is not a vehicle verdict`() {
+        assertNull(VehicleWifiRules.emergencyVehicleVerdict("IBR1100-1a2", globalMac, spreadMeters = 0.0))
+        // and it is still a fleet router default name for the surveillance-van check
+        assertTrue(VehicleWifiRules.surveillanceVanVerdict("IBR1100-1a2", globalMac, 0.0)!!.corroborated)
     }
 }

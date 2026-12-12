@@ -139,6 +139,15 @@ private val vendorOuiGroups = listOf(
         "Neology ALPR / tolling reader (IEEE OUI)",
         listOf("00:17:3D")
     ),
+    // "Ubicquia LLC" (bundled assets/oui.csv, MA-L 947BBE) - streetlight-mounted smart-city nodes.
+    // UbiHub models carry cameras with licence plate recognition and a public WiFi access
+    // point; UbiCell models only control the lamp. The prefix says a node is here, not which
+    // model, so it is MEDIUM. A drive passed ten mapped Ubicquia streetlight ALPRs unseen.
+    OuiGroup(
+        "Ubicquia", DeviceType.LICENSE_PLATE_READER, 55,
+        "Ubicquia streetlight node (IEEE OUI) - UbiHub models carry cameras and plate readers",
+        listOf("94:7B:BE")
+    ),
     // "Motorola Solutions Inc." / "MOTOROLA SOLUTIONS MALAYSIA SDN. BHD." - radios, body/in-car
     // video and Vigilant ALPR hardware. (Motorola Mobility phones are a separate registry entry.)
     OuiGroup(

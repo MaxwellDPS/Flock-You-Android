@@ -129,6 +129,8 @@ object VehicleWifiRules {
      * not match. [spreadMeters] is how far apart the network has been seen ([spreadMeters]).
      */
     fun surveillanceVanVerdict(ssid: String, bssid: String, spreadMeters: Double): VanVerdict? {
+        // Reported as a police / emergency vehicle instead (emergencyVehicleVerdict)
+        if (isVehicleRouterOnVendorMac(ssid, bssid)) return null
         val strong = isFleetRouterDefaultSsid(ssid)
         if (!strong && !isGenericVehicleSsid(ssid)) return null
 
@@ -171,6 +173,29 @@ object VehicleWifiRules {
         Regex("(?i)(^|.*[-_ ])(pd|fd|chp)[-_ ]?(unit|car|veh|patrol|k9)?[-_ ]?[0-9]{1,4}$")
     )
 
+    /**
+     * Factory SSIDs of the fleet routers their makers sell for vehicles: Cradlepoint IBR900,
+     * IBR1100 / IBR1150, IBR1700 and R1900 (the "mobile" / in-vehicle line; IBR200 / IBR600 are
+     * the fixed IoT line and are not listed) and the Sierra Wireless AirLink MP70 (vehicle
+     * router; the RV50 is the industrial gateway). Police, fire, EMS and transit fleets are
+     * the main users. Format on Cradlepoint: model, three hex digits of the MAC, optional band.
+     */
+    val VEHICLE_GRADE_ROUTER_SSID_PATTERNS = listOf(
+        Regex("(?i)^ibr(9|11|17)[0-9]{2}[a-z]?-[0-9a-f]{3}(-5g)?$"),
+        Regex("(?i)^r19[0-9]{2}-[0-9a-f]{3}(-5g)?$"),
+        Regex("(?i)^mp70[-_]?[0-9a-f]+$")
+    )
+
+    /** Vehicle-grade router default SSID on its maker's MAC, no agency name (HIGH band). */
+    const val VEHICLE_ROUTER_SCORE = 70
+
+    fun isVehicleGradeRouterSsid(ssid: String): Boolean =
+        VEHICLE_GRADE_ROUTER_SSID_PATTERNS.any { it.matches(ssid) }
+
+    /** A vehicle-grade router's factory SSID on a fleet-router vendor MAC: a vehicle is here. */
+    fun isVehicleRouterOnVendorMac(ssid: String, bssid: String): Boolean =
+        isVehicleGradeRouterSsid(ssid) && isFleetRouterOui(bssid)
+
     /** Agency SSID backed by a fleet-router vendor MAC or by movement (HIGH band: alerts). */
     const val EMERGENCY_VEHICLE_CORROBORATED_SCORE = 75
 
@@ -184,7 +209,13 @@ object VehicleWifiRules {
         ssid.isNotEmpty() && EMERGENCY_AGENCY_SSID_PATTERNS.any { it.matches(ssid) }
 
     /** Result of the police / emergency vehicle SSID check. */
-    data class EmergencyVehicleVerdict(val corroborated: Boolean, val threatScore: Int, val factors: List<String>) {
+    data class EmergencyVehicleVerdict(
+        val corroborated: Boolean,
+        val threatScore: Int,
+        val factors: List<String>,
+        /** True when an agency name was seen; false for a vehicle router without one. */
+        val agencyNamed: Boolean = true
+    ) {
         /** The verdict in the shape the SSID pattern table uses, for the shared detection path. */
         fun toPattern(): DetectionPattern = DetectionPattern(
             type = PatternType.SSID_REGEX,
@@ -192,7 +223,9 @@ object VehicleWifiRules {
             deviceType = DeviceType.POLICE_VEHICLE,
             manufacturer = null,
             threatScore = threatScore,
-            description = if (corroborated) {
+            description = if (!agencyNamed) {
+                "Fleet vehicle router nearby - the kind police, fire, EMS and transit vehicles carry"
+            } else if (corroborated) {
                 "Police / emergency vehicle nearby (agency-named vehicle router)"
             } else {
                 "Possible police / emergency vehicle network (name only)"
@@ -207,7 +240,21 @@ object VehicleWifiRules {
      * the HIGH band; the name alone is recorded lower with the reason.
      */
     fun emergencyVehicleVerdict(ssid: String, bssid: String, spreadMeters: Double): EmergencyVehicleVerdict? {
-        if (!isEmergencyAgencySsid(ssid)) return null
+        if (!isEmergencyAgencySsid(ssid)) {
+            // No agency name, but a vehicle-grade router on its maker's MAC is a vehicle. Who
+            // operates it is not known, and the description says so.
+            if (!isVehicleRouterOnVendorMac(ssid, bssid)) return null
+            return EmergencyVehicleVerdict(
+                corroborated = true,
+                threatScore = VEHICLE_ROUTER_SCORE,
+                factors = listOf(
+                    "Factory SSID of a vehicle-grade fleet router",
+                    "Fleet router vendor MAC (${DetectionPatterns.matchMacPrefix(bssid)?.manufacturer})",
+                    "Operator unknown: these routers are fitted to police, fire, EMS and transit vehicles"
+                ),
+                agencyNamed = false
+            )
+        }
         val factors = mutableListOf("SSID carries a police / fire / EMS agency or vehicle-system name")
         val fleetOui = isFleetRouterOui(bssid)
         val mobile = spreadMeters >= MOBILE_MIN_SPREAD_M
