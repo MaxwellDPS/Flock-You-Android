@@ -20,8 +20,10 @@ import javax.inject.Singleton
  * ([write]). A purge therefore cannot land between a writer's read and its write-back, which
  * used to put the wiped rows back. No critical section suspends, so a plain monitor is enough
  * and [clearAll] can stay callable from non-suspending code.
- * Memory-safe: Limits the maximum number of detections to prevent unbounded growth; beyond
- * the limit the rows seen longest ago are dropped ([enforceCap]).
+ * Memory-safe: holds at most [EphemeralEvictionPolicy.MAX_DETECTIONS] rows. When that is
+ * exceeded the least recently seen, least serious rows are dropped ([EphemeralEvictionPolicy])
+ * and counted in [evictedCount], which the UI shows ("showing N of M") instead of the rows
+ * going away silently.
  */
 @Singleton
 class EphemeralDetectionRepository @Inject constructor(
@@ -30,11 +32,8 @@ class EphemeralDetectionRepository @Inject constructor(
 
     companion object {
         private const val TAG = "EphemeralDetectionRepo"
-        /**
-         * Maximum number of detections to keep in memory.
-         * Older detections are evicted when this limit is reached.
-         */
-        internal const val MAX_DETECTIONS = 10_000
+        /** Maximum number of detections to keep in memory ([EphemeralEvictionPolicy]). */
+        internal const val MAX_DETECTIONS = EphemeralEvictionPolicy.MAX_DETECTIONS
         private const val COMPOSITE_KEY_WINDOW_MS = 3600000L  // 1 hour
     }
 
@@ -48,17 +47,21 @@ class EphemeralDetectionRepository @Inject constructor(
     /** Runs [block] as the only writer. [block] cannot suspend (it is not a suspend lambda). */
     private inline fun <T> write(block: () -> T): T = synchronized(writeLock, block)
 
-    /**
-     * Keeps at most [maxDetections] rows, dropping the ones seen longest ago
-     * (`lastSeenTimestamp`); the list order is kept. Eviction used to follow insertion order,
-     * which dropped a device first seen early and still being seen before rows never seen again.
-     */
-    private fun enforceCap(list: List<Detection>): List<Detection> {
-        val excess = list.size - maxDetections
-        if (excess <= 0) return list
-        Log.d(TAG, "Memory limit reached (${list.size}), evicting $excess least recently seen detections")
-        val evict = list.sortedBy { it.lastSeenTimestamp }.take(excess).mapTo(HashSet()) { it.id }
-        return list.filterNot { it.id in evict }
+    private val _evictedCount = MutableStateFlow(0)
+
+    /** Rows dropped by the size cap since the list was last emptied. */
+    val evictedCount: kotlinx.coroutines.flow.StateFlow<Int> = _evictedCount
+
+    /** Store [list], dropping rows by [EphemeralEvictionPolicy] when it is over the cap. Call inside [write]. */
+    private fun storeCapped(list: List<Detection>) {
+        // The production cap evicts in batches; a test-sized cap evicts row by row
+        val trimmed = if (maxDetections == MAX_DETECTIONS) EphemeralEvictionPolicy.trim(list)
+        else EphemeralEvictionPolicy.trim(list, max = maxDetections, batch = 1)
+        if (trimmed.evicted > 0) {
+            Log.w(TAG, "Memory limit reached (${list.size}), dropped ${trimmed.evicted} least recently seen detections")
+            _evictedCount.value += trimmed.evicted
+        }
+        _detections.value = trimmed.kept
     }
 
     val allDetections: Flow<List<Detection>> = _detections
@@ -160,13 +163,13 @@ class EphemeralDetectionRepository @Inject constructor(
         val current = _detections.value.toMutableList()
         // Same level/score rule as the database (ThreatScoring.reconcile)
         current.add(0, com.flockyou.detection.ThreatScoring.reconcile(detection))
-        _detections.value = enforceCap(current)
+        storeCapped(current)
     }
 
     suspend fun insertDetections(detections: List<Detection>) = write {
         val current = _detections.value.toMutableList()
         current.addAll(0, detections.map(com.flockyou.detection.ThreatScoring::reconcile))
-        _detections.value = enforceCap(current)
+        storeCapped(current)
     }
 
     suspend fun updateDetection(detection: Detection) = write {
@@ -186,6 +189,7 @@ class EphemeralDetectionRepository @Inject constructor(
 
     suspend fun deleteAllDetections() = write {
         _detections.value = emptyList()
+        _evictedCount.value = 0
     }
 
     suspend fun deleteOldDetections(beforeMillis: Long) = write {
@@ -244,7 +248,7 @@ class EphemeralDetectionRepository @Inject constructor(
             // 2. Try existing match strategies (MAC, SSID)
             val existingByMac = detection.macAddress?.let { mac -> candidatesList.find { it.macAddress == mac } }
             val existingBySsid = if (existingByMac == null) {
-                detection.ssid?.let { ssid -> candidatesList.find { it.ssid == ssid } }
+                DetectionUpsertPolicy.ssidIdentity(detection)?.let { ssid -> candidatesList.find { it.ssid == ssid } }
             } else null
 
             // 3. Try service UUID match for BLE devices
@@ -295,7 +299,7 @@ class EphemeralDetectionRepository @Inject constructor(
                 val consistent = com.flockyou.detection.ThreatScoring.reconcile(detection)
                 val mutableList = currentList.toMutableList()
                 mutableList.add(0, consistent)
-                _detections.value = enforceCap(mutableList)
+                storeCapped(mutableList)
                 UpsertResult(UpsertResult.Outcome.NEW, consistent)
             }
         }
@@ -330,5 +334,6 @@ class EphemeralDetectionRepository @Inject constructor(
      */
     fun clearAll() = write {
         _detections.value = emptyList()
+        _evictedCount.value = 0
     }
 }

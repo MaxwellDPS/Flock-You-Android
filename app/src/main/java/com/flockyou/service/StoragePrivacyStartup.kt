@@ -132,6 +132,7 @@ internal fun planPrivacyEmission(previousEphemeral: Boolean, ephemeral: Boolean,
 internal fun ScanningService.dropEphemeralSessionMemory(leavingEphemeral: Boolean) {
     ephemeralRepository.clearAll()
     enrichedDataCache.clear() // Also clear enriched data for privacy
+    sightingLog.clear() // Sightings of the rows that just went away
     clearCellularSnapshots() // Cell info report, Shannon anomalies / statistics
     if (leavingEphemeral) {
         try {

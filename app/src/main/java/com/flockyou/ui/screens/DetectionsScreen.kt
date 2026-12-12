@@ -90,6 +90,7 @@ fun DetectionsScreen(
     val filters by viewModel.detectionFilterState.collectAsStateWithLifecycle()
     // The pull-to-refresh spinner must reflect the real refresh.
     val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
+    val memoryDropped by viewModel.memoryDroppedDetections.collectAsStateWithLifecycle()
     val selectedTab by viewModel.detectionsTab.collectAsStateWithLifecycle()
     val attentionTotal by viewModel.detectionsBadgeCount.collectAsStateWithLifecycle()
     // Ephemeral mode is shown on this screen, so it is never mistaken for saved history
@@ -244,6 +245,14 @@ fun DetectionsScreen(
                 showQuietedTrackers = listState.showQuietedTrackers,
                 onToggleShowQuietedTrackers = { viewModel.toggleShowQuietedTrackers() }
             )
+            memoryCapNote(held = viewModel.memoryHeldDetections(), dropped = memoryDropped)?.let { note ->
+                Text(
+                    text = note,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = FlockTheme.spacing.lg, vertical = FlockTheme.spacing.xs)
+                )
+            }
             PullToRefreshBox(
                 isRefreshing = isRefreshing,
                 onRefresh = { viewModel.requestRefresh() },
@@ -500,4 +509,14 @@ private fun DetectionsNoDetectionsState(viewModel: MainViewModel) {
         isScanning = topBar.isScanning,
         onStartScanning = { viewModel.toggleScanning() }
     )
+}
+
+/**
+ * "Showing 9,901 of 10,000 detections ..." when the in-memory list (ephemeral mode) was full
+ * and the scanning service dropped rows; null when nothing was dropped. Pure.
+ */
+internal fun memoryCapNote(held: Int, dropped: Int): String? {
+    if (dropped <= 0) return null
+    return "Showing %,d of %,d detections. Ephemeral mode keeps detections in memory only; the list was full, so the %,d not seen for the longest time were dropped."
+        .format(java.util.Locale.US, held, held + dropped, dropped)
 }

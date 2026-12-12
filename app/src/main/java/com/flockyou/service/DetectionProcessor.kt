@@ -152,6 +152,10 @@ internal suspend fun ScanningService.handleDetection(detection: Detection) {
         if (upsert.outcome != UpsertResult.Outcome.THROTTLED && !isTestData) {
             crossDomainAnalyzer.recordSighting(stored, detectionWithFp, isOwnDevice = ownTracked)
         }
+        // The series of sightings of the row, for the detail screen (memory only)
+        if (upsert.outcome != UpsertResult.Outcome.THROTTLED) {
+            recordSightingOf(stored.id, detectionWithFp)
+        }
         // Assess before learning from this sighting, so a device's first appearance at a
         // mature place is still "new" for its own alert.
         val baseline = assessPlaceBaseline(
@@ -303,6 +307,7 @@ internal suspend fun ScanningService.insertDetectionWithAnalysis(detection: Dete
     // Place profiles learn recurring sources (e.g. an ultrasonic carrier) from these too
     observeForPlaceBaseline(detection)
 
+    recordSightingOf(privacyAware.id, privacyAware)
     if (useEphemeralStorage) {
         ephemeralRepository.insertDetection(withQuickAnalysisForMemory(privacyAware))
         broadcastEphemeralDetections()
@@ -376,6 +381,7 @@ internal fun stampQuickAnalysis(
  */
 internal suspend fun ScanningService.recordSubsystemResighting(existing: Detection, incoming: Detection) {
     val privacyAware = applyPrivacySettings(incoming)
+    recordSightingOf(existing.id, privacyAware)
     try {
         val updated = if (useEphemeralStorage) {
             ephemeralRepository.recordResighting(existing, privacyAware).also { broadcastEphemeralDetections() }

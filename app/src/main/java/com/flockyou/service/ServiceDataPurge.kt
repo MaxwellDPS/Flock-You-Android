@@ -80,6 +80,7 @@ internal fun ScanningService.clearCellularSnapshots() {
  */
 internal fun ScanningService.notifyClientsAfterPurge() {
     enrichedDataCache.clear()
+    sightingLog.clear()
     broadcastEphemeralDetections(force = true)
     broadcastDetectionRefresh()
     broadcastSeenBleDevices()
@@ -98,11 +99,20 @@ internal fun ScanningService.notifyClientsAfterPurge() {
  * them, and an always-on service would otherwise keep them for as long as it runs.
  */
 internal suspend fun ScanningService.enforceEphemeralRetention(now: Long = System.currentTimeMillis()) {
+    // Runs every scan cycle, just before the notification text is built: in memory-only
+    // storage "Detections: N" is the size of the list, so it follows clears, deletes, retention
+    // and the size cap (also while no client is connected to push the list to)
+    if (useEphemeralStorage) ScanningServiceState.detectionCount.value = ephemeralRepository.getTotalDetectionCount()
     val cutoff = now - currentPrivacySettings.retentionPeriod.hours * 3_600_000L
+    // The sighting series of a row does not outlive the retention period either (both modes)
+    sightingLog.pruneOlderThan(cutoff)
     val expired = ephemeralRepository.getAllDetectionsSnapshot().filter { it.timestamp < cutoff }
     if (expired.isEmpty()) return
     ephemeralRepository.deleteOldDetections(cutoff)
-    expired.forEach { enrichedDataCache.remove(it.id) }
+    expired.forEach {
+        enrichedDataCache.remove(it.id)
+        sightingLog.forget(it.id)
+    }
     broadcastEphemeralDetections(force = true)
     broadcastDetectionRefresh()
 }

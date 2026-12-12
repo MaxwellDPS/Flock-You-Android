@@ -310,6 +310,15 @@ class MainViewModel @Inject constructor(
     // Expose the service connection bound state for debugging
     val serviceConnectionBound: StateFlow<Boolean> = serviceConnection.isBound
 
+    /**
+     * Detections the scanning service dropped from its in-memory list because the list was
+     * full (ephemeral mode only); the Detections screen says "showing N of M".
+     */
+    val memoryDroppedDetections: StateFlow<Int> = serviceConnection.ephemeralEvictedCount
+
+    /** Rows of the in-memory list right now (read when [memoryDroppedDetections] changes). */
+    fun memoryHeldDetections(): Int = serviceConnection.ephemeralDetections.value.size
+
     // OUI, network (Tor), broadcast, privacy and detection-settings state lives in
     // SettingsViewModel; this ViewModel only reads advancedMode and the ephemeral flag.
 
@@ -399,10 +408,10 @@ class MainViewModel @Inject constructor(
             override suspend fun get(id: String) =
                 serviceConnection.ephemeralDetections.value.firstOrNull { it.id == id }
             // The IPC calls update the local copy only when the message was actually sent
-            override suspend fun update(detection: Detection): Boolean {
+            // Sent is applied: the service merges the edit into its current row, which can be
+            // newer than the copy that was edited here, so the copies are not compared
+            override suspend fun update(detection: Detection): Boolean =
                 serviceConnection.updateEphemeralDetection(detection)
-                return serviceConnection.ephemeralDetections.value.any { it == detection }
-            }
             override suspend fun delete(detection: Detection): Boolean {
                 serviceConnection.deleteEphemeralDetection(detection.id)
                 return serviceConnection.ephemeralDetections.value.none { it.id == detection.id }
@@ -664,10 +673,18 @@ class MainViewModel @Inject constructor(
                         combine(
                             repository.allDetections,
                             repository.totalDetectionCount,
-                            repository.highThreatCount
-                        ) { detections, totalCount, highThreatCount ->
-                            Triple(detections, totalCount, highThreatCount)
-                        }
+                            repository.highThreatCount,
+                            // Not empty only while the service stores in memory although the mode
+                            // is off (database unavailable): those rows are shown too
+                            serviceConnection.ephemeralDetections
+                        ) { detections, totalCount, highThreatCount, memory ->
+                            if (memory.isEmpty()) {
+                                Triple(detections, totalCount, highThreatCount)
+                            } else {
+                                val merged = mergeDetectionStores(detections, memory)
+                                Triple(merged, maxOf(totalCount, merged.size), countHighThreat(merged))
+                            }
+                        }.flowOn(Dispatchers.Default)
                     }
                 }.collect { (detections, totalCount, highThreatCount) ->
                 _uiState.update {
@@ -678,6 +695,13 @@ class MainViewModel @Inject constructor(
                         isLoading = false
                     )
                 }
+            }
+        }
+
+        // The service process went away with detections it held in memory only
+        viewModelScope.launch {
+            serviceConnection.memoryDetectionsLost.collect { lost ->
+                _userMessages.tryEmit(memoryDetectionsLostMessage(lost))
             }
         }
 

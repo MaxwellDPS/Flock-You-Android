@@ -412,6 +412,8 @@ class ScanningService : Service() {
 
     // Rate limits of the detection pushes to IPC clients (IpcPushCoalescer.kt)
     internal val ipcPushes = DetectionIpcPushes()
+    // Sightings per stored detection, memory only, for the detail screen (SightingSeries.kt)
+    internal val sightingLog = DetectionSightingLog()
     // Last time the seen-BLE-device list was pushed to IPC clients (throttle)
     internal val lastSeenBleBroadcastMs = java.util.concurrent.atomic.AtomicLong(0L)
     // Last time per-advertisement scan stats were pushed to IPC clients (throttle)
@@ -532,6 +534,8 @@ class ScanningService : Service() {
                 when (msg.what) {
                     ScanningServiceIpc.MSG_REGISTER_CLIENT -> {
                         msg.replyTo?.let { client ->
+                            // A client that registers (again) wants pushes (IpcClientVisibility.kt)
+                            markIpcClientVisible(client)
                             if (!ipcClients.contains(client)) {
                                 ipcClients.add(client)
                                 threadingMonitor.updateIpcClientCount(ipcClients.size)
@@ -546,6 +550,7 @@ class ScanningService : Service() {
                     ScanningServiceIpc.MSG_UNREGISTER_CLIENT -> {
                         msg.replyTo?.let { client ->
                             ipcClients.remove(client)
+                            markIpcClientVisible(client)
                             dropAndroidAutoClient(client)
                             threadingMonitor.updateIpcClientCount(ipcClients.size)
                             Log.d(TAG, "IPC client unregistered (total: ${ipcClients.size})")
@@ -559,7 +564,8 @@ class ScanningService : Service() {
                         Log.d(TAG, "MSG_REQUEST_STATE received, replyTo=${msg.replyTo}")
                         msg.replyTo?.let { client ->
                             Log.d(TAG, "Sending state to client...")
-                            sendStateToClient(client)
+                            markIpcClientVisible(client)
+                            sendStateToClient(client, msg.data)
                             Log.d(TAG, "State sent to client")
                         } ?: Log.w(TAG, "MSG_REQUEST_STATE received but replyTo is null!")
                     }
@@ -584,6 +590,7 @@ class ScanningService : Service() {
                     ScanningServiceIpc.MSG_CLEAR_EPHEMERAL_DETECTIONS -> {
                         ephemeralRepository.clearAll()
                         enrichedDataCache.clear()
+                        sightingLog.clear()
                         broadcastEphemeralDetections(force = true)
                         broadcastDetectionRefresh()
                     }
@@ -603,6 +610,8 @@ class ScanningService : Service() {
                     ScanningServiceIpc.MSG_RESET_DETECTION_COUNT -> {
                         detectionCount.value = 0
                         lastDetection.value = null
+                        // Sent when the history is cleared: its sightings go with it
+                        sightingLog.clear()
                         com.flockyou.surface.SurfaceUpdater.onHistoryCleared(applicationContext)
                         broadcastLastDetection()
                         broadcastStateToClients()

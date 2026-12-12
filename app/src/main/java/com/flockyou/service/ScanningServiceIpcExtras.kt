@@ -42,7 +42,10 @@ internal fun ScanningService.handleDetectionIpcMessage(msg: Message): Boolean {
             }
             if (detection != null) {
                 launchDetectionCommand("update ephemeral detection") {
-                    ephemeralRepository.updateDetection(detection)
+                    // Only what the user can edit is taken from the client's copy: that copy is
+                    // behind this process's row by the push window or more
+                    val current = ephemeralRepository.getDetectionById(detection.id)
+                    if (current != null) ephemeralRepository.updateDetection(mergeUserEdit(current, detection))
                     broadcastEphemeralDetections(force = true)
                     broadcastDetectionRefresh()
                 }
@@ -70,10 +73,29 @@ internal fun ScanningService.handleDetectionIpcMessage(msg: Message): Boolean {
                 launchDetectionCommand("delete ephemeral detection") {
                     ephemeralRepository.getDetectionById(id)?.let { ephemeralRepository.deleteDetection(it) }
                     enrichedDataCache.remove(id)
+                    sightingLog.forget(id)
                     broadcastEphemeralDetections(force = true)
                     broadcastDetectionRefresh()
                 }
             }
+            true
+        }
+        ScanningServiceIpc.MSG_REQUEST_EPHEMERAL_SNAPSHOT -> {
+            syncEphemeralDetectionsFor(data)
+            true
+        }
+        ScanningServiceIpc.MSG_CLIENT_VISIBILITY -> {
+            // Becoming visible is the client's MSG_REQUEST_STATE, which also brings it up to date
+            val client = msg.replyTo
+            if (client != null && data?.getBoolean(ScanningServiceIpc.KEY_CLIENT_VISIBLE, true) == false) {
+                markIpcClientHidden(client)
+            }
+            true
+        }
+        ScanningServiceIpc.MSG_REQUEST_SIGHTING_SERIES -> {
+            val client = msg.replyTo
+            val id = data?.getString(ScanningServiceIpc.KEY_DETECTION_ID)
+            if (client != null && !id.isNullOrEmpty()) sendSightingSeriesToClient(client, id)
             true
         }
         ScanningServiceIpc.MSG_LEARN_DEVICE_SIGNATURE -> {
@@ -162,6 +184,23 @@ internal suspend fun ScanningService.addForwardedEphemeralDetection(detection: D
     }
     broadcastEphemeralDetections(force = true)
 }
+
+/**
+ * The user's edit of a row on top of the row as it is stored now. A client edits its copy of
+ * the row and sends it back whole; taking the whole copy put an older level, seen count and
+ * last-seen time back over a row that was raised or seen again in the meantime, and the next
+ * sighting then alerted a second time. Only the fields a user edit can change are taken from
+ * [edited]: the false-positive / review marking, the confirmation and the note.
+ */
+internal fun mergeUserEdit(existing: Detection, edited: Detection): Detection = existing.copy(
+    fpScore = edited.fpScore,
+    fpReason = edited.fpReason,
+    fpCategory = edited.fpCategory,
+    analyzedAt = edited.analyzedAt,
+    llmAnalyzed = edited.llmAnalyzed,
+    userNote = edited.userNote,
+    confirmedThreat = edited.confirmedThreat
+)
 
 /** [incoming]'s observation on top of [existing]: the user's edits of the row are kept. */
 internal fun mergeForwardedSighting(existing: Detection, incoming: Detection): Detection = existing.copy(

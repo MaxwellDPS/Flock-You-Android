@@ -108,6 +108,8 @@ internal fun ScanningService.startSettingsCollectors(isRestart: Boolean = false)
 
             // Update cellular monitor ephemeral mode
             cellularMonitor?.setEphemeralMode(settings.ephemeralModeEnabled)
+            // Positions already held for the detail screen's track go when the setting is switched off
+            if (!settings.storeLocationWithDetections) sightingLog.dropLocations()
             cellularMonitor?.storeLocation = settings.storeLocationWithDetections // stored sightings, towers and events keep the position only then
             joinedNetworkMonitor?.setEphemeralMode(settings.ephemeralModeEnabled)
             // The monitor may never have been created (rogue-WiFi monitoring off)

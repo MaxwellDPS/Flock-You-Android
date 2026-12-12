@@ -32,9 +32,34 @@ internal class DetectionStoreRouter(
 
     suspend fun current(): DetectionStore = if (isEphemeral()) ephemeral else room
 
-    override suspend fun get(id: String): Detection? = current().get(id)
+    /**
+     * The store that holds row [id]. With ephemeral mode off the service still keeps a row in
+     * memory when it could not use the database; such a row is edited where it is.
+     */
+    private suspend fun storeOf(id: String): DetectionStore =
+        if (isEphemeral() || ephemeral.get(id) != null) ephemeral else room
 
-    override suspend fun update(detection: Detection): Boolean = current().update(detection)
+    override suspend fun get(id: String): Detection? = storeOf(id).get(id)
 
-    override suspend fun delete(detection: Detection): Boolean = current().delete(detection)
+    override suspend fun update(detection: Detection): Boolean = storeOf(detection.id).update(detection)
+
+    override suspend fun delete(detection: Detection): Boolean = storeOf(detection.id).delete(detection)
 }
+
+/**
+ * The detections to show with ephemeral mode off: the Room rows, and in front of them the rows
+ * the scanning service holds in memory. The service keeps detections in memory, whatever the
+ * setting says, while the database is unavailable or its settings could not be read at start;
+ * its list is empty otherwise. Without this the app showed the old Room list while the service
+ * went on detecting. A row in both is shown once, as the service holds it.
+ */
+internal fun mergeDetectionStores(room: List<Detection>, memory: List<Detection>): List<Detection> {
+    if (memory.isEmpty()) return room
+    val held = memory.mapTo(HashSet(memory.size * 2)) { it.id }
+    return memory + room.filter { it.id !in held }
+}
+
+/** Shown once when the scanning service process went away with [lost] rows it held in memory only. */
+internal fun memoryDetectionsLostMessage(lost: Int): String =
+    "The scanning service stopped. The $lost ${if (lost == 1) "detection" else "detections"} kept in memory only " +
+        "${if (lost == 1) "was" else "were"} lost."
