@@ -6,9 +6,12 @@
  *
  * The including sketch must, before this header, define
  *   FLIPPER_SERIAL   HardwareSerial wired to the Flipper
- *   DEBUG_SERIAL     HardwareSerial for log output
+ *   USB_SERIAL       the board's USB serial port (`Serial`)
  * and must implement
  *   void handle_command(uint8_t cmd, const uint8_t* payload, size_t len);
+ *
+ * This header provides DEBUG_SERIAL, the log output. It prints to USB_SERIAL
+ * until a host speaks the protocol there (see "USB test link" below).
  *
  * Protocol (matches flock_bridge/helpers/external_radio.h on the Flipper):
  *   [0xAA][LEN_H][LEN_L][CMD][PAYLOAD...][XOR of LEN_H, LEN_L, CMD, PAYLOAD]
@@ -18,9 +21,34 @@
 
 #include <Arduino.h>
 
-#if !defined(FLIPPER_SERIAL) || !defined(DEBUG_SERIAL)
-#error "Define FLIPPER_SERIAL and DEBUG_SERIAL before including flock_esp32_common.h"
+#if !defined(FLIPPER_SERIAL) || !defined(USB_SERIAL)
+#error "Define FLIPPER_SERIAL and USB_SERIAL before including flock_esp32_common.h"
 #endif
+
+// ----------------------------------------------------------------------------
+// USB test link
+// ----------------------------------------------------------------------------
+// The protocol is also accepted on USB_SERIAL, so a board can be tested from a
+// computer without a Flipper (tools/esp32_radio_test.py). The first valid
+// frame received over USB sets usb_host_active: from then until reset every
+// response is mirrored to USB and the log text on that port is switched off,
+// so text never lands between frames. The Flipper UART behaves the same either
+// way. A valid frame needs 0xAA and a matching checksum, so line noise or
+// typed text on the USB port does not switch the log off.
+static bool usb_host_active = false;
+
+class FlockDebugPort : public Print {
+public:
+    size_t write(uint8_t c) override {
+        return usb_host_active ? 1 : USB_SERIAL.write(c);
+    }
+    size_t write(const uint8_t* buffer, size_t size) override {
+        return usb_host_active ? size : USB_SERIAL.write(buffer, size);
+    }
+};
+
+static FlockDebugPort flock_debug_port;
+#define DEBUG_SERIAL flock_debug_port
 
 #define START_BYTE 0xAA
 #define MAX_PAYLOAD 512
@@ -196,6 +224,14 @@ static void send_packet(uint8_t cmd, const uint8_t* payload, size_t payload_len)
         FLIPPER_SERIAL.write(payload, payload_len);
     }
     FLIPPER_SERIAL.write(crc);
+
+    if (usb_host_active) {
+        USB_SERIAL.write(header, 4);
+        if (payload && payload_len > 0) {
+            USB_SERIAL.write(payload, payload_len);
+        }
+        USB_SERIAL.write(crc);
+    }
 }
 
 // True when a frame with this payload fits the UART TX buffer right now, i.e.
@@ -279,82 +315,98 @@ enum RxState {
     RX_CRC
 };
 
-static RxState rx_state = RX_WAIT_START;
-static uint16_t rx_payload_len = 0;
-static uint16_t rx_payload_idx = 0;
-static uint8_t rx_cmd = 0;
-static uint8_t rx_buffer[MAX_PAYLOAD];
-static uint8_t rx_crc = 0;
-static uint32_t rx_last_byte_ms = 0;
+// One parser per link (Flipper UART, USB test link)
+struct RxParser {
+    RxState state;
+    uint16_t payload_len;
+    uint16_t payload_idx;
+    uint8_t cmd;
+    uint8_t crc;
+    uint32_t last_byte_ms;
+    uint8_t buffer[MAX_PAYLOAD];
+};
 
-static void process_serial_byte(uint8_t byte) {
-    rx_last_byte_ms = millis();
-    switch (rx_state) {
+static RxParser flipper_rx;
+static RxParser usb_rx;
+
+static void process_serial_byte(RxParser& rx, uint8_t byte, bool from_usb) {
+    rx.last_byte_ms = millis();
+    switch (rx.state) {
         case RX_WAIT_START:
             if (byte == START_BYTE) {
-                rx_state = RX_LEN_HIGH;
-                rx_crc = 0;
+                rx.state = RX_LEN_HIGH;
+                rx.crc = 0;
             }
             break;
 
         case RX_LEN_HIGH:
-            rx_payload_len = (uint16_t)byte << 8;
-            rx_crc ^= byte;
-            rx_state = RX_LEN_LOW;
+            rx.payload_len = (uint16_t)byte << 8;
+            rx.crc ^= byte;
+            rx.state = RX_LEN_LOW;
             break;
 
         case RX_LEN_LOW:
-            rx_payload_len |= byte;
-            rx_crc ^= byte;
-            if (rx_payload_len > MAX_PAYLOAD) {
-                DEBUG_SERIAL.printf("Payload too large: %d\n", rx_payload_len);
-                rx_state = RX_WAIT_START;
+            rx.payload_len |= byte;
+            rx.crc ^= byte;
+            if (rx.payload_len > MAX_PAYLOAD) {
+                DEBUG_SERIAL.printf("Payload too large: %d\n", rx.payload_len);
+                rx.state = RX_WAIT_START;
             } else {
-                rx_state = RX_CMD;
+                rx.state = RX_CMD;
             }
             break;
 
         case RX_CMD:
-            rx_cmd = byte;
-            rx_crc ^= byte;
-            rx_payload_idx = 0;
-            if (rx_payload_len > 0) {
-                rx_state = RX_PAYLOAD;
+            rx.cmd = byte;
+            rx.crc ^= byte;
+            rx.payload_idx = 0;
+            if (rx.payload_len > 0) {
+                rx.state = RX_PAYLOAD;
             } else {
-                rx_state = RX_CRC;
+                rx.state = RX_CRC;
             }
             break;
 
         case RX_PAYLOAD:
-            rx_buffer[rx_payload_idx++] = byte;
-            rx_crc ^= byte;
-            if (rx_payload_idx >= rx_payload_len) {
-                rx_state = RX_CRC;
+            rx.buffer[rx.payload_idx++] = byte;
+            rx.crc ^= byte;
+            if (rx.payload_idx >= rx.payload_len) {
+                rx.state = RX_CRC;
             }
             break;
 
         case RX_CRC:
-            rx_state = RX_WAIT_START;
-            if (byte == rx_crc) {
-                handle_command(rx_cmd, rx_buffer, rx_payload_len);
+            rx.state = RX_WAIT_START;
+            if (byte == rx.crc) {
+                if (from_usb) usb_host_active = true;
+                handle_command(rx.cmd, rx.buffer, rx.payload_len);
             } else {
                 DEBUG_SERIAL.printf("CRC mismatch: got 0x%02X, expected 0x%02X\n",
-                    byte, rx_crc);
+                    byte, rx.crc);
             }
             break;
     }
 }
 
-// Called from every loop() pass: parse what the Flipper sent.
+// Nothing pending and the frame in progress has stalled: drop it, so a lost
+// byte cannot make the parser swallow the next frame.
+static void rx_drop_stalled(RxParser& rx) {
+    if (rx.state != RX_WAIT_START && (millis() - rx.last_byte_ms) > RX_FRAME_TIMEOUT_MS) {
+        DEBUG_SERIAL.println("Partial frame timed out");
+        rx.state = RX_WAIT_START;
+    }
+}
+
+// Called from every loop() pass: parse what the Flipper (or a USB test host)
+// sent.
 static void flipper_rx_service() {
     while (FLIPPER_SERIAL.available()) {
-        process_serial_byte((uint8_t)FLIPPER_SERIAL.read());
+        process_serial_byte(flipper_rx, (uint8_t)FLIPPER_SERIAL.read(), false);
     }
+    rx_drop_stalled(flipper_rx);
 
-    // Nothing pending and the frame in progress has stalled: drop it, so a
-    // lost byte cannot make the parser swallow the next frame.
-    if (rx_state != RX_WAIT_START && (millis() - rx_last_byte_ms) > RX_FRAME_TIMEOUT_MS) {
-        DEBUG_SERIAL.println("Partial frame timed out");
-        rx_state = RX_WAIT_START;
+    while (USB_SERIAL.available()) {
+        process_serial_byte(usb_rx, (uint8_t)USB_SERIAL.read(), true);
     }
+    rx_drop_stalled(usb_rx);
 }

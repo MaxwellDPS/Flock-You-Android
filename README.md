@@ -292,6 +292,8 @@ GND ────────────────── GND
 3.3V ───────────────── 3.3V
 ```
 
+ESP32-C5 (2.4 and 5 GHz): GPIO 4 is RX and GPIO 5 is TX instead of 16/17.
+
 See [Flock Bridge README](flipper_app/flock_bridge/README.md) for complete documentation.
 
 ---
