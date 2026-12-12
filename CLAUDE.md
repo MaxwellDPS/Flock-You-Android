@@ -552,6 +552,10 @@ All paths below are under `ui/screens/` unless they start with `ui/`.
 | `data/repository/DatabaseKeyMigration.kt` | 283 | SQLCipher key migration/verification; quarantines an unreadable DB as `*.unreadable-<ts>` |
 | `ai/PromptSanitizer.kt` | 68 | Strips prompt-injection markers from detection text before it reaches the LLM |
 | `monitoring/SatelliteNameMatcher.kt` | 63 | Token-based satellite-operator name matching (avoids "INDOSAT"/"COMCAST" substring false matches) |
+| `security/DuressUnlockPolicy.kt` | ~100 | Duress PIN never unlocks: the app stays covered by a neutral surface until the wipe replaces the process (`AppLockManager.duressHold`); `PinMatcher` makes duress, real and wrong PIN cost the same PBKDF2 work |
+| `worker/DeadManSwitchClock.kt` | ~150 | Dead man's switch time rule: monotonic time within a boot, wall clock only across reboots and only after a confirming later check |
+| `data/QuickWipe.kt` | ~100 | Step list of the in-app "Wipe all data now"; documents what is cleared and what is deliberately kept |
+| `util/ContextActivity.kt` | ~30 | `Context.findFragmentActivity()`: unwraps the `ContextWrapper` chain (needed inside a Compose `Dialog`, e.g. the lock screen's biometric prompt) |
 | `testmode/SignalVariation.kt` | ~80 | Bounded, injectable-Random jitter for mock scanner signal values; driven by `TestModeConfig.simulateSignalVariation` via `TestModeOrchestrator.applyScannerSettings`. Scenario data holds exact base values; off = exact replay |
 
 ### Features added after the core detectors

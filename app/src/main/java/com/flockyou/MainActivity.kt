@@ -52,6 +52,7 @@ import com.flockyou.ui.components.ProvideAdvancedMode
 import com.flockyou.ui.navigation.AppNavHost
 import com.flockyou.ui.screens.BatteryOptimizationScreen
 import com.flockyou.ui.screens.GettingStartedDialog
+import com.flockyou.security.DuressUnlockPolicy
 import com.flockyou.ui.screens.LockScreen
 import com.flockyou.ui.screens.hasEssentialPermissions
 import com.flockyou.ui.screens.onboarding.OnboardingScreen
@@ -179,6 +180,7 @@ class MainActivity : FragmentActivity() {
                 val securitySettings by appLockManager.settings.collectAsStateWithLifecycle(initialValue = SecuritySettings())
                 val scope = rememberCoroutineScope()
                 val lifecycleOwner = LocalLifecycleOwner.current
+                val duressHold by appLockManager.duressHold.collectAsStateWithLifecycle()
                 val currentSecuritySettings by rememberUpdatedState(securitySettings)
                 // The onboarding asks for the microphone only when ultrasonic detection is on.
                 val ultrasonicEnabled by remember {
@@ -320,7 +322,11 @@ class MainActivity : FragmentActivity() {
                                     )
                                 }
 
-                                if (showLockScreen) {
+                                // The duress hold covers the app wherever the duress PIN was
+                                // entered (lock screen or a PIN prompt in settings) and whatever
+                                // the lock checks say afterwards; LockScreen then draws only a
+                                // neutral surface.
+                                if (DuressUnlockPolicy.mustCoverApp(duressHold, showLockScreen)) {
                                     // A full-screen dialog window sits above any sheets or dialogs
                                     // the underlying screens have open.
                                     Dialog(
@@ -338,7 +344,11 @@ class MainActivity : FragmentActivity() {
                                             LockScreen(
                                                 appLockManager = appLockManager,
                                                 settings = securitySettings,
-                                                onUnlocked = { showLockScreen = false }
+                                                onUnlocked = {
+                                                    if (DuressUnlockPolicy.mayUncover(appLockManager.duressHold.value)) {
+                                                        showLockScreen = false
+                                                    }
+                                                }
                                             )
                                         }
                                     }

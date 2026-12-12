@@ -33,6 +33,7 @@ import com.flockyou.R
 import com.flockyou.data.LockMethod
 import com.flockyou.data.SecuritySettings
 import com.flockyou.security.AppLockManager
+import com.flockyou.security.DuressUnlockPolicy
 import com.flockyou.ui.components.headingSemantics
 import com.flockyou.ui.components.rememberReducedMotion
 import com.flockyou.ui.theme.FlockTheme
@@ -59,6 +60,12 @@ fun LockScreen(
     settings: SecuritySettings,
     onUnlocked: () -> Unit
 ) {
+    // Once the duress PIN has been entered nothing may remove the cover any more, whatever
+    // route reports an unlock (PIN, biometric prompt, device credential)
+    val duressHold by appLockManager.duressHold.collectAsState()
+    val guardedUnlock: () -> Unit = {
+        if (DuressUnlockPolicy.mayUncover(appLockManager.duressHold.value)) onUnlocked()
+    }
     val context = LocalContext.current
     val view = LocalView.current
     val scope = rememberCoroutineScope()
@@ -92,9 +99,10 @@ fun LockScreen(
 
     // Auto-trigger biometric if enabled
     LaunchedEffect(settings.lockMethod) {
+        if (appLockManager.duressHold.value) return@LaunchedEffect
         if ((settings.lockMethod == LockMethod.BIOMETRIC && !biometricOnlyUnavailable) ||
             settings.lockMethod == LockMethod.PIN_OR_BIOMETRIC) {
-            triggerBiometric(context, appLockManager, settings.lockMethod, onUnlocked) { errorMsg ->
+            triggerBiometric(context, appLockManager, settings.lockMethod, guardedUnlock) { errorMsg ->
                 error = errorMsg
             }
         }
@@ -128,11 +136,14 @@ fun LockScreen(
             isVerifying = true
             scope.launch {
                 try {
-                    when (appLockManager.verifyPinWithResultAsync(pinToVerify)) {
-                        // The duress PIN must look exactly like a successful unlock
-                        is AppLockManager.PinVerificationResult.Success,
-                        is AppLockManager.PinVerificationResult.DuressTriggered -> onUnlocked()
-                        else -> {
+                    val result = appLockManager.verifyPinWithResultAsync(pinToVerify)
+                    when (DuressUnlockPolicy.actionFor(result)) {
+                        DuressUnlockPolicy.Action.UNLOCK -> guardedUnlock()
+                        // Duress PIN: accepted without an error, but the app is not shown.
+                        // AppLockManager.duressHold swaps this screen for the neutral surface
+                        // below until the wipe has replaced the process.
+                        DuressUnlockPolicy.Action.HOLD_NEUTRAL -> enteredPin = ""
+                        DuressUnlockPolicy.Action.REJECT -> {
                             val remaining = appLockManager.getRemainingAttempts()
                             isLockedOut = appLockManager.isLockedOut()
                             error = if (isLockedOut || remaining <= 0) {
@@ -168,11 +179,18 @@ fun LockScreen(
     }
     val biometricFromPad: (() -> Unit)? = if (settings.lockMethod == LockMethod.PIN_OR_BIOMETRIC) {
         {
-            triggerBiometric(context, appLockManager, settings.lockMethod, onUnlocked) { errorMsg ->
+            triggerBiometric(context, appLockManager, settings.lockMethod, guardedUnlock) { errorMsg ->
                 error = errorMsg
             }
         }
     } else null
+
+    if (duressHold) {
+        // Duress PIN entered: an empty surface in the app's background colour, as during
+        // start-up. No error, no lock screen, no app content.
+        Box(modifier = Modifier.fillMaxSize())
+        return
+    }
 
     LockScreenContent(
         subtitle = subtitle,
@@ -197,12 +215,12 @@ fun LockScreen(
         onSubmit = submitPin,
         onPadBiometric = biometricFromPad,
         onBiometric = {
-            triggerBiometric(context, appLockManager, settings.lockMethod, onUnlocked) { errorMsg ->
+            triggerBiometric(context, appLockManager, settings.lockMethod, guardedUnlock) { errorMsg ->
                 error = errorMsg
             }
         },
         onDeviceCredential = {
-            triggerDeviceCredential(context, appLockManager, onUnlocked) { errorMsg ->
+            triggerDeviceCredential(context, appLockManager, guardedUnlock) { errorMsg ->
                 error = errorMsg
             }
         }
