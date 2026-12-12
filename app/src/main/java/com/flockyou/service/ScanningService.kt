@@ -818,6 +818,11 @@ class ScanningService : Service() {
         return ipcMessenger.binder
     }
 
+    /** `adb shell dumpsys activity service <package>/com.flockyou.service.ScanningService` */
+    override fun dump(fd: java.io.FileDescriptor?, writer: java.io.PrintWriter, args: Array<out String>?) {
+        writeDiagnostics(writer)
+    }
+
     override fun onTaskRemoved(rootIntent: Intent?) {
         super.onTaskRemoved(rootIntent)
         Log.d(TAG, "Task removed - scheduling restart")

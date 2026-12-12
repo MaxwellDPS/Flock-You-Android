@@ -227,7 +227,8 @@ internal fun BleDetectionHandler.recordTrackerSighting(context: BleDetectionCont
         latitude = context.latitude,
         longitude = context.longitude,
         now = trackerClock(),
-        accuracyMeters = context.locationAccuracyMeters
+        accuracyMeters = context.locationAccuracyMeters,
+        lastMotionAt = context.lastMotionAtMs
     )
 }
 

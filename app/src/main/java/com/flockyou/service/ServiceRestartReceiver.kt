@@ -313,6 +313,14 @@ class ServiceRestartReceiver : BroadcastReceiver() {
             return state.attempts
         }
 
+        /** One line on the restart state, for the service dump. */
+        fun diagnostics(context: Context, now: Long): String {
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val heartbeat = prefs.getLong(KEY_LAST_HEARTBEAT, 0L)
+            return "heartbeatAgeS=${if (heartbeat > 0) (now - heartbeat) / 1000 else -1} " +
+                "restartAttempts=${prefs.getInt(KEY_RESTART_ATTEMPTS, 0)}/$MAX_RESTART_ATTEMPTS"
+        }
+
         /**
          * Ask the receiver (in the :scanning process) to bring the service back right now.
          * Safe to call from any process: the receiver itself decides, from the enabled flag

@@ -63,4 +63,33 @@ class DistinctPlacesAccuracyTest {
         go(0, 0.0); go(6, 400.0); go(12, 900.0)
         assertEquals(3, moving.summary("AA:BB:CC:00:00:02")!!.distinctPlaces)
     }
+
+    private fun still(tMin: Int, metersNorth: Double, lastMotionMin: Int) =
+        DistinctPlaces.Point(tMin * minute, north(metersNorth), -122.0, 0.0, lastMotionMin * minute)
+
+    @Test
+    fun `a phone that has not moved counts one place whatever the fixes say`() {
+        // Exact-looking fixes 80 to 300 m apart, no motion since before the first sighting
+        val points = listOf(still(10, 0.0, 0), still(16, 80.0, 0), still(22, 300.0, 0), still(28, -250.0, 0))
+        assertEquals(1, DistinctPlaces.count(points))
+    }
+
+    @Test
+    fun `motion between sightings lets a new place count`() {
+        val points = listOf(still(10, 0.0, 0), still(16, 80.0, 13), still(22, 300.0, 20))
+        assertEquals(3, DistinctPlaces.count(points))
+    }
+
+    @Test
+    fun `motion before the last counted place does not count again`() {
+        // Moved once (minute 13), then lay still: the later drift is not a third place
+        val points = listOf(still(10, 0.0, 0), still(16, 80.0, 13), still(22, 200.0, 13), still(28, -150.0, 13))
+        assertEquals(2, DistinctPlaces.count(points))
+    }
+
+    @Test
+    fun `a journey the sensor missed still counts beyond the override distance`() {
+        val points = listOf(still(10, 0.0, 0), still(16, 700.0, 0), still(22, 1_500.0, 0))
+        assertEquals(3, DistinctPlaces.count(points))
+    }
 }

@@ -880,6 +880,10 @@ internal fun ScanningService.processBleWithHandler(
         latitude = currentLocation?.latitude,
         longitude = currentLocation?.longitude,
         locationAccuracyMeters = currentLocation?.takeIf { it.hasAccuracy() }?.accuracy,
+        lastMotionAtMs = com.flockyou.detection.framework.DeviceMotionMonitor.run {
+            ensureStarted(this@processBleWithHandler)
+            lastMotionAtOrNull()
+        },
         fastPairServiceData = com.flockyou.detection.handler.BleDetectionHandler.fastPairServiceDataHex(scanResult.scanRecord)
     )
 
