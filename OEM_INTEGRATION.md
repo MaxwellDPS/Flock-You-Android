@@ -2,8 +2,10 @@
 
 This document explains how to build and integrate Flock You in different modes:
 - **Sideload**: Standard user-installable APK
-- **System**: Privileged system app (installed in /system/priv-app)
-- **OEM**: Platform-signed OEM embedded app (maximum privileges)
+- **System**: Privileged system app (priv-app) that is **not** platform-signed
+- **OEM**: Platform-signed privileged app built into the OS image
+
+Protection levels quoted below were read from a device running Android 17 (`adb shell pm list permissions -f`).
 
 ## Build Variants
 
@@ -30,11 +32,12 @@ Paths are relative to `app/build/outputs/apk/` (layout is `<flavor>/<buildType>/
 | Sideload Release | `sideload/release/app-sideload-release-unsigned.apk` | com.flockyou |
 | System Debug | `system/debug/app-system-debug.apk` | com.flockyou.debug |
 | System Release | `system/release/app-system-release-unsigned.apk` | com.flockyou |
-| OEM Debug | `oem/debug/app-oem-debug.apk` | com.flockyou.debug |
+| OEM Debug | `oem/debug/app-oem-debug.apk` | com.flockyou.debug (or `<OEM_PACKAGE_NAME>.debug`) |
 | OEM Release | `oem/release/app-oem-release-unsigned.apk` | com.flockyou (or `OEM_PACKAGE_NAME`) |
 
 Notes:
 - Release APKs are **unsigned** (`-unsigned.apk`) unless a release key is supplied. `app/build.gradle.kts` creates a `release` signingConfig only when all four environment variables `FLOCKYOU_RELEASE_STORE_FILE`, `FLOCKYOU_RELEASE_STORE_PASSWORD`, `FLOCKYOU_RELEASE_KEY_ALIAS` and `FLOCKYOU_RELEASE_KEY_PASSWORD` are set and the keystore file exists; it then applies to the `sideload` and `system` flavors (output `app-<flavor>-release.apk`). The `oem` flavor never uses it: for OEM mode the ROM build signs the APK with the platform key. For presigned System mode without those variables you must sign the APK yourself first.
+- CI releases (`.github/workflows/android-ci.yml`) publish signed, attested `FlockYou-<flavor>-v<version>.apk` for all three flavors. A signed OEM APK can still be used with `certificate: "platform"`: `android_app_import` re-signs it.
 - Version: local builds are `versionName` `1.0.0` (+ `-system` / `-oem`, + `-debug`), `versionCode` 1. Pass `-PFLOCKYOU_VERSION_NAME=<x.y.z>` (or the environment variable of the same name; optional `FLOCKYOU_VERSION_CODE`) to stamp a release version; the code is derived from the name when not given.
 - Debug variants carry the `.debug` application-id suffix, so they do **not** match the `com.flockyou` allowlist / default-grant XMLs in `system/`. Do not embed a debug variant in a ROM without regenerating those files for the `.debug` package.
 
@@ -43,49 +46,53 @@ Notes:
 ### Sideload Mode
 - Runtime permission requests required
 - Subject to WiFi scan throttling (4 scans / 2 minutes)
-- BLE duty cycling enforced by OS
-- No IMEI/IMSI access
+- BLE scans run in a burst pattern (25 s scan, 5 s gap by default)
+- No privileged telephony (modem security events, registration rejects, 2G lockout)
 - Battery optimization exemption requires user action
-- MAC addresses may be randomized
 
-> **Implementation status.** The scanning service now selects its behaviour from the detected privilege mode: the WiFi scan-throttle bypass and continuous BLE scanning are wired into `ScanningService` for system/OEM installs. Every privileged call is still guarded by a permission check, an SDK gate and a fallback, so a missing grant degrades to sideload behaviour instead of failing. Items that remain unfinished are marked explicitly below.
+> **Implementation status.** The scanning service selects its behaviour from the detected privilege mode (`ScannerModeHelper`, `WifiScanController`, `OemTelephonyMonitor`). Every privileged call is guarded by a permission check, an SDK gate and a fallback, so a missing grant degrades to sideload behaviour instead of failing. Items that remain unfinished are marked explicitly below.
 
-### System Mode (priv-app)
-- Many permissions pre-granted via privapp-permissions whitelist
-- WiFi scan throttling disabled via `WifiManager.setScanThrottleEnabled` **only when `NETWORK_SETTINGS` is held**. That is a signature permission, so a priv-app that is not platform-signed does not get it and keeps throttled scanning
-- BLE continuous scanning with BLUETOOTH_PRIVILEGED
-- Real MAC addresses where `PEERS_MAC_ADDRESS` / `LOCAL_MAC_ADDRESS` are granted
-- Still no IMEI/IMSI (requires platform signature)
+### System Mode (priv-app, not platform-signed)
+- Permissions whose protection level includes `privileged` are granted when listed in the privapp allowlist: `BLUETOOTH_PRIVILEGED`, `LOCAL_MAC_ADDRESS`, `READ_PRIVILEGED_PHONE_STATE`, `READ_PRECISE_PHONE_STATE`, `MODIFY_PHONE_STATE`, `CONNECTIVITY_INTERNAL`, `WATCH_APPOPS`, `SATELLITE_COMMUNICATION`, `START_ACTIVITIES_FROM_BACKGROUND`, `SCHEDULE_EXACT_ALARM`
+- **Not** granted: `NETWORK_SETTINGS` (`signature`) and `PEERS_MAC_ADDRESS` (`signature|setup|role`). So WiFi scan throttling stays on (`WifiManager.setScanThrottleEnabled` needs `NETWORK_SETTINGS`) and WiFi scanning pauses in deep doze
+- Longer BLE scan windows (60 s scan, 1 s gap). This is chosen from the privilege mode; no BLE code path uses `BLUETOOTH_PRIVILEGED` itself
+- Privileged telephony features (`service/telephony/`) run, because they check the granted permission rather than the mode. The app still classifies the install as System, not OEM (OEM needs the platform signature)
+- SatelliteManager listeners hold the permission, but a priv-app that is not platform-signed is subject to hidden-API enforcement and the reflective calls may be refused
 
 ### OEM Mode (platform-signed)
-- All privileged permissions in the manifest are granted by signature
-- Runtime permission wizard is skipped **only if the core runtime permissions are actually granted** (normally via `default-permissions-flockyou.xml`); otherwise the normal permission flow runs
-- WiFi throttle bypass and continuous BLE scanning
-- Privileged telephony for IMSI-catcher detection (`READ_PRIVILEGED_PHONE_STATE`, `READ_PRECISE_PHONE_STATE`, `MODIFY_PHONE_STATE`, `READ_CELL_BROADCASTS`)
+- Every privileged or signature permission the manifest requests is granted by the platform signature. `READ_CELL_BROADCASTS` is a runtime permission and is granted only through `default-permissions-flockyou.xml`
+- Runtime permission wizard is skipped **only if the core runtime permissions are actually granted** (normally via `default-permissions-flockyou.xml`); otherwise the normal permission flow runs. (The same check applies in System mode)
+- The scanning service is enabled and auto-started by default (on process start and at boot) until the user stops it (`BootReceiver.initializeOemDefaults`)
+- WiFi throttle bypass: while scanning, the app calls `WifiManager.setScanThrottleEnabled(false)`. This is the **device-wide** setting (the same one as Developer options > "Wi-Fi scan throttling"); the previous value is saved and restored when scanning stops
+- Longer BLE scan windows (60 s scan, 1 s gap)
+- Privileged telephony for cellular anomaly detection (`service/telephony/OemTelephonyMonitor.kt`): modem security events (null/weak cipher, identifier disclosure; `READ_PRIVILEGED_PHONE_STATE`), registration rejects, barring and physical channel config (`READ_PRECISE_PHONE_STATE`), optional temporary 2G lockout (`MODIFY_PHONE_STATE`), emergency-alert plausibility checks (`READ_CELL_BROADCASTS`). The app does not read the device's own IMEI/IMSI in the scanning path
 - SatelliteManager listeners (modem state, NTN signal strength, provisioning, enablement) via `SATELLITE_COMMUNICATION`; a live satellite modem link reported by the platform is treated as authoritative
 - WiFi scanning in deep doze: while the device is idle `WifiManager.startScan()` is refused for every caller, so a privileged install that holds `NETWORK_SETTINGS` scans through the `android.net.wifi.WifiScanner` system API instead (`scanner/system/WifiScannerIdleBridge.kt`, policy in `service/WifiIdleScanPolicy.kt`, at most one scan per 30 s). Without that grant (sideload, or a priv-app that is not platform-signed) WiFi scanning pauses until idle ends
-- Real-time modem access via Shannon diagnostics (`OEM_FEATURE_SHANNON_DIAG_ENABLED`): experimental. The image must give the app read **and write** access to `/dev/umts_dm0` (own SELinux type for the node, matching rules for the vendor modem services, node mode `0666`); no detection from it has been confirmed on a device yet (see `oem/SHANNON_INTEGRATION.md`)
-- WiFi monitor-mode capture (`OEM_FEATURE_WIFI_MONITOR_ENABLED`): raw 802.11 frames from a sniffer daemon the image must ship, over the local socket `/dev/socket/chaos_wifi_monitor`. No Android permission is involved; without the daemon the app reports "not available on this system image" and keeps normal WiFi scanning. The capture switch has no settings UI yet: the OEM manifest overlay adds `com.flockyou.monitor.WifiMonitorShellReceiver` (action `com.flockyou.SET_WIFI_MONITOR`, guarded by `android.permission.DUMP`) to set it from `adb shell`. The same daemon carries the one transmit feature, the WiFi presence check, behind the active-probe authorization. Contract: `docs/WIFI_MONITOR_DAEMON.md`
+- Real-time modem access via Shannon diagnostics (`OEM_FEATURE_SHANNON_DIAG_ENABLED`): experimental. The image must give the platform app domain read **and write** access to `/dev/umts_dm0` (own SELinux type for the node, matching rules for the vendor modem services, node mode `0666`). On a Pixel 9 Pro XL NAS messages are decoded when the vendor `dmd` daemon is stopped; no SDM anomaly rule has fired on a device yet (see `oem/SHANNON_INTEGRATION.md`)
+- WiFi monitor-mode capture (`OEM_FEATURE_WIFI_MONITOR_ENABLED`): raw 802.11 frames from a sniffer daemon the image must ship, over the local socket `/dev/socket/chaos_wifi_monitor`. No Android permission is involved (the image's SELinux policy decides which app domains may connect); without the daemon the app reports "not available on this system image" and keeps normal WiFi scanning. The capture switch has no settings UI yet: the OEM manifest overlay adds `com.flockyou.monitor.WifiMonitorShellReceiver` (action `com.flockyou.SET_WIFI_MONITOR`, guarded by `android.permission.DUMP`) to set it from `adb shell`. The same daemon carries the one transmit feature, the WiFi presence check, behind the active-probe authorization. Contract: `docs/WIFI_MONITOR_DAEMON.md`
 - Process persistence: **opt-in**. `android:persistent` is declared only by the OEM manifest overlay and only when built with `-POEM_PERSISTENT_PROCESS=true` (default `false`). The app reports "Persistent Process" only when the installed app really carries `FLAG_PERSISTENT`. Without it, the Doze exemption in `sysconfig-flockyou.xml` is what keeps the scanning service from being throttled
 - Pre-unlock (direct boot) BLE capture: **skeleton, disabled** (`OEM_FEATURE_DIRECT_BOOT_SCAN_ENABLED=false`). See "Direct boot capture" below before enabling
 
 ### Privileged permissions requested
 
-Every one of these must be in the privapp allowlist (`system/privapp-permissions-flockyou.xml`, which is also the template for `./gradlew generateOemSystemFiles`):
+All of these are in the privapp allowlist (`system/privapp-permissions-flockyou.xml`, which is also the template for `./gradlew generateOemSystemFiles`). On images that enforce the allowlist (user builds), every permission with `privileged` in its protection level must be listed there for a priv-app, or the device does not boot.
 
-| Permission | Used for |
-|------------|----------|
-| `BLUETOOTH_PRIVILEGED` | Continuous BLE scanning |
-| `PEERS_MAC_ADDRESS`, `LOCAL_MAC_ADDRESS` | Real MAC addresses |
-| `READ_PRIVILEGED_PHONE_STATE` | IMEI/IMSI, privileged telephony reads |
-| `READ_PRECISE_PHONE_STATE` | Precise data/call state, physical channel config, registration failures |
-| `MODIFY_PHONE_STATE` | OEM cellular hardening controls (e.g. allowed network types) |
-| `READ_CELL_BROADCASTS` | Reading cell-broadcast (WEA/CMAS/ETWS) history to correlate alerts with cell anomalies |
-| `CONNECTIVITY_INTERNAL`, `NETWORK_SETTINGS` | WiFi scan-throttle control; `NETWORK_SETTINGS` also allows WiFi scans through `WifiScanner` while the device is in deep doze |
-| `WATCH_APPOPS` | Device Integrity: name the app that is using the microphone or camera |
-| `SCHEDULE_EXACT_ALARM` | Exact alarms for the service restart (`ServiceRestartReceiver`). Requested as a normal manifest permission, but its protection level includes `privileged`, so a priv-app must allowlist it |
-| `SATELLITE_COMMUNICATION` | SatelliteManager listeners |
-| `PERSISTENT_ACTIVITY`, `START_ACTIVITIES_FROM_BACKGROUND` | Full-screen emergency alert from the background |
+| Permission | Protection level | Used for |
+|------------|------------------|----------|
+| `BLUETOOTH_PRIVILEGED` | signature\|privileged | Only privilege-mode detection; no BLE code path uses it |
+| `PEERS_MAC_ADDRESS` | signature\|setup\|role | Only reported ("Real MAC addresses" row); no code path uses it. Not granted to a priv-app |
+| `LOCAL_MAC_ADDRESS` | signature\|privileged | Only privilege-mode detection; no code path uses it |
+| `READ_PRIVILEGED_PHONE_STATE` | signature\|privileged\|role | Modem security events; reading the allowed network types for the 2G lockout |
+| `READ_PRECISE_PHONE_STATE` | signature\|privileged | Precise data/call state, physical channel config, registration failures |
+| `MODIFY_PHONE_STATE` | signature\|privileged\|role | OEM cellular hardening controls (e.g. allowed network types) |
+| `CONNECTIVITY_INTERNAL` | signature\|privileged | Requested for WiFi scan-throttle control, but the code only needs `NETWORK_SETTINGS` |
+| `NETWORK_SETTINGS` | signature | WiFi scan-throttle control; WiFi scans through `WifiScanner` in deep doze. Not granted to a priv-app |
+| `WATCH_APPOPS` | signature\|privileged | Device Integrity: name the app that is using the microphone or camera |
+| `SCHEDULE_EXACT_ALARM` | signature\|privileged\|appop | Exact alarms for the service restart (`ServiceRestartReceiver`). A priv-app must allowlist it |
+| `SATELLITE_COMMUNICATION` | signature\|privileged\|role | SatelliteManager listeners |
+| `START_ACTIVITIES_FROM_BACKGROUND` | signature\|privileged\|… | Full-screen emergency alert from the background |
+
+Also in the allowlist but not privileged: `READ_CELL_BROADCASTS` is a runtime (dangerous) permission, granted by `default-permissions-flockyou.xml`, not by the allowlist; `PERSISTENT_ACTIVITY` is a deprecated `normal` permission that has no effect and is not used by any code.
 
 `INTERACT_ACROSS_USERS`, `MANAGE_USERS` and `PACKAGE_USAGE_STATS` are **no longer requested** (no code used them); remove them from any allowlist copied from an older release.
 
@@ -93,7 +100,7 @@ All of these are declared in `app/src/main/AndroidManifest.xml`; there is no sep
 
 `scripts/check-privapp-allowlist.py` compares the allowlist with the manifest.
 
-`MODIFY_PHONE_STATE` and `READ_CELL_BROADCASTS` are signature|privileged. The code that uses them checks the grant first and falls back, so a pre-signed (non-platform) build that is denied them still runs.
+The code that uses `MODIFY_PHONE_STATE`, `READ_PRIVILEGED_PHONE_STATE`, `READ_PRECISE_PHONE_STATE` and `READ_CELL_BROADCASTS` checks the grant first and falls back, so a build that is denied them still runs.
 
 ### OEM feature flags
 
@@ -143,58 +150,27 @@ It is **off by default and must stay off for now**:
 
 ### A note on `.debug` builds
 
-The `debug` build type appends `.debug` to the application ID. `oemDebug` / `systemDebug` therefore install as `com.flockyou.debug`, which the allowlist, default-permissions and sysconfig files (all keyed on `com.flockyou`) do not match: such a build gets no privileged permissions. Put release builds in system images.
+The `debug` build type appends `.debug` to the application ID. `oemDebug` / `systemDebug` therefore install as `com.flockyou.debug`, which the allowlist, default-permissions and sysconfig files (all keyed on `com.flockyou`) do not match: on an image that enforces the allowlist such a priv-app stops the device from booting, and elsewhere it gets no privileged permissions. Debug APKs are also debuggable, which lets anyone with adb run code with the app's permissions. Put release builds in system images.
 
-## System App Installation
+## System App Installation (writable system partition only)
 
-### 1. Build the System APK
+Pushing files into a system partition needs `adb root` and `adb remount`, i.e. a `userdebug`/`eng` build with verity disabled. It is **not possible on a locked `user` build** (GrapheneOS, ChaOS, stock Pixel): there the app has to be built into the image (see "GrapheneOS Integration"). The privapp and default-permissions files must sit on the same partition as the APK.
 
 ```bash
 ./gradlew assembleSystemRelease
-```
+# sign app-system-release-unsigned.apk with your release key first (apksigner) -> app-system-release.apk
 
-### 2. Install Permission Whitelist
-
-Copy the permission whitelist file to the device:
-
-```bash
-# For Android 10 and earlier
-adb push system/privapp-permissions-flockyou.xml /system/etc/permissions/
-
-# For Android 11+
-adb push system/privapp-permissions-flockyou.xml /system_ext/etc/permissions/
-```
-
-> The allowlist must list **every** signature|privileged permission the manifest requests (including `SATELLITE_COMMUNICATION`). On `user` builds a priv-app that requests one that is not allowlisted stops the device from booting.
-
-### 3. Install the APK
-
-```bash
-# For Android 10 and earlier
-# (sign app-system-release-unsigned.apk with your release key first, e.g. apksigner -> app-system-release.apk)
-adb push app/build/outputs/apk/system/release/app-system-release.apk /system/priv-app/FlockYou/FlockYou.apk
-
-# For Android 11+
+adb root && adb remount
+adb shell mkdir -p /system_ext/priv-app/FlockYou
 adb push app/build/outputs/apk/system/release/app-system-release.apk /system_ext/priv-app/FlockYou/FlockYou.apk
-```
-
-### 4. Set Permissions
-
-```bash
-# Set correct permissions
-adb shell chmod 644 /system/priv-app/FlockYou/FlockYou.apk
-adb shell chmod 644 /system/etc/permissions/privapp-permissions-flockyou.xml
-
-# For Android 11+
-adb shell chmod 644 /system_ext/priv-app/FlockYou/FlockYou.apk
-adb shell chmod 644 /system_ext/etc/permissions/privapp-permissions-flockyou.xml
-```
-
-### 5. Reboot
-
-```bash
+adb push system/privapp-permissions-flockyou.xml /system_ext/etc/permissions/
+adb push system/default-permissions-flockyou.xml /system_ext/etc/default-permissions/
+adb push system/sysconfig-flockyou.xml /system_ext/etc/sysconfig/
+adb shell chmod 644 /system_ext/priv-app/FlockYou/FlockYou.apk /system_ext/etc/permissions/privapp-permissions-flockyou.xml
 adb reboot
 ```
+
+> The allowlist must list **every** permission with `privileged` in its protection level that the manifest requests (including `SATELLITE_COMMUNICATION` and `SCHEDULE_EXACT_ALARM`). On `user` builds a priv-app that requests one that is not allowlisted stops the device from booting.
 
 ## GrapheneOS Integration
 
@@ -202,13 +178,15 @@ Pre-built integration files are available in the `system/` directory:
 
 | File | Purpose |
 |------|---------|
-| `system/Android.bp` | Soong build system module (recommended) |
-| `system/Android.mk` | Legacy Make build system module (use **instead of** `Android.bp`, never alongside it — both define module `FlockYou`) |
-| `system/flockyou.mk` | Device makefile include |
+| `system/Android.bp` | Soong module `FlockYou` (`android_app_import`, `privileged`, `system_ext_specific`, `certificate: "platform"`) plus the three XML files as `prebuilt_etc` |
+| `system/Android.mk` | Legacy Make module (use **instead of** `Android.bp`, never alongside it — both define module `FlockYou`). Not usable on soong-only trees such as Android 17 GrapheneOS |
+| `system/flockyou.mk` | Adds `FlockYou` to `PRODUCT_PACKAGES` |
 | `system/integrate-grapheneos.sh` | Automated integration script |
-| `system/privapp-permissions-flockyou.xml` | Privileged permissions whitelist |
-| `system/default-permissions-flockyou.xml` | Runtime permissions pre-grant (location, Bluetooth, phone state, microphone, notifications) |
+| `system/privapp-permissions-flockyou.xml` | Privileged permissions allowlist |
+| `system/default-permissions-flockyou.xml` | Runtime permissions pre-grant (location, Bluetooth, nearby WiFi, phone state, cell broadcasts, microphone, notifications) |
 | `system/sysconfig-flockyou.xml` | Doze / App Standby exemption (`allow-in-power-save`) |
+
+With these files the app is installed to `/system_ext/priv-app/FlockYou/`.
 
 ### Quick Integration (Automated)
 
@@ -246,7 +224,7 @@ cp system/sysconfig-flockyou.xml ~/grapheneos/vendor/flockyou/
 cp app/build/outputs/apk/oem/release/app-oem-release-unsigned.apk ~/grapheneos/vendor/flockyou/FlockYou.apk
 ```
 
-#### 2. Add to device.mk
+#### 2. Add to the product makefile
 
 ```makefile
 # Option A: Include the makefile
@@ -266,17 +244,21 @@ m
 
 ### Platform Signing (OEM Mode)
 
-For maximum privileges (IMEI/IMSI access), the APK must be signed with the device's platform certificate. The `Android.bp` uses `certificate: "platform"` by default, which signs during the ROM build.
+OEM mode needs the APK signed with the image's platform certificate. With `certificate: "platform"` the build signs the APK with the tree's platform key; GrapheneOS release signing (`script/generate-release.sh`, i.e. `sign_target_files_apks`) then re-signs it with the release platform key of each device. Ship the APK unsigned (or signed: `android_app_import` replaces the signature).
 
-To manually sign an APK with platform keys:
+To sign an APK with platform keys by hand (e.g. to install an update over adb on a device whose image already contains the app):
 
 ```bash
+zipalign -f -p 4 app-oem-release-unsigned.apk aligned.apk
+
 # Using AOSP signing tools
-java -jar signapk.jar platform.x509.pem platform.pk8 app-oem-release-unsigned.apk app-oem-release.apk
+java -jar signapk.jar platform.x509.pem platform.pk8 aligned.apk app-oem-release.apk
 
 # Using apksigner
-apksigner sign --ks platform.keystore --ks-key-alias platform app-oem-release.apk
+apksigner sign --key platform.pk8 --cert platform.x509.pem --out app-oem-release.apk aligned.apk
 ```
+
+On GrapheneOS an out-of-band update to a system app also needs fs-verity: sign with `--v4-signing-enabled true` and install the APK and its `.idsig` in one `pm install-create` / `install-write` / `install-commit` session (see ChaOS `./chaos app push` below).
 
 ### Pre-signed APK (System Mode)
 
@@ -287,15 +269,28 @@ If you prefer to use a pre-signed APK (with your own release key), modify `Andro
 + presigned: true,
 ```
 
-A presigned priv-app is not platform-signed, so it runs in System mode and receives only the privileged permissions listed in `privapp-permissions-flockyou.xml`. Signature-only permissions (e.g. `NETWORK_SETTINGS`) are not granted.
+A presigned priv-app is not platform-signed, so it runs in System mode and receives only the privileged permissions listed in `privapp-permissions-flockyou.xml`. Signature-only permissions (`NETWORK_SETTINGS`, `PEERS_MAC_ADDRESS`) are not granted.
+
+### Worked example: ChaOS
+
+ChaOS (a GrapheneOS fork, Android 17, soong-only build) does not use the files in `system/`. Its `./chaos app add` generates the integration from the APK itself (`branding/apps.py`):
+
+```bash
+./chaos app add FlockYou-oem-v<version>.apk --name FlockYou --grant-runtime --power-save-allowlist
+# --cert platform (default) | presigned; --no-privileged installs to /product/app
+```
+
+This writes `vendor/chaos/apps/FlockYou/` (`app.json`, the APK, and generated `privapp-permissions.xml`, `default-permissions.xml`, `sysconfig.xml`) and regenerates `vendor/chaos/apps/Android.bp` and `apps.mk`. The module `ChaOS_FlockYou` is an `android_app_import` with `certificate: "platform"`, `privileged: true`, `product_specific: true` and `dex_preopt` disabled, installed to `/product/priv-app/ChaOS_FlockYou/`. Differences from this repo's files: the allowlist lists **every** permission the APK requests (so a missing entry cannot cause a boot loop), `--grant-runtime` pre-grants every runtime permission the APK requests (including `CAMERA`), and the Doze exemption is `/product/etc/sysconfig/chaos-com.flockyou.xml`. Debuggable APKs are refused.
+
+`./chaos app push FlockYou --apk <apk>` signs an APK with the connected device's platform key (v4 signature included) and installs it over adb as an update to the system app in `/data`; `./chaos app revert FlockYou` removes the update. Shannon access is the build option `SHANNON_DIAG=1` (`remote/shannon.sh`: node type `chaos_shannon_diag_device`, mode 0666, access for platform app domains), and the vendor DM daemon is controlled by `DMD` / `persist.chaos.dmd`. WiFi monitor mode is `WIFI_MONITOR=1` (Pixel 9 family: daemon `chaos_wifimon` in `vendor/chaos/wifimon`, socket `/dev/socket/chaos_wifi_monitor`, clients limited to platform-signed app domains). See the ChaOS README ("Customize", "Shannon modem diagnostics", "Wi-Fi monitor mode").
 
 ## CalyxOS / LineageOS Integration
 
-The same integration files work for CalyxOS and LineageOS. Use the automated script or manual process described above.
+Not tested. The `Android.bp` module and XML files are plain AOSP Soong / sysconfig and should apply to other AOSP-based trees; check the target's partition layout and allowlist enforcement.
 
 ## Runtime Detection
 
-The app automatically detects its privilege level at runtime:
+The app detects its privilege level at runtime (`privilege/PrivilegeMode.kt`). OEM requires a platform signature **and** a granted `READ_PRIVILEGED_PHONE_STATE`; System is any other system/priv-app install (or one holding `PEERS_MAC_ADDRESS`, `BLUETOOTH_PRIVILEGED` or `LOCAL_MAC_ADDRESS`); everything else is Sideload.
 
 ```kotlin
 // Check current mode
@@ -306,48 +301,40 @@ when (mode) {
     is PrivilegeMode.OEM -> // Platform-signed OEM app
 }
 
-// Check capabilities
-val capabilities = ScannerFactory.getInstance(context).getCapabilities()
-if (capabilities.canDisableWifiThrottling) {
-    // WiFi throttling can be disabled
+if (mode.canDisableWifiThrottling) {
+    // System mode: only when NETWORK_SETTINGS is granted; OEM mode: always true
 }
-if (capabilities.hasPrivilegedPhoneAccess) {
-    // IMEI/IMSI access available
+if (mode.hasPrivilegedPhoneAccess) {
+    // OEM mode only (System mode reports false even when the permission is granted)
 }
 ```
+
+`ScannerFactory.getInstance(context).getCapabilities()` returns the same values as a `ScannerCapabilities` object.
 
 ## Scanner Architecture
 
-The app uses a factory pattern to create appropriate scanners based on the detected privilege level:
+`scanner/ScannerFactory.kt` defines `IWifiScanner`, `IBluetoothScanner` and `ICellularScanner` with Standard (sideload) and System (system/OEM) implementations, bound in `di/AppModule.kt`. Nothing in the running app injects them (test mode's mock scanners implement the same interfaces), so the scanning service does **not** use them.
 
-```
-┌─────────────────────────────────────────────────────────────┐
-│                     ScannerFactory                          │
-│                                                             │
-│  ┌─────────────┐    ┌─────────────┐    ┌─────────────┐     │
-│  │ IWifiScanner│    │IBluetoothScanner│ │ICellularScanner│  │
-│  └──────┬──────┘    └──────┬──────┘    └──────┬──────┘     │
-│         │                  │                  │             │
-│    ┌────┴────┐        ┌────┴────┐        ┌────┴────┐       │
-│    │         │        │         │        │         │       │
-│ Standard  System   Standard  System   Standard  System     │
-│ Scanner   Scanner  Scanner   Scanner  Scanner   Scanner    │
-│    │         │        │         │        │         │       │
-│    └────┬────┘        └────┬────┘        └────┬────┘       │
-│         │                  │                  │             │
-│  Sideload Mode       System/OEM Mode    System/OEM Mode    │
-└─────────────────────────────────────────────────────────────┘
-```
+What the running service uses:
+
+| Concern | Code | Behaviour by mode |
+|---------|------|-------------------|
+| WiFi throttle bypass and scan interval | `scanner/ScannerModeHelper.kt`, `service/WifiScanController.kt` | With `NETWORK_SETTINGS`: throttle off while scanning, interval capped at 10 s; otherwise the configured interval under the platform throttle |
+| WiFi in deep doze | `scanner/system/WifiScannerIdleBridge.kt`, `service/WifiIdleScanPolicy.kt` | With `NETWORK_SETTINGS`: `WifiScanner`, at most every 30 s; otherwise paused |
+| BLE timing | `service/ScanningServiceScanLoop.kt` | System/OEM: 60 s scan, 1 s gap; Sideload: 25 s / 5 s |
+| Privileged telephony | `service/telephony/OemTelephonyMonitor.kt` | Started for System/OEM; each feature checks its permission |
 
 ## Verification
 
 The Settings screen has no row that shows the build mode or privilege level. After installation, check from the shell:
 
 ```bash
-# versionName ends in -system or -oem for those flavors
-adb shell dumpsys package com.flockyou | grep versionName
+# versionName ends in -system or -oem; codePath shows the image copy and any update in /data
+adb shell dumpsys package com.flockyou | grep -E "versionName|codePath"
 # privileged permissions actually granted
 adb shell dumpsys package com.flockyou | grep -E "BLUETOOTH_PRIVILEGED|NETWORK_SETTINGS|READ_PRIVILEGED_PHONE_STATE"
+# OEM mode, while scanning: device-wide throttle switched off
+adb shell dumpsys wifi | grep wifi_scan_throttle_enabled
 ```
 
 `MainActivity` logs `Privilege mode detected: ...` and `Build mode: ...` at info level at start-up; release builds strip info and debug log calls (`app/proguard-rules.pro`), so those lines appear in debug builds only.
@@ -365,33 +352,26 @@ Log.d("FlockYou", summary.toDisplayString())
 
 If privileged permissions aren't granted:
 
-1. Verify the privapp-permissions XML is in the correct location
-2. Check the package name matches exactly
-3. Ensure the APK is in priv-app, not regular app directory
-4. Check logcat for permission denial messages:
+1. Verify the privapp-permissions XML is in `etc/permissions/` of the same partition as the APK
+2. Check the package name matches exactly (no `.debug` suffix)
+3. Ensure the APK is in priv-app, not the regular app directory
+4. Permissions that are `signature` only (`NETWORK_SETTINGS`, `PEERS_MAC_ADDRESS`) need the platform signature; the allowlist cannot grant them
+5. Check logcat for permission denial messages:
    ```bash
    adb logcat | grep -i "permission\|flockyou"
    ```
 
 ### WiFi Throttling Not Disabled
 
-The bypass is wired into the scanning service and needs `NETWORK_SETTINGS` (platform signature). If scans are still throttled:
+The bypass needs API 30+ and `NETWORK_SETTINGS` (platform signature). `WifiManager.setScanThrottleEnabled` is a system API the app calls by reflection:
 
-The hidden API `setScanThrottleEnabled` may not be available on all ROMs:
+1. Check `NETWORK_SETTINGS` is granted (see Verification)
+2. If the method is missing on the ROM, the app logs `setScanThrottleEnabled method not available` and keeps scanning under the platform throttle
+3. `adb shell dumpsys wifi | grep wifi_scan_throttle_enabled` shows the current state (on Android 11+ it is not stored in `settings global`)
 
-1. Check if the method exists via reflection
-2. Some ROMs remove or rename this method
-3. Fallback behavior continues with throttled scanning
+### BLE Scan Gaps
 
-### BLE Duty Cycling Still Active
-
-Continuous BLE scanning is wired into the scanning service for system/OEM installs.
-
-Without BLUETOOTH_PRIVILEGED, the OS will still duty-cycle scans:
-
-1. Verify BLUETOOTH_PRIVILEGED is in the whitelist
-2. Check it's actually granted: `dumpsys package com.flockyou | grep BLUETOOTH`
-3. Some ROMs may override this behavior
+System/OEM installs scan in 60 s windows with 1 s gaps; sideload installs in 25 s windows with 5 s gaps. Battery-adaptive mode and boost mode scale these values. The choice depends only on the detected privilege mode, not on `BLUETOOTH_PRIVILEGED`.
 
 ## Security Considerations
 
@@ -403,50 +383,45 @@ Installing Flock You as a system or OEM app creates a security trade-off:
 
 | Capability | Benefit (Detection) | Risk (If Compromised) |
 |------------|---------------------|----------------------|
-| `BLUETOOTH_PRIVILEGED` | Continuous BLE scanning without duty cycling | Could enumerate all nearby Bluetooth devices continuously |
-| `READ_PRIVILEGED_PHONE_STATE` | IMEI/IMSI access for IMSI catcher detection | Could exfiltrate device identifiers for tracking |
-| `PEERS_MAC_ADDRESS` / `LOCAL_MAC_ADDRESS` | Real MAC addresses for accurate device fingerprinting | Could deanonymize the device on networks |
-| `NETWORK_SETTINGS` (with `CONNECTIVITY_INTERNAL`) | Disable WiFi scan throttling; WiFi scans in deep doze | Could perform aggressive network reconnaissance |
+| `READ_PRIVILEGED_PHONE_STATE` / `READ_PRECISE_PHONE_STATE` | Modem security events, registration rejects | Could read device and subscriber identifiers (IMEI/IMSI) |
+| `MODIFY_PHONE_STATE` | Temporary 2G lockout | Could change radio settings |
+| `NETWORK_SETTINGS` (with `CONNECTIVITY_INTERNAL`) | Disable WiFi scan throttling; WiFi scans in deep doze | Could change network configuration and scan aggressively |
 | `WATCH_APPOPS` | Name the app using the microphone or camera | Could observe which apps use sensors and when |
-| `PERSISTENT_ACTIVITY` | Reliable background detection | Harder to stop if compromised |
 | `START_ACTIVITIES_FROM_BACKGROUND` | Alert user immediately | Could launch phishing overlays |
-| Platform signature | Full hidden API access, modem interaction | Complete device compromise potential |
+| `QUERY_ALL_PACKAGES` (all modes) | Device Integrity monitoring-app audit | Sees every installed app |
+| Platform signature | Signature permissions, hidden-API exemption, `platform_app` SELinux domain (Shannon node and monitor socket on images that allow it) | Raw modem diagnostics and commands, WiFi monitor mode, every permission granted to the platform certificate |
 
 ### Attack Surface by Installation Mode
 
 #### Sideload Mode (Lowest Risk)
 ```
 Attack Surface: Application sandbox only
-Compromise Impact: Limited to app's data directory
-Recovery: Uninstall app, clear data
+Compromise Impact: Limited to app's data directory and granted runtime permissions
+Recovery: Uninstall app
 ```
 - No privileged permissions
 - Subject to all Android security restrictions
-- Cannot access hardware identifiers
 - Standard app sandboxing applies
 
 #### System Mode (Medium Risk)
 ```
 Attack Surface: Privileged app permissions
-Compromise Impact: Access to privileged APIs, persistent installation
-Recovery: Factory reset or reflash system partition
+Compromise Impact: Access to privileged APIs, installation in the OS image
+Recovery: Disable / uninstall for the user, or ship an image without it
 ```
-- Pre-granted privileged permissions
-- Survives app data clear (must be disabled via ADB or root)
-- Access to protected broadcasts
-- Can read some hardware identifiers
+- Pre-granted privileged permissions, including device identifiers via `READ_PRIVILEGED_PHONE_STATE`
+- Survives app data clear and factory reset (the APK is part of the image); can be disabled per user via adb
 
 #### OEM Mode (Highest Risk)
 ```
-Attack Surface: Platform-level trust
-Compromise Impact: Full device compromise, potential persistence across factory reset
-Recovery: Full reflash of all partitions
+Attack Surface: Platform certificate trust
+Compromise Impact: Everything the platform certificate grants
+Recovery: Ship an image without the app
 ```
-- Platform signature grants implicit trust
-- Can access all hidden APIs
-- Can interact directly with hardware (modem, radios)
-- May survive factory reset if in system partition
-- Equivalent trust level to core Android components
+- Platform signature grants all signature permissions it requests and exempts it from hidden-API enforcement
+- Runs under its own app uid in the `platform_app` SELinux domain (not as `system`), so it cannot modify verified-boot partitions
+- On images that allow it, direct access to the modem diagnostic node and WiFi monitor mode
+- Survives factory reset (the APK is part of the image; its data is wiped)
 
 ### Specific Risk Scenarios
 
@@ -459,7 +434,6 @@ Impact: Attacker gains whatever privileges the app has
 **Mitigations**:
 - Verify SLSA attestation on all APKs: `gh attestation verify FlockYou-<flavor>-v<version>.apk --owner MaxwellDPS`
 - Build from source and audit changes
-- Use reproducible builds when possible
 - Pin dependency versions in build.gradle
 
 #### 2. Compromised Update
@@ -469,20 +443,19 @@ Vector: Compromised signing key, or sideloaded malicious APK with same package n
 Impact: Privilege escalation if update has higher privileges
 ```
 **Mitigations**:
-- System apps cannot be updated by user-installed APKs (signature mismatch)
-- Platform-signed apps can only be updated by platform-signed APKs
-- Disable "Install from unknown sources" on production devices
+- An update to a system app must carry the same signature as the image copy
+- Platform-signed apps can only be updated by platform-signed APKs; protect the platform key
+- On GrapheneOS an out-of-band system-app update also needs a matching fs-verity signature (`.idsig`)
 - Use verified boot to detect system partition modifications
 
 #### 3. Data Exfiltration
 **Risk**: App collects sensitive data and sends it to attacker
 ```
 Vector: Malicious code in app, or compromised network library
-Impact: Location history, device identifiers, nearby device information leaked
+Impact: Location history, cell history, nearby device information leaked
 ```
 **Mitigations**:
-- Audit network permissions and traffic
-- App requests no INTERNET permission beyond what's needed
+- The app requests `INTERNET` (map tiles, AI model and OUI database downloads, Tor check). The endpoints are the `URL_*` build fields in `app/build.gradle.kts`
 - Use network monitoring to detect unexpected connections
 - Review source code for data collection patterns
 
@@ -493,7 +466,6 @@ Vector: IPC vulnerabilities, intent injection, or confused deputy attacks
 Impact: Attacker gains access beyond app's intended scope
 ```
 **Mitigations**:
-- App exports minimal components (check AndroidManifest.xml)
 - ContentProviders are not exported
 - Exported components to review (`app/src/main/AndroidManifest.xml`): `MainActivity` (launcher); `BootReceiver` and the nuke `BootWatcher` and `SimStateReceiver`, exported without a permission to receive system broadcasts; `FlockYouCarAppService` for Android Auto; the widget providers `StatusWidgetProvider` and `CompactStatusWidgetProvider`; and the Quick Settings tiles `QuickWipeTileService`, `ScanToggleTileService` and `ThreatStatusTileService`, which require `BIND_QUICK_SETTINGS_TILE`. The OEM flavor adds `WifiMonitorShellReceiver`, exported and guarded by `android.permission.DUMP`. `ServiceRestartJobService` is not exported and requires `BIND_JOB_SERVICE`
 
@@ -504,50 +476,40 @@ Impact: Attacker gains access beyond app's intended scope
 1. **Audit the code** before including in your build:
    ```bash
    # Review all permissions requested
-   aapt dump permissions app-oem-release.apk
+   aapt2 dump permissions app-oem-release-unsigned.apk
 
    # Check exported components
-   aapt dump xmltree app-oem-release.apk AndroidManifest.xml | grep -i export
+   aapt2 dump xmltree --file AndroidManifest.xml app-oem-release-unsigned.apk | grep -i export
 
-   # Verify no unexpected network endpoints
-   grep -r "http" app/src/main/java/
+   # Network endpoints
+   grep -n "URL_" app/build.gradle.kts gradle.properties
    ```
 
 2. **Use System mode instead of OEM** unless you specifically need:
-   - IMEI/IMSI access for enhanced IMSI catcher detection
-   - Direct modem interaction
-   - Full hidden API access
+   - WiFi scan-throttle bypass and deep-doze WiFi scanning (`NETWORK_SETTINGS`)
+   - Shannon diagnostics or WiFi monitor mode
+   - SatelliteManager listeners without hidden-API refusals
 
-3. **Restrict permissions further** by modifying the whitelist. Do not simply delete entries: on `user` builds a privileged permission that the manifest requests but the allowlist neither grants nor denies stops the device from booting. Use `<deny-permission>` for each one you withhold:
+3. **Restrict permissions further** (System mode only) by modifying the allowlist. A platform-signed app gets these permissions from its signature, so the allowlist cannot restrict an OEM install. Do not simply delete entries: on `user` builds a privileged permission that the manifest requests but the allowlist neither grants nor denies stops the device from booting. Use `<deny-permission>` for each one you withhold:
    ```xml
-   <!-- Minimal whitelist for detection without sensitive access -->
+   <!-- Minimal allowlist for detection without telephony / sensor access -->
    <privapp-permissions package="com.flockyou">
        <permission name="android.permission.BLUETOOTH_PRIVILEGED"/>
        <permission name="android.permission.CONNECTIVITY_INTERNAL"/>
        <permission name="android.permission.SCHEDULE_EXACT_ALARM"/>
        <!-- Explicitly deny everything else privileged that the manifest requests -->
        <deny-permission name="android.permission.READ_PRIVILEGED_PHONE_STATE"/>
-       <deny-permission name="android.permission.PEERS_MAC_ADDRESS"/>
        <deny-permission name="android.permission.LOCAL_MAC_ADDRESS"/>
-       <deny-permission name="android.permission.NETWORK_SETTINGS"/>
-       <deny-permission name="android.permission.PERSISTENT_ACTIVITY"/>
        <deny-permission name="android.permission.START_ACTIVITIES_FROM_BACKGROUND"/>
        <deny-permission name="android.permission.READ_PRECISE_PHONE_STATE"/>
        <deny-permission name="android.permission.MODIFY_PHONE_STATE"/>
-       <deny-permission name="android.permission.READ_CELL_BROADCASTS"/>
        <deny-permission name="android.permission.SATELLITE_COMMUNICATION"/>
        <deny-permission name="android.permission.WATCH_APPOPS"/>
    </privapp-permissions>
    ```
+   Runtime permissions (e.g. `READ_CELL_BROADCASTS`, `RECORD_AUDIO`) are controlled by `default-permissions-flockyou.xml`, not by this file.
 
-4. **SELinux policy** (advanced): Create a custom SELinux domain:
-   ```
-   # Restrict network access
-   neverallow flockyou_app { domain -flockyou_app }:tcp_socket *;
-
-   # Restrict file access
-   neverallow flockyou_app system_data_file:file write;
-   ```
+4. **SELinux policy** (advanced): this repository ships no policy that confines the app. A platform-signed app runs in `platform_app`; confining it further would need its own domain via `seapp_contexts`. `neverallow` rules only fail the build if something grants the access; they do not remove access.
 
 #### For End Users
 
@@ -556,10 +518,10 @@ Impact: Attacker gains access beyond app's intended scope
 2. **Verify builds** before installing:
    ```bash
    # Check APK signature
-   apksigner verify --print-certs app-release.apk
+   apksigner verify --print-certs FlockYou-<flavor>-v<version>.apk
 
    # Verify attestation
-   gh attestation verify app-release.apk --owner MaxwellDPS
+   gh attestation verify FlockYou-<flavor>-v<version>.apk --owner MaxwellDPS
    ```
 
 3. **Monitor app behavior**:
@@ -568,7 +530,7 @@ Impact: Attacker gains access beyond app's intended scope
    adb shell dumpsys netstats detail | grep flockyou
 
    # Check what the app is accessing
-   adb shell dumpsys package com.flockyou | grep -A20 "granted=true"
+   adb shell dumpsys package com.flockyou | grep "granted=true"
    ```
 
 4. **Use a dedicated device** for high-risk scenarios rather than your primary phone
@@ -578,7 +540,7 @@ Impact: Attacker gains access beyond app's intended scope
 | If you trust... | Use this mode |
 |-----------------|---------------|
 | Only yourself (build from source, audit code) | OEM with platform signing |
-| The project maintainers and CI/CD | System with PRESIGNED |
+| The project maintainers and CI/CD | System with a presigned APK |
 | No one (maximum caution) | Sideload only |
 
 ### Incident Response
@@ -588,23 +550,14 @@ If you suspect the app has been compromised:
 **Sideload Mode**:
 ```bash
 adb uninstall com.flockyou
-adb shell pm clear com.flockyou  # Clear any residual data
 ```
 
-**System Mode**:
+**System and OEM Mode**:
 ```bash
 adb shell pm disable-user --user 0 com.flockyou
 adb shell pm uninstall -k --user 0 com.flockyou
-# Full removal requires reflashing system partition
-```
-
-**OEM Mode**:
-```bash
-# Cannot be removed without reflashing
-# Factory reset may not be sufficient
-# Reflash system, system_ext, and vendor partitions
-fastboot flash system system.img
-fastboot flash system_ext system_ext.img
+# The image copy stays on the device; full removal needs an image without the app
+# (ChaOS: ./chaos app rm FlockYou, rebuild, install the update)
 ```
 
 ## Data Collection & The Surveillance Paradox
@@ -613,27 +566,29 @@ fastboot flash system_ext system_ext.img
 
 ### What Data Is Collected
 
-The app creates a comprehensive local database of your environment:
+The app keeps a local, encrypted database (`data/repository/Database.kt`):
 
-| Data Type | What's Stored | Retention |
-|-----------|---------------|-----------|
-| **Location** | GPS coordinates attached to detection events when "store location" is on (default on; off in OEM builds) | Detection history: 4 hours, 1, 3, 7 or 30 days (default 3 days) |
-| **Cell Towers** | Cell ID, LAC/TAC, MCC/MNC, signal strength, timestamps | Up to 100 trusted cells |
-| **WiFi Networks** | BSSID, SSID, signal strength, location where seen | Up to 500 network profiles |
-| **Bluetooth Devices** | MAC address, name, service UUIDs, signal strength | Per-detection |
-| **Ultrasonic Events** | Frequency, amplitude, duration, beacon type | Up to 100 events |
-| **Satellite Connections** | Network type, operator, signal, connection history | Up to 1000 events |
-| **RF Environment** | Network density, channel distribution, drone patterns | 60-sample rolling window |
+| Table | What's Stored | Removed by |
+|-------|---------------|------------|
+| `detections` | Detected devices, signal, time; GPS position when "store location" is on (default on; off in OEM builds) | Retention (4 hours, 1, 3, 7 or 30 days; default 3 days), clear, wipe |
+| `drone_flights` | Remote ID flight tracks, operator position | Retention, clear, wipe |
+| `cell_sightings` | Serving cell, signal, timing advance, your position (if "store location" is on); up to 500 per cell / 20,000 total | Retention, clear, wipe |
+| `seen_cell_towers` | Cell ID, LAC/TAC, MCC/MNC, operator, signal range, first/last seen, position (if "store location" is on) | Retention, clear, wipe |
+| `cellular_events` | Cellular timeline and anomalies, position (if "store location" is on) | Retention, clear, wipe |
+| `trusted_cells` | Per-cell sighting counts (a cell is trusted from 5 sightings), with up to 10 positions each, **stored whatever the "store location" setting says** | Not by retention; Quick Wipe, clearing cellular history, ephemeral mode, Emergency Wipe |
+| `own_devices` | Devices the user marked as their own | Not by retention; Quick Wipe, Emergency Wipe |
+
+Further on-disk stores outside the database (remembered WiFi network fingerprints, tyre-sensor history, device-integrity events, saved places, scan captures, cached map tiles) are listed in `data/EphemeralStoredDataPurge.kt`. Ultrasonic, satellite and RF analysis history is held in memory by the service only.
 
 ### The Forensic Risk
 
-**If your device is seized, lost, or forensically examined**, this database reveals:
+**If your device is seized, lost, or forensically examined**, this data can reveal:
 
-- **Everywhere you've been** (location tied to every detection)
-- **Your daily patterns** (trusted cell tower history shows routine)
-- **Networks you've connected to** (WiFi history with locations)
+- **Where you have been** (positions on detections, cell sightings, trusted cells)
+- **Your daily patterns** (trusted cell history shows routine)
+- **Networks near you or joined** (WiFi detections and network fingerprints)
 - **Devices near you** (Bluetooth scan results with timestamps)
-- **Your cellular provider and SIM** (MCC/MNC, and IMEI/IMSI in OEM mode)
+- **Your cellular provider** (MCC/MNC, operator)
 
 This is exactly the kind of data law enforcement, border agents, or adversaries would want.
 
@@ -644,34 +599,30 @@ The detection database is encrypted with SQLCipher. Its passphrase is wrapped by
 ```
 Database: flockyou_database_encrypted (SQLCipher)
 Passphrase: 32 random bytes, stored wrapped with AES/GCM/NoPadding (256-bit key)
-Wrapping key: Android Keystore alias flockyou_db_key_v2, StrongBox when available, TEE otherwise
+Wrapping key: Android Keystore alias flockyou_db_key_v2; StrongBox when available, else TEE, else software-only
 ```
 
 **Current Implementation** (`DatabaseKeyManager` in `data/repository/Database.kt`):
 - Passphrase generated on first launch
-- Wrapping key requested StrongBox-backed, with TEE fallback; it does not require user authentication and does not set `setUnlockedDeviceRequired`, because the database must open in the background and while the device is locked
+- Wrapping key requested StrongBox-backed, falling back to TEE and, as a last resort, a software-only key; it does not require user authentication and does not set `setUnlockedDeviceRequired`, because the database must open in the background and while the device is locked
 - Database encrypted at rest
-- Key accessible whenever app runs
+- Key usable whenever the app runs (after first unlock)
 
 ### Encryption Limitations
 
 | Threat | Protected? | Why |
 |--------|------------|-----|
 | Casual device theft | ✅ Yes | Database file is encrypted |
-| Forensic extraction (locked device) | ✅ Mostly | Requires device unlock or Keystore extraction |
+| Forensic extraction before first unlock | ✅ Yes | File-based encryption plus SQLCipher; the app cannot run |
+| Forensic extraction after first unlock, screen locked | ⚠️ Partial | The key is usable without unlocking, so a tool that gets code execution as the app can decrypt |
 | Forensic extraction (unlocked device) | ❌ No | App can decrypt, so can forensic tools |
 | Device seizure with compelled unlock | ❌ No | Once unlocked, data is accessible |
-| Cellebrite/GrayKey with device unlocked | ❌ No | Can extract decrypted data |
-| Malware on device | ❌ No | Malware runs in same context as app |
-| Cloud backup extraction | ⚠️ Partial | Database excluded from backup, but device state isn't |
+| Malware on device | ❌ No | Malware with the app's privileges can read it |
+| Cloud backup / device transfer | ✅ Yes | `allowBackup="false"`; backup and data-extraction rules exclude all app data |
 
-### Would TPM-Bound Secrets Help?
+### Would Auth-Bound Keys Help?
 
-**Short answer: Marginal improvement, not a solution.**
-
-#### What StrongBox/TPM Could Do
-
-Android devices with hardware security modules (StrongBox on Pixel, Samsung Knox, etc.) can bind keys to:
+**Short answer: Marginal improvement, not a solution.** The key is already hardware-backed where possible; what it lacks is binding to user authentication:
 
 ```kotlin
 // Hypothetical auth-bound key (the app already requests StrongBox; the other
@@ -681,51 +632,32 @@ KeyGenParameterSpec.Builder(...)
     .setUserAuthenticationRequired(true)   // Require unlock
     .setUserAuthenticationValidityDurationSeconds(300) // Re-auth every 5 min
     .setUnlockedDeviceRequired(true)       // Only when device unlocked
-    .setInvalidatedByBiometricEnrollment(true) // Invalidate if biometrics change
 ```
 
-#### TPM Binding Analysis
-
-| Scenario | Without TPM | With TPM Binding | Improvement |
-|----------|-------------|------------------|-------------|
-| Device locked, physical extraction | Key in Keystore | Key in StrongBox | ✅ Harder to extract |
-| Device unlocked, forensic tool | App decrypts | App still decrypts | ❌ No change |
-| Compelled unlock (legal/coercion) | Data accessible | Data accessible | ❌ No change |
-| Chip-off attack | Key extractable | Key hardware-bound | ✅ Significant |
-| Cold boot attack | Possible | Mitigated | ✅ Some improvement |
-| Malware with root | Full access | Still accessible | ❌ No change |
-
-#### Why TPM Isn't a Complete Solution
+Why it doesn't solve the problem:
 
 1. **The app needs to read the data to function**
-   - Detection requires querying historical data (trusted cells, known networks)
+   - Detection queries historical data (trusted cells, seen towers)
    - If the app can read it, forensic tools can too (when device is unlocked)
 
-2. **User authentication window problem**
-   - Can't require auth for every database read (scanning happens every 30 seconds)
-   - Must cache decryption capability, creating a window of vulnerability
+2. **Background service contradiction**
+   - The scanning service runs continuously as a foreground service, also with the screen locked
+   - It needs database access to detect anomalies, so it cannot wait for user authentication
 
-3. **Background service contradiction**
-   - App runs as a foreground service continuously
-   - Can't require biometric auth while screen is off
-   - Service needs database access to detect anomalies
+3. **StrongBox availability**
+   - All GrapheneOS-supported Pixels have StrongBox (Titan M2); other devices may not, and the app then falls back to TEE or software keys
 
-4. **StrongBox availability**
-   - Not all devices have StrongBox
-   - GrapheneOS supports it, but not all targets do
-   - Fallback to software Keystore defeats the purpose
+#### What Actually Helps
 
-#### What Would Actually Help
-
-| Mitigation | Effectiveness | Trade-off |
-|------------|---------------|-----------|
-| **Minimal retention** (4 hours to 3 days) | ✅ High | Less historical anomaly detection |
-| **Manual purge before risk** (Quick Wipe) | ✅ High | Requires user action |
-| **Duress PIN / emergency wipe** (Nuke settings, `OEM_FEATURE_NUKE_ENABLED`) | ✅ High | Complex UX, legal implications |
-| **No location storage** (Privacy setting "store location", off by default in OEM builds) | ✅ Medium | Reduced detection capability |
-| **Ephemeral mode** (Privacy setting; detections kept in RAM only) | ✅ High | No persistence across service restarts |
-| **TPM + short auth window** | ⚠️ Medium | Battery drain, UX friction |
-| **Remote wipe capability** | ⚠️ Medium | Requires network, trust issues |
+| Mitigation | In the app | Trade-off |
+|------------|------------|-----------|
+| **Minimal retention** (4 hours to 3 days) | Privacy settings | Less historical anomaly detection |
+| **Manual purge before risk** (Quick Wipe tile / action) | Yes | Requires user action |
+| **Auto-purge on screen lock** | Privacy setting, default off | Loses history on every lock |
+| **Duress PIN / emergency wipe** (Emergency Wipe settings, `OEM_FEATURE_NUKE_ENABLED`) | Yes | Complex UX, legal implications |
+| **No location storage** ("store location", off by default in OEM builds) | Yes; trusted-cell positions are still kept | Reduced detection capability |
+| **Ephemeral mode** (detections kept in RAM only) | Privacy setting, default off | No persistence across service restarts |
+| **Remote wipe** | Not implemented | — |
 
 ### Recommended Configurations by Threat Model
 
@@ -734,8 +666,8 @@ KeyGenParameterSpec.Builder(...)
 ```
 Retention: 4 hours or 1 day
 Location storage: Disabled
-Pre-crossing routine: Clear all data
-Consider: Ephemeral mode
+Pre-crossing routine: Clear all data (including cellular history)
+Consider: Ephemeral mode, duress PIN
 ```
 
 #### Security Researcher (Testing)
@@ -758,49 +690,17 @@ Location: Keep enabled for anomaly detection
 #### High-Security Deployment (OEM)
 
 ```
-Mode: System (not OEM) unless IMSI detection required
-Retention: 3 days
-SELinux: Custom policy restricting network
+Mode: System (not OEM) unless the OEM-only features are required
+Retention: 3 days (the default in every flavor)
 Audit: Regular log review
 ```
 
-### Implementation Recommendations
+### Privacy Controls (current behaviour)
 
-Items 1 to 3 below already exist in the app in some form (Ephemeral mode and "store location" in `data/PrivacySettings.kt`; duress PIN in `security/DuressAuthenticator.kt` and the Nuke settings), and the default retention is already 3 days for every flavor. The snippets are illustrations, not the app's code.
-
-#### 1. Add Memory-Only Mode
-```kotlin
-// Store detections in memory only, never persist to disk
-class VolatileDetectionRepository : DetectionRepository {
-    private val detections = mutableListOf<Detection>()
-    // Data lost on app restart - maximum privacy
-}
-```
-
-#### 2. Add Location-Free Mode
-```kotlin
-// Detect without storing coordinates
-data class Detection(
-    // ... other fields
-    val latitude: Double? = null,  // Optional
-    val longitude: Double? = null, // Optional
-)
-```
-
-#### 3. Add Duress Wipe
-```kotlin
-// Secondary PIN that wipes database
-if (enteredPin == duressPin) {
-    database.clearAllTables()
-    // Optionally: corrupt the encryption key
-}
-```
-
-#### 4. Reduce Default Retention for OEM
-```xml
-<!-- In default SharedPreferences for OEM builds -->
-<integer name="retention_days">3</integer>
-```
+- **Ephemeral mode** (`data/PrivacySettings.kt`, off by default): detections are kept in RAM only and lost when the service restarts. Switching it on deletes the stored data listed in `data/EphemeralStoredDataPurge.kt` (detections, drone flights, cell tower history, WiFi network fingerprints, tyre-sensor history, device-integrity events, export copies); every writer of those stores checks the flag. Settings, saved places, scan captures, own-device marks and cached map tiles are kept.
+- **Store location with detections** (default on for sideload/system, off for OEM): when off, positions are stripped from detections, cell sightings, seen towers and cellular events. Trusted-cell positions are kept regardless (they are the baseline for familiar-area scoring).
+- **Retention**: 4 hours, 1, 3, 7 or 30 days; default 3 days in every flavor (`RetentionPeriod`). Applies to detections, drone flights, cell sightings, cellular events and seen towers.
+- **Emergency Wipe** (`data/NukeSettings.kt`, off by default): wipes the database, settings and cache, with a 3-pass overwrite by default. Triggers: duress PIN on the app lock screen (`security/DuressAuthenticator.kt`, optionally showing an empty app afterwards), USB data/ADB connection, failed app-unlock attempts, dead-man switch, network isolation, SIM removal, rapid reboots, geofenced danger zones.
 
 ### Transparency Summary
 
