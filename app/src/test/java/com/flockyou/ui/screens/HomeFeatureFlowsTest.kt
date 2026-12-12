@@ -93,16 +93,18 @@ class HomeFeatureFlowsTest {
     fun `user verdicts and hidden false positives are left out`() {
         val reviewed = d("reviewed", ThreatLevel.HIGH, fpCategory = "USER_REVIEWED")
         val confirmed = d("confirmed", ThreatLevel.CRITICAL, fpCategory = "USER_CONFIRMED_THREAT")
-        val fp = d("fp", ThreatLevel.HIGH, fpScore = 0.9f)
+        val fp = d("fp", ThreatLevel.MEDIUM, fpScore = 0.9f)
+        // HIGH is never hidden on its FP score alone, only by the user's own mark
+        val highFp = d("highFp", ThreatLevel.HIGH, fpScore = 0.9f)
         val belowThreshold = d("below", ThreatLevel.HIGH, fpScore = 0.5f)
         val auto = d("auto", ThreatLevel.MEDIUM, fpCategory = "RULE_BASED")
-        val home = build(MainUiState(detections = listOf(reviewed, confirmed, fp, belowThreshold, auto)))
-        assertEquals(setOf("below", "auto"), home.needsAttention.map { it.detection.id }.toSet())
+        val home = build(MainUiState(detections = listOf(reviewed, confirmed, fp, highFp, belowThreshold, auto)))
+        assertEquals(setOf("highFp", "below", "auto"), home.needsAttention.map { it.detection.id }.toSet())
     }
 
     @Test
     fun `advanced mode without an override includes false positives`() {
-        val fp = d("fp", ThreatLevel.HIGH, fpScore = 0.9f)
+        val fp = d("fp", ThreatLevel.MEDIUM, fpScore = 0.9f)
         val advanced = build(MainUiState(detections = listOf(fp), advancedMode = true))
         assertEquals(listOf("fp"), advanced.needsAttention.map { it.detection.id })
 

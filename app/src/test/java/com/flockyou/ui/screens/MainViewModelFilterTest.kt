@@ -542,8 +542,11 @@ class MainViewModelFilterTest {
     @Test
     fun `getFalsePositiveCount treats null fpScore as 0`() {
         uiState.value = uiState.value.copy(fpFilterThreshold = 0.0f)
-        // All detections have fpScore >= 0.0 (null treated as 0, 0 >= 0 is true)
-        assertEquals(allDetections.size, viewModel.getFalsePositiveCount())
+        // Every fpScore is >= 0.0 (null treated as 0), but HIGH / CRITICAL detections are
+        // never hidden on the FP score alone, so they are not counted as hidden either
+        val belowHigh = allDetections.count { it.threatLevel.severity < ThreatLevel.HIGH.severity }
+        assertEquals(4, belowHigh)
+        assertEquals(belowHigh, viewModel.getFalsePositiveCount())
     }
 
     // ============================================================================
@@ -939,14 +942,17 @@ class MainViewModelFilterTest {
     fun `needs review drops user verdicts and hidden false positives`() {
         val reviewed = criticalBleDetection.copy(id = "reviewed", fpCategory = "USER_REVIEWED")
         val confirmed = highWifiDetection.copy(id = "confirmed", fpCategory = "USER_CONFIRMED_THREAT")
-        val autoFp = rfDetection.copy(id = "auto-fp", fpScore = 0.95f, fpCategory = "AUTO")
-        uiState.value = uiState.value.copy(detections = allDetections + reviewed + confirmed + autoFp)
+        val autoFp = audioDetection.copy(id = "auto-fp", fpScore = 0.95f, fpCategory = "AUTO")
+        // HIGH: not hidden on its FP score alone, so it still needs review
+        val highAutoFp = rfDetection.copy(id = "high-auto-fp", fpScore = 0.95f, fpCategory = "AUTO")
+        uiState.value = uiState.value.copy(detections = allDetections + reviewed + confirmed + autoFp + highAutoFp)
         viewModel.setNeedsReviewFilter(true)
         assertTrue(uiState.value.filterNeedsReview)
         val ids = viewModel.getFilteredDetections().map { it.id }.toSet()
         assertFalse(ids.contains("reviewed"))
         assertFalse(ids.contains("confirmed"))
         assertFalse(ids.contains("auto-fp"))
+        assertTrue(ids.contains("high-auto-fp"))
         assertFalse(ids.contains("fp-detection-1"))
         assertTrue(ids.contains("critical-ble-1"))
         assertTrue(ids.contains("medium-cellular-1"))

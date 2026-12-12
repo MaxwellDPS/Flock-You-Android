@@ -193,7 +193,7 @@ internal fun needsAttentionDetections(state: MainUiState, now: Long): List<Detec
         .filter { d ->
             d.threatLevel.severity >= ThreatLevel.MEDIUM.severity &&
                 !EnrichmentStatus.hasUserVerdict(d.fpCategory) &&
-                !(hideFp && (d.fpScore ?: 0f) >= state.fpFilterThreshold) &&
+                !(hideFp && d.isHiddenAsFalsePositive(state.fpFilterThreshold)) &&
                 d.lastSeenAt() >= cutoff
         }
         .sortedWith(
