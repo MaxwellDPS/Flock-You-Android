@@ -1,0 +1,189 @@
+package com.flockyou.adsb.track
+
+import com.flockyou.adsb.decode.AdsbMessage
+import com.flockyou.adsb.decode.CprFormat
+import com.flockyou.adsb.decode.CprDecoder
+import com.flockyou.adsb.decode.CprPosition
+import com.flockyou.adsb.decode.GeoPoint
+import kotlin.math.asin
+import kotlin.math.cos
+import kotlin.math.pow
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+/**
+ * Keeps the current state of every aircraft heard, in memory only.
+ *
+ * Positions are decoded globally from an even/odd CPR pair received within [Config.pairWindowMs]
+ * (airborne) or [Config.surfacePairWindowMs] (surface), and locally from the aircraft's own
+ * last position while that is fresh. A decoded position that would mean flying faster than
+ * [Config.maxPlausibleSpeedKt] is discarded and the CPR pair cleared, so one bad pair cannot
+ * stick. Surface positions also need a reference ([receiverPosition] or a last position) to
+ * resolve their 90° ambiguity.
+ *
+ * Not thread-safe: call it from one thread (the receiver's decode loop). Time is passed in.
+ */
+class AircraftTracker(private val config: Config = Config()) {
+
+    data class Config(
+        /** An aircraft not heard for this long is dropped. */
+        val expiryMs: Long = 60_000,
+        /** Even and odd airborne messages further apart than this are not paired. */
+        val pairWindowMs: Long = 10_000,
+        /** Surface aircraft move slowly; DO-260B allows a longer pairing window. */
+        val surfacePairWindowMs: Long = 50_000,
+        /** A last position older than this is not used as a local decoding reference. */
+        val localReferenceMaxAgeMs: Long = 30_000,
+        /** Positions implying a faster ground speed than this are rejected. */
+        val maxPlausibleSpeedKt: Double = 1_200.0,
+        /** Most aircraft kept at once; the least recently heard are dropped first. */
+        val maxAircraft: Int = 1_000,
+        /** Trail points kept per aircraft. */
+        val trailLength: Int = 60,
+    )
+
+    private class Entry(var state: AircraftState) {
+        var even: Pair<CprPosition, Long>? = null
+        var odd: Pair<CprPosition, Long>? = null
+        var evenSurface: Boolean = false
+        var oddSurface: Boolean = false
+    }
+
+    private val entries = LinkedHashMap<Int, Entry>()
+
+    /** The phone's own position, used only as a reference for surface positions. Never stored on aircraft. */
+    var receiverPosition: GeoPoint? = null
+
+    /** Number of aircraft currently tracked. */
+    val size: Int get() = entries.size
+
+    /** Applies one decoded message received at [nowMs]. */
+    fun update(message: AdsbMessage, nowMs: Long) {
+        val entry = entries.getOrPut(message.icao) {
+            evictIfFull()
+            Entry(AircraftState(icao = message.icao, firstSeenMs = nowMs, lastSeenMs = nowMs))
+        }
+        val base = entry.state.copy(lastSeenMs = nowMs, messageCount = entry.state.messageCount + 1)
+        entry.state = when (message) {
+            is AdsbMessage.Identification -> base.copy(
+                callsign = message.callsign.ifEmpty { base.callsign },
+                category = message.category,
+            )
+            is AdsbMessage.AirbornePosition -> {
+                val withAltitude = base.copy(
+                    altitudeFt = message.altitudeFt ?: base.altitudeFt,
+                    altitudeSource = if (message.altitudeFt != null) message.altitudeSource else base.altitudeSource,
+                    onGround = false,
+                )
+                applyPosition(entry, withAltitude, message.cpr, surface = false, nowMs)
+            }
+            is AdsbMessage.SurfacePosition -> {
+                val onGround = base.copy(
+                    onGround = true,
+                    altitudeFt = null,
+                    groundSpeedKt = message.groundSpeedKt ?: base.groundSpeedKt,
+                    trackDeg = message.trackDeg ?: base.trackDeg,
+                    verticalRateFpm = null,
+                )
+                applyPosition(entry, onGround, message.cpr, surface = true, nowMs)
+            }
+            is AdsbMessage.Velocity -> base.copy(
+                groundSpeedKt = message.groundSpeedKt ?: base.groundSpeedKt,
+                trackDeg = message.trackDeg ?: base.trackDeg,
+                headingDeg = message.headingDeg ?: base.headingDeg,
+                verticalRateFpm = message.verticalRateFpm,
+            )
+            is AdsbMessage.Other -> base
+        }
+    }
+
+    private fun applyPosition(entry: Entry, state: AircraftState, cpr: CprPosition, surface: Boolean, nowMs: Long): AircraftState {
+        if (cpr.format == CprFormat.EVEN) {
+            entry.even = cpr to nowMs
+            entry.evenSurface = surface
+        } else {
+            entry.odd = cpr to nowMs
+            entry.oddSurface = surface
+        }
+        val global = decodeGlobal(entry, cpr.format == CprFormat.ODD, surface, nowMs, state)
+        val decoded = global ?: decodeLocal(state, cpr, surface, nowMs) ?: return state
+        val previous = state.position
+        val previousAt = state.positionAtMs
+        if (previous != null && previousAt != null && nowMs > previousAt) {
+            val hours = (nowMs - previousAt) / 3_600_000.0
+            if (distanceNm(previous, decoded) / hours > config.maxPlausibleSpeedKt) {
+                entry.even = null
+                entry.odd = null
+                // A global pair that disagrees with the last position means one of them is wrong:
+                // trust neither, so the next clean pair starts again instead of being rejected forever.
+                return if (global != null) state.copy(position = null, positionAtMs = null) else state
+            }
+        }
+        val point = TrackPoint(decoded, state.altitudeFt, nowMs)
+        return state.copy(
+            position = decoded,
+            positionAtMs = nowMs,
+            trail = (state.trail + point).takeLast(config.trailLength),
+        )
+    }
+
+    private fun decodeGlobal(entry: Entry, latestIsOdd: Boolean, surface: Boolean, nowMs: Long, state: AircraftState): GeoPoint? {
+        val (even, evenAt) = entry.even ?: return null
+        val (odd, oddAt) = entry.odd ?: return null
+        if (entry.evenSurface != surface || entry.oddSurface != surface) return null
+        val window = if (surface) config.surfacePairWindowMs else config.pairWindowMs
+        if (kotlin.math.abs(evenAt - oddAt) > window || nowMs - minOf(evenAt, oddAt) > window) return null
+        return if (surface) {
+            val reference = freshPosition(state, nowMs) ?: receiverPosition ?: return null
+            CprDecoder.globalSurface(even, odd, latestIsOdd, reference)
+        } else {
+            CprDecoder.globalAirborne(even, odd, latestIsOdd)
+        }
+    }
+
+    private fun decodeLocal(state: AircraftState, cpr: CprPosition, surface: Boolean, nowMs: Long): GeoPoint? {
+        val reference = freshPosition(state, nowMs) ?: return null
+        return CprDecoder.local(cpr, reference, surface)
+    }
+
+    private fun freshPosition(state: AircraftState, nowMs: Long): GeoPoint? {
+        val at = state.positionAtMs ?: return null
+        return state.position?.takeIf { nowMs - at <= config.localReferenceMaxAgeMs }
+    }
+
+    /** Drops aircraft not heard for [Config.expiryMs]. */
+    fun expire(nowMs: Long) {
+        entries.values.removeAll { nowMs - it.state.lastSeenMs > config.expiryMs }
+    }
+
+    private fun evictIfFull() {
+        if (entries.size < config.maxAircraft) return
+        val oldest = entries.values.minByOrNull { it.state.lastSeenMs } ?: return
+        entries.remove(oldest.state.icao)
+    }
+
+    /** Current state of every tracked aircraft, most recently heard first. */
+    fun snapshot(): List<AircraftState> = entries.values.map { it.state }.sortedByDescending { it.lastSeenMs }
+
+    /** State of one aircraft, or null. */
+    operator fun get(icao: Int): AircraftState? = entries[icao]?.state
+
+    /** Forgets everything (stop, wipe). */
+    fun clear() {
+        entries.clear()
+        receiverPosition = null
+    }
+
+    companion object {
+        private const val EARTH_RADIUS_NM = 3_440.065
+
+        /** Great-circle distance in nautical miles (haversine). */
+        fun distanceNm(a: GeoPoint, b: GeoPoint): Double {
+            val dLat = Math.toRadians(b.lat - a.lat)
+            val dLon = Math.toRadians(b.lon - a.lon)
+            val h = sin(dLat / 2).pow(2) +
+                cos(Math.toRadians(a.lat)) * cos(Math.toRadians(b.lat)) * sin(dLon / 2).pow(2)
+            return 2 * EARTH_RADIUS_NM * asin(sqrt(h.coerceIn(0.0, 1.0)))
+        }
+    }
+}

@@ -1,0 +1,150 @@
+# ADS-B receiver over USB (design)
+
+Status: phase 1 (decoder core) in progress. Decisions below were agreed with the maintainer
+in issue #78. Later phases are designs, not code.
+
+Flock-You receives aircraft broadcasts (Mode S / ADS-B on 1090 MHz) from an RTL-SDR stick
+plugged into the phone's USB-C port, shows every aircraft it hears on the map in real time,
+and raises detections for aircraft that look like surveillance. Reception only: the phone
+never transmits anything for this feature, and no aircraft data leaves the device.
+
+## Decisions taken
+
+| Question | Decision |
+|----------|----------|
+| Hardware first supported | RTL-SDR sticks (RTL2832U with an R820T / R820T2 / R828D tuner). Raw samples are demodulated and decoded on the phone. Receivers that decode for themselves (Beast / AVR / GDL90 over USB serial) may follow later through the same decoder interfaces. |
+| Scope | Live map of all aircraft heard, plus surveillance-aircraft detections (phase 4). |
+| Where it runs | In the `:scanning` service, like the other sensors, whenever the user has turned it on and a stick is attached. |
+| Builds | All flavors. USB host access needs no privileges. Compile-time flag `OEM_FEATURE_ADSB_ENABLED` (default `true`) can remove it from an OEM image. |
+| Default | Off. It is an explicit switch in settings and in no preset (it claims a USB device and costs battery, even though it only receives). |
+| Driver (issue #78, option A) | Link `librtlsdr` and libusb through the NDK; the device is opened with the fd from `UsbDeviceConnection` (`libusb_wrap_sys_device`). Both are GPL-compatible with the app's GPL-3.0-or-later licence. Conditions: both libraries are built from pinned source (no prebuilt binaries), their notices go in `NOTICE.md` and the in-app licences asset (`assets/licenses/`, shown by `OpenSourceLicensesDialog`), CI builds the native library for every flavor, and with the flag off the native library is not packaged in the APK. A clean-room driver and an external `rtl_tcp` driver app were rejected. |
+| USB permission | The normal Android USB permission dialog. ChaOS images do not pre-grant it (for now). |
+| Watch list (phase 4) | The signature-pack trust model (`docs/SIGNATURE_PACKS.md`), not a plain CSV: a new entry kind for ICAO 24-bit addresses, format proposed in that document during phase 4. |
+| Contributor checklist | Lives in the pull request description, not in repository files. |
+
+Decoding Mode S needs only public standards (ICAO Annex 10 Vol IV, RTCA DO-260B) and is
+written from scratch in Kotlin. Phase 1 does not depend on the driver: the demodulator takes
+plain 8-bit unsigned I/Q samples from whatever source.
+
+## Hardware notes
+
+- Stick: RTL2832U demodulator with an R820T / R820T2 / R828D tuner. Sticks with a 1090 MHz
+  SAW filter and LNA (sold for ADS-B) work much better on a phone, whose USB-C port is noisy.
+- Sample rate 2.0 Msps (one sample per 0.5 µs chip), centre frequency 1090 MHz, tuner gain
+  near maximum, AGC off. This is what the demodulator assumes.
+- USB IDs: the stick is matched by vendor/product ID in a `device_filter.xml`. The ID list must
+  be taken from a cited source and checked against real sticks, not written from memory
+  (same rule as OUIs and Bluetooth IDs).
+- Power: about 300 mA from the phone. Expect noticeably faster battery drain while running.
+- The phone is the USB host here. `UsbWatchdogReceiver` only reacts when the phone is the
+  peripheral of a host with a data function, so plugging a stick in must not trigger a wipe.
+  Device Integrity must not report the stick as a suspicious USB device (it is vendor-class,
+  not HID or storage). Both are verified on a device before phase 2 merges; the maintainer
+  offered to run those checks.
+- The ESP32 sniffer transport probes only Espressif vendor IDs or boards the user picked
+  (`EspUsbTransport.mayProbe`), so it never claims an RTL-SDR stick; the ADS-B source must
+  likewise open only the sticks in its own device filter.
+
+## Architecture
+
+New package `com.flockyou.adsb`, small single-purpose files (none over ~600 lines).
+
+```
+RTL-SDR stick
+   │  USB bulk transfers, 8-bit I/Q at 2 Msps            (phase 2, librtlsdr + libusb via NDK)
+   ▼
+SampleSource ──► ModeSDemodulator ──► ModeSFrame ──► Crc24 check / repair
+                 magnitude, preamble,   56 or 112 bits     (1-bit repair for DF17/18 only)
+                 PPM bit slicing
+                                                    │
+                                                    ▼
+                                             AdsbDecoder (DF 4/5/11/17/18/20/21)
+                                             identification, airborne & surface position,
+                                             velocity, altitude, squawk
+                                                    │
+                                                    ▼
+                                             AircraftTracker  (per ICAO address, in memory)
+                                             CPR global + local decode, expiry after 60 s
+                                                    │
+                          ┌─────────────────────────┴───────────────────────┐
+                          ▼                                                 ▼
+             live snapshot to the UI (1 Hz, bounded)          SurveillanceAircraftRules (phase 4)
+             AdsbLiveMapLayer on the map                      → handleDetection like other sensors
+```
+
+| Part | File(s) | Notes |
+|------|---------|-------|
+| Sample source | `adsb/source/SampleSource.kt`, `RtlSdrUsbSource.kt` or `RtlTcpSource.kt` | Interface: `suspend fun read(buffer: ByteArray): Int`. Implementation depends on the open decision. |
+| USB access | `adsb/source/RtlSdrUsbAccess.kt`, `res/xml/adsb_device_filter.xml` | Permission request by `PendingIntent` from the service; attach/detach handling; one owner at a time. |
+| Demodulator (phase 1, done) | `adsb/demod/ModeSDemodulator.kt` | Pure Kotlin, magnitude lookup table, preamble check, PPM slicing; frames that straddle two sample blocks are found. Emits only DF 17/18 frames with good or one-bit-repaired parity for now. Move to C through the NDK only if profiling on a Pixel shows the JVM cannot keep up with 2 Msps. |
+| Frame checks (phase 1, done) | `adsb/decode/Crc24.kt`, `ModeSFrame.kt` | CRC-24 per DO-260B; one-bit repair for DF 17/18 only, never in the format bits. Address/parity replies (DF 4/5/20/21) are a later step: accepted only for aircraft already confirmed by a DF 17/18 frame. |
+| Decoder (phase 1, done) | `adsb/decode/AdsbDecoder.kt`, `AdsbMessages.kt` | DF 17, and DF 18 with control field 0: identification and category (TC 1-4), surface position (5-8), airborne position with barometric (9-18) or GNSS (20-22) altitude, velocity subtypes 1-4 (19). Other type codes are passed on as `Other`. Gillham-coded altitudes (Q bit clear) are returned as unknown. |
+| CPR (phase 1, done) | `adsb/decode/CprDecoder.kt` | Global airborne and surface (surface needs a reference for its 90° ambiguity), local airborne and surface. |
+| Tracker (phase 1, done) | `adsb/track/AircraftTracker.kt`, `AircraftState.kt` | State per ICAO address, memory only, time passed in. Global decoding from an even/odd pair (10 s airborne, 50 s surface), local decoding from the aircraft's own position while under 30 s old; positions implying over 1,200 kt are dropped; expiry 60 s; at most 1,000 aircraft; trail of the last 60 positions. The phone's position is used only as a surface reference and never stored on an aircraft. |
+| Service wiring | `service/AdsbSubsystem.kt`, hooks in `ScanningServiceFeatureHooks.kt` | Started and stopped through the existing feature hooks, never in `onCreate`/`onDestroy` directly. Status reported like other subsystems, including "No receiver attached" and "USB permission needed". |
+| Live data to UI | new state flow in `ScanningServiceState.kt`, carried over the existing IPC | Not detection rows: hundreds of aircraft would flood the history. Snapshot capped (e.g. 300 aircraft), sent at most once a second. |
+| Map | `ui/components/AdsbLiveMapLayer.kt`, `ui/screens/MapAdsbLayer.kt` | Same pattern as the live drone layer (`RemoteIdLiveMapLayer.kt` / `MapLiveDroneLayer.kt`). `MapScreen.kt` is already ~1,440 lines, so it gets only a one-line call into the new file. |
+| Settings | `data/AdsbSettings.kt` (multi-process DataStore), section in detection settings | Switch, gain, "show aircraft on map", optional range limit. |
+
+### Map layer
+
+- Aircraft marker rotated to track, label with callsign (or ICAO address), altitude and speed;
+  tapping opens a small sheet with all decoded fields and how long since the last message.
+- Short trail per aircraft. Markers fade after 30 s without position and disappear at 60 s.
+- Marker colours come from new design tokens (`map-adsb-*`), not per-screen colours. Severity
+  colours are used only for aircraft that are also detections, through the usual badge.
+- Map tiles keep the existing `PrivateMapTiles` behaviour (Tor-aware, fail closed).
+
+### Surveillance aircraft (phase 4)
+
+Detections go through `handleDetection` like every other sensor and follow the usual rules.
+The candidate signals, each needing its own justification and tests:
+
+| Signal | How | Level on its own |
+|--------|-----|------------------|
+| Watch list match | ICAO address in a user-imported signature pack (SAF file, signed like the existing packs, new ICAO entry kind; no network) | HIGH for lists marked "surveillance", otherwise MEDIUM |
+| Orbiting over the user | Repeated circles whose centre is within a set distance of the phone's fix, judged on the aircraft track relative to the phone (same geometry approach as `DroneFlightPatternAnalyzer`; never guessed without a phone fix) | MEDIUM |
+| Watch list match and orbiting | both of the above | HIGH, CRITICAL only with documented justification |
+| Emergency squawk 7500 / 7600 / 7700 | squawk field | INFO, never an alert by itself |
+
+Rules that follow from the existing constraints:
+
+- One weak indicator is not a high score: an orbit alone (survey flights, training, news
+  helicopters) stays MEDIUM.
+- Aircraft that broadcast no position (no ADS-B, or Mode S only) are listed by address with
+  "no position"; the app never estimates a position from signal strength.
+- A new `DeviceType` (e.g. `SURVEILLANCE_AIRCRAFT`) needs its `DeviceTypeProfile`, impact
+  factor, `DeviceTypeInfo` entry, branches in `ThreatAdvice.kt` and `PatternAnalyzer.kt`, and
+  pattern enum entries with preset membership.
+- Detection rows stay one per aircraft (first seen, last seen, latest location).
+- The imported watch list lives with the signature packs; check that their wipe handling
+  covers the new entry kind (nuke, quick wipe, screen-lock purge).
+- Any schema change (for example a new column) gets a real Room migration in
+  `ALL_MIGRATIONS`; `DatabaseMigrationCoverageTest` enforces it. Live tracker state is memory only and goes with the process.
+
+## Constraints checklist
+
+- Receive only. No transmission of any kind; nothing a preset switches on.
+- No network: no online aircraft or registration lookups. Anything beyond what the aircraft
+  broadcasts comes from user-imported files.
+- Exports that include aircraft detections go through `ExportRedaction`.
+- Foreground service type `connectedDevice` already exists in the manifest.
+- Doze: USB bulk reads keep running while the service holds its wake lock; confirm on device.
+- Scan capture and replay: add a record type for decoded frames (not raw I/Q, which is about
+  4 MB/s) so the tracker and the phase 4 rules can be regression-tested on the JVM.
+
+## Phases
+
+| Phase | Content | Needs a stick? |
+|-------|---------|----------------|
+| 1 | Decoder core: CRC-24, frame parsing, DF17/18 messages, CPR, aircraft tracker, demodulator fed from 8-bit I/Q. JVM unit tests with cited test vectors and a small I/Q fixture. Pure Kotlin, no Android types, not wired into the app yet. | No |
+| 2 | `librtlsdr` + libusb from pinned source through the NDK (CI builds it for every flavor, stripped when the flag is off), notices in `NOTICE.md` and `assets/licenses/`, USB permission dialog and attach/detach, `AdsbSubsystem`, settings switch, service status. Device checks (wipe trigger, Device Integrity) before merge. | Yes |
+| 3 | Live map layer, aircraft sheet, design tokens. | Yes |
+| 4 | Surveillance aircraft detections, watch-list import, orbit analysis, wipe paths. | Yes, plus real-world tuning |
+
+## Open questions
+
+1. 978 MHz UAT (US general aviation below 18,000 ft) needs a second stick and a different
+   decoder. Out of scope for now.
+2. Should ChaOS images pre-grant the USB permission for known sticks later, once phase 2 has
+   been used with the dialog?
