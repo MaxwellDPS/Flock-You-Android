@@ -136,7 +136,7 @@ internal fun TowerEphemeralBanner(modifier: Modifier = Modifier) {
                 modifier = Modifier.size(FlockTheme.sizes.iconSm)
             )
             Text(
-                text = "Private mode: only this session's sightings and events are shown and nothing is saved.",
+                text = "Ephemeral mode: only this session's sightings and events are shown and nothing is saved.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -371,7 +371,7 @@ private fun TowerTechnicalDetails(tower: CellularMonitor.SeenCellTower, loadStat
             KeyValueRow("All events loaded", loadState.eventsEndReached.toString())
             KeyValueRow("Map points", loadState.mapPoints.toString())
             KeyValueRow("Selected sighting", loadState.selectedSightingId)
-            KeyValueRow("Private mode (not saved)", loadState.ephemeral.toString())
+            KeyValueRow("Ephemeral mode (not saved)", loadState.ephemeral.toString())
             RawFieldsSection(obj = tower, title = "All stored fields")
         }
     }

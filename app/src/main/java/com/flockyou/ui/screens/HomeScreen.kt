@@ -79,6 +79,10 @@ fun HomeScreen(
     val ownSnackbarHost = LocalAppSnackbarHostState.current == null
     val privilegeMode = viewModel.privilegeMode
     val isOem = privilegeMode is PrivilegeMode.OEM
+    // Ephemeral mode is shown on this screen, so it is never mistaken for saved history
+    val ephemeralMode = com.flockyou.ui.components.rememberEphemeralModeEnabled(
+        viewModel.privacySettingsRepository, initial = viewModel.ephemeralModeActive
+    )
     val privilegeModeText = remember(privilegeMode) { privilegeMode.toString() }
 
     val navigate: (Route) -> Unit = remember(onNavigate) {
@@ -104,6 +108,13 @@ fun HomeScreen(
             FlockTopBar(
                 title = "Flock You",
                 actions = {
+                    if (ephemeralMode) {
+                        // Short label here: the bar also holds the title and the action icons
+                        com.flockyou.ui.components.EphemeralModeChip(
+                            label = "Ephemeral",
+                            modifier = Modifier.padding(end = FlockTheme.spacing.xs)
+                        )
+                    }
                     if (isOem) {
                         StatusChip(
                             label = "OEM",

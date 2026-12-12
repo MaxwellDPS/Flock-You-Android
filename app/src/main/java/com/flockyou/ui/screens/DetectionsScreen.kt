@@ -92,6 +92,10 @@ fun DetectionsScreen(
     val isRefreshing by viewModel.isRefreshing.collectAsStateWithLifecycle()
     val selectedTab by viewModel.detectionsTab.collectAsStateWithLifecycle()
     val attentionTotal by viewModel.detectionsBadgeCount.collectAsStateWithLifecycle()
+    // Ephemeral mode is shown on this screen, so it is never mistaken for saved history
+    val ephemeralMode = com.flockyou.ui.components.rememberEphemeralModeEnabled(
+        viewModel.privacySettingsRepository, initial = viewModel.ephemeralModeActive
+    )
 
     val snackbarHostState = rememberAppSnackbarHostState()
     val ownsSnackbarHost = LocalAppSnackbarHostState.current == null
@@ -179,6 +183,7 @@ fun DetectionsScreen(
                         )
                     }
                 )
+                if (ephemeralMode) com.flockyou.ui.components.EphemeralModeBanner()
                 if (searchVisible) {
                     DetectionsSearchField(
                         externalQuery = filters.searchQuery,
