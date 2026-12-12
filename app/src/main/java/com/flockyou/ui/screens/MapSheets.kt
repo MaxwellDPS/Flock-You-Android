@@ -50,10 +50,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flockyou.data.cameras.KnownCamera
@@ -69,6 +67,7 @@ import com.flockyou.ui.components.RawFieldsSection
 import com.flockyou.ui.components.SignalStrengthFilterSection
 import com.flockyou.ui.components.StatusChip
 import com.flockyou.ui.components.StatusTone
+import com.flockyou.ui.components.rememberSensitiveClipboard
 import com.flockyou.ui.components.TechnicalDetailsSection
 import com.flockyou.ui.components.ThreatBadge
 import com.flockyou.ui.components.TimeRangeFilterSection
@@ -239,7 +238,7 @@ private fun MapDetectionSheetContent(
 ) {
     val dateFormat = remember { SimpleDateFormat("MMM dd, yyyy HH:mm:ss", Locale.getDefault()) }
     val advanced = LocalAdvancedMode.current
-    val clipboard = LocalClipboardManager.current
+    val clipboard = rememberSensitiveClipboard()
     var copied by remember(detection.id) { mutableStateOf(false) }
 
     Column(
@@ -345,7 +344,7 @@ private fun MapDetectionSheetContent(
                         )
                     }
                     IconButton(onClick = {
-                        clipboard.setText(AnnotatedString(mapCoordinatesText(lat, lon)))
+                        clipboard.setText(mapCoordinatesText(lat, lon))
                         copied = true
                     }) {
                         Icon(
