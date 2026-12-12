@@ -212,8 +212,9 @@ class RfSignalAnalyzerTest {
         assertTrue(isSurveillanceCameraOui("9C:8E:CD"))
 
         // Vivotek
-        assertTrue(isSurveillanceCameraOui("9C:28:B3"))
         assertTrue(isSurveillanceCameraOui("00:02:D1"))
+        // Apple in the IEEE list, once listed as Vivotek
+        assertFalse(isSurveillanceCameraOui("9C:28:B3"))
     }
 
     @Test
@@ -635,7 +636,7 @@ class RfSignalAnalyzerTest {
             "00:30:53", "00:40:8C", "AC:CC:8E",  // Axis
             "00:04:7D",  // Pelco
             "9C:8E:CD",  // Amcrest
-            "9C:28:B3", "00:02:D1",  // Vivotek
+            "00:02:D1",  // Vivotek
         )
 
         fun isJammerSuspected(baselineCount: Int, currentCount: Int): Boolean {
