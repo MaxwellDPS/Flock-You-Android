@@ -174,12 +174,20 @@ class Link:
                 return None
             self.buf += self.ser.read(4096)
 
-    def drain(self, quiet=0.3):
-        end = time.monotonic() + quiet
+    def drain(self, quiet=0.3, limit=5.0):
+        """Discard input until the line is quiet. Returns False when it never went quiet
+        within `limit` seconds (a board that keeps streaming would hold this forever)."""
+        start = time.monotonic()
+        end = start + quiet
+        went_quiet = True
         while time.monotonic() < end:
             if self.ser.read(4096):
+                if time.monotonic() - start >= limit:
+                    went_quiet = False
+                    break
                 end = time.monotonic() + quiet
         self.buf.clear()
+        return went_quiet
 
     def reply(self, timeout=2.0):
         """Next frame that is a reply (not a scan / monitor record)."""
@@ -485,13 +493,24 @@ def main():
                 print(f"         {n['rssi']:4d} dBm ch {n['channel']:3d} {SECURITY.get(n['security'], '?'):9s} "
                       f"{n['bssid']} {n['ssid'] or '<hidden>'}")
 
+    else:
+        # No SCAN_DONE: every later WiFi check would wait out its own timeout (minutes in
+        # all) and fail for the same reason. Say what was seen and move on.
+        heard = sorted({c for c, _ in frames})
+        print("         no SCAN_DONE; record types received meanwhile: "
+              + (", ".join(f"0x{c:02X}" for c in heard) if heard else "none"))
+        print("         the firmware sends nothing when a scan fails to start or times out;")
+        print("         its USB log is off once this tool has spoken. Flash with the log on")
+        print("         the UART, or run a serial monitor before this tool, to see which.")
+    first_scan_ok = scan_done(frames)
+
     # The Flipper sends SCAN_START once and expects repeated scans. Between
     # scans the firmware monitors for probe requests and deauth frames.
     t1 = time.monotonic()
-    frames = link.collect(50, until=RESP_WIFI_SCAN_DONE)
+    frames = link.collect(50, until=RESP_WIFI_SCAN_DONE) if first_scan_ok else []
     nets2, _ = parse_networks(frames)
     r.check("scan repeats without a new command", scan_done(frames) and len(nets2) > 0,
-            f"second result after {time.monotonic() - t1:.1f} s")
+            f"second result after {time.monotonic() - t1:.1f} s" if first_scan_ok else "skipped: first scan did not complete")
     probes = [p for c, p in frames if c == RESP_WIFI_PROBE]
     deauths = [p for c, p in frames if c == RESP_WIFI_DEAUTH]
     print(f"         monitor between scans: {len(probes)} probe requests, {len(deauths)} deauth records")
@@ -502,7 +521,7 @@ def main():
 
     f = link.request(CMD_WIFI_SCAN_STOP)
     r.check("scan stop -> ACK", is_ack(f, CMD_WIFI_SCAN_STOP), describe(f))
-    link.drain(0.5)
+    r.check("line goes quiet after scan stop", link.drain(0.5))
     link.stream = []
     r.check("no scan / monitor traffic for 9 s after stop", link.recv(9) is None)
 
@@ -541,7 +560,7 @@ def main():
     mon_ch = 36 if is_ack(f, CMD_WIFI_SET_CHANNEL) else 6
     f = link.request(CMD_WIFI_SCAN_START, scan_params(mode=2, channel=mon_ch))
     r.check(f"monitor mode on channel {mon_ch} -> ACK", is_ack(f, CMD_WIFI_SCAN_START), describe(f))
-    frames = link.collect(40, until=RESP_WIFI_SCAN_DONE)
+    frames = link.collect(40 if first_scan_ok else 5, until=RESP_WIFI_SCAN_DONE)
     frames += link.collect(4.5)  # the monitor runs in the gap after a scan
     probes = [struct.unpack(PROBE_FMT, p) for c, p in frames if c == RESP_WIFI_PROBE and len(p) == 45]
     chans = sorted({p[3] for p in probes})
@@ -588,7 +607,7 @@ def main():
         r.check("WiFi scan start (with BLE to follow) -> ACK", is_ack(f, CMD_WIFI_SCAN_START), describe(f))
         f = link.request(CMD_BLE_SCAN_START)
         r.check("BLE burst during a WiFi scan -> ACK", is_ack(f, CMD_BLE_SCAN_START), describe(f))
-        frames = link.collect(45, until=RESP_WIFI_SCAN_DONE)
+        frames = link.collect(45 if first_scan_ok else 5, until=RESP_WIFI_SCAN_DONE)
         frames += link.collect(10, until=RESP_BLE_SCAN_DONE)
         got, _ = parse_networks(frames)
         devs, badb, done = parse_ble(frames)
