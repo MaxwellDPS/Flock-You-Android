@@ -8,8 +8,6 @@ import com.flockyou.data.model.logLabel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -18,8 +16,12 @@ import javax.inject.Singleton
  * All detections are stored in RAM only and are lost on service restart.
  * This provides maximum privacy as no data is persisted to disk.
  *
- * Thread-safe: Uses a Mutex to protect concurrent access to the detection list.
- * Memory-safe: Limits the maximum number of detections to prevent unbounded growth.
+ * Thread-safe: every read-modify-write of the list, and every purge, runs under one lock
+ * ([write]). A purge therefore cannot land between a writer's read and its write-back, which
+ * used to put the wiped rows back. No critical section suspends, so a plain monitor is enough
+ * and [clearAll] can stay callable from non-suspending code.
+ * Memory-safe: Limits the maximum number of detections to prevent unbounded growth; beyond
+ * the limit the rows seen longest ago are dropped ([enforceCap]).
  */
 @Singleton
 class EphemeralDetectionRepository @Inject constructor(
@@ -32,12 +34,32 @@ class EphemeralDetectionRepository @Inject constructor(
          * Maximum number of detections to keep in memory.
          * Older detections are evicted when this limit is reached.
          */
-        private const val MAX_DETECTIONS = 10_000
+        internal const val MAX_DETECTIONS = 10_000
         private const val COMPOSITE_KEY_WINDOW_MS = 3600000L  // 1 hour
     }
 
     private val _detections = MutableStateFlow<List<Detection>>(emptyList())
-    private val mutex = Mutex()
+    private val writeLock = Any()
+
+    /** Row limit; a `var` only so tests can reach the limit with a small list. */
+    @androidx.annotation.VisibleForTesting
+    internal var maxDetections: Int = MAX_DETECTIONS
+
+    /** Runs [block] as the only writer. [block] cannot suspend (it is not a suspend lambda). */
+    private inline fun <T> write(block: () -> T): T = synchronized(writeLock, block)
+
+    /**
+     * Keeps at most [maxDetections] rows, dropping the ones seen longest ago
+     * (`lastSeenTimestamp`); the list order is kept. Eviction used to follow insertion order,
+     * which dropped a device first seen early and still being seen before rows never seen again.
+     */
+    private fun enforceCap(list: List<Detection>): List<Detection> {
+        val excess = list.size - maxDetections
+        if (excess <= 0) return list
+        Log.d(TAG, "Memory limit reached (${list.size}), evicting $excess least recently seen detections")
+        val evict = list.sortedBy { it.lastSeenTimestamp }.take(excess).mapTo(HashSet()) { it.id }
+        return list.filterNot { it.id in evict }
+    }
 
     val allDetections: Flow<List<Detection>> = _detections
 
@@ -116,7 +138,7 @@ class EphemeralDetectionRepository @Inject constructor(
         }
 
     /** Same contract as [DetectionRepository.updateRemoteIdSnapshot]. */
-    suspend fun updateRemoteIdSnapshot(macAddress: String, deviceName: String, rawData: String) = mutex.withLock {
+    suspend fun updateRemoteIdSnapshot(macAddress: String, deviceName: String, rawData: String) = write {
         _detections.value = _detections.value.map {
             if (it.macAddress == macAddress && com.flockyou.detection.remoteid.DroneFlightPattern.isRemoteIdMethod(it.detectionMethod)) {
                 it.copy(rawData = rawData, deviceName = deviceName)
@@ -125,41 +147,29 @@ class EphemeralDetectionRepository @Inject constructor(
     }
 
     /** Same contract as [DetectionRepository.raiseRemoteIdFlightPattern]. */
-    suspend fun raiseRemoteIdFlightPattern(macAddress: String, incoming: Detection): Detection? = mutex.withLock {
+    suspend fun raiseRemoteIdFlightPattern(macAddress: String, incoming: Detection): Detection? = write {
         val existing = _detections.value.find {
             it.macAddress == macAddress && !DetectionUpsertPolicy.isTestMode(it)
-        } ?: return@withLock null
-        val raised = DetectionUpsertPolicy.raiseForFlightPattern(existing, incoming) ?: return@withLock null
+        } ?: return@write null
+        val raised = DetectionUpsertPolicy.raiseForFlightPattern(existing, incoming) ?: return@write null
         _detections.value = _detections.value.map { if (it.id == existing.id) raised else it }
         raised
     }
 
-    suspend fun insertDetection(detection: Detection) = mutex.withLock {
+    suspend fun insertDetection(detection: Detection) = write {
         val current = _detections.value.toMutableList()
         // Same level/score rule as the database (ThreatScoring.reconcile)
         current.add(0, com.flockyou.detection.ThreatScoring.reconcile(detection))
-        // Enforce memory limit - keep most recent detections
-        if (current.size > MAX_DETECTIONS) {
-            android.util.Log.d(TAG, "Memory limit reached (${current.size}), evicting ${current.size - MAX_DETECTIONS} oldest detections")
-            _detections.value = current.take(MAX_DETECTIONS)
-        } else {
-            _detections.value = current
-        }
+        _detections.value = enforceCap(current)
     }
 
-    suspend fun insertDetections(detections: List<Detection>) = mutex.withLock {
+    suspend fun insertDetections(detections: List<Detection>) = write {
         val current = _detections.value.toMutableList()
         current.addAll(0, detections.map(com.flockyou.detection.ThreatScoring::reconcile))
-        // Enforce memory limit - keep most recent detections
-        if (current.size > MAX_DETECTIONS) {
-            android.util.Log.d(TAG, "Memory limit reached (${current.size}), evicting ${current.size - MAX_DETECTIONS} oldest detections")
-            _detections.value = current.take(MAX_DETECTIONS)
-        } else {
-            _detections.value = current
-        }
+        _detections.value = enforceCap(current)
     }
 
-    suspend fun updateDetection(detection: Detection) = mutex.withLock {
+    suspend fun updateDetection(detection: Detection) = write {
         val current = _detections.value.toMutableList()
         val index = current.indexOfFirst { it.id == detection.id }
         if (index >= 0) {
@@ -168,23 +178,23 @@ class EphemeralDetectionRepository @Inject constructor(
         }
     }
 
-    suspend fun deleteDetection(detection: Detection) = mutex.withLock {
+    suspend fun deleteDetection(detection: Detection) = write {
         val current = _detections.value.toMutableList()
         current.removeAll { it.id == detection.id }
         _detections.value = current
     }
 
-    suspend fun deleteAllDetections() = mutex.withLock {
+    suspend fun deleteAllDetections() = write {
         _detections.value = emptyList()
     }
 
-    suspend fun deleteOldDetections(beforeMillis: Long) = mutex.withLock {
+    suspend fun deleteOldDetections(beforeMillis: Long) = write {
         val current = _detections.value.toMutableList()
         current.removeAll { it.timestamp < beforeMillis }
         _detections.value = current
     }
 
-    suspend fun markInactive(macAddress: String) = mutex.withLock {
+    suspend fun markInactive(macAddress: String) = write {
         val current = _detections.value.toMutableList()
         val index = current.indexOfFirst { it.macAddress == macAddress }
         if (index >= 0) {
@@ -193,7 +203,7 @@ class EphemeralDetectionRepository @Inject constructor(
         }
     }
 
-    suspend fun markOldInactive(beforeMillis: Long) = mutex.withLock {
+    suspend fun markOldInactive(beforeMillis: Long) = write {
         val current = _detections.value.toMutableList()
         _detections.value = current.map { detection ->
             if (detection.lastSeenTimestamp < beforeMillis && detection.isActive) {
@@ -207,7 +217,7 @@ class EphemeralDetectionRepository @Inject constructor(
     /**
      * Update an existing detection's seen count and location, or insert if new.
      * Returns true if this is a new detection, false if updated existing.
-     * Thread-safe: Uses mutex to prevent race conditions during read-modify-write.
+     * Thread-safe: runs under the write lock to prevent races during read-modify-write.
      * Uses enhanced deduplication with throttling and composite key matching.
      */
     suspend fun upsertDetection(detection: Detection): Boolean =
@@ -220,13 +230,13 @@ class EphemeralDetectionRepository @Inject constructor(
      * and real detections never match each other.
      */
     suspend fun upsertDetectionWithResult(detection: Detection): UpsertResult {
-        // 1. Check throttling first (rapid detection suppression) - outside mutex
+        // 1. Check throttling first (rapid detection suppression) - outside the lock
         if (deduplicator.shouldThrottle(detection)) {
             Log.d(TAG, "Throttled rapid detection: ${detection.logLabel()}")
             return UpsertResult(UpsertResult.Outcome.THROTTLED, detection)
         }
 
-        return mutex.withLock {
+        return write {
             // Only rows on the same side of the test-mode boundary are merge candidates
             val currentList = _detections.value
             val candidatesList = currentList.filter { DetectionUpsertPolicy.canMerge(detection, it) }
@@ -285,20 +295,14 @@ class EphemeralDetectionRepository @Inject constructor(
                 val consistent = com.flockyou.detection.ThreatScoring.reconcile(detection)
                 val mutableList = currentList.toMutableList()
                 mutableList.add(0, consistent)
-                // Enforce memory limit - keep most recent detections
-                if (mutableList.size > MAX_DETECTIONS) {
-                    Log.d(TAG, "Memory limit reached (${mutableList.size}), evicting ${mutableList.size - MAX_DETECTIONS} oldest detections")
-                    _detections.value = mutableList.take(MAX_DETECTIONS)
-                } else {
-                    _detections.value = mutableList
-                }
+                _detections.value = enforceCap(mutableList)
                 UpsertResult(UpsertResult.Outcome.NEW, consistent)
             }
         }
     }
 
     /** Same as [DetectionRepository.recordResighting], in memory. */
-    suspend fun recordResighting(existing: Detection, incoming: Detection): Detection = mutex.withLock {
+    suspend fun recordResighting(existing: Detection, incoming: Detection): Detection = write {
         val current = _detections.value
         val row = current.firstOrNull { it.id == existing.id } ?: existing
         val patterns = DetectionUpsertPolicy.refreshedPatterns(row, incoming)
@@ -319,9 +323,12 @@ class EphemeralDetectionRepository @Inject constructor(
     }
 
     /**
-     * Clear all data - called when ephemeral mode is disabled or on service restart.
+     * Clear all data: every purge path (mode switched, clear history, quick wipe, screen-lock
+     * purge). Takes the same lock as the writers, so a detection being stored at the same
+     * moment is either wiped with the rest or stored after the wipe; it can never write the
+     * wiped rows back.
      */
-    fun clearAll() {
+    fun clearAll() = write {
         _detections.value = emptyList()
     }
 }
