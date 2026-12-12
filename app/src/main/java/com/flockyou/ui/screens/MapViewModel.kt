@@ -14,6 +14,7 @@ import com.flockyou.data.DetectionSettingsRepository
 import com.flockyou.data.QuietTrackerPolicy
 import com.flockyou.data.quietedTrackerTypes
 import com.flockyou.service.ScanningServiceConnection
+import com.flockyou.ui.components.lastSeenAt
 import dagger.hilt.android.lifecycle.HiltViewModel
 import com.flockyou.detection.remoteid.RemoteIdSnapshot
 import kotlinx.coroutines.Dispatchers
@@ -72,7 +73,7 @@ data class MapLocationSummary(
 
 /** Sheet order: most severe first (by [ThreatLevel.severity]), then latest first. */
 internal val mapSheetOrder: Comparator<Detection> =
-    compareByDescending<Detection> { it.threatLevel.severity }.thenByDescending { it.timestamp }
+    compareByDescending<Detection> { it.threatLevel.severity }.thenByDescending { it.lastSeenAt() }
 
 /**
  * Quiet trackers on the map (rule: [QuietTrackerPolicy]).
@@ -510,7 +511,8 @@ class MapViewModel @Inject constructor(
         for (d in filtered) {
             if (d.latitude != null && d.longitude != null) {
                 locationCount++
-                if (latest == null || d.timestamp > latest.timestamp) latest = d
+                // Latest by last seen: where the most recent sighting was, not the newest row
+                if (latest == null || d.lastSeenAt() > latest.lastSeenAt()) latest = d
                 if (top == null || mapSheetOrder.compare(d, top) < 0) top = d
             }
         }

@@ -28,6 +28,11 @@ internal object PromptSanitizer {
         "\\[\\s*/?\\s*(?:INST|SYS|SYSTEM|USER)\\s*\\]",
         RegexOption.IGNORE_CASE
     )
+    // Tokens the model itself gives meaning to (Gemma turn markers and special tokens)
+    private val MODEL_CONTROL_TOKENS = Regex(
+        "<\\s*/?\\s*(?:start_of_turn|end_of_turn|bos|eos|pad)\\s*>",
+        RegexOption.IGNORE_CASE
+    )
     private val ANGLE_BRACKETS = Regex("[<>]")
     private val WHITESPACE_RUNS = Regex("\\s{2,}")
 
@@ -64,5 +69,23 @@ internal object PromptSanitizer {
         value = ANGLE_BRACKETS.replace(value, "")
 
         return WHITESPACE_RUNS.replace(value, " ").trim().take(maxLength)
+    }
+
+    /**
+     * Removes model control tokens from multi-line prompt text (the body of an assembled
+     * prompt), leaving everything else - line breaks included - as it is. Use [clean] for a
+     * single untrusted value; this is the backstop applied to a whole prompt body, where
+     * the template's line structure must survive.
+     *
+     * Repeats until nothing changes, so a token cannot be rebuilt from the pieces around a
+     * removed one (`<start_of<eos>_turn>`). Each pass shortens the text, so it terminates.
+     */
+    fun stripControlTokens(text: String): String {
+        var value = text
+        while (true) {
+            val next = MODEL_CONTROL_TOKENS.replace(value, "")
+            if (next == value) return value
+            value = next
+        }
     }
 }

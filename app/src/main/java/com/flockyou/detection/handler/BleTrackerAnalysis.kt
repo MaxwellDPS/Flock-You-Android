@@ -73,6 +73,32 @@ internal fun BleDetectionHandler.checkConsumerTrackers(context: BleDetectionCont
 }
 
 /**
+ * A consumer tracker identified by its advertised name ([pattern] is the BLE name pattern that
+ * matched). It goes through the same sighting record and following analysis as a tracker
+ * identified by UUID or manufacturer data, so it escalates to TRACKER_FOLLOWING too.
+ *
+ * What stays as the name match had it: the method is BLE_DEVICE_NAME until the tracker is
+ * following, the manufacturer is the pattern's (null for the generic brands), and the score
+ * is never below the pattern's (the "passing by" reduction is not applied: this change adds
+ * an escalation path and must not make any named tracker quieter than before).
+ */
+internal fun BleDetectionHandler.createNamedTrackerDetection(
+    context: BleDetectionContext,
+    pattern: com.flockyou.data.model.DetectionPattern
+): BleDetectionResult {
+    val result = createTrackerDetection(
+        context = context,
+        deviceType = pattern.deviceType,
+        detectionMethod = DetectionMethod.BLE_DEVICE_NAME,
+        manufacturer = pattern.manufacturer ?: pattern.deviceType.displayName,
+        description = pattern.description,
+        threatScore = pattern.threatScore,
+        lowerWhenPassingBy = false
+    )
+    return result.copy(detection = result.detection.copy(manufacturer = pattern.manufacturer))
+}
+
+/**
  * Create a tracker detection result with comprehensive stalking analysis.
  */
 internal fun BleDetectionHandler.createTrackerDetection(
@@ -81,7 +107,8 @@ internal fun BleDetectionHandler.createTrackerDetection(
     detectionMethod: DetectionMethod,
     manufacturer: String,
     description: String,
-    threatScore: Int
+    threatScore: Int,
+    lowerWhenPassingBy: Boolean = true
 ): BleDetectionResult {
     // Record sighting for tracking analysis
     recordTrackerSighting(context, deviceType)
@@ -94,7 +121,7 @@ internal fun BleDetectionHandler.createTrackerDetection(
         analysis.suspicionScore >= 80 -> maxOf(threatScore, 90)  // Critical - likely stalking
         analysis.suspicionScore >= 60 -> maxOf(threatScore, 75)  // High - suspicious
         analysis.suspicionScore >= 40 -> maxOf(threatScore, 60)  // Medium - investigate
-        analysis.isPassingBy -> minOf(threatScore, 30)           // Reduce for passing traffic
+        analysis.isPassingBy && lowerWhenPassingBy -> minOf(threatScore, 30) // Reduce for passing traffic
         else -> threatScore
     }
 

@@ -124,7 +124,7 @@ class ThreatLevelScoreConsistencyTest {
         val repo = DetectionRepository(dao, DetectionDeduplicator())
         coEvery { dao.getUpsertMatchByMac(any(), any()) } returns null
         coEvery { dao.getUpsertMatchBySsid(any(), any()) } returns null
-        coEvery { dao.getUpsertMatchByServiceUuid(any(), any()) } returns null
+        coEvery { dao.getUpsertCandidatesByServiceUuid(any(), any(), any(), any()) } returns emptyList()
         coEvery { dao.getRecentDetectionsByType(any(), any()) } returns emptyList()
         val newRow = rogueWifi(ThreatLevel.MEDIUM, 85, DetectionMethod.WIFI_EVIL_TWIN, DeviceType.ROGUE_AP, "02:00:00:00:00:06")
         val result = repo.upsertDetectionWithResult(newRow)

@@ -482,63 +482,18 @@ class MediaPipeLlmClient @Inject constructor(
      * The detokenizer crash (token ID -1) is a native SIGABRT in MediaPipe's JNI layer
      * that kills the process — it cannot be caught by Java try/catch.
      * Aggressive sanitization is critical to prevent this.
+     *
+     * The cleaning applies to the prompt BODY only. The template's own Gemma turn markers
+     * (`<start_of_turn>user` ... `<end_of_turn>` / `<start_of_turn>model`) are kept; control
+     * tokens inside the body, where detection-derived text lives, are removed. See
+     * [GemmaPromptFraming].
      */
     private fun sanitizePrompt(prompt: String): String {
-        var cleaned = prompt
-            // Remove control characters except newlines and tabs
-            .replace(Regex("[\\x00-\\x08\\x0B\\x0C\\x0E-\\x1F\\x7F]"), "")
-            // Strip non-ASCII characters that can confuse the tokenizer/detokenizer
-            // and cause the fatal RET_CHECK id >= 0 crash
-            .replace(Regex("[^\\x20-\\x7E\\n\\t]"), "")
-            // Remove any stray model control tokens that might confuse the tokenizer
-            .replace("<eos>", "")
-            .replace("<bos>", "")
-            .replace("<pad>", "")
-            .replace("<start_of_turn>", "")
-            .replace("<end_of_turn>", "")
-            // Collapse multiple whitespace/newlines
-            .replace(Regex("\\n{3,}"), "\n\n")
-            .replace(Regex(" {3,}"), "  ")
-            .trim()
-
         // Allow longer prompts when the session was created with a larger token budget
         // (about half the budget for input, at a conservative 3 characters per token).
         val configuredTokens = currentConfig?.maxTokens ?: MAX_TOKENS
         val limit = maxOf(MAX_PROMPT_LENGTH, configuredTokens / 2 * 3)
-
-        if (cleaned.length > limit) {
-            cleaned = truncatePreservingFooter(cleaned, limit)
-        }
-
-        return cleaned
-    }
-
-    /**
-     * Shorten an over-long prompt by cutting the MIDDLE (the data section), never the end.
-     *
-     * The end of every prompt holds the output-format instructions and the
-     * `<end_of_turn>` / `<start_of_turn>model` markers. Cutting those off left the model
-     * with an unterminated user turn and no format to follow, and whatever it produced
-     * then replaced the curated analysis.
-     */
-    private fun truncatePreservingFooter(prompt: String, limit: Int): String {
-        val marker = "\n[...truncated...]\n"
-
-        // Footer = the tail of the prompt, at most ~40% of the budget, starting on a line
-        // boundary so no instruction line is split.
-        val maxFooter = limit * 2 / 5
-        var footerStart = prompt.length - maxFooter
-        val lineBreak = prompt.indexOf('\n', footerStart)
-        if (lineBreak in footerStart until prompt.length - 1) footerStart = lineBreak + 1
-        val footer = prompt.substring(footerStart)
-
-        val headBudget = (limit - footer.length - marker.length).coerceAtLeast(0)
-        var head = prompt.take(minOf(headBudget, footerStart))
-        // Prefer to end the head on a line boundary if that keeps most of it
-        val lastNewline = head.lastIndexOf('\n')
-        if (lastNewline > head.length / 2) head = head.substring(0, lastNewline)
-
-        return head + marker + footer
+        return GemmaPromptFraming.sanitize(prompt, limit)
     }
 
     /**

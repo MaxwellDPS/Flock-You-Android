@@ -308,6 +308,8 @@ class ScanningService : Service() {
 
     // Bluetooth
     internal var bluetoothAdapter: BluetoothAdapter? = null
+    // The scanner the running scan was started on. Never cached across scans: the adapter
+    // hands out no scanner while Bluetooth is off, so it is asked again at every scan start.
     private var bleScanner: BluetoothLeScanner? = null
     @Volatile private var isBleScanningActive = false
     internal var lastBleHealthUpdateTime: Long = 0L
@@ -720,7 +722,6 @@ class ScanningService : Service() {
         // Initialize Bluetooth
         val bluetoothManager = getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
         bluetoothAdapter = bluetoothManager.adapter
-        bleScanner = bluetoothAdapter?.bluetoothLeScanner
 
         // Initialize WiFi
         wifiManager = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
@@ -906,6 +907,12 @@ class ScanningService : Service() {
 
         scanJob?.cancel()
 
+        // Fresh detector health for this scanning session. Must come before anything below
+        // starts a subsystem: resetting it afterwards cleared the "running" flag that
+        // cellular, satellite and rogue-WiFi monitoring had just reported, and the watchdog
+        // skips detectors that are not marked running.
+        initializeDetectorHealth()
+
         // Install the broadcast / privacy / scan / notification / detection settings
         // collectors (ServiceSettingsCollectors.kt). They also start the subsystems that are
         // gated on settings: ultrasonic, RF and GNSS.
@@ -981,8 +988,8 @@ class ScanningService : Service() {
         // loading and this point in the code). This ensures ultrasonic starts even if
         // settings are already enabled when the service restarts.
 
-        // Initialize and start detector health monitoring
-        initializeDetectorHealth()
+        // Start detector health monitoring (the health map was reset at the top, before any
+        // subsystem registered as running)
         startHealthCheckJob()
 
         // Start periodic throttle cache cleanup for deduplicator
@@ -1113,15 +1120,31 @@ class ScanningService : Service() {
             return
         }
 
-        if (bluetoothAdapter?.isEnabled != true) {
-            bleStatus.value = SubsystemStatus.Disabled
-            Log.w(TAG, "Bluetooth is disabled")
-            return
-        }
-
         // Always stop first to ensure clean state and prevent "scan already started" errors
         if (isBleScanningActive) {
             stopBleScan()
+        }
+
+        // Ask the adapter for its scanner now. It returns none while Bluetooth is off; a
+        // reference taken once at service start stayed null after Bluetooth was switched on,
+        // and every later "scan" was a no-op reported as Active.
+        val scanner = when (
+            val access = BleScannerAccess.resolve(bluetoothAdapter?.isEnabled == true) {
+                bluetoothAdapter?.bluetoothLeScanner
+            }
+        ) {
+            is BleScannerAccess.Ready -> access.scanner
+            BleScannerAccess.BluetoothOff -> {
+                bleStatus.value = SubsystemStatus.Disabled
+                Log.w(TAG, "Bluetooth is disabled")
+                return
+            }
+            BleScannerAccess.ScannerUnavailable -> {
+                // No heartbeat is recorded, so the watchdog sees a BLE scan that is not starting
+                bleStatus.value = SubsystemStatus.Error(-1, "Bluetooth LE scanner unavailable")
+                Log.w(TAG, "Bluetooth is on but the adapter returned no LE scanner")
+                return
+            }
         }
 
         // Build aggressive scan settings for maximum detection capability
@@ -1156,7 +1179,8 @@ class ScanningService : Service() {
                     (if (filtered) "screen off, filtered" else "unfiltered") + ")")
             }
             bleScanFiltered = filtered
-            bleScanner?.startScan(filters, scanSettings, bleScanCallback)
+            scanner.startScan(filters, scanSettings, bleScanCallback)
+            bleScanner = scanner
             logBleScreenOffScanState(filters?.size ?: 0)
             isBleScanningActive = true
             bleStatus.value = SubsystemStatus.Active

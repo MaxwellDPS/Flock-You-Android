@@ -599,8 +599,11 @@ private const val WIPE_ALL_MESSAGE =
         "- All WiFi network detections\n" +
         "- All cellular anomaly records\n" +
         "- All satellite connection logs\n" +
-        "- All stored location data\n" +
-        "- Complete detection history"
+        "- All stored location data and saved places\n" +
+        "- WiFi and RF anomaly records\n" +
+        "- Your \"this is mine\" device list and watch-listed signatures\n" +
+        "- Complete detection history\n" +
+        "Settings, including the app lock, are kept."
 
 /** A settings row whose title and icon use the error role, for data-deleting actions and links. */
 @Composable

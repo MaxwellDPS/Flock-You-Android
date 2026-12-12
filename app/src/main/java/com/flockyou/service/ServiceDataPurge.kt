@@ -106,7 +106,10 @@ internal suspend fun ScanningService.enforceEphemeralRetention(now: Long = Syste
     val cutoff = now - currentPrivacySettings.retentionPeriod.hours * 3_600_000L
     // The sighting series of a row does not outlive the retention period either (both modes)
     sightingLog.pruneOlderThan(cutoff)
-    val expired = ephemeralRepository.getAllDetectionsSnapshot().filter { it.timestamp < cutoff }
+    // By last seen, the rule deleteOldDetections applies: a device still being seen is kept
+    val expired = ephemeralRepository.getAllDetectionsSnapshot().filter {
+        com.flockyou.data.repository.DetectionUpsertPolicy.lastSeenAt(it) < cutoff
+    }
     if (expired.isEmpty()) return
     ephemeralRepository.deleteOldDetections(cutoff)
     expired.forEach {

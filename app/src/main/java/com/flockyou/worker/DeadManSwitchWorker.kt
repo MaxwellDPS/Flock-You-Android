@@ -65,6 +65,15 @@ class DeadManSwitchWorker @AssistedInject constructor(
         private const val KEY_ACCUMULATED_MS = "accumulated_ms"
         private const val KEY_LAST_CHECK_ELAPSED = "last_check_elapsed"
         private const val KEY_LAST_CHECK_BOOT_COUNT = "last_check_boot_count"
+        // See DeadManSwitchClock: whether the wall clock has to be consulted at all, and
+        // the pending confirmation of a deadline that only the wall clock says has passed
+        private const val KEY_REBOOTED_SINCE_AUTH = "rebooted_since_auth"
+        private const val KEY_WALL_OVERDUE_ELAPSED = "wall_overdue_elapsed"
+        private const val KEY_WALL_OVERDUE_BOOT_COUNT = "wall_overdue_boot_count"
+
+        /** One-time re-check that confirms a deadline only the wall clock says has passed. */
+        const val CONFIRM_WORK_NAME = "dead_man_switch_confirm"
+        private const val CONFIRM_MARGIN_MS = 30_000L
 
         private fun currentBootCount(context: Context): Int {
             return try {
@@ -133,6 +142,7 @@ class DeadManSwitchWorker @AssistedInject constructor(
          */
         fun cancel(context: Context) {
             WorkManager.getInstance(context).cancelUniqueWork(WORK_NAME)
+            WorkManager.getInstance(context).cancelUniqueWork(CONFIRM_WORK_NAME)
             Log.d(TAG, "Cancelled dead man's switch")
         }
 
@@ -149,6 +159,9 @@ class DeadManSwitchWorker @AssistedInject constructor(
                 .putLong(KEY_ACCUMULATED_MS, 0L)
                 .putLong(KEY_LAST_CHECK_ELAPSED, SystemClock.elapsedRealtime())
                 .putInt(KEY_LAST_CHECK_BOOT_COUNT, currentBootCount(context))
+                .putBoolean(KEY_REBOOTED_SINCE_AUTH, false)
+                .remove(KEY_WALL_OVERDUE_ELAPSED)
+                .remove(KEY_WALL_OVERDUE_BOOT_COUNT)
                 .apply()
             Log.d(TAG, "Recorded authentication")
 
@@ -214,32 +227,46 @@ class DeadManSwitchWorker @AssistedInject constructor(
             .coerceAtLeast(0)
         val warningAgeMs = (settings.deadManSwitchHours - warningHours) * 3600 * 1000L
 
-        // Accumulate monotonic time since the last check. After a reboot only the uptime
-        // of the current boot is known, which is a lower bound.
-        val nowElapsed = SystemClock.elapsedRealtime()
-        val bootCount = currentBootCount(applicationContext)
-        val lastCheckElapsed = prefs.getLong(KEY_LAST_CHECK_ELAPSED, -1L)
-        val lastCheckBoot = prefs.getInt(KEY_LAST_CHECK_BOOT_COUNT, -2)
-        var accumulatedMs = prefs.getLong(KEY_ACCUMULATED_MS, 0L)
-        accumulatedMs += when {
-            lastCheckElapsed < 0 -> 0L
-            lastCheckBoot == bootCount && nowElapsed >= lastCheckElapsed -> nowElapsed - lastCheckElapsed
-            else -> nowElapsed
-        }
+        // Time since the last authentication from the monotonic and the wall clock; the
+        // rule (and why a clock set forward or back cannot move the deadline on its own) is
+        // documented on DeadManSwitchClock.
+        val evaluation = DeadManSwitchClock.evaluate(
+            state = DeadManSwitchClock.State(
+                accumulatedMs = prefs.getLong(KEY_ACCUMULATED_MS, 0L),
+                lastCheckElapsed = prefs.getLong(KEY_LAST_CHECK_ELAPSED, DeadManSwitchClock.NONE),
+                lastCheckBoot = prefs.getInt(KEY_LAST_CHECK_BOOT_COUNT, -2),
+                // State written before this flag existed: a reboot cannot be ruled out
+                rebootedSinceAuth = prefs.getBoolean(KEY_REBOOTED_SINCE_AUTH, true),
+                wallOverdueSinceElapsed = prefs.getLong(KEY_WALL_OVERDUE_ELAPSED, DeadManSwitchClock.NONE),
+                wallOverdueBoot = prefs.getInt(KEY_WALL_OVERDUE_BOOT_COUNT, -2)
+            ),
+            lastAuthWall = lastAuthTime,
+            nowWall = System.currentTimeMillis(),
+            nowElapsed = SystemClock.elapsedRealtime(),
+            bootCount = currentBootCount(applicationContext),
+            maxAgeMs = maxAgeMs
+        )
         prefs.edit()
-            .putLong(KEY_ACCUMULATED_MS, accumulatedMs)
-            .putLong(KEY_LAST_CHECK_ELAPSED, nowElapsed)
-            .putInt(KEY_LAST_CHECK_BOOT_COUNT, bootCount)
+            .putLong(KEY_ACCUMULATED_MS, evaluation.state.accumulatedMs)
+            .putLong(KEY_LAST_CHECK_ELAPSED, evaluation.state.lastCheckElapsed)
+            .putInt(KEY_LAST_CHECK_BOOT_COUNT, evaluation.state.lastCheckBoot)
+            .putBoolean(KEY_REBOOTED_SINCE_AUTH, evaluation.state.rebootedSinceAuth)
+            .putLong(KEY_WALL_OVERDUE_ELAPSED, evaluation.state.wallOverdueSinceElapsed)
+            .putInt(KEY_WALL_OVERDUE_BOOT_COUNT, evaluation.state.wallOverdueBoot)
             .commit() // synchronous: the process may be killed as soon as the worker returns
-
-        // Wall-clock time covers periods while the device was powered off; the monotonic
-        // total is a floor that a changed system clock cannot lower.
-        val elapsedMs = maxOf(System.currentTimeMillis() - lastAuthTime, accumulatedMs)
+        val elapsedMs = evaluation.elapsedMs
 
         Log.d(TAG, "Elapsed since last auth: ${elapsedMs / 1000 / 60} minutes, max: ${settings.deadManSwitchHours} hours")
 
+        if (evaluation.decision == DeadManSwitchClock.Decision.AWAIT_CONFIRMATION) {
+            // Only the wall clock says the deadline has passed: look again once the
+            // confirmation window is over instead of waiting for the next periodic check
+            Log.w(TAG, "Deadline passed by the wall clock only - confirming before the wipe")
+            scheduleConfirmation()
+        }
+
         // Check if we should trigger the nuke
-        if (elapsedMs >= maxAgeMs) {
+        if (evaluation.decision == DeadManSwitchClock.Decision.WIPE) {
             if (BuildConfig.DEBUG) {
                 Log.w(TAG, "DEAD MAN'S SWITCH TRIGGERED - No authentication for ${settings.deadManSwitchHours} hours")
             }
@@ -260,12 +287,32 @@ class DeadManSwitchWorker @AssistedInject constructor(
 
         // Check if we should show a warning
         if (settings.deadManSwitchWarningEnabled && !warningShown && elapsedMs >= warningAgeMs) {
-            val hoursRemaining = ((maxAgeMs - elapsedMs) / (3600 * 1000)).toInt()
+            val hoursRemaining = ((maxAgeMs - elapsedMs) / (3600 * 1000)).toInt().coerceAtLeast(0)
             showWarningNotification(hoursRemaining)
             prefs.edit().putBoolean(KEY_WARNING_SHOWN, true).commit()
         }
 
         Result.success()
+    }
+
+    /**
+     * Run this worker once more after the confirmation window. KEEP: a re-check that is
+     * already pending (or is the one running now) stands; the periodic check is the fallback.
+     */
+    private fun scheduleConfirmation() {
+        try {
+            val request = OneTimeWorkRequestBuilder<DeadManSwitchWorker>()
+                .setInitialDelay(
+                    DeadManSwitchClock.WALL_CONFIRMATION_MS + CONFIRM_MARGIN_MS,
+                    TimeUnit.MILLISECONDS
+                )
+                .addTag(TAG)
+                .build()
+            WorkManager.getInstance(applicationContext)
+                .enqueueUniqueWork(CONFIRM_WORK_NAME, ExistingWorkPolicy.KEEP, request)
+        } catch (e: Exception) {
+            Log.e(TAG, "Could not schedule the confirmation check", e)
+        }
     }
 
     private fun showWarningNotification(hoursRemaining: Int) {

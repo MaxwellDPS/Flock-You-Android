@@ -31,7 +31,10 @@ sealed class DuressCheckResult {
     /** Duress PIN - trigger nuke and show fake app */
     object DuressPin : DuressCheckResult()
 
-    /** Neither normal nor duress PIN */
+    /**
+     * Neither normal nor duress PIN. When a normal PIN hash was passed in, it has been
+     * compared: the caller does not need to derive it again.
+     */
     object InvalidPin : DuressCheckResult()
 
     /** Duress PIN feature is not enabled */
@@ -96,41 +99,41 @@ class DuressAuthenticator @Inject constructor(
             return DuressCheckResult.NotEnabled
         }
 
-        // Check if entered PIN matches the duress PIN
-        val duressSalt = Base64.decode(settings.duressPinSalt, Base64.NO_WRAP)
-        val enteredHash = deriveKey(enteredPin, duressSalt)
-        val expectedHash = Base64.decode(settings.duressPinHash, Base64.NO_WRAP)
-
-        // Constant-time comparison to prevent timing attacks
-        val isDuressPin = MessageDigest.isEqual(enteredHash, expectedHash)
-
-        // Clear sensitive data from memory
-        SecureMemory.clear(enteredHash)
-        SecureMemory.clear(duressSalt)
-
-        if (isDuressPin) {
-            if (BuildConfig.DEBUG) Log.w(TAG, "DURESS PIN DETECTED - Triggering nuke")
-            triggerDuressNuke(settings.duressPinShowFakeApp)
-            return DuressCheckResult.DuressPin
-        }
-
-        // Check if it's the normal PIN (to return correct result)
-        if (normalPinHash != null && normalPinSalt != null) {
-            val normalSalt = Base64.decode(normalPinSalt, Base64.NO_WRAP)
-            val normalEnteredHash = deriveKey(enteredPin, normalSalt)
-            val normalExpectedHash = Base64.decode(normalPinHash, Base64.NO_WRAP)
-
-            val isNormalPin = MessageDigest.isEqual(normalEnteredHash, normalExpectedHash)
-
-            SecureMemory.clear(normalEnteredHash)
-            SecureMemory.clear(normalSalt)
-
-            if (isNormalPin) {
-                return DuressCheckResult.NormalPin
+        // Compare with the duress PIN and the unlock PIN. Both derivations are always made
+        // (see PinMatcher), so the time taken does not tell the two PINs apart.
+        val duressStored = PinMatcher.Stored(
+            hash = Base64.decode(settings.duressPinHash, Base64.NO_WRAP),
+            salt = Base64.decode(settings.duressPinSalt, Base64.NO_WRAP)
+        )
+        val normalStored = if (normalPinHash != null && normalPinSalt != null) {
+            try {
+                PinMatcher.Stored(
+                    hash = Base64.decode(normalPinHash, Base64.NO_WRAP),
+                    salt = Base64.decode(normalPinSalt, Base64.NO_WRAP)
+                )
+            } catch (e: IllegalArgumentException) {
+                // An unreadable unlock PIN record must not stop the duress PIN from working
+                Log.e(TAG, "Stored unlock PIN is not valid Base64")
+                null
             }
+        } else null
+
+        val match = try {
+            PinMatcher.classify(enteredPin, duressStored, normalStored, ::deriveKey)
+        } finally {
+            // Clear sensitive data from memory
+            SecureMemory.clearAll(duressStored.hash, duressStored.salt, normalStored?.hash, normalStored?.salt)
         }
 
-        return DuressCheckResult.InvalidPin
+        return when (match) {
+            PinMatcher.Match.DURESS -> {
+                if (BuildConfig.DEBUG) Log.w(TAG, "DURESS PIN DETECTED - Triggering nuke")
+                triggerDuressNuke(settings.duressPinShowFakeApp)
+                DuressCheckResult.DuressPin
+            }
+            PinMatcher.Match.NORMAL -> DuressCheckResult.NormalPin
+            PinMatcher.Match.NONE -> DuressCheckResult.InvalidPin
+        }
     }
 
     /**
