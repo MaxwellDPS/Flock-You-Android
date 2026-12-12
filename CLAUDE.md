@@ -172,6 +172,8 @@ All paths relative to `app/src/main/java/com/flockyou/`.
 | `detection/config/ThresholdMapping.kt` | 278 | Maps user threshold sliders to detector thresholds (defaults = built-in constants) |
 | `detection/config/ProtocolConfigGson.kt` | 88 | Gson adapters for per-protocol config import/export |
 | `detection/handler/BleSpamAttribution.kt` | 159 | BLE spam: which adverts count (excludes bonded / steady long-lived accessories), source attribution, median RSSI |
+| `service/BleScannerAccess.kt` | ~60 | Fetches the BLE scanner from the adapter at every scan start (a scanner cached while Bluetooth was off stays null) and says why none is available |
+| `ai/correlation/CorrelationTiming.kt` | ~40 | Presence-overlap time spans for cross-domain correlation; recency uses `lastSeenTimestamp`, not first-seen |
 | `detection/handler/BleFlockSignatures.kt` | ~125 | Flock Safety camera hardware by BLE: XUNTONG 0x09C8 manufacturer data, Flock accessory GATT service, Penguin battery names (sourced from the flock-you firmware-derived set) |
 | `scanner/monitor/FlockStationDetector.kt` | ~100 | Flock cameras as WiFi stations in monitor-mode batches: registered, firmware-default and community address prefixes; reports a count, never an address |
 | `detection/gnss/GnssConstellationMatcher.kt` | 145 | Expected vs observed GNSS constellations; not scored when too few satellites are tracked |
