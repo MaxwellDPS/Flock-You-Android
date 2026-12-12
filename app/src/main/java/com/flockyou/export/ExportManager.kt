@@ -17,11 +17,14 @@ import com.flockyou.data.repository.OwnDeviceMatcher
 import com.flockyou.data.repository.OwnDeviceRepository
 import com.flockyou.export.evidence.EvidenceMetadata
 import com.flockyou.privilege.PrivilegeMode
-import com.flockyou.security.SecureFileWiper
 import com.flockyou.service.ScanningServiceConnection
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -50,15 +53,14 @@ class ExportManager @Inject constructor(
     companion object {
         private const val TAG = "ExportManager"
 
-        /** Same directory the FileProvider already exposes (res/xml/file_paths.xml). */
-        private const val SHARE_DIR = "exports"
-
         /** A shared file is kept just long enough for the receiving app to read it. */
         const val SHARE_FILE_LIFETIME_MS = 10 * 60_000L
 
         /** Upper bound for a bundle picked for import, so a wrong file cannot exhaust memory. */
         const val MAX_IMPORT_BYTES = 160L * 1024 * 1024
     }
+
+    private val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     data class Snapshot(
         val detections: List<Detection>,
@@ -206,16 +208,19 @@ class ExportManager @Inject constructor(
     }
 
     /**
-     * Put [bytes] in the app's private cache and return a share intent for it. The file is
-     * overwritten and deleted with [SecureFileWiper] once it is older than
-     * [SHARE_FILE_LIFETIME_MS] (checked on every export and when an export screen opens), and the
-     * cache directory is part of what the nuke wipes.
+     * Put [bytes] in the app's private cache and return a share intent for it. The copy is
+     * overwritten and deleted (secure wipe) once it is [SHARE_FILE_LIFETIME_MS] old:
+     * a wipe is scheduled here, and stale copies are also wiped on every export and when an
+     * export screen opens. Every copy is wiped at app start, when ephemeral mode is switched on
+     * and by every data wipe ([ExportShareFiles]); the cache directory is part of what the nuke
+     * wipes.
      */
     suspend fun shareIntent(fileName: String, mimeType: String, bytes: ByteArray): Intent = withContext(Dispatchers.IO) {
         wipeStaleShareFiles()
-        val dir = File(context.cacheDir, SHARE_DIR).apply { mkdirs() }
+        val dir = ExportShareFiles.directory(context.cacheDir).apply { mkdirs() }
         val file = File(dir, fileName.replace(Regex("[^A-Za-z0-9._-]"), "_"))
         file.writeBytes(bytes)
+        scheduleShareFileWipe()
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
         Intent(Intent.ACTION_SEND).apply {
             type = mimeType
@@ -226,12 +231,21 @@ class ExportManager @Inject constructor(
 
     /** Securely delete share copies older than [olderThanMs]. */
     suspend fun wipeStaleShareFiles(olderThanMs: Long = SHARE_FILE_LIFETIME_MS) = withContext(Dispatchers.IO) {
-        val now = System.currentTimeMillis()
-        File(context.cacheDir, SHARE_DIR).listFiles()?.forEach { file ->
-            if (file.isFile && now - file.lastModified() >= olderThanMs) {
-                if (!SecureFileWiper.secureDeleteFile(file, passes = 1)) {
-                    Log.w(TAG, "Could not wipe a stale export copy")
-                }
+        ExportShareFiles.wipe(context.cacheDir, olderThanMs)
+        Unit
+    }
+
+    /**
+     * Wipe the copy just written once its lifetime is over, without waiting for the next
+     * export. If the process ends first, the wipe at app start removes it.
+     */
+    private fun scheduleShareFileWipe() {
+        cleanupScope.launch {
+            delay(SHARE_FILE_LIFETIME_MS + 1_000L)
+            try {
+                ExportShareFiles.wipe(context.cacheDir, SHARE_FILE_LIFETIME_MS)
+            } catch (e: Exception) {
+                Log.w(TAG, "Could not wipe stale export copies: ${e.message}")
             }
         }
     }

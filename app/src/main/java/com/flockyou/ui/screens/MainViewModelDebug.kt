@@ -15,8 +15,13 @@ import kotlinx.coroutines.withTimeoutOrNull
 /**
  * Prioritize a detection for immediate LLM enrichment.
  * This triggers the BackgroundAnalysisWorker to analyze the specific detection immediately.
+ *
+ * @return false when nothing was queued because ephemeral mode is on
  */
-fun MainViewModel.prioritizeEnrichment(detection: Detection) {
+fun MainViewModel.prioritizeEnrichment(detection: Detection): Boolean {
+    // The worker reads the database, which is empty by design in ephemeral mode: it would find
+    // nothing, and queueing it would put the detection id into WorkManager's own database.
+    if (ephemeralModeActive) return false
     viewModelScope.launch {
         Log.d("MainViewModel", "Prioritizing enrichment for detection: ${detection.id}")
 
@@ -46,7 +51,13 @@ fun MainViewModel.prioritizeEnrichment(detection: Detection) {
             _prioritizedEnrichmentIds.update { it - detection.id }
         }
     }
+    return true
 }
+
+/** What the UI says after a Prioritize tap; [queued] is the result of [prioritizeEnrichment]. */
+internal fun prioritizeResultMessage(queued: Boolean): String =
+    if (queued) "Queued for enrichment"
+    else "Background enrichment is not available in ephemeral mode. Use Analyze instead."
 
 private const val PRIORITIZE_WAIT_TIMEOUT_MS = 10 * 60_000L
 
@@ -67,7 +78,10 @@ fun MainViewModel.analyzeDetection(detection: Detection) {
 
         try {
             // Detector heuristics fetched from the scanning service, when the user opened them
-            val result = detectionAnalyzer.analyzeDetection(detection, getEnrichedData(detection.id))
+            // Ephemeral mode: the history is the list mirrored from the scanning service (the
+            // newest rows it sends), not the database, which is empty by design
+            val history = if (ephemeralModeActive) serviceConnection.ephemeralDetections.value else null
+            val result = detectionAnalyzer.analyzeDetection(detection, getEnrichedData(detection.id), history)
             Log.d("MainViewModel", "AI analysis complete: success=${result.success}, model=${result.modelUsed}, " +
                 "error=${result.error}, analysisLength=${result.analysis?.length ?: 0}")
             _uiState.update { it.copy(analyzingDetectionId = null, analysisResult = result) }

@@ -380,14 +380,11 @@ class SettingsViewModel @Inject constructor(
             privacySettingsRepository.setEphemeralModeEnabled(enabled)
             flipperScannerManager.setEphemeralMode(enabled)
             if (enabled) {
-                // Clear persistent storage when enabling ephemeral mode
-                repository.deleteAllDetections()
-                // Device Integrity events (microphone / camera / USB) are history too
-                try {
-                    com.flockyou.integrity.IntegritySettingsRepository(application).clearEvents()
-                } catch (e: Exception) {
-                    android.util.Log.w("SettingsViewModel", "Could not clear integrity events: ${e.message}")
-                }
+                // Everything the confirmation dialog promises, deleted from here whether or
+                // not scanning is running (the scanning service repeats it when it sees the
+                // switch). The cell history tables and the joined-network file used to be left
+                // to the service, which only deleted them at its next start of scanning.
+                com.flockyou.data.EphemeralStoredDataPurge.purge(application, repository)
             } else {
                 // The detections live in the scanning service's process, so the clear has to go
                 // over IPC; the local call only covers this process's (normally empty) instance.
@@ -430,6 +427,9 @@ class SettingsViewModel @Inject constructor(
             ephemeralRepository.clearAll()
             serviceConnection.clearEphemeralDetections()
 
+            // Plaintext export copies left in the cache for the share sheet
+            wipeExportCopies()
+
             // Saved places (coordinates) and their learned baselines
             placeBaselineRepository.clearAll()
 
@@ -441,5 +441,14 @@ class SettingsViewModel @Inject constructor(
             serviceConnection.clearLearnedSignatures()
             serviceConnection.resetDetectionCount()
         }
+    }
+
+    private suspend fun wipeExportCopies() = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        try {
+            com.flockyou.export.ExportShareFiles.wipe(application.cacheDir)
+        } catch (e: Exception) {
+            Log.w("SettingsViewModel", "Could not wipe export copies: ${e.message}")
+        }
+        Unit
     }
 }

@@ -314,7 +314,7 @@ private fun TimelineTechnicalDetails(state: CellHistoryUiState, counts: Timeline
         KeyValueRow("Selected cell", state.selectedCellId)
         KeyValueRow("Loading more", state.isLoadingMore.toString())
         KeyValueRow("End of history reached", state.endReached.toString())
-        KeyValueRow("Private mode (not saved)", state.ephemeral.toString())
+        KeyValueRow("Ephemeral mode (not saved)", state.ephemeral.toString())
         KeyValueRow("SIM slots", state.availableSims.joinToString { simLabel(it) }.ifEmpty { null })
         RawFieldsSection(obj = state.filter, title = "Active filter")
     }
@@ -342,7 +342,7 @@ private fun EphemeralBanner() {
                 modifier = Modifier.size(FlockTheme.sizes.iconSm)
             )
             Text(
-                text = "Private mode: only this session's events are shown and nothing is saved.",
+                text = "Ephemeral mode: only this session's events are shown and nothing is saved.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

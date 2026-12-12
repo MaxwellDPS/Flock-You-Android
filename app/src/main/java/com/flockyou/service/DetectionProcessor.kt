@@ -309,7 +309,7 @@ internal suspend fun ScanningService.insertDetectionWithAnalysis(detection: Dete
 
     recordSightingOf(privacyAware.id, privacyAware)
     if (useEphemeralStorage) {
-        ephemeralRepository.insertDetection(privacyAware)
+        ephemeralRepository.insertDetection(withQuickAnalysisForMemory(privacyAware))
         broadcastEphemeralDetections()
         return
     }
@@ -323,7 +323,7 @@ internal suspend fun ScanningService.insertDetectionWithAnalysis(detection: Dete
             // Database gone (nuke / corruption): keep the detection in memory instead
             Log.e(TAG, "Database error inserting subsystem detection: ${e.message}", e)
             handleDatabaseError(e)
-            ephemeralRepository.insertDetection(privacyAware)
+            ephemeralRepository.insertDetection(withQuickAnalysisForMemory(privacyAware))
             broadcastEphemeralDetections()
             return
         }
@@ -343,6 +343,35 @@ internal suspend fun ScanningService.insertDetectionWithAnalysis(detection: Dete
         Log.w(TAG, "Failed to trigger immediate LLM analysis: ${e.message}")
     }
 }
+
+/**
+ * A subsystem detection that is kept in memory only never reaches the analysis worker, which
+ * reads the database. The quick rule-based check is therefore its analysis, stamped the way
+ * [handleDetection] stamps its in-memory rows; without it the row read "Pending analysis" for
+ * the whole session. Only the analysis fields are set: level, score and alerting are untouched.
+ */
+internal suspend fun ScanningService.withQuickAnalysisForMemory(detection: Detection): Detection =
+    try {
+        stampQuickAnalysis(detection, falsePositiveAnalyzer.quickCheckWithContext(detection), System.currentTimeMillis())
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w(TAG, "FP analysis failed for a subsystem detection, storing it without: ${e.message}")
+        detection
+    }
+
+/** The quick check's result as the stored analysis of an in-memory row. Pure. */
+internal fun stampQuickAnalysis(
+    detection: Detection,
+    result: com.flockyou.ai.QuickFpResult,
+    now: Long
+): Detection = detection.copy(
+    fpScore = result.confidence,
+    fpReason = result.primaryReason,
+    fpCategory = result.category?.name,
+    analyzedAt = now,
+    llmAnalyzed = false
+)
 
 /**
  * A subsystem detection (rogue WiFi, ...) found an already stored row for the same finding:

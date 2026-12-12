@@ -104,7 +104,7 @@ class SettingsHubSummaryTest {
         assertEquals("Keep 7 days · Tor off", s.sub(SettingsHubRows.DATA_RETENTION))
         assertEquals("Battery unrestricted · starts on boot", s.sub(SettingsHubRows.BACKGROUND_SCANNING))
         assertEquals("Off", appLockSummary(SettingsHubInputs(appLockEnabled = false)))
-        assertEquals("Memory only", dataRetentionSummary(SettingsHubInputs(ephemeralMode = true, torAvailable = false)))
+        assertEquals("Ephemeral mode", dataRetentionSummary(SettingsHubInputs(ephemeralMode = true, torAvailable = false)))
         assertEquals("Battery restricted · does not start on boot", backgroundSummary(SettingsHubInputs()))
     }
 

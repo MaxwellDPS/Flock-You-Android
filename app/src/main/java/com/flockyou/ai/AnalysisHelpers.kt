@@ -20,13 +20,15 @@ private const val TAG = "AnalysisHelpers"
 // ==================== CONTEXTUAL INSIGHTS ====================
 
 /**
- * Gather contextual insights for a detection from the detection repository.
+ * Gather contextual insights for a detection from the detection repository, or from [history]
+ * when the caller has the list (ephemeral mode: the database is empty by design).
  */
 internal suspend fun gatherContextualInsights(
     detection: Detection,
-    detectionRepository: DetectionRepository
+    detectionRepository: DetectionRepository,
+    history: List<Detection>? = null
 ): ContextualInsights {
-    val allDetections = detectionRepository.getAllDetectionsSnapshot()
+    val allDetections = history ?: detectionRepository.getAllDetectionsSnapshot()
 
     // Find OTHER detections at the same location. The detection being analysed is
     // usually already in the repository; counting it would make every stored detection

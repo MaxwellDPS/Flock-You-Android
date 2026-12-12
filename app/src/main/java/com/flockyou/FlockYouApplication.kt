@@ -136,6 +136,17 @@ class FlockYouApplication : Application(), Configuration.Provider {
         applicationScope.launch(Dispatchers.IO) {
             SecureFileWiper.deleteLegacyUnencryptedDatabase(this@FlockYouApplication)
         }
+
+        // Plaintext export copies left in the cache by a previous run (share sheet). Main
+        // process only: this process writes them, and a restart of :scanning must not delete
+        // a copy that is being shared right now.
+        applicationScope.launch(Dispatchers.IO) {
+            try {
+                com.flockyou.export.ExportShareFiles.wipe(cacheDir)
+            } catch (e: Exception) {
+                Log.w(TAG, "Could not wipe export copies: ${e.message}")
+            }
+        }
     }
 
     private fun isMainProcess(): Boolean {

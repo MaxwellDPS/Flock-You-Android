@@ -15,6 +15,7 @@ import androidx.compose.material.icons.filled.PauseCircle
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.ScreenLockPortrait
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -32,6 +33,7 @@ import com.flockyou.data.RetentionPeriod
 import com.flockyou.data.repository.DetectionRepository
 import com.flockyou.data.repository.EphemeralDetectionRepository
 import com.flockyou.network.TorConnectionStatus
+import com.flockyou.ui.components.EphemeralModeText
 import com.flockyou.ui.components.KeyValueRow
 import com.flockyou.ui.components.ProvideAdvancedMode
 import com.flockyou.ui.components.RawFieldsSection
@@ -117,12 +119,12 @@ internal fun EphemeralGroup(
     resetKey: Int,
     onEphemeralChange: (Boolean) -> Unit
 ) {
-    SettingsGroup(title = "Memory-only mode") {
+    SettingsGroup(title = "History storage") {
         key(resetKey) {
             SwitchRow(
-                title = "Ephemeral mode",
+                title = EphemeralModeText.NAME,
                 subtitle = if (settings.ephemeralModeEnabled) {
-                    "Detections stored in RAM only - cleared on restart"
+                    "Detections are kept in memory only, not saved"
                 } else {
                     "Detections saved to encrypted database"
                 },
@@ -132,10 +134,8 @@ internal fun EphemeralGroup(
             )
         }
         if (settings.ephemeralModeEnabled) {
-            SettingsInlineNote(
-                text = "Nothing that is detected or observed is written to disk. All history is lost when the " +
-                    "service restarts. Saved places learn nothing new; scan capture is not available."
-            )
+            SettingsInlineNote(text = EphemeralModeText.WHAT_IS_LOST)
+            SettingsInlineNote(text = EphemeralModeText.WHAT_IS_KEPT, icon = Icons.Default.Storage)
         }
     }
 }
@@ -325,7 +325,8 @@ private fun PrivacyTechnicalDetailsContent(
         KeyValueRow(label = "Ultrasonic enabled", value = settings.ultrasonicDetectionEnabled.toString())
         KeyValueRow(label = "Ultrasonic consent", value = settings.ultrasonicConsentAcknowledged.toString())
         KeyValueRow(label = "Stored detections (database)", value = storedCount?.toString())
-        KeyValueRow(label = "Memory-only detections (this process)", value = memoryCount?.toString())
+        // The scanning service holds the list in ephemeral mode; this is only the app process's own copy
+        KeyValueRow(label = "In-memory detections (app process only)", value = memoryCount?.toString())
         KeyValueRow(label = "Use Tor proxy", value = networkSettings.useTorProxy.toString())
         KeyValueRow(label = "Tor proxy", value = "${networkSettings.torProxyHost}:${networkSettings.torProxyPort}")
         if (tor != null) {

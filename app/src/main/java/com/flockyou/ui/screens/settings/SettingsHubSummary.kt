@@ -258,7 +258,7 @@ internal fun appLockSummary(inputs: SettingsHubInputs): String {
 }
 
 internal fun dataRetentionSummary(inputs: SettingsHubInputs): String {
-    val keep = if (inputs.ephemeralMode) "Memory only" else "Keep ${inputs.retention.displayName}"
+    val keep = if (inputs.ephemeralMode) "Ephemeral mode" else "Keep ${inputs.retention.displayName}"
     return if (inputs.torAvailable) "$keep · Tor ${onOff(inputs.torEnabled)}" else keep
 }
 
