@@ -17,6 +17,7 @@
 #include <esp_wifi.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
+#include <soc/soc_caps.h>
 
 #ifndef WIFI_SCAN_INTERVAL_MS
 #error "Define WIFI_SCAN_INTERVAL_MS before including flock_wifi_monitor.h"
@@ -58,7 +59,7 @@ struct __attribute__((packed)) WifiDeauth {
 // Scan parameters from Flipper (CMD_WIFI_SCAN_START)
 struct ScanParams {
     uint8_t mode;           // 0=passive, 1=active, 2=monitor
-    uint8_t channel;        // monitor channel: 0=hop, 1-13=fixed
+    uint8_t channel;        // monitor channel: 0=hop, 1-13=fixed (dual-band chips: also 36-177)
     uint16_t dwell_time_ms; // monitor dwell per channel when hopping
     bool detect_hidden;
     bool monitor_probes;
@@ -83,6 +84,9 @@ static uint8_t convert_auth_mode(wifi_auth_mode_t auth) {
         case WIFI_AUTH_WPA2_ENTERPRISE: return 5;
         case WIFI_AUTH_WPA3_PSK: return 4;
         case WIFI_AUTH_WPA2_WPA3_PSK: return 4;  // WPA2/WPA3 transition mode
+        case WIFI_AUTH_WPA3_ENTERPRISE: return 6;
+        case WIFI_AUTH_WPA2_WPA3_ENTERPRISE: return 6;
+        case WIFI_AUTH_WPA3_ENT_192: return 6;
         default: return 255;
     }
 }
@@ -98,11 +102,22 @@ static uint8_t convert_auth_mode(wifi_auth_mode_t auth) {
 // channel while the driver is scanning (esp_wifi_set_channel must not be
 // called during a STA scan).
 
-#define WIFI_SCAN_TIMEOUT_MS      15000  // give up on a scan that never completes
+// Give up on a scan that never completes. A dual-band scan (ESP32-C5) covers
+// about three times as many channels and takes 10-11 s.
+#if SOC_WIFI_SUPPORT_5G
+#define WIFI_SCAN_TIMEOUT_MS      30000
+#else
+#define WIFI_SCAN_TIMEOUT_MS      15000
+#endif
 #define WIFI_SCAN_MAX_MS_PER_CHAN 300    // Arduino core default
 #define WIFI_REPORT_BURST         6      // network records queued per loop() pass
 #define WIFI_MON_FIRST_CHANNEL    1
 #define WIFI_MON_LAST_CHANNEL     13     // 14 is Japan-only 802.11b; not hopped
+// Dual-band chips can also be parked on one 5 GHz channel (fixed monitor
+// channel). Hopping stays on 2.4 GHz: hopping over ~25 more channels would
+// leave each one a third of the listening time.
+#define WIFI_MON_5G_FIRST_CHANNEL 36
+#define WIFI_MON_5G_LAST_CHANNEL  177
 #define WIFI_MON_MIN_DWELL_MS     50
 #define PROBE_QUEUE_LEN           16
 #define PROBE_MAX_PER_SEC         10     // probe-request records sent per second
@@ -251,8 +266,17 @@ static void wifi_promisc_cb(void* buf, wifi_promiscuous_pkt_type_t type) {
     }
 }
 
+// A channel the monitor may be fixed on (0 = hop is handled by the callers).
+static bool wifi_monitor_channel_valid(uint8_t channel) {
+    if (channel >= WIFI_MON_FIRST_CHANNEL && channel <= WIFI_MON_LAST_CHANNEL) return true;
+#if SOC_WIFI_SUPPORT_5G
+    if (channel >= WIFI_MON_5G_FIRST_CHANNEL && channel <= WIFI_MON_5G_LAST_CHANNEL) return true;
+#endif
+    return false;
+}
+
 static void wifi_monitor_set_channel(uint8_t channel) {
-    if (channel < WIFI_MON_FIRST_CHANNEL || channel > WIFI_MON_LAST_CHANNEL) return;
+    if (!wifi_monitor_channel_valid(channel)) return;
     // Fails (and is ignored) for channels the regulatory domain does not allow
     if (esp_wifi_set_channel(channel, WIFI_SECOND_CHAN_NONE) == ESP_OK) {
         wifi_mon_channel = channel;
@@ -398,7 +422,7 @@ static void wifi_apply_scan_params(const uint8_t* payload, size_t len) {
         scan_params.detect_deauths = false;
         scan_params.rssi_threshold = -90;
     }
-    if (scan_params.channel > WIFI_MON_LAST_CHANNEL) scan_params.channel = 0;
+    if (!wifi_monitor_channel_valid(scan_params.channel)) scan_params.channel = 0;
     if (scan_params.mode == 2) {
         // Monitor mode: watch both frame classes
         scan_params.monitor_probes = true;
