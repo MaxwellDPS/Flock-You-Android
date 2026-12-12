@@ -93,6 +93,23 @@ class WifiHandlerPrecisionTest {
     // ==================== Toll reader ====================
 
     @Test
+    fun `agency named vehicle router is a police or emergency vehicle at HIGH, not fleet LOW`() {
+        for (ssid in listOf("CALFIRE_AVL", "CITYFD_EMS")) {
+            val detection = handler.handlePatternMatching(context(ssid, "00:30:44:5A:6B:7C"))!!.detection
+            assertEquals(DeviceType.POLICE_VEHICLE, detection.deviceType)
+            assertEquals(ThreatLevel.HIGH, detection.threatLevel)
+            assertTrue(detection.matchedPatterns!!.contains("Police / emergency vehicle nearby"))
+        }
+    }
+
+    @Test
+    fun `agency name on an ordinary router is recorded below HIGH`() {
+        val detection = handler.handlePatternMatching(context("CITYFD_EMS", "C8:3A:10:00:00:09"))!!.detection
+        assertEquals(DeviceType.POLICE_VEHICLE, detection.deviceType)
+        assertEquals(ThreatLevel.MEDIUM, detection.threatLevel)
+    }
+
+    @Test
     fun `toll brand name alone is recorded LOW`() {
         val detection = handler.handlePatternMatching(context("FasTraK", "C8:3A:10:00:00:01", rssi = -88))!!.detection
         assertEquals(DeviceType.TOLL_READER, detection.deviceType)

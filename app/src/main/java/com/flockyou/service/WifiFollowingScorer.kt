@@ -36,6 +36,56 @@ object WifiFollowingScorer {
         return meetsDistanceThreshold && meetsConfidenceThreshold && meetsLocationThreshold && !suppressDueToFP
     }
 
+    /**
+     * Factory names of in-car infotainment hotspots. A 206 km drive reported 132 "Network
+     * Following You" detections, nearly all of them other cars in the same traffic: MBUX,
+     * myGMC, Porsche_WLAN, My VW, Kia_*, TeslaWiFi, Hotspot*. A car beside the user on a
+     * road shares the user's path for minutes and miles by construction, so path, distance
+     * and distinct-location evidence say nothing about it.
+     */
+    val CAR_HOTSPOT_SSID_PATTERNS = listOf(
+        Regex("(?i)^mbux.*"), Regex("(?i)^mb[ _-]?hotspot.*"),
+        Regex("(?i)^my ?(gmc|chevrolet|chevy|buick|cadillac|vw)([ _-].*)?$"),
+        Regex("(?i)^(porsche|audi|bmw|kia|hyundai|genesis|toyota|lexus|honda|acura|subaru|mazda|nissan|" +
+            "infiniti|volvo|jeep|dodge|chrysler|ford|lincoln|tesla|rivian|lucid|polestar|jaguar|" +
+            "landrover|vw|volkswagen|skoda|cupra|mercedes)([ _-].*|(wifi|wlan|hotspot).*|[0-9]+.*)?$"),
+        Regex("(?i)^(uconnect|fordpass|onstar|hondalink)[ _-]?.*"),
+        Regex("(?i)^(wifi[ _-]?)?hotspot[ _-]?[0-9a-z]*$")
+    )
+
+    /** How long a car hotspot must stay with the user before it is reported without a reappearance. */
+    const val CAR_HOTSPOT_MIN_DURATION_MS = 30 * 60_000L
+
+    fun isCarHotspotSsid(ssid: String?): Boolean =
+        !ssid.isNullOrEmpty() && CAR_HOTSPOT_SSID_PATTERNS.any { it.matches(ssid) }
+
+    /**
+     * Whether a car hotspot has been with the user for longer than shared traffic explains:
+     * it was seen for at least [CAR_HOTSPOT_MIN_DURATION_MS], or it disappeared for more than
+     * [EPISODE_GAP_MS] and came back (the two cars separated and met again).
+     */
+    fun carHotspotPersists(sightings: List<NetworkSighting>): Boolean {
+        if (sightings.size < 2) return false
+        val duration = sightings.last().timestamp - sightings.first().timestamp
+        if (duration >= CAR_HOTSPOT_MIN_DURATION_MS) return true
+        return sightings.zipWithNext().any { (a, b) -> b.timestamp - a.timestamp > EPISODE_GAP_MS }
+    }
+
+    /**
+     * [shouldReport] for a named network. A network with a car-hotspot name is held back
+     * until [carHotspotPersists]; its sightings are kept, so a car that really stays with the
+     * user is reported at 30 minutes or when it reappears. Every other network: unchanged.
+     */
+    fun shouldReport(
+        analysis: FollowingNetworkAnalysis,
+        minTrackingDistanceMeters: Double,
+        ssid: String?,
+        sightings: List<NetworkSighting>
+    ): Boolean {
+        if (!shouldReport(analysis, minTrackingDistanceMeters)) return false
+        return !isCarHotspotSsid(ssid) || carHotspotPersists(sightings)
+    }
+
     fun haversineDistanceMeters(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
         val earthRadiusMeters = 6_371_000.0
         val dLat = Math.toRadians(lat2 - lat1)

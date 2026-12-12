@@ -5,11 +5,12 @@ data class RawFrameFindings(
     val karmaResponders: List<KarmaResponder> = emptyList(),
     val beaconInconsistencies: List<BeaconInconsistency> = emptyList(),
     val reservationFloods: List<ChannelReservationFlood> = emptyList(),
-    val probeMatches: List<ProbeRequestMatch> = emptyList()
+    val probeMatches: List<ProbeRequestMatch> = emptyList(),
+    val flockStations: List<FlockStationMatch> = emptyList()
 ) {
     val isEmpty: Boolean
         get() = karmaResponders.isEmpty() && beaconInconsistencies.isEmpty() &&
-            reservationFloods.isEmpty() && probeMatches.isEmpty()
+            reservationFloods.isEmpty() && probeMatches.isEmpty() && flockStations.isEmpty()
 }
 
 /**
@@ -27,7 +28,8 @@ class RawFrameDetectors(
     private val karma: KarmaResponderDetector = KarmaResponderDetector(),
     private val beacons: BeaconInconsistencyDetector = BeaconInconsistencyDetector(),
     private val newReservations: () -> ChannelReservationFloodDetector = { ChannelReservationFloodDetector() },
-    private val probes: ProbeRequestMatcher = ProbeRequestMatcher()
+    private val probes: ProbeRequestMatcher = ProbeRequestMatcher(),
+    private val flockStations: FlockStationDetector = FlockStationDetector()
 ) {
     /**
      * @param matchProbes false leaves the stations of [batch] alone (the caller does not want
@@ -51,7 +53,8 @@ class RawFrameDetectors(
                 window.apClaims, nowMs, skipSsidConflict = karmaResponders.mapTo(HashSet()) { it.bssid }
             ),
             reservationFloods = reservations.onWindow(window.reservations, nowMs),
-            probeMatches = if (matchProbes) probes.onWindow(batch.stations, batch.accessPoints, nowMs) else emptyList()
+            probeMatches = if (matchProbes) probes.onWindow(batch.stations, batch.accessPoints, nowMs) else emptyList(),
+            flockStations = if (matchProbes) flockStations.onWindow(batch.stations, nowMs) else emptyList()
         )
     }
 
@@ -61,6 +64,7 @@ class RawFrameDetectors(
         beacons.clear()
         reservationsBySource.clear()
         probes.clear()
+        flockStations.clear()
     }
 
     companion object {

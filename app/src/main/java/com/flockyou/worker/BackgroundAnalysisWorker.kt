@@ -469,25 +469,13 @@ class BackgroundAnalysisWorker @AssistedInject constructor(
         val priorityMode = inputData.getString(KEY_PRIORITY_MODE) ?: PRIORITY_NORMAL
         val specificDetectionIds = inputData.getStringArray(KEY_DETECTION_IDS)?.toList()
 
-        // For high-priority analysis or specific detections, run as foreground service
-        // to ensure execution even when screen is off (Doze mode)
-        val needsForeground = priorityMode == PRIORITY_HIGH ||
-                              priorityMode == PRIORITY_PENDING ||
-                              !specificDetectionIds.isNullOrEmpty()
-
-        if (needsForeground) {
-            try {
-                setForeground(createForegroundInfo())
-                if (BuildConfig.DEBUG) {
-                    Log.d(TAG, "Running as foreground service for reliable screen-off execution")
-                }
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                // Foreground may fail on some devices, continue anyway
-                Log.w(TAG, "Failed to set foreground: ${e.message}")
-            }
-        }
+        // No setForeground() here. The high-priority and specific-detection requests are
+        // expedited: on Android 12+ WorkManager runs them as expedited jobs, and below it
+        // puts them in its foreground service itself through getForegroundInfo(). Calling
+        // setForeground() from the worker started SystemForegroundService from the background
+        // on a busy main thread; when startForeground() missed the platform's deadline the
+        // main process died with ForegroundServiceDidNotStartInTimeException (seen on a
+        // drive). The periodic and pending-only runs are ordinary jobs and need no service.
 
         if (BuildConfig.DEBUG) {
             Log.d(TAG, "Starting background analysis (batch: $batchSize, priority: $priorityMode, " +
@@ -590,10 +578,10 @@ class BackgroundAnalysisWorker @AssistedInject constructor(
         }
     }
 
-    /**
-     * Create foreground info for running as a foreground service.
-     * This ensures the worker can run even when the screen is off (Doze mode).
-     */
+    /** Used by WorkManager for expedited work on Android 11 and below (see doWork). */
+    override suspend fun getForegroundInfo(): ForegroundInfo = createForegroundInfo()
+
+    /** The notification WorkManager shows when it runs this worker in its foreground service. */
     private fun createForegroundInfo(): ForegroundInfo {
         val channelId = "background_analysis_channel"
         val channelName = "Background Analysis"

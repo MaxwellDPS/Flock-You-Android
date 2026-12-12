@@ -217,8 +217,13 @@ fun DeveloperSettingsScreen(
                     },
                     onCopy = {
                         withDebugExport { text ->
-                            clipboard.setText(AnnotatedString(text))
-                            showMessage("Debug info copied")
+                            // The clipboard is a binder transaction too: a long export crashes it
+                            if (text.length > com.flockyou.export.DebugExportShare.MAX_CLIPBOARD_CHARS) {
+                                showMessage("Too large to copy - use Share instead")
+                            } else {
+                                clipboard.setText(AnnotatedString(text))
+                                showMessage("Debug info copied")
+                            }
                         }
                     }
                 )

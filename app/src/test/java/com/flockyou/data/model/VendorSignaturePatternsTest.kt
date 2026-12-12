@@ -49,7 +49,7 @@ class VendorSignaturePatternsTest {
             "Uniview" to "Uniview", "Tiandy" to "Tiandy", "Mobotix" to "Mobotix", "Vivotek" to "Vivotek",
             "Bosch Security Systems" to "Bosch Security", "Tattile" to "Tattile",
             "Adaptive Recognition (Carmen ANPR)" to "Adaptive Recognition", "Genetec (AutoVu)" to "Genetec Inc",
-            "Neology" to "Neology", "Motorola Solutions" to "MOTOROLA SOLUTIONS",
+            "Neology" to "Neology", "Ubicquia" to "Ubicquia", "Motorola Solutions" to "MOTOROLA SOLUTIONS",
             "EssilorLuxottica (Ray-Ban / Oakley Meta)" to "Luxottica", "Meta Platforms" to "Meta Platforms",
             "Ring (Amazon)" to "Ring LLC", "Blink (Amazon)" to "Blink by Amazon"
         )

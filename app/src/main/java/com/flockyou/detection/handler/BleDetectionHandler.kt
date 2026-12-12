@@ -635,6 +635,12 @@ class BleDetectionHandler @Inject constructor(
             return result
         }
 
+        // Priority 3b: Flock camera hardware by manufacturer data, GATT service or battery name
+        checkFlockHardware(context)?.let { result ->
+            lastDetectionTime[context.macAddress] = now
+            return result
+        }
+
         // Priority 4: Check device name patterns (includes Flipper Zero, hacking tools)
         context.deviceName?.let { name ->
             checkDeviceNamePattern(context, name)?.let { result ->

@@ -203,7 +203,9 @@ internal fun RogueWifiMonitor.checkForFollowingNetworks() {
 
         // Reporting thresholds (distance, confidence, distinct locations, FP suppression)
         // live in WifiFollowingScorer.shouldReport so they can be unit tested.
-        val shouldReport = WifiFollowingScorer.shouldReport(analysis, minTrackingDistanceMeters)
+        val shouldReport = WifiFollowingScorer.shouldReport(
+            analysis, minTrackingDistanceMeters, networkHistory[bssid]?.ssid, sightingsSnapshot
+        )
 
         if (shouldReport) {
             val history = networkHistory[bssid]
