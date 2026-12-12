@@ -260,6 +260,10 @@ private class DetailBodyModel(
     val capabilities: List<String>,
     val privacyConcerns: List<String>,
     val timelineEvents: List<TimelineEvent>,
+    /** What is missing from the timeline (history gone, thinned, positions withheld); null when nothing. */
+    val sightingNote: String?,
+    /** Located sightings in time order; empty when there is no track to draw. */
+    val track: List<TrackPoint>,
     val seenSummary: String
 )
 
@@ -280,7 +284,9 @@ private fun buildDetailBodyModel(
         description = info.fullDescription,
         capabilities = info.capabilities,
         privacyConcerns = info.privacyConcerns,
-        timelineEvents = detectionTimelineEvents(detection),
+        timelineEvents = sightingTimelineEvents(detection, state.sightings),
+        sightingNote = sightingHistoryNote(detection, state.sightings, state.sightingsLoaded),
+        track = sightingTrack(state.sightings),
         seenSummary = seenSummary(detection, System.currentTimeMillis())
     )
 }
@@ -421,7 +427,7 @@ private fun LocationTimelineRawSection(
         badge = if (state.related.isNotEmpty()) "${state.related.size} related" else null
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)) {
-            DetectionLocationSection(detection = detection, onNavigate = actions.onNavigate)
+            DetectionLocationSection(detection = detection, onNavigate = actions.onNavigate, track = model.track)
             Column(verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xs)) {
                 DetectionTimeline(
                     firstSeen = detection.timestamp,
@@ -434,6 +440,13 @@ private fun LocationTimelineRawSection(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                model.sightingNote?.let { note ->
+                    Text(
+                        text = note,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
             // Every field the old sheet listed under "Detection Details" (identity, method, source, ...)
             DetectionDetailsSection(detection = detection, ouiVendor = ouiVendor)
