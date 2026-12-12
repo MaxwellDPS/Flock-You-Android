@@ -195,7 +195,7 @@ internal fun CellularMonitor.updateCellStatus(snapshot: CellSnapshot) {
         else -> 0
     }
     
-    val trusted = trustedCells[cellIdStr]
+    val trusted = trustedInfoFor(snapshot)
     val trustScore = CellTrust.score(trusted?.seenCount, trustedCellThreshold)
     val radio = radioFor(snapshot)
     
@@ -256,7 +256,7 @@ internal fun CellularMonitor.updateSeenCellTower(snapshot: CellSnapshot) {
     }
     
     val existing = seenCellTowerMap[cellId]
-    val trusted = trustedCells[cellId]
+    val trusted = trustedInfoFor(snapshot)
     val radio = radioFor(snapshot)
     val encryption = encryptionLabel(networkGen, snapshot.cellId)
     

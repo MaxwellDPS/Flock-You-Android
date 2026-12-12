@@ -121,7 +121,7 @@ internal fun CellularMonitor.feedRadioWatch(snapshot: CellSnapshot) {
             neighbourCount = snapshot.neighbourCount,
             timingAdvance = snapshot.timingAdvance,
             // Same test as the analysis ("trusted" from 5 sightings, CellTrust)
-            cellTrusted = CellTrust.isTrusted(cellKey?.let { trustedCells[it.toString()]?.seenCount }, trustedCellThreshold)
+            cellTrusted = CellTrust.isTrusted(trustedInfoFor(snapshot)?.seenCount, trustedCellThreshold)
         )
     )
     // Release builds strip Log.d/i; these are what a tester needs, so Log.w. No cell

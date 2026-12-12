@@ -454,6 +454,8 @@ private fun CellularMonitor.reportAnomalyImproved(
     analysis: CellularAnomalyAnalysis? = null
 ) {
     val now = elapsedClock()
+    // Before the rate limit: a suppressed repeat is still an anomaly of this cell
+    holdTrustAfterAnomaly(current.cellId)
 
     // Rate limit same anomaly type - thread-safe access.
     // An encryption downgrade is a one-shot transition, so it only gets a short limit:

@@ -57,7 +57,7 @@ class CellularMonitor(
         // Longest the first evaluation waits for the persisted baseline (database open + three queries)
         private const val BASELINE_LOAD_TIMEOUT_MS = 10_000L
         internal const val TRUSTED_CELL_THRESHOLD = 5 // Seen 5+ times = trusted
-        private const val TRUSTED_CELL_RECOUNT_INTERVAL_MS = 10 * 60_000L // Re-count a camped cell every 10 min
+        internal const val TRUSTED_CELL_RECOUNT_INTERVAL_MS = 10 * 60_000L // Re-count a camped cell every 10 min
         internal const val MIN_SPEED_SAMPLE_INTERVAL_MS = 5_000L // Shortest baseline for a GPS speed estimate
         internal const val EDGE_TRIGGERED_ANOMALY_INTERVAL_MS = 10_000L // Rate limit for one-shot events
         internal const val TRUSTED_CELL_LOCATION_RADIUS = 0.002 // ~200m in lat/lon (was 500m - too broad)
@@ -355,7 +355,7 @@ class CellularMonitor(
                     mnc = cell.mnc,
                     signalDbm = cell.signalStrength,
                     networkTypeName = getNetworkTypeName(cell.networkType),
-                    isTrusted = cell.cellId?.let { isCellTrusted(it.toString()) } ?: false,
+                    isTrusted = isCellTrusted(cell),
                     latitude = currentLatitude,
                     longitude = currentLongitude
                 )
@@ -391,8 +391,10 @@ class CellularMonitor(
         com.flockyou.service.telephony.OemTelephonyMonitor(context, oemTelephonyHost)
     }
     
-    // Track known/trusted cells with location context
+    // Track known/trusted cells with location context. Keyed by the full cell identity
+    // (CellTrust.key: PLMN, TAC/LAC, cell ID, radio type), not by the cell ID alone.
     internal val trustedCells = java.util.concurrent.ConcurrentHashMap<String, TrustedCellInfo>()
+    internal val trustHold = CellTrustHold()
     
     // Track movement for context: newest location fix, by the fix's own time
     private val locationFixes = LocationFixTracker(LOCATION_STALENESS_THRESHOLD_MS)
@@ -464,7 +466,7 @@ class CellularMonitor(
     )
     
     data class TrustedCellInfo(
-        val cellId: String,
+        val cellId: String, // the trust key (CellTrust.key), not the bare cell ID
         var seenCount: Int = 0,
         var firstSeen: Long = System.currentTimeMillis(),
         var lastSeen: Long = System.currentTimeMillis(),
@@ -831,19 +833,7 @@ class CellularMonitor(
                 lastKnownCell = snapshot
 
                 // Mark initial cell as potentially trusted
-                snapshot.cellId?.let { cellId ->
-                    val info = getOrCreateTrustedCellInfo(cellId.toString()).apply {
-                        seenCount++
-                        lastSeen = System.currentTimeMillis()
-                        lastCountedAt = elapsedClock()
-                        snapshot.latitude?.let { lat ->
-                            snapshot.longitude?.let { lon ->
-                                if (locations.size < 10) locations.add(lat to lon)
-                            }
-                        }
-                    }
-                    persistTrustedCell(cellId.toString(), info)
-                }
+                settleTrustSighting(snapshot, countTrustSighting(snapshot, null), passStartedAt = null)
                 updateSeenCellTower(snapshot)
                 updateCellStatus(snapshot)
                 errorCallback?.onScanSuccess(DetectorHealthStatus.DETECTOR_CELLULAR)
@@ -920,6 +910,7 @@ class CellularMonitor(
      * already handled are dropped first; unhandled ones are kept (see [trimAnomalyList]).
      */
     internal fun addDetectedAnomaly(anomaly: CellularAnomaly) {
+        holdTrustAfterAnomaly(anomaly.cellId)
         synchronized(anomalyListLock) {
             detectedAnomalies.add(anomaly)
             if (detectedAnomalies.size > MAX_DETECTED_ANOMALIES) {
@@ -1041,6 +1032,7 @@ class CellularMonitor(
 
         // Clear trusted cells (contains location correlations)
         trustedCells.clear()
+        trustHold.clear()
 
         // Clear seen cell towers
         seenCellTowerMap.clear()
@@ -1211,34 +1203,10 @@ class CellularMonitor(
         // Update seen cell towers
         updateSeenCellTower(snapshot)
         
-        // Update trusted cell info
-        snapshot.cellId?.let { cellId ->
-            val cellIdStr = cellId.toString()
-            val trusted = getOrCreateTrustedCellInfo(cellIdStr)
-            // Count a sighting once per visit (arrival on the cell, or every
-            // TRUSTED_CELL_RECOUNT_INTERVAL_MS while camped on it). onCellInfoChanged also
-            // fires on plain signal updates, which would otherwise make a brand-new
-            // (possibly rogue) cell "trusted" within seconds.
-            val nowMs = System.currentTimeMillis()
-            val elapsedNow = elapsedClock()
-            val arrivedOnCell = previous == null || previous.cellId != cellId
-            if (arrivedOnCell || elapsedNow - trusted.lastCountedAt >= TRUSTED_CELL_RECOUNT_INTERVAL_MS) {
-                trusted.seenCount++
-                trusted.lastCountedAt = elapsedNow
-            }
-            trusted.lastSeen = nowMs
-            trusted.operator = telephonyManager.networkOperatorName
-            trusted.networkType = getNetworkTypeName(snapshot.networkType)
-            snapshot.latitude?.let { lat ->
-                snapshot.longitude?.let { lon ->
-                    if (trusted.locations.size < 10) {
-                        trusted.locations.add(lat to lon)
-                    }
-                }
-            }
-            // Persist trusted cell update
-            persistTrustedCell(cellIdStr, trusted)
-        }
+        // Update trusted cell info (CellularMonitorTrust.kt). The sighting is settled after
+        // the analysis below: a visit that raises an anomaly does not count toward trust.
+        val passStartedAt = elapsedClock()
+        val trustCounted = countTrustSighting(snapshot, previous)
 
         // Update current status
         updateCellStatus(snapshot)
@@ -1258,7 +1226,8 @@ class CellularMonitor(
         if (previous != null) {
             analyzeForAnomaliesImproved(previous, snapshot)
         }
-        
+        settleTrustSighting(snapshot, trustCounted, passStartedAt)
+
         lastKnownCell = snapshot
         processingCell = null
     }
@@ -1311,11 +1280,8 @@ class CellularMonitor(
         return trustedCells.computeIfAbsent(cellId) { TrustedCellInfo(cellId = it) }
     }
     
-    internal fun isCellTrusted(cellId: String?): Boolean {
-        if (cellId == null) return false
-        val info = trustedCells[cellId] ?: return false
-        return info.seenCount >= trustedCellThreshold
-    }
+    internal fun isCellTrusted(cell: CellSnapshot): Boolean =
+        (trustedInfoFor(cell)?.seenCount ?: 0) >= trustedCellThreshold
     
     // ==================== STATIONARY CELL CHANGE PATTERN ANALYSIS ====================
 
