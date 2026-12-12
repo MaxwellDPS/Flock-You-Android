@@ -1287,6 +1287,11 @@ class ScanningService : Service() {
 
         batteryReceiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
+                if (intent?.action == PowerManager.ACTION_POWER_SAVE_MODE_CHANGED) {
+                    // Carries no battery extras: only the notification's battery-saver notice changes
+                    refreshStatusNotification()
+                    return
+                }
                 intent?.let { updateBatteryState(it) }
             }
         }
@@ -1295,6 +1300,7 @@ class ScanningService : Service() {
             addAction(Intent.ACTION_BATTERY_CHANGED)
             addAction(Intent.ACTION_POWER_CONNECTED)
             addAction(Intent.ACTION_POWER_DISCONNECTED)
+            addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
         }
 
         val batteryStatus = registerReceiver(batteryReceiver, intentFilter)

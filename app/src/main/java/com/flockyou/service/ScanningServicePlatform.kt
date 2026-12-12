@@ -122,7 +122,8 @@ internal fun ScanningService.buildStatusText(): String = ScanningStatusText.buil
         ScanningServiceState.wifiMonitorStatus.value, WifiMonitorGate.ownsRadio
     ),
     snifferBoards = ScanningServiceState.espSnifferStatus.value.boards.count { it.capturing },
-    activeConfirmOn = ActiveConfirmState.gateOpen
+    activeConfirmOn = ActiveConfirmState.gateOpen,
+    batterySaverOn = try { powerManager.isPowerSaveMode } catch (e: Exception) { false }
 )
 
 /**
