@@ -175,6 +175,8 @@ All paths relative to `app/src/main/java/com/flockyou/`.
 | `service/BleScannerAccess.kt` | ~60 | Fetches the BLE scanner from the adapter at every scan start (a scanner cached while Bluetooth was off stays null) and says why none is available |
 | `ai/correlation/CorrelationTiming.kt` | ~40 | Presence-overlap time spans for cross-domain correlation; recency uses `lastSeenTimestamp`, not first-seen |
 | `detection/handler/BleFlockSignatures.kt` | ~125 | Flock Safety camera hardware by BLE: XUNTONG 0x09C8 manufacturer data, Flock accessory GATT service, Penguin battery names (sourced from the flock-you firmware-derived set) |
+| `scanner/monitor/WifiMonitorAutoPolicy.kt` | ~170 | When monitor-mode capture may take the WiFi chip: after 30 s without a WiFi connection, until the user turns WiFi on; not re-entered while WiFi stays on. Pure logic |
+| `service/WifiMonitorAutoMode.kt` | ~220 | Android half of the above: WiFi connectivity and switch watcher, `STOP wifi=on` exit, ongoing notification with "Use WiFi" |
 | `scanner/monitor/FlockStationDetector.kt` | ~100 | Flock cameras as WiFi stations in monitor-mode batches: registered, firmware-default and community address prefixes; reports a count, never an address |
 | `detection/gnss/GnssConstellationMatcher.kt` | 145 | Expected vs observed GNSS constellations; not scored when too few satellites are tracked |
 | `detection/profile/HackingToolProfiles.kt` | 264 | Device type profiles for hacking tools (split from `DeviceTypeProfile.kt`) |

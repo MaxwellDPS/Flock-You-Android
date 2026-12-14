@@ -278,7 +278,7 @@ private fun WifiMonitorModeRow(
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
-                    text = "Monitor mode · OEM build · Wi-Fi connectivity stops while it is on",
+                    text = "Monitor mode · OEM build · Runs while Wi-Fi is not connected, until you turn Wi-Fi on",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

@@ -87,6 +87,8 @@ class WifiMonitorModeScanner(
     private var scope: CoroutineScope? = null
     private var job: Job? = null
     @Volatile private var socket: LocalSocket? = null
+    /** The protocol of the session that is streaming now; commands may be written to it. */
+    @Volatile private var streaming: MonitorDaemonProtocol? = null
 
     val isRunning: Boolean get() = job?.isActive == true
 
@@ -98,9 +100,24 @@ class WifiMonitorModeScanner(
         job = newScope.launch { runLoop() }
     }
 
-    /** Stops capture. Closing the socket makes the daemon hand the chip back to WiFi. */
+    /**
+     * Stops capture. Closing the socket makes the daemon hand the chip back to WiFi in the
+     * state it had before `START`.
+     *
+     * [turnWifiOn]: the user wants WiFi back. `STOP wifi=on` is sent first (only while
+     * streaming, which is when the daemon holds the chip), so the daemon switches WiFi on
+     * even if it was off before. The app never toggles WiFi itself.
+     */
     @Synchronized
-    fun stop() {
+    fun stop(turnWifiOn: Boolean = false) {
+        if (turnWifiOn) {
+            try {
+                streaming?.stop(wifiOn = true)
+            } catch (e: IOException) {
+                // The connection is gone; closing below is a plain STOP
+                Log.w(TAG, "Could not send STOP wifi=on: ${e.message}")
+            }
+        }
         job?.cancel()
         job = null
         closeSocket()
@@ -145,6 +162,7 @@ class WifiMonitorModeScanner(
             val protocol = MonitorDaemonProtocol(local.inputStream, local.outputStream)
             val info = protocol.hello()
             val reader = protocol.start(request)
+            streaming = protocol
             Log.i(TAG, "Monitor capture started on ${info.interfaceName ?: "?"} bands=${info.bands}")
 
             val aggregator = MonitorFrameAggregator(System.currentTimeMillis())
@@ -168,6 +186,7 @@ class WifiMonitorModeScanner(
         } catch (e: IOException) {
             return MonitorSessionEnd.Ended(frames, e.message ?: e.javaClass.simpleName)
         } finally {
+            streaming = null
             closeSocket()
         }
     }

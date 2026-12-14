@@ -49,7 +49,8 @@ S: OK 1 iface=<name> bands=2g,5g inject=0 action=1
 S: ERR <code> <free text>
 ```
 
-Codes: `busy`, `unsupported` (chip or firmware has no monitor mode), `version`, `badarg`,
+Codes: `busy`, `unsupported` (chip or firmware has no monitor mode: a structural failure
+only; a channel with nothing on the air is not `unsupported`, the session stays up), `version`, `badarg`,
 `internal` (for example the WiFi framework could not be switched off). The app treats
 `unsupported` and `version` as permanent, `busy` as "ask again in a minute" and the rest as
 faults to retry with backoff.
@@ -95,11 +96,37 @@ what the daemon actually did.
 C: HOP channels=<list> dwell_ms=<n>     replace the hop list
 C: LOCK freq=<MHz>                      stay on one channel
 C: STOP                                 same as closing the connection
+C: STOP wifi=on                         leave monitor mode and switch station WiFi on
 ```
 
-Of `HOP`, `LOCK` and `STOP` the app sends none today (it does send `HELLO`, `START` and,
-for the presence check, `ACTION`). It stops a capture by closing the socket:
-`WifiMonitorModeScanner.stop()` closes it without calling `MonitorDaemonProtocol.stop()`. A daemon must therefore treat a closed connection as `STOP`.
+`STOP wifi=on` is for the user asking for WiFi back: the daemon tears monitor mode down and
+enables WiFi itself, whatever the state before `START` was (on ChaOS: interface up and WiFi
+enabled about 4 s later). A daemon that does not know the argument matches the `STOP`
+prefix and restores the earlier state, so the app sends it to every daemon.
+
+Of `HOP`, `LOCK` and `STOP` the app sends only `STOP wifi=on` (it also sends `HELLO`,
+`START` and, for the presence check, `ACTION`). Every other stop is a closed socket:
+`WifiMonitorModeScanner.stop()` closes it without a `STOP` line. A daemon must therefore
+treat a closed connection as `STOP`.
+
+## When the app captures
+
+The user's switch ("Raw frame capture") only allows capture. With it on, and scanning and
+WiFi scanning on in the app (`WifiMonitorAutoPolicy`, `service/WifiMonitorAutoMode.kt`):
+
+- **Enter**: WiFi has not been connected (off, or on without a network) for 30 s without a
+  break. Then the app connects and sends `START`. A connected WiFi is never interrupted.
+- **Stay**: the WiFi framework going off after `START`, and coming back for a moment when a
+  session ends, is the daemon's doing and is ignored (WiFi-switch events within 15 s of a
+  session end are not taken as the user's).
+- **Leave**: the user switches WiFi on (`WIFI_STATE_CHANGED` to enabling / enabled while
+  streaming), or presses "Use WiFi" on the notification. The app sends `STOP wifi=on` and
+  closes. It never toggles WiFi itself.
+- **After leaving** capture is not entered again while WiFi stays on. It is armed again
+  when WiFi connects and later disconnects, or when the user switches WiFi off (30 s wait
+  again). Turning the switch off closes the socket (plain stop).
+- While the chip is in monitor mode an ongoing, silent notification says so and carries
+  the "Use WiFi" button; it goes away when capture ends.
 
 App-side timing (`WifiMonitorModeScanner`, `MonitorReconnectTracker`): if no frame arrives
 on the capture socket for 30 s the app treats the connection as failed and reconnects,
@@ -125,7 +152,8 @@ adb shell am broadcast -a com.flockyou.SET_WIFI_MONITOR --ez enabled true -p com
 The receiver (`WifiMonitorShellReceiver`, OEM flavor only) requires the sender to hold
 `android.permission.DUMP`, which the shell and the system have and no installed app can
 get. It writes the `enableWifiMonitorMode` setting and nothing else; scanning must be
-running and WiFi scanning must be enabled in the app for capture to start
+running, WiFi scanning must be enabled in the app and WiFi must have been unconnected for
+30 s (see "When the app captures") for capture to start
 (`service/WifiMonitorSubsystem.kt`, `updateWifiMonitorCapture`). `--ez enabled false` switches it off again.
 
 ## ACTION (transmits)

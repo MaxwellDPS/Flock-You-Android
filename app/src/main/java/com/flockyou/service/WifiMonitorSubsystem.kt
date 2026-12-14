@@ -35,6 +35,10 @@ import kotlinx.coroutines.launch
  *
  * While capture runs the chip is in monitor mode: [WifiMonitorGate.ownsRadio] makes
  * `WifiScanController` hold back platform scans, which could not succeed.
+ *
+ * When it runs: the user's switch only allows it. Capture enters by itself after WiFi has
+ * been unconnected for 30 s and stays until the user switches WiFi on
+ * (`WifiMonitorAutoPolicy`, `WifiMonitorAutoMode.kt`).
  */
 
 /** Read by `WifiScanController`: monitor-mode capture has the WiFi radio. */
@@ -68,9 +72,19 @@ internal fun ScanningService.updateWifiMonitorCapture(
     if (!OemFeatureFlags.WIFI_MONITOR_ENABLED) return
     // The presence check has the daemon for a moment; the WiFi scan loop calls this again
     if (WifiMonitorGate.isHeldForAction()) return
-    val wanted = settings.enableWifiMonitorMode &&
+    val switchedOn = settings.enableWifiMonitorMode &&
         ScanningServiceState.currentSettings.value.enableWifi &&
         ScanningServiceState.isScanning.value
+    if (!switchedOn) {
+        WifiMonitorAuto.stopWatching()
+        stopWifiMonitorCapture()
+        return
+    }
+    // The switch allows capture; whether it runs follows WiFi (WifiMonitorAutoMode.kt): only
+    // while WiFi is not connected, and then until the user switches WiFi on. Without a
+    // picture of WiFi the chip is left alone.
+    val now = System.currentTimeMillis()
+    val wanted = WifiMonitorAuto.ensureWatching(this, now) && WifiMonitorAuto.policy.wanted(now)
     if (!wanted) {
         stopWifiMonitorCapture()
         return
@@ -97,6 +111,13 @@ internal fun ScanningService.updateWifiMonitorCapture(
                 // Say why WiFi dropped (and that it is back) at once, not a scan cycle later
                 if (capturing != wasCapturing) {
                     wasCapturing = capturing
+                    if (capturing) {
+                        WifiMonitorAuto.policy.onCaptureStarted()
+                        showWifiMonitorNotification()
+                    } else {
+                        WifiMonitorAuto.policy.onCaptureEnded(System.currentTimeMillis())
+                        cancelWifiMonitorNotification()
+                    }
                     refreshStatusNotification()
                 }
             }
@@ -118,13 +139,18 @@ internal fun ScanningService.updateWifiMonitorCapture(
 internal fun ScanningService.stopWifiMonitorCapture(): Unit = synchronized(WifiMonitorGate) {
     wifiMonitorJob?.cancel()
     wifiMonitorJob = null
+    val hadScanner = wifiMonitorScanner != null
     wifiMonitorScanner?.stop()
     wifiMonitorScanner = null
     val wasCapturing = WifiMonitorGate.ownsRadio
     WifiMonitorGate.ownsRadio = false
     ScanningServiceState.wifiMonitorStatus.value = SubsystemStatus.Idle
     broadcastServiceFlagsThrottled()
-    // The state collector was cancelled above, so the notice is taken down here
+    // The state collector was cancelled above, so the notices are taken down here
+    WifiMonitorAuto.policy.onCaptureEnded(System.currentTimeMillis())
+    // This runs on every pass while capture is not wanted: only touch the notification
+    // when there was something to take down
+    if (hadScanner || wasCapturing) cancelWifiMonitorNotification()
     if (wasCapturing) refreshStatusNotification()
 }
 

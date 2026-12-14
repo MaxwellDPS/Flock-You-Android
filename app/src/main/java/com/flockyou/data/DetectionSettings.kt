@@ -281,7 +281,7 @@ data class DetectionSettings(
     val currentPreset: ProtectionPreset = ProtectionPreset.BALANCED,
 
     // Raw WiFi frame capture (monitor mode). OEM images with the sniffer daemon only, in no
-    // preset, off by default: WiFi connectivity stops while it is on.
+    // preset, off by default: it takes the WiFi chip whenever WiFi is not connected.
     val enableWifiMonitorMode: Boolean = false,
 
     // Modem diagnostics (Shannon, /dev/umts_dm0). Only has an effect on builds with
@@ -857,7 +857,7 @@ class DetectionSettingsRepository @Inject constructor(
         }
     }
     
-    /** Raw WiFi frame capture (monitor mode); WiFi connectivity stops while it is on. */
+    /** Raw WiFi frame capture (monitor mode); runs while WiFi is not connected, until the user turns WiFi on. */
     suspend fun setWifiMonitorModeEnabled(enabled: Boolean) {
         context.detectionDataStore.edit { prefs ->
             prefs[Keys.ENABLE_WIFI_MONITOR_MODE] = enabled

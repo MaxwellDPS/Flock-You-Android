@@ -783,6 +783,9 @@ class ScanningService : Service() {
             return START_NOT_STICKY
         }
 
+        // "Use WiFi" on the monitor-mode notification; the start itself continues as usual
+        if (intent?.action == ACTION_MONITOR_USE_WIFI) onMonitorUseWifiPressed()
+
         // Acquire wake lock to prevent CPU from sleeping
         acquireWakeLock()
 
