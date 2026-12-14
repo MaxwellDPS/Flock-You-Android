@@ -118,4 +118,16 @@ class MonitorDaemonProtocolTest {
         assertThrows(IllegalArgumentException::class.java) { p.action(900, target, body) }
         assertEquals(0, sent.size())
     }
+
+    @Test
+    fun `stop asks for WiFi back only when told to`() {
+        val plain = ByteArrayOutputStream()
+        protocol(ByteArray(0), plain).stop()
+        assertEquals("STOP\n", plain.toString("US-ASCII"))
+
+        // Starts with STOP, so a daemon that does not know the argument still stops
+        val wifiOn = ByteArrayOutputStream()
+        protocol(ByteArray(0), wifiOn).stop(wifiOn = true)
+        assertEquals("STOP wifi=on\n", wifiOn.toString("US-ASCII"))
+    }
 }
