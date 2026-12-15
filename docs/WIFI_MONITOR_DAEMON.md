@@ -117,8 +117,9 @@ WiFi scanning on in the app (`WifiMonitorAutoPolicy`, `service/WifiMonitorAutoMo
 - **Enter**: WiFi has not been connected (off, or on without a network) for 30 s without a
   break. Then the app connects and sends `START`. A connected WiFi is never interrupted.
 - **Stay**: the WiFi framework going off after `START`, and coming back for a moment when a
-  session ends, is the daemon's doing and is ignored (WiFi-switch events within 15 s of a
-  session end are not taken as the user's).
+  session ends, is the daemon's doing and is ignored (WiFi-switch events within 45 s of a
+  session end are not taken as the user's; the daemon may toggle WiFi again at 15 s and
+  once more after that when the interface does not come up).
 - **Leave**: the user switches WiFi on (`WIFI_STATE_CHANGED` to enabling / enabled while
   streaming), or presses "Use WiFi" on the notification. The app sends `STOP wifi=on` and
   closes. It never toggles WiFi itself.
@@ -128,8 +129,10 @@ WiFi scanning on in the app (`WifiMonitorAutoPolicy`, `service/WifiMonitorAutoMo
 - While the chip is in monitor mode an ongoing, silent notification says so and carries
   the "Use WiFi" button; it goes away when capture ends.
 
-App-side timing (`WifiMonitorModeScanner`, `MonitorReconnectTracker`): if no frame arrives
-on the capture socket for 30 s the app treats the connection as failed and reconnects,
+App-side timing (`WifiMonitorModeScanner`, `MonitorReconnectTracker`): the handshake must
+be answered within 30 s. While streaming, silence is normal (quiet air): only after 5
+minutes without a single frame does the app treat the connection as failed. A daemon that
+exits closes the socket, which the app sees at once. After a failure it reconnects,
 with a backoff from 2 s doubling to 5 minutes that resets once frames arrive. A missing
 daemon, a permission denial, `ERR unsupported` and a protocol version mismatch are reported
 once and re-checked every 30 minutes; `ERR busy` every 60 s.

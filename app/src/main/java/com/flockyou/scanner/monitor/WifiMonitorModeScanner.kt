@@ -72,8 +72,15 @@ class WifiMonitorModeScanner(
         private const val TAG = "WifiMonitorScanner"
         /** One batch about as often as a privileged platform scan delivers results. */
         const val BATCH_INTERVAL_MS = 10_000L
-        /** A read that waits longer than this means the daemon is stuck. */
+        /** The handshake (`HELLO`, `START`) is answered at once; longer means the daemon is stuck. */
         private const val READ_TIMEOUT_MS = 30_000
+        /**
+         * While streaming, silence is normal: on quiet air no frame arrives for minutes, and
+         * every reconnect makes the daemon hand WiFi back for a moment. A daemon that dies
+         * closes the socket, which ends the read at once; this is only the backstop for one
+         * that hangs with the socket open.
+         */
+        private const val STREAM_READ_TIMEOUT_MS = 5 * 60_000
     }
 
     private val _state = MutableStateFlow<WifiMonitorState>(WifiMonitorState.Idle)
@@ -162,6 +169,7 @@ class WifiMonitorModeScanner(
             val protocol = MonitorDaemonProtocol(local.inputStream, local.outputStream)
             val info = protocol.hello()
             val reader = protocol.start(request)
+            local.soTimeout = STREAM_READ_TIMEOUT_MS
             streaming = protocol
             Log.i(TAG, "Monitor capture started on ${info.interfaceName ?: "?"} bands=${info.bands}")
 
