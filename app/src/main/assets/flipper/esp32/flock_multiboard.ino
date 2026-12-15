@@ -124,8 +124,10 @@
 #define USB_SERIAL Serial  // log output and USB test link
 
 // 2.2.0: protocol version 1 (see flock_esp32_common.h)
+// 2.3.0: SCAN_DONE status byte, CAP_WIFI_5GHZ, probe sent during a scan,
+//        dual-band monitor hop, refused monitor channels NACKed
 #define FIRMWARE_VERSION_MAJOR 2
-#define FIRMWARE_VERSION_MINOR 2
+#define FIRMWARE_VERSION_MINOR 3
 #define FIRMWARE_VERSION_PATCH 0
 #define FIRMWARE_NAME "FlockMulti"
 
