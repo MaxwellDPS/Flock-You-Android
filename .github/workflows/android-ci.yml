@@ -108,7 +108,7 @@ jobs:
           packages: 'platform-tools'
 
       - name: Cache Gradle packages
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.gradle/caches
@@ -118,7 +118,7 @@ jobs:
             ${{ runner.os }}-gradle-
 
       - name: Cache Android build cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.android/build-cache
@@ -228,7 +228,7 @@ jobs:
           packages: 'platform-tools'
 
       - name: Cache Gradle packages
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.gradle/caches
@@ -283,7 +283,7 @@ jobs:
           packages: 'platform-tools'
 
       - name: Cache Gradle packages
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.gradle/caches
@@ -293,7 +293,7 @@ jobs:
             ${{ runner.os }}-gradle-
 
       - name: Cache Android build cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.android/build-cache
@@ -403,7 +403,7 @@ jobs:
           packages: 'platform-tools'
 
       - name: Cache Gradle packages
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.gradle/caches
@@ -458,7 +458,7 @@ jobs:
           packages: 'platform-tools'
 
       - name: Cache Gradle packages
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.gradle/caches
@@ -468,7 +468,7 @@ jobs:
             ${{ runner.os }}-gradle-
 
       - name: Cache Android build cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.android/build-cache
@@ -578,7 +578,7 @@ jobs:
           packages: 'platform-tools'
 
       - name: Cache Gradle packages
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.gradle/caches
@@ -634,7 +634,7 @@ jobs:
           packages: 'platform-tools'
 
       - name: Cache Gradle packages
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.gradle/caches
@@ -644,7 +644,7 @@ jobs:
             ${{ runner.os }}-gradle-
 
       - name: Cache Android build cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.android/build-cache
@@ -692,7 +692,7 @@ jobs:
       # The board firmware the APK carries is built from this commit's source, so the app
       # never writes firmware older than esp32_sniffer to a board.
       - name: Cache PlatformIO toolchains
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.platformio
           key: ${{ runner.os }}-platformio-${{ hashFiles('esp32_sniffer/platformio.ini') }}
@@ -882,7 +882,7 @@ jobs:
           packages: 'platform-tools'
 
       - name: Cache Gradle packages
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.gradle/caches
@@ -892,7 +892,7 @@ jobs:
             ${{ runner.os }}-gradle-
 
       - name: Cache Android build cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.android/build-cache
@@ -940,7 +940,7 @@ jobs:
       # The board firmware the APK carries is built from this commit's source, so the app
       # never writes firmware older than esp32_sniffer to a board.
       - name: Cache PlatformIO toolchains
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.platformio
           key: ${{ runner.os }}-platformio-${{ hashFiles('esp32_sniffer/platformio.ini') }}
@@ -1130,7 +1130,7 @@ jobs:
           packages: 'platform-tools'
 
       - name: Cache Gradle packages
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.gradle/caches
@@ -1140,7 +1140,7 @@ jobs:
             ${{ runner.os }}-gradle-
 
       - name: Cache Android build cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.android/build-cache
@@ -1188,7 +1188,7 @@ jobs:
       # The board firmware the APK carries is built from this commit's source, so the app
       # never writes firmware older than esp32_sniffer to a board.
       - name: Cache PlatformIO toolchains
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.platformio
           key: ${{ runner.os }}-platformio-${{ hashFiles('esp32_sniffer/platformio.ini') }}
@@ -1558,7 +1558,7 @@ jobs:
           packages: 'platform-tools'
 
       - name: Cache Gradle packages
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.gradle/caches
