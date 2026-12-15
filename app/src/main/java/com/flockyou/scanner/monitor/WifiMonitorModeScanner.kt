@@ -66,7 +66,12 @@ object WifiMonitorCapability {
  */
 class WifiMonitorModeScanner(
     private val request: MonitorCaptureRequest = MonitorCaptureRequest(),
-    private val batchIntervalMs: Long = BATCH_INTERVAL_MS
+    private val batchIntervalMs: Long = BATCH_INTERVAL_MS,
+    /**
+     * Whether platform WiFi scans can run right now (WiFi on, or "WiFi scanning" on). Asked
+     * during the wait after silent sessions, which only makes sense when they can.
+     */
+    private val platformScansPossible: () -> Boolean = { true }
 ) {
     companion object {
         private const val TAG = "WifiMonitorScanner"
@@ -75,12 +80,11 @@ class WifiMonitorModeScanner(
         /** The handshake (`HELLO`, `START`) is answered at once; longer means the daemon is stuck. */
         private const val READ_TIMEOUT_MS = 30_000
         /**
-         * While streaming, silence is normal: on quiet air no frame arrives for minutes, and
-         * every reconnect makes the daemon hand WiFi back for a moment. A daemon that dies
-         * closes the socket, which ends the read at once; this is only the backstop for one
-         * that hangs with the socket open.
+         * While streaming, a read that waits this long ends the session as silent. Platform
+         * scans are off while capture holds the chip, so a capture that delivers nothing must
+         * not keep it: what happens next is [MonitorReconnectTracker]'s silence rule.
          */
-        private const val STREAM_READ_TIMEOUT_MS = 5 * 60_000
+        private const val STREAM_READ_TIMEOUT_MS = MonitorReconnectTracker.STREAM_SILENCE_TIMEOUT_MS.toInt()
     }
 
     private val _state = MutableStateFlow<WifiMonitorState>(WifiMonitorState.Idle)
@@ -145,7 +149,20 @@ class WifiMonitorModeScanner(
                 decision.health, decision.reason,
                 permanent = decision.health != MonitorHealth.RECONNECTING && decision.health != MonitorHealth.BUSY
             )
-            delay(decision.delayMs)
+            if (!decision.platformScanFallback || decision.delayMs <= MonitorReconnectTracker.FALLBACK_CHECK_AFTER_MS) {
+                delay(decision.delayMs)
+                continue
+            }
+            delay(MonitorReconnectTracker.FALLBACK_CHECK_AFTER_MS)
+            if (platformScansPossible()) {
+                delay(decision.delayMs - MonitorReconnectTracker.FALLBACK_CHECK_AFTER_MS)
+            } else {
+                // Nothing scans in place of the capture: a silent monitor session costs nothing
+                if (decision.announce) Log.w(TAG, MonitorReconnectTracker.REASON_NO_PLATFORM_SCANS)
+                _state.value = WifiMonitorState.Unavailable(
+                    decision.health, MonitorReconnectTracker.REASON_NO_PLATFORM_SCANS, permanent = false
+                )
+            }
         }
     }
 
@@ -157,6 +174,8 @@ class WifiMonitorModeScanner(
         val local = LocalSocket()
         socket = local
         var frames = 0L
+        // Monotonic time of the last frame, or of the start of streaming; 0 = not streaming yet
+        var lastFrameNanos = 0L
         try {
             try {
                 local.connect(
@@ -171,6 +190,9 @@ class WifiMonitorModeScanner(
             val reader = protocol.start(request)
             local.soTimeout = STREAM_READ_TIMEOUT_MS
             streaming = protocol
+            val streamStartNanos = System.nanoTime()
+            lastFrameNanos = streamStartNanos
+            var sustained = false
             Log.i(TAG, "Monitor capture started on ${info.interfaceName ?: "?"} bands=${info.bands}")
 
             val aggregator = MonitorFrameAggregator(System.currentTimeMillis())
@@ -179,7 +201,14 @@ class WifiMonitorModeScanner(
             while (scope?.isActive == true) {
                 val record = reader.next() ?: break
                 frames++
+                lastFrameNanos = System.nanoTime()
                 if (frames == 1L) tracker.onFramesReceived()
+                if (!sustained &&
+                    (lastFrameNanos - streamStartNanos) / 1_000_000L > MonitorReconnectTracker.STREAM_SILENCE_TIMEOUT_MS
+                ) {
+                    sustained = true
+                    tracker.onSustainedFrames()
+                }
                 aggregator.onRecord(record)
                 val now = System.currentTimeMillis()
                 if (now - lastDrain >= batchIntervalMs) {
@@ -192,6 +221,8 @@ class WifiMonitorModeScanner(
         } catch (e: MonitorDaemonException) {
             return MonitorSessionEnd.Refused(e.code, e.detail)
         } catch (e: IOException) {
+            val silentMs = if (lastFrameNanos == 0L) 0L else (System.nanoTime() - lastFrameNanos) / 1_000_000L
+            if (MonitorReconnectTracker.isSilenceTimeout(silentMs)) return MonitorSessionEnd.Silent(frames)
             return MonitorSessionEnd.Ended(frames, e.message ?: e.javaClass.simpleName)
         } finally {
             streaming = null
