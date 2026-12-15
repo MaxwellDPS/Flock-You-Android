@@ -247,6 +247,11 @@ anything else can be): deauthentication, disassociation, ACK, HELLO_RSP, STATS.
   Espressif USB devices and devices the user picked are opened; see Transport.
 - Receive-only rests on the firmware's own report (`tx=0`) and on the firmware's build
   checks. The app cannot verify what a board does with its radio.
+- The app can write the firmware to a board itself (release builds carry it; see "Flashing
+  from the Android app" in `esp32_sniffer/README.md`). That uses the chip's ROM bootloader,
+  not this protocol. While it writes, the scanning service closes its ports and leaves all
+  boards alone (`flashPauseUntilMs` in the sniffer settings, a time limit, so a pause ends
+  by itself if the app dies).
 - A board is an untrusted input, like the air: whatever answers HELLO can make the app show
   detections. Rows that come from a board alone say so ("Heard by the USB sniffer board").
 - One board: WiFi and BLE share it. Two boards: the one with the most WiFi bands does WiFi,

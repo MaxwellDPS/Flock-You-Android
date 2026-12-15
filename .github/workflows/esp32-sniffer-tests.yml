@@ -1,20 +1,25 @@
 name: ESP32 sniffer host tests
 
 # Host tests of the sniffer firmware's protocol code (framing, CRC, START parser, record
-# layouts, thinning, queue), the golden vectors and the receive-only source check.
-# Plain C on the runner; the firmware itself is not cross-compiled here.
-# Run locally with: make -C esp32_sniffer/test test
+# layouts, thinning, queue), the golden vectors and the receive-only source check: plain C
+# on the runner. Run locally with: make -C esp32_sniffer/test test
+#
+# The firmware-bundle job cross-compiles the firmware for every supported chip and packs it
+# the way release builds do (scripts/build-esp-firmware-bundle.sh), so a firmware or script
+# change that would break a release shows up here first.
 
 on:
   push:
     branches: [ main, master ]
     paths:
       - 'esp32_sniffer/**'
+      - 'scripts/build-esp-firmware-bundle.sh'
       - '.github/workflows/esp32-sniffer-tests.yml'
   pull_request:
     branches: [ main, master ]
     paths:
       - 'esp32_sniffer/**'
+      - 'scripts/build-esp-firmware-bundle.sh'
       - '.github/workflows/esp32-sniffer-tests.yml'
 
 permissions:
@@ -25,10 +30,31 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Host tests (clang, address + undefined-behaviour sanitizers)
         run: make -C esp32_sniffer/test CC=clang SAN=1 test
       - name: Host tests (gcc)
         run: |
           make -C esp32_sniffer/test clean
           make -C esp32_sniffer/test CC=gcc test
+
+  firmware-bundle:
+    name: Build firmware for all chips and pack the app bundle
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Cache PlatformIO toolchains
+        uses: actions/cache@v6
+        with:
+          path: ~/.platformio
+          key: ${{ runner.os }}-platformio-${{ hashFiles('esp32_sniffer/platformio.ini') }}
+      - name: Build the ESP32 firmware bundle
+        run: |
+          pip install platformio==6.2.0
+          scripts/build-esp-firmware-bundle.sh
+      - name: Show the manifest
+        run: cat app/src/main/assets/esp_firmware/manifest.json

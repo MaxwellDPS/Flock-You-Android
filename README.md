@@ -72,7 +72,7 @@ Per-protocol details: [docs/detections](docs/detections/README.md).
 | Add-on | Adds |
 |--------|------|
 | **Flipper Zero** + [Flock Bridge](flipper_app/flock_bridge/README.md) FAP | Sub-GHz, BLE, IR, NFC and (with an ESP32) WiFi scanning; WIPS engine; TPMS vehicle-tail detection. Extra radios: ESP32, CC1101, nRF24L01+, GINTBN multi-board. Release APKs bundle the FAP for in-app install |
-| **ESP32 USB sniffer** ([firmware](esp32_sniffer/README.md)) | Plugs into the phone's USB port: raw WiFi frames, BLE, 802.15.4, RF levels. Receive-only. Enables karma, beacon-inconsistency, RTS/CTS-flood and deauth detectors |
+| **ESP32 USB sniffer** ([firmware](esp32_sniffer/README.md)) | Plugs into the phone's USB port: raw WiFi frames, BLE, 802.15.4, RF levels. Receive-only. Enables karma, beacon-inconsistency, RTS/CTS-flood and deauth detectors. Release APKs carry the firmware and write it to a board over USB |
 | **WiFi monitor mode** (OEM images) | Raw 802.11 capture from an OS-side [sniffer daemon](docs/WIFI_MONITOR_DAEMON.md) |
 | **Shannon modem diagnostics** (OEM images) | NAS/RRC signalling from Samsung Shannon modems as IMSI-catcher evidence ([guide](oem/SHANNON_INTEGRATION.md)) |
 

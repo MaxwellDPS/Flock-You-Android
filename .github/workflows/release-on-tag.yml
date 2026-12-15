@@ -20,7 +20,7 @@ jobs:
     
     steps:
       - name: 📥 Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
       
@@ -46,7 +46,7 @@ jobs:
           packages: 'platform-tools'
 
       - name: 📦 Cache Gradle packages
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.gradle/caches
@@ -56,7 +56,7 @@ jobs:
             ${{ runner.os }}-gradle-
 
       - name: 📦 Cache Android build cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.android/build-cache
@@ -101,6 +101,19 @@ jobs:
           ufbt update --channel=release
           ufbt status
 
+      # The board firmware the APK carries is built from this commit's source, so the app
+      # never writes firmware older than esp32_sniffer to a board.
+      - name: Cache PlatformIO toolchains
+        uses: actions/cache@v6
+        with:
+          path: ~/.platformio
+          key: ${{ runner.os }}-platformio-${{ hashFiles('esp32_sniffer/platformio.ini') }}
+
+      - name: Build the ESP32 firmware bundle
+        run: |
+          pip install platformio==6.2.0
+          scripts/build-esp-firmware-bundle.sh
+
       - name: 🔨 Build Sideload Release APK
         env:
           SKIP_FLIPPER_BUILD: 'false'  # build the Flipper app from source (ufbt installed above)
@@ -119,6 +132,9 @@ jobs:
 
       - name: Check the bundled Flipper app was built from this commit
         run: scripts/ci-check-bundled-fap.sh app/build/outputs/apk
+
+      - name: Check the bundled ESP32 firmware was built from this commit
+        run: scripts/ci-check-bundled-esp-firmware.sh app/build/outputs/apk
 
       - name: ✍️ Sign and verify APK
         id: sign

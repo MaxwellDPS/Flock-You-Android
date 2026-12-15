@@ -263,6 +263,7 @@ All paths relative to `app/src/main/java/com/flockyou/`.
 | `service/RfSignalAnalyzer.kt` | 1,214 | RF environment analysis that uses WiFi scan data as a proxy for the RF spectrum: jammer, drone, hidden transmitter indicators (hidden-network analysis and debug export in separate files)
 | `service/WifiMonitorSubsystem.kt` | 349 | WiFi monitor-mode capture in the scanning service (OEM images with the sniffer daemon) |
 | `service/EspSnifferSubsystem.kt` | 300 | ESP32 USB sniffer boards in the scanning service |
+| `scanner/esp/flash/` | ~900 | Writes the bundled sniffer firmware to a board over USB: `EspRomProtocol.kt` / `EspRomLoader.kt` (the ROM bootloader protocol esptool speaks, no stub), `EspRomFlasher.kt` (erase, write, MD5 verify), `EspFirmwareBundle.kt` (`assets/esp_firmware/manifest.json`, built by `scripts/build-esp-firmware-bundle.sh`, never committed or downloaded), `EspResetSequence.kt`, `EspFirmwareFlasher.kt` (UI-process singleton; pauses the scanning service via `EspSnifferSettingsRepository.setFlashPause`). Protocol numbers come from esptool 5.4.0 and are cited; requests are tested against recorded esptool traffic (`tools/esp_flash_vectors/`) |
 
 ### Monitoring
 
