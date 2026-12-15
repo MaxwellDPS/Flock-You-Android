@@ -189,6 +189,12 @@ sealed class MonitorSessionEnd {
     data class Refused(val code: String, val detail: String) : MonitorSessionEnd()
     /** Connected and then failed or ended. */
     data class Ended(val framesRead: Long, val error: String?) : MonitorSessionEnd()
+    /**
+     * The stream stayed open but no frame arrived for
+     * [MonitorReconnectTracker.STREAM_SILENCE_TIMEOUT_MS]. Either the air is empty or the
+     * capture is dead with the socket open; the app cannot tell which.
+     */
+    data class Silent(val framesRead: Long) : MonitorSessionEnd()
 }
 
 enum class MonitorHealth { NOT_AVAILABLE, ACCESS_DENIED, UNSUPPORTED, BUSY, RECONNECTING }
@@ -199,14 +205,27 @@ data class MonitorRetryDecision(
     /** Plain-language reason, shown as the subsystem's status. */
     val reason: String,
     /** True the first time this state is entered; log it now, not on repeats. */
-    val announce: Boolean
+    val announce: Boolean,
+    /**
+     * The wait is there so platform WiFi scans can run in place of a silent capture. It is
+     * only worth waiting when they can run: see [MonitorReconnectTracker.FALLBACK_CHECK_AFTER_MS].
+     */
+    val platformScanFallback: Boolean = false
 )
 
 /**
  * What to do after a connection to the daemon ended. Same rule as
  * `ShannonReconnectTracker`: a state only a different image can change is reported once and
  * re-checked rarely; a fault backs off up to a ceiling and is retried for as long as the
- * scanner runs. Pure Kotlin, unit tested in `MonitorReconnectTrackerTest`.
+ * scanner runs.
+ *
+ * Silence: while capture holds the chip there are no platform WiFi scans, so a capture that
+ * delivers nothing leaves the phone blind to WiFi. A stream that is silent for
+ * [STREAM_SILENCE_TIMEOUT_MS] is ended and tried once more at once; when
+ * [SILENT_SESSIONS_BEFORE_FALLBACK] sessions in a row end that way the connection stays
+ * closed for a while (the daemon hands the chip back, platform scans run again) before
+ * monitor mode is tried again. That covers both a dead capture and truly empty air, where
+ * platform scans find nothing either. Pure Kotlin, unit tested in `MonitorReconnectTrackerTest`.
  */
 class MonitorReconnectTracker {
 
@@ -218,6 +237,43 @@ class MonitorReconnectTracker {
         /** Only an image change alters these states. */
         const val ACCESS_RECHECK_MS = 30 * 60_000L
 
+        /**
+         * No frame for this long while streaming ends the session. An access point sends about
+         * ten beacons a second and a full hop cycle takes about ten seconds, so a minute
+         * without a single frame means nothing is in range or the capture is dead.
+         */
+        const val STREAM_SILENCE_TIMEOUT_MS = 60_000L
+        /** This many silent sessions in a row and the chip goes back to platform scans. */
+        const val SILENT_SESSIONS_BEFORE_FALLBACK = 2
+        /** How long platform scans run before monitor mode is tried again; doubles to the ceiling. */
+        const val FALLBACK_BASE_MS = 5 * 60_000L
+        const val FALLBACK_MAX_MS = 30 * 60_000L
+        /**
+         * How far into a fallback wait the scanner asks whether platform scans can run at all
+         * (WiFi off and "WiFi scanning" off means they cannot). The daemon needs up to about
+         * 35 s to restore WiFi after a session (`WifiMonitorAutoPolicy.SETTLE_MS`), so the
+         * answer is not reliable earlier. If they cannot run, waiting gains nothing and
+         * monitor mode is tried again at once.
+         */
+        const val FALLBACK_CHECK_AFTER_MS = WifiMonitorAutoPolicy.SETTLE_MS
+        const val REASON_NO_PLATFORM_SCANS =
+            "Monitor mode is hearing nothing and normal WiFi scans are off; trying monitor mode again"
+
+        fun fallbackMs(silentSessions: Int): Long {
+            val shift = (silentSessions - SILENT_SESSIONS_BEFORE_FALLBACK).coerceIn(0, 10)
+            return (FALLBACK_BASE_MS shl shift).coerceAtMost(FALLBACK_MAX_MS)
+        }
+
+        /**
+         * Whether a read error [sinceLastFrameMs] after the last frame (or after the stream
+         * started) is the silence timeout. The socket reports the timeout as a plain
+         * IOException, so the elapsed time is what tells it from a broken connection.
+         */
+        fun isSilenceTimeout(sinceLastFrameMs: Long): Boolean =
+            sinceLastFrameMs >= STREAM_SILENCE_TIMEOUT_MS - SILENCE_SLACK_MS
+
+        private const val SILENCE_SLACK_MS = 2_000L
+
         fun backoffMs(failures: Int): Long {
             val shift = (failures - 1).coerceIn(0, 20)
             return (BASE_DELAY_MS shl shift).coerceAtMost(MAX_DELAY_MS)
@@ -225,6 +281,9 @@ class MonitorReconnectTracker {
     }
 
     var failures = 0
+        private set
+    /** Sessions in a row that ended in silence; see [onSustainedFrames]. */
+    var silentSessions = 0
         private set
     private var lastHealth: MonitorHealth? = null
 
@@ -234,10 +293,20 @@ class MonitorReconnectTracker {
         lastHealth = null
     }
 
+    /**
+     * Frames are still arriving more than [STREAM_SILENCE_TIMEOUT_MS] into a session: the
+     * capture works. First frames alone do not show that: a capture can deliver a few frames
+     * at the start and then go dead.
+     */
+    fun onSustainedFrames() {
+        silentSessions = 0
+    }
+
     fun onSessionEnd(end: MonitorSessionEnd): MonitorRetryDecision {
         val health: MonitorHealth
         val delayMs: Long
         val reason: String
+        var fallback = false
         when (end) {
             MonitorSessionEnd.NoDaemon -> {
                 health = MonitorHealth.NOT_AVAILABLE
@@ -277,9 +346,24 @@ class MonitorReconnectTracker {
                 reason = if (end.error != null) "Monitor capture failed (${end.error}); reconnecting"
                 else "Monitor capture ended; reconnecting"
             }
+            is MonitorSessionEnd.Silent -> {
+                // The connection itself works: no fault backoff on top of the silence rule
+                failures = 0
+                silentSessions++
+                health = MonitorHealth.RECONNECTING
+                fallback = silentSessions >= SILENT_SESSIONS_BEFORE_FALLBACK
+                if (!fallback) {
+                    delayMs = BASE_DELAY_MS
+                    reason = "Monitor mode heard nothing for a minute; reconnecting"
+                } else {
+                    delayMs = fallbackMs(silentSessions)
+                    reason = "Monitor mode is hearing nothing; using normal WiFi scans for " +
+                        "${delayMs / 60_000L} minutes, then trying again"
+                }
+            }
         }
         val announce = health != lastHealth
         lastHealth = health
-        return MonitorRetryDecision(health, delayMs, reason, announce)
+        return MonitorRetryDecision(health, delayMs, reason, announce, fallback)
     }
 }

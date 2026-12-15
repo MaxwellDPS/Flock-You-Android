@@ -130,10 +130,23 @@ WiFi scanning on in the app (`WifiMonitorAutoPolicy`, `service/WifiMonitorAutoMo
   the "Use WiFi" button; it goes away when capture ends.
 
 App-side timing (`WifiMonitorModeScanner`, `MonitorReconnectTracker`): the handshake must
-be answered within 30 s. While streaming, silence is normal (quiet air): only after 5
-minutes without a single frame does the app treat the connection as failed. A daemon that
-exits closes the socket, which the app sees at once. After a failure it reconnects,
-with a backoff from 2 s doubling to 5 minutes that resets once frames arrive. A missing
+be answered within 30 s. A daemon that exits closes the socket, which the app sees at
+once. After a failure it reconnects, with a backoff from 2 s doubling to 5 minutes that
+resets once frames arrive.
+
+Silence while streaming: platform WiFi scans are off while the daemon holds the chip, so a
+capture that delivers nothing leaves the phone blind to WiFi. After 60 s without a single
+frame the app closes the session (a plain stop) and reconnects once after 2 s. If that
+session is silent too, the app stays disconnected for 5 minutes, so the chip is back with
+WiFi and platform scans run, and then tries monitor mode again; while sessions keep ending
+in silence that pause doubles up to 30 minutes. The count of silent sessions is cleared
+only when frames are still arriving more than 60 s into a session, not by the first frames
+(a capture can deliver a few frames and then go dead). Truly empty air takes the same path:
+a session with the tap open and nothing on the air is valid for the daemon, and the app
+answers it with the same fallback. The pause only helps when platform scans can run:
+45 s into it (the daemon has restored WiFi by then) the app checks that WiFi or "WiFi
+scanning" is on, and if neither is, it tries monitor mode again at once instead of waiting
+(logged once). A missing
 daemon, a permission denial, `ERR unsupported` and a protocol version mismatch are reported
 once and re-checked every 30 minutes; `ERR busy` every 60 s.
 

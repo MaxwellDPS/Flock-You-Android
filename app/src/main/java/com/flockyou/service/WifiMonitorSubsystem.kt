@@ -91,7 +91,12 @@ internal fun ScanningService.updateWifiMonitorCapture(
     }
     if (wifiMonitorScanner?.isRunning == true) return
 
-    val scanner = WifiMonitorModeScanner().also { wifiMonitorScanner = it }
+    val scanner = WifiMonitorModeScanner(
+        // Same test as WifiScanController: a platform scan needs WiFi on or "WiFi scanning" on
+        platformScansPossible = {
+            runCatching { wifiManager.isWifiEnabled || wifiManager.isScanAlwaysAvailable }.getOrDefault(true)
+        }
+    ).also { wifiMonitorScanner = it }
     val deauthDetector = DeauthFloodDetector()
     wifiMonitorJob?.cancel()
     wifiMonitorJob = serviceScope.launch {
