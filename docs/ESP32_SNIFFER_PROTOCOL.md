@@ -74,7 +74,9 @@ Every host packet of a known type is answered with ACK; an unknown type is dropp
 (and does not count as a packet for the 15-second timeout), as is a HELLO with no payload.
 The device stops capturing by itself when it has received no packet for 15 seconds (the host
 sends PING every 5 seconds), and on USB disconnect where the port can tell (a UART bridge
-cannot). START while capturing replaces the configuration.
+cannot). START while capturing replaces the configuration. From firmware 0.1.1 the ACK of a
+PING carries the detail `idle` while nothing is being captured, so a host that expects
+capture can send START again.
 
 START payload, space-separated `key=value`, all optional:
 
@@ -142,8 +144,10 @@ The device sends one extra `0x00` before its first packet after boot and after a
 write, so boot text ahead of it does not swallow the packet. Receivers skip empty packets.
 
 A long extended BLE advertisement arrives from the Bluetooth stack in fragments of up to
-about 229 bytes; each fragment is sent as its own BLE_ADV record and version 1 has no marker
-for it. STATS "received" counts frames before filtering and thinning; "dropped" counts only
+about 229 bytes. Firmware 0.1.0 sent each fragment as its own BLE_ADV record with no marker.
+From 0.1.1 the fragments are joined into one record; when the whole advertisement does not
+fit one record (255 bytes) or the controller truncated it, the record carries the first part
+and properties bit 5 (partial). STATS "received" counts frames before filtering and thinning; "dropped" counts only
 queue and USB losses.
 
 `ts_ms` in every record is milliseconds since the board booted, wrapping at 2^32.
@@ -174,7 +178,7 @@ thinned or dropped in favour of other frames.
 | 0 | u32 | ts_ms |
 | 4 | 6 bytes | advertiser address, in the order it is written (`AA:BB:..` first byte first) |
 | 10 | u8 | address type: 0 public, 1 random, 2 public identity, 3 random identity |
-| 11 | u8 | properties: bit 0 connectable, bit 1 scannable, bit 2 directed, bit 3 scan response, bit 4 legacy PDU |
+| 11 | u8 | properties: bit 0 connectable, bit 1 scannable, bit 2 directed, bit 3 scan response, bit 4 legacy PDU, bit 5 partial data (firmware 0.1.1+) |
 | 12 | i8 | RSSI, dBm |
 | 13 | i8 | advertised TX power, dBm (127 = not present) |
 | 14 | u8 | primary PHY: 1 = 1M, 3 = coded |
@@ -262,7 +266,9 @@ anything else can be): deauthentication, disassociation, ACK, HELLO_RSP, STATS.
   clamps its own values (`dwell_ms` 50..5000, `snaplen` 64..512, `ble_window_pct` 5..100) and
   sends at most 16 `subghz` entries, fewer than the firmware's 32.
 - Timing (`EspSnifferSession`): HELLO is repeated every 750 ms for up to 6 s; an ACK is
-  awaited for 3 s; a capturing board that sends no valid packet for 10 s is treated as
-  stalled and the session is restarted.
+  awaited for 3 s. Only STATS and capture records show that a board is capturing (it keeps
+  answering PING after its capture stopped): START is sent again when a PING ACK says
+  `idle` or after 3 s without them, and a board that still sends none 10 s after the last
+  one is treated as stalled and the session is restarted.
 - A board that stops answering is retried with bounded backoff; the app never gives up while
   the setting is on.

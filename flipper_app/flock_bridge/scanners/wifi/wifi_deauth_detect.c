@@ -75,13 +75,37 @@ void wifi_scanner_handle_network(
             FURI_LOG_I(TAG, "WiFi changed: %s (ch %d, sec %d)",
                 net->base.ssid[0] ? net->base.ssid : "<hidden>",
                 net->base.channel, net->base.security);
-            if (scanner->config.network_callback) {
-                scanner->config.network_callback(net, scanner->config.callback_context);
+        }
+        // A report that did not reach the phone (TX queue full) is retried here
+        if ((changed || net->report_pending) && scanner->config.network_callback) {
+            net->report_pending = !scanner->config.network_callback(net, scanner->config.callback_context);
+        }
+    } else {
+        // New network. With the table full, make room (see MAX_NETWORKS) or
+        // only forward it: the phone must hear about it either way.
+        int slot = -1;
+        if (scanner->network_count < MAX_NETWORKS) {
+            slot = scanner->network_count++;
+        } else {
+            int oldest = 0;
+            int weakest = 0;
+            for (int i = 1; i < scanner->network_count; i++) {
+                if ((now - scanner->networks[i].last_seen) > (now - scanner->networks[oldest].last_seen)) {
+                    oldest = i;
+                }
+                if (scanner->networks[i].base.rssi < scanner->networks[weakest].base.rssi) {
+                    weakest = i;
+                }
+            }
+            if ((now - scanner->networks[oldest].last_seen) > NETWORK_STALE_MS) {
+                slot = oldest;
+            } else if (ext_net->rssi > scanner->networks[weakest].base.rssi) {
+                slot = weakest;
             }
         }
-    } else if (scanner->network_count < MAX_NETWORKS) {
-        // Add new network
-        WifiNetworkExtended* net = &scanner->networks[scanner->network_count];
+
+        WifiNetworkExtended untracked;
+        WifiNetworkExtended* net = (slot >= 0) ? &scanner->networks[slot] : &untracked;
         memset(net, 0, sizeof(WifiNetworkExtended));
 
         strncpy(net->base.ssid, ext_net->ssid, 32);
@@ -97,7 +121,6 @@ void wifi_scanner_handle_network(
         net->beacon_count = ext_net->frame_count;
         net->is_hidden = ext_net->hidden;
 
-        scanner->network_count++;
         scanner->stats.networks_found++;
 
         if (ext_net->hidden) {
@@ -106,14 +129,17 @@ void wifi_scanner_handle_network(
 
         // Callback for new network
         if (scanner->config.network_callback) {
-            scanner->config.network_callback(net, scanner->config.callback_context);
+            net->report_pending = !scanner->config.network_callback(net, scanner->config.callback_context);
         }
 
-        FURI_LOG_I(TAG, "WiFi: %s (%d dBm, ch %d, sec %d)",
-            net->base.ssid[0] ? net->base.ssid : "<hidden>",
-            net->base.rssi, net->base.channel, net->base.security);
-    } else {
-        FURI_LOG_W(TAG, "Network list full, ignoring new network");
+        if (slot < 0) {
+            FURI_LOG_D(TAG, "Network list full: forwarded without tracking (%d dBm, ch %d)",
+                net->base.rssi, net->base.channel);
+        } else {
+            FURI_LOG_I(TAG, "WiFi: %s (%d dBm, ch %d, sec %d)",
+                net->base.ssid[0] ? net->base.ssid : "<hidden>",
+                net->base.rssi, net->base.channel, net->base.security);
+        }
     }
 }
 
@@ -233,8 +259,15 @@ void wifi_scanner_handle_deauth(
 // Scan Complete Handler
 // ============================================================================
 
-void wifi_scanner_handle_scan_done(WifiScanner* scanner) {
+void wifi_scanner_handle_scan_done(WifiScanner* scanner, const uint8_t* data, size_t len) {
     if (!scanner) return;
+
+    // Byte 0 (newer ESP32 firmware): 0 = scan completed, 1 = did not start,
+    // 2 = driver reported a failure, 3 = timed out. Older firmware sends none.
+    if (data && len >= 1 && data[0] != 0) {
+        FURI_LOG_W(TAG, "ESP32 WiFi scan failed (status %u)", data[0]);
+        return;
+    }
 
     scanner->stats.scans_completed++;
     scanner->stats.channels_scanned++;

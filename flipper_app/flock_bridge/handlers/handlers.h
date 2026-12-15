@@ -23,7 +23,7 @@ void on_subghz_detection(const FlockSubGhzDetection* detection, void* context);
 void on_subghz_scan_status(const FlockSubGhzScanStatus* status, void* context);
 void on_subghz_decoded(const FlockSubGhzDetection* detection, const char* decoded_text, void* context);
 void on_ble_detection(const FlockBleDevice* device, void* context);
-void on_wifi_detection(const FlockWifiNetwork* network, void* context);
+bool on_wifi_detection(const FlockWifiNetwork* network, void* context);
 void on_wifi_deauth(const uint8_t* bssid, const uint8_t* target, uint8_t reason, uint32_t count, void* context);
 void on_wips_alert(const FlockWipsAlert* alert, void* context);
 void on_ir_detection(const FlockIrDetection* detection, void* context);

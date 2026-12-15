@@ -77,24 +77,26 @@ void scheduler_ble_callback_impl(
     }
 }
 
-void scheduler_wifi_callback_impl(
+bool scheduler_wifi_callback_impl(
     const WifiNetworkExtended* network,
     void* context) {
 
     DetectionScheduler* scheduler = context;
-    if (!scheduler || !scheduler->running) return;
+    if (!scheduler || !scheduler->running) return true;  // nothing to deliver to
 
     furi_mutex_acquire(scheduler->mutex, FuriWaitForever);
     scheduler->stats.wifi_networks_found++;
     furi_mutex_release(scheduler->mutex);
 
+    bool delivered = true;
     if (scheduler->config.wifi_callback) {
-        scheduler->config.wifi_callback(&network->base, scheduler->config.callback_context);
+        delivered = scheduler->config.wifi_callback(&network->base, scheduler->config.callback_context);
     }
 
     FURI_LOG_I(TAG, "WiFi: %s (%d dBm, ch %d)",
         network->base.ssid[0] ? network->base.ssid : "<hidden>",
         network->base.rssi, network->base.channel);
+    return delivered;
 }
 
 void scheduler_wifi_deauth_callback_impl(
@@ -251,6 +253,7 @@ void scheduler_external_radio_callback(
         furi_mutex_acquire(scheduler->mutex, FuriWaitForever);
         scheduler->stats.ble_scans_completed++;
         furi_mutex_release(scheduler->mutex);
+        scheduler->ext_ble_burst_running = false;
         break;
 
     case ExtRadioRespWifiNetwork:

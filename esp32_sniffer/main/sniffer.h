@@ -11,7 +11,7 @@
 #include "sp_recq.h"
 #include "sp_start.h"
 
-#define SNIFFER_FW_VERSION "0.1.0"
+#define SNIFFER_FW_VERSION "0.1.1"
 
 /* Queue memory between the radios and the USB writer. */
 #define SNIFFER_QUEUE_BYTES 32768
@@ -68,6 +68,8 @@ void wifi_cap_stop(void);
 
 /* ---- cap_ble.c ---- */
 void ble_cap_init(void);
+/* False if the Bluetooth controller did not start: BLE is not offered. */
+bool ble_cap_supported(void);
 bool ble_cap_ready(void);
 bool ble_cap_has_ext(void);
 int ble_cap_start(const sp_start_cfg_t *cfg);

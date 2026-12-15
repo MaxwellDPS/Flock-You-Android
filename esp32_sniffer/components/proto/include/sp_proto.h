@@ -61,6 +61,9 @@
 #define SP_BP_DIRECTED 0x04
 #define SP_BP_SCAN_RSP 0x08
 #define SP_BP_LEGACY 0x10
+/* The data is not the whole extended advertisement: it was longer than one
+ * record (255 bytes) or the controller truncated it. */
+#define SP_BP_PARTIAL 0x20
 
 /* Fixed header sizes of the records */
 #define SP_WIFI_HDR 12

@@ -224,6 +224,10 @@ static void sched_update_ext_subghz(DetectionScheduler* scheduler, const SchedSo
 // Scheduler Thread - Main Loop
 // ============================================================================
 
+// Longest wait for RESP_BLE_SCAN_DONE before the next external BLE burst is
+// started anyway (burst 8 s on the ESP32, plus margin).
+#define EXT_BLE_BURST_GUARD_MS 20000
+
 int32_t scheduler_thread_func(void* context) {
     DetectionScheduler* scheduler = context;
 
@@ -500,11 +504,19 @@ int32_t scheduler_thread_func(void* context) {
         // no internal burst and the phone's BT Serial link is never paused
         // for scanning (it used to be dropped before every burst for a scan
         // that could not detect anything).
+        // A burst lasts 8 s on the ESP32, longer than the default interval
+        // (5 s): a start command during a burst restarts it, which resets the
+        // controller's duplicate filter (every device reported again) and
+        // keeps BLE on the shared radio all the time. So the next burst waits
+        // for the previous one's SCAN_DONE, or EXT_BLE_BURST_GUARD_MS if that
+        // was lost.
         if (scheduler->config.enable_ble && !ble_paused) {
-            if ((now - last_ble_scan) >= scheduler->config.ble_scan_interval_ms) {
+            bool burst_over = !scheduler->ext_ble_burst_running ||
+                              (now - last_ble_scan) >= EXT_BLE_BURST_GUARD_MS;
+            if ((now - last_ble_scan) >= scheduler->config.ble_scan_interval_ms && burst_over) {
                 if (use_external_ble && scheduler->external_radio) {
                     FURI_LOG_I(TAG, "Starting external BLE burst scan");
-                    external_radio_send_command(
+                    scheduler->ext_ble_burst_running = external_radio_send_command(
                         scheduler->external_radio,
                         ExtRadioCmdBleScanStart,
                         NULL, 0);

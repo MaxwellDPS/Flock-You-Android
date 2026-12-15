@@ -14,6 +14,13 @@
  * the core ships directly over its VHCI interface (esp_vhci_host_*) and links
  * no host stack. That also keeps the receive path free of heap allocation.
  *
+ * ESP32-C5 (and the other chips with the newer controller): there is no VHCI
+ * interface, and the core's libraries are built with the NimBLE host
+ * (CONFIG_BT_NIMBLE_ENABLED), which owns the controller. On those chips this
+ * file uses NimBLE's GAP discovery (ble_gap_disc) instead. Commands, limits
+ * and wire records are the same on both; only the code between the
+ * FLOCK_BLE_VHCI conditionals differs.
+ *
  * ----------------------------------------------------------------------------
  * Commands
  * ----------------------------------------------------------------------------
@@ -98,6 +105,19 @@
 // say so (it sets _btLibraryInUse from a constructor).
 #include "esp32-hal-bt-mem.h"
 
+// Controller access: raw HCI over VHCI on the classic ESP32, the NimBLE host
+// everywhere else (see the file comment).
+#if defined(CONFIG_IDF_TARGET_ESP32)
+#define FLOCK_BLE_VHCI 1
+#elif defined(CONFIG_BT_NIMBLE_ENABLED)
+#define FLOCK_BLE_VHCI 0
+#include "nimble/nimble_port.h"
+#include "nimble/nimble_port_freertos.h"
+#include "host/ble_hs.h"
+#else
+#error "flock_ble_scan.h needs the classic ESP32 (VHCI) or a core built with NimBLE"
+#endif
+
 #define BLE_SCAN_BURST_MS         8000
 #define BLE_ACTIVE_MAX_MS         30000
 #define BLE_SCAN_INTERVAL_UNITS   0x00A0  // 100 ms in 0.625 ms units
@@ -136,11 +156,13 @@ struct BleAdvRecord {
 
 static bool ble_available = false;
 static QueueHandle_t ble_queue = nullptr;
+static volatile uint32_t ble_dropped = 0;
+#if FLOCK_BLE_VHCI
 static SemaphoreHandle_t ble_cmd_sem = nullptr;
 static volatile uint16_t ble_wait_opcode = 0;
 static volatile uint8_t ble_cmd_status = 0xFF;
-static volatile uint32_t ble_dropped = 0;
 static uint8_t ble_hci_timeouts = 0;
+#endif
 
 static bool ble_scan_on = false;          // controller is scanning
 static bool ble_scan_is_active = false;   // ... and sending scan requests
@@ -153,6 +175,8 @@ static uint32_t ble_burst_dropped_base = 0;
 static bool ble_burst_was_active = false;
 static uint32_t ble_rate_window_ms = 0;
 static uint8_t ble_rate_sent = 0;
+
+#if FLOCK_BLE_VHCI
 
 // ----------------------------------------------------------------------------
 // Controller -> host. Runs in the Bluetooth controller task: no Serial output,
@@ -320,6 +344,159 @@ static bool ble_scan_enable(bool active) {
     return true;
 }
 
+#else  // !FLOCK_BLE_VHCI: NimBLE host
+
+// ----------------------------------------------------------------------------
+// NimBLE host -> this file. Runs in the NimBLE host task: no Serial output, no
+// heap allocation, no blocking calls.
+// ----------------------------------------------------------------------------
+
+#define BLE_HOST_SYNC_TIMEOUT_MS 2000
+
+// Withdraw CAP_BLE_SCAN when the host has not been in sync for this long.
+#define BLE_HOST_LOST_MS 10000
+
+static volatile bool ble_host_synced = false;
+static volatile bool ble_host_reset_seen = false;  // set by the host task, read in loop()
+static bool ble_nimble_started = false;           // nimble_port_init() succeeded
+static bool ble_scan_lost = false;                // a host reset ended the running scan
+static uint32_t ble_unsynced_since_ms = 0;
+
+static void ble_nimble_on_sync(void) {
+    ble_host_synced = true;
+}
+
+static void ble_nimble_on_reset(int reason) {
+    (void)reason;
+    ble_host_synced = false;
+    ble_host_reset_seen = true;
+}
+
+static void ble_nimble_host_task(void* param) {
+    (void)param;
+    nimble_port_run();  // returns only after nimble_port_stop()
+    nimble_port_freertos_deinit();
+}
+
+static void ble_nimble_queue_report(const ble_addr_t* addr, int8_t rssi,
+                                    const uint8_t* data, uint8_t len) {
+    BleAdvRecord rec;
+    memcpy(rec.addr, addr->val, 6);  // least significant byte first, like HCI
+    rec.addr_type = addr->type;
+    rec.rssi = rssi;
+    rec.len = len > BLE_ADV_DATA_MAX ? BLE_ADV_DATA_MAX : len;
+    if (rec.len) memcpy(rec.data, data, rec.len);
+    if (xQueueSend(ble_queue, &rec, 0) != pdTRUE) {
+        ble_dropped = ble_dropped + 1;
+    }
+}
+
+// One event per advertising report (and per scan response in the active
+// window), legacy PDUs only. With extended advertising enabled in the core
+// (not the case for core 3.3.7's C5 libraries) NimBLE reports every PDU as
+// BLE_GAP_EVENT_EXT_DISC instead: its legacy PDUs are handled the same way,
+// so a core update does not silently stop BLE reports.
+static int ble_nimble_gap_event(struct ble_gap_event* event, void* arg) {
+    (void)arg;
+    if (event->type == BLE_GAP_EVENT_DISC) {
+        const struct ble_gap_disc_desc* d = &event->disc;
+        ble_nimble_queue_report(&d->addr, d->rssi, d->data, d->length_data);
+    }
+#if MYNEWT_VAL(BLE_EXT_ADV)
+    else if (event->type == BLE_GAP_EVENT_EXT_DISC) {
+        const struct ble_gap_ext_disc_desc* d = &event->ext_disc;
+        if (d->props & BLE_HCI_ADV_LEGACY_MASK) {
+            ble_nimble_queue_report(&d->addr, d->rssi, d->data, d->length_data);
+        }
+    }
+#endif
+    return 0;
+}
+
+// ----------------------------------------------------------------------------
+// This file -> NimBLE host. loop() / setup() context only.
+// ----------------------------------------------------------------------------
+
+static void ble_scan_disable() {
+    if (!ble_scan_on) return;
+    // The scan is treated as off even if the call fails: the only other
+    // state the host can be in is "not scanning".
+    ble_gap_disc_cancel();
+    ble_scan_on = false;
+    ble_scan_is_active = false;
+}
+
+// (Re)start scanning in the given mode.
+static bool ble_scan_enable(bool active) {
+    ble_scan_disable();
+    if (!ble_available || !ble_host_synced) return false;
+
+    uint8_t own_addr_type = BLE_OWN_ADDR_PUBLIC;  // unused while passive
+    if (active) {
+        // Fresh non-resolvable private address for the scan requests
+        ble_addr_t addr;
+        if (ble_hs_id_gen_rnd(1, &addr) != 0 || ble_hs_id_set_rnd(addr.val) != 0) {
+            return false;
+        }
+        own_addr_type = BLE_OWN_ADDR_RANDOM;
+    }
+
+    struct ble_gap_disc_params params;
+    memset(&params, 0, sizeof(params));
+    params.itvl = BLE_SCAN_INTERVAL_UNITS;
+    params.window = BLE_SCAN_WINDOW_UNITS;
+    params.filter_policy = 0;       // accept all
+    params.limited = 0;
+    params.passive = active ? 0 : 1;
+    params.filter_duplicates = 1;
+    // The burst length is enforced by ble_service(), as on the VHCI path
+    if (ble_gap_disc(own_addr_type, BLE_HS_FOREVER, &params, ble_nimble_gap_event, nullptr) != 0) {
+        return false;
+    }
+    ble_scan_on = true;
+    ble_scan_is_active = active;
+    if (active) ble_burst_was_active = true;
+    return true;
+}
+
+// loop(): follow the host's sync state. A host/controller reset ends a
+// running scan without telling anyone: restart it once the host is back.
+// While the host is out of sync for BLE_HOST_LOST_MS, CAP_BLE_SCAN is
+// withdrawn (and offered again when it returns).
+static void ble_host_watch(uint32_t now) {
+    if (!ble_nimble_started) return;
+    if (ble_host_reset_seen) {
+        ble_host_reset_seen = false;
+        if (ble_scan_on) {
+            ble_scan_on = false;
+            ble_scan_lost = true;
+        }
+        DEBUG_SERIAL.println("BLE: host reset");
+    }
+    if (!ble_host_synced) {
+        if (!ble_unsynced_since_ms) {
+            ble_unsynced_since_ms = now | 1;
+        } else if (ble_available && (now - ble_unsynced_since_ms) >= BLE_HOST_LOST_MS) {
+            ble_available = false;
+            DEBUG_SERIAL.println("BLE: host out of sync, BLE scanning withdrawn");
+        }
+        return;
+    }
+    ble_unsynced_since_ms = 0;
+    if (!ble_available) {
+        ble_available = true;
+        DEBUG_SERIAL.println("BLE: host in sync, BLE scanning offered");
+    }
+    if (ble_scan_lost) {
+        ble_scan_lost = false;
+        if ((now - ble_burst_start_ms) < BLE_SCAN_BURST_MS && !ble_scan_enable(ble_active_window)) {
+            ble_done_pending = true;
+        }
+    }
+}
+
+#endif  // FLOCK_BLE_VHCI
+
 static void ble_send_scan_done() {
     uint32_t dropped = ble_dropped - ble_burst_dropped_base;
     if (dropped > 0xFFFF) dropped = 0xFFFF;
@@ -375,6 +552,13 @@ static void ble_handle_scan_start(const uint8_t* payload, size_t len) {
     ble_burst_start_ms = now;
     if (!ble_scan_enable(ble_active_window)) {
         ble_active_window = false;
+#if !FLOCK_BLE_VHCI
+        if (ble_available && !ble_host_synced) {
+            // Host resyncing after a reset: retry later
+            send_nack(CMD_BLE_SCAN_START, NACK_BUSY);
+            return;
+        }
+#endif
         send_nack(CMD_BLE_SCAN_START, ble_available ? NACK_FAILED : NACK_NO_HARDWARE);
         return;
     }
@@ -398,6 +582,9 @@ static void ble_handle_scan_stop() {
 static void ble_service() {
     if (!ble_queue) return;
     uint32_t now = millis();
+#if !FLOCK_BLE_VHCI
+    ble_host_watch(now);
+#endif
 
     ble_active_window_check(now);
     if (ble_scan_on) {
@@ -447,6 +634,8 @@ static void ble_service() {
 
 // Call once from setup(). Returns true when the controller is up and scanning
 // can be offered (CAP_BLE_SCAN). Leaves scanning off.
+#if FLOCK_BLE_VHCI
+
 static bool ble_setup() {
     ble_queue = xQueueCreate(BLE_QUEUE_LEN, sizeof(BleAdvRecord));
     ble_cmd_sem = xSemaphoreCreateBinary();
@@ -477,3 +666,33 @@ static bool ble_setup() {
     }
     return ble_available;
 }
+
+#else  // !FLOCK_BLE_VHCI: NimBLE host
+
+static bool ble_setup() {
+    ble_queue = xQueueCreate(BLE_QUEUE_LEN, sizeof(BleAdvRecord));
+    if (!ble_queue) return false;
+
+    // Starts the controller and the host
+    if (nimble_port_init() != ESP_OK) {
+        DEBUG_SERIAL.println("BLE: NimBLE failed to start");
+        return false;
+    }
+    ble_nimble_started = true;  // a late sync still offers BLE (ble_host_watch)
+    ble_hs_cfg.sync_cb = ble_nimble_on_sync;
+    ble_hs_cfg.reset_cb = ble_nimble_on_reset;
+    nimble_port_freertos_init(ble_nimble_host_task);
+
+    uint32_t start = millis();
+    while (!ble_host_synced && (millis() - start) < BLE_HOST_SYNC_TIMEOUT_MS) {
+        delay(10);
+    }
+    if (!ble_host_synced) {
+        DEBUG_SERIAL.println("BLE: host did not sync with the controller");
+        return false;
+    }
+    ble_available = true;
+    return true;
+}
+
+#endif  // FLOCK_BLE_VHCI

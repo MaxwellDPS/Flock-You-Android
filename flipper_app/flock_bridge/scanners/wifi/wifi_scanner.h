@@ -54,6 +54,7 @@ typedef struct {
     uint8_t client_count;
     bool is_hidden;
     bool has_pmf;               // Protected Management Frames (WPA3)
+    bool report_pending;        // last report did not reach the phone: retried on next sighting
 } WifiNetworkExtended;
 
 // ============================================================================
@@ -86,7 +87,9 @@ typedef struct {
 // Callbacks
 // ============================================================================
 
-typedef void (*WifiNetworkCallback)(
+// Returns true if the network was handed to the phone link (false: dropped,
+// e.g. TX queue full; the scanner reports it again on its next sighting).
+typedef bool (*WifiNetworkCallback)(
     const WifiNetworkExtended* network,
     void* context);
 

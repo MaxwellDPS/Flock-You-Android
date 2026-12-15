@@ -573,14 +573,40 @@ What differs from the classic ESP32:
 
 - Network scans cover both bands and take about 10 s. Scans run in the
   background, so pings and commands are answered while one is in progress.
-- The probe/deauth monitor hops 2.4 GHz channels 1-13 only. It can be parked
-  on one 5 GHz channel (36-177) with a fixed monitor channel.
+- The probe/deauth monitor hops 2.4 GHz channels 1-13 and the 5 GHz channels
+  36, 40, 44, 48, 149, 153, 157, 161 and 165. It can be parked on any one 5 GHz
+  channel (36-64 and 100-144 in steps of 4, 149-177) with a fixed monitor
+  channel. While the monitor is on, the C5 pauses at least 8 s between network
+  scans (a scan takes about 12 s), so the monitor gets about 40 % of the time.
+- A probe request (active probe) that arrives during a network scan stops the
+  scan, is sent, and the next scan follows after the usual pause; at most one
+  scan is stopped per completed scan.
+- The C5 only receives 20 MHz channels: frames sent at 40/80 MHz width (most
+  5 GHz data traffic) are not seen. Beacons, probes and deauthentication frames
+  are sent at 20 MHz and are.
 - BLE scanning goes through the NimBLE host instead of raw HCI. Commands,
   limits and records are the same.
 
 Tested on an ESP32-C5 dev board over the USB test link (WiFi scan on both
 bands, monitor, BLE passive and active scan). Not tested: the UART pins
 against a Flipper, and the C5 pin map with a CC1101 or nRF24 attached.
+
+The USB sniffer firmware (`esp32_sniffer/`) uses a different C5 pin map:
+
+| Signal | This firmware (C5) | `esp32_sniffer` (C5) |
+|--------|--------------------|----------------------|
+| SPI SCK / MISO / MOSI | 10 / 9 / 8 | 6 / 9 / 8 |
+| CC1101 CS | 6 | 10 |
+| nRF24 CSN / CE | 23 / 24 | 4 / 5 |
+| Flipper UART RX / TX | 4 / 5 | not used |
+
+A C5 wired for one firmware needs rewiring, or the sniffer's pins overridden
+(`esp32_sniffer/main/board_pins.h`), for the other.
+
+A network scan that fails to start, fails or times out is reported with a
+status byte in `WIFI_SCAN_DONE` (0 completed, 1 did not start, 2 failed,
+3 timed out); older firmware sends `WIFI_SCAN_DONE` with no payload and only
+on success.
 
 ### Bench Test Without a Flipper
 

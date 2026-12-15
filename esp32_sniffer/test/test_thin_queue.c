@@ -249,6 +249,95 @@ static void queue_priority_survives_full_queue(void)
     CHECK_EQ(sp_recq_pop(&q, &type, &cls, out), SP_MAX_PAYLOAD);
 }
 
+
+/* Reference model of the queue (see sp_recq.h) for the randomised test. */
+typedef struct {
+    uint8_t type, cls, prio, len, fill;
+} model_rec_t;
+
+typedef struct {
+    model_rec_t r[256];
+    int n;
+    size_t used, cap;
+} model_ring_t;
+
+static void model_push(model_ring_t *m, model_rec_t rec)
+{
+    m->r[m->n++] = rec;
+    m->used += rec.len + 6u;
+}
+
+static void model_remove(model_ring_t *m, int i)
+{
+    m->used -= m->r[i].len + 6u;
+    memmove(&m->r[i], &m->r[i + 1], (size_t)(m->n - i - 1) * sizeof(m->r[0]));
+    m->n--;
+}
+
+/* Random pushes (ordinary and priority, mixed sizes) and pops on small rings,
+ * so records wrap and priority overflow closes gaps across the wrap point:
+ * every pop must match the model. */
+static void queue_randomised_against_model(void)
+{
+    static uint8_t nb[97], pb[41], out[SP_MAX_PAYLOAD];
+    uint8_t rec[40];
+    sp_recq_t q;
+    model_ring_t mn = {.cap = sizeof(nb)}, mp = {.cap = sizeof(pb)};
+    uint32_t seed = 12345;
+    int mismatches = 0;
+
+    sp_recq_init(&q, nb, sizeof(nb), pb, sizeof(pb));
+    for (int step = 0; step < 20000; step++) {
+        seed = seed * 1103515245u + 12345u;
+        uint32_t r = seed >> 8;
+        if (r % 3 != 0) {
+            model_rec_t m = {.type = (uint8_t)(0x10 + r % 4), .cls = (uint8_t)(r % 3),
+                             .prio = (uint8_t)((r >> 4) % 3 == 0), .len = (uint8_t)((r >> 6) % 30),
+                             .fill = (uint8_t)(r >> 12)};
+            memset(rec, m.fill, sizeof(rec));
+            bool ok = sp_recq_push(&q, m.type, m.cls, m.prio, rec, m.len);
+            bool want;
+            if (!m.prio) {
+                want = mn.used + m.len + 6u <= mn.cap;
+                if (want) model_push(&mn, m);
+            } else if (mp.used + m.len + 6u <= mp.cap) {
+                want = true;
+                model_push(&mp, m);
+            } else {
+                want = true;
+                while (mn.used + m.len + 6u > mn.cap) {
+                    int v = -1;
+                    for (int i = mn.n - 1; i >= 0; i--) {
+                        if (!mn.r[i].prio) { v = i; break; }
+                    }
+                    if (v < 0) { want = false; break; }
+                    model_remove(&mn, v);
+                }
+                if (want) model_push(&mn, m);
+            }
+            if (ok != want) mismatches++;
+        } else {
+            uint8_t type = 0, cls = 0;
+            int n = sp_recq_pop(&q, &type, &cls, out);
+            model_ring_t *m = mp.n ? &mp : (mn.n ? &mn : NULL);
+            if (!m) {
+                if (n != -1) mismatches++;
+                continue;
+            }
+            model_rec_t want = m->r[0];
+            model_remove(m, 0);
+            if (n != want.len || type != want.type || cls != want.cls) {
+                mismatches++;
+                continue;
+            }
+            for (int i = 0; i < n; i++) {
+                if (out[i] != want.fill) { mismatches++; break; }
+            }
+        }
+    }
+    CHECK_EQ(mismatches, 0);
+}
+
 void run_thin_tests(void)
 {
     RUN(thin_basic);
@@ -262,4 +351,5 @@ void run_queue_tests(void)
     RUN(queue_fifo_and_priority);
     RUN(queue_drops_newest_and_counts);
     RUN(queue_priority_survives_full_queue);
+    RUN(queue_randomised_against_model);
 }

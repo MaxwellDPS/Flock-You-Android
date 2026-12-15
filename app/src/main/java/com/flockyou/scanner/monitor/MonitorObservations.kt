@@ -282,6 +282,14 @@ data class DeauthFlood(
  * 64 to the access point per requested deauth (aircrack-ng documentation, "Deauthentication"),
  * mdk4 sends until stopped. Ten new frames for one network inside ten seconds is therefore
  * the reporting floor, and one tool burst (64) is high confidence.
+ *
+ * Bursts arrive in batches (every 10 s from both the monitor daemon and the ESP32 sniffer)
+ * and are stamped with the batch time, not the frame time: frames counted in one batch
+ * happened anywhere in the preceding batch period. A strict 10 s window dropped the previous
+ * batch as soon as the next arrived (10 s plus processing delay later), so a flood split
+ * across two batches was never added up. A sample therefore stays for [WINDOW_MS] plus
+ * [BATCH_SLACK_MS]: the previous batch always counts with the current one. This can only
+ * add frames to a window, never remove them, so no flood is reported less often than before.
  */
 class DeauthFloodDetector(
     private val windowMs: Long = WINDOW_MS,
@@ -290,6 +298,8 @@ class DeauthFloodDetector(
 ) {
     companion object {
         const val WINDOW_MS = 10_000L
+        /** Covers the delay between two batches beyond the window (see the class comment). */
+        const val BATCH_SLACK_MS = 3_000L
         const val MIN_FRAMES = 10
         const val HIGH_FRAMES = 64
         private const val MAX_TRACKED_NETWORKS = 256
@@ -310,7 +320,7 @@ class DeauthFloodDetector(
         val it = history.entries.iterator()
         while (it.hasNext()) {
             val (bssid, samples) = it.next()
-            while (samples.isNotEmpty() && nowMs - samples.first().atMs > windowMs) samples.removeFirst()
+            while (samples.isNotEmpty() && nowMs - samples.first().atMs > windowMs + BATCH_SLACK_MS) samples.removeFirst()
             if (samples.isEmpty()) { it.remove(); continue }
             val frames = samples.sumOf { it.burst.frames }
             if (frames < minFrames) continue

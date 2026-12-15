@@ -67,6 +67,9 @@ struct DetectionScheduler {
     uint32_t last_ble_scan;
     uint32_t last_wifi_scan;
     uint32_t start_time;
+    // An external BLE burst (8 s on the ESP32) is running: set when the start
+    // command is sent, cleared by RESP_BLE_SCAN_DONE (sched_callbacks.c).
+    volatile bool ext_ble_burst_running;
 
     // Thread
     FuriThread* scheduler_thread;
@@ -122,7 +125,7 @@ void scheduler_ble_callback_impl(
     const BleDeviceExtended* device,
     void* context);
 
-void scheduler_wifi_callback_impl(
+bool scheduler_wifi_callback_impl(
     const WifiNetworkExtended* network,
     void* context);
 
