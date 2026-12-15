@@ -32,10 +32,12 @@ class WifiMonitorAutoPolicy(
 
         /**
          * After a capture session ends, the daemon hands the chip back and the WiFi framework
-         * changes state by itself for a few seconds (measured on ChaOS: WiFi up about 4 s
-         * after `STOP`). WiFi-switch events in this window are not the user's.
+         * changes state by itself. On ChaOS that is usually 3 to 5 s; when the interface does
+         * not come up the daemon toggles WiFi again at 15 s and can retry once more, about
+         * 35 s in the worst case (figures from the daemon's maintainer). WiFi-switch events
+         * in this window are not the user's.
          */
-        const val SETTLE_MS = 15_000L
+        const val SETTLE_MS = 45_000L
     }
 
     private var connected = false
