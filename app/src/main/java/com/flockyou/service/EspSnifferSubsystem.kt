@@ -55,6 +55,9 @@ import kotlinx.coroutines.launch
 
 private const val ESP_TAG = "EspSnifferSubsystem"
 
+/** How often an expired firmware-write pause is noticed. */
+private const val FLASH_PAUSE_CHECK_MS = 5_000L
+
 /** Pattern line on a detection that only the board heard. */
 internal const val ESP_BLE_PATTERN = "Heard by the USB sniffer board"
 
@@ -84,10 +87,13 @@ internal fun ScanningService.startEspSnifferCollector() {
     EspSnifferRuntime.collectorJob = serviceScope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
         val self = coroutineContext[Job]
         try {
+            // The tick re-checks a firmware-write pause, which ends by the clock
+            val tick = kotlinx.coroutines.flow.flow { while (true) { emit(Unit); kotlinx.coroutines.delay(FLASH_PAUSE_CHECK_MS) } }
             combine(
-                repository.settings, ScanningServiceState.isScanning, ScanningServiceState.currentSettings
-            ) { settings, scanning, scan ->
-                if (!settings.enabled || !scanning) null
+                repository.settings, ScanningServiceState.isScanning, ScanningServiceState.currentSettings, tick
+            ) { settings, scanning, scan, _ ->
+                // While the app writes firmware to a board, the port belongs to the flasher
+                if (!settings.enabled || !scanning || settings.pausedForFlashing(System.currentTimeMillis())) null
                 else EspSnifferWants(
                     wifi = settings.wifi && scan.enableWifi,
                     ble = settings.ble && scan.enableBle,

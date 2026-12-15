@@ -8,6 +8,8 @@ on:
       - 'app/**'
       - 'flipper_app/**'            # the bundle-fap job builds the Flipper app from this source
       - 'scripts/ci-check-bundled-fap.sh'
+      - 'scripts/build-esp-firmware-bundle.sh'
+      - 'scripts/ci-check-bundled-esp-firmware.sh'
       - 'build.gradle.kts'
       - 'settings.gradle.kts'
       - 'gradle/**'
@@ -24,6 +26,8 @@ on:
       - 'app/**'
       - 'flipper_app/**'            # the bundle-fap job builds the Flipper app from this source
       - 'scripts/ci-check-bundled-fap.sh'
+      - 'scripts/build-esp-firmware-bundle.sh'
+      - 'scripts/ci-check-bundled-esp-firmware.sh'
       - 'build.gradle.kts'
       - 'settings.gradle.kts'
       - 'gradle/**'
@@ -685,6 +689,19 @@ jobs:
           ufbt update --channel=release
           ufbt status
 
+      # The board firmware the APK carries is built from this commit's source, so the app
+      # never writes firmware older than esp32_sniffer to a board.
+      - name: Cache PlatformIO toolchains
+        uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: ${{ runner.os }}-platformio-${{ hashFiles('esp32_sniffer/platformio.ini') }}
+
+      - name: Build the ESP32 firmware bundle
+        run: |
+          pip install platformio==6.2.0
+          scripts/build-esp-firmware-bundle.sh
+
       - name: Build Release APK
         env:
           SKIP_FLIPPER_BUILD: 'false'  # build the Flipper app from source (ufbt installed above)
@@ -702,6 +719,9 @@ jobs:
 
       - name: Check the bundled Flipper app was built from this commit
         run: scripts/ci-check-bundled-fap.sh app/build/outputs/apk
+
+      - name: Check the bundled ESP32 firmware was built from this commit
+        run: scripts/ci-check-bundled-esp-firmware.sh app/build/outputs/apk
 
       - name: Sign and verify Release APK
         id: sign
@@ -917,6 +937,19 @@ jobs:
           ufbt update --channel=release
           ufbt status
 
+      # The board firmware the APK carries is built from this commit's source, so the app
+      # never writes firmware older than esp32_sniffer to a board.
+      - name: Cache PlatformIO toolchains
+        uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: ${{ runner.os }}-platformio-${{ hashFiles('esp32_sniffer/platformio.ini') }}
+
+      - name: Build the ESP32 firmware bundle
+        run: |
+          pip install platformio==6.2.0
+          scripts/build-esp-firmware-bundle.sh
+
       - name: Build Release APK
         env:
           SKIP_FLIPPER_BUILD: 'false'  # build the Flipper app from source (ufbt installed above)
@@ -934,6 +967,9 @@ jobs:
 
       - name: Check the bundled Flipper app was built from this commit
         run: scripts/ci-check-bundled-fap.sh app/build/outputs/apk
+
+      - name: Check the bundled ESP32 firmware was built from this commit
+        run: scripts/ci-check-bundled-esp-firmware.sh app/build/outputs/apk
 
       - name: Sign and verify Release APK
         id: sign
@@ -1149,6 +1185,19 @@ jobs:
           ufbt update --channel=release
           ufbt status
 
+      # The board firmware the APK carries is built from this commit's source, so the app
+      # never writes firmware older than esp32_sniffer to a board.
+      - name: Cache PlatformIO toolchains
+        uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: ${{ runner.os }}-platformio-${{ hashFiles('esp32_sniffer/platformio.ini') }}
+
+      - name: Build the ESP32 firmware bundle
+        run: |
+          pip install platformio==6.2.0
+          scripts/build-esp-firmware-bundle.sh
+
       - name: Build Release APK
         env:
           SKIP_FLIPPER_BUILD: 'false'  # build the Flipper app from source (ufbt installed above)
@@ -1166,6 +1215,9 @@ jobs:
 
       - name: Check the bundled Flipper app was built from this commit
         run: scripts/ci-check-bundled-fap.sh app/build/outputs/apk
+
+      - name: Check the bundled ESP32 firmware was built from this commit
+        run: scripts/ci-check-bundled-esp-firmware.sh app/build/outputs/apk
 
       - name: Sign and verify Release APK
         id: sign

@@ -137,6 +137,38 @@ it rejects this platform and *uninstalls* it from `~/.platformio/platforms`.
 Each build ends with the receive-only check; `receive-only check: ok` should be the last
 thing it prints before the size report.
 
+### Flashing from the Android app
+
+Release builds of the app carry this firmware for all five chips and can write it to a board
+plugged into the phone: **Settings > Devices and AI > USB sniffer board (ESP32) > Board
+firmware**. No computer is needed, for a new board or for an update. Nothing is downloaded:
+the app writes the firmware it was built with.
+
+How it works (`app/src/main/java/com/flockyou/scanner/esp/flash/`):
+
+- The app talks to the chip's ROM bootloader with the same serial protocol as `esptool`
+  (no flasher stub is loaded). Its requests are tested byte for byte against a recording of
+  esptool 5.4.0 (`tools/esp_flash_vectors/`).
+- It restarts the board into the bootloader through the serial control lines, asks the ROM
+  which chip it is, and only writes images whose header carries that chip's id.
+- Each image is verified: the chip computes the MD5 of what is in flash and it must match.
+  An image that is already there (usually the bootloader and the partition table) is left
+  alone.
+- A board with secure boot or flash encryption switched on is refused.
+- If the board does not enter the bootloader by itself, hold BOOT, tap RESET (or plug it
+  in while holding BOOT) and try again. A write that was interrupted does no lasting harm:
+  the ROM bootloader cannot be overwritten, so the board can always be written again.
+- A board on the chip's own USB port leaves the bus when it restarts, so Android asks for
+  the USB permission again during the write.
+
+The firmware bundle (`app/src/main/assets/esp_firmware/`) is not committed. Release
+workflows build it from this directory with `scripts/build-esp-firmware-bundle.sh` (all five
+targets, then `tools/make_flash_bundle.py`); run the same script before a local Gradle build
+to get an APK that carries firmware. A build without the bundle says so on that page.
+
+The image header says 4 MB flash (`board_upload.flash_size` in `platformio.ini`), the
+smallest size on the supported boards; the firmware needs less than 2 MB.
+
 ## Host tests
 
 The protocol code (`components/proto/`: framing, CRC, the START parser, record layouts,
@@ -211,4 +243,8 @@ its host tests, but none of the following has been seen working:
 - that the frame length reported by the driver includes the 4-byte FCS on every chip, as the
   ESP-IDF headers say;
 - tuning to WiFi channels 12 to 14 with the country setting used;
-- CC1101 and nRF24 detection, the default pins, and the measurements themselves.
+- CC1101 and nRF24 detection, the default pins, and the measurements themselves;
+- flashing from the Android app: the requests match esptool's and the whole write runs
+  against a model of the ROM in unit tests, but no board has been flashed from a phone. Not
+  seen on hardware: entering the bootloader through Android's USB serial drivers, the
+  re-enumeration of a chip's own USB port, and write speed.
