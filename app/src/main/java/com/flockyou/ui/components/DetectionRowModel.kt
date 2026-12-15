@@ -3,6 +3,7 @@ package com.flockyou.ui.components
 import androidx.compose.runtime.Immutable
 import com.flockyou.ai.EnrichmentStatus
 import com.flockyou.data.model.Detection
+import com.flockyou.data.model.DetectionMethod
 import com.flockyou.data.model.DetectionProtocol
 import com.flockyou.data.model.ThreatLevel
 import com.flockyou.util.CopyText
@@ -209,6 +210,8 @@ fun detectionRowSubtitle(detection: Detection): String {
         detection.fpCategory == FP_CATEGORY_USER_MARKED_FP -> "False positive - safe"
         (detection.fpScore ?: 0f) >= LIKELY_SAFE_FP_SCORE ->
             "Likely safe - ${detection.fpReason?.takeIf { it.isNotBlank() } ?: "common device"}"
+        // A following row is never hidden by Quiet trackers; say why it is here
+        detection.detectionMethod == DetectionMethod.TRACKER_FOLLOWING -> "Seen with you at several places"
         severity == ThreatLevel.CRITICAL.severity -> "Active surveillance detected nearby"
         severity == ThreatLevel.HIGH.severity -> "Surveillance device confirmed"
         severity == ThreatLevel.MEDIUM.severity -> "Possible surveillance equipment"

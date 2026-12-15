@@ -287,11 +287,42 @@ internal fun BleDetectionHandler.calculateDistance(lat1: Double, lon1: Double, l
 }
 
 /**
+ * When the distinct places of a tracker make it "following".
+ *
+ * The built-in rule is [BUILTIN_MIN_PLACES] places. The "Tracking sightings" slider and the
+ * Paranoid preset can lower the number to 2. Two places are five minutes and 50 m apart
+ * (DistinctPlaces), which is also what a car next to the user on a road produces: on a drive
+ * with a Pixel 9 Pro XL on 2026-12-15, with the number at 2, fourteen trackers became
+ * TRACKER_FOLLOWING; each was in range for 5 to 7 minutes, covered 3 to 14 km with the phone
+ * and was not seen again. So below the built-in number the places must also span
+ * [BELOW_BUILTIN_MIN_SPAN_MS]: a tracker that is still there a quarter of an hour after its
+ * first place. At the built-in number and above nothing changes, and a lowered setting still
+ * reports earlier than the built-in rule whenever the tracker stays (15 minutes at 2 places
+ * is reached before a third place only when the phone stops moving, where no new place is
+ * counted at all).
+ *
+ * Pure; [placeTimestamps] are the times of the counted places in any order.
+ */
+internal object TrackerFollowingRule {
+    /** Same as ThresholdMapping.BLE_BUILTIN_MIN_LOCATIONS_FOR_FOLLOWING. */
+    const val BUILTIN_MIN_PLACES = 3
+    const val BELOW_BUILTIN_MIN_SPAN_MS = 15 * 60_000L
+
+    fun isFollowing(placeTimestamps: List<Long>, minPlaces: Int): Boolean {
+        val places = placeTimestamps.size
+        if (places < minPlaces) return false
+        if (places >= BUILTIN_MIN_PLACES) return true
+        return placeTimestamps.max() - placeTimestamps.min() >= BELOW_BUILTIN_MIN_SPAN_MS
+    }
+}
+
+/**
  * Perform comprehensive analysis of a tracker to determine stalking likelihood.
  *
  * The rule, with the default sliders (each term adds to a 0-100 suspicion score):
  *  - places: at [BleDetectionHandler.MIN_LOCATIONS_FOR_FOLLOWING] (3) or more distinct places
- *    +40, and the detection is stored as TRACKER_FOLLOWING; at 2 places +20
+ *    +40, and the detection is stored as TRACKER_FOLLOWING (a number lowered to 2 also needs
+ *    the places to span 15 minutes, see [TrackerFollowingRule]); otherwise at 2 places +20
  *  - presence: [BleDetectionHandler.SUSPICIOUS_DURATION_MINUTES] (30) minutes or more since the
  *    presence started +25, 15 minutes or more +10 (whether the phone moved is not checked)
  *  - signal, averaged over the last 30 minutes: stronger than
@@ -352,7 +383,10 @@ internal fun BleDetectionHandler.analyzeTracker(context: BleDetectionContext, de
     // Location-based scoring. Pattern lines of one kind share one wording with the number in
     // it ("Detected at N distinct locations", "Present for N minutes") and carry no commas
     // (stored pattern lists are split on commas), so a newer line can replace an older one.
-    if (distinctLocations >= MIN_LOCATIONS_FOR_FOLLOWING) {
+    val following = TrackerFollowingRule.isFollowing(
+        summary?.places.orEmpty().map { it.timestamp }, MIN_LOCATIONS_FOR_FOLLOWING
+    )
+    if (following) {
         suspicionScore += 40
         suspicionReasons.add("Detected at $distinctLocations distinct locations")
     } else if (distinctLocations >= 2) {
@@ -402,7 +436,7 @@ internal fun BleDetectionHandler.analyzeTracker(context: BleDetectionContext, de
         macAddress = context.macAddress,
         deviceType = deviceType,
         distinctLocationsCount = distinctLocations,
-        isFollowingUser = distinctLocations >= MIN_LOCATIONS_FOR_FOLLOWING,
+        isFollowingUser = following,
         locationHistory = sightings.toList(),
         firstSeenTimestamp = firstSeen,
         durationMinutes = durationMinutes,
