@@ -56,6 +56,9 @@ These come from the phone's hardware and from Android. No install type removes t
 | Read nearby NFC cards in the background | Card and tag presence | Flipper Zero |
 | Transmit test signals | Active probes (make a device reveal itself) | Flipper Zero, armed on the Flipper, where you are authorized |
 
+**No setup sends deauth frames.** The ESP32 boards and OEM monitor mode detect deauth
+attacks; none of them can carry one out. This is deliberate.
+
 Not a gap: Bluetooth LE. The phone sees full advertisements, and trackers, body cameras
 and BLE spam are detected with no add-on.
 
@@ -106,6 +109,8 @@ Its own shortcomings:
 - It takes the phone's USB port, so no charging without a hub.
 - No 6 GHz. Sub-GHz is signal level only, not decoded.
 - Data frame contents are never forwarded, only headers.
+- It detects deauth attacks; it never sends deauth frames. The firmware has no transmit
+  command at all.
 - New and lightly tested: see the "What has not been tested" list in the firmware README
   and the release notes.
 
@@ -124,6 +129,8 @@ Connects over USB or Bluetooth. [Flock Bridge](../flipper_app/flock_bridge/READM
 Its own shortcomings:
 
 - No WiFi radio of its own.
+- No deauth transmit, with or without an ESP32. The ESP32 firmware refuses the command;
+  the only WiFi it sends is probe requests, as an armed active probe.
 - Its built-in Bluetooth only measures signal level; it cannot read advertisements. The
   phone already covers BLE.
 - Extra radios (ESP32, CC1101, nRF24L01+) need a wired add-on board.
