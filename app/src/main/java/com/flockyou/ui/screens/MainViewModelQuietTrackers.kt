@@ -22,8 +22,30 @@ internal fun MainUiState.quietTrackerCorrelatedIds(): Set<String> =
     if (quietedTrackerTypes.isEmpty()) emptySet() else QuietTrackerPolicy.correlatedIds(correlatedThreats)
 
 /** The detections every list starts from: all of them, minus quieted trackers unless shown. */
-internal fun MainUiState.detectionsWithoutQuietedTrackers(): List<Detection> =
-    QuietTrackerPolicy.visible(detections, quietedTrackerTypes, quietTrackerCorrelatedIds(), showQuietedTrackers)
+internal fun MainUiState.detectionsWithoutQuietedTrackers(showHidden: Boolean = showQuietedTrackers): List<Detection> =
+    QuietTrackerPolicy.visible(detections, quietedTrackerTypes, quietTrackerCorrelatedIds(), showHidden)
+
+/**
+ * Ids of the quieted trackers among the members of [threats], empty while quieted trackers are
+ * shown. A pattern card that stays on screen (it has a member of another kind) leaves these
+ * members out of its list, so a hidden tracker does not come back through the card.
+ */
+internal fun MainUiState.quietedMemberIds(
+    threats: List<com.flockyou.ai.correlation.CorrelatedThreat>
+): Set<String> {
+    if (quietedTrackerTypes.isEmpty() || showQuietedTrackers) return emptySet()
+    val correlated = quietTrackerCorrelatedIds()
+    val byId = detections.associateBy { it.id }
+    val ids = HashSet<String>()
+    for (threat in threats) for (member in threat.detections) {
+        // Judged as the row is now, and as it was in the card: either being loud keeps it listed
+        val row = byId[member.id] ?: member
+        if (QuietTrackerPolicy.isQuietedTracker(row, quietedTrackerTypes, correlated) &&
+            QuietTrackerPolicy.isQuietedTracker(member, quietedTrackerTypes, correlated)
+        ) ids.add(member.id)
+    }
+    return ids
+}
 
 /** How many trackers the switches hide; 0 when all are off. */
 internal fun MainUiState.quietedTrackerCount(): Int =

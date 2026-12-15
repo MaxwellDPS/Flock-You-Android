@@ -290,7 +290,8 @@ internal class MainFeatureFlows(
             placeTags = inputs.placeTags,
             relatedDetectionCounts = inputs.relatedDetectionCounts,
             quietedTrackerCount = effective.quietedTrackerCount(),
-            showQuietedTrackers = effective.showQuietedTrackers
+            showQuietedTrackers = effective.showQuietedTrackers,
+            quietedMemberIds = effective.quietedMemberIds(visibleCorrelations)
         )
     }
 

@@ -157,7 +157,9 @@ fun buildHomeUiState(
             )
         },
         needsAttentionTotal = attention.size,
-        countsToday = severityCountsSince(state.detections, startOfLocalDay(now, zone)),
+        // Without quieted trackers, like every list: a brand the user switched to quiet must not
+        // fill "today" with the trackers of passers-by
+        countsToday = severityCountsSince(state.detectionsWithoutQuietedTrackers(showHidden = false), startOfLocalDay(now, zone)),
         worstByProtocol = worstByProtocol(attention),
         totalCount = state.totalCount,
         highThreatCount = state.highThreatCount,
@@ -184,12 +186,18 @@ fun buildHomeUiState(
 /**
  * Every detection that needs the user's attention, worst first (severity desc, then last seen
  * desc, then id): severity MEDIUM or above, no user verdict, not hidden as a false positive
- * under the effective FP filter, and seen within the last 24 h. Pure.
+ * under the effective FP filter, not a quieted tracker, and seen within the last 24 h. Pure.
+ *
+ * Quieted trackers (QuietTrackerPolicy) are left out whatever the "Show" switch of the history
+ * list says: the user said those do not need attention, and "Show" only opens that one list.
+ * A tracker the policy keeps loud (following, HIGH or above, confirmed) is not quieted, so it
+ * is still here. Without this the tab, the Home count and the nav badge listed every ordinary
+ * AirTag of the last 24 h (they are MEDIUM when first seen) although the list hid them.
  */
 internal fun needsAttentionDetections(state: MainUiState, now: Long): List<Detection> {
     val hideFp = state.effectiveHideFalsePositives
     val cutoff = now - HOME_ATTENTION_WINDOW_MS
-    return state.detections
+    return state.detectionsWithoutQuietedTrackers(showHidden = false)
         .filter { d ->
             d.threatLevel.severity >= ThreatLevel.MEDIUM.severity &&
                 !EnrichmentStatus.hasUserVerdict(d.fpCategory) &&

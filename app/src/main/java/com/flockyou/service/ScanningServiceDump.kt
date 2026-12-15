@@ -58,7 +58,7 @@ internal fun ScanningService.writeDiagnostics(pw: PrintWriter) {
     }
     section("Tracker following ledger") {
         val devices = bleDetectionHandler.trackerLedger.summaries()
-        pw.println("devices=${devices.size} (following needs 3 places)")
+        pw.println("devices=${devices.size} (following needs ${bleDetectionHandler.MIN_LOCATIONS_FOR_FOLLOWING} places; built-in 3, lowered or raised by the tracking slider)")
         devices.sortedByDescending { it.distinctPlaces }.take(40).forEach { d ->
             pw.println("${d.deviceKey}: addresses=${d.addresses.size} sightings=${d.sightings.size} " +
                 "places=${d.distinctPlaces} firstSeen=${ago(d.firstSeen)} lastSeen=${ago(d.lastSeen)}")

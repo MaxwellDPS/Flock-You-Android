@@ -146,7 +146,9 @@ data class DetectionListUiState(
     val relatedDetectionCounts: Map<String, Int> = emptyMap(),
     // Quiet trackers: how many the brand switches hide right now, and whether they are shown
     val quietedTrackerCount: Int = 0,
-    val showQuietedTrackers: Boolean = false
+    val showQuietedTrackers: Boolean = false,
+    /** Quieted trackers that are members of [visibleCorrelations]; the cards do not list them. */
+    val quietedMemberIds: Set<String> = emptySet()
 )
 
 @Immutable
