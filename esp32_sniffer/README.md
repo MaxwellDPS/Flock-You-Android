@@ -230,10 +230,11 @@ next to it; the Android side tests against the same bytes. Regenerate it with
 
 ## What has not been tested
 
-No board was available when this was written. The code compiles and the protocol code passes
-its host tests, but none of the following has been seen working:
+The code compiles and the protocol code passes its host tests. On a real ESP32-C5 the
+firmware has been seen to boot, enumerate on USB and answer HELLO; nothing more. None of the
+following has been seen working:
 
-- anything on real hardware: boot, USB enumeration, HELLO/START/STOP over USB;
+- START/STOP and capture on real hardware, and anything at all on the other four chips;
 - frame rates over USB and behaviour when the queue overflows;
 - 5 GHz capture and channel changes on the ESP32-C5;
 - whether RTS/CTS frames are really delivered with the control-frame filter used;
@@ -244,7 +245,9 @@ its host tests, but none of the following has been seen working:
   ESP-IDF headers say;
 - tuning to WiFi channels 12 to 14 with the country setting used;
 - CC1101 and nRF24 detection, the default pins, and the measurements themselves;
-- flashing from the Android app: the requests match esptool's and the whole write runs
-  against a model of the ROM in unit tests, but no board has been flashed from a phone. Not
-  seen on hardware: entering the bootloader through Android's USB serial drivers, the
-  re-enumeration of a chip's own USB port, and write speed.
+- flashing from the Android app, on a phone. The app's loader and flasher code has flashed
+  a real ESP32-C5 over its own USB port from a computer (`EspHardwareFlashTest` through
+  `tools/esp_flash_vectors/serial_bridge.py`: bootloader entry, write, MD5 verification,
+  restart, 58 s for all three images, and the new firmware answered HELLO). Not seen: the
+  same on a phone (Android's USB serial drivers, the permission prompt, re-enumeration as
+  Android sees it), any chip other than the C5, and boards behind a UART bridge chip.
