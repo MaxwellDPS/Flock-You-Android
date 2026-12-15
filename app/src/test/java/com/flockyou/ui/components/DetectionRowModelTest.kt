@@ -186,6 +186,25 @@ class DetectionRowModelTest {
     }
 
     @Test
+    fun `a following tracker says so at every level, after the user's verdict`() {
+        for (level in listOf(ThreatLevel.MEDIUM, ThreatLevel.HIGH, ThreatLevel.CRITICAL)) {
+            assertEquals(
+                "Seen with you at several places",
+                detectionRowSubtitle(detection(level = level).copy(detectionMethod = com.flockyou.data.model.DetectionMethod.TRACKER_FOLLOWING))
+            )
+        }
+        assertEquals(
+            "False positive - safe",
+            detectionRowSubtitle(
+                detection(level = ThreatLevel.MEDIUM).copy(
+                    detectionMethod = com.flockyou.data.model.DetectionMethod.TRACKER_FOLLOWING,
+                    fpCategory = FP_CATEGORY_USER_MARKED_FP
+                )
+            )
+        )
+    }
+
+    @Test
     fun `subtitle active then seen N then type name`() {
         assertEquals("Currently active nearby", detectionRowSubtitle(detection(isActive = true, seenCount = 9)))
         assertEquals("Seen 9 times in this area", detectionRowSubtitle(detection(seenCount = 9)))
