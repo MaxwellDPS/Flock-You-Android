@@ -116,6 +116,8 @@ class ScreenLockReceiver : BroadcastReceiver() {
 
             // Clear ephemeral storage
             ephemeralRepository.clearAll()
+            // Plaintext export copies left in the cache for the share sheet
+            service?.get()?.let { com.flockyou.export.ExportShareFiles.wipe(it.cacheDir) }
 
             // Clear service runtime data
             ScanningService.clearSeenDevices()

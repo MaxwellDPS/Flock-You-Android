@@ -47,7 +47,9 @@ internal object WifiAnomalyResighting {
  */
 internal suspend fun ScanningService.recordWifiAnomalyResighting(existing: Detection, incoming: Detection) {
     try {
-        val merged = WifiAnomalyResighting.merge(existing, applyPrivacySettings(incoming))
+        val privacyAware = applyPrivacySettings(incoming)
+        recordSightingOf(existing.id, privacyAware)
+        val merged = WifiAnomalyResighting.merge(existing, privacyAware)
         if (useEphemeralStorage) {
             ephemeralRepository.updateDetection(merged)
             broadcastEphemeralDetections()

@@ -147,7 +147,7 @@ class FlipperClient(private val context: Context) {
     }
 
     fun connectBluetooth(deviceAddress: String) {
-        Log.i(TAG, "Connecting via Bluetooth to: $deviceAddress")
+        Log.i(TAG, "Connecting via Bluetooth")
         releaseUsbIfActive()
         _connectionType.value = ConnectionType.BLUETOOTH
         scope.launch { bleClient?.connect(deviceAddress) }
@@ -158,7 +158,7 @@ class FlipperClient(private val context: Context) {
      * @return true if the connection reached READY.
      */
     suspend fun connectBluetoothAndAwait(deviceAddress: String): Boolean {
-        Log.i(TAG, "Connecting via Bluetooth (awaiting result) to: $deviceAddress")
+        Log.i(TAG, "Connecting via Bluetooth (awaiting result)")
         releaseUsbIfActive()
         _connectionType.value = ConnectionType.BLUETOOTH
         return bleClient?.connect(deviceAddress) ?: false

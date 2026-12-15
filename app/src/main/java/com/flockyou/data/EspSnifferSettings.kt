@@ -3,6 +3,7 @@ package com.flockyou.data
 import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -25,8 +26,16 @@ data class EspSnifferSettings(
      * USB devices behind a generic UART bridge that the user said are sniffer boards, as
      * "vid:pid" (`EspUsbTransport.deviceKey`). Boards with Espressif's own USB id need no entry.
      */
-    val chosenDevices: Set<String> = emptySet()
-)
+    val chosenDevices: Set<String> = emptySet(),
+    /**
+     * Wall-clock time (ms) until which the scanning service keeps its hands off the boards,
+     * because the app is writing firmware to one ([EspSnifferSettingsRepository.setFlashPause]).
+     * A time and not a switch, so a pause can never outlive an app that died mid-write.
+     */
+    val flashPauseUntilMs: Long = 0
+) {
+    fun pausedForFlashing(nowMs: Long): Boolean = nowMs < flashPauseUntilMs
+}
 
 // Read by the UI process and the :scanning process: must be the multi-process store
 private val Context.espSnifferDataStore by multiProcessPreferencesDataStore(name = "esp_sniffer_settings")
@@ -42,6 +51,7 @@ class EspSnifferSettingsRepository(context: Context) {
         val SUBGHZ = booleanPreferencesKey("esp_sniffer_subghz")
         val NRF24 = booleanPreferencesKey("esp_sniffer_nrf24")
         val CHOSEN_DEVICES = stringSetPreferencesKey("esp_sniffer_chosen_devices")
+        val FLASH_PAUSE_UNTIL = longPreferencesKey("esp_sniffer_flash_pause_until")
     }
 
     val settings: Flow<EspSnifferSettings> = store.data.map { prefs ->
@@ -52,11 +62,21 @@ class EspSnifferSettingsRepository(context: Context) {
             ieee154 = prefs[Keys.IEEE154] ?: true,
             subGhz = prefs[Keys.SUBGHZ] ?: true,
             nrf24 = prefs[Keys.NRF24] ?: true,
-            chosenDevices = prefs[Keys.CHOSEN_DEVICES] ?: emptySet()
+            chosenDevices = prefs[Keys.CHOSEN_DEVICES] ?: emptySet(),
+            flashPauseUntilMs = prefs[Keys.FLASH_PAUSE_UNTIL] ?: 0
         )
     }
 
     suspend fun setEnabled(enabled: Boolean) { store.edit { it[Keys.ENABLED] = enabled } }
+
+    /**
+     * Asks the scanning service to release the boards until [untilMs] (0 ends the pause).
+     * Written on its own: [update] never touches it, so a settings change made while a
+     * board is being flashed cannot end or extend the pause.
+     */
+    suspend fun setFlashPause(untilMs: Long) {
+        store.edit { if (untilMs > 0) it[Keys.FLASH_PAUSE_UNTIL] = untilMs else it.remove(Keys.FLASH_PAUSE_UNTIL) }
+    }
 
     suspend fun update(settings: EspSnifferSettings) {
         store.edit {

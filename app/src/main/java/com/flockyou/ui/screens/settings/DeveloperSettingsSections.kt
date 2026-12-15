@@ -1,8 +1,6 @@
 package com.flockyou.ui.screens.settings
 
-import android.content.ActivityNotFoundException
 import android.content.Context
-import android.content.Intent
 import android.os.Build
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -424,20 +422,9 @@ private fun privilegeModeName(mode: PrivilegeMode): String = when (mode) {
 
 // region Debug export
 
-/** Shares [text] (the full debug export) as plain text; false when no app can receive it. */
-internal fun shareDebugExportText(context: Context, text: String): Boolean {
-    val shareIntent = Intent(Intent.ACTION_SEND).apply {
-        type = "text/plain"
-        putExtra(Intent.EXTRA_SUBJECT, context.getString(R.string.debug_export_subject))
-        putExtra(Intent.EXTRA_TEXT, text)
-    }
-    return try {
-        context.startActivity(Intent.createChooser(shareIntent, "Export debug info"))
-        true
-    } catch (e: ActivityNotFoundException) {
-        false
-    }
-}
+/** Shares [text] (the full debug export) as a text file; false when no app can receive it. */
+internal fun shareDebugExportText(context: Context, text: String): Boolean =
+    com.flockyou.export.DebugExportShare.share(context, text, context.getString(R.string.debug_export_subject))
 
 // endregion
 

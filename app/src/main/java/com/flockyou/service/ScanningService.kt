@@ -308,6 +308,8 @@ class ScanningService : Service() {
 
     // Bluetooth
     internal var bluetoothAdapter: BluetoothAdapter? = null
+    // The scanner the running scan was started on. Never cached across scans: the adapter
+    // hands out no scanner while Bluetooth is off, so it is asked again at every scan start.
     private var bleScanner: BluetoothLeScanner? = null
     @Volatile private var isBleScanningActive = false
     internal var lastBleHealthUpdateTime: Long = 0L
@@ -412,6 +414,8 @@ class ScanningService : Service() {
 
     // Rate limits of the detection pushes to IPC clients (IpcPushCoalescer.kt)
     internal val ipcPushes = DetectionIpcPushes()
+    // Sightings per stored detection, memory only, for the detail screen (SightingSeries.kt)
+    internal val sightingLog = DetectionSightingLog()
     // Last time the seen-BLE-device list was pushed to IPC clients (throttle)
     internal val lastSeenBleBroadcastMs = java.util.concurrent.atomic.AtomicLong(0L)
     // Last time per-advertisement scan stats were pushed to IPC clients (throttle)
@@ -532,6 +536,8 @@ class ScanningService : Service() {
                 when (msg.what) {
                     ScanningServiceIpc.MSG_REGISTER_CLIENT -> {
                         msg.replyTo?.let { client ->
+                            // A client that registers (again) wants pushes (IpcClientVisibility.kt)
+                            markIpcClientVisible(client)
                             if (!ipcClients.contains(client)) {
                                 ipcClients.add(client)
                                 threadingMonitor.updateIpcClientCount(ipcClients.size)
@@ -546,6 +552,7 @@ class ScanningService : Service() {
                     ScanningServiceIpc.MSG_UNREGISTER_CLIENT -> {
                         msg.replyTo?.let { client ->
                             ipcClients.remove(client)
+                            markIpcClientVisible(client)
                             dropAndroidAutoClient(client)
                             threadingMonitor.updateIpcClientCount(ipcClients.size)
                             Log.d(TAG, "IPC client unregistered (total: ${ipcClients.size})")
@@ -559,7 +566,8 @@ class ScanningService : Service() {
                         Log.d(TAG, "MSG_REQUEST_STATE received, replyTo=${msg.replyTo}")
                         msg.replyTo?.let { client ->
                             Log.d(TAG, "Sending state to client...")
-                            sendStateToClient(client)
+                            markIpcClientVisible(client)
+                            sendStateToClient(client, msg.data)
                             Log.d(TAG, "State sent to client")
                         } ?: Log.w(TAG, "MSG_REQUEST_STATE received but replyTo is null!")
                     }
@@ -584,6 +592,7 @@ class ScanningService : Service() {
                     ScanningServiceIpc.MSG_CLEAR_EPHEMERAL_DETECTIONS -> {
                         ephemeralRepository.clearAll()
                         enrichedDataCache.clear()
+                        sightingLog.clear()
                         broadcastEphemeralDetections(force = true)
                         broadcastDetectionRefresh()
                     }
@@ -603,6 +612,8 @@ class ScanningService : Service() {
                     ScanningServiceIpc.MSG_RESET_DETECTION_COUNT -> {
                         detectionCount.value = 0
                         lastDetection.value = null
+                        // Sent when the history is cleared: its sightings go with it
+                        sightingLog.clear()
                         com.flockyou.surface.SurfaceUpdater.onHistoryCleared(applicationContext)
                         broadcastLastDetection()
                         broadcastStateToClients()
@@ -711,7 +722,6 @@ class ScanningService : Service() {
         // Initialize Bluetooth
         val bluetoothManager = getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
         bluetoothAdapter = bluetoothManager.adapter
-        bleScanner = bluetoothAdapter?.bluetoothLeScanner
 
         // Initialize WiFi
         wifiManager = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
@@ -773,6 +783,9 @@ class ScanningService : Service() {
             return START_NOT_STICKY
         }
 
+        // "Use WiFi" on the monitor-mode notification; the start itself continues as usual
+        if (intent?.action == ACTION_MONITOR_USE_WIFI) onMonitorUseWifiPressed()
+
         // Acquire wake lock to prevent CPU from sleeping
         acquireWakeLock()
 
@@ -807,6 +820,11 @@ class ScanningService : Service() {
     override fun onBind(intent: Intent?): IBinder? {
         Log.d(TAG, "Client binding to service")
         return ipcMessenger.binder
+    }
+
+    /** `adb shell dumpsys activity service <package>/com.flockyou.service.ScanningService` */
+    override fun dump(fd: java.io.FileDescriptor?, writer: java.io.PrintWriter, args: Array<out String>?) {
+        writeDiagnostics(writer)
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
@@ -892,6 +910,12 @@ class ScanningService : Service() {
 
         scanJob?.cancel()
 
+        // Fresh detector health for this scanning session. Must come before anything below
+        // starts a subsystem: resetting it afterwards cleared the "running" flag that
+        // cellular, satellite and rogue-WiFi monitoring had just reported, and the watchdog
+        // skips detectors that are not marked running.
+        initializeDetectorHealth()
+
         // Install the broadcast / privacy / scan / notification / detection settings
         // collectors (ServiceSettingsCollectors.kt). They also start the subsystems that are
         // gated on settings: ultrasonic, RF and GNSS.
@@ -967,8 +991,8 @@ class ScanningService : Service() {
         // loading and this point in the code). This ensures ultrasonic starts even if
         // settings are already enabled when the service restarts.
 
-        // Initialize and start detector health monitoring
-        initializeDetectorHealth()
+        // Start detector health monitoring (the health map was reset at the top, before any
+        // subsystem registered as running)
         startHealthCheckJob()
 
         // Start periodic throttle cache cleanup for deduplicator
@@ -1099,15 +1123,31 @@ class ScanningService : Service() {
             return
         }
 
-        if (bluetoothAdapter?.isEnabled != true) {
-            bleStatus.value = SubsystemStatus.Disabled
-            Log.w(TAG, "Bluetooth is disabled")
-            return
-        }
-
         // Always stop first to ensure clean state and prevent "scan already started" errors
         if (isBleScanningActive) {
             stopBleScan()
+        }
+
+        // Ask the adapter for its scanner now. It returns none while Bluetooth is off; a
+        // reference taken once at service start stayed null after Bluetooth was switched on,
+        // and every later "scan" was a no-op reported as Active.
+        val scanner = when (
+            val access = BleScannerAccess.resolve(bluetoothAdapter?.isEnabled == true) {
+                bluetoothAdapter?.bluetoothLeScanner
+            }
+        ) {
+            is BleScannerAccess.Ready -> access.scanner
+            BleScannerAccess.BluetoothOff -> {
+                bleStatus.value = SubsystemStatus.Disabled
+                Log.w(TAG, "Bluetooth is disabled")
+                return
+            }
+            BleScannerAccess.ScannerUnavailable -> {
+                // No heartbeat is recorded, so the watchdog sees a BLE scan that is not starting
+                bleStatus.value = SubsystemStatus.Error(-1, "Bluetooth LE scanner unavailable")
+                Log.w(TAG, "Bluetooth is on but the adapter returned no LE scanner")
+                return
+            }
         }
 
         // Build aggressive scan settings for maximum detection capability
@@ -1142,7 +1182,8 @@ class ScanningService : Service() {
                     (if (filtered) "screen off, filtered" else "unfiltered") + ")")
             }
             bleScanFiltered = filtered
-            bleScanner?.startScan(filters, scanSettings, bleScanCallback)
+            scanner.startScan(filters, scanSettings, bleScanCallback)
+            bleScanner = scanner
             logBleScreenOffScanState(filters?.size ?: 0)
             isBleScanningActive = true
             bleStatus.value = SubsystemStatus.Active
@@ -1278,6 +1319,11 @@ class ScanningService : Service() {
 
         batteryReceiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
+                if (intent?.action == PowerManager.ACTION_POWER_SAVE_MODE_CHANGED) {
+                    // Carries no battery extras: only the notification's battery-saver notice changes
+                    refreshStatusNotification()
+                    return
+                }
                 intent?.let { updateBatteryState(it) }
             }
         }
@@ -1286,6 +1332,7 @@ class ScanningService : Service() {
             addAction(Intent.ACTION_BATTERY_CHANGED)
             addAction(Intent.ACTION_POWER_CONNECTED)
             addAction(Intent.ACTION_POWER_DISCONNECTED)
+            addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
         }
 
         val batteryStatus = registerReceiver(batteryReceiver, intentFilter)

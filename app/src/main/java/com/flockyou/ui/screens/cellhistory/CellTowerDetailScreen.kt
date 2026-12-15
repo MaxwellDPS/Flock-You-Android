@@ -285,7 +285,7 @@ private fun TowerNotFound(cellId: String, ephemeral: Boolean) {
         icon = Icons.Filled.SearchOff,
         title = "Tower not found",
         message = if (ephemeral) {
-            "Tower $cellId was not seen in this private session. Nothing is saved in private mode."
+            "Tower $cellId was not seen in this session. Nothing is saved in ephemeral mode."
         } else {
             "Tower $cellId is no longer in the cell history. It may have been removed by your data retention setting."
         },
@@ -455,7 +455,7 @@ private fun TowerEventsTab(
                     KeyValueRow("Loading more", ui.eventsLoading.toString())
                     KeyValueRow("End of history reached", ui.eventsEndReached.toString())
                     KeyValueRow("Selected event", selectedEventId)
-                    KeyValueRow("Private mode (not saved)", ui.ephemeral.toString())
+                    KeyValueRow("Ephemeral mode (not saved)", ui.ephemeral.toString())
                 }
             }
         }

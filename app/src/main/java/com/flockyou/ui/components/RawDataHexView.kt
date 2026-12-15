@@ -14,12 +14,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import com.flockyou.data.model.Detection
@@ -109,7 +107,7 @@ fun RawDataHexView(
         }
     }
 
-    val clipboard = LocalClipboardManager.current
+    val clipboard = rememberSensitiveClipboard()
     // TalkBack reads a summary instead of spelling every byte; the full dump stays on screen and selectable,
     // and the "Copy raw data" action puts the stored value on the clipboard.
     val spokenSummary = remember(rawData, byteCount) { rawDataContentDescription(rawData, byteCount) }
@@ -138,7 +136,7 @@ fun RawDataHexView(
                         contentDescription = spokenSummary
                         customActions = listOf(
                             CustomAccessibilityAction("Copy raw data") {
-                                clipboard.setText(AnnotatedString(rawData))
+                                clipboard.setText(rawData)
                                 true
                             }
                         )

@@ -1,8 +1,10 @@
 package com.flockyou.service
 
 import com.flockyou.baseline.PlaceBaselinePolicy
+import com.flockyou.data.model.DetectionPattern
 import com.flockyou.data.model.DetectionPatterns
 import com.flockyou.data.model.DeviceType
+import com.flockyou.data.model.PatternType
 
 /**
  * What separates a fleet / surveillance vehicle's WiFi from a consumer router, car hotspot or
@@ -37,6 +39,9 @@ object VehicleWifiRules {
     val FLEET_ROUTER_DEFAULT_SSID_PATTERNS = listOf(
         Regex("(?i)^mp70[-_]?[0-9a-f]+$"),              // Sierra Wireless MP70 fleet router
         Regex("(?i)^ibr[-_]?[0-9]+.*"),                  // Cradlepoint IBR series
+        // Cradlepoint AER series, same factory format as IBR names seen on a drive
+        // (like "IBR1100-1a2-5g"): model, three hex digits of the MAC, band
+        Regex("(?i)^aer[0-9]{4}[a-z]?-[0-9a-f]{3}(-5g)?$"),
         Regex("(?i)^airlink[-_]?[0-9a-f]+$"),           // Sierra Wireless AirLink
         Regex("(?i)^cradlepoint[-_]?[0-9a-f]+$"),       // Cradlepoint default SSID
         Regex("(?i)^rv50[-_]?[0-9a-f]+$"),              // Sierra Wireless RV50 LTE gateway
@@ -124,6 +129,8 @@ object VehicleWifiRules {
      * not match. [spreadMeters] is how far apart the network has been seen ([spreadMeters]).
      */
     fun surveillanceVanVerdict(ssid: String, bssid: String, spreadMeters: Double): VanVerdict? {
+        // Reported as a police / emergency vehicle instead (emergencyVehicleVerdict)
+        if (isVehicleRouterOnVendorMac(ssid, bssid)) return null
         val strong = isFleetRouterDefaultSsid(ssid)
         if (!strong && !isGenericVehicleSsid(ssid)) return null
 
@@ -146,6 +153,124 @@ object VehicleWifiRules {
         return VanVerdict(
             corroborated = false,
             threatScore = if (randomized) GENERIC_VEHICLE_SSID_RANDOMIZED_MAC_SCORE else GENERIC_VEHICLE_SSID_ONLY_SCORE,
+            factors = factors
+        )
+    }
+
+    /**
+     * Police / fire / EMS agency names and in-vehicle system names (AVL = automatic vehicle
+     * location, MDT / MDC = mobile data terminal / computer). Agencies name their vehicle
+     * routers this way; a drive past fire and EMS vehicles recorded names of this kind (such as
+     * "CALFIRE_AVL") on Cradlepoint routers, which the vendor-only rule stored at LOW with no
+     * alert.
+     * Tokens are matched whole (delimited by `_`, `-` or a space) so "SYSTEMS" is not "EMS".
+     */
+    val EMERGENCY_AGENCY_SSID_PATTERNS = listOf(
+        Regex("(?i)^cal[-_ ]?fire([-_ ].*)?$"),
+        Regex("(?i)(^|.*[-_ ])(ems|avl|mdt|mdc)([-_ ].*|[0-9]{1,4})?$"),
+        Regex("(?i)(^|.*[-_ ])(police|sheriff|trooper|ambulance|paramedic|medic[-_ ]?[0-9]{1,4})([-_ ].*)?$"),
+        Regex("(?i)(^|.*[-_ ])(fire|rescue)[-_ ]?(dept|department|rescue|engine|truck|ladder|medic|chief|battalion)([-_ ]?[0-9]{1,4})?$"),
+        Regex("(?i)(^|.*[-_ ])(pd|fd|chp)[-_ ]?(unit|car|veh|patrol|k9)?[-_ ]?[0-9]{1,4}$")
+    )
+
+    /**
+     * Factory SSIDs of the fleet routers their makers sell for vehicles: Cradlepoint IBR900,
+     * IBR1100 / IBR1150, IBR1700 and R1900 (the "mobile" / in-vehicle line; IBR200 / IBR600 are
+     * the fixed IoT line and are not listed) and the Sierra Wireless AirLink MP70 (vehicle
+     * router; the RV50 is the industrial gateway). Police, fire, EMS and transit fleets are
+     * the main users. Format on Cradlepoint: model, three hex digits of the MAC, optional band.
+     */
+    val VEHICLE_GRADE_ROUTER_SSID_PATTERNS = listOf(
+        Regex("(?i)^ibr(9|11|17)[0-9]{2}[a-z]?-[0-9a-f]{3}(-5g)?$"),
+        Regex("(?i)^r19[0-9]{2}-[0-9a-f]{3}(-5g)?$"),
+        Regex("(?i)^mp70[-_]?[0-9a-f]+$")
+    )
+
+    /** Vehicle-grade router default SSID on its maker's MAC, no agency name (HIGH band). */
+    const val VEHICLE_ROUTER_SCORE = 70
+
+    fun isVehicleGradeRouterSsid(ssid: String): Boolean =
+        VEHICLE_GRADE_ROUTER_SSID_PATTERNS.any { it.matches(ssid) }
+
+    /** A vehicle-grade router's factory SSID on a fleet-router vendor MAC: a vehicle is here. */
+    fun isVehicleRouterOnVendorMac(ssid: String, bssid: String): Boolean =
+        isVehicleGradeRouterSsid(ssid) && isFleetRouterOui(bssid)
+
+    /** Agency SSID backed by a fleet-router vendor MAC or by movement (HIGH band: alerts). */
+    const val EMERGENCY_VEHICLE_CORROBORATED_SCORE = 75
+
+    /** Agency SSID alone on a burned-in MAC (MEDIUM band): could be a station or a joke name. */
+    const val EMERGENCY_VEHICLE_NAME_ONLY_SCORE = 50
+
+    /** Agency SSID alone on a randomized MAC (LOW band): a phone hotspot, not a vehicle router. */
+    const val EMERGENCY_VEHICLE_RANDOMIZED_MAC_SCORE = 35
+
+    fun isEmergencyAgencySsid(ssid: String): Boolean =
+        ssid.isNotEmpty() && EMERGENCY_AGENCY_SSID_PATTERNS.any { it.matches(ssid) }
+
+    /** Result of the police / emergency vehicle SSID check. */
+    data class EmergencyVehicleVerdict(
+        val corroborated: Boolean,
+        val threatScore: Int,
+        val factors: List<String>,
+        /** True when an agency name was seen; false for a vehicle router without one. */
+        val agencyNamed: Boolean = true
+    ) {
+        /** The verdict in the shape the SSID pattern table uses, for the shared detection path. */
+        fun toPattern(): DetectionPattern = DetectionPattern(
+            type = PatternType.SSID_REGEX,
+            pattern = "",
+            deviceType = DeviceType.POLICE_VEHICLE,
+            manufacturer = null,
+            threatScore = threatScore,
+            description = if (!agencyNamed) {
+                "Fleet vehicle router nearby - the kind police, fire, EMS and transit vehicles carry"
+            } else if (corroborated) {
+                "Police / emergency vehicle nearby (agency-named vehicle router)"
+            } else {
+                "Possible police / emergency vehicle network (name only)"
+            }
+        )
+    }
+
+    /**
+     * Police / emergency vehicle verdict for an SSID carrying an agency or in-vehicle system
+     * name, or null when it carries none. Same corroboration rule as the rest of this file:
+     * the name plus a fleet-router vendor MAC, or plus movement with the user, is reported in
+     * the HIGH band; the name alone is recorded lower with the reason.
+     */
+    fun emergencyVehicleVerdict(ssid: String, bssid: String, spreadMeters: Double): EmergencyVehicleVerdict? {
+        if (!isEmergencyAgencySsid(ssid)) {
+            // No agency name, but a vehicle-grade router on its maker's MAC is a vehicle. Who
+            // operates it is not known, and the description says so.
+            if (!isVehicleRouterOnVendorMac(ssid, bssid)) return null
+            return EmergencyVehicleVerdict(
+                corroborated = true,
+                threatScore = VEHICLE_ROUTER_SCORE,
+                factors = listOf(
+                    "Factory SSID of a vehicle-grade fleet router",
+                    "Fleet router vendor MAC (${DetectionPatterns.matchMacPrefix(bssid)?.manufacturer})",
+                    "Operator unknown: these routers are fitted to police, fire, EMS and transit vehicles"
+                ),
+                agencyNamed = false
+            )
+        }
+        val factors = mutableListOf("SSID carries a police / fire / EMS agency or vehicle-system name")
+        val fleetOui = isFleetRouterOui(bssid)
+        val mobile = spreadMeters >= MOBILE_MIN_SPREAD_M
+        if (fleetOui) factors += "Fleet router vendor MAC (${DetectionPatterns.matchMacPrefix(bssid)?.manufacturer})"
+        if (mobile) factors += "Seen over ${spreadMeters.toInt()} m - travelling with you"
+        if (fleetOui || mobile) return EmergencyVehicleVerdict(true, EMERGENCY_VEHICLE_CORROBORATED_SCORE, factors)
+
+        val randomized = isRandomizedMac(bssid)
+        factors += if (randomized) {
+            "Name only, on a randomized MAC - typical of a phone hotspot, not a vehicle router"
+        } else {
+            "Name only: no fleet-router vendor MAC and not seen moving (could be a station or a joke name)"
+        }
+        return EmergencyVehicleVerdict(
+            corroborated = false,
+            threatScore = if (randomized) EMERGENCY_VEHICLE_RANDOMIZED_MAC_SCORE else EMERGENCY_VEHICLE_NAME_ONLY_SCORE,
             factors = factors
         )
     }

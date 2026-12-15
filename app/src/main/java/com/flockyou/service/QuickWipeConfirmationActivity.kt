@@ -107,6 +107,10 @@ class QuickWipeConfirmationActivity : ComponentActivity() {
                 com.flockyou.capture.CaptureControlRepository(applicationContext).wipeCaptures()
                 // WiFi presence check: pending request and pacing marks
                 com.flockyou.scanner.probes.ActiveConfirmControlRepository(applicationContext).wipe()
+                // Plaintext export copies left in the cache for the share sheet
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    com.flockyou.export.ExportShareFiles.wipe(cacheDir)
+                }
 
                 // Clear ephemeral storage
                 ephemeralRepository.clearAll()

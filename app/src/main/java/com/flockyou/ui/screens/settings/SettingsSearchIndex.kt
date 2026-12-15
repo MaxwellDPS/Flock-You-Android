@@ -181,7 +181,7 @@ fun buildSettingsSearchEntries(
     e("privacy_retention", "Keep detections for", privacy, Route.Privacy,
         "retention", "delete after", "days", "history", "storage")
     e("privacy_ephemeral", "Ephemeral mode (memory only)", privacy, Route.Privacy,
-        "ephemeral", "memory only", "ram", "no storage")
+        "ephemeral", "memory only", "ram", "private mode")
     e("privacy_clear_data", "Wipe all data now", privacy, Route.Privacy,
         "clear data", "clear", "wipe", "delete all", "erase", "quick wipe")
     e("privacy_mic_consent", "Microphone consent", privacy, Route.Privacy,

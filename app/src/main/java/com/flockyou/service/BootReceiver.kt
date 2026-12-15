@@ -3,7 +3,6 @@ package com.flockyou.service
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.content.SharedPreferences
 import android.util.Log
 import com.flockyou.BuildConfig
 
@@ -15,27 +14,26 @@ class BootReceiver : BroadcastReceiver() {
     
     companion object {
         private const val TAG = "BootReceiver"
-        private const val PREFS_NAME = "flockyou_prefs"
-        private const val KEY_SERVICE_ENABLED = "service_enabled"
-        private const val KEY_AUTO_START_ON_BOOT = "auto_start_on_boot"
-        
+
+        // The flags live in a multi-process DataStore (ServiceRunFlags.kt): they are read and
+        // written by both the UI process and the :scanning process, which the SharedPreferences
+        // file they used to be in cannot handle.
+
         fun setServiceEnabled(context: Context, enabled: Boolean) {
-            getPrefs(context).edit().putBoolean(KEY_SERVICE_ENABLED, enabled).apply()
+            ServiceRunFlags.setServiceEnabled(context, enabled)
         }
-        
+
         fun isServiceEnabled(context: Context): Boolean {
             // OEM builds default to service always enabled for continuous background scanning
-            val defaultEnabled = BuildConfig.IS_OEM_BUILD
-            return getPrefs(context).getBoolean(KEY_SERVICE_ENABLED, defaultEnabled)
+            return ServiceRunFlags.isServiceEnabled(context, isOemBuild = BuildConfig.IS_OEM_BUILD)
         }
 
         fun setAutoStartOnBoot(context: Context, enabled: Boolean) {
-            getPrefs(context).edit().putBoolean(KEY_AUTO_START_ON_BOOT, enabled).apply()
+            ServiceRunFlags.setAutoStartOnBoot(context, enabled)
         }
 
         fun isAutoStartOnBoot(context: Context): Boolean {
-            // OEM builds always auto-start on boot for continuous background scanning
-            return getPrefs(context).getBoolean(KEY_AUTO_START_ON_BOOT, true)
+            return ServiceRunFlags.isAutoStartOnBoot(context)
         }
 
         /**
@@ -45,23 +43,12 @@ class BootReceiver : BroadcastReceiver() {
         fun initializeOemDefaults(context: Context) {
             if (!BuildConfig.IS_OEM_BUILD) return
 
-            val prefs = getPrefs(context)
-            val initialized = prefs.getBoolean("oem_defaults_initialized", false)
-            if (!initialized) {
-                prefs.edit()
-                    .putBoolean(KEY_SERVICE_ENABLED, true)
-                    .putBoolean(KEY_AUTO_START_ON_BOOT, true)
-                    .putBoolean("oem_defaults_initialized", true)
-                    .apply()
+            if (ServiceRunFlags.initializeOemDefaults(context)) {
                 Log.i(TAG, "OEM defaults initialized: service enabled, auto-start on boot")
             }
         }
-        
-        private fun getPrefs(context: Context): SharedPreferences {
-            return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        }
     }
-    
+
     override fun onReceive(context: Context, intent: Intent) {
         val action = intent.action
         Log.d(TAG, "Received broadcast: $action")

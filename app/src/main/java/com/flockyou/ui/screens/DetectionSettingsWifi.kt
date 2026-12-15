@@ -234,7 +234,7 @@ internal fun WifiSettingsContent(
 }
 
 /**
- * Monitor-mode switch. Turning it on asks first (Wi-Fi connectivity stops while it is on); turning it off does not.
+ * Monitor-mode switch. Turning it on asks first (capture takes the Wi-Fi radio whenever Wi-Fi is not connected); turning it off does not.
  * [SwitchRow] flips optimistically, so a dismissed dialog re-keys the row to snap it back to [on].
  */
 @Composable
@@ -246,7 +246,7 @@ private fun WifiMonitorModeGroup(on: Boolean, onSet: (Boolean) -> Unit) {
         key(resetToken) {
             SwitchRow(
                 title = "Raw Wi-Fi frame capture (monitor mode)",
-                subtitle = "Wi-Fi connectivity stops while it is on",
+                subtitle = "Runs while Wi-Fi is not connected, until you turn Wi-Fi on",
                 icon = Icons.Filled.WifiOff,
                 checked = on,
                 onCheckedChange = { turnOn -> if (turnOn) confirmOn = true else onSet(false) }
@@ -257,8 +257,9 @@ private fun WifiMonitorModeGroup(on: Boolean, onSet: (Boolean) -> Unit) {
     if (confirmOn) {
         ConfirmDialog(
             title = "Turn on raw frame capture?",
-            message = "The Wi-Fi radio switches to monitor mode to read raw frames. Wi-Fi connectivity stops " +
-                "while it is on: this phone leaves its Wi-Fi network until you turn capture off.",
+            message = "When Wi-Fi has not been connected for 30 seconds, the Wi-Fi radio switches to monitor " +
+                "mode to read raw frames. Wi-Fi stays off until you turn Wi-Fi on again, or tap Use WiFi on " +
+                "the notification. A connected Wi-Fi network is never interrupted.",
             confirmLabel = "Turn on",
             icon = Icons.Filled.WifiOff,
             onConfirm = {

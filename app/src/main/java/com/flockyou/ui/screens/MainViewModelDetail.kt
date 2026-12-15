@@ -10,6 +10,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
@@ -43,7 +44,14 @@ data class DetectionDetailUiState(
     val isAnalyzing: Boolean = false,
     /** This detection was prioritized for enrichment. */
     val isEnrichmentQueued: Boolean = false,
-    val aiAvailable: Boolean = false
+    val aiAvailable: Boolean = false,
+    /**
+     * The sightings the scanning service holds in memory for this detection (timeline dots and
+     * map track). Null: the service did not answer. See [sightingsLoaded].
+     */
+    val sightings: com.flockyou.service.SightingSeriesReply? = null,
+    /** False until the first answer (or its timeout) arrived. */
+    val sightingsLoaded: Boolean = false
 )
 
 /**
@@ -86,6 +94,17 @@ fun MainViewModel.detectionDetailState(id: String): Flow<DetectionDetailUiState>
         related.value = loadAllRelated(detection)
     }
 
+    // Sighting series: asked once the row is known, and again (debounced) when it is seen again
+    val sightings = MutableStateFlow<SightingsLoad>(SightingsLoad(null, false))
+    launch {
+        lookup.mapNotNull { (it as? DetailLookupResult.Found)?.detection?.seenCount }
+            .distinctUntilChanged()
+            .collectLatest {
+                if (sightings.value.loaded) kotlinx.coroutines.delay(SIGHTINGS_REFRESH_DELAY_MS)
+                sightings.value = SightingsLoad(fetchSightingSeries(id), true)
+            }
+    }
+
     val placeTag = uiState.map { it.placeTags[id] }.distinctUntilChanged()
     // Rule-based analysis is always available as a fallback, so the action is offered even when
     // no LLM engine is ready (as the old History list did).
@@ -112,11 +131,13 @@ fun MainViewModel.detectionDetailState(id: String): Flow<DetectionDetailUiState>
             isOwnDevice = d != null && isOwnDevice(d, keys)
         )
     }
-    combine(core, ai, queued) { state, aiInputs, isQueued ->
+    combine(core, ai, queued, sightings) { state, aiInputs, isQueued, series ->
         state.copy(
             isAnalyzing = aiInputs.analyzing,
             isEnrichmentQueued = isQueued,
-            aiAvailable = aiInputs.available
+            aiAvailable = aiInputs.available,
+            sightings = series.reply,
+            sightingsLoaded = series.loaded
         )
     }
         .distinctUntilChanged()
@@ -124,6 +145,25 @@ fun MainViewModel.detectionDetailState(id: String): Flow<DetectionDetailUiState>
 }
     .distinctUntilChanged()
     .flowOn(Dispatchers.Default)
+
+private data class SightingsLoad(val reply: com.flockyou.service.SightingSeriesReply?, val loaded: Boolean)
+
+/** Wait before the series is asked for again after the row was seen again (it is seen in bursts). */
+private const val SIGHTINGS_REFRESH_DELAY_MS = 4_000L
+
+/** One request to the service for the sighting series of [id]; null when it did not answer. */
+private suspend fun MainViewModel.fetchSightingSeries(id: String): com.flockyou.service.SightingSeriesReply? =
+    try {
+        suspendCancellableCoroutine { cont ->
+            // The callback runs exactly once, on a background thread
+            serviceConnection.getSightingSeries(id) { reply -> if (cont.isActive) cont.resume(reply) }
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w("MainViewModel", "Sighting series request failed: ${e.javaClass.simpleName}")
+        null
+    }
 
 /** One request to the service for the enriched data of [id]; null when it has none. */
 private suspend fun MainViewModel.fetchEnrichedData(id: String): EnrichedDetectorData? =

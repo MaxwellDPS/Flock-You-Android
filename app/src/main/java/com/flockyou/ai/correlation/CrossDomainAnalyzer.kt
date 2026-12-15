@@ -19,7 +19,6 @@ import kotlinx.coroutines.withTimeout
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
-import kotlin.math.abs
 import kotlin.math.sqrt
 
 /**
@@ -75,12 +74,9 @@ class CrossDomainAnalyzer @Inject constructor(
     // several rows per device at different places never exist.
     private val sightingHistory = DeviceSightingHistory(maxAgeMs = CLEANUP_AGE_MS)
 
-    // Correlation ids already alerted on, so a persisting pattern alerts once (bounded)
-    private val alertedCorrelationIds = java.util.Collections.newSetFromMap(
-        object : java.util.LinkedHashMap<String, Boolean>() {
-            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Boolean>?) = size > 500
-        }
-    )
+    // Which correlations were already alerted on, so a persisting or slowly changing
+    // pattern alerts once (rule and numbers: CorrelationAlertGate)
+    private val alertGate = CorrelationAlertGate()
 
     init {
         // Initialize detection storage by protocol
@@ -140,11 +136,12 @@ class CrossDomainAnalyzer @Inject constructor(
     val hasSightingHistory: Boolean get() = sightingHistory.size > 0
 
     /**
-     * True the first time a given correlation id is offered, false afterwards, so the service
-     * alerts once per persisting correlation instead of on every analysis pass.
+     * True when [threat] is a pattern the user has not been alerted to yet, false for one that
+     * persists or only changed members since its alert, so the service alerts once per pattern
+     * instead of on every analysis pass. See [CorrelationAlertGate] for the rule.
      */
-    fun shouldAlertForCorrelation(correlationId: String): Boolean =
-        synchronized(alertedCorrelationIds) { alertedCorrelationIds.add(correlationId) }
+    fun shouldAlertForCorrelation(threat: CorrelatedThreat): Boolean =
+        alertGate.shouldAlert(threat.toAlertCandidate())
 
     /**
      * Analyze recent detections for cross-domain correlations.
@@ -164,9 +161,11 @@ class CrossDomainAnalyzer @Inject constructor(
             val now = System.currentTimeMillis()
             val correlations = mutableListOf<CorrelatedThreat>()
 
-            // Filter to time window
+            // Filter to time window, by last seen: `timestamp` is first seen, and a device
+            // that stays (an IMSI catcher parked for an hour) must not drop out of every
+            // correlation ten minutes after it appeared
             val windowedDetections = recentDetections.filter {
-                now - it.timestamp <= timeWindowMs
+                now - CorrelationTiming.lastSeenAt(it) <= timeWindowMs
             }
 
             // Following is judged from the sighting history, which outlives the window
@@ -283,7 +282,8 @@ class CrossDomainAnalyzer @Inject constructor(
         // Check temporal proximity
         for (cellular in imsiSuspects) {
             for (gnss in gnssAnomalies) {
-                val timeDiff = abs(cellular.timestamp - gnss.timestamp)
+                // Time between the two being present (0 when both were there at once)
+                val timeDiff = CorrelationTiming.presenceSpanMs(listOf(cellular, gnss))
 
                 if (timeDiff <= config.imsiCatcherComboWindowMs) {
                     // Calculate correlation score
@@ -498,9 +498,8 @@ class CrossDomainAnalyzer @Inject constructor(
             val protocols = detections.map { it.protocol }.toSet()
 
             if (protocols.size >= 2) {
-                // Check temporal proximity
-                val timestamps = detections.map { it.timestamp }
-                val timeSpan = (timestamps.maxOrNull() ?: 0L) - (timestamps.minOrNull() ?: 0L)
+                // Check temporal proximity (0 when all were present at the same time)
+                val timeSpan = CorrelationTiming.presenceSpanMs(detections)
 
                 if (timeSpan <= config.coordinatedSurveillanceWindowMs) {
                     val threatLevels = detections.map { it.threatLevel }
@@ -583,8 +582,7 @@ class CrossDomainAnalyzer @Inject constructor(
         for ((manufacturer, manufacturerTrackers) in byManufacturer) {
             if (manufacturerTrackers.size >= config.trackerNetworkMinTrackers) {
                 // Check for similar behavior (all seen at similar times/locations)
-                val timestamps = manufacturerTrackers.map { it.timestamp }
-                val timeSpan = (timestamps.maxOrNull() ?: 0L) - (timestamps.minOrNull() ?: 0L)
+                val timeSpan = CorrelationTiming.presenceSpanMs(manufacturerTrackers)
 
                 if (timeSpan <= config.coordinatedSurveillanceWindowMs) {
                     val correlationScore = (manufacturerTrackers.size.toFloat() / 5f).coerceAtMost(1f)
@@ -637,7 +635,8 @@ class CrossDomainAnalyzer @Inject constructor(
     ): List<CorrelatedThreat> {
         val correlations = mutableListOf<CorrelatedThreat>()
 
-        // Sort by timestamp
+        // Sort by timestamp. First seen on purpose: this pattern is devices switching on
+        // together, and when a device appeared is its first-seen time, not its last.
         val sorted = allDetections.sortedBy { it.timestamp }
 
         // Find clusters of detections within short time window
@@ -1030,7 +1029,7 @@ class CrossDomainAnalyzer @Inject constructor(
     fun clear() {
         recentDetections.values.forEach { list -> synchronized(list) { list.clear() } }
         sightingHistory.clear()
-        synchronized(alertedCorrelationIds) { alertedCorrelationIds.clear() }
+        alertGate.clear()
         _correlatedThreats.value = emptyList()
     }
 

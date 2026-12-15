@@ -152,6 +152,10 @@ internal suspend fun ScanningService.handleDetection(detection: Detection) {
         if (upsert.outcome != UpsertResult.Outcome.THROTTLED && !isTestData) {
             crossDomainAnalyzer.recordSighting(stored, detectionWithFp, isOwnDevice = ownTracked)
         }
+        // The series of sightings of the row, for the detail screen (memory only)
+        if (upsert.outcome != UpsertResult.Outcome.THROTTLED) {
+            recordSightingOf(stored.id, detectionWithFp)
+        }
         // Assess before learning from this sighting, so a device's first appearance at a
         // mature place is still "new" for its own alert.
         val baseline = assessPlaceBaseline(
@@ -303,8 +307,9 @@ internal suspend fun ScanningService.insertDetectionWithAnalysis(detection: Dete
     // Place profiles learn recurring sources (e.g. an ultrasonic carrier) from these too
     observeForPlaceBaseline(detection)
 
+    recordSightingOf(privacyAware.id, privacyAware)
     if (useEphemeralStorage) {
-        ephemeralRepository.insertDetection(privacyAware)
+        ephemeralRepository.insertDetection(withQuickAnalysisForMemory(privacyAware))
         broadcastEphemeralDetections()
         return
     }
@@ -318,7 +323,7 @@ internal suspend fun ScanningService.insertDetectionWithAnalysis(detection: Dete
             // Database gone (nuke / corruption): keep the detection in memory instead
             Log.e(TAG, "Database error inserting subsystem detection: ${e.message}", e)
             handleDatabaseError(e)
-            ephemeralRepository.insertDetection(privacyAware)
+            ephemeralRepository.insertDetection(withQuickAnalysisForMemory(privacyAware))
             broadcastEphemeralDetections()
             return
         }
@@ -340,6 +345,35 @@ internal suspend fun ScanningService.insertDetectionWithAnalysis(detection: Dete
 }
 
 /**
+ * A subsystem detection that is kept in memory only never reaches the analysis worker, which
+ * reads the database. The quick rule-based check is therefore its analysis, stamped the way
+ * [handleDetection] stamps its in-memory rows; without it the row read "Pending analysis" for
+ * the whole session. Only the analysis fields are set: level, score and alerting are untouched.
+ */
+internal suspend fun ScanningService.withQuickAnalysisForMemory(detection: Detection): Detection =
+    try {
+        stampQuickAnalysis(detection, falsePositiveAnalyzer.quickCheckWithContext(detection), System.currentTimeMillis())
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w(TAG, "FP analysis failed for a subsystem detection, storing it without: ${e.message}")
+        detection
+    }
+
+/** The quick check's result as the stored analysis of an in-memory row. Pure. */
+internal fun stampQuickAnalysis(
+    detection: Detection,
+    result: com.flockyou.ai.QuickFpResult,
+    now: Long
+): Detection = detection.copy(
+    fpScore = result.confidence,
+    fpReason = result.primaryReason,
+    fpCategory = result.category?.name,
+    analyzedAt = now,
+    llmAnalyzed = false
+)
+
+/**
  * A subsystem detection (rogue WiFi, ...) found an already stored row for the same finding:
  * record the re-sighting so last seen, the seen count and refreshed patterns follow it.
  * Previously such a re-sighting was dropped, leaving "First Seen = Last Seen" and seen count 1
@@ -347,6 +381,7 @@ internal suspend fun ScanningService.insertDetectionWithAnalysis(detection: Dete
  */
 internal suspend fun ScanningService.recordSubsystemResighting(existing: Detection, incoming: Detection) {
     val privacyAware = applyPrivacySettings(incoming)
+    recordSightingOf(existing.id, privacyAware)
     try {
         val updated = if (useEphemeralStorage) {
             ephemeralRepository.recordResighting(existing, privacyAware).also { broadcastEphemeralDetections() }
@@ -400,8 +435,10 @@ internal fun ScanningService.alertUser(
     if (quietedTracker) {
         // Warning level (release builds strip lower ones): the only way to see on a device
         // that the setting reached this process and held an alert back. Type only, no address.
-        Log.w("ScanningService", "Alert held back: quiet tracker ${detection.deviceType.name} (${detection.threatLevel.name})")
-        QuietedTrackerLedger.markQuieted(detection.id)
+        // Once per device per QuietedTrackerLedger.LOG_INTERVAL_MS: this runs for every sighting.
+        if (QuietedTrackerLedger.markQuieted(detection.id)) {
+            Log.w("ScanningService", "Alert held back: quiet tracker ${detection.deviceType.name} (${detection.threatLevel.name})")
+        }
     } else {
         QuietedTrackerLedger.takeIfQuieted(detection.id)
     }
@@ -842,6 +879,11 @@ internal fun ScanningService.processBleWithHandler(
         timestamp = System.currentTimeMillis(),
         latitude = currentLocation?.latitude,
         longitude = currentLocation?.longitude,
+        locationAccuracyMeters = currentLocation?.takeIf { it.hasAccuracy() }?.accuracy,
+        lastMotionAtMs = com.flockyou.detection.framework.DeviceMotionMonitor.run {
+            ensureStarted(this@processBleWithHandler)
+            lastMotionAtOrNull()
+        },
         fastPairServiceData = com.flockyou.detection.handler.BleDetectionHandler.fastPairServiceDataHex(scanResult.scanRecord)
     )
 
@@ -988,8 +1030,11 @@ internal fun ScanningService.alertUserOfCorrelation(correlation: com.flockyou.ai
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra("correlation_id", correlation.id)
         }
+        // One notification per correlation type, replaced in place: a new alert of the same
+        // type updates it (and its deep link) instead of stacking another one
+        val notificationId = com.flockyou.util.NotificationIds.correlationAlert(correlation.correlationType.ordinal)
         val pendingIntent = PendingIntent.getActivity(
-            this, correlation.hashCode(), intent,
+            this, notificationId, intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
@@ -1014,7 +1059,7 @@ internal fun ScanningService.alertUserOfCorrelation(correlation: com.flockyou.ai
             .setSilent(!audible)
             .build()
 
-        notificationManager.notify(correlation.id.hashCode(), notification)
+        notificationManager.notify(notificationId, notification)
         if (vibrateNow) {
             vibrateForAlert(com.flockyou.data.AlertPolicy.vibrationPattern(notifSettings, ThreatLevel.CRITICAL))
         }

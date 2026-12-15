@@ -19,14 +19,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.tooling.preview.Preview
 import com.flockyou.ui.theme.FlockTheme
@@ -72,13 +70,13 @@ fun KeyValueRow(
     val description = keyValueRowDescription(label, value)
     val canCopy = copyable && available
 
-    val clipboard = LocalClipboardManager.current
+    val clipboard = rememberSensitiveClipboard()
     val haptics = LocalHapticFeedback.current
     // Remembered per value so every row of a long technical-details list does not allocate a new lambda (and a
     // new pointerInput / semantics block) on each recomposition.
     val copy: () -> Unit = remember(value, clipboard, haptics) {
         {
-            clipboard.setText(AnnotatedString(value.orEmpty()))
+            clipboard.setText(value.orEmpty())
             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
         }
     }

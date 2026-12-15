@@ -43,9 +43,11 @@ import com.flockyou.ui.components.createPrivateMapView
 import com.flockyou.ui.components.toColor
 import com.flockyou.ui.theme.FlockTheme
 import org.osmdroid.tileprovider.tilesource.OnlineTileSourceBase
+import org.osmdroid.util.BoundingBox
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.util.MapTileIndex
 import org.osmdroid.views.overlay.Marker
+import org.osmdroid.views.overlay.Polyline
 import java.util.Locale
 
 /** Height of the embedded mini-map. */
@@ -65,7 +67,8 @@ internal fun detectionCoordinatesText(latitude: Double, longitude: Double): Stri
 internal fun DetectionLocationSection(
     detection: Detection,
     onNavigate: (() -> Unit)?,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    track: List<TrackPoint> = emptyList()
 ) {
     val lat = detection.latitude ?: return
     val lon = detection.longitude ?: return
@@ -84,7 +87,15 @@ internal fun DetectionLocationSection(
 
             if (OemFeatureFlags.MAP_ENABLED) {
                 Spacer(modifier = Modifier.height(FlockTheme.spacing.md))
-                DetectionMiniMap(detection = detection, lat = lat, lon = lon)
+                DetectionMiniMap(detection = detection, lat = lat, lon = lon, track = track)
+                sightingTrackSummary(track)?.let { summary ->
+                    Spacer(modifier = Modifier.height(FlockTheme.spacing.xs))
+                    Text(
+                        text = summary,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
 
             if (onNavigate != null) {
@@ -109,7 +120,7 @@ internal fun detailMapContentDescription(detection: Detection): String =
 
 /** The embedded OSMDroid map with the detection marker and, if any, the Remote ID overlays. */
 @Composable
-private fun DetectionMiniMap(detection: Detection, lat: Double, lon: Double) {
+private fun DetectionMiniMap(detection: Detection, lat: Double, lon: Double, track: List<TrackPoint>) {
     // Parsed once per rawData change instead of on every recomposition (Gson parse)
     val remoteIdSnapshot = remember(detection.rawData) { RemoteIdSnapshot.fromRawData(detection.rawData) }
     val markerFill = detection.threatLevel.toColor().toArgb()
@@ -124,11 +135,12 @@ private fun DetectionMiniMap(detection: Detection, lat: Double, lon: Double) {
         PrivateMapGate(modifier = Modifier.fillMaxSize()) { client ->
             // Keyed on the detection so the map and marker are rebuilt when the screen switches to a
             // related detection.
-            key(detection.id, lat, lon, client, markerFill, markerOutline) {
+            // ... and when the track of sightings arrives or grows.
+            key(detection.id, lat, lon, client, markerFill, markerOutline, track) {
                 AndroidView(
                     modifier = Modifier
                         .fillMaxSize()
-                        .semantics { contentDescription = detailMapContentDescription(detection) },
+                        .semantics { contentDescription = detailMapContentDescription(detection) + detailMapTrackDescription(track) },
                     factory = { ctx ->
                         createPrivateMapView(ctx, client, DETAIL_SHEET_TILE_SOURCE).apply {
                             setMultiTouchControls(true)
@@ -143,6 +155,8 @@ private fun DetectionMiniMap(detection: Detection, lat: Double, lon: Double) {
                                 setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
                                 icon = createDetailMapMarkerDrawable(markerFill, markerOutline)
                             }
+                            // The places it was seen, in time order, under the marker of the latest one
+                            addSightingTrack(this, track, markerFill, markerOutline)
                             overlays.add(marker)
                             // Drone / operator position from Remote ID, if any
                             remoteIdSnapshot?.let { RemoteIdMapOverlays.add(this, it) }
@@ -169,6 +183,47 @@ private fun DetectionMiniMap(detection: Detection, lat: Double, lon: Double) {
             )
         }
     }
+}
+
+/** Spoken addition to the map description when a track is drawn. */
+internal fun detailMapTrackDescription(track: List<TrackPoint>): String =
+    if (track.size < 2) "" else ", with the track of ${track.size} places where it was seen"
+
+/**
+ * Draw [track] on [map]: a line through the sightings in time order with a small dot at each,
+ * and fit the map to it. Nothing is drawn for fewer than two points.
+ */
+private fun addSightingTrack(map: org.osmdroid.views.MapView, track: List<TrackPoint>, fillArgb: Int, outlineArgb: Int) {
+    if (track.size < 2) return
+    val points = track.map { GeoPoint(it.latitude, it.longitude) }
+    map.overlays.add(
+        Polyline(map).apply {
+            setPoints(points)
+            outlinePaint.color = fillArgb
+            outlinePaint.strokeWidth = 6f
+            // The line is not a tap target; the marker keeps its info window
+            infoWindow = null
+        }
+    )
+    val dot = GradientDrawable().apply {
+        shape = GradientDrawable.OVAL
+        setColor(fillArgb)
+        setStroke(2, outlineArgb)
+        setSize(14, 14)
+    }
+    for (point in points.dropLast(1)) {
+        map.overlays.add(
+            Marker(map).apply {
+                position = point
+                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                icon = dot
+                infoWindow = null
+            }
+        )
+    }
+    val box = BoundingBox.fromGeoPoints(points)
+    // The view has no size until it is laid out
+    map.post { map.zoomToBoundingBox(box, false, 48) }
 }
 
 /**

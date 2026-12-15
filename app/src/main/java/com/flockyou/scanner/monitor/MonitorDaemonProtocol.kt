@@ -140,8 +140,14 @@ class MonitorDaemonProtocol(private val input: InputStream, private val output: 
         return PcapStreamReader(input)
     }
 
-    /** Asks for an orderly stop. Closing the socket has the same effect. */
-    fun stop() = writeLine("STOP")
+    /**
+     * Asks for an orderly stop. Closing the socket has the same effect as a plain `STOP`.
+     *
+     * With [wifiOn] the daemon leaves monitor mode and switches station WiFi on itself,
+     * whatever its state was before `START`: the user asked for WiFi back. A daemon that
+     * does not know the argument matches on the `STOP` prefix and stops as usual.
+     */
+    fun stop(wifiOn: Boolean = false) = writeLine(if (wifiOn) "STOP wifi=on" else "STOP")
 
     private fun expectOk(line: String): List<String> {
         val fields = line.split(' ').filter { it.isNotEmpty() }

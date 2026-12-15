@@ -245,6 +245,14 @@ data class ScanError(
     val recoverable: Boolean = true
 )
 
+/**
+ * The error log without the entries of [subsystem] with one of [codes]: used when the
+ * condition they reported is over (a scan succeeded again), so a transient failure does not
+ * stay on the Home screen as an issue. Entries of other subsystems and codes are kept.
+ */
+internal fun List<ScanError>.withoutResolved(subsystem: String, codes: Set<Int>): List<ScanError> =
+    filterNot { it.subsystem == subsystem && it.code in codes }
+
 /** Detector health status for monitoring individual detector subsystems */
 data class DetectorHealthStatus(
     val name: String,
@@ -260,6 +268,14 @@ data class DetectorHealthStatus(
     /** The restart budget ran out and that was already logged (logged once per exhaustion). */
     val restartBudgetExhaustedReported: Boolean = false
 ) {
+    /**
+     * [lastError] still stands: no successful scan since it (a success clears the failure
+     * streak), or the detector is unhealthy. [lastError] itself is kept after recovery as
+     * history for the diagnostics rows; it is not a current error then.
+     */
+    val hasStandingError: Boolean
+        get() = lastError != null && (consecutiveFailures > 0 || !isHealthy)
+
     companion object {
         const val DETECTOR_ULTRASONIC = "Ultrasonic"
         const val DETECTOR_ROGUE_WIFI = "RogueWiFi"

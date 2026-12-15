@@ -283,6 +283,8 @@ object AppModule {
         return ScanningServiceConnection(context).also {
             // Auto-bind when the connection is created
             it.bind()
+            // No pushes from the service while the app has nothing on screen
+            (context.applicationContext as? android.app.Application)?.let(it::followAppVisibility)
         }
     }
 

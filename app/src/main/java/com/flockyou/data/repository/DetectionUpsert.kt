@@ -71,7 +71,91 @@ object DetectionUpsertPolicy {
     fun canFuzzyMerge(incoming: Detection, existing: Detection): Boolean =
         canMerge(incoming, existing) &&
             !com.flockyou.detection.remoteid.DroneFlightPattern.isRemoteIdMethod(incoming.detectionMethod) &&
-            !com.flockyou.detection.remoteid.DroneFlightPattern.isRemoteIdMethod(existing.detectionMethod)
+            !com.flockyou.detection.remoteid.DroneFlightPattern.isRemoteIdMethod(existing.detectionMethod) &&
+            !haveDifferentAddresses(incoming, existing)
+
+    /**
+     * Both rows carry an address and the addresses differ: two devices. The fuzzy fallback
+     * scores type, manufacturer and method, which every device of one product shares, so two
+     * cameras of one make passed within the hour became one row holding the position of the
+     * last one, and a drive past many of them left a single row. An address that was seen
+     * before is matched by the exact-address step, so the fallback is only for rows that
+     * cannot be told apart by address.
+     */
+    fun haveDifferentAddresses(incoming: Detection, existing: Detection): Boolean {
+        val a = incoming.macAddress?.takeIf { it.isNotBlank() } ?: return false
+        val b = existing.macAddress?.takeIf { it.isNotBlank() } ?: return false
+        return !a.equals(b, ignoreCase = true)
+    }
+
+    /**
+     * The SSID to match stored rows by, or null. A hidden network reports an empty SSID; that
+     * is no name, and matching on it merged every hidden network into the first one stored.
+     */
+    fun ssidIdentity(detection: Detection): String? = detection.ssid?.takeIf { it.isNotBlank() }
+
+    /**
+     * How long after its last sighting a stored row may still absorb a sighting that matches
+     * it only by service UUID: one hour, the same window as the composite-key fallback
+     * (COMPOSITE_KEY_WINDOW_MS in the repositories), so the two address-less fallbacks agree.
+     * A device not heard for longer gets a new row and a new alert, instead of silently moving
+     * the location of a row that may be weeks old.
+     */
+    const val SERVICE_UUID_MATCH_WINDOW_MS = 60 * 60 * 1000L
+
+    /**
+     * Tail of a UUID built on the Bluetooth Base UUID (0000xxxx-0000-1000-8000-00805F9B34FB,
+     * Bluetooth Core Specification, Vol 3 Part B, 2.5.1). Every 16/32-bit UUID the SIG assigns
+     * has this form: standard services and the member UUIDs sold to vendors (e.g. the one all
+     * Tile trackers advertise).
+     */
+    private const val BLUETOOTH_BASE_UUID_TAIL = "-0000-1000-8000-00805f9b34fb"
+
+    /** The service UUID a sighting is matched by (the first one it advertises), or null. */
+    fun serviceUuidIdentity(detection: Detection): String? =
+        detection.serviceUuids?.split(",")?.firstOrNull()?.trim()?.takeIf { it.isNotEmpty() }
+
+    /**
+     * A SIG-assigned UUID names a service or a vendor's product family, never one device:
+     * every unit of the product advertises the same value.
+     */
+    fun isSharedFamilyUuid(uuid: String): Boolean =
+        uuid.trim().lowercase().endsWith(BLUETOOTH_BASE_UUID_TAIL)
+
+    /**
+     * Identity other than the UUID that both rows agree on: the same address, or the same
+     * advertised name. A name equal to the device type's display name is the app's own
+     * placeholder for "no name advertised" and is shared by every device of the type.
+     */
+    private fun otherIdentityAgrees(incoming: Detection, existing: Detection): Boolean {
+        val mac = incoming.macAddress?.trim()?.takeIf { it.isNotEmpty() }
+        if (mac != null && mac.equals(existing.macAddress?.trim(), ignoreCase = true)) return true
+        val name = incoming.deviceName?.trim()?.takeIf { it.isNotEmpty() } ?: return false
+        if (name.equals(incoming.deviceType.displayName, ignoreCase = true)) return false
+        return name.equals(existing.deviceName?.trim(), ignoreCase = true)
+    }
+
+    /**
+     * Whether [incoming] may be merged into [existing] on its service UUID. All of:
+     *  - same side of the test-mode boundary and the same device type;
+     *  - [existing] was last seen within [SERVICE_UUID_MATCH_WINDOW_MS] of this sighting;
+     *  - [existing] advertises exactly that UUID (not merely a string containing it);
+     *  - when the UUID is a SIG-assigned one ([isSharedFamilyUuid]), other identity agrees.
+     */
+    fun mayMergeByServiceUuid(incoming: Detection, existing: Detection): Boolean {
+        val uuid = serviceUuidIdentity(incoming) ?: return false
+        if (!canMerge(incoming, existing)) return false
+        if (existing.deviceType != incoming.deviceType) return false
+        if (lastSeenAt(existing) < sightingTime(incoming) - SERVICE_UUID_MATCH_WINDOW_MS) return false
+        val advertised = existing.serviceUuids?.split(",")?.any { it.trim().equals(uuid, ignoreCase = true) } == true
+        if (!advertised) return false
+        return !isSharedFamilyUuid(uuid) || otherIdentityAgrees(incoming, existing)
+    }
+
+    /** The most recently seen of [candidates] that [incoming] may merge into by service UUID, or null. */
+    fun serviceUuidMatch(incoming: Detection, candidates: List<Detection>): Detection? =
+        candidates.filter { mayMergeByServiceUuid(incoming, it) }
+            .maxByOrNull { lastSeenAt(it) }
 
     /**
      * Returns the existing row raised to the incoming sighting's severity, or null when the
@@ -141,6 +225,12 @@ object DetectionUpsertPolicy {
      * later of the two is the sighting time. Last seen must advance on every re-sighting.
      */
     fun sightingTime(incoming: Detection): Long = maxOf(incoming.timestamp, incoming.lastSeenTimestamp)
+
+    /**
+     * When a stored row was last seen. `timestamp` is first seen; anything asking "is it
+     * recent / still there" (correlation window, retention, match windows) uses this.
+     */
+    fun lastSeenAt(detection: Detection): Long = maxOf(detection.timestamp, detection.lastSeenTimestamp)
 
     /**
      * The RSSI of [incoming] when it is a measurement, or null. Many subsystem detections

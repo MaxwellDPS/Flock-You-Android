@@ -31,6 +31,9 @@
  *     CE   -> GPIO 22
  *     IRQ  -> GPIO 21 (optional)
  *
+ * ESP32-C5 (dual-band, scans 2.4 and 5 GHz) has different GPIO numbers; its
+ * pin map is in the board configuration below.
+ *
  * The ESP32's own radio does WiFi scanning / monitoring and BLE advertisement
  * scanning (the nRF24 cannot receive BLE).
  *
@@ -44,7 +47,11 @@
  *   flock_ble_scan.h       BLE scanning on the ESP32's own controller
  *
  * Build: arduino-esp32 core 3.3.7, board "ESP32 Dev Module", default partition
- * scheme (fits the 1.2 MB app slot).
+ * scheme (fits the 1.2 MB app slot). ESP32-C5: board "ESP32C5 Dev Module" with
+ * "USB CDC On Boot: Enabled" (--fqbn esp32:esp32:esp32c5:CDCOnBoot=cdc).
+ *
+ * Bench test without a Flipper: tools/esp32_radio_test.py speaks the same
+ * protocol over the USB serial port (see flock_esp32_common.h).
  */
 
 #include <WiFi.h>
@@ -55,7 +62,32 @@
 // Board Configuration - Adjust for your specific board variant
 // ============================================================================
 
-// GINTBN Standard Pin Configuration
+#if defined(CONFIG_IDF_TARGET_ESP32C5)
+// ESP32-C5 (DevKitC-1 style boards). GPIO 16-22 do not exist on the C5,
+// 13/14 are USB, 11/12 are UART0 (boot log) and 2/3/7/25-28 are strapping
+// pins, so everything sits on the remaining free pins. This radio wiring has
+// not been run with a CC1101 / nRF24 attached.
+#define PIN_CC1101_CS     6
+#define PIN_CC1101_GDO0   0
+#define PIN_CC1101_GDO2   1
+
+#define PIN_NRF24_CS      23
+#define PIN_NRF24_CE      24
+#define PIN_NRF24_IRQ     (-1)  // not connected: IRQ is unused, status is polled
+
+// SPI Pins (shared between CC1101 and nRF24): the C5 core's defaults
+#define PIN_SPI_MOSI      8
+#define PIN_SPI_MISO      9
+#define PIN_SPI_SCK       10
+
+// UART to Flipper (UART1: the C5 has no Serial2)
+#define PIN_FLIPPER_RX    4
+#define PIN_FLIPPER_TX    5
+#define FLIPPER_SERIAL    Serial1
+
+#define BOARD_NAME        "ESP32-C5"
+#else
+// GINTBN Standard Pin Configuration (classic ESP32)
 #define PIN_CC1101_CS     5
 #define PIN_CC1101_GDO0   4
 #define PIN_CC1101_GDO2   2
@@ -72,14 +104,17 @@
 // UART to Flipper
 #define PIN_FLIPPER_RX    16
 #define PIN_FLIPPER_TX    17
+#define FLIPPER_SERIAL    Serial2
+
+#define BOARD_NAME        "ESP32"
+#endif
 
 // ============================================================================
 // Firmware Configuration
 // ============================================================================
 
 #define SERIAL_BAUD 115200
-#define FLIPPER_SERIAL Serial2
-#define DEBUG_SERIAL Serial
+#define USB_SERIAL Serial  // log output and USB test link
 
 // 2.2.0: protocol version 1 (see flock_esp32_common.h)
 #define FIRMWARE_VERSION_MAJOR 2
@@ -456,7 +491,7 @@ void nrf24_flush_tx() {
 bool nrf24_init() {
     pinMode(PIN_NRF24_CS, OUTPUT);
     pinMode(PIN_NRF24_CE, OUTPUT);
-    pinMode(PIN_NRF24_IRQ, INPUT);
+    if (PIN_NRF24_IRQ >= 0) pinMode(PIN_NRF24_IRQ, INPUT);
     nrf24_deselect();
     nrf24_ce_low();
 
@@ -712,9 +747,10 @@ void handle_command(uint8_t cmd, const uint8_t* payload, size_t len) {
             break;
 
         case CMD_WIFI_SET_CHANNEL:
-            // Monitor channel: 1-13 = stay on that channel, 0 = hop.
-            // Network scans always cover all channels.
-            if (len >= 1 && payload[0] <= WIFI_MON_LAST_CHANNEL) {
+            // Monitor channel: 1-13 (dual-band chips: also 36-177) = stay
+            // on that channel, 0 = hop. Network scans always cover all
+            // channels.
+            if (len >= 1 && (payload[0] == 0 || wifi_monitor_channel_valid(payload[0]))) {
                 scan_params.channel = payload[0];
                 send_ack(cmd);
             } else {
@@ -960,12 +996,12 @@ void check_cc1101_rx() {
 
 void setup() {
     // Debug serial (USB)
-    DEBUG_SERIAL.begin(115200);
+    USB_SERIAL.begin(115200);
     delay(100);
     DEBUG_SERIAL.println();
     DEBUG_SERIAL.println("===========================================");
     DEBUG_SERIAL.println("  Flock Multi-Board Firmware");
-    DEBUG_SERIAL.println("  ESP32 + CC1101 + nRF24L01+");
+    DEBUG_SERIAL.println("  " BOARD_NAME " + CC1101 + nRF24L01+");
     DEBUG_SERIAL.printf("  Version %d.%d.%d, protocol version %d\n",
         FIRMWARE_VERSION_MAJOR, FIRMWARE_VERSION_MINOR, FIRMWARE_VERSION_PATCH,
         FLOCK_PROTOCOL_VERSION);
@@ -986,10 +1022,11 @@ void setup() {
     SPI.setFrequency(4000000);  // 4 MHz
     DEBUG_SERIAL.println("SPI initialized");
 
-    // Flipper serial (GPIO 16/17)
+    // Flipper serial
     FLIPPER_SERIAL.setTxBufferSize(FLIPPER_TX_BUFFER);
     FLIPPER_SERIAL.begin(SERIAL_BAUD, SERIAL_8N1, PIN_FLIPPER_RX, PIN_FLIPPER_TX);
-    DEBUG_SERIAL.println("UART initialized (GPIO 16/17)");
+    DEBUG_SERIAL.printf("UART initialized (RX GPIO %d, TX GPIO %d)\n",
+        PIN_FLIPPER_RX, PIN_FLIPPER_TX);
 
     // Initialize WiFi (scanning stays off until CMD_WIFI_SCAN_START)
     wifi_setup();

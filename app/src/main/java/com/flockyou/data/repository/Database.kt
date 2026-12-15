@@ -120,7 +120,11 @@ interface DetectionDao {
     @Query("SELECT * FROM detections WHERE isActive = 1 ORDER BY lastSeenTimestamp DESC")
     fun getActiveDetections(): Flow<List<Detection>>
     
-    @Query("SELECT * FROM detections WHERE timestamp > :since ORDER BY lastSeenTimestamp DESC")
+    /**
+     * Detections seen since [since]. By last seen: `timestamp` is when the device was first
+     * seen, and a device that is still there must not drop out of "recent" once that is old.
+     */
+    @Query("SELECT * FROM detections WHERE lastSeenTimestamp > :since OR timestamp > :since ORDER BY lastSeenTimestamp DESC")
     fun getRecentDetections(since: Long): Flow<List<Detection>>
     
     @Query("SELECT * FROM detections WHERE threatLevel = :threatLevel ORDER BY lastSeenTimestamp DESC")
@@ -162,7 +166,13 @@ interface DetectionDao {
     @Query("DELETE FROM detections")
     suspend fun deleteAllDetections()
     
-    @Query("DELETE FROM detections WHERE timestamp < :before")
+    /**
+     * Retention delete: rows not seen since [before]. By last seen (and first seen, so a row
+     * is never deleted on a missing last-seen value): the row of a device that is still being
+     * seen is live data, and deleting it by its first-seen time made the next sighting a
+     * "new" device with its history, notes and verdict gone.
+     */
+    @Query("DELETE FROM detections WHERE lastSeenTimestamp < :before AND timestamp < :before")
     suspend fun deleteOldDetections(before: Long)
     
     @Query("UPDATE detections SET isActive = 0 WHERE macAddress = :macAddress")
@@ -272,8 +282,15 @@ interface DetectionDao {
     @Query("SELECT * FROM detections WHERE ssid = :ssid AND (COALESCE(matchedPatterns, '') LIKE '[TEST_MODE%' OR COALESCE(matchedPatterns, '') LIKE '[\"[TEST_MODE%') = :testMode ORDER BY lastSeenTimestamp DESC LIMIT 1")
     suspend fun getUpsertMatchBySsid(ssid: String, testMode: Boolean): Detection?
 
-    @Query("SELECT * FROM detections WHERE serviceUuids LIKE '%' || :serviceUuid || '%' AND (COALESCE(matchedPatterns, '') LIKE '[TEST_MODE%' OR COALESCE(matchedPatterns, '') LIKE '[\"[TEST_MODE%') = :testMode ORDER BY lastSeenTimestamp DESC LIMIT 1")
-    suspend fun getUpsertMatchByServiceUuid(serviceUuid: String, testMode: Boolean): Detection?
+    /**
+     * Rows that may be the device of a sighting matched by service UUID: same device type and
+     * last seen since [since] (DetectionUpsertPolicy.SERVICE_UUID_MATCH_WINDOW_MS). Without
+     * those two bounds any row that ever advertised the UUID matched, whatever it was and
+     * however old. The caller still decides (DetectionUpsertPolicy.serviceUuidMatch): LIKE is
+     * a substring test, and a UUID shared by a whole product family is no identity by itself.
+     */
+    @Query("SELECT * FROM detections WHERE serviceUuids LIKE '%' || :serviceUuid || '%' AND deviceType = :deviceType AND lastSeenTimestamp >= :since AND (COALESCE(matchedPatterns, '') LIKE '[TEST_MODE%' OR COALESCE(matchedPatterns, '') LIKE '[\"[TEST_MODE%') = :testMode ORDER BY lastSeenTimestamp DESC LIMIT 20")
+    suspend fun getUpsertCandidatesByServiceUuid(serviceUuid: String, deviceType: String, since: Long, testMode: Boolean): List<Detection>
 
     @Query("SELECT COUNT(*) FROM detections")
     fun getTotalDetectionCount(): Flow<Int>

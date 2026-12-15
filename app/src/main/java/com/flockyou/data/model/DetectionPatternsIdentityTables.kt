@@ -156,10 +156,9 @@ internal val detectionPatternsMacPrefixes = listOf(
     // kiosks, buses and signage, so for WiFi the OUI alone is scored LOW unless a vehicle
     // SSID or movement backs it up (service/RogueWifiVehicleRules.kt, WifiDetectionHandler).
     // Sierra Wireless - Common in police/fleet vehicles
-    MacPrefix("00:0E:8E", DeviceType.FLEET_VEHICLE, "Sierra Wireless", 85,
-        "Sierra Wireless - common in police/fleet vehicle mobile routers"),
-    MacPrefix("00:11:75", DeviceType.FLEET_VEHICLE, "Sierra Wireless", 85,
-        "Sierra Wireless - fleet vehicle mobile hotspot"),
+    // Removed, wrong vendor in the bundled IEEE list (assets/oui.csv): "00:0E:8E" is SparkLAN
+    // Communications and "00:11:75" is Intel (laptop WiFi cards), neither is Sierra Wireless.
+    // 00:14:3E is AirLink Communications, which Sierra Wireless bought (AirLink routers).
     MacPrefix("00:14:3E", DeviceType.FLEET_VEHICLE, "Sierra Wireless", 80,
         "Sierra Wireless modem - IoT/M2M/fleet applications"),
     MacPrefix("00:A0:D5", DeviceType.FLEET_VEHICLE, "Sierra Wireless", 80,
@@ -168,10 +167,8 @@ internal val detectionPatternsMacPrefixes = listOf(
     // Cradlepoint - Popular for mobile command/surveillance vehicles
     MacPrefix("00:30:44", DeviceType.FLEET_VEHICLE, "Cradlepoint", 85,
         "Cradlepoint - mobile router common in police/emergency vehicles"),
-    MacPrefix("00:10:8B", DeviceType.FLEET_VEHICLE, "Cradlepoint", 85,
-        "Cradlepoint router - often used for mobile surveillance/command"),
-    MacPrefix("EC:F4:51", DeviceType.FLEET_VEHICLE, "Cradlepoint", 80,
-        "Cradlepoint NetCloud - fleet management router"),
+    // Removed, wrong vendor in the bundled IEEE list: "00:10:8B" is Laseranimation Sollinger
+    // and "EC:F4:51" is Arcadyan (ISP home gateways). 00:30:44 is Cradlepoint's only MA-L.
 
     // Digi International - Fleet telematics
     MacPrefix("00:40:9D", DeviceType.FLEET_VEHICLE, "Digi International", 75,
@@ -205,10 +202,8 @@ internal val detectionPatternsMacPrefixes = listOf(
     // Note: Nordic's IEEE OUI is F4:CE:36 (not 00:59 which is their BLE Company ID)
     MacPrefix("F4:CE:36", DeviceType.AXON_POLICE_TECH, "Nordic Semiconductor", 75,
         "Nordic Semiconductor - common in Axon body cameras/Signal triggers"),
-    MacPrefix("C0:A5:3E", DeviceType.AXON_POLICE_TECH, "Nordic Semiconductor", 75,
-        "Nordic Semiconductor BLE - Axon equipment"),
-    MacPrefix("F0:5C:D5", DeviceType.AXON_POLICE_TECH, "Nordic Semiconductor", 70,
-        "Nordic Semiconductor - police equipment BLE"),
+    // Removed: "C0:A5:3E" and "F0:5C:D5" are Apple in the bundled IEEE list, not Nordic. They
+    // labelled iPhones and Macs as Axon police equipment.
 
     // Texas Instruments - used in some body cameras
     MacPrefix("D0:39:72", DeviceType.BODY_CAMERA, "Texas Instruments", 65,
@@ -233,14 +228,14 @@ internal val detectionPatternsOuiManufacturers = mapOf(
     "00:26:BB" to "Apple",
     "00:50:56" to "VMware",
     "08:00:27" to "Oracle VirtualBox",
-    "14:13:46" to "Xiaomi",
+    "14:13:46" to "Skyworth",
     "18:65:90" to "Apple",
     "28:6A:B8" to "Apple",
     "2C:BE:08" to "Apple",
-    "34:23:BA" to "Xiaomi",
+    "34:23:BA" to "Samsung Electro-Mechanics",
     "38:F9:D3" to "Apple",
     "3C:06:30" to "Apple",
-    "40:4E:36" to "HP",
+    "40:4E:36" to "HTC",
     "44:D9:E7" to "Ubiquiti",
     "50:29:4D" to "Nanjing IoT Sensor Technology",
     "54:60:09" to "Google",
@@ -249,15 +244,13 @@ internal val detectionPatternsOuiManufacturers = mapOf(
     "60:01:94" to "Espressif",
     "70:B3:D5" to "IEEE Registration",
     "78:4F:43" to "Apple",
-    "80:6D:97" to "Samsung",
-    "84:D8:1B" to "Apple",
+    "84:D8:1B" to "TP-Link",
     "88:E9:FE" to "Apple",
     "8C:85:90" to "Apple",
     "94:65:2D" to "OnePlus",
     "98:D6:F7" to "LG",
     "9C:8E:99" to "Hewlett Packard",
     "A4:77:33" to "Google",
-    "A4:C6:39" to "Intel",
     "AC:37:43" to "HTC",
     "B0:34:95" to "Apple",
     "B4:F1:DA" to "LG",

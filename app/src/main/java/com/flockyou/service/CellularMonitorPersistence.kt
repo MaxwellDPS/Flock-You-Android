@@ -39,6 +39,12 @@ internal fun CellularMonitor.persistTrustedCell(cellId: String, info: TrustedCel
 
     persistenceScope.launch {
         try {
+            // The saved table is not in memory (its load failed, timed out or is still
+            // running): [info] holds only this session's sightings, and writing it would
+            // replace the saved row of a cell seen for weeks with a count of 1. The saved row
+            // stays; the live sightings are added to it when the load is retried
+            // (CellTrust.merge).
+            if (!isDataLoaded && cellularDao.getTrustedCell(cellId) != null) return@launch
             cellularDao.insertTrustedCell(trustedCellInfoToEntity(cellId, info))
         } catch (e: Exception) {
             Log.e(TAG, "Failed to persist trusted cell", e)
@@ -225,7 +231,20 @@ internal suspend fun CellularMonitor.loadBaselineFromDatabase() {
     Log.d(TAG, "Loading persisted cellular data...")
 
     // Trusted cells first: they decide whether the serving cell is known
-    val trustedEntities = cellularDao.getAllTrustedCellsSnapshot()
+    // Rows written before trust was keyed by the full cell identity hold a bare cell ID. They
+    // cannot say which PLMN / area / radio type was trusted, so they grant nothing: skipped
+    // here and removed from the table.
+    val (trustedEntities, legacyEntities) = cellularDao.getAllTrustedCellsSnapshot()
+        .partition { CellTrust.isCurrentKey(it.cellId) }
+    if (legacyEntities.isNotEmpty() && persistenceAllowed) {
+        try {
+            cellularDao.deleteTrustedCellsWithoutKeyPrefix(CellTrust.KEY_PREFIX)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not remove trusted cells stored under the old key", e)
+        }
+    }
     trustedEntities.forEach { entity ->
         // A cell may already be in memory when a load is retried after a failed one:
         // merge instead of overwriting the fresh sighting.

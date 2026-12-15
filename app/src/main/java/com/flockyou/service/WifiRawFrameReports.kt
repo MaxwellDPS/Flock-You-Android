@@ -198,6 +198,47 @@ internal object WifiRawFrameReports {
         )
     }
 
+    /** A Flock camera heard as a WiFi station ([com.flockyou.scanner.monitor.FlockStationDetector]). */
+    fun flockStationDetection(
+        match: com.flockyou.scanner.monitor.FlockStationMatch, latitude: Double?, longitude: Double?, now: Long
+    ): Detection {
+        val strength = match.strength
+        val (score, reason) = when (strength) {
+            com.flockyou.scanner.monitor.FlockStationDetector.Strength.REGISTERED_OUI ->
+                85 to "The transmitter's address is in Flock Safety's own registered range (B4:1E:52)"
+            com.flockyou.scanner.monitor.FlockStationDetector.Strength.FIRMWARE_DEFAULT_MAC ->
+                55 to "The transmitter uses the default address range of the radio in Flock camera firmware (00:03:7F, Qualcomm Atheros). Other devices with unprogrammed Atheros radios use it too"
+            com.flockyou.scanner.monitor.FlockStationDetector.Strength.COMMUNITY_OUI ->
+                35 to "The transmitter's address prefix is on the community list of prefixes seen on Flock cameras. The same radio modules are in laptops and IoT devices, so this alone is a weak sign"
+        }
+        val lines = listOf(
+            "A WiFi client with a Flock Safety camera address prefix was heard transmitting nearby. Cameras are clients, not access points",
+            reason,
+            "Devices heard in the last capture window: ${match.devices}",
+            "The address of the device is not stored",
+            RAW_FRAME_SOURCE_LINE
+        )
+        return Detection(
+            timestamp = now,
+            protocol = DetectionProtocol.WIFI,
+            detectionMethod = DetectionMethod.PROBE_REQUEST,
+            deviceType = DeviceType.FLOCK_SAFETY_CAMERA,
+            deviceName = if (score >= 70) "Flock Safety camera (WiFi client)" else "Possible Flock Safety camera (WiFi client)",
+            // One row per strength: a count, never a device address
+            macAddress = PROBE_ROW_PREFIX + "FLOCK_STATION_" + strength.name,
+            ssid = null,
+            rssi = WifiRssi.storedValue(match.signalDbm),
+            signalStrength = WifiRssi.signalStrength(match.signalDbm),
+            latitude = latitude,
+            longitude = longitude,
+            threatLevel = com.flockyou.data.model.scoreToThreatLevel(score),
+            threatScore = score,
+            manufacturer = "Flock Safety",
+            matchedPatterns = MatchedPatterns.toJson(lines),
+            lastSeenTimestamp = now
+        )
+    }
+
     fun probeDetection(match: ProbeRequestMatch, latitude: Double?, longitude: Double?, now: Long): Detection {
         val kind = match.deviceType.displayName
         // The names are whatever a transmitter chose to send: stripped of prompt markers here,

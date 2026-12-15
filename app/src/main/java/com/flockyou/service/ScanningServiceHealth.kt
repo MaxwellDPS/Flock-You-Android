@@ -111,13 +111,17 @@ internal fun ScanningService.startCorrelationAnalysisJob() {
                     if (result.correlatedThreats.isNotEmpty()) {
                         Log.i(TAG, "Correlation analysis found ${result.correlatedThreats.size} correlated threats")
 
-                        result.mostCriticalCorrelation?.let { critical ->
-                            // Stable ids: alert once per persisting correlation, not every pass
-                            if (critical.combinedThreatLevel == ThreatLevel.CRITICAL &&
-                                crossDomainAnalyzer.shouldAlertForCorrelation(critical.id)) {
-                                alertUserOfCorrelation(critical)
+                        // Every CRITICAL correlation is offered (strongest first), not only the
+                        // top one: a standing cluster must not hide a new IMSI-catcher combination.
+                        // The gate lets a persisting or churning pattern alert once, not every pass.
+                        result.correlatedThreats
+                            .filter { it.combinedThreatLevel == ThreatLevel.CRITICAL }
+                            .sortedByDescending { it.correlationScore }
+                            .forEach { critical ->
+                                if (crossDomainAnalyzer.shouldAlertForCorrelation(critical)) {
+                                    alertUserOfCorrelation(critical)
+                                }
                             }
-                        }
 
                         broadcastCorrelationResults(result)
                         // Quiet trackers: one that joined a correlation gets its held-back alert
@@ -354,18 +358,13 @@ internal fun ScanningService.updateDetectorHealth(detectorName: String, transfor
     }
 }
 
+/**
+ * Start a scanning session (or the service) with clean failure / restart bookkeeping.
+ * Detectors that have already reported themselves running stay marked running (see
+ * [DetectorHealthInit.reset]), so a late call cannot hide them from the watchdog.
+ */
 internal fun ScanningService.initializeDetectorHealth() {
-    val initialHealth = mapOf(
-        DetectorHealthStatus.DETECTOR_BLE to DetectorHealthStatus(name = DetectorHealthStatus.DETECTOR_BLE),
-        DetectorHealthStatus.DETECTOR_WIFI to DetectorHealthStatus(name = DetectorHealthStatus.DETECTOR_WIFI),
-        DetectorHealthStatus.DETECTOR_ULTRASONIC to DetectorHealthStatus(name = DetectorHealthStatus.DETECTOR_ULTRASONIC),
-        DetectorHealthStatus.DETECTOR_ROGUE_WIFI to DetectorHealthStatus(name = DetectorHealthStatus.DETECTOR_ROGUE_WIFI),
-        DetectorHealthStatus.DETECTOR_RF_SIGNAL to DetectorHealthStatus(name = DetectorHealthStatus.DETECTOR_RF_SIGNAL),
-        DetectorHealthStatus.DETECTOR_CELLULAR to DetectorHealthStatus(name = DetectorHealthStatus.DETECTOR_CELLULAR),
-        DetectorHealthStatus.DETECTOR_GNSS to DetectorHealthStatus(name = DetectorHealthStatus.DETECTOR_GNSS),
-        DetectorHealthStatus.DETECTOR_SATELLITE to DetectorHealthStatus(name = DetectorHealthStatus.DETECTOR_SATELLITE)
-    )
-    detectorHealth.value = initialHealth
+    detectorHealth.update { current -> DetectorHealthInit.reset(current) }
     broadcastDetectorHealth()
 }
 
@@ -404,6 +403,20 @@ internal fun ScanningService.logError(subsystem: String, code: Int, message: Str
     // Atomic: errors are logged concurrently from several scanner threads
     errorLog.update { current -> (listOf(error) + current).take(50) }
     broadcastErrorLog()
+}
+
+/**
+ * The condition behind the [subsystem] errors with one of [codes] is over: take them out of
+ * the error log (see [withoutResolved]). Other entries stay until the user clears them.
+ */
+internal fun ScanningService.resolveErrors(subsystem: String, codes: Set<Int>) {
+    var changed = false
+    errorLog.update { current ->
+        val next = current.withoutResolved(subsystem, codes)
+        changed = next.size != current.size
+        if (changed) next else current
+    }
+    if (changed) broadcastErrorLog()
 }
 
 /**

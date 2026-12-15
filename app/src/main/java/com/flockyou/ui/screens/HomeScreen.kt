@@ -2,8 +2,6 @@
 
 package com.flockyou.ui.screens
 
-import android.content.ActivityNotFoundException
-import android.content.Intent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -79,23 +77,21 @@ fun HomeScreen(
     val ownSnackbarHost = LocalAppSnackbarHostState.current == null
     val privilegeMode = viewModel.privilegeMode
     val isOem = privilegeMode is PrivilegeMode.OEM
+    // Ephemeral mode is shown on this screen, so it is never mistaken for saved history
+    val ephemeralMode = com.flockyou.ui.components.rememberEphemeralModeEnabled(
+        viewModel.privacySettingsRepository, initial = viewModel.ephemeralModeActive
+    )
     val privilegeModeText = remember(privilegeMode) { privilegeMode.toString() }
 
     val navigate: (Route) -> Unit = remember(onNavigate) {
         { route -> if (route.isEnabled()) onNavigate(route) }
     }
     val exportDebugInfo: () -> Unit = {
-        val debugInfo = viewModel.exportAllDebugInfo()
-        val shareIntent = Intent(Intent.ACTION_SEND).apply {
-            type = "text/plain"
-            putExtra(Intent.EXTRA_SUBJECT, context.getString(R.string.debug_export_subject))
-            putExtra(Intent.EXTRA_TEXT, debugInfo)
-        }
-        try {
-            context.startActivity(Intent.createChooser(shareIntent, "Export Debug Info"))
-        } catch (e: ActivityNotFoundException) {
-            scope.launch { snackbarHostState.showSnackbar("No app can share the debug export") }
-        }
+        // As a file: megabytes of EXTRA_TEXT crash startActivity (DebugExportShare)
+        val shared = com.flockyou.export.DebugExportShare.share(
+            context, viewModel.exportAllDebugInfo(), context.getString(R.string.debug_export_subject)
+        )
+        if (!shared) scope.launch { snackbarHostState.showSnackbar("No app can share the debug export") }
     }
 
     Scaffold(
@@ -104,6 +100,13 @@ fun HomeScreen(
             FlockTopBar(
                 title = "Flock You",
                 actions = {
+                    if (ephemeralMode) {
+                        // Short label here: the bar also holds the title and the action icons
+                        com.flockyou.ui.components.EphemeralModeChip(
+                            label = "Ephemeral",
+                            modifier = Modifier.padding(end = FlockTheme.spacing.xs)
+                        )
+                    }
                     if (isOem) {
                         StatusChip(
                             label = "OEM",

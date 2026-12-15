@@ -170,7 +170,8 @@ fun MainViewModel.toggleHideFalsePositives() {
 
 /**
  * Set false positive filter threshold.
- * Detections with fpScore >= threshold will be hidden when hideFalsePositives is true.
+ * Detections with fpScore >= threshold are hidden when hideFalsePositives is true, except
+ * HIGH / CRITICAL ones the user has not marked ([isHiddenAsFalsePositive]).
  */
 fun MainViewModel.setFpFilterThreshold(threshold: Float) {
     _uiState.update { it.copy(fpFilterThreshold = threshold.coerceIn(0f, 1f)) }
@@ -184,9 +185,27 @@ fun MainViewModel.getFalsePositiveCount(): Int {
     return countFalsePositives(state.detections, state.fpFilterThreshold)
 }
 
-/** Detections whose FP score (null = 0) is at or above [threshold]. Pure. */
+/**
+ * Whether the "hide likely false positives" filter hides this detection at [threshold].
+ *
+ * The FP score (null = 0) must be at or above the threshold, and then:
+ *  - a detection the user marked as a false positive is hidden at any severity (their verdict);
+ *  - otherwise only below HIGH. A HIGH or CRITICAL detection is never hidden on an FP score
+ *    alone: the score is an estimate (heuristics alone reach 0.75, above the default 0.6
+ *    threshold), and a wrong estimate must not make an IMSI catcher or a following tracker
+ *    disappear from the default view. It stays listed, with its "likely safe" label.
+ *
+ * Compared by [ThreatLevel.severity] (the enum's ordinal runs backwards).
+ */
+internal fun Detection.isHiddenAsFalsePositive(threshold: Float): Boolean {
+    if ((fpScore ?: 0f) < threshold) return false
+    if (fpCategory == USER_MARKED_FP_CATEGORY) return true
+    return threatLevel.severity < ThreatLevel.HIGH.severity
+}
+
+/** Detections the FP filter hides at [threshold] ([isHiddenAsFalsePositive]). Pure. */
 internal fun countFalsePositives(detections: List<Detection>, threshold: Float): Int =
-    detections.count { (it.fpScore ?: 0f) >= threshold }
+    detections.count { it.isHiddenAsFalsePositive(threshold) }
 
 fun MainViewModel.getFilteredDetections(): List<Detection> =
     filterAndSortDetections(_uiState.value)
@@ -230,7 +249,7 @@ internal fun filterAndSortDetections(
     val minSeverity = state.filterMinThreatLevel?.severity
     val filtered = state.detectionsWithoutQuietedTrackers().filter { detection ->
         // 1. FP filter - hide detections flagged as false positives
-        val isHiddenFp = hideFp && (detection.fpScore ?: 0f) >= state.fpFilterThreshold
+        val isHiddenFp = hideFp && detection.isHiddenAsFalsePositive(state.fpFilterThreshold)
         val fpPass = !isHiddenFp
 
         // 1a. Needs review: no user verdict yet, and not a hidden false positive
@@ -351,10 +370,10 @@ fun MainViewModel.getFilteredRfAnomalies(): List<RfSignalAnalyzer.RfAnomaly> =
 internal fun modeFilteredRfAnomalies(state: MainUiState): List<RfSignalAnalyzer.RfAnomaly> =
     if (state.advancedMode) state.rfAnomalies else state.rfAnomalies.filter { !it.isAdvancedOnly }
 
-/** Detections of [protocol] at or above the FP threshold. */
+/** Detections of [protocol] the FP filter hides ([isHiddenAsFalsePositive]). */
 private fun fpDetections(state: MainUiState, protocol: DetectionProtocol): List<Detection> =
     state.detections.filter { detection ->
-        detection.protocol == protocol && (detection.fpScore ?: 0f) >= state.fpFilterThreshold
+        detection.protocol == protocol && detection.isHiddenAsFalsePositive(state.fpFilterThreshold)
     }
 
 /**

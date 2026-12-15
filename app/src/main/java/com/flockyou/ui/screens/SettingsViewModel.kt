@@ -72,7 +72,10 @@ class SettingsViewModel @Inject constructor(
     private val repository: DetectionRepository,
     private val ephemeralRepository: EphemeralDetectionRepository,
     private val placeBaselineRepository: PlaceBaselineRepository,
-    private val flipperScannerManager: FlipperScannerManager
+    private val flipperScannerManager: FlipperScannerManager,
+    private val ownDeviceRepository: com.flockyou.data.repository.OwnDeviceRepository,
+    private val tpmsOwnVehicleRepository: com.flockyou.data.TpmsOwnVehicleRepository,
+    private val analysisFeedbackTracker: com.flockyou.ai.AnalysisFeedbackTracker
 ) : AndroidViewModel(application) {
 
     // ========== State ==========
@@ -380,14 +383,11 @@ class SettingsViewModel @Inject constructor(
             privacySettingsRepository.setEphemeralModeEnabled(enabled)
             flipperScannerManager.setEphemeralMode(enabled)
             if (enabled) {
-                // Clear persistent storage when enabling ephemeral mode
-                repository.deleteAllDetections()
-                // Device Integrity events (microphone / camera / USB) are history too
-                try {
-                    com.flockyou.integrity.IntegritySettingsRepository(application).clearEvents()
-                } catch (e: Exception) {
-                    android.util.Log.w("SettingsViewModel", "Could not clear integrity events: ${e.message}")
-                }
+                // Everything the confirmation dialog promises, deleted from here whether or
+                // not scanning is running (the scanning service repeats it when it sees the
+                // switch). The cell history tables and the joined-network file used to be left
+                // to the service, which only deleted them at its next start of scanning.
+                com.flockyou.data.EphemeralStoredDataPurge.purge(application, repository)
             } else {
                 // The detections live in the scanning service's process, so the clear has to go
                 // over IPC; the local call only covers this process's (normally empty) instance.
@@ -416,30 +416,60 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch { privacySettingsRepository.setQuickWipeRequiresConfirmation(required) }
     }
 
-    /** Quick wipe: delete all detection data. */
+    /**
+     * "Wipe all data now": deletes all recorded and user-marked data and keeps the settings.
+     * What is cleared and what is deliberately kept is listed on [com.flockyou.data.QuickWipe].
+     */
     fun performQuickWipe() {
         viewModelScope.launch {
-            repository.deleteAllDetections()
-
-            // Recorded scan captures (debug feature) hold raw scan data as well
-            com.flockyou.capture.CaptureControlRepository(application).wipeCaptures()
-            // WiFi presence check: pending request and pacing marks
-            com.flockyou.scanner.probes.ActiveConfirmControlRepository(application).wipe()
-
-            // Ephemeral storage (this process and, over IPC, the scanning service's copy)
-            ephemeralRepository.clearAll()
-            serviceConnection.clearEphemeralDetections()
-
-            // Saved places (coordinates) and their learned baselines
-            placeBaselineRepository.clearAll()
-
-            // Service runtime data via IPC
-            serviceConnection.clearSeenDevices()
-            serviceConnection.clearCellularHistory()
-            serviceConnection.clearSatelliteHistory()
-            serviceConnection.clearErrors()
-            serviceConnection.clearLearnedSignatures()
-            serviceConnection.resetDetectionCount()
+            val failed = com.flockyou.data.QuickWipe.run(
+                com.flockyou.data.QuickWipe.steps(
+                    // Detections, cell history tables, joined networks, tyre sensor history,
+                    // integrity events, export copies: deleted from here, scanning or not
+                    clearStoredObservations = {
+                        com.flockyou.data.EphemeralStoredDataPurge.purge(application, repository)
+                    },
+                    // The own-device list holds the user's own MACs/SSIDs
+                    clearOwnDevices = { ownDeviceRepository.clear() },
+                    // The monitor in this process forgets its sensors and state file as well,
+                    // otherwise it writes the history back
+                    clearOwnTyreSensors = {
+                        flipperScannerManager.tpmsMonitor.clearAll()
+                        tpmsOwnVehicleRepository.clear()
+                    },
+                    // Saved places (coordinates) and their learned baselines
+                    clearSavedPlaces = { placeBaselineRepository.clearAll() },
+                    // Stored copy; the service's in-memory copy goes over IPC below
+                    clearLearnedSignatures = {
+                        com.flockyou.detection.handler.LearnedSignatureStore(application).save(emptyList())
+                    },
+                    clearAnalysisFeedback = { analysisFeedbackTracker.clearAllFeedback() },
+                    // Recorded scan captures (debug feature) hold raw scan data as well
+                    wipeScanCaptures = { com.flockyou.capture.CaptureControlRepository(application).wipeCaptures() },
+                    // WiFi presence check: pending request and pacing marks
+                    wipePresenceCheck = { com.flockyou.scanner.probes.ActiveConfirmControlRepository(application).wipe() },
+                    // Ephemeral storage (this process and, over IPC, the scanning service's copy)
+                    clearEphemeral = {
+                        ephemeralRepository.clearAll()
+                        serviceConnection.clearEphemeralDetections()
+                    },
+                    // Service runtime data via IPC
+                    clearServiceMemory = {
+                        serviceConnection.clearSeenDevices()
+                        serviceConnection.clearCellularHistory()
+                        serviceConnection.clearSatelliteHistory()
+                        serviceConnection.clearErrors()
+                        serviceConnection.clearLearnedSignatures()
+                        serviceConnection.resetDetectionCount()
+                        // WiFi / RF anomaly lists hold SSIDs, BSSIDs and locations and are
+                        // not in the database
+                        serviceConnection.clearWifiRfAnomalies()
+                    }
+                )
+            )
+            if (failed.isNotEmpty()) {
+                Log.e("SettingsViewModel", "Wipe all data incomplete: $failed")
+            }
         }
     }
 }

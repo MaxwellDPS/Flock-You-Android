@@ -99,7 +99,8 @@ fun EspSnifferSettingsScreen(
         onIeee154Change = viewModel::setIeee154,
         onSubGhzChange = viewModel::setSubGhz,
         onNrf24Change = viewModel::setNrf24,
-        onAdapterChosenChange = viewModel::setAdapterChosen
+        onAdapterChosenChange = viewModel::setAdapterChosen,
+        firmwareGroup = { EspFirmwareGroup() }
     )
 }
 
@@ -116,7 +117,9 @@ internal fun EspSnifferSettingsContent(
     onIeee154Change: (Boolean) -> Unit,
     onSubGhzChange: (Boolean) -> Unit,
     onNrf24Change: (Boolean) -> Unit,
-    onAdapterChosenChange: (key: String, chosen: Boolean) -> Unit
+    onAdapterChosenChange: (key: String, chosen: Boolean) -> Unit,
+    /** The "Board firmware" group ([EspFirmwareGroup]); empty in previews. */
+    firmwareGroup: @Composable () -> Unit = {}
 ) {
     val advanced = LocalAdvancedMode.current
     // Lazy keys must be unique: one row per port
@@ -178,6 +181,8 @@ internal fun EspSnifferSettingsContent(
                     onAdapterChosenChange = onAdapterChosenChange
                 )
             }
+
+            item(key = "firmware", contentType = "group") { firmwareGroup() }
 
             item(key = "boards-header", contentType = "header") {
                 SectionHeader("Boards now")

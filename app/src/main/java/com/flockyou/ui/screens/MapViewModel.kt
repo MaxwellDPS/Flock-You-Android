@@ -14,6 +14,7 @@ import com.flockyou.data.DetectionSettingsRepository
 import com.flockyou.data.QuietTrackerPolicy
 import com.flockyou.data.quietedTrackerTypes
 import com.flockyou.service.ScanningServiceConnection
+import com.flockyou.ui.components.lastSeenAt
 import dagger.hilt.android.lifecycle.HiltViewModel
 import com.flockyou.detection.remoteid.RemoteIdSnapshot
 import kotlinx.coroutines.Dispatchers
@@ -72,7 +73,7 @@ data class MapLocationSummary(
 
 /** Sheet order: most severe first (by [ThreatLevel.severity]), then latest first. */
 internal val mapSheetOrder: Comparator<Detection> =
-    compareByDescending<Detection> { it.threatLevel.severity }.thenByDescending { it.timestamp }
+    compareByDescending<Detection> { it.threatLevel.severity }.thenByDescending { it.lastSeenAt() }
 
 /**
  * Quiet trackers on the map (rule: [QuietTrackerPolicy]).
@@ -315,7 +316,11 @@ class MapViewModel @Inject constructor(
                             list.filter { it.latitude != null && it.longitude != null }
                         }
                     } else {
-                        repository.detectionsWithLocation
+                        // Plus what the service holds in memory although the mode is off
+                        // (database unavailable); its list is empty otherwise
+                        combine(repository.detectionsWithLocation, serviceConnection.ephemeralDetections) { stored, memory ->
+                            mergeDetectionStores(stored, memory.filter { it.latitude != null && it.longitude != null })
+                        }
                     }
                 }
                 .collect { detections ->
@@ -364,11 +369,14 @@ class MapViewModel @Inject constructor(
                 TimeRange.CUSTOM -> {
                     val start = state.filterCustomStartTime ?: 0L
                     val end = state.filterCustomEndTime ?: Long.MAX_VALUE
-                    detection.timestamp in start..end
+                    // Seen at any time inside the range (first seen to last seen overlaps it)
+                    detection.timestamp <= end && detection.lastSeenTimestamp >= start
                 }
                 else -> {
+                    // By last seen, as the list does: a device first seen earlier and seen
+                    // again inside the range belongs on the map
                     val cutoff = System.currentTimeMillis() - (state.filterTimeRange.durationMs ?: 0L)
-                    detection.timestamp >= cutoff
+                    maxOf(detection.timestamp, detection.lastSeenTimestamp) >= cutoff
                 }
             }
 
@@ -503,7 +511,8 @@ class MapViewModel @Inject constructor(
         for (d in filtered) {
             if (d.latitude != null && d.longitude != null) {
                 locationCount++
-                if (latest == null || d.timestamp > latest.timestamp) latest = d
+                // Latest by last seen: where the most recent sighting was, not the newest row
+                if (latest == null || d.lastSeenAt() > latest.lastSeenAt()) latest = d
                 if (top == null || mapSheetOrder.compare(d, top) < 0) top = d
             }
         }

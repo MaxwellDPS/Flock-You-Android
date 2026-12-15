@@ -270,4 +270,28 @@ class QuietTrackerAlertTest {
         assertFalse("only once", QuietedTrackerLedger.takeIfQuieted("air-1"))
         assertFalse("never quieted, nothing to release", QuietedTrackerLedger.takeIfQuieted("air-2"))
     }
+
+    @Test
+    fun `hold-back is logged once per device per interval, not per sighting`() {
+        val t0 = 5_000_000L
+        assertTrue("first hold-back", QuietedTrackerLedger.markQuieted("air-1", t0))
+        // A burst of re-sightings, several per second
+        repeat(200) { assertFalse(QuietedTrackerLedger.markQuieted("air-1", t0 + it * 250L)) }
+        assertTrue("another device is logged on its own", QuietedTrackerLedger.markQuieted("tile-1", t0 + 1_000))
+        assertFalse(QuietedTrackerLedger.markQuieted("air-1", t0 + QuietedTrackerLedger.LOG_INTERVAL_MS - 1))
+        assertTrue("still held after the interval", QuietedTrackerLedger.markQuieted("air-1", t0 + QuietedTrackerLedger.LOG_INTERVAL_MS))
+        assertFalse(QuietedTrackerLedger.markQuieted("air-1", t0 + QuietedTrackerLedger.LOG_INTERVAL_MS + 1))
+    }
+
+    @Test
+    fun `hold-back is logged again after the alert was released, and stays releasable between log lines`() {
+        val t0 = 5_000_000L
+        assertTrue(QuietedTrackerLedger.markQuieted("air-1", t0))
+        assertFalse(QuietedTrackerLedger.markQuieted("air-1", t0 + 1_000))
+        assertTrue("an unlogged sighting keeps the id held", QuietedTrackerLedger.takeIfQuieted("air-1"))
+        // State changed (released, then quieted again): worth a line at once
+        assertTrue(QuietedTrackerLedger.markQuieted("air-1", t0 + 2_000))
+        // A clock that moved backwards does not silence the line for good
+        assertTrue(QuietedTrackerLedger.markQuieted("air-1", t0 - 60_000))
+    }
 }

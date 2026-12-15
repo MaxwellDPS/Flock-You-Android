@@ -512,6 +512,7 @@ cd flipper_app/esp32_firmware
 |--------|-----------|--------------|
 | **GINTBN Multi-Board** | UART | WiFi + Sub-GHz + nRF24 (all-in-one) |
 | ESP32-WROOM/WROVER | UART | WiFi scanning, BLE extended |
+| ESP32-C5 | UART | WiFi scanning on 2.4 and 5 GHz, BLE extended |
 | ESP8266 | UART | WiFi scanning (limited) |
 | CC1101 | SPI (via ESP32) | Extended Sub-GHz |
 | nRF24L01+ | SPI (via ESP32) | 2.4 GHz sniffer/injection |
@@ -537,6 +538,68 @@ Flipper GPIO Header:
 - Pin 16 (RX) ← ESP32 TX
 
 **Baud Rate:** 115,200
+
+### ESP32-C5 (dual-band)
+
+The ESP32-C5 scans 2.4 GHz and 5 GHz. Its GPIO numbering differs from the
+classic ESP32 (GPIO 16-22 do not exist), so both sketches switch pin maps
+when built for the C5:
+
+| Signal | Classic ESP32 | ESP32-C5 |
+|--------|---------------|----------|
+| UART RX (from Flipper pin 13 TX) | GPIO 16 | GPIO 4 |
+| UART TX (to Flipper pin 14 RX) | GPIO 17 | GPIO 5 |
+| SPI MOSI / MISO / SCK | 23 / 19 / 18 | 8 / 9 / 10 |
+| CC1101 CS / GDO0 / GDO2 | 5 / 4 / 2 | 6 / 0 / 1 |
+| nRF24 CSN / CE / IRQ | 15 / 22 / 21 | 23 / 24 / not connected |
+
+Build and flash with arduino-esp32 core 3.3.7. The sketch folder must have
+the sketch's name and hold the three headers. The C5 build links the NimBLE
+host for BLE scanning and does not fit the default 1.2 MB app slot, so it
+needs a larger app partition:
+
+```bash
+mkdir -p /tmp/flock_multiboard
+cp flipper_app/esp32_firmware/flock_multiboard.ino flipper_app/esp32_firmware/*.h /tmp/flock_multiboard/
+FQBN=esp32:esp32:esp32c5:CDCOnBoot=cdc,PartitionScheme=min_spiffs
+arduino-cli compile --fqbn $FQBN /tmp/flock_multiboard
+arduino-cli upload  --fqbn $FQBN -p /dev/cu.usbmodemXXXX /tmp/flock_multiboard
+```
+
+`CDCOnBoot=cdc` puts the log output and the USB test link on the C5's native
+USB port.
+
+What differs from the classic ESP32:
+
+- Network scans cover both bands and take about 10 s. Scans run in the
+  background, so pings and commands are answered while one is in progress.
+- The probe/deauth monitor hops 2.4 GHz channels 1-13 only. It can be parked
+  on one 5 GHz channel (36-177) with a fixed monitor channel.
+- BLE scanning goes through the NimBLE host instead of raw HCI. Commands,
+  limits and records are the same.
+
+Tested on an ESP32-C5 dev board over the USB test link (WiFi scan on both
+bands, monitor, BLE passive and active scan). Not tested: the UART pins
+against a Flipper, and the C5 pin map with a CC1101 or nRF24 attached.
+
+### Bench Test Without a Flipper
+
+Both sketches accept the UART protocol on their USB serial port too.
+`esp32_firmware/tools/esp32_radio_test.py` drives it from a computer and
+checks framing, every command's reply, scan results, the monitor, BLE scan
+bursts and reset:
+
+```bash
+python3 flipper_app/esp32_firmware/tools/esp32_radio_test.py /dev/cu.usbmodemXXXX --show-networks
+```
+
+Without `--active` the board transmits only what a normal WiFi scan
+transmits. `--active` adds one wildcard WiFi probe request and one active
+BLE scan burst.
+
+After the first valid frame arrives over USB, the firmware mirrors responses
+to USB and stops printing log text there until the next reset. The Flipper
+UART is unaffected.
 
 ### Multi-Board Internal Connections
 

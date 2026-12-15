@@ -127,15 +127,26 @@ internal object DetectionListFingerprint {
 /**
  * The coalescers of the detection pushes, one set per service instance.
  *
- * Windows. The two list messages carry up to [IpcPayloadLimits.MAX_DETECTIONS] detections,
- * up to [IpcPayloadLimits.MAX_JSON_CHARS] characters each (about 256 KB parcelled), so they
+ * Windows. The active list message carries up to [IpcPayloadLimits.MAX_DETECTIONS] detections,
+ * up to [IpcPayloadLimits.MAX_JSON_CHARS] characters (about 256 KB parcelled), and a change of
+ * the in-memory list is one or more chunks of up to [EphemeralSync.MAX_CHUNK_CHARS], so they
  * get the longest window; a list a couple of seconds behind is fine, and the alert itself is
  * raised by the service, not by the UI. The last-detection and refresh messages are small but
  * were sent once per re-sighting.
  */
 internal class DetectionIpcPushes(clock: () -> Long = System::currentTimeMillis) {
     val ephemeralList = IpcPushCoalescer(LIST_WINDOW_MS, clock)
-    val ephemeralDelivered = LastDelivered<DetectionListFingerprint.Value>()
+
+    /**
+     * What the clients hold of the in-memory list. It replaces the fingerprint the list push
+     * used to compare: an unchanged list plans to nothing, a changed one to its changed rows.
+     */
+    val ephemeralSync = EphemeralSyncPlanner<com.flockyou.data.model.Detection>(
+        epoch = java.util.UUID.randomUUID().mostSignificantBits,
+        idOf = { it.id },
+        signatureOf = EphemeralSyncWire::signature,
+        encode = EphemeralSyncWire::encodeRow
+    )
     val activeList = IpcPushCoalescer(LIST_WINDOW_MS, clock)
     val activeDelivered = LastDelivered<DetectionListFingerprint.Value>()
     val lastDetection = IpcPushCoalescer(LAST_DETECTION_WINDOW_MS, clock)

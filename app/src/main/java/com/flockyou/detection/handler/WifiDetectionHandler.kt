@@ -451,7 +451,7 @@ class WifiDetectionHandler @Inject constructor(
         // Where fleet-router BSSIDs are heard, before rate limiting, so a router travelling
         // with the user can be told from a fixed one (checkMacPrefix / VehicleWifiRules)
         val now = System.currentTimeMillis()
-        if (VehicleWifiRules.isFleetRouterOui(context.bssid)) {
+        if (VehicleWifiRules.isFleetRouterOui(context.bssid) || VehicleWifiRules.isEmergencyAgencySsid(context.ssid)) {
             fleetMobility.record(context.bssid, context.latitude, context.longitude, now)
         }
 
@@ -513,7 +513,14 @@ class WifiDetectionHandler @Inject constructor(
      * Check SSID against known surveillance patterns.
      */
     private fun checkSsidPattern(context: WifiDetectionContext, nearbyApCount: Int = 0): WifiDetectionResult? {
-        val pattern = DetectionPatterns.matchSsidPattern(context.ssid) ?: return null
+        // Police / fire / EMS vehicle router names (VehicleWifiRules). A corroborated match
+        // wins over the pattern table; a name-only one is used when no table pattern matches.
+        val emergency = VehicleWifiRules.emergencyVehicleVerdict(
+            context.ssid, context.bssid, fleetMobility.spreadMeters(context.bssid, context.timestamp)
+        )
+        val tablePattern = DetectionPatterns.matchSsidPattern(context.ssid)
+        val useEmergency = emergency != null && (emergency.corroborated || tablePattern == null)
+        val pattern = (if (useEmergency) emergency!!.toPattern() else tablePattern) ?: return null
 
         // Skip surveillance patterns if disabled
         if (!config.enableSurveillancePatterns && isSurveillanceDeviceType(pattern.deviceType)) {
@@ -538,7 +545,9 @@ class WifiDetectionHandler @Inject constructor(
             manufacturer = pattern.manufacturer,
             firmwareVersion = null,
             serviceUuids = null,
-            matchedPatterns = buildMatchedPatternsJson(listOf(pattern.description))
+            matchedPatterns = buildMatchedPatternsJson(
+                listOf(pattern.description) + (if (useEmergency) emergency!!.factors else emptyList())
+            )
         )
 
         val enrichedData = buildWifiSsidEnrichedData(

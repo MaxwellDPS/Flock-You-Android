@@ -635,6 +635,12 @@ class BleDetectionHandler @Inject constructor(
             return result
         }
 
+        // Priority 3b: Flock camera hardware by manufacturer data, GATT service or battery name
+        checkFlockHardware(context)?.let { result ->
+            lastDetectionTime[context.macAddress] = now
+            return result
+        }
+
         // Priority 4: Check device name patterns (includes Flipper Zero, hacking tools)
         context.deviceName?.let { name ->
             checkDeviceNamePattern(context, name)?.let { result ->
@@ -712,6 +718,14 @@ class BleDetectionHandler @Inject constructor(
         }
 
         Log.d(TAG, "BLE name pattern match -> ${pattern.deviceType}")
+
+        // A tracker identified by its name (Tile, SmartTag, Chipolo ...) is still a tracker:
+        // record the sighting and judge following, as for one identified by UUID or
+        // manufacturer data. Returning the plain name match here meant it never became
+        // TRACKER_FOLLOWING however many places it turned up at.
+        if (config.enableTrackerDetection && isConsumerTracker(pattern.deviceType)) {
+            return createNamedTrackerDetection(context, pattern)
+        }
 
         val detection = Detection(
             protocol = DetectionProtocol.BLUETOOTH_LE,
@@ -852,7 +866,7 @@ class BleDetectionHandler @Inject constructor(
     /**
      * Check if device type is a consumer tracker (AirTag, Tile, SmartTag, etc.)
      */
-    private fun isConsumerTracker(deviceType: DeviceType): Boolean {
+    internal fun isConsumerTracker(deviceType: DeviceType): Boolean {
         return deviceType in CONSUMER_TRACKER_TYPES
     }
 

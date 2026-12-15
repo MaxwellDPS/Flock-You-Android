@@ -108,11 +108,64 @@ class CrossDomainAnalyzerTest {
         assertNotEquals(stableCorrelationId("x", listOf("a", "b")), stableCorrelationId("x", listOf("a", "c")))
     }
 
+    /** A spatial cluster of three invented devices around [lat]. */
+    private fun clusterAt(tag: String, lat: Double) = listOf(
+        detection("$tag-1", DetectionProtocol.WIFI, DeviceType.ROGUE_AP, ThreatLevel.CRITICAL, lat = lat),
+        detection("$tag-2", DetectionProtocol.WIFI, DeviceType.ROGUE_AP, ThreatLevel.MEDIUM, lat = lat + 0.0002),
+        detection("$tag-3", DetectionProtocol.WIFI, DeviceType.ROGUE_AP, ThreatLevel.MEDIUM, lat = lat + 0.0004)
+    )
+
+    private suspend fun spatialCluster(detections: List<Detection>): CorrelatedThreat =
+        analyzer.analyzeCorrelations(detections).correlatedThreats
+            .single { it.correlationType == CorrelationType.SPATIAL_CLUSTERING }
+
     @Test
-    fun `correlation alert is offered once per id`() {
-        assertTrue(analyzer.shouldAlertForCorrelation("id-1"))
-        assertFalse(analyzer.shouldAlertForCorrelation("id-1"))
-        assertTrue(analyzer.shouldAlertForCorrelation("id-2"))
+    fun `spatial cluster alert is offered once while its members churn`() = runTest {
+        val first = spatialCluster(clusterAt("a", 40.0))
+        assertEquals(ThreatLevel.CRITICAL, first.combinedThreatLevel)
+        assertTrue(analyzer.shouldAlertForCorrelation(first))
+        assertFalse(analyzer.shouldAlertForCorrelation(first))
+
+        // Next pass: one device gone, another appeared - a different correlation id
+        val churned = spatialCluster(clusterAt("a", 40.0).drop(1) + detection(
+            "a-4", DetectionProtocol.WIFI, DeviceType.ROGUE_AP, ThreatLevel.CRITICAL, lat = 40.0001))
+        assertNotEquals(first.id, churned.id)
+        assertFalse(analyzer.shouldAlertForCorrelation(churned))
+
+        // The drive: all members new and a kilometre on, a minute later
+        val next = spatialCluster(clusterAt("b", 40.01))
+        assertNotEquals(first.id, next.id)
+        assertFalse("inside the cooldown", analyzer.shouldAlertForCorrelation(next))
+    }
+
+    @Test
+    fun `a new correlation type is offered while a cluster alert stands, and clear resets`() = runTest {
+        val cluster = spatialCluster(clusterAt("a", 40.0))
+        assertTrue(analyzer.shouldAlertForCorrelation(cluster))
+        val other = cluster.copy(id = "other", correlationType = CorrelationType.IMSI_CATCHER_COMBO)
+        assertTrue(analyzer.shouldAlertForCorrelation(other))
+        assertFalse(analyzer.shouldAlertForCorrelation(other))
+
+        analyzer.clear()
+        assertTrue(analyzer.shouldAlertForCorrelation(cluster))
+    }
+
+    @Test
+    fun `alert candidate takes the cluster centre, or the mean member position`() = runTest {
+        val cluster = spatialCluster(clusterAt("a", 40.0))
+        val candidate = cluster.toAlertCandidate()
+        assertEquals(setOf("a-1", "a-2", "a-3"), candidate.memberIds)
+        assertEquals(40.0002, candidate.latitude!!, 1e-6)
+        assertEquals(-75.0, candidate.longitude!!, 1e-6)
+
+        val noCentre = cluster.copy(metadata = null).toAlertCandidate()
+        assertEquals(40.0002, noCentre.latitude!!, 1e-6)
+        val noPositions = cluster.copy(
+            metadata = null,
+            detections = cluster.detections.map { it.copy(latitude = null, longitude = null) }
+        ).toAlertCandidate()
+        assertEquals(null, noPositions.latitude)
+        assertEquals(null, noPositions.longitude)
     }
 
     @Test

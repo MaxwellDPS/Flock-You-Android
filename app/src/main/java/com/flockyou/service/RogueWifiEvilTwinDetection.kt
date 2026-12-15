@@ -331,6 +331,15 @@ internal fun RogueWifiMonitor.collapseSameRadioSiblings(
 internal fun RogueWifiMonitor.isLikelyMeshNetwork(ssid: String, apDetails: List<ApDetails>): Boolean {
     if (apDetails.size < 3) return false  // Mesh typically has 3+ nodes
 
+    // The heuristics below (seen 3+ times, at most two OUIs, two bands) are also true of a
+    // dual-band home AP plus one rogue AP, and of a rogue that simply stays for three scans.
+    // An AP that does not fit the network it joined is never excused as a mesh node.
+    val outsider = findMeshOutsider(apDetails)
+    if (outsider != null) {
+        Log.d(TAG, "SSID has an AP that does not fit its established AP set - not treating as mesh")
+        return false
+    }
+
     // Check if most APs have been seen multiple times (established network)
     val allEstablished = apDetails.all { ap ->
         val history = networkHistory[ap.bssid]
@@ -355,6 +364,38 @@ internal fun RogueWifiMonitor.isLikelyMeshNetwork(ssid: String, apDetails: List<
     return allEstablished ||
            (hasRelatedOuis && apDetails.size >= 3) ||
            (hasMultipleBands && uniqueOuiCount <= 2)
+}
+
+/**
+ * The AP that rules out the mesh explanation for a same-SSID AP set, or null.
+ *
+ * A real mesh is one vendor's hardware (or was all there from the first sightings) and every
+ * node has the same security. An evil twin is somebody else's hardware turning up next to a
+ * network that was already there, often open so that clients join without the passphrase. So
+ * an AP is an outsider when either:
+ * - it is open or WEP while another AP of the SSID is protected, or
+ * - it was first seen more than [EVIL_TWIN_NEW_AP_AGE_MS] after the SSID's oldest AP (or has
+ *   no history at all while others do) and its OUI is not one the earlier APs use.
+ *
+ * A node of the same OUI added later, and a mixed-vendor set seen together from the start,
+ * are not outsiders, so those stay quiet as before. An outsider is not reported from here:
+ * the SSID just goes on to the signal and newcomer checks of [evaluateEvilTwin].
+ */
+internal fun RogueWifiMonitor.findMeshOutsider(apDetails: List<ApDetails>): ApDetails? {
+    val weak = setOf(BssidSiblings.SecurityClass.OPEN, BssidSiblings.SecurityClass.WEP)
+    val classes = apDetails.associateWith { BssidSiblings.securityClass(it.capabilities) }
+    if (classes.values.any { it == BssidSiblings.SecurityClass.PROTECTED }) {
+        classes.entries.firstOrNull { it.value in weak }?.let { return it.key }
+    }
+
+    val firstSeen = apDetails.associateWith { networkHistory[it.bssid]?.firstSeen }
+    val oldest = firstSeen.values.filterNotNull().minOrNull() ?: return null
+    val (established, late) = apDetails.partition { ap ->
+        val seen = firstSeen[ap]
+        seen != null && seen - oldest <= EVIL_TWIN_NEW_AP_AGE_MS
+    }
+    val establishedOuis = established.map { it.bssid.take(8) }.toSet()
+    return late.firstOrNull { it.bssid.take(8) !in establishedOuis }
 }
 
 /**

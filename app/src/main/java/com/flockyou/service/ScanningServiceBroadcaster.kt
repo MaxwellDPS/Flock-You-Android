@@ -32,9 +32,10 @@ private const val TAG = "ScanningService"
  * CopyOnWriteArrayList allows safe iteration while removing dead clients.
  */
 internal inline fun ScanningService.broadcastToClients(createMessage: () -> Message) {
-    if (ipcClients.isEmpty()) return
+    val clients = pushClients()
+    if (clients.isEmpty()) return
     val msg = createMessage()
-    for (client in ipcClients) {
+    for (client in clients) {
         try {
             // Create a copy of the message for each client
             val clientMsg = Message.obtain(msg)
@@ -47,20 +48,36 @@ internal inline fun ScanningService.broadcastToClients(createMessage: () -> Mess
 }
 
 /**
- * A send to an IPC client failed. Only a DeadObjectException means the client process is gone.
- * Other RemoteExceptions - notably TransactionTooLargeException from one oversized payload -
- * say nothing about the client's health; evicting on those permanently silenced a live UI,
- * because clients only register once (in onServiceConnected).
+ * A send to an IPC client failed. The client is dropped only when its process is really gone.
+ *
+ * A DeadObjectException alone does not say that: the platform also raises it for a small
+ * transaction that found no room in the receiver's Binder buffer ("remote process probably
+ * died, but this could also be caused by running out of binder buffer space"), which is what a
+ * frozen background UI process looks like. Evicting on that silenced a live UI until it
+ * registered again, and clients only register when they connect or ask for the state. Other
+ * RemoteExceptions - notably TransactionTooLargeException from one oversized payload - say
+ * nothing about the client's health either.
  */
 internal fun ScanningService.handleClientSendFailure(client: Messenger, e: RemoteException, what: Int? = null) {
-    if (e is android.os.DeadObjectException) {
+    val binderAlive = try {
+        client.binder.isBinderAlive
+    } catch (ignored: Exception) {
+        false
+    }
+    if (IpcClientEviction.shouldEvict(e is android.os.DeadObjectException, binderAlive)) {
         ipcClients.remove(client)
+        markIpcClientVisible(client)
         dropAndroidAutoClient(client)
         threadingMonitor.updateIpcClientCount(ipcClients.size)
         Log.d(TAG, "Removed dead IPC client (remaining: ${ipcClients.size})")
-    } else {
-        Log.w(TAG, "IPC send failed (message ${what ?: "?"}), keeping client registered: ${e.javaClass.simpleName}: ${e.message}")
+    } else if (IpcPayloadLimits.firstSendFailure(what ?: -1)) {
+        Log.w(TAG, "IPC send failed (message ${what ?: "?"}), keeping client registered: ${e.javaClass.simpleName} (logged once per message type)")
     }
+}
+
+/** When a failed send means the client is gone. Pure. */
+internal object IpcClientEviction {
+    fun shouldEvict(deadObjectException: Boolean, binderAlive: Boolean): Boolean = deadObjectException && !binderAlive
 }
 
 private enum class SendResult { OK, TOO_LARGE, DEAD }
@@ -98,10 +115,11 @@ internal fun ScanningService.sendBounded(client: Messenger, what: Int, build: (t
 
 /** [sendBounded] to every registered client; the payload is built once per variant. */
 internal fun ScanningService.broadcastBounded(what: Int, build: (truncated: Boolean) -> Bundle) {
-    if (ipcClients.isEmpty()) return
+    val clients = pushClients()
+    if (clients.isEmpty()) return
     val full = build(false)
     var truncated: Bundle? = null
-    for (client in ipcClients) {
+    for (client in clients) {
         if (trySend(client, what, full) == SendResult.TOO_LARGE) {
             val small = truncated ?: build(true).also { truncated = it }
             trySend(client, what, small)
@@ -241,7 +259,7 @@ private fun detectionsJson(detections: List<com.flockyou.data.model.Detection>, 
  * The lists are kept current by their own broadcasts and the periodic refreshes.
  */
 internal fun ScanningService.broadcastStateToClients() {
-    for (client in ipcClients) {
+    for (client in pushClients()) {
         try {
             sendBasicStateToClient(client)
         } catch (e: RemoteException) {
@@ -270,11 +288,14 @@ private fun sendBasicStateToClient(client: Messenger) {
 
 /**
  * Full sync for one client (MSG_REQUEST_STATE): basic state plus every data set.
+ *
+ * @param request the data of the client's request; it may name the in-memory detection list
+ *   the client holds (EphemeralSyncWire), which is then not sent again
  */
-internal fun ScanningService.sendStateToClient(client: Messenger) {
+internal fun ScanningService.sendStateToClient(client: Messenger, request: Bundle? = null) {
     try {
         sendBasicStateToClient(client)
-        sendAllDataToClient(client)
+        sendAllDataToClient(client, request)
     } catch (e: RemoteException) {
         Log.e(TAG, "Failed to send state to client", e)
         handleClientSendFailure(client, e)
@@ -284,7 +305,7 @@ internal fun ScanningService.sendStateToClient(client: Messenger) {
 /**
  * Send all complex data to a specific client.
  */
-internal fun ScanningService.sendAllDataToClient(client: Messenger) {
+internal fun ScanningService.sendAllDataToClient(client: Messenger, request: Bundle? = null) {
     Log.d(TAG, "sendAllDataToClient() starting")
     try {
         // List payloads are capped (IpcPayloadLimits) and each kind is sent on its own, so
@@ -336,7 +357,8 @@ internal fun ScanningService.sendAllDataToClient(client: Messenger) {
         broadcastBatteryState()
         broadcastServiceFlags()
         broadcastCorrelatedThreats()
-        broadcastEphemeralDetections(force = true)
+        // The whole in-memory list, unless the client says it already holds the current one
+        syncEphemeralDetectionsFor(request)
         // Android Auto reads only this list; without it a new client waited a full scan cycle
         broadcastActiveDetections()
     } catch (e: RemoteException) {
@@ -460,7 +482,7 @@ private var lastShannonStatsBroadcastMs = 0L
  * on every chunk read from the diag node; the periodic refresh sends the latest value.
  */
 internal fun ScanningService.broadcastShannonStatisticsThrottled() {
-    if (ipcClients.isEmpty()) return
+    if (pushClients().isEmpty()) return
     val now = android.os.SystemClock.elapsedRealtime()
     if (now - lastShannonStatsBroadcastMs < SHANNON_STATS_BROADCAST_MIN_INTERVAL_MS) return
     lastShannonStatsBroadcastMs = now
@@ -471,7 +493,7 @@ internal fun ScanningService.broadcastShannonStatisticsThrottled() {
  * Run [send] by the rule of [coalescer] ([IpcPushCoalescer]): now, once at the end of the
  * window, or not at all when a scheduled send already covers the request.
  */
-private fun ScanningService.coalesced(coalescer: IpcPushCoalescer, force: Boolean, send: () -> Unit) {
+internal fun ScanningService.coalesced(coalescer: IpcPushCoalescer, force: Boolean, send: () -> Unit) {
     when (val action = coalescer.request(force)) {
         IpcPushCoalescer.Action.SendNow -> send()
         is IpcPushCoalescer.Action.SendLater -> serviceScope.launch {
@@ -490,7 +512,7 @@ private fun ScanningService.coalesced(coalescer: IpcPushCoalescer, force: Boolea
  *   escalated detection keeps the default and is sent at once.
  */
 internal fun ScanningService.broadcastLastDetection(force: Boolean = true) {
-    if (ipcClients.isEmpty()) return
+    if (pushClients().isEmpty()) return
     coalesced(ipcPushes.lastDetection, force) {
         val json = ScanningServiceState.lastDetection.value?.let { ScanningServiceIpc.gson.toJson(it) }
         broadcastToClients {
@@ -513,7 +535,7 @@ internal fun ScanningService.broadcastLastDetection(force: Boolean = true) {
  *   actions, purges and new subsystem detections keep the default and are sent at once.
  */
 internal fun ScanningService.broadcastDetectionRefresh(force: Boolean = true) {
-    if (ipcClients.isEmpty()) return
+    if (pushClients().isEmpty()) return
     coalesced(ipcPushes.refresh, force) {
         broadcastToClients {
             Message.obtain(null, ScanningServiceIpc.MSG_DETECTION_REFRESH)
@@ -548,7 +570,7 @@ internal fun ScanningService.broadcastBoostStatus() {
  *   ([IpcPushCoalescer], [DetectionListFingerprint]).
  */
 internal fun ScanningService.broadcastActiveDetections(force: Boolean = true) {
-    if (ipcClients.isEmpty()) return
+    if (pushClients().isEmpty()) return
     coalesced(ipcPushes.activeList, force) {
         serviceScope.launch {
             try {
@@ -572,45 +594,6 @@ internal fun ScanningService.broadcastActiveDetections(force: Boolean = true) {
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Error broadcasting active detections", e)
-            }
-        }
-    }
-}
-
-/**
- * Push the in-memory detection list to IPC clients. The list lives only in this process, so
- * the UI process has no other way to see detections made in ephemeral mode.
- * Sends an empty list when in-memory storage is not in use so clients drop stale data.
- *
- * Unforced pushes (every detection and re-sighting) are coalesced with a trailing edge, so a
- * push requested inside the window is sent when it ends instead of being dropped, and are
- * skipped when the list did not change since the last push. Forced pushes are immediate.
- * The full list is also sent, forced, with the full sync of every scan cycle.
- */
-internal fun ScanningService.broadcastEphemeralDetections(force: Boolean = false) {
-    if (ipcClients.isEmpty()) return
-    coalesced(ipcPushes.ephemeralList, force) {
-        serviceScope.launch {
-            try {
-                // Snapshot and send under one lock: a later send never carries an older list
-                ipcPushes.ephemeralSendLock.withLock {
-                    val detections = if (useEphemeralStorage) {
-                        ephemeralRepository.getAllDetectionsSnapshot()
-                    } else {
-                        emptyList()
-                    }
-                    val fingerprint = DetectionListFingerprint.of(detections)
-                    if (!ipcPushes.ephemeralDelivered.shouldDeliver(fingerprint, force)) return@withLock
-                    broadcastBounded(ScanningServiceIpc.MSG_EPHEMERAL_DETECTIONS) { truncated ->
-                        Bundle().apply {
-                            putString(ScanningServiceIpc.KEY_EPHEMERAL_DETECTIONS_JSON, detectionsJson(detections, truncated))
-                        }
-                    }
-                }
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.e(TAG, "Error broadcasting ephemeral detections", e)
             }
         }
     }
@@ -652,7 +635,7 @@ internal fun ScanningService.broadcastErrorLog() {
  * Broadcast scan statistics to all registered IPC clients.
  */
 internal fun ScanningService.broadcastScanStats() {
-    if (ipcClients.isEmpty()) return
+    if (pushClients().isEmpty()) return
     val json = ScanningServiceIpc.gson.toJson(ScanningServiceState.scanStats.value)
     val configJson = ScanningServiceIpc.gson.toJson(ScanningServiceState.currentSettings.value)
     val learningMode = ScanningServiceState.learningModeEnabled.value
@@ -672,7 +655,7 @@ internal fun ScanningService.broadcastScanStats() {
  * This should be called whenever any subsystem status changes.
  */
 internal fun ScanningService.broadcastSubsystemStatus() {
-    if (ipcClients.isEmpty()) return
+    if (pushClients().isEmpty()) return
     broadcastToClients {
         Message.obtain(null, ScanningServiceIpc.MSG_SUBSYSTEM_STATUS).apply {
             data = Bundle().apply {
@@ -710,7 +693,7 @@ internal fun ScanningService.broadcastBatteryState() {
  * lives in [ServiceFlagsCodec].
  */
 internal fun ScanningService.broadcastServiceFlags() {
-    if (ipcClients.isEmpty()) return
+    if (pushClients().isEmpty()) return
     val flags = ServiceFlags(
         microphoneForegroundRefused = ScanningServiceState.microphoneForegroundRefused.value,
         databaseAvailable = ScanningServiceState.isDatabaseAvailable.value,
@@ -778,7 +761,7 @@ internal fun ScanningService.broadcastServiceFlagsThrottled() {
  * Broadcast detector health status to all IPC clients.
  */
 internal fun ScanningService.broadcastDetectorHealth() {
-    if (ipcClients.isEmpty()) return
+    if (pushClients().isEmpty()) return
     val healthJson = ScanningServiceIpc.gson.toJson(ScanningServiceState.detectorHealth.value)
     broadcastToClients {
         Message.obtain(null, ScanningServiceIpc.MSG_DETECTOR_HEALTH).apply {
@@ -793,7 +776,7 @@ internal fun ScanningService.broadcastDetectorHealth() {
  * Broadcast threading monitor data to all registered IPC clients.
  */
 internal fun ScanningService.broadcastThreadingData() {
-    if (ipcClients.isEmpty()) return
+    if (pushClients().isEmpty()) return
     val systemStateJson = ScanningServiceIpc.gson.toJson(threadingMonitor.systemState.value)
     val scannerStatesJson = ScanningServiceIpc.gson.toJson(threadingMonitor.scannerStates.value)
     val alertsJson = ScanningServiceIpc.gson.toJson(threadingMonitor.threadingAlerts.value)
@@ -814,7 +797,7 @@ internal fun ScanningService.broadcastThreadingData() {
  * Broadcast all data to IPC clients. Called periodically to keep clients in sync.
  */
 internal fun ScanningService.broadcastAllDataToClients() {
-    if (ipcClients.isEmpty()) return
+    if (pushClients().isEmpty()) return
     broadcastStateToClients()
     broadcastSeenBleDevices()
     broadcastSeenWifiNetworks()
@@ -860,7 +843,7 @@ internal fun ScanningService.broadcastAllSubsystemData() {
  * Broadcast correlation analysis results to connected IPC clients.
  */
 internal fun ScanningService.broadcastCorrelationResults(result: com.flockyou.ai.correlation.CorrelationAnalysisResult) {
-    if (ipcClients.isEmpty()) return
+    if (pushClients().isEmpty()) return
 
     try {
         broadcastBounded(ScanningServiceIpc.MSG_CORRELATION_RESULTS) { truncated ->
@@ -896,7 +879,7 @@ private fun correlatedThreatsJson(
  * Used for initial sync and to clear stale threats on the client once they age out.
  */
 internal fun ScanningService.broadcastCorrelatedThreats() {
-    if (ipcClients.isEmpty()) return
+    if (pushClients().isEmpty()) return
     try {
         val threats = crossDomainAnalyzer.correlatedThreats.value
         broadcastBounded(ScanningServiceIpc.MSG_CORRELATION_RESULTS) { truncated ->

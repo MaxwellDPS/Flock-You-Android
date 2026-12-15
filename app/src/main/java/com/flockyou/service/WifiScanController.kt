@@ -153,6 +153,11 @@ internal class WifiScanController(
 
         /** Carried in [SubsystemStatus.Paused]; the UI wording is in WifiIdleStatusText. */
         const val IDLE_PAUSE_REASON = "device idle"
+
+        /** Error log / status codes of a failed scan: throttled by Android, failed otherwise. */
+        const val CODE_SCAN_THROTTLED = -2
+        const val CODE_SCAN_FAILED = -3
+        val SCAN_FAILURE_CODES = setOf(CODE_SCAN_THROTTLED, CODE_SCAN_FAILED)
     }
 
     private val pacer = WifiScanPacer()
@@ -479,17 +484,17 @@ internal class WifiScanController(
 
         if (throttled) {
             ScanningServiceState.wifiStatus.value =
-                SubsystemStatus.Error(-2, "Throttled by Android (next scan in ${nextInSec}s)")
+                SubsystemStatus.Error(CODE_SCAN_THROTTLED, "Throttled by Android (next scan in ${nextInSec}s)")
         } else {
             ScanningServiceState.wifiStatus.value =
-                SubsystemStatus.Error(-3, "WiFi scan failed (not throttling), retry in ${nextInSec}s")
+                SubsystemStatus.Error(CODE_SCAN_FAILED, "WiFi scan failed (not throttling), retry in ${nextInSec}s")
         }
 
         if (now - lastFailureLogTime > ERROR_LOG_INTERVAL_MS) {
             lastFailureLogTime = now
             if (throttled) {
                 service.logError(
-                    "WiFi", -2,
+                    "WiFi", CODE_SCAN_THROTTLED,
                     "WiFi scan throttled: Android limits apps to ${WifiScanPacer.THROTTLE_MAX_REQUESTS} scans " +
                         "per 2 minutes. Next attempt in ${nextInSec}s. To lift the limit, turn off " +
                         "\"Wi-Fi scan throttling\" in Developer options.",
@@ -497,7 +502,7 @@ internal class WifiScanController(
                 )
             } else {
                 service.logError(
-                    "WiFi", -3,
+                    "WiFi", CODE_SCAN_FAILED,
                     "WiFi scan failed (not throttling - scan throttling is off). Next attempt in ${nextInSec}s.",
                     recoverable = true
                 )
@@ -572,6 +577,16 @@ internal class WifiScanController(
         idlePolicy.onScanSuccess()
         pacer.recordSuccess()
         val now = System.currentTimeMillis()
+
+        // Scanning works again: the failure entries written since the last success describe
+        // a condition that is over. Without this one transient failure (a scan the chip
+        // refused while it was busy) stayed in the error log, and on Home as "1 issue", until
+        // the user cleared it. A scanner that keeps failing never gets here and keeps its
+        // entry. Re-arm the log limiter so a new failure streak is reported at once.
+        if (lastFailureLogTime != 0L) {
+            lastFailureLogTime = 0L
+            service.resolveErrors("WiFi", SCAN_FAILURE_CODES)
+        }
 
         ScanningServiceState.wifiStatus.value = SubsystemStatus.Active
         service.serviceScope.launch { onResultsAvailable() }

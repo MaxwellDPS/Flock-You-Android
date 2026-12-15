@@ -386,7 +386,7 @@ class FlipperBluetoothClient(private val context: Context) {
                 _connectionState.value = FlipperConnectionState.ERROR
                 return@synchronized null
             }
-            Log.i(TAG, "Connecting to Flipper at $deviceAddress")
+            Log.i(TAG, "Connecting to Flipper over Bluetooth")
             val newGatt = device.connectGatt(context, false, gattCallback, BluetoothDevice.TRANSPORT_LE)
             if (newGatt == null) {
                 _lastError.value = "Could not open a Bluetooth connection"
@@ -798,10 +798,8 @@ class FlipperBluetoothClient(private val context: Context) {
                 val name = scanResultName(result)
                 val hasSerial = hasFlipperSerialService(result)
 
-                // Debug: log devices with names or the Flipper serial service
-                if (name != null || hasSerial) {
-                    Log.d(TAG, "BLE scan found: '$name' (${device.address}) RSSI: ${result.rssi} hasSerial: $hasSerial")
-                }
+                // No names or addresses in the log: this scan sees every nearby device,
+                // not only Flippers
 
                 // Likely a Flipper: Flipper name pattern, or the Flipper serial service in the advertisement
                 val isLikelyFlipper = isFlipperDevice(name) || (hasSerial && name != null)
@@ -814,7 +812,6 @@ class FlipperBluetoothClient(private val context: Context) {
                 } else {
                     "$name (select if Flipper)"
                 }
-                Log.i(TAG, "Found BLE device: $displayName (${device.address}) isFlipper=$isLikelyFlipper")
 
                 val discovered = DiscoveredFlipperDevice(
                     address = device.address,
@@ -833,7 +830,7 @@ class FlipperBluetoothClient(private val context: Context) {
                 }
                 _discoveredDevices.value = currentList.sortedByDescending { it.rssi }
 
-                Log.d(TAG, "Found Flipper device: ${discovered.name} (${discovered.address}) RSSI: ${discovered.rssi}")
+Log.d(TAG, "Device list updated: ${currentList.size} entries, isFlipper=$isLikelyFlipper")
             }
 
             override fun onScanFailed(errorCode: Int) {

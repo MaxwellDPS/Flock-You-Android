@@ -67,6 +67,16 @@ object DetectionConstants {
         /** Google manufacturer ID (used in Fast Pair) */
         const val MANUFACTURER_ID_GOOGLE = 0x00E0
 
+        /**
+         * XUNTONG: the company identifier in the manufacturer data of the Penguin external
+         * battery pack that powers Flock Safety cameras. Bluetooth SIG company identifier
+         * 0x09C8 = "XUNTONG" (bitbucket.org/bluetooth-SIG/public: assigned_numbers/
+         * company_identifiers/company_identifiers.yaml, checked 2026-12-12). Use as a Flock
+         * signature: github.com/colonelpanichacks/flock-you, main.cpp `FY_BLE_MFG_XUNTONG` and
+         * datasets/firmware_derived_signatures.md (commit 1e814bc, read 2026-12-12).
+         */
+        const val MANUFACTURER_ID_XUNTONG = 0x09C8
+
         // --- Flipper Zero BLE spam detection ---
         // Thresholds tuned to reduce false positives in busy BLE environments
         // (malls, airports, conferences, etc.)

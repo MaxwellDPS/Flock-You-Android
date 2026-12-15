@@ -25,12 +25,27 @@ import com.flockyou.data.model.Detection
 internal object QuietedTrackerLedger {
     private const val MAX_IDS = 500
 
-    private val ids = object : LinkedHashMap<String, Boolean>(64, 0.75f, false) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Boolean>?) = size > MAX_IDS
+    /** A device whose alerts stay held back is logged again after this long, not per sighting. */
+    const val LOG_INTERVAL_MS = 10 * 60_000L
+
+    /** Quieted id -> when the hold-back was last logged. */
+    private val ids = object : LinkedHashMap<String, Long>(64, 0.75f, false) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>?) = size > MAX_IDS
     }
 
-    /** The alert of this detection was not raised because it was a quieted tracker. */
-    fun markQuieted(id: String) = synchronized(ids) { ids[id] = true }
+    /**
+     * The alert of this detection was not raised because it was a quieted tracker.
+     *
+     * @return true when this is worth a log line: the first hold-back of this id (or the first
+     *   since its alert was released), or [LOG_INTERVAL_MS] since the last line for it
+     */
+    fun markQuieted(id: String, now: Long = System.currentTimeMillis()): Boolean = synchronized(ids) {
+        val lastLogged = ids[id]
+        // A clock that moved backwards counts as due
+        val due = lastLogged == null || now - lastLogged !in 0 until LOG_INTERVAL_MS
+        if (due) ids[id] = now
+        due
+    }
 
     /** True once per quieted id: the caller now raises the alert that was held back. */
     fun takeIfQuieted(id: String): Boolean = synchronized(ids) { ids.remove(id) != null }

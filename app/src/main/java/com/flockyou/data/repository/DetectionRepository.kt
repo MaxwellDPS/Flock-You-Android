@@ -139,15 +139,24 @@ class DetectionRepository @Inject constructor(
         // 2. Try existing match strategies (MAC, SSID)
         val existingByMac = detection.macAddress?.let { detectionDao.getUpsertMatchByMac(it, testMode) }
         val existingBySsid = if (existingByMac == null) {
-            detection.ssid?.let { detectionDao.getUpsertMatchBySsid(it, testMode) }
+            DetectionUpsertPolicy.ssidIdentity(detection)?.let { detectionDao.getUpsertMatchBySsid(it, testMode) }
         } else null
 
         // 3. Try service UUID match for BLE devices
         // Not for BLE sightings with an address: a shared UUID (e.g. every Tile's) is no identity
         val existingByServiceUuid = if (existingByMac == null && existingBySsid == null &&
             !com.flockyou.detection.framework.BleIdentityPolicy.requiresExactAddressMatch(detection)) {
-            detection.serviceUuids?.split(",")?.firstOrNull()?.trim()?.takeIf { it.isNotEmpty() }
-                ?.let { detectionDao.getUpsertMatchByServiceUuid(it, testMode) }
+            // Same device type, seen within the window, and never on a family-wide UUID alone
+            DetectionUpsertPolicy.serviceUuidIdentity(detection)?.let { uuid ->
+                val candidates = detectionDao.getUpsertCandidatesByServiceUuid(
+                    serviceUuid = uuid,
+                    deviceType = detection.deviceType.name,
+                    since = DetectionUpsertPolicy.sightingTime(detection) -
+                        DetectionUpsertPolicy.SERVICE_UUID_MATCH_WINDOW_MS,
+                    testMode = testMode
+                )
+                DetectionUpsertPolicy.serviceUuidMatch(detection, candidates)
+            }
         } else null
 
         // 4. Try composite key match as fallback

@@ -295,12 +295,7 @@ private fun PrivacyConfirmDialog(
     when (pending) {
         PendingConfirm.EPHEMERAL_ON -> ConfirmDialog(
             title = "Enable ephemeral mode?",
-            message = "This permanently deletes the saved history: detections, recorded drone flights, " +
-                "cell tower history, remembered Wi-Fi network fingerprints, tyre sensor history and " +
-                "device integrity events. From now on all of that is kept in memory only and is " +
-                "lost when the service restarts. Saved places keep what they have learned but " +
-                "learn nothing new, scan capture is not available, and microphone / camera use is " +
-                "notified but not listed.\n\nThis cannot be undone.",
+            message = com.flockyou.ui.components.EphemeralModeText.ENABLE_DIALOG,
             confirmLabel = "Delete history and enable",
             onConfirm = onConfirm,
             onDismiss = onDismiss,

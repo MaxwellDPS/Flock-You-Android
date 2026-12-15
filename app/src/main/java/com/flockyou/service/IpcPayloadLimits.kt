@@ -69,6 +69,11 @@ internal object IpcPayloadLimits {
 
     private val tooLargeLogged: MutableSet<Int> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
+    private val sendFailureLogged: MutableSet<Int> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+    /** True the first time a send of [messageType] fails with the client kept (log once, not per push). */
+    fun firstSendFailure(messageType: Int): Boolean = sendFailureLogged.add(messageType)
+
     /** True the first time [messageType] is reported too large in this process (log once). */
     fun firstTooLarge(messageType: Int): Boolean = tooLargeLogged.add(messageType)
 }

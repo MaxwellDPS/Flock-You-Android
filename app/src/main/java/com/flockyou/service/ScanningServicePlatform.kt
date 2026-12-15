@@ -122,7 +122,8 @@ internal fun ScanningService.buildStatusText(): String = ScanningStatusText.buil
         ScanningServiceState.wifiMonitorStatus.value, WifiMonitorGate.ownsRadio
     ),
     snifferBoards = ScanningServiceState.espSnifferStatus.value.boards.count { it.capturing },
-    activeConfirmOn = ActiveConfirmState.gateOpen
+    activeConfirmOn = ActiveConfirmState.gateOpen,
+    batterySaverOn = try { powerManager.isPowerSaveMode } catch (e: Exception) { false }
 )
 
 /**
@@ -268,7 +269,13 @@ internal fun ScanningService.microphoneWorkEnabled(): Boolean =
         hasAudioPermissions()
 
 private fun ScanningService.startForegroundWithTypes(notification: Notification, wantMicrophone: Boolean): Boolean {
-    for (mask in ForegroundServiceTypes.attempts(Build.VERSION.SDK_INT, wantMicrophone)) {
+    // Types the service runs with right now (0 when it is not in the foreground)
+    val heldMask = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        try { foregroundServiceType } catch (e: Exception) { ForegroundServiceTypes.NONE }
+    } else {
+        ForegroundServiceTypes.NONE
+    }
+    for (mask in ForegroundServiceTypes.attempts(Build.VERSION.SDK_INT, wantMicrophone, heldMask)) {
         try {
             if (mask == ForegroundServiceTypes.NONE || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
                 startForeground(NOTIFICATION_ID, notification)
@@ -282,6 +289,19 @@ private fun ScanningService.startForegroundWithTypes(notification: Notification,
             // ForegroundServiceStartNotAllowedException (microphone from BOOT_COMPLETED)
             Log.w(TAG, "Foreground service type 0x${Integer.toHexString(mask)} refused: ${e.message}")
         }
+    }
+    if (ForegroundServiceTypes.keepHeldOnRefusal(Build.VERSION.SDK_INT, wantMicrophone, heldMask)) {
+        // Already in the foreground with the microphone type, and re-promotion with it is not
+        // allowed from the app's current state. Do not downgrade: keep the types we hold and
+        // only refresh the notification.
+        Log.i(TAG, "Keeping foreground service types 0x${Integer.toHexString(heldMask)} (microphone re-promotion refused)")
+        try {
+            getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification)
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not refresh the service notification: ${e.message}")
+        }
+        reportMicrophoneForegroundState(wantMicrophone, granted = true)
+        return true
     }
     Log.e(TAG, "No foreground service type accepted")
     return false
