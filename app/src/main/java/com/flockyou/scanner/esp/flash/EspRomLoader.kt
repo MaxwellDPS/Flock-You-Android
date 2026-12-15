@@ -41,7 +41,13 @@ class EspRomLoader(
         private const val ERASE_TIMEOUT_MS_PER_MB = 40_000L
         private const val MD5_TIMEOUT_MS_PER_MB = 8_000L
         private const val WRITE_BLOCK_ATTEMPTS = 3
-        private const val READ_SLICE_MS = 50
+        private const val READ_SLICE_MS = 200
+        /** Longest [flushInput] keeps reading from a port that never falls silent. */
+        private const val FLUSH_LIMIT_MS = 1_000L
+
+        // esptool/targets/esp32.py, get_chip_spi_pads: eFuse block 0 words 5 and 3
+        private const val ESP32_EFUSE_RDATA5_REG = 0x3FF5A014L
+        private const val ESP32_EFUSE_RDATA3_REG = 0x3FF5A00CL
 
         // esptool/targets/esp32.py: eFuse block 0 read registers
         private const val ESP32_EFUSE_CRYPT_CNT_REG = 0x3FF5A000L
@@ -57,11 +63,15 @@ class EspRomLoader(
     private val pending = ArrayDeque<EspRomResponse>()
     private val buffer = ByteArray(4096)
 
-    /** Drops everything received so far (boot text, late answers). */
+    /**
+     * Drops everything received so far (boot text, late answers). Bounded in time: a board
+     * that keeps sending (a boot loop, an application still streaming) must not hold it up.
+     */
     fun flushInput() {
         pending.clear()
         decoder.reset()
-        while (transport.read(buffer, 1) > 0) { /* discard */ }
+        val deadline = clock() + FLUSH_LIMIT_MS
+        while (transport.read(buffer, 1) > 0 && clock() < deadline) { /* discard */ }
     }
 
     private fun nextResponse(deadline: Long): EspRomResponse? {
@@ -140,9 +150,10 @@ class EspRomLoader(
     fun readRegister(address: Long): Long =
         userError { checked("read a register", EspRomProtocol.READ_REG, EspRomProtocol.words(address)).value }
 
-    fun writeRegister(address: Long, value: Long) {
+    /** Writes the bits of [value] selected by [mask]. */
+    fun writeRegister(address: Long, value: Long, mask: Long = 0xFFFFFFFFL) {
         userError {
-            checked("write a register", EspRomProtocol.WRITE_REG, EspRomProtocol.words(address, value, 0xFFFFFFFFL, 0))
+            checked("write a register", EspRomProtocol.WRITE_REG, EspRomProtocol.words(address, value, mask, 0))
         }
     }
 
@@ -207,9 +218,24 @@ class EspRomLoader(
         writeRegister(registers.swdWriteProtect, 0)
     }
 
-    /** Connects the ROM to the default SPI flash pins. */
-    fun attachFlash() {
-        userError { checked("reach its flash chip", EspRomProtocol.SPI_ATTACH, ByteArray(8)) }
+    /**
+     * Connects the ROM to the SPI flash: the default pins, except on an ESP32 whose eFuses
+     * name other pins (modules with the flash inside the chip package), which the ROM does
+     * not attach by itself (esptool `attach_flash`: "ROM doesn't attach in-package flash chips").
+     */
+    fun attachFlash(chip: EspChip) {
+        var pins = 0L
+        if (chip == EspChip.ESP32) {
+            val word5 = readRegister(ESP32_EFUSE_RDATA5_REG)
+            val clk = word5 and 0x1F
+            val q = (word5 shr 5) and 0x1F
+            val d = (word5 shr 10) and 0x1F
+            val cs = (word5 shr 15) and 0x1F
+            val hd = (readRegister(ESP32_EFUSE_RDATA3_REG) shr 4) and 0x1F
+            pins = (hd shl 24) or (cs shl 18) or (d shl 12) or (q shl 6) or clk
+        }
+        // The pin word, then the ROM's "is legacy" byte and three reserved bytes
+        userError { checked("reach its flash chip", EspRomProtocol.SPI_ATTACH, EspRomProtocol.words(pins, 0)) }
     }
 
     /** Tells the ROM how big the flash is (64 KiB blocks, 4 KiB sectors, 256-byte pages). */

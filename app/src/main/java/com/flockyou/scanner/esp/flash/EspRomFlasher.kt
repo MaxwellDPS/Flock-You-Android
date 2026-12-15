@@ -48,7 +48,7 @@ class EspRomFlasher(private val loader: EspRomLoader) {
                 throw EspFlashException("The firmware does not fit the flash size it was built for")
             }
         }
-        loader.attachFlash()
+        loader.attachFlash(chip)
         loader.setFlashSize(flashSizeBytes)
 
         var done = 0

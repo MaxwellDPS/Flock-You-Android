@@ -191,8 +191,48 @@ class EspRomLoaderTest {
         val l = loader(rom)
         assertTrue(l.sync())
         rom.listening = false
-        assertThrows(EspFlashException::class.java) { l.attachFlash() }
+        assertThrows(EspFlashException::class.java) { l.attachFlash(EspChip.ESP32_C5) }
         assertNull(l.securityInfo())
+    }
+
+    @Test
+    fun `an ESP32 with its flash on other pins is attached with the pins from its eFuses`() {
+        // esptool get_chip_spi_pads: clk, q, d, cs in word 5 (5 bits each), hd in word 3 bits 4..8
+        val rom = FakeEspRom(chipId = null).apply {
+            registers[0x3FF5A014] = 6L or (17L shl 5) or (8L shl 10) or (16L shl 15)
+            registers[0x3FF5A00C] = 11L shl 4
+        }
+        loader(rom).attachFlash(EspChip.ESP32)
+        val request = rom.requestsOf(EspRomProtocol.SPI_ATTACH).single()
+        assertEquals(8 + 8, request.size)
+        // esptool _define_spi_conn: (hd << 24) | (cs << 18) | (d << 12) | (q << 6) | clk
+        assertEquals((11L shl 24) or (16L shl 18) or (8L shl 12) or (17L shl 6) or 6L, EspRomProtocol.u32(request, 8))
+        assertEquals(0L, EspRomProtocol.u32(request, 12))
+        // Other chips: always the default pins, whatever those addresses hold
+        val c5 = FakeEspRom().apply { registers[0x3FF5A014] = 0x1234 }
+        loader(c5).attachFlash(EspChip.ESP32_C5)
+        assertEquals(0L, EspRomProtocol.u32(c5.requestsOf(EspRomProtocol.SPI_ATTACH).single(), 8))
+    }
+
+    @Test
+    fun `a register write can be limited to some bits`() {
+        val rom = FakeEspRom()
+        loader(rom).writeRegister(EspChip.ESP32_S3.forceDownloadBootRegister!!, 0, mask = 0x1)
+        val request = rom.requestsOf(EspRomProtocol.WRITE_REG).single()
+        assertEquals(0x6000812CL, EspRomProtocol.u32(request, 8))
+        assertEquals(0x1L, EspRomProtocol.u32(request, 16))
+    }
+
+    @Test
+    fun `flushing a port that never falls silent ends`() {
+        val rom = object : com.flockyou.scanner.esp.EspTransport {
+            var now = 0L
+            override fun read(buffer: ByteArray, timeoutMs: Int): Int { now += 10; buffer[0] = 0x55; return 1 }
+            override fun write(data: ByteArray) {}
+            override fun close() {}
+        }
+        EspRomLoader(rom, { rom.now }, { rom.now += it }).flushInput()
+        assertTrue(rom.now in 1_000..1_100)
     }
 
     @Test

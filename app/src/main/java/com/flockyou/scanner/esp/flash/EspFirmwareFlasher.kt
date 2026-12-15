@@ -1,12 +1,15 @@
 package com.flockyou.scanner.esp.flash
 
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
 import android.os.Build
 import android.util.Log
+import androidx.core.content.ContextCompat
 import com.flockyou.data.EspSnifferSettingsRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
@@ -28,7 +31,8 @@ sealed class EspFlashState {
     object Idle : EspFlashState()
     /** [fraction] is null while there is nothing to measure (waiting, erasing). */
     data class Working(val message: String, val fraction: Float? = null) : EspFlashState()
-    data class Done(val chip: String, val version: String) : EspFlashState()
+    /** [note] is something the user still has to do, or null. */
+    data class Done(val chip: String, val version: String, val note: String? = null) : EspFlashState()
     data class Failed(val message: String) : EspFlashState()
 }
 
@@ -68,8 +72,12 @@ class EspFirmwareFlasher @Inject constructor(
         /** Espressif's USB vendor id (USB-IF vendor list; ESP-IDF `USB_ESPRESSIF_VID`). */
         private const val ESPRESSIF_VENDOR_ID = 0x303A
 
-        /** Longest a write may keep the scanning service away from the boards. */
-        private const val PAUSE_MS = 10 * 60_000L
+        /**
+         * How far ahead the scanning service is kept away from the boards. Renewed while a
+         * write is making progress, so it only runs out if this process dies or hangs.
+         */
+        private const val PAUSE_MS = 5 * 60_000L
+        private const val PAUSE_RENEW_MS = 60_000L
         /** Time the scanning service gets to close its port after the pause is written. */
         private const val RELEASE_WAIT_MS = 1_500L
         private const val PERMISSION_WAIT_MS = 60_000L
@@ -104,6 +112,19 @@ class EspFirmwareFlasher @Inject constructor(
     private val settings = EspSnifferSettingsRepository(appContext)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var job: Job? = null
+
+    @Volatile private var pauseSetAt = 0L
+    /** Device name the user refused in the system dialog, until the next request. */
+    @Volatile private var refusedDevice: String? = null
+
+    private val permissionReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false) == false) {
+                @Suppress("DEPRECATION")
+                refusedDevice = intent.getParcelableExtra<UsbDevice>(UsbManager.EXTRA_DEVICE)?.deviceName ?: ""
+            }
+        }
+    }
 
     private val _state = MutableStateFlow<EspFlashState>(EspFlashState.Idle)
     val state: StateFlow<EspFlashState> = _state
@@ -146,8 +167,11 @@ class EspFirmwareFlasher @Inject constructor(
         if (job?.isActive == true) return
         _state.value = EspFlashState.Working("Getting ready")
         job = scope.launch {
+            ContextCompat.registerReceiver(
+                appContext, permissionReceiver, IntentFilter(ACTION_USB_PERMISSION), ContextCompat.RECEIVER_NOT_EXPORTED
+            )
             val outcome = try {
-                settings.setFlashPause(System.currentTimeMillis() + PAUSE_MS)
+                renewPause(force = true)
                 delay(RELEASE_WAIT_MS)
                 write(deviceName)
             } catch (e: EspFlashException) {
@@ -159,6 +183,7 @@ class EspFirmwareFlasher @Inject constructor(
                 Log.w(TAG, "Firmware write failed", e)
                 EspFlashState.Failed("Writing the firmware failed (${e.message ?: e.javaClass.simpleName})")
             } finally {
+                try { appContext.unregisterReceiver(permissionReceiver) } catch (_: Exception) {}
                 withContext(NonCancellable) { settings.setFlashPause(0) }
             }
             _state.value = outcome
@@ -167,6 +192,14 @@ class EspFirmwareFlasher @Inject constructor(
 
     private fun step(message: String, fraction: Float? = null) {
         _state.value = EspFlashState.Working(message, fraction)
+    }
+
+    private suspend fun renewPause(force: Boolean = false) {
+        val now = System.currentTimeMillis()
+        if (force || now - pauseSetAt >= PAUSE_RENEW_MS) {
+            pauseSetAt = now
+            settings.setFlashPause(now + PAUSE_MS)
+        }
     }
 
     private suspend fun write(deviceName: String): EspFlashState {
@@ -178,6 +211,9 @@ class EspFirmwareFlasher @Inject constructor(
         val before = manager.deviceList.orEmpty().keys.toSet()
 
         var link = open(manager, device)
+        // Set once the chip sits in its bootloader: from then on it must be restarted on
+        // every way out, or a refused board would stay there until someone presses RESET
+        var inBootloader = false
         try {
             var loader = EspRomLoader(link)
             step("Looking for the board's bootloader")
@@ -201,6 +237,8 @@ class EspFirmwareFlasher @Inject constructor(
                 }
             }
             if (!ready) throw EspFlashException(BOOT_BUTTON_HELP)
+            inBootloader = true
+            renewPause()
 
             step("Identifying the chip")
             val chip = loader.identify()
@@ -211,7 +249,12 @@ class EspFirmwareFlasher @Inject constructor(
             }
             if (ownUsbPort) chip.watchdogs?.let { loader.disableWatchdogs(it) }
 
+            var renewAt = System.currentTimeMillis() + PAUSE_RENEW_MS
             EspRomFlasher(loader).flash(chip, target.flashSizeBytes, images) { p ->
+                if (System.currentTimeMillis() >= renewAt) {
+                    renewAt = System.currentTimeMillis() + PAUSE_RENEW_MS
+                    scope.launch { renewPause(force = true) }
+                }
                 val fraction = if (p.totalBytes > 0) p.doneBytes.toFloat() / p.totalBytes else null
                 when (p.step) {
                     EspFlashStep.CHECKING -> step("Checking the ${p.image} on the ${chip.displayName}", fraction)
@@ -222,12 +265,28 @@ class EspFirmwareFlasher @Inject constructor(
             }
 
             step("Restarting the board", 1f)
-            // The chip leaves the bus as it restarts; a failure here does not undo the write
-            try { EspResetSequence.run(EspResetSequence.restart(ownUsbPort), link) } catch (_: Exception) {}
-            return EspFlashState.Done(chip.displayName, manifest.version)
+            inBootloader = false
+            restart(loader, link, chip, ownUsbPort)
+            val note = if (chip.firmwareUsesOwnUsbPort && !ownUsbPort) {
+                "This firmware talks over the chip's own USB port: move the cable to the board's other " +
+                    "USB socket (often marked USB) to use it."
+            } else null
+            return EspFlashState.Done(chip.displayName, manifest.version, note)
         } finally {
+            if (inBootloader) restart(EspRomLoader(link), link, null, ownUsbPort)
             link.close()
         }
+    }
+
+    /**
+     * Restarts the chip into whatever firmware it holds. The chip leaves the bus as it
+     * restarts, so nothing here may fail the write that came before.
+     */
+    private fun restart(loader: EspRomLoader, link: EspFlashUsbLink, chip: EspChip?, ownUsbPort: Boolean) {
+        if (ownUsbPort) {
+            try { chip?.forceDownloadBootRegister?.let { loader.writeRegister(it, 0, mask = 0x1) } } catch (_: Exception) {}
+        }
+        try { EspResetSequence.run(EspResetSequence.restart(ownUsbPort), link) } catch (_: Exception) {}
     }
 
     /** Opens the device, asking the user for the USB permission first if needed. */
@@ -237,10 +296,13 @@ class EspFirmwareFlasher @Inject constructor(
             val intent = Intent(ACTION_USB_PERMISSION).setPackage(appContext.packageName)
             // Mutable: the system adds the device and the user's answer to the intent
             val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
+            refusedDevice = null
             manager.requestPermission(device, PendingIntent.getBroadcast(appContext, 0, intent, flags))
             val deadline = System.currentTimeMillis() + PERMISSION_WAIT_MS
             while (!manager.hasPermission(device)) {
-                if (System.currentTimeMillis() > deadline) throw EspFlashException("The USB device was not allowed")
+                if (refusedDevice != null || System.currentTimeMillis() > deadline) {
+                    throw EspFlashException("The USB device was not allowed.")
+                }
                 if (manager.deviceList?.containsKey(device.deviceName) != true) {
                     throw EspFlashException("The board was unplugged")
                 }

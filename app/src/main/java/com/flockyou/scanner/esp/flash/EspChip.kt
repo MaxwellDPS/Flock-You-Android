@@ -29,9 +29,17 @@ enum class EspChip(
     val imageChipId: Int,
     /** FLASH_BEGIN carries a fifth word (encrypted write); the ESP32's ROM does not take it. */
     val extendedFlashBegin: Boolean,
-    val watchdogs: EspWatchdogRegisters?
+    val watchdogs: EspWatchdogRegisters?,
+    /**
+     * Register whose bit 0 keeps the chip in download mode across a restart, when download
+     * mode was entered through the chip's own USB port. esptool clears it before its hard
+     * reset on the ESP32-S3 only (`ESP32S3ROM.hard_reset`, RTC_CNTL_OPTION1_REG).
+     */
+    val forceDownloadBootRegister: Long? = null,
+    /** Whether the bundled firmware talks over the chip's own USB port (not a UART). */
+    val firmwareUsesOwnUsbPort: Boolean = true
 ) {
-    ESP32("esp32", "ESP32", 0, false, null),
+    ESP32("esp32", "ESP32", 0, false, null, firmwareUsesOwnUsbPort = false),
     ESP32_C3(
         "esp32c3", "ESP32-C3", 5, true,
         // RTCCNTL_BASE_REG 0x60008000: WDTCONFIG0 +0x90, WDTWPROTECT +0xA8, SWD_CONF +0xAC, SWD_WPROTECT +0xB0
@@ -40,7 +48,8 @@ enum class EspChip(
     ESP32_S3(
         "esp32s3", "ESP32-S3", 9, true,
         // RTCCNTL_BASE_REG 0x60008000: WDTCONFIG0 +0x98, WDTWPROTECT +0xB0, SWD_CONF +0xB4, SWD_WPROTECT +0xB8
-        EspWatchdogRegisters(0x60008098, 0x600080B0, 0x50D83AA1, 0x600080B4, 0x600080B8, 0x8F1D312A, 1L shl 31)
+        EspWatchdogRegisters(0x60008098, 0x600080B0, 0x50D83AA1, 0x600080B4, 0x600080B8, 0x8F1D312A, 1L shl 31),
+        forceDownloadBootRegister = 0x6000812C
     ),
     ESP32_C6("esp32c6", "ESP32-C6", 13, true, LP_WDT),
     /** `ESP32C5ROM(ESP32C6ROM)`: the same LP watchdog registers as the C6. */

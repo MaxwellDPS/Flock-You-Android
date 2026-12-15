@@ -97,15 +97,15 @@ internal fun EspFirmwareGroupContent(
                     SettingsDivider()
                     OutcomeRow(
                         "Firmware ${state.version} written to the ${state.chip} and verified. The board has " +
-                            "restarted; Android may ask to allow it again.",
+                            "restarted; Android may ask to allow it again." + (state.note?.let { " $it" } ?: ""),
                         onAcknowledge
                     )
                 }
                 is EspFlashState.Failed -> {
                     SettingsDivider()
                     OutcomeRow(
-                        "Not written: ${state.message} A board with a half-written firmware is not " +
-                            "damaged; write it again.",
+                        "Not written: ${state.message}\n\nIf the write had started, the board has no working " +
+                            "firmware until it is written again; it is not damaged.",
                         onAcknowledge
                     )
                 }

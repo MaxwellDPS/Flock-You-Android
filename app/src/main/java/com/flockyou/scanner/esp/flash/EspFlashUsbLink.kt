@@ -24,6 +24,12 @@ class EspFlashUsbLink private constructor(
     companion object {
         const val ROM_BAUD_RATE = 115_200
         private const val WRITE_TIMEOUT_MS = 2_000
+        /**
+         * Shortest read timeout handed to the USB layer: a bulk read whose timeout expires
+         * just as data arrives can lose that data, and a lost answer costs a 3 s retry. The
+         * sniffer session reads with 200 ms too.
+         */
+        private const val MIN_READ_TIMEOUT_MS = 200
 
         fun findDriver(device: UsbDevice): UsbSerialDriver? = try {
             UsbSerialProber.getDefaultProber().probeDevice(device)
@@ -55,7 +61,7 @@ class EspFlashUsbLink private constructor(
         }
     }
 
-    override fun read(buffer: ByteArray, timeoutMs: Int): Int = port.read(buffer, timeoutMs)
+    override fun read(buffer: ByteArray, timeoutMs: Int): Int = port.read(buffer, maxOf(timeoutMs, MIN_READ_TIMEOUT_MS))
     override fun write(data: ByteArray) = port.write(data, WRITE_TIMEOUT_MS)
     override fun setDtr(asserted: Boolean) { port.dtr = asserted }
     override fun setRts(asserted: Boolean) { port.rts = asserted }
