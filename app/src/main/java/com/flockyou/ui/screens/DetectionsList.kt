@@ -124,6 +124,7 @@ internal fun DetectionsList(
                         IncidentCard(
                             correlatedThreat = threat,
                             onDetectionClick = onIncidentDetectionClick,
+                            hiddenMemberIds = listState.quietedMemberIds,
                             modifier = Modifier.padding(horizontal = spacing.lg, vertical = spacing.xs)
                         )
                     }

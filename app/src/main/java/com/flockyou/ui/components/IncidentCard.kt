@@ -38,12 +38,24 @@ import java.util.*
  * Shows the correlation type, combined threat level, constituent detections,
  * time span, cross-protocol indicators, and actionable recommendations.
  */
+/** Members an incident card lists: all of them except [hiddenMemberIds]. Order is kept. Pure. */
+internal fun incidentListedMembers(members: List<Detection>, hiddenMemberIds: Set<String>): List<Detection> =
+    if (hiddenMemberIds.isEmpty()) members else members.filterNot { it.id in hiddenMemberIds }
+
+/** "3 quieted trackers not listed. ..." under the member list, or null when none is left out. Pure. */
+internal fun incidentHiddenMembersLabel(hidden: Int): String? = when {
+    hidden <= 0 -> null
+    hidden == 1 -> "1 quieted tracker not listed. Use Show in the filter bar to see it."
+    else -> "$hidden quieted trackers not listed. Use Show in the filter bar to see them."
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun IncidentCard(
     correlatedThreat: CorrelatedThreat,
     onDetectionClick: (Detection) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    hiddenMemberIds: Set<String> = emptySet()
 ) {
     // Collapsed by default in both modes; the card opens when tapped.
     var expanded by rememberSaveable(correlatedThreat.id) { mutableStateOf(false) }
@@ -189,11 +201,24 @@ fun IncidentCard(
                     )
                     Spacer(modifier = Modifier.height(6.dp))
 
-                    correlatedThreat.detections.forEach { detection ->
+                    // Quieted trackers (QuietTrackerPolicy) stay out of the member list, as they
+                    // stay out of the history list; the line below says how many and how to see them.
+                    val listed = remember(correlatedThreat, hiddenMemberIds) {
+                        incidentListedMembers(correlatedThreat.detections, hiddenMemberIds)
+                    }
+                    listed.forEach { detection ->
                         CompactDetectionItem(
                             detection = detection,
                             dateFormat = dateFormat,
                             onClick = { onDetectionClick(detection) }
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                    }
+                    incidentHiddenMembersLabel(correlatedThreat.detections.size - listed.size)?.let { label ->
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Spacer(modifier = Modifier.height(4.dp))
                     }

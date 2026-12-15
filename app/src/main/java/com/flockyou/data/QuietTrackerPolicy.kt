@@ -22,6 +22,8 @@ fun DetectionSettings.quietedTrackerTypes(): Set<DeviceType> = buildSet {
  * strangers. Each one is a detection row and an alert, and none of them says anything about
  * the user. With a brand's switch on, such a tracker raises no notification, vibration, popup
  * or watch alert and is hidden from the history list until the user asks to see hidden ones.
+ * It is also left out of "Needs attention" (tab, Home count, nav badge), of Home's counts of
+ * today, and of the member list of a pattern card that stays on screen.
  * Nothing else changes for it: it is still detected, stored, re-sighted, fed to the tracker
  * sighting history, the following ledger and correlation, exported, and the automation
  * broadcast is still sent.
