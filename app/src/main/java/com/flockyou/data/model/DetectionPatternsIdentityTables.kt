@@ -198,10 +198,19 @@ internal val detectionPatternsMacPrefixes = listOf(
         "Raspberry Pi - IoT device"),
 
     // ==================== Axon / Body Camera Manufacturer OUIs ====================
-    // Nordic Semiconductor - used in Axon body cameras and Signal devices
-    // Note: Nordic's IEEE OUI is F4:CE:36 (not 00:59 which is their BLE Company ID)
-    MacPrefix("F4:CE:36", DeviceType.AXON_POLICE_TECH, "Nordic Semiconductor", 75,
-        "Nordic Semiconductor - common in Axon body cameras/Signal triggers"),
+    // Axon Enterprise, Inc. (formerly TASER International): IEEE MA-L 00-25-DF in the bundled
+    // list (assets/oui.csv). The vendor's own block, so a public address in it is Axon equipment.
+    MacPrefix("00:25:DF", DeviceType.AXON_POLICE_TECH, "Axon Enterprise", 85,
+        "Axon Enterprise address block - body camera, in-car camera or Signal unit"),
+    // Nordic Semiconductor ASA: IEEE MA-L F4-CE-36 (assets/oui.csv). A BLE chip maker, not a
+    // police vendor: the block is on any product that ships with a Nordic-assigned address.
+    // It was listed as AXON_POLICE_TECH at 75, so every such gadget became "Axon Police Tech,
+    // High, surveillance device confirmed" (three rows on a Pixel 9 Pro XL, 2026-12-12 and
+    // 2026-12-15, each a single sighting weaker than -85 dBm, while Axon's own block above was
+    // not in the table at all). Kept as a low-rated unknown device so it is still recorded and
+    // visible, without naming a vendor the address does not prove.
+    MacPrefix("F4:CE:36", DeviceType.UNKNOWN_SURVEILLANCE, "Nordic Semiconductor", 35,
+        "Nordic Semiconductor BLE chip address - many kinds of product, not evidence of police equipment"),
     // Removed: "C0:A5:3E" and "F0:5C:D5" are Apple in the bundled IEEE list, not Nordic. They
     // labelled iPhones and Macs as Axon police equipment.
 

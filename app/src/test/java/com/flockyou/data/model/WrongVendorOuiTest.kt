@@ -22,6 +22,16 @@ class WrongVendorOuiTest {
         assertEquals(DeviceType.FLEET_VEHICLE, DetectionPatterns.matchMacPrefix("00:30:44:12:34:56")?.deviceType)
         assertEquals(DeviceType.FLEET_VEHICLE, DetectionPatterns.matchMacPrefix("00:A0:D5:12:34:56")?.deviceType)
         assertEquals(DeviceType.FLEET_VEHICLE, DetectionPatterns.matchMacPrefix("00:14:3E:12:34:56")?.deviceType)
-        assertEquals(DeviceType.AXON_POLICE_TECH, DetectionPatterns.matchMacPrefix("F4:CE:36:12:34:56")?.deviceType)
+        assertEquals(DeviceType.AXON_POLICE_TECH, DetectionPatterns.matchMacPrefix("00:25:DF:12:34:56")?.deviceType)
+    }
+
+    @Test
+    fun `a chip maker's prefix is not a police vendor`() {
+        // F4:CE:36 is Nordic Semiconductor ASA (IEEE, assets/oui.csv); Axon's block is 00:25:DF
+        val nordic = DetectionPatterns.matchMacPrefix("F4:CE:36:12:34:56")
+        assertEquals(DeviceType.UNKNOWN_SURVEILLANCE, nordic?.deviceType)
+        assertEquals(true, nordic!!.threatScore < 50)
+        val axon = DetectionPatterns.matchMacPrefix("00:25:DF:12:34:56")
+        assertEquals(true, axon!!.threatScore >= 70)
     }
 }
