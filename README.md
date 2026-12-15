@@ -78,6 +78,8 @@ Per-protocol details: [docs/detections](docs/detections/README.md).
 
 Flock Bridge also has active probes (Sub-GHz replay, TPMS wake-up, keyboard injection, and more). They transmit: use them only where you are authorized.
 
+Which gap each add-on fills, per install type and phone: [What each setup cannot do](docs/CAPABILITY_GAPS.md).
+
 Several of these are newer than the core app; each release's notes list what has and has not been verified on real hardware.
 
 ## Install
@@ -117,6 +119,8 @@ cd Flock-You-Android
 ./gradlew assembleOemRelease        # platform-signed; OEM_FEATURE_* flags in gradle.properties
 ```
 
+What each variant still misses: [capability gaps](docs/CAPABILITY_GAPS.md).
+
 ROM integration (GrapheneOS, CalyxOS, LineageOS): `./system/integrate-grapheneos.sh ~/grapheneos [platform|presigned]`. See [OEM_INTEGRATION.md](OEM_INTEGRATION.md).
 
 ## Development
@@ -134,7 +138,7 @@ Architecture and conventions: [CLAUDE.md](CLAUDE.md). Contributing: [CONTRIBUTIN
 | | |
 |-|-|
 | [Detection system](docs/detections/README.md) | [BLE trackers](docs/detections/BLE_TRACKER_DETECTION.md) · [IMSI catchers](docs/detections/CELLULAR_IMSI_DETECTION.md) · [GNSS](docs/detections/GNSS_SPOOFING_DETECTION.md) · [Satellite](docs/SATELLITE_MONITORING.md) |
-| Hardware | [Flock Bridge](flipper_app/flock_bridge/README.md) · [ESP32 sniffer protocol](docs/ESP32_SNIFFER_PROTOCOL.md) · [WiFi monitor daemon](docs/WIFI_MONITOR_DAEMON.md) · [Shannon](oem/SHANNON_INTEGRATION.md) |
+| Hardware | [Capability gaps](docs/CAPABILITY_GAPS.md) · [Flock Bridge](flipper_app/flock_bridge/README.md) · [ESP32 sniffer protocol](docs/ESP32_SNIFFER_PROTOCOL.md) · [WiFi monitor daemon](docs/WIFI_MONITOR_DAEMON.md) · [Shannon](oem/SHANNON_INTEGRATION.md) |
 | Formats | [Signature packs](docs/SIGNATURE_PACKS.md) · [Evidence bundle](docs/EVIDENCE_BUNDLE_FORMAT.md) · [Scan capture](docs/SCAN_CAPTURE_FORMAT.md) |
 
 ## Resources
