@@ -126,7 +126,8 @@ typedef void (*NfcDetectionCallback)(
     const FlockNfcDetection* detection,
     void* context);
 
-typedef void (*WifiDetectionCallback)(
+// Returns true if the network was queued for the phone (see WifiNetworkCallback).
+typedef bool (*WifiDetectionCallback)(
     const FlockWifiNetwork* network,
     void* context);
 

@@ -25,10 +25,28 @@ bool wips_is_suspicious_open_ssid(const char* ssid) {
     return false;
 }
 
+// One access point's radios on two bands: a dual-band AP often offers WPA2 on
+// 2.4 GHz and WPA2/WPA3 transition (reported as WPA3) on 5 GHz, and its BSSIDs
+// differ only in the last two bytes (bit 1 of the first byte, "locally
+// administered", is often set on the extra radio). Only that exact case is
+// excused: both strong (WPA2/WPA3), different bands, same hardware prefix. A
+// twin offering open, WEP or WPA, or one from other hardware, is still flagged.
+static bool wips_same_ap_other_band(const FlockWifiNetwork* a, const KnownNetwork* b) {
+    bool a_strong = a->security == WifiSecurityWPA2 || a->security == WifiSecurityWPA3;
+    bool b_strong = b->security == WifiSecurityWPA2 || b->security == WifiSecurityWPA3;
+    if (!a_strong || !b_strong) return false;
+    bool a_5g = a->channel >= 36;
+    bool b_5g = b->channel >= 36;
+    if (a->channel == 0 || b->channel == 0 || a_5g == b_5g) return false;
+    return ((a->bssid[0] | 0x02) == (b->bssid[0] | 0x02)) &&
+           memcmp(a->bssid + 1, b->bssid + 1, 3) == 0;
+}
+
 // Evil Twin Detection: same SSID as a known network on another BSSID, with
 // different security (High) or, same security but a different vendor OUI on
 // globally-administered addresses (Low). Same SSID + same security from the
-// same vendor is a normal multi-AP / mesh deployment.
+// same vendor is a normal multi-AP / mesh deployment, as is one dual-band AP
+// with WPA2 on one band and WPA3 on the other (wips_same_ap_other_band).
 uint8_t wips_detect_evil_twin(
     FlockWipsEngine* engine,
     const FlockWifiNetwork* network) {
@@ -51,7 +69,8 @@ uint8_t wips_detect_evil_twin(
 
         bool security_known = network->security != WifiSecurityUnknown &&
                               kn->security != WifiSecurityUnknown;
-        if (security_known && network->security != kn->security) {
+        if (security_known && network->security != kn->security &&
+            !wips_same_ap_other_band(network, kn)) {
             snprintf(desc, sizeof(desc), "Same SSID, different security (%u vs %u)",
                 network->security, kn->security);
             if (wips_emit_alert(engine, WipsAlertEvilTwin, WipsSeverityHigh,
@@ -329,6 +348,7 @@ void wips_update_known_networks(
         memcpy(kn->bssid, network->bssid, 6);
         kn->rssi = network->rssi;
         kn->security = network->security;
+        kn->channel = network->channel;
         kn->last_seen = timestamp;
         kn->valid = true;
     }

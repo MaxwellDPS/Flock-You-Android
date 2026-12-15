@@ -48,7 +48,9 @@
  *
  * Build: arduino-esp32 core 3.3.7, board "ESP32 Dev Module", default partition
  * scheme (fits the 1.2 MB app slot). ESP32-C5: board "ESP32C5 Dev Module" with
- * "USB CDC On Boot: Enabled" (--fqbn esp32:esp32:esp32c5:CDCOnBoot=cdc).
+ * "USB CDC On Boot: Enabled" and partition scheme "Minimal SPIFFS" (the C5
+ * build links the NimBLE host and is ~1.36 MB, over the default 1.2 MB slot):
+ *   --fqbn esp32:esp32:esp32c5:CDCOnBoot=cdc,PartitionScheme=min_spiffs
  *
  * Bench test without a Flipper: tools/esp32_radio_test.py speaks the same
  * protocol over the USB serial port (see flock_esp32_common.h).
@@ -67,6 +69,11 @@
 // 13/14 are USB, 11/12 are UART0 (boot log) and 2/3/7/25-28 are strapping
 // pins, so everything sits on the remaining free pins. This radio wiring has
 // not been run with a CC1101 / nRF24 attached.
+//
+// Not the same map as the USB sniffer firmware (esp32_sniffer/main/board_pins.h),
+// which has no Flipper UART and uses SCK 6, CC1101 CS 10, nRF24 CS 4 / CE 5.
+// Here GPIO 4/5 are the Flipper UART and GPIO 6/10 are CC1101 CS / SCK. A C5
+// wired for one firmware needs rewiring (or a pin override) for the other.
 #define PIN_CC1101_CS     6
 #define PIN_CC1101_GDO0   0
 #define PIN_CC1101_GDO2   1
@@ -640,6 +647,9 @@ void send_info() {
     // CAP_WIFI_MONITOR: probe-request and deauth/disassoc monitoring between
     // scans (see wifi_service()).
     uint32_t caps = CAP_WIFI_SCAN | CAP_WIFI_MONITOR;
+#if SOC_WIFI_SUPPORT_5G
+    caps |= CAP_WIFI_5GHZ;
+#endif
 
     // BLE scanning uses the ESP32's own controller (the nRF24 cannot receive
     // BLE advertisements): claimed only when that controller started.
@@ -747,11 +757,14 @@ void handle_command(uint8_t cmd, const uint8_t* payload, size_t len) {
             break;
 
         case CMD_WIFI_SET_CHANNEL:
-            // Monitor channel: 1-13 (dual-band chips: also 36-177) = stay
-            // on that channel, 0 = hop. Network scans always cover all
-            // channels.
+            // Monitor channel: a 2.4 GHz channel the regulatory domain allows
+            // (dual-band chips: also a 5 GHz channel number, 36-177) = stay
+            // on that channel, 0 = hop; anything else is refused here, not
+            // ACKed and then retried forever (wifi_monitor_channel_valid).
+            // Network scans always cover all channels.
             if (len >= 1 && (payload[0] == 0 || wifi_monitor_channel_valid(payload[0]))) {
                 scan_params.channel = payload[0];
+                wifi_mon_set_fail_ms = 0;  // a new channel is tried right away
                 send_ack(cmd);
             } else {
                 send_nack(cmd, NACK_INVALID_PARAM);

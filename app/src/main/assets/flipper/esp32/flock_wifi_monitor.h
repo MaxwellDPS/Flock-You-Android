@@ -17,6 +17,7 @@
 #include <esp_wifi.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/queue.h>
+#include <soc/soc_caps.h>
 
 #ifndef WIFI_SCAN_INTERVAL_MS
 #error "Define WIFI_SCAN_INTERVAL_MS before including flock_wifi_monitor.h"
@@ -58,7 +59,7 @@ struct __attribute__((packed)) WifiDeauth {
 // Scan parameters from Flipper (CMD_WIFI_SCAN_START)
 struct ScanParams {
     uint8_t mode;           // 0=passive, 1=active, 2=monitor
-    uint8_t channel;        // monitor channel: 0=hop, 1-13=fixed
+    uint8_t channel;        // monitor channel: 0=hop, 1-13=fixed (dual-band chips: also 36-177)
     uint16_t dwell_time_ms; // monitor dwell per channel when hopping
     bool detect_hidden;
     bool monitor_probes;
@@ -83,6 +84,9 @@ static uint8_t convert_auth_mode(wifi_auth_mode_t auth) {
         case WIFI_AUTH_WPA2_ENTERPRISE: return 5;
         case WIFI_AUTH_WPA3_PSK: return 4;
         case WIFI_AUTH_WPA2_WPA3_PSK: return 4;  // WPA2/WPA3 transition mode
+        case WIFI_AUTH_WPA3_ENTERPRISE: return 6;
+        case WIFI_AUTH_WPA2_WPA3_ENTERPRISE: return 6;
+        case WIFI_AUTH_WPA3_ENT_192: return 6;
         default: return 255;
     }
 }
@@ -98,11 +102,35 @@ static uint8_t convert_auth_mode(wifi_auth_mode_t auth) {
 // channel while the driver is scanning (esp_wifi_set_channel must not be
 // called during a STA scan).
 
-#define WIFI_SCAN_TIMEOUT_MS      15000  // give up on a scan that never completes
+// Give up on a scan that never completes. A dual-band scan (ESP32-C5) covers
+// about three times as many channels and takes 10-11 s.
+#if SOC_WIFI_SUPPORT_5G
+#define WIFI_SCAN_TIMEOUT_MS      30000
+#else
+#define WIFI_SCAN_TIMEOUT_MS      15000
+#endif
 #define WIFI_SCAN_MAX_MS_PER_CHAN 300    // Arduino core default
 #define WIFI_REPORT_BURST         6      // network records queued per loop() pass
 #define WIFI_MON_FIRST_CHANNEL    1
 #define WIFI_MON_LAST_CHANNEL     13     // 14 is Japan-only 802.11b; not hopped
+// Dual-band chips can also be parked on one 5 GHz channel (fixed monitor
+// channel), and their hop adds the 5 GHz channels in WIFI_MON_5G_HOP: the
+// non-DFS UNII-1 and UNII-3 channels most access points use. Hopping all ~25
+// 5 GHz channels would leave each 2.4 GHz channel a third of its time.
+#define WIFI_MON_5G_FIRST_CHANNEL 36
+#define WIFI_MON_5G_LAST_CHANNEL  177
+#if SOC_WIFI_SUPPORT_5G
+static const uint8_t WIFI_MON_5G_HOP[] = {36, 40, 44, 48, 149, 153, 157, 161, 165};
+// While the monitor is wanted, a dual-band chip pauses at least this long
+// between two network scans. A dual-band scan takes ~12 s; with the sketches'
+// own 2-5 s pause the monitor got 15-30 % of the airtime, now ~40 %. The scan
+// cycle (~20 s) stays inside the Flipper's NETWORK_TIMEOUT_MS (60 s) and
+// WIFI_REARM_TIMEOUT_MS (45 s), wifi_scanner_internal.h.
+#define WIFI_MON_5G_MIN_PAUSE_MS  8000
+#endif
+// A fixed monitor channel the driver refuses is retried this often (and logged
+// once), not on every loop() pass.
+#define WIFI_MON_SET_RETRY_MS     5000
 #define WIFI_MON_MIN_DWELL_MS     50
 #define PROBE_QUEUE_LEN           16
 #define PROBE_MAX_PER_SEC         10     // probe-request records sent per second
@@ -113,6 +141,7 @@ static uint8_t convert_auth_mode(wifi_auth_mode_t auth) {
 enum WifiPhase {
     WIFI_PHASE_IDLE,       // no scan running (monitoring if requested)
     WIFI_PHASE_SCANNING,   // asynchronous scan in progress
+    WIFI_PHASE_ABORTING,   // scan stopped for a probe request, driver finishing
     WIFI_PHASE_REPORTING,  // scan finished, records being sent
 };
 
@@ -122,11 +151,30 @@ static uint32_t wifi_scan_started_ms = 0;
 static uint32_t wifi_last_scan_end_ms = 0;
 static int wifi_report_idx = 0;
 static int wifi_report_count = 0;
+// A scan was aborted for a probe request since the last scan that completed:
+// the next one is not aborted, so probes cannot starve network scans.
+static bool wifi_scan_aborted_for_probe = false;
+static uint32_t wifi_abort_started_ms = 0;
+#define WIFI_ABORT_SETTLE_MAX_MS  500
+
+// Status byte of RESP_WIFI_SCAN_DONE (absent in firmware before this field;
+// receivers treat a missing byte as OK).
+#define WIFI_SCAN_STATUS_OK          0
+#define WIFI_SCAN_STATUS_START_FAIL  1   // the driver refused to start the scan
+#define WIFI_SCAN_STATUS_FAILED      2   // the driver reported the scan failed
+#define WIFI_SCAN_STATUS_TIMEOUT     3   // no result within WIFI_SCAN_TIMEOUT_MS
+
+// The driver is busy with a scan: no channel change, no transmit, no monitor.
+static bool wifi_driver_scanning() {
+    return wifi_phase == WIFI_PHASE_SCANNING || wifi_phase == WIFI_PHASE_ABORTING;
+}
 
 // Monitor state
 static bool wifi_promisc_on = false;
 static uint8_t wifi_mon_channel = WIFI_MON_FIRST_CHANNEL;
 static uint32_t wifi_last_hop_ms = 0;
+static uint8_t wifi_mon_hop_idx = 0;        // position in the hop list
+static uint32_t wifi_mon_set_fail_ms = 0;   // last refused fixed channel (0 = none)
 static volatile bool mon_probes_enabled = false;
 static volatile bool mon_deauths_enabled = false;
 static volatile uint32_t mon_dropped = 0;
@@ -251,12 +299,61 @@ static void wifi_promisc_cb(void* buf, wifi_promiscuous_pkt_type_t type) {
     }
 }
 
-static void wifi_monitor_set_channel(uint8_t channel) {
-    if (channel < WIFI_MON_FIRST_CHANNEL || channel > WIFI_MON_LAST_CHANNEL) return;
-    // Fails (and is ignored) for channels the regulatory domain does not allow
-    if (esp_wifi_set_channel(channel, WIFI_SECOND_CHAN_NONE) == ESP_OK) {
-        wifi_mon_channel = channel;
+#if SOC_WIFI_SUPPORT_5G
+// A 20 MHz 5 GHz channel number: 36-64 and 100-144 in steps of 4 (36, 40,
+// ...), 149-177 in steps of 4 (149, 153, ...).
+static bool wifi_is_5g_channel_number(uint8_t channel) {
+    if (channel >= 36 && channel <= 64) return (channel % 4) == 0;
+    if (channel >= 100 && channel <= 144) return (channel % 4) == 0;
+    if (channel >= 149 && channel <= 177) return (channel % 4) == 1;
+    return false;
+}
+#endif
+
+// A channel the monitor may be fixed on (0 = hop is handled by the callers):
+// a real channel number of a band this chip has, and for 2.4 GHz one the
+// current regulatory domain allows (default country "01": 1-11). The driver
+// can still refuse a 5 GHz channel its country does not allow; the monitor
+// then retries every WIFI_MON_SET_RETRY_MS.
+static bool wifi_monitor_channel_valid(uint8_t channel) {
+    if (channel >= WIFI_MON_FIRST_CHANNEL && channel <= WIFI_MON_LAST_CHANNEL) {
+        wifi_country_t country;
+        if (esp_wifi_get_country(&country) == ESP_OK && country.nchan > 0) {
+            return channel >= country.schan && channel < country.schan + country.nchan;
+        }
+        return true;
     }
+#if SOC_WIFI_SUPPORT_5G
+    if (wifi_is_5g_channel_number(channel)) return true;
+#endif
+    return false;
+}
+
+// Returns false if the driver refused the channel.
+static bool wifi_monitor_set_channel(uint8_t channel) {
+    if (channel == 0 || channel > WIFI_MON_5G_LAST_CHANNEL) return false;
+    if (esp_wifi_set_channel(channel, WIFI_SECOND_CHAN_NONE) != ESP_OK) return false;
+    wifi_mon_channel = channel;
+    return true;
+}
+
+// Number of entries in the hop list: 2.4 GHz 1-13, then (dual-band) WIFI_MON_5G_HOP.
+static uint8_t wifi_mon_hop_len() {
+#if SOC_WIFI_SUPPORT_5G
+    return (WIFI_MON_LAST_CHANNEL - WIFI_MON_FIRST_CHANNEL + 1) + sizeof(WIFI_MON_5G_HOP);
+#else
+    return WIFI_MON_LAST_CHANNEL - WIFI_MON_FIRST_CHANNEL + 1;
+#endif
+}
+
+static uint8_t wifi_mon_hop_channel(uint8_t idx) {
+    uint8_t n24 = WIFI_MON_LAST_CHANNEL - WIFI_MON_FIRST_CHANNEL + 1;
+    if (idx < n24) return WIFI_MON_FIRST_CHANNEL + idx;
+#if SOC_WIFI_SUPPORT_5G
+    return WIFI_MON_5G_HOP[idx - n24];
+#else
+    return WIFI_MON_FIRST_CHANNEL;
+#endif
 }
 
 static void wifi_monitor_start() {
@@ -272,7 +369,9 @@ static void wifi_monitor_start() {
     }
     wifi_promisc_on = true;
     uint8_t channel = scan_params.channel ? scan_params.channel : wifi_mon_channel;
-    wifi_monitor_set_channel(channel);
+    if (!wifi_monitor_set_channel(channel) && scan_params.channel) {
+        wifi_mon_set_fail_ms = millis() | 1;
+    }
     wifi_last_hop_ms = millis();
 }
 
@@ -285,24 +384,30 @@ static void wifi_monitor_stop() {
 // Channel hopping for the monitor. Only called while no scan is running.
 static void wifi_monitor_hop() {
     if (!wifi_promisc_on) return;
+    uint32_t now = millis();
     if (scan_params.channel != 0) {
-        if (wifi_mon_channel != scan_params.channel) {
-            wifi_monitor_set_channel(scan_params.channel);
+        if (wifi_mon_channel == scan_params.channel) return;
+        // A refused channel is retried every WIFI_MON_SET_RETRY_MS, not on every pass
+        if (wifi_mon_set_fail_ms && (now - wifi_mon_set_fail_ms) < WIFI_MON_SET_RETRY_MS) return;
+        if (wifi_monitor_set_channel(scan_params.channel)) {
+            wifi_mon_set_fail_ms = 0;
+        } else {
+            if (!wifi_mon_set_fail_ms) {
+                DEBUG_SERIAL.printf("Monitor channel %d refused by the driver\n", scan_params.channel);
+            }
+            wifi_mon_set_fail_ms = now | 1;
         }
         return;
     }
     uint32_t dwell = scan_params.dwell_time_ms;
     if (dwell < WIFI_MON_MIN_DWELL_MS) dwell = WIFI_MON_MIN_DWELL_MS;
-    uint32_t now = millis();
     if (now - wifi_last_hop_ms < dwell) return;
     wifi_last_hop_ms = now;
-    uint8_t next = wifi_mon_channel + 1;
-    if (next > WIFI_MON_LAST_CHANNEL) next = WIFI_MON_FIRST_CHANNEL;
-    uint8_t before = wifi_mon_channel;
-    wifi_monitor_set_channel(next);
-    if (wifi_mon_channel == before) {
-        // Channel refused: wrap so the hop does not stall on it
-        wifi_monitor_set_channel(WIFI_MON_FIRST_CHANNEL);
+    // Next channel in the hop list; a refused one (regulatory domain) is skipped
+    uint8_t len = wifi_mon_hop_len();
+    for (uint8_t tries = 0; tries < len; tries++) {
+        wifi_mon_hop_idx = (uint8_t)((wifi_mon_hop_idx + 1) % len);
+        if (wifi_monitor_set_channel(wifi_mon_hop_channel(wifi_mon_hop_idx))) break;
     }
 }
 
@@ -398,7 +503,8 @@ static void wifi_apply_scan_params(const uint8_t* payload, size_t len) {
         scan_params.detect_deauths = false;
         scan_params.rssi_threshold = -90;
     }
-    if (scan_params.channel > WIFI_MON_LAST_CHANNEL) scan_params.channel = 0;
+    if (!wifi_monitor_channel_valid(scan_params.channel)) scan_params.channel = 0;
+    wifi_mon_set_fail_ms = 0;
     if (scan_params.mode == 2) {
         // Monitor mode: watch both frame classes
         scan_params.monitor_probes = true;
@@ -432,7 +538,7 @@ static void wifi_stop_scanning() {
     // them now. Queued probe-request records are not flushed (up to
     // PROBE_QUEUE_LEN individual sightings; they carry no running count).
     wifi_deauth_report(true);
-    if (wifi_phase == WIFI_PHASE_SCANNING) {
+    if (wifi_driver_scanning()) {
         esp_wifi_scan_stop();
     }
     WiFi.scanDelete();
@@ -474,8 +580,9 @@ static void wifi_report_step() {
     }
 
     if (wifi_report_idx >= wifi_report_count) {
-        if (!flipper_tx_has_room(0)) return;
-        send_packet(RESP_WIFI_SCAN_DONE, nullptr, 0);
+        if (!flipper_tx_has_room(1)) return;
+        uint8_t status = WIFI_SCAN_STATUS_OK;
+        send_packet(RESP_WIFI_SCAN_DONE, &status, 1);
         DEBUG_SERIAL.printf("Scan complete: %d networks\n", wifi_report_count);
         WiFi.scanDelete();
         wifi_last_scan_end_ms = millis();
@@ -485,6 +592,26 @@ static void wifi_report_step() {
 
 static void wifi_probe_service();
 
+// A failed scan is reported to the host (SCAN_DONE with a status byte), so a
+// bench or the Flipper can tell "scan failed" from "nothing arrives". Sent
+// only if it fits: the next scan reports again.
+static void wifi_report_scan_failure(uint8_t status) {
+    DEBUG_SERIAL.printf("WiFi scan failed (status %d)\n", status);
+    if (flipper_tx_has_room(1)) send_packet(RESP_WIFI_SCAN_DONE, &status, 1);
+}
+
+// Pause between two network scans: the sketch's WIFI_SCAN_INTERVAL_MS, at
+// least WIFI_MON_5G_MIN_PAUSE_MS on a dual-band chip while the monitor is wanted.
+static uint32_t wifi_scan_pause_ms() {
+    uint32_t pause = WIFI_SCAN_INTERVAL_MS;
+#if SOC_WIFI_SUPPORT_5G
+    if ((mon_probes_enabled || mon_deauths_enabled) && pause < WIFI_MON_5G_MIN_PAUSE_MS) {
+        pause = WIFI_MON_5G_MIN_PAUSE_MS;
+    }
+#endif
+    return pause;
+}
+
 // Called from every loop() pass. Never blocks.
 static void wifi_service() {
     uint32_t now = millis();
@@ -492,7 +619,7 @@ static void wifi_service() {
     switch (wifi_phase) {
         case WIFI_PHASE_IDLE:
             if (wifi_scanning &&
-                (!wifi_scanned_once || (now - wifi_last_scan_end_ms) >= WIFI_SCAN_INTERVAL_MS)) {
+                (!wifi_scanned_once || (now - wifi_last_scan_end_ms) >= wifi_scan_pause_ms())) {
                 wifi_monitor_stop();
                 WiFi.scanDelete();
                 wifi_scanned_once = true;
@@ -502,7 +629,7 @@ static void wifi_service() {
                     scan_params.mode == 0,      // passive scan
                     WIFI_SCAN_MAX_MS_PER_CHAN);
                 if (r == WIFI_SCAN_FAILED) {
-                    DEBUG_SERIAL.println("WiFi scan failed to start");
+                    wifi_report_scan_failure(WIFI_SCAN_STATUS_START_FAIL);
                     wifi_last_scan_end_ms = now;  // retry after the interval
                 } else {
                     wifi_scan_started_ms = now;
@@ -516,10 +643,12 @@ static void wifi_service() {
             if (n >= 0) {
                 wifi_report_count = n;
                 wifi_report_idx = 0;
+                wifi_scan_aborted_for_probe = false;
                 wifi_phase = WIFI_PHASE_REPORTING;
             } else if (n == WIFI_SCAN_FAILED ||
                        (now - wifi_scan_started_ms) > WIFI_SCAN_TIMEOUT_MS) {
-                DEBUG_SERIAL.println("WiFi scan failed");
+                wifi_report_scan_failure(n == WIFI_SCAN_FAILED ? WIFI_SCAN_STATUS_FAILED
+                                                               : WIFI_SCAN_STATUS_TIMEOUT);
                 if (n != WIFI_SCAN_FAILED) esp_wifi_scan_stop();
                 WiFi.scanDelete();
                 wifi_last_scan_end_ms = now;
@@ -528,6 +657,18 @@ static void wifi_service() {
             break;
         }
 
+        case WIFI_PHASE_ABORTING:
+            // esp_wifi_scan_stop() completes asynchronously: wait until the
+            // core no longer reports a running scan, then drop the partial
+            // results. The next scan starts after the usual pause.
+            if (WiFi.scanComplete() != WIFI_SCAN_RUNNING ||
+                (now - wifi_abort_started_ms) >= WIFI_ABORT_SETTLE_MAX_MS) {
+                WiFi.scanDelete();
+                wifi_last_scan_end_ms = now;
+                wifi_phase = WIFI_PHASE_IDLE;
+            }
+            break;
+
         case WIFI_PHASE_REPORTING:
             wifi_report_step();
             break;
@@ -535,7 +676,7 @@ static void wifi_service() {
 
     // Monitor whenever the driver is not scanning
     bool want_monitor = wifi_scanning && (mon_probes_enabled || mon_deauths_enabled);
-    if (want_monitor && wifi_phase != WIFI_PHASE_SCANNING) {
+    if (want_monitor && !wifi_driver_scanning()) {
         wifi_monitor_start();
         wifi_monitor_hop();
     } else if (!want_monitor) {
@@ -564,9 +705,13 @@ static void wifi_service() {
 //     must contain the whole SSID                      -> NACK_INVALID_PARAM
 //   - at most WIFI_PROBE_MAX_PER_SEC (2) per second and
 //     WIFI_PROBE_MAX_PER_MIN (20) per minute           -> NACK_RATE_LIMITED
-//   - the driver cannot transmit while it is scanning. The probe is then held
-//     and sent when the scan phase ends; if that takes longer than
-//     WIFI_PROBE_DEFER_MAX_MS (700 ms, inside the Flipper's 1000 ms ACK wait)
+//   - the driver cannot transmit while it is scanning. A dual-band scan takes
+//     ~12 s, longer than the Flipper waits for the ACK (1000 ms), so the scan
+//     is stopped and the probe sent as soon as the driver has stopped; the
+//     partial results are dropped and the next scan starts after the usual
+//     pause. Only one scan is stopped per completed scan, so probes cannot
+//     starve network scans: otherwise the probe is held and sent when the
+//     scan ends. If that takes longer than WIFI_PROBE_DEFER_MAX_MS (700 ms)
 //     or another probe is already held                 -> NACK_BUSY
 //   - driver refused the frame                         -> NACK_FAILED
 // Exactly one ACK or NACK is sent per command, when the outcome is known.
@@ -589,7 +734,7 @@ static struct {
 // Build and transmit the frame. Returns false if the driver refused it.
 static bool wifi_send_probe_request(const uint8_t* ssid, uint8_t ssid_len) {
     if (ssid_len > WIFI_PROBE_MAX_SSID) return false;
-    if (wifi_phase == WIFI_PHASE_SCANNING) return false;  // driver is busy scanning
+    if (wifi_driver_scanning()) return false;  // driver is busy scanning
 
     uint8_t mac[6];
     if (esp_wifi_get_mac(WIFI_IF_STA, mac) != ESP_OK) return false;
@@ -639,7 +784,7 @@ static void wifi_handle_probe_command(const uint8_t* payload, size_t len) {
         send_nack(CMD_WIFI_PROBE, NACK_INVALID_PARAM);
         return;
     }
-    if (wifi_phase != WIFI_PHASE_SCANNING) {
+    if (!wifi_driver_scanning()) {
         wifi_probe_tx_now(payload + 1, payload[0]);
         return;
     }
@@ -652,12 +797,19 @@ static void wifi_handle_probe_command(const uint8_t* payload, size_t len) {
     wifi_probe_held.ssid_len = payload[0];
     memcpy(wifi_probe_held.ssid, payload + 1, payload[0]);
     wifi_probe_held.since_ms = millis();
+    if (wifi_phase == WIFI_PHASE_SCANNING && !wifi_scan_aborted_for_probe) {
+        esp_wifi_scan_stop();
+        wifi_scan_aborted_for_probe = true;
+        wifi_abort_started_ms = millis();
+        wifi_phase = WIFI_PHASE_ABORTING;
+        DEBUG_SERIAL.println("WiFi scan stopped for a probe request");
+    }
 }
 
 // Called from wifi_service(): resolve a held probe.
 static void wifi_probe_service() {
     if (!wifi_probe_held.pending) return;
-    if (wifi_phase != WIFI_PHASE_SCANNING) {
+    if (!wifi_driver_scanning()) {
         wifi_probe_held.pending = false;
         wifi_probe_tx_now(wifi_probe_held.ssid, wifi_probe_held.ssid_len);
     } else if ((millis() - wifi_probe_held.since_ms) >= WIFI_PROBE_DEFER_MAX_MS) {

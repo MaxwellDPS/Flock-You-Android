@@ -37,13 +37,34 @@
 // typed text on the USB port does not switch the log off.
 static bool usb_host_active = false;
 
+// On the C5's native USB (HWCDC, "USB CDC On Boot") a write into a full TX
+// buffer waits up to 100 ms per call when a host has the port open but does
+// not read it (a serial monitor left paused, a phone that enumerated the
+// port), which stalled the radios and the Flipper UART. There, log text is
+// written only as far as the buffer has room and the rest is dropped. A UART
+// (classic ESP32) drains on its own, so it keeps the plain blocking write.
 class FlockDebugPort : public Print {
 public:
     size_t write(uint8_t c) override {
-        return usb_host_active ? 1 : USB_SERIAL.write(c);
+        if (usb_host_active) return 1;
+#if ARDUINO_USB_CDC_ON_BOOT
+        if (USB_SERIAL.availableForWrite() <= 0) return 1;
+#endif
+        USB_SERIAL.write(c);
+        return 1;
     }
     size_t write(const uint8_t* buffer, size_t size) override {
-        return usb_host_active ? size : USB_SERIAL.write(buffer, size);
+        if (usb_host_active) return size;
+#if ARDUINO_USB_CDC_ON_BOOT
+        int room = USB_SERIAL.availableForWrite();
+        if (room <= 0) return size;
+        if ((size_t)room < size) {
+            USB_SERIAL.write(buffer, (size_t)room);
+            return size;
+        }
+#endif
+        USB_SERIAL.write(buffer, size);
+        return size;
     }
 };
 
@@ -177,6 +198,8 @@ enum RadioType {
 #define CAP_NRF24_SNIFF    (1 << 8)
 #define CAP_NRF24_INJECT   (1 << 9)
 #define CAP_NRF24_MOUSEJACK (1 << 10) // never advertised since 2.2.0
+// (1 << 11) is EXT_RADIO_CAP_ZIGBEE on the Flipper: not used by this firmware
+#define CAP_WIFI_5GHZ      (1 << 12)  // dual-band chip: scan and monitor cover 5 GHz
 
 // Why a command was refused: second byte of the NACK payload
 // (ExtRadioNackReason in external_radio.h). Legacy firmware sends no reason.

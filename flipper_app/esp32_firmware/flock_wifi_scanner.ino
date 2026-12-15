@@ -24,7 +24,9 @@
  *
  * Build: arduino-esp32 core 3.3.7, board "ESP32 Dev Module", default partition
  * scheme (fits the 1.2 MB app slot). ESP32-C5: board "ESP32C5 Dev Module" with
- * "USB CDC On Boot: Enabled" (--fqbn esp32:esp32:esp32c5:CDCOnBoot=cdc).
+ * "USB CDC On Boot: Enabled" and partition scheme "Minimal SPIFFS" (the C5
+ * build links the NimBLE host and is ~1.36 MB, over the default 1.2 MB slot):
+ *   --fqbn esp32:esp32:esp32c5:CDCOnBoot=cdc,PartitionScheme=min_spiffs
  *
  * Bench test without a Flipper: tools/esp32_radio_test.py speaks the same
  * protocol over the USB serial port (see flock_esp32_common.h).
@@ -74,6 +76,9 @@ void send_info() {
     // scans (see wifi_service()). CAP_BLE_SCAN only when the Bluetooth
     // controller actually started. No Zigbee: the ESP32 has no 802.15.4 radio.
     uint32_t caps = CAP_WIFI_SCAN | CAP_WIFI_MONITOR;
+#if SOC_WIFI_SUPPORT_5G
+    caps |= CAP_WIFI_5GHZ;
+#endif
     if (ble_available) caps |= CAP_BLE_SCAN;
     send_radio_info(RADIO_ESP32, FIRMWARE_NAME, FIRMWARE_VERSION_MAJOR,
         FIRMWARE_VERSION_MINOR, FIRMWARE_VERSION_PATCH, caps);
@@ -135,11 +140,14 @@ void handle_command(uint8_t cmd, const uint8_t* payload, size_t len) {
             break;
 
         case CMD_WIFI_SET_CHANNEL:
-            // Monitor channel: 1-13 (dual-band chips: also 36-177) = stay
-            // on that channel, 0 = hop. Network scans always cover all
-            // channels.
+            // Monitor channel: a 2.4 GHz channel the regulatory domain allows
+            // (dual-band chips: also a 5 GHz channel number, 36-177) = stay
+            // on that channel, 0 = hop; anything else is refused here, not
+            // ACKed and then retried forever (wifi_monitor_channel_valid).
+            // Network scans always cover all channels.
             if (len >= 1 && (payload[0] == 0 || wifi_monitor_channel_valid(payload[0]))) {
                 scan_params.channel = payload[0];
+                wifi_mon_set_fail_ms = 0;  // a new channel is tried right away
                 DEBUG_SERIAL.printf("Monitor channel set to %d\n", scan_params.channel);
                 send_ack(cmd);
             } else {

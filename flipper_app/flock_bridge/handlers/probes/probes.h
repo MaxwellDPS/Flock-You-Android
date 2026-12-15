@@ -82,7 +82,27 @@ static inline bool flock_probe_ext_command(
     case ExtRadioAckOk:
         return true;
     case ExtRadioAckNack:
-        flock_probe_send_error(app, FLOCK_ERR_HARDWARE_FAIL, "External radio rejected command (NACK)");
+        // Pass the radio's reason on: "busy, retry" is not a hardware fault
+        switch (external_radio_get_last_nack_reason(app->external_radio)) {
+        case ExtRadioNackBusy:
+            flock_probe_send_error(app, FLOCK_ERR_BUSY, "External radio busy (scan in progress), retry");
+            break;
+        case ExtRadioNackRateLimited:
+            flock_probe_send_error(app, FLOCK_ERR_BUSY, "External radio transmit rate limit, retry later");
+            break;
+        case ExtRadioNackInvalidParam:
+            flock_probe_send_error(app, FLOCK_ERR_INVALID_PARAM, "External radio rejected the parameters");
+            break;
+        case ExtRadioNackUnsupported:
+            flock_probe_send_error(app, FLOCK_ERR_NOT_IMPLEMENTED, "External radio firmware does not support this");
+            break;
+        case ExtRadioNackNoHardware:
+            flock_probe_send_error(app, FLOCK_ERR_HARDWARE_FAIL, "External radio module not present");
+            break;
+        default:
+            flock_probe_send_error(app, FLOCK_ERR_HARDWARE_FAIL, "External radio rejected command (NACK)");
+            break;
+        }
         return false;
     case ExtRadioAckTimeout:
         flock_probe_send_error(app, FLOCK_ERR_TIMEOUT, "External radio did not acknowledge");

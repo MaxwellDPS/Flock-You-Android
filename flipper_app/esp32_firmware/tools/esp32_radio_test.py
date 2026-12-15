@@ -52,6 +52,7 @@ CAP_WIFI_SCAN, CAP_WIFI_MONITOR = 1 << 0, 1 << 1
 CAP_SUBGHZ_RX = 1 << 4
 CAP_BLE_SCAN = 1 << 6
 CAP_NRF24_SNIFF = 1 << 8
+CAP_WIFI_5GHZ = 1 << 12
 
 NACK_UNSUPPORTED, NACK_INVALID_PARAM, NACK_BUSY = 1, 2, 3
 NACK_RATE_LIMITED, NACK_NO_HARDWARE, NACK_FAILED = 4, 5, 6
@@ -266,8 +267,17 @@ def parse_networks(frames):
     return nets, bad
 
 
+SCAN_STATUS = {1: "scan did not start", 2: "driver reported the scan failed", 3: "scan timed out"}
+
+
 def scan_done(frames):
-    return any(cmd == RESP_WIFI_SCAN_DONE for cmd, _ in frames)
+    """A completed scan: SCAN_DONE with status 0 (or no status byte, older firmware)."""
+    return any(cmd == RESP_WIFI_SCAN_DONE and (len(p) == 0 or p[0] == 0) for cmd, p in frames)
+
+
+def scan_failures(frames):
+    """Status bytes of SCAN_DONE records that report a failed scan."""
+    return [p[0] for cmd, p in frames if cmd == RESP_WIFI_SCAN_DONE and len(p) >= 1 and p[0] != 0]
 
 
 def scan_params(mode=1, channel=0, detect_hidden=True, probes=False, deauths=False,
@@ -478,7 +488,10 @@ def main():
         r.check("at least one network found", len(nets) > 0, f"{len(nets)} networks")
         b24 = [n for n in nets if 1 <= n["channel"] <= 14]
         b5 = [n for n in nets if 36 <= n["channel"] <= 177]
-        dual_band = len(b5) > 0
+        dual_band = len(b5) > 0 or bool(caps & CAP_WIFI_5GHZ)
+        if b5:
+            r.check("5 GHz networks found -> capability WIFI_5GHZ is set", bool(caps & CAP_WIFI_5GHZ),
+                    f"caps=0x{caps:06X}")
         print(f"         {len(b24)} on 2.4 GHz, {len(b5)} on 5 GHz, "
               f"{sum(n['hidden'] for n in nets)} hidden")
         r.check("channels are valid", len(b24) + len(b5) == len(nets),
@@ -497,11 +510,15 @@ def main():
         # No SCAN_DONE: every later WiFi check would wait out its own timeout (minutes in
         # all) and fail for the same reason. Say what was seen and move on.
         heard = sorted({c for c, _ in frames})
-        print("         no SCAN_DONE; record types received meanwhile: "
+        print("         no completed SCAN_DONE; record types received meanwhile: "
               + (", ".join(f"0x{c:02X}" for c in heard) if heard else "none"))
-        print("         the firmware sends nothing when a scan fails to start or times out;")
-        print("         its USB log is off once this tool has spoken. Flash with the log on")
-        print("         the UART, or run a serial monitor before this tool, to see which.")
+        failed = scan_failures(frames)
+        if failed:
+            print("         the firmware reported failed scans: "
+                  + ", ".join(SCAN_STATUS.get(s, f"status {s}") for s in failed))
+        else:
+            print("         no failure status either: firmware without the SCAN_DONE status")
+            print("         byte, or the board stopped answering")
     first_scan_ok = scan_done(frames)
 
     # The Flipper sends SCAN_START once and expects repeated scans. Between
@@ -516,8 +533,11 @@ def main():
     print(f"         monitor between scans: {len(probes)} probe requests, {len(deauths)} deauth records")
     r.check("probe-request records are 45 bytes", all(len(p) == 45 for p in probes))
     r.check("deauth records are 18 bytes", all(len(p) == 18 for p in deauths))
-    r.check("probe-request channels are 2.4 GHz while hopping",
-            all(1 <= struct.unpack(PROBE_FMT, p)[3] <= 13 for p in probes if len(p) == 45))
+    # Hopping covers 2.4 GHz 1-13 and, on a dual-band chip, WIFI_MON_5G_HOP
+    hop = set(range(1, 14)) | ({36, 40, 44, 48, 149, 153, 157, 161, 165} if dual_band else set())
+    r.check("probe-request channels are on the hop list while hopping",
+            all(struct.unpack(PROBE_FMT, p)[3] in hop for p in probes if len(p) == 45),
+            str(sorted({struct.unpack(PROBE_FMT, p)[3] for p in probes if len(p) == 45})))
 
     f = link.request(CMD_WIFI_SCAN_STOP)
     r.check("scan stop -> ACK", is_ack(f, CMD_WIFI_SCAN_STOP), describe(f))
@@ -558,6 +578,10 @@ def main():
                 is_ack(f, CMD_WIFI_SET_CHANNEL) or is_nack(f, CMD_WIFI_SET_CHANNEL, NACK_INVALID_PARAM),
                 describe(f))
     mon_ch = 36 if is_ack(f, CMD_WIFI_SET_CHANNEL) else 6
+    if dual_band:
+        f = link.request(CMD_WIFI_SET_CHANNEL, bytes([37]))
+        r.check("monitor channel 37 (not a 5 GHz channel) -> NACK invalid param",
+                is_nack(f, CMD_WIFI_SET_CHANNEL, NACK_INVALID_PARAM), describe(f))
     f = link.request(CMD_WIFI_SCAN_START, scan_params(mode=2, channel=mon_ch))
     r.check(f"monitor mode on channel {mon_ch} -> ACK", is_ack(f, CMD_WIFI_SCAN_START), describe(f))
     frames = link.collect(40 if first_scan_ok else 5, until=RESP_WIFI_SCAN_DONE)
@@ -575,8 +599,12 @@ def main():
     r.check("WIFI_PROBE with a truncated SSID -> NACK invalid param",
             is_nack(f, CMD_WIFI_PROBE, NACK_INVALID_PARAM), describe(f))
     if args.active:
-        f = link.request(CMD_WIFI_PROBE, b"\x00")
-        r.check("WIFI_PROBE wildcard -> ACK (one probe request sent)",
+        # Deterministic: a scan is running (restarted 1 s ago; a scan takes 3-12 s), so
+        # the firmware must stop it to transmit and answer within the Flipper's 1 s wait.
+        link.request(CMD_WIFI_SCAN_START, scan_params(mode=2, channel=mon_ch))
+        time.sleep(1.0)
+        f = link.request(CMD_WIFI_PROBE, b"\x00", timeout=1.0)
+        r.check("WIFI_PROBE wildcard during a running scan -> ACK within 1 s (one probe request sent)",
                 is_ack(f, CMD_WIFI_PROBE), describe(f))
     f = link.request(CMD_WIFI_SCAN_STOP)
     r.check("scan stop -> ACK", is_ack(f, CMD_WIFI_SCAN_STOP), describe(f))

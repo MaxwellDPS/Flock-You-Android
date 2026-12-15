@@ -31,6 +31,7 @@ typedef struct {
     uint8_t bssid[6];
     int8_t rssi;
     uint8_t security;   // WifiSecurityType
+    uint8_t channel;    // 1-14: 2.4 GHz, 36+: 5 GHz
     uint32_t last_seen;
     bool valid;
 } KnownNetwork;

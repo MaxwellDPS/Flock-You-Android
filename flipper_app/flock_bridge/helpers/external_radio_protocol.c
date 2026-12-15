@@ -291,6 +291,9 @@ static bool external_radio_fetch_info(ExternalRadioManager* manager) {
     manager->info_valid = true;
     furi_mutex_release(manager->mutex);
 
+    if (info.capabilities & EXT_RADIO_CAP_WIFI_5GHZ) {
+        FURI_LOG_I(TAG, "External radio is dual-band (2.4 + 5 GHz WiFi)");
+    }
     FURI_LOG_I(TAG, "External radio info: %s v%d.%d.%d (caps: 0x%06lX, protocol %u)",
         info.name,
         info.version_major,

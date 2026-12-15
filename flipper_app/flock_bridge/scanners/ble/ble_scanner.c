@@ -139,6 +139,7 @@ void ble_scanner_handle_external_device(
     if (!scanner || !data) return;
 
     // Minimum packet: 6 (mac) + 1 (type) + 1 (rssi) + 2 (adv_len) = 10 bytes
+#define BLE_RSSI_UNKNOWN_SUBSTITUTE (-75)
     if (len < 10) {
         FURI_LOG_W(TAG, "External BLE device packet too short: %zu bytes", len);
         return;
@@ -149,6 +150,11 @@ void ble_scanner_handle_external_device(
     uint8_t address_type = data[6];
     int8_t rssi = (int8_t)data[7];
     uint16_t adv_data_len = (data[8] << 8) | data[9];
+    // 127 is the HCI "RSSI not available" value, not +127 dBm: read as the
+    // strongest possible signal it raised proximity alerts. Substitute a
+    // middling value that still passes the RSSI floor (-90) so the device is
+    // not filtered out, but triggers no proximity alert (-50 / -40).
+    if (rssi == 127) rssi = BLE_RSSI_UNKNOWN_SUBSTITUTE;
 
     // Validate advertisement data length
     if ((size_t)(10 + adv_data_len) > len) {

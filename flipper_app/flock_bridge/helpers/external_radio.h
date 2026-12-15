@@ -194,6 +194,8 @@ typedef enum {
 #define EXT_RADIO_CAP_NRF24_INJECT   (1 << 9)
 #define EXT_RADIO_CAP_NRF24_MOUSEJACK (1 << 10)
 #define EXT_RADIO_CAP_ZIGBEE         (1 << 11)
+// WiFi scan and monitor cover 5 GHz too (dual-band chip such as the ESP32-C5)
+#define EXT_RADIO_CAP_WIFI_5GHZ      (1 << 12)
 
 // WiFi network from external radio
 typedef struct __attribute__((packed)) {

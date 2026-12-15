@@ -42,7 +42,7 @@ void wifi_scanner_handle_radio_data(
         break;
 
     case ExtRadioRespWifiScanDone:
-        wifi_scanner_handle_scan_done(scanner);
+        wifi_scanner_handle_scan_done(scanner, data, len);
         break;
 
     default:

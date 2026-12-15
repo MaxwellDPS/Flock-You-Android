@@ -709,8 +709,10 @@ bool flock_bridge_send_data(FlockBridgeApp* app, const uint8_t* data, size_t len
         result = flock_bridge_send_now(app, data, length);
     } else if (furi_stream_buffer_spaces_available(app->tx_queue) < length + 2) {
         // The link is slower than the detections arrive. Dropping here keeps
-        // the scanner threads and the UART worker running; a detection that is
-        // still present is reported again on its next sighting.
+        // the scanner threads and the UART worker running. The caller learns
+        // of the drop from the return value: WiFi networks are marked and
+        // reported again on their next sighting (wifi_deauth_detect.c); BLE
+        // devices are re-reported by the BLE scanner on every sighting.
         app->tx_dropped++;
         if ((app->tx_dropped & (app->tx_dropped - 1)) == 0) {
             FURI_LOG_W("FlockTx", "TX queue full, %lu frame(s) dropped so far",
