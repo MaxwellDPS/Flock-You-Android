@@ -3,7 +3,9 @@
  *
  * One task reads the serial port, decodes packets and answers each with ACK.
  * The same task stops capture when the host has been silent for 15 seconds or
- * the USB cable is unplugged.
+ * the USB cable is unplugged. The ACK of a PING carries the detail "idle" while
+ * nothing is being captured, so a host that expects capture learns that the
+ * board stopped (it then sends START again) instead of only missing STATS.
  */
 #include "sniffer.h"
 
@@ -30,9 +32,12 @@ uint32_t now_ms(void)
 
 uint32_t control_caps(void)
 {
-    uint32_t caps = SP_CAP_WIFI | SP_CAP_BLE;
-    if (ble_cap_has_ext()) {
-        caps |= SP_CAP_BLE_EXT;
+    uint32_t caps = SP_CAP_WIFI;
+    if (ble_cap_supported()) {
+        caps |= SP_CAP_BLE;
+        if (ble_cap_has_ext()) {
+            caps |= SP_CAP_BLE_EXT;
+        }
     }
     if (ieee154_cap_supported()) {
         caps |= SP_CAP_IEEE154;
@@ -72,6 +77,10 @@ static uint8_t capture_start(const sp_start_cfg_t *cfg, const char **detail)
 {
     uint32_t caps = control_caps();
 
+    if (cfg->ble && !(caps & SP_CAP_BLE)) {
+        *detail = "ble";
+        return SP_ST_UNSUPPORTED;
+    }
     if (cfg->ieee154 && !(caps & SP_CAP_IEEE154)) {
         *detail = "ieee154";
         return SP_ST_UNSUPPORTED;
@@ -176,7 +185,7 @@ static void handle_packet(uint8_t type, const uint8_t *payload, size_t len)
         send_ack(type, SP_ST_OK, NULL);
         break;
     case SP_T_PING:
-        send_ack(type, SP_ST_OK, NULL);
+        send_ack(type, SP_ST_OK, s_capturing ? NULL : "idle");
         break;
     default:
         return; /* unknown type: dropped silently, and it does not feed the watchdog */
@@ -206,6 +215,7 @@ static void control_task(void *arg)
         uint32_t now = now_ms();
         if (!transport_connected()) {
             capture_stop();
+            txq_log("USB host gone: capture stopped");
         } else if ((uint32_t)(now - s_last_host_ms) >= SNIFFER_HOST_TIMEOUT_MS) {
             capture_stop();
             txq_log("host silent for 15 s: capture stopped");

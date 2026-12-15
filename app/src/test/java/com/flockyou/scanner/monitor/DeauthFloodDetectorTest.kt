@@ -34,7 +34,25 @@ class DeauthFloodDetectorTest {
     fun `old frames leave the window`() {
         val d = DeauthFloodDetector()
         d.onBursts(listOf(burst(9)), 0)
-        assertTrue(d.onBursts(listOf(burst(9)), DeauthFloodDetector.WINDOW_MS + 1).isEmpty())
+        val expired = DeauthFloodDetector.WINDOW_MS + DeauthFloodDetector.BATCH_SLACK_MS + 1
+        assertTrue(d.onBursts(listOf(burst(9)), expired).isEmpty())
+    }
+
+    @Test
+    fun `a flood split across two consecutive batches is added up`() {
+        // Batches come every 10 s plus processing delay; the frames of both can be seconds apart
+        val d = DeauthFloodDetector()
+        assertTrue(d.onBursts(listOf(burst(6)), 0).isEmpty())
+        val flood = d.onBursts(listOf(burst(6)), DeauthFloodDetector.WINDOW_MS + 700).single()
+        assertEquals(12, flood.frames)
+    }
+
+    @Test
+    fun `the batch before last does not count`() {
+        val d = DeauthFloodDetector()
+        d.onBursts(listOf(burst(6)), 0)
+        d.onBursts(listOf(burst(1)), 10_500)
+        assertTrue(d.onBursts(listOf(burst(3)), 21_000).isEmpty())
     }
 
     @Test

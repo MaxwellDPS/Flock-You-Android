@@ -118,6 +118,12 @@ class EspSnifferManager(
 
     @Synchronized
     fun start(wants: EspSnifferWants, chosenDevices: Set<String> = emptySet()) {
+        // The user changed what the boards should do or which devices are boards: a device
+        // whose USB permission was refused before is asked again (otherwise only replugging it
+        // would bring the question back).
+        if (wants != this.wants || chosenDevices != this.chosenDevices) {
+            for (board in boards.values) board.permissionAsked = false
+        }
         this.wants = wants
         this.chosenDevices = chosenDevices
         if (isRunning) { reassignRoles(); return }
@@ -139,7 +145,14 @@ class EspSnifferManager(
     fun stop() {
         scope?.cancel()
         scope = null
-        for (board in boards.values) board.transport?.close()
+        for (board in boards.values) {
+            // Stop capture now rather than leaving the board running until its 15 s host
+            // timeout. A session may be writing at the same moment; a failed write is harmless.
+            board.transport?.let { t ->
+                try { t.write(EspFraming.encode(EspProtocol.STOP)) } catch (_: Exception) {}
+                t.close()
+            }
+        }
         boards.clear()
         if (receiverRegistered) {
             try { appContext.unregisterReceiver(permissionReceiver) } catch (_: Exception) {}
@@ -301,6 +314,9 @@ class EspSnifferManager(
             }
         }
         override fun onBleAdvert(advert: EspBleAdvert) { board.failures = 0; sink.onBleAdvert(advert) }
+        // A board capturing only 802.15.4 or sub-GHz never sends WiFi / BLE records: its
+        // statistics show it is working, so its retry backoff starts from the bottom again
+        override fun onStats(stats: EspStats) { board.failures = 0 }
         override fun onIeee154Frame(frame: EspIeee154Frame) = sink.onIeee154Frame(frame)
         override fun onSubGhzLevel(level: EspSubGhzLevel) = sink.onSubGhzLevel(level)
         override fun onNrf24Energy(energy: EspNrf24Energy) = sink.onNrf24Energy(energy)

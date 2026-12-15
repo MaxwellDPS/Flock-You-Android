@@ -20,6 +20,10 @@ class EspSnifferSessionTest {
         var capturing = false
         var sendStats = true
         var failReads = false
+        /** Firmware 0.1.1+: the PING ACK says "idle" while nothing is captured. */
+        var reportsIdle = true
+        /** False: START is acknowledged but capture does not come back. */
+        var startWorks = true
         private var lastStats = 0L
 
         fun queue(type: Int, payload: ByteArray = ByteArray(0)) { pending += EspFraming.encode(type, payload) }
@@ -43,11 +47,15 @@ class EspSnifferSessionTest {
                         queue(EspProtocol.ACK, byteArrayOf(EspProtocol.HELLO.toByte(), 0))
                     }
                     EspProtocol.START -> {
-                        capturing = startStatus == EspProtocol.ACK_OK
+                        capturing = startStatus == EspProtocol.ACK_OK && startWorks
                         queue(EspProtocol.ACK, byteArrayOf(EspProtocol.START.toByte(), startStatus.toByte()))
                     }
                     EspProtocol.STOP -> { capturing = false; queue(EspProtocol.ACK, byteArrayOf(EspProtocol.STOP.toByte(), 0)) }
-                    EspProtocol.PING -> queue(EspProtocol.ACK, byteArrayOf(EspProtocol.PING.toByte(), 0))
+                    EspProtocol.PING -> queue(
+                        EspProtocol.ACK,
+                        byteArrayOf(EspProtocol.PING.toByte(), 0) +
+                            (if (reportsIdle && !capturing) "idle".toByteArray() else ByteArray(0))
+                    )
                 }
             }
         }
@@ -162,5 +170,56 @@ class EspSnifferSessionTest {
         s.handshake { true }
         board.failReads = true
         s.run({ true }) { EspCaptureConfig(wifi = true) }
+    }
+
+    @Test
+    fun `a board that stops capturing on its own is started again when it reports idle`() {
+        val board = FakeBoard()
+        val recorder = Recorder()
+        val s = session(board, recorder)
+        s.handshake { true }
+        var dropped = false
+        val end = s.run({
+            // The board's own host watchdog or a USB reset stops capture; PING is still answered
+            if (!dropped && board.now >= 6_000) { dropped = true; board.capturing = false }
+            board.now < 40_000
+        }) { EspCaptureConfig(wifi = true) }
+        assertEquals(EspSessionEnd.Stopped, end)
+        assertTrue(s.restarts >= 1)
+        assertEquals(2, board.received.count { it.type == EspProtocol.START })
+        assertTrue(board.capturing || board.received.last().type == EspProtocol.STOP)
+    }
+
+    @Test
+    fun `an older board that stops capturing is started again after a few seconds without statistics`() {
+        val board = FakeBoard().apply { reportsIdle = false }
+        val s = session(board)
+        s.handshake { true }
+        var dropped = false
+        var stoppedAt = 0L
+        var restartedAt = 0L
+        val end = s.run({
+            if (!dropped && board.now >= 6_000) { dropped = true; board.capturing = false; stoppedAt = board.now }
+            if (dropped && restartedAt == 0L && board.capturing) restartedAt = board.now
+            board.now < 40_000
+        }) { EspCaptureConfig(wifi = true) }
+        assertEquals(EspSessionEnd.Stopped, end)
+        assertEquals(1, s.restarts)
+        // Statistics stop at the drop; the restart comes once RESTART_AFTER_MS has passed
+        assertTrue(restartedAt - stoppedAt <= EspSnifferSession.RESTART_AFTER_MS + 1_500)
+    }
+
+    @Test
+    fun `a board whose capture does not come back is reported as stalled although it answers ping`() {
+        val board = FakeBoard()
+        val s = session(board)
+        s.handshake { true }
+        var dropped = false
+        val end = s.run({
+            if (!dropped && board.now >= 6_000) { dropped = true; board.startWorks = false; board.capturing = false }
+            board.now < 60_000
+        }) { EspCaptureConfig(wifi = true) }
+        assertEquals(EspSessionEnd.Stalled, end)
+        assertTrue(board.now < 6_000 + EspSnifferSession.STALL_TIMEOUT_MS + 2_000)
     }
 }

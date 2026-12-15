@@ -202,17 +202,33 @@ class EspBleAdvert(
     val connectable: Boolean,
     val scanResponse: Boolean,
     val legacy: Boolean,
+    /** Signal strength; [RSSI_UNKNOWN_SUBSTITUTE_DBM] when the controller did not measure it. */
     val rssiDbm: Int,
     val txPowerDbm: Int?,
     val codedPhy: Boolean,
     val heldBack: Int,
-    val data: ByteArray
+    val data: ByteArray,
+    /** False when the board reported RSSI 127, the HCI "not available" value. */
+    val rssiKnown: Boolean = true,
+    /**
+     * One fragment of a longer extended advertisement (more follows, or the rest was cut):
+     * [data] is not the whole advertising data. Firmware 0.1.1 and later set this.
+     */
+    val partial: Boolean = false
 ) {
     /** A random address (static, resolvable or not): the maker cannot be read from it. */
     val randomAddress: Boolean get() = addressType == 1 || addressType == 3
 
     companion object {
         private const val HEADER = 20
+        /**
+         * Used for RSSI 127 ("not available"), which read as +127 dBm looked like the closest
+         * device possible. Passes the usual RSSI floor (-90) so the advert is not dropped,
+         * and stays below every proximity threshold (-50 and up).
+         */
+        const val RSSI_UNKNOWN_SUBSTITUTE_DBM = -75
+        /** Properties bit 5: partial extended advertising data (see [partial]). */
+        const val PROPS_PARTIAL = 0x20
         fun parse(p: ByteArray): EspBleAdvert? {
             if (p.size < HEADER) return null
             val props = EspProtocol.u8(p, 11)
@@ -225,11 +241,13 @@ class EspBleAdvert(
                 connectable = props and 0x01 != 0,
                 scanResponse = props and 0x08 != 0,
                 legacy = props and 0x10 != 0,
-                rssiDbm = p[12].toInt(),
+                rssiDbm = p[12].toInt().let { if (it == 127) RSSI_UNKNOWN_SUBSTITUTE_DBM else it },
                 txPowerDbm = p[13].toInt().takeIf { it != 127 },
                 codedPhy = EspProtocol.u8(p, 14) == 3,
                 heldBack = EspProtocol.u8(p, 19),
-                data = p.copyOfRange(HEADER, HEADER + length)
+                data = p.copyOfRange(HEADER, HEADER + length),
+                rssiKnown = p[12].toInt() != 127,
+                partial = props and PROPS_PARTIAL != 0
             )
         }
     }

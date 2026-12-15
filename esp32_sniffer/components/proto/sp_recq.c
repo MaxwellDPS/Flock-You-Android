@@ -79,8 +79,24 @@ static int ring_drop_newest(sp_ring_t *r)
         size_t start = end - total;
         ring_read(r, r->head + start, hdr, 4);
         if (!(hdr[3] & FLAG_PRIO)) {
-            for (size_t i = end; i < r->used; i++) {
-                r->buf[(r->head + i - total) % r->cap] = r->buf[(r->head + i) % r->cap];
+            /* Close the gap: move [end, used) down by `total`, in pieces
+             * that wrap neither at the source nor at the destination. The
+             * caller holds a spinlock, so this is memmove, not a byte loop
+             * with a modulo per byte. Moving down is safe front to back. */
+            size_t src = end, left = r->used - end;
+            while (left > 0) {
+                size_t s = (r->head + src) % r->cap;
+                size_t d = (r->head + src - total) % r->cap;
+                size_t n = left;
+                if (n > r->cap - s) {
+                    n = r->cap - s;
+                }
+                if (n > r->cap - d) {
+                    n = r->cap - d;
+                }
+                memmove(r->buf + d, r->buf + s, n);
+                src += n;
+                left -= n;
             }
             r->used -= total;
             return hdr[3] & FLAG_CLS;

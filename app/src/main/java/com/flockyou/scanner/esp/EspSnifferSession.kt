@@ -64,8 +64,16 @@ class EspSnifferSession(
         const val ACK_TIMEOUT_MS = 3_000L
         /** The board stops by itself after 15 s without a packet from the host. */
         const val PING_INTERVAL_MS = 5_000L
-        /** While capturing, STATS arrive every second. */
+        /**
+         * While capturing, STATS arrive every second. Only STATS and capture records count:
+         * the board keeps answering PING after its capture stopped (host timeout, USB
+         * reset), so control traffic does not prove that it is capturing.
+         */
         const val STALL_TIMEOUT_MS = 10_000L
+        /** Without STATS or records for this long, START is sent once more before giving up. */
+        const val RESTART_AFTER_MS = 3_000L
+        /** PING ACK detail of a board that is not capturing (firmware 0.1.1 and later). */
+        const val PING_DETAIL_IDLE = "idle"
         private const val READ_TIMEOUT_MS = 200
     }
 
@@ -79,6 +87,9 @@ class EspSnifferSession(
     @Volatile var lastStats: EspStats? = null
         private set
     val rejectedPackets: Long get() = decoder.rejected
+    /** START sent again because the board had stopped capturing on its own. */
+    var restarts: Int = 0
+        private set
 
     /**
      * Asks the port whether a sniffer is on it. Returns the board's description, or the
@@ -129,7 +140,10 @@ class EspSnifferSession(
         var awaitingAck = -1
         var ackDeadline = 0L
         var lastSent = clock()
-        var lastHeard = clock()
+        // Last STATS or capture record; ACK and LOG do not count (see STALL_TIMEOUT_MS)
+        var lastCapture = clock()
+        var restartSent = false
+        var boardIdle = false
         var refusal: EspSessionEnd? = null
 
         while (true) {
@@ -141,6 +155,7 @@ class EspSnifferSession(
             refusal?.let { return it }
 
             val wanted = config()
+            val expectCapture = applied?.capturesAnything == true && awaitingAck < 0
             if (wanted != applied && awaitingAck < 0) {
                 awaitingAck = if (wanted.capturesAnything) {
                     transport.write(EspFraming.encode(EspProtocol.START, wanted.toPayload()))
@@ -152,53 +167,73 @@ class EspSnifferSession(
                 applied = wanted
                 ackDeadline = now + ACK_TIMEOUT_MS
                 lastSent = now
-                lastHeard = now
+                lastCapture = now
+                restartSent = false
+                boardIdle = false
+            } else if (expectCapture && (boardIdle || (!restartSent && now - lastCapture >= RESTART_AFTER_MS))) {
+                // The board stopped capturing on its own (or says so): start it again
+                transport.write(EspFraming.encode(EspProtocol.START, applied!!.toPayload()))
+                awaitingAck = EspProtocol.START
+                ackDeadline = now + ACK_TIMEOUT_MS
+                lastSent = now
+                restartSent = true
+                boardIdle = false
+                restarts++
             } else if (now - lastSent >= PING_INTERVAL_MS) {
                 transport.write(EspFraming.encode(EspProtocol.PING))
                 lastSent = now
             }
 
             if (awaitingAck >= 0 && now >= ackDeadline) return EspSessionEnd.Stalled
-            if (applied?.capturesAnything == true && awaitingAck < 0 && now - lastHeard >= STALL_TIMEOUT_MS) {
+            if (applied?.capturesAnything == true && awaitingAck < 0 && now - lastCapture >= STALL_TIMEOUT_MS) {
                 return EspSessionEnd.Stalled
             }
 
-            val got = pump { packet ->
+            pump { packet ->
                 when (packet.type) {
                     EspProtocol.ACK -> {
                         val ack = EspAck.parse(packet.payload) ?: return@pump
                         if (ack.answeredType == awaitingAck) {
                             awaitingAck = -1
                             if (ack.status != EspProtocol.ACK_OK) refusal = EspSessionEnd.Refused(ack.status, ack.detail)
+                        } else if (ack.answeredType == EspProtocol.PING && ack.detail == PING_DETAIL_IDLE &&
+                            applied?.capturesAnything == true
+                        ) {
+                            boardIdle = true
                         }
                     }
-                    else -> dispatch(packet)
+                    EspProtocol.LOG -> dispatch(packet)
+                    else -> {
+                        if (dispatch(packet)) {
+                            lastCapture = clock()
+                            restartSent = false
+                        }
+                    }
                 }
             }
-            if (got) lastHeard = clock()
         }
     }
 
-    private fun dispatch(packet: EspPacket) {
+    /** Hands the packet to the listener; true if it was a valid STATS or capture record. */
+    private fun dispatch(packet: EspPacket): Boolean {
         val p = packet.payload
-        when (packet.type) {
+        return when (packet.type) {
             EspProtocol.WIFI_FRAME -> EspWifiFrame.parse(p)?.let { recordsReceived++; listener.onWifiFrame(it) }
             EspProtocol.BLE_ADV -> EspBleAdvert.parse(p)?.let { recordsReceived++; listener.onBleAdvert(it) }
             EspProtocol.IEEE154_FRAME -> EspIeee154Frame.parse(p)?.let { recordsReceived++; listener.onIeee154Frame(it) }
             EspProtocol.SUBGHZ_LEVEL -> EspSubGhzLevel.parse(p)?.let { recordsReceived++; listener.onSubGhzLevel(it) }
             EspProtocol.NRF24_ENERGY -> EspNrf24Energy.parse(p)?.let { recordsReceived++; listener.onNrf24Energy(it) }
             EspProtocol.STATS -> EspStats.parse(p)?.let { lastStats = it; listener.onStats(it) }
-            EspProtocol.LOG -> listener.onLog(EspProtocol.ascii(p))
-        }
+            EspProtocol.LOG -> { listener.onLog(EspProtocol.ascii(p)); null }
+            else -> null
+        } != null
     }
 
-    /** One read; true if at least one valid packet arrived. */
-    private inline fun pump(crossinline onPacket: (EspPacket) -> Unit): Boolean {
+    /** One read; every valid packet goes to [onPacket]. */
+    private inline fun pump(crossinline onPacket: (EspPacket) -> Unit) {
         val n = transport.read(buffer, READ_TIMEOUT_MS)
         if (n < 0) throw IOException("port closed")
-        if (n == 0) return false
-        var any = false
-        decoder.feed(buffer, n) { any = true; onPacket(it) }
-        return any
+        if (n == 0) return
+        decoder.feed(buffer, n) { onPacket(it) }
     }
 }

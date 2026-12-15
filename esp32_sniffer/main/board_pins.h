@@ -20,7 +20,14 @@
 #include "sdkconfig.h"
 
 #if CONFIG_IDF_TARGET_ESP32C5
-/* ESP32-C5-DevKitC-1. USB is GPIO13/14, UART0 is GPIO11/12. */
+/* ESP32-C5-DevKitC-1. USB is GPIO13/14, UART0 is GPIO11/12.
+ * Not the same map as the Flipper multi-board firmware on the C5
+ * (flipper_app/esp32_firmware/flock_multiboard.ino: SPI MOSI 8 / MISO 9 / SCK 10,
+ * CC1101 CS 6, nRF24 CS 23 / CE 24, Flipper UART RX 4 / TX 5). There GPIO 4/5
+ * are the Flipper UART; here they are nRF24 CS / CE, and SCK and CC1101 CS are
+ * swapped (6/10). A C5 wired for one firmware needs rewiring, or these
+ * defaults overridden (see above), for the other. Neither map has been run
+ * with modules attached. */
 #define DEF_SPI_SCK 6
 #define DEF_SPI_MISO 9
 #define DEF_SPI_MOSI 8

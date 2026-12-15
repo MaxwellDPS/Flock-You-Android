@@ -81,10 +81,15 @@ class EspUsbTransport private constructor(
             try {
                 port.open(connection)
                 port.setParameters(BAUD_RATE, 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE)
-                // On dev boards DTR and RTS drive the reset and boot-mode pins. DTR is needed by
-                // CDC devices to start sending; RTS is left low so the chip is not held in reset.
+                // On dev boards DTR and RTS drive the reset and boot-mode pins. The chip's own
+                // USB port (CDC ACM) needs DTR to start sending. Behind a UART bridge the usual
+                // auto-reset circuit pulls GPIO0 (boot mode) low while DTR is asserted and RTS
+                // is not: held that way, any reset of the chip (watchdog, brownout) would boot
+                // it into the ROM download mode instead of the firmware. So a bridge gets both
+                // lines deasserted, as `idf.py monitor` leaves them; a UART needs neither.
+                val nativeUsb = driver is CdcAcmSerialDriver
                 try { port.rts = false } catch (_: Exception) {}
-                try { port.dtr = true } catch (_: Exception) {}
+                try { port.dtr = nativeUsb } catch (_: Exception) {}
             } catch (e: Exception) {
                 try { port.close() } catch (_: Exception) {}
                 connection.close()

@@ -78,6 +78,21 @@ class EspProtocolTest {
         val short = p.copyOf(21).also { it[17] = 50 }
         assertEquals(1, EspBleAdvert.parse(short)!!.data.size)
         assertNull(EspBleAdvert.parse(ByteArray(19)))
+        assertTrue(a.rssiKnown)
+        assertFalse(a.partial)
+    }
+
+    @Test
+    fun `rssi 127 means not available and the partial flag is read`() {
+        val p = bytes(1, 0, 0, 0, 0xAA, 0xBB, 0xCC, 0x11, 0x22, 0x33, /*type*/ 0, /*props*/ 0x20, /*rssi*/ 127, /*tx*/ 127,
+            /*phy*/ 1, 2, 3, /*len*/ 0, 0, /*held*/ 0)
+        val a = EspBleAdvert.parse(p)!!
+        // Not +127 dBm: that read as the closest device possible
+        assertFalse(a.rssiKnown)
+        assertEquals(EspBleAdvert.RSSI_UNKNOWN_SUBSTITUTE_DBM, a.rssiDbm)
+        assertTrue(a.rssiDbm > -90 && a.rssiDbm < -50)
+        assertTrue(a.partial)
+        assertFalse(a.legacy)
     }
 
     @Test
