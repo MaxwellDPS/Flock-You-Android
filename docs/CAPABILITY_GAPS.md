@@ -27,7 +27,7 @@ an OEM system image) closes each one.
 | Modem signalling (Shannon diagnostics) | No | No | Only if the image opens the modem node |
 | Starts by itself at boot, survives being killed | Best effort | Best effort | Yes, restarts itself; never battery-throttled if the image exempts it |
 | Permissions | You grant each one | Pre-granted | Pre-granted |
-| Install | Any phone, from the APK | Needs a custom ROM | Needs a ROM signed with your platform key |
+| Install | Any phone, from the APK | Needs a custom ROM | Needs a ROM signed with your platform key, such as [ChaOS](#4-the-oem-image-chaos) |
 
 What the weaker installs miss in practice:
 
@@ -84,7 +84,49 @@ Limits of monitor mode even where it works:
 So on a Pixel 8, and on any phone where you want raw WiFi **and** a WiFi connection at the
 same time, the ESP32 USB sniffer is the way to get it.
 
-## 4. What each add-on gives you
+## 4. The OEM image: ChaOS
+
+The OEM column above is not something you install on a stock phone. It needs a system
+image that ships the app signed with the image's own platform key.
+[**ChaOS**](https://github.com/MaxwellDPS/ChaOS) is the image this app is developed and
+tested on: a GrapheneOS fork for the Pixel 9 Pro, Pixel 9 Pro XL and Pixel 8.
+
+How ChaOS applies the OEM install:
+
+| Step | What ChaOS does |
+|---|---|
+| Bundle the app | `./chaos app add FlockYou-oem-v<version>.apk --name FlockYou --grant-runtime --power-save-allowlist` puts the OEM APK in `/product/priv-app/ChaOS_FlockYou/` |
+| Sign it | Re-signed with the image's platform key at build time. That signature is what grants the OEM column |
+| Permissions | Every permission the app requests is allowlisted and pre-granted; no permission prompts |
+| Never throttled | Listed as exempt from Doze, so the scanner keeps running |
+| Raw WiFi | Build option `WIFI_MONITOR=1` adds the `chaos_wifimon` daemon (Pixel 9 family) |
+| Modem signalling | Build option `SHANNON_DIAG=1` opens the modem diagnostic node to platform apps |
+| Update without a new image | `./chaos app push FlockYou --apk <apk>` signs a newer APK with the phone's platform key and installs it over adb |
+
+A release APK from this repo cannot be installed over the bundled app: the signatures
+differ. Updates come from a new image or from `./chaos app push`.
+
+Full steps for ChaOS and other ROMs: [OEM_INTEGRATION.md](../OEM_INTEGRATION.md).
+
+> [!WARNING]
+> **Do not use a ChaOS / OEM phone as your daily phone.** Keep it as a dedicated survey
+> device.
+>
+> - The app holds every platform permission. A bug in it is a bug with system-level reach.
+> - The image trades hardening for visibility: the modem diagnostic node is opened to
+>   platform apps, and WiFi scan throttling is switched off for the whole device.
+> - Monitor mode takes WiFi offline while it captures, and modem diagnostics work best with
+>   a vendor modem service stopped.
+> - Continuous scanning with no battery limits drains the battery fast.
+> - These features are new. Several have been seen working on one phone only, and some
+>   never on a real device; each release's notes say which.
+> - The phone records where it has been and what was around it. On a daily phone that is
+>   a detailed log of your life. Use short retention or ephemeral mode.
+>
+> For everyday carry, use the sideload build on your normal phone, plus an ESP32 or
+> Flipper if you want more.
+
+## 5. What each add-on gives you
 
 ### ESP32 USB sniffer
 
@@ -136,7 +178,7 @@ Its own shortcomings:
 - Extra radios (ESP32, CC1101, nRF24L01+) need a wired add-on board.
 - One more device to carry and keep charged.
 
-## 5. Which one do I need?
+## 6. Which one do I need?
 
 | I want to | Get |
 |---|---|
