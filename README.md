@@ -125,6 +125,9 @@ cd Flock-You-Android
 
 What each variant still misses: [capability gaps](docs/CAPABILITY_GAPS.md).
 
+> [!WARNING]
+> **The OEM build is not for a daily phone.** It runs on [ChaOS](https://github.com/MaxwellDPS/ChaOS), a GrapheneOS fork that bundles the app platform-signed, and it trades OS hardening and battery life for visibility. Keep it on a dedicated survey device; use the sideload build on your everyday phone. [How ChaOS applies the OEM install, and why not daily →](docs/CAPABILITY_GAPS.md#4-the-oem-image-chaos)
+
 ROM integration (GrapheneOS, CalyxOS, LineageOS): `./system/integrate-grapheneos.sh ~/grapheneos [platform|presigned]`. See [OEM_INTEGRATION.md](OEM_INTEGRATION.md).
 
 ## Development
