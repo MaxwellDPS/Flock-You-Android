@@ -48,7 +48,7 @@ jobs:
         with:
           python-version: '3.11'
       - name: Cache PlatformIO toolchains
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.platformio
           key: ${{ runner.os }}-platformio-${{ hashFiles('esp32_sniffer/platformio.ini') }}
