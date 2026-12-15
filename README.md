@@ -8,6 +8,10 @@
 
 Flock-You detects surveillance equipment, trackers and IMSI catchers around you: Flock Safety ALPR cameras, police body cameras and radios, AirTags following you, fake cell towers, GPS jammers and more. All detection and analysis runs on the phone; no detection data leaves it.
 
+> [!IMPORTANT]
+> **A phone alone cannot hear everything.** No raw WiFi frames, nothing below 1 GHz, no Zigbee, no infrared, and a sideloaded install is scan-limited by Android.
+> **[What each setup cannot do, and what fills the gap →](docs/CAPABILITY_GAPS.md)** covers every install type and phone, and what an ESP32 board or Flipper Zero adds.
+
 <p align="center">
   <img src="docs/screenshots/ui-rework/01_home.png" width="200" alt="Home: latest detections and sensor status">
   <img src="docs/screenshots/ui-rework/02_detections.png" width="200" alt="Detections list with severity filters">
