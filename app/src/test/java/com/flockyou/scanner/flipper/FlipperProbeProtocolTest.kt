@@ -27,6 +27,36 @@ class FlipperProbeProtocolTest {
     }
 
     @Test
+    fun `golden schema 2 Tire body masks and old peer schema 1 interoperability`() {
+        val params = FlipperProbeProtocol.createTireKickerParameters(2500, 500, 1000, 3)
+        assertArrayEquals(
+            byteArrayOf(0xc4.toByte(), 0x09, 0xf4.toByte(), 0x01, 0xe8.toByte(), 0x03, 3, 0),
+            params
+        )
+        val frame = FlipperProbeProtocol.createRequestFrames(
+            0x78563412L, FlipperProtocol.MSG_LF_PROBE_TX, params, FlipperProbeProtocol.SCHEMA_2
+        ).single()
+        assertArrayEquals(
+            byteArrayOf(
+                0x01, 0x23, 0x12, 0x00, 0x12, 0x34, 0x56, 0x78, 0x02, 0x0e, 0x08, 0x00,
+                0x01, 0x00, 0xc4.toByte(), 0x09, 0xf4.toByte(), 0x01, 0xe8.toByte(), 0x03, 3, 0
+            ), frame
+        )
+        val legacy = FlipperProbeProtocol.createRequestFrames(
+            0x78563412L, FlipperProtocol.createLfProbeRequest(2500), FlipperProbeProtocol.SCHEMA
+        ).single()
+        assertEquals(1, legacy[8].toInt())
+        assertFailsWith<IllegalArgumentException> {
+            FlipperProbeProtocol.createRequestFrames(1, 0x0f, ByteArray(5), FlipperProbeProtocol.SCHEMA_2)
+        }
+        assertFailsWith<IllegalArgumentException> { FlipperProbeProtocol.createTireKickerParameters(2500, 500, 1000, 4) }
+        assertFailsWith<IllegalArgumentException> { FlipperProbeProtocol.createTireKickerParameters(3001, 1000, 1500, 3) }
+        // Exact 8000 ms budget is valid; 8001 ms above is refused rather than clamped.
+        assertEquals(8, FlipperProbeProtocol.createTireKickerParameters(3000, 1000, 1500, 3).size)
+        assertEquals(2, FlipperProbeProtocol.createTireKickerParameters(100, 0, 0, 2)[6].toInt())
+    }
+
+    @Test
     fun `chunking is bounded ordered and exact`() {
         val params = ByteArray(2048) { (it % 251).toByte() }
         val frames = FlipperProbeProtocol.createRequestFrames(7, FlipperProtocol.MSG_SUBGHZ_REPLAY_TX, params)
@@ -53,8 +83,9 @@ class FlipperProbeProtocolTest {
 
     @Test
     fun `zero params and invalid bounds do not allocate oversized frames`() {
-        assertEquals(1, FlipperProbeProtocol.createRequestFrames(1, 0x0e, byteArrayOf()).size)
-        assertFailsWith<IllegalArgumentException> { FlipperProbeProtocol.createRequestFrames(0, 0x0e, byteArrayOf()) }
+        assertEquals(1, FlipperProbeProtocol.createRequestFrames(1, 0x10, byteArrayOf()).size)
+        assertFailsWith<IllegalArgumentException> { FlipperProbeProtocol.createRequestFrames(1, 0x0e, byteArrayOf()) }
+        assertFailsWith<IllegalArgumentException> { FlipperProbeProtocol.createRequestFrames(0, 0x10, byteArrayOf()) }
         assertFailsWith<IllegalArgumentException> { FlipperProbeProtocol.createRequestFrames(1, 0x0d, byteArrayOf()) }
         assertFailsWith<IllegalArgumentException> { FlipperProbeProtocol.createRequestFrames(1, 0x0e, ByteArray(2049)) }
         assertFailsWith<IllegalArgumentException> { FlipperProbeProtocol.createCancel(0) }
@@ -112,6 +143,40 @@ class FlipperProbeProtocolTest {
         assertArrayEquals(byteArrayOf(0xaa.toByte(), 0xbb.toByte()), ble.manufacturerData)
         val unknown = observation(byteArrayOf(9, 8, 7), 250).data as FlipperProbeObservationData.Unknown
         assertArrayEquals(byteArrayOf(9, 8, 7), unknown.bytes)
+    }
+
+    @Test
+    fun `RF output and TPMS windows have exact bodies and schema 2 is preserved`() {
+        val outputData = le(ByteArray(8)).put(1).putInt(125000).putShort(2500).put(0).array()
+        val outputPayload = le(ByteArray(14 + outputData.size))
+            .putInt(7).put(2).put(0x0e).put(4).put(1).putInt(99)
+            .putShort(outputData.size.toShort()).put(outputData).array()
+        val outputMessage = FlipperProtocol.parseMessage(payload(outputPayload, 0x44))
+        val output = (outputMessage as FlipperMessage.ProbeObservation).observation
+        assertEquals(2, output.schema)
+        val outputBody = output.data as FlipperProbeObservationData.RfOutput
+        assertTrue(outputBody.isStart)
+        assertEquals(125000L, outputBody.frequency)
+        assertEquals(2500, outputBody.plannedDurationMs)
+        assertArrayEquals(outputData, output.rawData)
+        for (bad in listOf(outputData.copyOf(7), outputData + 0)) {
+            val body = le(ByteArray(14 + bad.size)).putInt(7).put(2).put(0x0e).put(4).put(1)
+                .putInt(99).putShort(bad.size.toShort()).put(bad).array()
+            assertTrue(FlipperProtocol.parseMessage(payload(body, 0x44)) is FlipperMessage.Error)
+        }
+
+        val windowData = le(ByteArray(11)).put(1).put(4).putInt(315000000).putShort(500)
+            .put(0).putShort(3).array()
+        val window = observation(windowData, 5)
+        val body = window.data as FlipperProbeObservationData.TpmsListenWindow
+        assertEquals(FlipperProbeObservationData.TpmsListenWindow.PHASE_PRE, body.phase)
+        assertEquals(FlipperProbeObservationData.TpmsListenWindow.NO_TPMS_DECODER, body.windowStatus)
+        assertEquals(315000000L, body.frequency)
+        assertEquals(3, body.presetMask)
+        val trailing = le(ByteArray(26)).putInt(1).put(1).put(0x10).put(5).put(3).putInt(123)
+            .putShort(12).put(windowData + 0).array()
+        assertTrue(FlipperProtocol.parseMessage(payload(trailing, 0x44)) is FlipperMessage.Error)
+        assertTrue(FlipperProtocol.parseMessage(payload(outputPayload.copyOf(10), 0x44)) is FlipperMessage.Error)
     }
 
     @Test

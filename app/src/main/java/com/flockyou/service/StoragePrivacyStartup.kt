@@ -211,7 +211,10 @@ internal fun ScanningService.purgeStoredDetectionsForEphemeral() {
         repeat(2) { pass ->
             if (pass > 0) delay(LATE_WRITE_GRACE_MS)
             if (!currentPrivacySettings.ephemeralModeEnabled) return@launch
-            com.flockyou.data.EphemeralStoredDataPurge.purge(applicationContext, repository)
+            val failed = com.flockyou.data.EphemeralStoredDataPurge.purge(applicationContext, repository)
+            if (failed.isNotEmpty()) {
+                Log.w(TAG, "Ephemeral stored-data purge incomplete: $failed")
+            }
         }
     }
 }

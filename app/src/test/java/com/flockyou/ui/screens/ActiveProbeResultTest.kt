@@ -4,6 +4,7 @@ import com.flockyou.scanner.flipper.FlipperMessage
 import com.flockyou.scanner.flipper.FlipperProtocol
 import com.flockyou.scanner.probes.ActiveProbeSettings
 import com.flockyou.scanner.probes.ProbeCatalog
+import com.flockyou.scanner.probes.execution.*
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -68,6 +69,29 @@ class ActiveProbeResultTest {
         val frame = FlipperProtocol.createGpioLoopPulseRequest(40000, 500)
         assertEquals(0, frame[10].toInt())
         assertEquals(0, frame[11].toInt())
+    }
+
+    @Test
+    fun `typed defaults preserve only the six runnable Flipper inputs`() {
+        val settings = ActiveProbeSettings(maxLfDurationMs = 1200, maxIrStrobeDurationMs = 1400)
+        for (id in listOf("tire_kicker", "opticom_verifier", "honey_potter", "blueforce_handshake",
+            "zigbee_knocker", "ghost_car")) {
+            val inputs = defaultProbeInputs(ProbeCatalog.getById(id)!!, settings).getOrThrow()
+            assertEquals(id, inputs.probeId)
+            if (inputs is TireKickerInputs) assertEquals(1200, inputs.durationMs)
+            if (inputs is OpticomVerifierInputs) assertEquals(1400, inputs.durationMs)
+        }
+        assertTrue(defaultProbeInputs(ProbeCatalog.getById("magspoof")!!, settings).isFailure)
+        // Run state keeps independently reported milestones instead of one global success claim.
+        val state = ProbeExecutionState.Success(
+            probe.id, probe.name, runId = "run-uuid", transmitted = true,
+            completionAck = false, effectObserved = false, operatorConfirmed = false
+        )
+        assertEquals("run-uuid", state.runId)
+        assertTrue(state.transmitted)
+        assertFalse(state.completionAck)
+        assertFalse(state.effectObserved)
+        assertFalse(state.operatorConfirmed)
     }
 
     @Test

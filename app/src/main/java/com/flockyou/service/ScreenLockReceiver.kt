@@ -4,16 +4,35 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.app.ActivityManager
+import android.app.Application
+import android.os.Build
+import android.os.Process
 import android.util.Log
+import androidx.hilt.work.HiltWorker
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.OutOfQuotaPolicy
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import com.flockyou.data.EphemeralStoredDataPurge
 import com.flockyou.data.PrivacySettingsRepository
 import com.flockyou.data.repository.DetectionRepository
 import com.flockyou.data.repository.EphemeralDetectionRepository
+import dagger.assisted.Assisted
+import dagger.assisted.AssistedInject
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
 
 /**
@@ -28,6 +47,9 @@ class ScreenLockReceiver : BroadcastReceiver() {
 
     companion object {
         private const val TAG = "ScreenLockReceiver"
+        private const val UI_PROBE_WIPE_WORK_NAME = "screen_lock_ui_probe_wipe"
+        internal const val UI_PROBE_WIPE_TIMEOUT_MS = 15_000L
+        private const val UI_PROBE_WIPE_POLL_MS = 250L
 
         /**
          * Register this receiver dynamically in the scanning service.
@@ -76,8 +98,10 @@ class ScreenLockReceiver : BroadcastReceiver() {
     private val receiverScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
     private var service: java.lang.ref.WeakReference<ScanningService?>? = null
+    private var applicationContext: Context? = null
 
     override fun onReceive(context: Context, intent: Intent) {
+        applicationContext = context.applicationContext
         when (intent.action) {
             Intent.ACTION_SCREEN_OFF -> {
                 Log.d(TAG, "Screen turned off")
@@ -107,8 +131,9 @@ class ScreenLockReceiver : BroadcastReceiver() {
 
     private suspend fun performAutoPurge() {
         try {
-            // Clear persistent database
-            detectionRepository.deleteAllDetections()
+            val app = applicationContext ?: error("No application context")
+            // Includes active-probe runs in both Room and this process's fenced session memory.
+            val storedFailures = EphemeralStoredDataPurge.purge(app, detectionRepository).toMutableList()
             // The own-device list holds the user's own MACs/SSIDs: wipe it too
             ownDeviceRepository.clear()
             // Saved places (coordinates) and their learned baselines
@@ -136,9 +161,107 @@ class ScreenLockReceiver : BroadcastReceiver() {
                 svc.notifyClientsAfterPurge()
             }
 
+            // Last, because it waits on work owned by another process and can take the whole
+            // timeout: nothing else in the purge may be held up behind it.
+            try {
+                // The real Flipper coordinator belongs to the UI process, not :scanning. Room
+                // deletion alone leaves both memory-only runs and durable session mirrors there.
+                wipeUiProbeRuns(app)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                storedFailures += "UI probe runs"
+                Log.e(TAG, "Could not wipe UI-process probe runs", e)
+            }
+
             Log.i(TAG, "Auto-purge on screen lock completed")
+            if (storedFailures.isNotEmpty()) {
+                Log.e(TAG, "Auto-purge incomplete: ${storedFailures.joinToString(", ")}")
+            }
         } catch (e: Exception) {
             Log.e(TAG, "Error during auto-purge", e)
         }
+    }
+
+    /** Run the wipe where the UI coordinator lives and surface enqueue/worker/timeout failures. */
+    private suspend fun wipeUiProbeRuns(context: Context) {
+        val workManager = WorkManager.getInstance(context.applicationContext)
+        val request = OneTimeWorkRequestBuilder<ScreenLockProbeWipeWorker>()
+            .apply {
+                // Expedited work uses SystemJobService in the application's default (UI) process,
+                // even when WorkManager was just initialized by this :scanning process. Before
+                // Android 12 it would instead need a foreground notification from the worker, and
+                // fails without one; a plain unconstrained job is started promptly there.
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+                }
+            }
+            .build()
+        workManager.enqueueUniqueWork(UI_PROBE_WIPE_WORK_NAME, ExistingWorkPolicy.REPLACE, request)
+        // Poll rather than observe: the worker finishes in the UI process, and WorkManager's
+        // database is not set up to notify observers in another process, so a flow here can
+        // miss the terminal state and report a timeout for a wipe that did happen.
+        val completed = awaitFinished(UI_PROBE_WIPE_TIMEOUT_MS, UI_PROBE_WIPE_POLL_MS) {
+            withContext(Dispatchers.IO) { workManager.getWorkInfoById(request.id).get() }
+        } ?: throw IllegalStateException("UI probe run cleanup timed out; cleanup remains queued")
+        if (completed.state != WorkInfo.State.SUCCEEDED) {
+            val detail = completed.outputData.getString(ScreenLockProbeWipeWorker.KEY_FAILURE)
+            throw IllegalStateException(detail ?: "UI probe run cleanup ended as ${completed.state}")
+        }
+    }
+}
+
+/**
+ * Re-read a work record every [pollMs] until it is finished; null when [timeoutMs] passes first.
+ * A record that is missing (not yet written, or pruned) counts as not finished.
+ */
+internal suspend fun awaitFinished(
+    timeoutMs: Long,
+    pollMs: Long,
+    read: suspend () -> WorkInfo?
+): WorkInfo? = withTimeoutOrNull(timeoutMs) {
+    while (true) {
+        val info = read()
+        if (info != null && info.state.isFinished) return@withTimeoutOrNull info
+        delay(pollMs)
+    }
+    @Suppress("UNREACHABLE_CODE")
+    null
+}
+
+/** Main-process owner of the UI's coordinator/session; used only by screen-lock auto-purge. */
+@HiltWorker
+class ScreenLockProbeWipeWorker @AssistedInject constructor(
+    @Assisted context: Context,
+    @Assisted parameters: WorkerParameters
+) : CoroutineWorker(context, parameters) {
+    companion object {
+        const val KEY_FAILURE = "failure"
+    }
+
+    override suspend fun doWork(): Result {
+        if (!isMainProcess()) {
+            // An out-of-quota fallback can be run by the process which initialized WorkManager.
+            // Never report success if that happened to be :scanning instead of the UI owner.
+            return Result.retry()
+        }
+        return try {
+            EphemeralStoredDataPurge.wipeProbeRuns(applicationContext)
+            Result.success()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(androidx.work.Data.Builder().putString(KEY_FAILURE, e.javaClass.simpleName).build())
+        }
+    }
+
+    private fun isMainProcess(): Boolean {
+        val processName = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            Application.getProcessName()
+        } else {
+            val manager = applicationContext.getSystemService(ActivityManager::class.java)
+            manager?.runningAppProcesses?.firstOrNull { it.pid == Process.myPid() }?.processName
+        }
+        return processName == applicationContext.packageName
     }
 }

@@ -3,6 +3,7 @@ package com.flockyou.data
 import android.util.Log
 import com.flockyou.data.repository.CellularDao
 import com.flockyou.data.repository.DetectionRepository
+import com.flockyou.data.repository.ProbeRunRepository
 import com.flockyou.detection.tpms.TpmsStateStore
 import com.flockyou.export.ExportShareFiles
 import com.flockyou.service.JoinedNetworkStore
@@ -12,7 +13,9 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkStatic
 import io.mockk.unmockkStatic
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -35,6 +38,7 @@ class EphemeralStoredDataPurgeTest {
     private val detections = mockk<DetectionRepository>(relaxed = true)
     private val cellularDao = mockk<CellularDao>(relaxed = true)
     private var integrityCleared = 0
+    private var probeWipes = 0
     private lateinit var filesDir: File
     private lateinit var cacheDir: File
 
@@ -59,7 +63,8 @@ class EphemeralStoredDataPurgeTest {
         cellularDao = { cellularDao },
         filesDir = filesDir,
         cacheDir = cacheDir,
-        clearIntegrityEvents = { integrityCleared++ }
+        clearIntegrityEvents = { integrityCleared++ },
+        wipeProbeRuns = { probeWipes++ }
     )
 
     private fun seedFiles(): List<File> {
@@ -80,6 +85,7 @@ class EphemeralStoredDataPurgeTest {
         val failed = EphemeralStoredDataPurge.purge(steps())
 
         assertEquals(emptyList<String>(), failed)
+        assertEquals(1, probeWipes)
         // Detections, recorded drone flights and cell sightings go with the repository call
         coVerify(exactly = 1) { detections.deleteAllDetections() }
         // Cell history: the tables the scanning service used to delete only at its next start
@@ -112,7 +118,8 @@ class EphemeralStoredDataPurgeTest {
             cellularDao = { throw IllegalStateException("no database") },
             filesDir = filesDir,
             cacheDir = cacheDir,
-            clearIntegrityEvents = { integrityCleared++ }
+            clearIntegrityEvents = { integrityCleared++ },
+            wipeProbeRuns = { probeWipes++ }
         )
 
         assertEquals(listOf("cell history"), EphemeralStoredDataPurge.purge(steps))
@@ -120,9 +127,60 @@ class EphemeralStoredDataPurgeTest {
     }
 
     @Test
+    fun `probe fencing runs first and its failure is reported without stopping other stores`() = runBlocking {
+        val files = seedFiles()
+        var probeWipesAtDetection = -1
+        coEvery { detections.deleteAllDetections() } answers { probeWipesAtDetection = probeWipes }
+        val steps = EphemeralStoredDataPurge.steps(
+            detectionRepository = detections,
+            cellularDao = { cellularDao },
+            filesDir = filesDir,
+            cacheDir = cacheDir,
+            clearIntegrityEvents = { integrityCleared++ },
+            wipeProbeRuns = {
+                probeWipes++
+                probeWipes++
+                throw IllegalStateException("executor did not stop")
+            }
+        )
+
+        assertEquals(listOf("probe runs"), EphemeralStoredDataPurge.purge(steps))
+        assertEquals(2, probeWipesAtDetection)
+        coVerify(exactly = 1) { detections.deleteAllDetections() }
+        files.forEach { assertFalse(it.exists()) }
+    }
+
+    @Test
+    fun `repository wipe is awaited and a failure reaches the shared purge result`() = runTest {
+        val repository = mockk<ProbeRunRepository>()
+        coEvery { repository.wipeSessionAndDurable() } returns Unit
+        EphemeralStoredDataPurge.wipeProbeRuns(repository)
+        coVerify(exactly = 1) { repository.wipeSessionAndDurable() }
+
+        coEvery { repository.wipeSessionAndDurable() } throws IllegalStateException("Room closed")
+        val failed = EphemeralStoredDataPurge.purge(
+            listOf("probe runs" to { EphemeralStoredDataPurge.wipeProbeRuns(repository) })
+        )
+        assertEquals(listOf("probe runs"), failed)
+    }
+
+    @Test
+    fun `repository cleanup has a bounded wait`() = runTest {
+        val repository = mockk<ProbeRunRepository>()
+        coEvery { repository.wipeSessionAndDurable() } coAnswers {
+            delay(EphemeralStoredDataPurge.PROBE_WIPE_TIMEOUT_MS + 1)
+        }
+        val failed = EphemeralStoredDataPurge.purge(
+            listOf("probe runs" to { EphemeralStoredDataPurge.wipeProbeRuns(repository) })
+        )
+        assertEquals(listOf("probe runs"), failed)
+    }
+
+    @Test
     fun `the purge is safe to repeat on empty stores`() = runBlocking {
         assertEquals(emptyList<String>(), EphemeralStoredDataPurge.purge(steps()))
         assertEquals(emptyList<String>(), EphemeralStoredDataPurge.purge(steps()))
         assertEquals(2, integrityCleared)
+        assertEquals(2, probeWipes)
     }
 }

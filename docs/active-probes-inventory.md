@@ -1,8 +1,11 @@
 # Probe inventory
 
-As of 2026-12-15, branch `feat/passive-probes` after merging `main` (active-probe envelope, PR #154).
-This file replaces the inventory that shipped with PR #154, which still described `main` before that PR.
-It covers both the transmitting probes and the 18 passive (listen-only) probes.
+As of 2026-12-16, branch `feat/active-probes-pr2`, rebasing commit `66a483bd` onto `main` at `431f7b1d`.
+The baseline is current `main`: the active-probe envelope from PR #154 plus the implemented passive
+listeners. PR1 adds the completed authorization/hash/consent/geofence UI and policy behavior. PR2 adds
+run persistence, history/export/privacy lifecycle, typed Tire Kicker inputs, and correlated TPMS evidence.
+This file covers both the transmitting probes and the 18 passive (listen-only) probes; statements about
+an earlier inventory are labelled as baseline history rather than current behavior.
 
 App paths are relative to `app/src/main/java/com/flockyou/`, firmware paths to `flipper_app/flock_bridge/`.
 
@@ -31,8 +34,10 @@ ActiveProbesScreen
   │     row enabled = category toggle && probeRowAvailability()      (ActiveProbeAvailability.kt)
   │     ActiveProbeAuthorization.evaluate(): master, category, note + timestamp, hash, expiry,
   │       consent list, geofence → confirm dialog → the same check again
-  │     executeProbe(): planProbeSend() registers the run with FlipperProbeOperationTracker.
-  │       Not registered → nothing is sent. Envelope when the status tail offers it, else legacy frame
+  │     typed inputs → executeProbeThroughCoordinator() → ProbeRunCoordinator / FlipperProbeExecutor
+  │       PR2 creates the durable or session PENDING run before the first write; required audit
+  │       failure → nothing is sent. Tracker registration failure → nothing is sent.
+  │       Envelope when the status tail offers it, else legacy frame
   └─ passive row ──> PassiveProbeSheet / PassiveProbesViewModel ──> PassiveProbeEngine
         no authorization (nothing transmits); respects the category toggle
         sends a config (0x20–0x22, 0x26, 0x27), waits for PassiveStatus (0x46),
@@ -44,8 +49,9 @@ USB CDC / BT serial ──> msg_handler.c (RX thread, dispatch_mutex)
   └─ 0x20–0x22, 0x26, 0x27 → handlers/passive/passive.c → one PassiveStatus per config
   hardware arbiter (handlers/hw_arbiter.c): a probe and the listener on the same resource never run together
   ▼
-replies: ProbeDone 0x42 / Error 0xFF (legacy), ProbeResult 0x43 (envelope), PassiveStatus 0x46,
-         results 0x01–0x0D, LoopMeasurement 0x45, SubGhzActivity 0x47, Nrf24Device 0x48
+replies: ProbeDone 0x42 / Error 0xFF (legacy), ProbeResult 0x43 / ProbeObservation 0x44 (envelope),
+         PassiveStatus 0x46, results 0x01–0x0D, SubGhzDecoded 0x41, LoopMeasurement 0x45,
+         SubGhzActivity 0x47, Nrf24Device 0x48
 ```
 
 ## Message ids
@@ -56,7 +62,8 @@ replies: ProbeDone 0x42 / Error 0xFF (legacy), ProbeResult 0x43 (envelope), Pass
 | `0x20` / `0x21` / `0x22` | SubGhzConfig / IrConfig / Nrf24Config (passive listeners) | App → Flipper |
 | `0x23` / `0x24` / `0x25` | PROBE_REQUEST / PROBE_CHUNK / PROBE_CANCEL (envelope, PR #154) | App → Flipper |
 | `0x26` / `0x27` | GpioLoopMeasure / NfcVConfig (passive listeners) | App → Flipper |
-| `0x42` | ProbeDone | Flipper → App |
+| `0x40` / `0x41` | SubGhzScanStatus / SubGhzDecoded (existing scanner messages; `0x41` also supplies weak legacy/schema-1 Tire evidence) | Flipper → App |
+| `0x42` / `0xFF` | ProbeDone / Error (legacy) | Flipper → App |
 | `0x43` / `0x44` | PROBE_RESULT / PROBE_OBSERVATION (envelope, PR #154) | Flipper → App |
 | `0x45` / `0x46` | LoopMeasurement / PassiveStatus | Flipper → App |
 | `0x47` / `0x48` | SubGhzActivity / Nrf24Device | Flipper → App |
@@ -148,10 +155,12 @@ shared, and `handlers/hw_arbiter.c` (pure C, host-tested) keeps the two sides ap
 
 ## Safety chain for transmitting probes
 
-App: master and category toggles, authorization note with 24 h expiry, hash, per-probe consent, geofence,
-confirm dialog, then the same check again. Firmware: arm switch (Flipper UI only, 5 minutes, dropped on
-link loss), parameter and airtime caps (5000 ms), duty cooldown, 9 s deadline, one running plus one queued
-operation. The arm on the Flipper is the only gate the phone cannot pass by itself.
+App: master and category toggles, authorization note with 24 h expiry and verified SHA-256 integrity hash,
+per-probe consent controls, authorized-area editor with map/coordinate fallback, confirm dialog, then the
+same check again. PR2 creates the durable or session run before transmission. Firmware: arm switch
+(Flipper UI only, 5 minutes, dropped on link loss), parameter and airtime caps (5000 ms), duty cooldown,
+9 s deadline, one running plus one queued operation. The arm on the Flipper is the only gate the phone
+cannot pass by itself.
 
 Passive listeners need none of this: they do not key a transmitter. The exception is Vicinity Tracker,
 whose NFC field is on while it polls (as the stock NFC scanner already does).
@@ -168,21 +177,22 @@ whose NFC field is on while it polls (as the stock NFC scanner already does).
 
 ## Open
 
-From PR #154, not changed here:
+Remaining gaps after PR1 and PR2:
 
-- **Observations (`0x44`) are never produced.** The firmware has the serializer and no caller; the app
-  always shows 0 observations. Honey-Potter's reply, scan-response marking and Sub-GHz decoder text are
-  not returned.
-- **Authorization hash and consent fail open.** A blank hash passes. An empty consent list allows every
-  probe in an enabled category until the list is configured once. No fence is the default.
-- **Dead code.** The eleven `FlipperClient.send*` probe methods have no callers; `probeReplyFor()` is
-  called only by its test.
-- **No tests for `probe_runtime.c`** (reassembly, queue, cancel, deadlines, source routing) beyond the
-  terminal-result decision, and none for the ViewModel's writer, cancel and wait paths.
-- No durable audit log: `logActiveProbeUsage` still gates one logcat line.
-- Hard-coded parameters (SSID, 14 Hz, 40 kHz / 500 ms, channel 0). MagSpoof bit timing with the new mutex
-  is not measured. Geofence editor: −180 / 180 collapses to one meridian.
-- `arm_remaining_ms` is parsed and shown nowhere; the "disarmed" note can lag by up to 30 s.
+- **Observation production is still limited outside Tire Kicker.** PR2 schema-2 LF runs emit
+  `RF_OUTPUT_EVENT`, `TPMS_LISTEN_WINDOW`, and decoder observations (`0x44`); old/schema-1 peers use
+  weaker app-bounded `0x41` time-window evidence. Honey-Potter's reply, BlueForce scan-response marking,
+  and the other probes' target effects still have no complete correlated producer path. Completion and
+  operation tagging do not prove physical causality.
+- The eleven convenience `FlipperClient.send*` methods remain separate from PR2's typed/raw-frame
+  executor path. Input-starved probes still need real app inputs as detailed below.
+- PR2 adds `probe_runtime.c`, writer/coordinator, schedule, repository, and export tests, but target
+  hardware and physical effects remain unverified. The Android migration/DAO/navigation instrumented
+  suites were compiled, not executed; see `docs/ACTIVE_PROBES_PR2.md` for the exact readiness ledger.
+- The non-Tire runnable defaults remain SSID `NETMOTION`, 14 Hz, 40 kHz / 500 ms, and Zigbee channel 0.
+  MagSpoof bit timing with the worker mutex is not measured.
+- `arm_remaining_ms` is captured in PR2's environment record, but the last-reported lease is not a live
+  countdown and can be stale. A missing status/tail remains unknown, not proof of a missing capability.
 
 From the passive probes:
 
@@ -205,12 +215,183 @@ From the passive probes:
 | `tests/unit/test_subghz_decoders.{c,py}`, `test_tpms_decoders.{c,py}` | Own decoders against pulse fixtures in `tests/fixtures/subghz/` |
 | `tests/unit/test_subghz_profiles.py`, `test_subghz_activity.py` | Profile table and band limits; activity detector |
 | `tests/unit/test_passive_logic.{c,py}` | IR strobe rate, loop measurement, nRF24 ESB frames, hardware arbiter |
-| `tests/unit/test_probe_envelope_c.py`, `test_probe_terminal_c.py`, `test_wifi_policy_c.py` | Envelope and status tail, terminal result, WiFi policy |
-| `tests/unit/test_protocol.py` | Python mirror of every message (needs `hypothesis`) |
+| `tests/unit/test_probe_envelope_c.py`, `test_probe_runtime_c.py`, `test_tire_schedule_c.py`, `test_probe_terminal_c.py`, `test_wifi_policy_c.py` | Envelope, worker, Tire schedule, terminal result, WiFi policy |
+| `tests/unit/test_protocol.py` | Python mirror of old, passive, envelope, and PR2 observation messages (needs `hypothesis`) |
 | `app/src/test/.../scanner/probes/passive/**` | Engine, registry (one spec per passive catalog id), phone mapping, every analyzer, firmware text formats |
-| `app/src/test/.../scanner/flipper/FlipperPassiveProtocolTest.kt`, `FlipperProbeProtocolTest.kt`, `FlipperProbeOperationTrackerTest.kt` | Wire formats and correlation |
-| `app/src/test/.../ui/screens/ActiveProbe*Test.kt` | Availability, row model, send plan, results, passive sheet |
-| `tests/e2e/` | Needs hardware; not run |
+| `app/src/test/.../scanner/flipper/FlipperPassiveProtocolTest.kt`, `FlipperProbeProtocolTest.kt`, `FlipperProbeOperationTrackerTest.kt`, `FlipperProtocolBoundsTest.kt` | Passive/probe wire formats, schema 1/2, bounds, and correlation |
+| `app/src/test/.../ui/screens/ActiveProbe*Test.kt`, `TireKickerInputUiTest.kt`, `FlipperUiLogicTest.kt` | Availability, row model, send plan, results, history, passive sheet, typed Tire inputs, policy UI |
+| `app/src/test/.../scanner/probes/ActiveProbeAuthorizationTest.kt`, `ActiveConfirmGateTest.kt` | Hash/consent/geofence policy and presence-check refusal reasons |
+| `app/src/test/.../scanner/probes/execution/**` | Coordinator/executor boundaries, cancellation, typed inputs, TPMS parsing and correlation |
+| `app/src/test/.../data/repository/ProbeRun*Test.kt`, `SessionProbeRunStoreTest.kt` | Repository races, terminal/dedupe rules, and process-local session behavior |
+| `app/src/test/.../export/ProbeRun*Test.kt` | Evidence export, redaction, encryption, and member hashes |
+| `app/src/test/.../service/ActiveConfirmEngineTest.kt`, `.../ui/screens/ActiveConfirmUiStateTest.kt` | Presence-check engine and UI state |
+| `app/src/androidTest/.../data/repository/ProbeRun{Dao,Migration}Test.kt`, `.../ui/screens/ActiveProbeRunNavigationTest.kt` | Real Room migration/DAO and run navigation; compiled, not executed in the PR2 gate |
+| `app/src/androidTest/.../FlipperSettingsScreenTest.kt` | Active Probes card and navigation |
+| `tests/e2e/`, `flipper_app/flock_bridge/tests/e2e/test_fap_communication.py` | Hardware tests, including LF and WiFi; no PR2 hardware run recorded |
+
+## What is missing after PR1 and PR2
+
+### Transmitting probes with firmware but no app path
+
+`FlipperClient` and `FlipperProtocol` already build these frames and the firmware routes them. PR2 keeps
+their "app input required" availability: it does not invent defaults for data that needs a capture or
+operator input.
+
+| Probe | Client method (exists) | Firmware | Missing |
+| --- | --- | --- | --- |
+| Sleep Denial | `sendSubGhzReplay(freq, raw, repeats)` | `subghz/replay.c`: allowed bands, max airtime, ≤ 10 repeats | Picker for a captured Sub-GHz signal (`.sub` or capture store) |
+| Replay Injector | `sendWiegandReplay(fc, cn, 26)` | `access/wiegand.c`: 26/34-bit, PC0/PC1 | Facility code / card number input; 37-bit app/firmware support |
+| MagSpoof | `sendMagSpoof(t1, t2)` | `access/magspoof.c`: PC3 coil | Track 1/2 input and validation UI |
+| MouseJacker | `sendNrf24Inject(addr, keys)` | `nrf24/inject.c` → ESP32 nRF24 (`CAP_NRF24_INJECT`) | Target address from a promiscuous scan, keystroke payload input |
+| Master Key | `sendIButtonEmulate(key)` | `access/ibutton.c`: **refuses with `NOT_IMPLEMENTED`** | Firmware: a real 1-Wire slave (reset → presence → ROM). Then an app input UI |
+
+### Catalog-only transmitting probes
+
+These have no client method, protocol message or firmware handler. Availability reports "Catalog only;
+app execution not yet implemented".
+
+| Probe | Type | Catalog mechanism |
+| --- | --- | --- |
+| Optical Bridge | Active, IR | Read the IEC 62056 optical port on utility meters |
+| Wire Tap | Physical, GPIO | Log Wiegand D0/D1 from a reader's wires (the receive side of Replay Injector) |
+
+### Existing defaults and fixed parameters
+
+PR2 adds typed input models for all six runnable Flipper probes, but only Tire Kicker gains a new input
+card; the other five retain their established values.
+
+- Honey-Potter probes `NETMOTION`. `MDT_PROFILER` also lists `UNIT_WIFI`, but you cannot choose an SSID.
+- Ghost Car uses 40 kHz / 500 ms with `pulseCount = 0`, meaning pulses for the **whole duration**:
+  about 20,000 pulses at 40 kHz, not an exact three-pulse burst. The current main Inductive Loop
+  listener can measure a frequency, but no automatic listener-to-Ghost-Car parameter link is claimed.
+- Opticom Verifier uses 14 Hz (high priority); the 10 Hz mode is not exposed.
+- Zigbee Knocker sends channel 0 (hop).
+
+### Radio support gaps
+
+- No 802.15.4 radio in either ESP32 sketch (`flock_esp32_common.h`: "(1 << 11) … not used by this
+  firmware"). Zigbee Knocker cannot succeed until one exists (for example an ESP32-C6/H2 build), or the
+  probe should be hidden.
+- BlueForce Handshake requires an ESP32 BLE build. A connected radio with a current status tail is checked
+  for `EXT_RADIO_CAP_BLE_SCAN`; missing status remains "unknown", not an unsupported-radio assertion.
+
+### Passive probes: original baseline versus current main
+
+The original PR #154 inventory called all 18 passive probes **catalog-only**: rows were not clickable,
+the configure methods had no callers, and Flock Bridge only logged `0x20–0x22`. That is baseline history,
+not the current state. Current main opens `PassiveProbeSheet`, calls the passive engine, handles all
+passive config/status/result IDs, and routes hits to analyzers as described in the current-state table
+above. The table below records the related building blocks identified by that original audit; it does not
+mean those probes are still catalog-only.
+
+| Probe | Hardware | Related code in the original baseline |
+| --- | --- | --- |
+| Blue Canary | BLE | Body-cam BLE name/OUI patterns in `BleNamePatterns.kt` (no "recording flag" parsing) |
+| The Chirper (LoJack 173.075 MHz) | Sub-GHz | None |
+| MDT Profiler | WiFi | `scanner/monitor/ProbeRequestMatcher.kt` matches probe requests (monitor mode/ESP32) |
+| Opticom Listener | IR | None |
+| P25 Roar | Sub-GHz | None (P25 only as SSID patterns) |
+| TPMS Listener | Sub-GHz | `TpmsSensorsCard.kt` / Flipper sensor tab show TPMS |
+| Power Grid Map (SCM/IDM) | Sub-GHz | None |
+| Drone ID (ASTM F3411) | WiFi | Drone Remote ID profiles in `DetectionPatterns*.kt` |
+| Inductive Loop | GPIO | None |
+| LoRaWAN Map | Sub-GHz | None |
+| Crane Operator | Sub-GHz | None |
+| Pager Snoops (POCSAG) | Sub-GHz | None |
+| ESL Audit | Sub-GHz | None |
+| Thermal Map (Acurite/LaCrosse) | Sub-GHz | None |
+| Vicinity Tracker (ISO 15693) | NFC | None |
+| Blind Spotter | Sub-GHz | None |
+| Promiscuous Scan | NRF24 | ESP32 `CMD_NRF24_SNIFF_*` exists; no app consumer |
+| Mic Check | Sub-GHz | None |
+
+### Settings and plumbing: baseline versus PR1/PR2
+
+- `logActiveProbeUsage` (default `true`) controls durable run audit in PR2; when false, runs keep only a
+  session-memory record. Ephemeral mode likewise keeps runs in memory. PR2 adds `ProbeRun` and
+  `ProbeObservation` in the encrypted Room DB, with retention, purge and redacted evidence export.
+  A presence check also writes a result line onto the detection's matched patterns.
+- PR1 validates `authorizationTokenHash` as the SHA-256 integrity checksum of note + timestamp, backfills
+  legacy blank hashes once, and fails malformed values closed. It is not an externally issued token.
+- PR1 wires `grantProbeConsent` / `revokeProbeConsent` into per-probe consent controls. Legacy
+  `probeConsentConfigured = false` plus an empty list preserves global-note authorization; configured plus
+  empty authorizes no probes, and a configured list enforces membership in `isProbeAllowed()` and
+  `ActiveConfirmGate` (`NO_PROBE_CONSENT`).
+- `ProbeCatalog.PASSIVE_PROBES`, `PHYSICAL_PROBES`, `PROBES_REQUIRING_CONSENT` and `BY_HARDWARE` are unused.
+- PR1 adds an authorized-area editor with private-map and coordinate-only fallback. It creates one
+  normalized bounding box, supports antimeridian crossing and fails closed on partial/invalid/freshness
+  checks. Re-authorization preserves the current box; `setAuthorizationGeofence()` edits or clears it.
+- The KDoc claims "all 35 probes from the specification"; the catalog has 32.
+
+### Test and readiness gaps
+
+- PR1 adds authorization tests for hash, consent, category/master, geofence, and clock behavior; the old
+  claim that these paths had no coverage is baseline history. Real hardware remains a separate gate.
+- Runtime and Tire schedule host tests do not exercise every probe handler or radio. The e2e suite needs
+  hardware and covers only LF and WiFi; no PR2 bench/on-target run is recorded.
+- Android Room migration/DAO and run-navigation tests are real instrumented test sources and compiled in
+  the PR2 gate, but were not executed on the attached OEM-only shared Pixel.
+- No test asserts that every `ACTIVE` catalog entry has a `probeMessageType` or a deliberate "needs
+  input" path, so a new catalog row could still fall through to "not implemented".
+
+## Per-probe gap audit
+
+Each row lists only what is missing. The layers are: app UI and input, `FlipperClient`/`FlipperProtocol`,
+Flock Bridge handler, external radio (ESP32), feedback to the app, and hardware feasibility. `ProbeDone`
+or `COMPLETED` alone is never proof of a target effect. PR2 Tire Kicker adds output/window diagnostics and
+TPMS evidence, but still does not claim that the LF carrier caused a reading.
+
+Radio facts used below: the Flipper's CC1101 tunes roughly 300–348, 387–464 and 779–928 MHz, and decodes
+OOK/FSK packets, not LoRa or analog audio. The Flipper IR receiver only sees 38 kHz-modulated IR. Its NFC
+reads at centimetre range.
+
+### Flipper probes the app sends today
+
+| Probe | Missing |
+| --- | --- |
+| Tire Kicker | 1. `lf/probe.c` emits an unmodulated 125 kHz carrier (`furi_hal_rfid_tim_read_start`), not a sensor-specific LF wake pattern; physical wake compatibility is unverified. 2. PR2 schema 2 now bounds pre/output/post windows and emits operation-tagged output/window/decoder evidence; legacy/schema-1 fallback has weaker app-side `0x41` timing evidence. The installed stock registry may still have no compatible TPMS decoder, and correlation is not causality. 3. The Flipper's LF coil reaches only a few centimetres. |
+| Opticom Verifier | 1. `ir/strobe.c` sends 38 kHz-modulated IR LED bursts at 14 Hz. Opticom detectors look for high-intensity optical strobes, so this mechanism probably cannot trigger one (unverified). 2. The 10 Hz low-priority mode is never sent (`emergencyPriority = true` is hard-coded). 3. There is no coded-ID emitter mode. |
+| Ghost Car | 1. Frequency, duration and pulse count retain their defaults (40 kHz, 500 ms, `pulseCount = 0` = whole duration, not three pulses). 2. The output is a 3.3 V logic square wave on PC3: an external driver and coil are required. 3. Current main implements the Inductive Loop frequency listener, but its measurement is not automatically fed into Ghost Car. |
+| Honey-Potter | 1. The SSID is fixed at `NETMOTION`; the catalog's other fleet SSID `UNIT_WIFI` and user SSIDs cannot be chosen. 2. The ESP32 monitor only captures probe requests and deauth/disassoc frames (subtypes 0x04, 0x0A, 0x0C), **not probe responses (0x05)**. The decloaked reply that this probe exists to get is never captured or reported. |
+| BlueForce Handshake | 1. It needs ESP32 firmware with `CAP_BLE_SCAN`; current-status capability gating disables a known unsupported radio, while unknown status is not treated as an absence. 2. Scan responses still come back as ordinary `RESP_BLE_DEVICE` records with no flag, so the app cannot distinguish SCAN_RSP data from adverts or attach the revealed model/unit ID to the body-cam detection. |
+| Zigbee Knocker | 1. No ESP32 sketch has an 802.15.4 radio or sets `EXT_RADIO_CAP_ZIGBEE`, so it is **always refused**. 2. Nothing collects beacon responses or builds the mesh map the catalog describes. 3. The app sends only channel 0 (hop). |
+
+### Probes with firmware but no app path
+
+| Probe | Missing |
+| --- | --- |
+| Sleep Denial | 1. App: no capture source or picker; availability remains "app input required". 2. Frame limit: at most 256 bytes, which is 128 big-endian µs durations, so most real captures do not fit. 3. Firmware transmits only with the OOK 650 kHz preset, so FSK alarm sensors cannot be replayed. |
+| Replay Injector | 1. App: no facility code / card number input. 2. Firmware supports 26/34-bit; 37-bit still needs app/firmware support. 3. It drives PC0/PC1 push-pull at 3.3 V, while Wiegand lines are usually 5 V open-collector: level shifting and wiring are undocumented. 4. Its capture source, Wire Tap, does not exist. |
+| MagSpoof | 1. App: no Track 1/2 input. 2. Firmware toggles a single pin (PC3), so the coil gets one polarity. Real MagSpoof designs reverse the current through an H-bridge, so an external driver is required. Unverified on a reader. |
+| MouseJacker | 1. App: no target address or keystroke input. 2. Current main's Promiscuous Scan forwards and displays nRF24 targets, but nothing links a selected target to MouseJacker. 3. The channel is fixed at 5 instead of the target's channel. 4. Only unencrypted Logitech Unifying key frames are supported, with no modifiers. The ESP32 no longer claims `CAP_NRF24_MOUSEJACK`; the probe uses raw `NRF24_TX`. |
+| Master Key | 1. Firmware: `ibutton.c` refuses with `NOT_IMPLEMENTED`. It needs a real 1-Wire slave (reset → presence → ROM on Read/Search ROM). 2. App: no key input. 3. No iButton read path in Flock Bridge to capture a key. |
+
+### Probes that exist only in the catalog
+
+| Probe | Missing |
+| --- | --- |
+| Optical Bridge | All layers: protocol message, client method, handler. IEC 62056-21 also needs raw (unmodulated) IR at 300 baud through an optical head, which the Flipper's 38 kHz IR path does not provide. |
+| Wire Tap | All layers: GPIO input capture of D0/D1, a result message to the phone, an app view and storage. |
+
+### Phone-side probe
+
+| Probe | Missing |
+| --- | --- |
+| WiFi Presence Check | 1. On-air check that the frame carries the randomized station address (`WIFI_MONITOR_DAEMON.md`). 2. Works only on OEM images that ship the monitor daemon. |
+
+### Passive probes: current residual limitations
+
+All 18 now have a catalog-to-engine link. Seventeen open a listener sheet and can be started; The Chirper
+explains its unsupported-frequency refusal. The configure methods have real callers and Flock Bridge
+handles `0x20–0x22`, `0x26`, and `0x27` rather than only logging them. Do not repeat the original audit's
+"missing POCSAG/weather/ERT decoder", "dropped nRF24 packets", or "Inductive Loop not built" findings as
+if they were current: current main implements those paths.
+
+The precise residual limits are in the current-state passive table above: several decoders are still
+experimental, activity profiles measure energy rather than protocols, phone-backed rows depend on the
+corresponding phone scanner/capture feed, and external front ends remain necessary where listed. Hits
+remain in memory (200 per probe), with no passive-hit export. No passive decoder or preset has received a
+real on-air/bench verification in this branch.
 
 ## Where the code lives
 
@@ -218,16 +399,19 @@ From the passive probes:
 | --- | --- | --- |
 | Catalog | `scanner/probes/ProbeConfig.kt` | 32 entries |
 | Authorization | `scanner/probes/ActiveProbeAuthorization.kt`, `ActiveProbeSettings.kt`, `ActiveConfirmGate.kt` | One decision for both gates |
+| PR2 execution/run model | `scanner/probes/execution/ProbeRun*.kt`, `ProbeRunCoordinator.kt`, `FlipperProbeExecutor.kt`, `FlipperProbeWriteActor.kt` | Typed inputs, lifecycle, evidence, bounded writes and correlation |
+| PR2 persistence | `data/repository/ProbeRun*.kt`, `ProbeObservationDao.kt`, `SessionProbeRunStore.kt` | SQLCipher Room schema 14 plus process-local session runs |
+| PR2 export | `export/evidence/ProbeRunEvidence*.kt`, `export/ProbeRunExportRedaction.kt` | Authenticated `.fyeb` export and redaction |
 | Passive framework | `scanner/probes/passive/PassiveProbeEngine.kt`, `PassiveProbeModels.kt`, `PassiveProbeRegistry.kt`, `PassiveProbeLink.kt` | Start/stop, states, hits |
 | Passive specs | `scanner/probes/passive/SubGhzPassiveProbes.kt`, `OtherPassiveProbes.kt` | Backend and limitation text per probe |
 | Analyzers | `scanner/probes/passive/analyzers/*.kt` | One per probe, pure |
 | Phone-backed probes | `scanner/probes/passive/PhoneDetectionHitSource.kt`, `PhoneDetectionMapping.kt` | Detections → hits |
 | Wire | `scanner/flipper/FlipperProtocol.kt`, `FlipperPassiveModels.kt`, `FlipperProbeProtocol.kt`, `FlipperProbeOperationTracker.kt` | Frames, parsers, correlation |
-| UI | `ui/screens/ActiveProbesScreen.kt`, `ActiveProbesViewModel.kt`, `ActiveProbeAvailability.kt`, `ActiveProbePolicyCards.kt`, `PassiveProbeSheet.kt`, `PassiveProbesViewModel.kt` | Rows, execution, consent and fence, listener sheet |
+| UI | `ui/screens/ActiveProbesScreen.kt`, `ActiveProbesViewModel*.kt`, `ActiveProbeAvailability.kt`, `ActiveProbeInputCards.kt`, `ActiveProbeHistory*.kt`, `ActiveProbeRun*.kt`, `ActiveProbePolicyCards.kt`, `PassiveProbeSheet.kt`, `PassiveProbesViewModel.kt` | Rows, execution, typed inputs, history/detail/export, consent/fence, listener sheet |
 | Firmware dispatch | `handlers/msg_handler.c`, `handlers/hw_arbiter.{c,h}` | Routing, probe/listener exclusion |
-| Firmware probes | `handlers/probes/**`, `handlers/probes/runtime/probe_runtime.c`, `probe_terminal.h` | Handlers, worker, terminal result |
+| Firmware probes | `handlers/probes/**`, `handlers/probes/runtime/probe_runtime.c`, `probe_terminal.h`, `handlers/probes/lf/tire_schedule.c` | Handlers, worker, terminal result, bounded Tire schedule and observations |
 | Firmware listeners | `handlers/passive/passive.c`, `passive_{subghz,ir,nrf24,gpio,nfc}.c`, `loop_measure.c` | Config handling, one PassiveStatus each |
 | Sub-GHz profiles | `scanners/subghz/subghz_profiles.c`, `subghz_activity.c` | Frequency lists, presets, activity detector |
 | Sub-GHz decoders | `scanners/subghz/protocols/*` | POCSAG, ERT SCM, Acurite, LaCrosse, Honeywell 5800, TPMS Ford / Toyota |
 | ESP32 | `flipper_app/esp32_firmware/flock_nrf24_promisc.h`, `flock_nrf24_esb.h`, `flock_multiboard.ino` | Promiscuous nRF24 scan |
-| Docs | `docs/ACTIVE_PROBES_PROTOCOL.md`, `ACTIVE_PROBES_HARDWARE.md`, `ACTIVE_PROBES_PR1.md`, `flipper_app/flock_bridge/README.md` | Envelope, hardware, passive messages |
+| Docs | `docs/ACTIVE_PROBES_PROTOCOL.md`, `ACTIVE_PROBES_RUN_MODEL.md`, `ACTIVE_PROBES_PR1.md`, `ACTIVE_PROBES_PR2.md`, `ACTIVE_PROBES_HARDWARE.md`, `flipper_app/flock_bridge/README.md` | Envelope, runs, implementation/readiness, hardware, passive messages |

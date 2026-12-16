@@ -11,6 +11,8 @@ import com.flockyou.data.repository.EphemeralDetectionRepository
 import com.flockyou.detection.tpms.TpmsMonitor
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.*
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -39,6 +41,9 @@ class FlipperScannerManager @Inject constructor(
         // How long after a manual scan request its results are still accepted for a scan
         // type that is switched off (the Flipper answers within a few seconds)
         private const val MANUAL_SCAN_RESULT_WINDOW_MS = 60_000L
+
+        private const val PROBE_DECODED_FRAME_CAPACITY = 32
+        private const val RUN_DECODED_FRAME_CACHE_SIZE = PROBE_DECODED_FRAME_CAPACITY * 2
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -64,6 +69,56 @@ class FlipperScannerManager @Inject constructor(
 
     private val _flipperStatus = MutableStateFlow<FlipperStatusResponse?>(null)
     val flipperStatus: StateFlow<FlipperStatusResponse?> = _flipperStatus.asStateFlow()
+
+    /** Ordered after ordinary decoder/detection fanout, so a terminal cannot overtake run evidence. */
+    private val _probeMessages = MutableSharedFlow<FlipperMessage>(
+        extraBufferCapacity = 128,
+        onBufferOverflow = BufferOverflow.DROP_OLDEST
+    )
+    val probeMessages: SharedFlow<FlipperMessage> = _probeMessages.asSharedFlow()
+
+    private val _probeDecodedFrames = Channel<FlipperProbeDecodedFrame>(
+        capacity = PROBE_DECODED_FRAME_CAPACITY,
+        onBufferOverflow = BufferOverflow.SUSPEND
+    )
+    private val runDecodedFrames = LinkedHashMap<FlipperProbeObservation, FlipperProbeDecodedFrame>()
+
+    /**
+     * The raw operation packet is an independent fallback for the bounded decoded fanout. Both paths
+     * carry the same object, so identity dedupe suppresses a normal duplicate without conflating two
+     * equal-looking RF receptions. A new executor subscription does not replay an earlier run.
+     */
+    val probeDecodedFrames: Flow<FlipperProbeDecodedFrame> = flow {
+        val delivered = java.util.Collections.newSetFromMap(
+            java.util.IdentityHashMap<FlipperProbeDecodedFrame, Boolean>()
+        )
+        val deliveryOrder = ArrayDeque<FlipperProbeDecodedFrame>()
+        val direct = _probeDecodedFrames.receiveAsFlow().onStart {
+            while (_probeDecodedFrames.tryReceive().isSuccess) Unit
+        }
+        val rawFallback = _probeMessages.mapNotNull { message ->
+            val observation = (message as? FlipperMessage.ProbeObservation)?.observation
+                ?: return@mapNotNull null
+            synchronized(runDecodedFrames) { runDecodedFrames[observation] }
+        }
+        merge(direct, rawFallback).collect { evidence ->
+            if (evidence.sourceObservation != null) {
+                if (!delivered.add(evidence)) return@collect
+                deliveryOrder.addLast(evidence)
+                if (deliveryOrder.size > PROBE_DECODED_FRAME_CAPACITY * 2) {
+                    delivered.remove(deliveryOrder.removeFirst())
+                }
+            }
+            emit(evidence)
+        }
+    }
+
+    /**
+     * Decoder evidence stored for an operation-tagged observation, for the executor to map in
+     * message order. The cache is bounded, so entries are read and not removed.
+     */
+    fun decodedFrameFor(observation: FlipperProbeObservation): FlipperProbeDecodedFrame? =
+        synchronized(runDecodedFrames) { runDecodedFrames[observation] }
 
     private val _lastError = MutableStateFlow<String?>(null)
     val lastError: StateFlow<String?> = _lastError.asStateFlow()
@@ -293,6 +348,7 @@ class FlipperScannerManager @Inject constructor(
             scope.launch {
                 client.messages.collect { message ->
                     handleFlipperMessage(message)
+                    _probeMessages.emit(message)
                 }
             }
 
@@ -307,7 +363,7 @@ class FlipperScannerManager @Inject constructor(
             scope.launch {
                 client.status.collect { status ->
                     Log.d(TAG, "Received status from FlipperClient: ${status != null}")
-                    _flipperStatus.update { status }
+                    _flipperStatus.update { status?.copy(receivedAtMs = status.receivedAtMs ?: System.currentTimeMillis()) }
                 }
             }
         }
@@ -702,15 +758,7 @@ class FlipperScannerManager @Inject constructor(
             }
 
             is FlipperMessage.SubGhzDecoded -> {
-                // Decoder text of a frame: tyre pressure sensors are tracked by their ID.
-                // Most frames produce no detection (own vehicle, or already counted).
-                if (!acceptsResults(FlipperScanType.SUB_GHZ)) return
-                tpmsMonitor.onDecodedFrame(message.frame, timestamp).forEach { output ->
-                    val stored = saveDetection(output.detection)
-                    if (stored != null && output.analysis != null) {
-                        tpmsMonitor.attachAnalysis(stored.id, output.analysis)
-                    }
-                }
+                fanOutDecodedFrame(message.frame, timestamp)
             }
 
             is FlipperMessage.BleScanResult -> {
@@ -744,13 +792,32 @@ class FlipperScannerManager @Inject constructor(
 
             is FlipperMessage.StatusResponse -> {
                 Log.i(TAG, "Received StatusResponse via messages flow: battery=${message.status.batteryPercent}%")
-                _flipperStatus.update { message.status }
+                _flipperStatus.update {
+                    message.status.copy(receivedAtMs = message.status.receivedAtMs ?: timestamp)
+                }
+            }
+
+            is FlipperMessage.ProbeObservation -> {
+                val decoded = message.observation.data as? FlipperProbeObservationData.SubGhzDecoderText
+                if (decoded != null) {
+                    fanOutDecodedFrame(
+                        FlipperSubGhzDecodedFrame(
+                            timestamp = message.observation.observedUptimeMs,
+                            frequency = decoded.frequency,
+                            rssi = decoded.rssi,
+                            protocolId = decoded.protocolId,
+                            protocolName = decoded.protocolName,
+                            text = decoded.text
+                        ),
+                        timestamp,
+                        sourceObservation = message.observation
+                    )
+                }
             }
 
             is FlipperMessage.ProbeDone,
-            is FlipperMessage.ProbeResult,
-            is FlipperMessage.ProbeObservation -> {
-                // Consumed by ActiveProbesViewModel; these are not independent detections.
+            is FlipperMessage.ProbeResult -> {
+                // Consumed by FlipperProbeExecutor; these are not independent detections.
             }
 
             is FlipperMessage.SubGhzActivity,
@@ -773,6 +840,58 @@ class FlipperScannerManager @Inject constructor(
             is FlipperMessage.WipsAlert -> {
                 // Handled via wipsEvents flow
             }
+        }
+    }
+
+    /** Feed real decoder text once through TPMS storage and then the bounded executor subscription. */
+    private suspend fun fanOutDecodedFrame(
+        frame: FlipperSubGhzDecodedFrame,
+        receivedAtMs: Long,
+        sourceObservation: FlipperProbeObservation? = null
+    ) {
+        val storedIds = mutableListOf<String>()
+        // Parked scans must not discard schema-2 run evidence. Legacy ordinary storage gating is
+        // unchanged, while its weak run correlation still receives the decoder frame.
+        if (sourceObservation != null || acceptsResults(FlipperScanType.SUB_GHZ)) {
+            tpmsMonitor.onDecodedFrame(frame, receivedAtMs).forEach { output ->
+                val stored = saveDetection(output.detection)
+                if (stored != null) {
+                    storedIds += stored.id
+                    if (output.analysis != null) tpmsMonitor.attachAnalysis(stored.id, output.analysis)
+                }
+            }
+        }
+        val evidence = FlipperProbeDecodedFrame(frame, receivedAtMs, sourceObservation, storedIds)
+        if (sourceObservation != null) {
+            synchronized(runDecodedFrames) {
+                runDecodedFrames[sourceObservation] = evidence
+                while (runDecodedFrames.size > RUN_DECODED_FRAME_CACHE_SIZE) {
+                    val eldest = runDecodedFrames.entries.iterator()
+                    eldest.next()
+                    eldest.remove()
+                }
+            }
+        }
+        publishDecodedFrame(evidence)
+    }
+
+    /** Drop one known oldest entry on overflow, retaining its run identity for dropped-accounting. */
+    private suspend fun publishDecodedFrame(evidence: FlipperProbeDecodedFrame) {
+        while (!_probeDecodedFrames.trySend(evidence).isSuccess) {
+            if (_probeDecodedFrames.isClosedForSend) return
+            val dropped = _probeDecodedFrames.tryReceive().getOrNull() ?: continue
+            val source = dropped.sourceObservation ?: continue
+
+            // FlipperProbeExecutor deliberately suppresses raw decoder packets because their domain
+            // mapping normally arrives on probeDecodedFrames. This tracker-only packet has the same
+            // run identity and an intentionally over-budget length, so it records a decoded-fanout
+            // drop without storing a second observation or changing ordinary detections. The original
+            // raw packet follows immediately and supplies the fallback decode if this one was evicted.
+            _probeMessages.emit(
+                FlipperMessage.ProbeObservation(
+                    source.copy(dataLength = FlipperProbeProtocol.MAX_OBSERVATION_AGGREGATE_BYTES + 1)
+                )
+            )
         }
     }
 

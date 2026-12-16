@@ -21,6 +21,9 @@ typedef struct {
     bool arm_required; // Its handler passed the arm gate: losing the arm cancels it
     bool terminal_sent;
     bool accepted_sent;
+    uint16_t observation_count;
+    uint32_t observation_bytes;
+    bool observations_dropped;
     uint32_t accepted_tick;
     uint32_t deadline_tick;
 } ProbeOperation;
@@ -33,6 +36,7 @@ typedef struct {
     uint16_t chunk_count;
     uint16_t next_chunk;
     uint32_t op_id;
+    uint8_t schema;
     uint8_t inner_type;
     FlockConnectionMode source;
     uint32_t first_tick;
@@ -49,6 +53,7 @@ struct ProbeRuntime {
     ProbeOperation* queued;
     ProbeAssembly assembly;
     uint32_t recent_ids[RECENT_TERMINAL_IDS];
+    uint8_t recent_schema[RECENT_TERMINAL_IDS];
     uint8_t recent_inner[RECENT_TERMINAL_IDS];
     uint8_t recent_next;
 };
@@ -67,9 +72,10 @@ static void assembly_clear(ProbeAssembly* assembly) {
     memset(assembly, 0, sizeof(*assembly));
 }
 
-static void remember_terminal(ProbeRuntime* runtime, uint32_t op_id, uint8_t inner_type) {
+static void remember_terminal(ProbeRuntime* runtime, uint32_t op_id, uint8_t schema, uint8_t inner_type) {
     if (op_id == 0) return;
     runtime->recent_ids[runtime->recent_next] = op_id;
+    runtime->recent_schema[runtime->recent_next] = schema;
     runtime->recent_inner[runtime->recent_next] = inner_type;
     runtime->recent_next = (runtime->recent_next + 1) % RECENT_TERMINAL_IDS;
 }
@@ -102,6 +108,27 @@ static void send_result_to(
     }
     if (len > 0) flock_bridge_send_data_to(app, source, app->tx_buffer, len);
     furi_mutex_release(app->mutex);
+}
+
+static const char* terminal_detail(
+    const ProbeOperation* op, const char* supplied, char buffer[FLOCK_PROBE_RESULT_DETAIL_MAX + 1]) {
+    if (!op->observations_dropped) return supplied;
+    if (!supplied || supplied[0] == '\0') return "observations dropped";
+    size_t supplied_len = 0;
+    while (supplied_len < 40 && supplied[supplied_len] != '\0') supplied_len++;
+    memcpy(buffer, supplied, supplied_len);
+    memcpy(buffer + supplied_len, "; observations dropped", 23);
+    buffer[supplied_len + 22] = '\0';
+    return buffer;
+}
+
+static void operation_set_arm_requirement(ProbeOperation* op) {
+    op->arm_required = true;
+    // Passive BLE restoration stops SCAN_REQ and is deliberately legal after arm expiry.
+    if (op->inner_type == FlockMsgTypeBleActiveScan && op->frame_len >= FLOCK_HEADER_SIZE + 1 &&
+        op->frame[FLOCK_HEADER_SIZE] == 0) {
+        op->arm_required = false;
+    }
 }
 
 static ProbeOperation* operation_slot(ProbeRuntime* runtime) {
@@ -163,6 +190,7 @@ static void receive_legacy(
     op->frame_len = frame_len;
     op->inner_type = header->type;
     op->source = source;
+    operation_set_arm_requirement(op);
     enqueue_operation(runtime, op);
     furi_mutex_release(runtime->mutex);
 }
@@ -171,7 +199,7 @@ static void assembly_refuse(
     ProbeRuntime* runtime, FlockProbeResult result, uint8_t error, const char* detail) {
     ProbeAssembly failed = runtime->assembly;
     runtime->assembly.used = false;
-    send_result_to(runtime->app, failed.source, failed.op_id, FLOCK_PROBE_SCHEMA_VERSION,
+    send_result_to(runtime->app, failed.source, failed.op_id, failed.schema,
         failed.inner_type, result, error, detail);
     free(failed.frame);
     memset(&runtime->assembly, 0, sizeof(runtime->assembly));
@@ -193,9 +221,10 @@ static void complete_assembly(ProbeRuntime* runtime) {
     op->frame = assembly->frame;
     op->frame_len = FLOCK_HEADER_SIZE + assembly->total_len;
     op->op_id = assembly->op_id;
-    op->schema = FLOCK_PROBE_SCHEMA_VERSION;
+    op->schema = assembly->schema;
     op->inner_type = assembly->inner_type;
     op->source = assembly->source;
+    operation_set_arm_requirement(op);
     enqueue_operation(runtime, op);
     assembly->frame = NULL;
     assembly->used = false;
@@ -206,6 +235,7 @@ static void complete_assembly(ProbeRuntime* runtime) {
         FlockProbeResultAccepted, FLOCK_ERR_NONE, "accepted");
     furi_mutex_acquire(mutex, FuriWaitForever);
     op->accepted_sent = true;
+    furi_mutex_release(mutex);
 }
 
 static void receive_request(
@@ -276,6 +306,7 @@ static void receive_request(
         assembly->chunk_count = request.chunk_count;
         assembly->next_chunk = 1;
         assembly->op_id = request.op_id;
+        assembly->schema = request.schema;
         assembly->inner_type = request.inner_type;
         assembly->source = source;
         assembly->first_tick = furi_get_tick();
@@ -366,10 +397,12 @@ static void receive_cancel(ProbeRuntime* runtime, const uint8_t* frame, size_t f
         return;
     }
     ProbeOperation* op = queued_or_executing(runtime, op_id, source);
+    uint8_t schema = FLOCK_PROBE_SCHEMA_VERSION;
     uint8_t inner_type = FlockMsgTypeLfProbeTx;
     bool found = op != NULL;
     bool reply_now = true;
     if (op) {
+        schema = op->schema;
         inner_type = op->inner_type;
         if (op == runtime->executing) {
             // The executing handler/run_operation path owns the sole terminal so it
@@ -383,6 +416,7 @@ static void receive_cancel(ProbeRuntime* runtime, const uint8_t* frame, size_t f
     } else {
         for (size_t i = 0; i < RECENT_TERMINAL_IDS; i++) {
             if (runtime->recent_ids[i] == op_id) {
+                schema = runtime->recent_schema[i];
                 inner_type = runtime->recent_inner[i];
                 found = true;
                 break;
@@ -391,7 +425,7 @@ static void receive_cancel(ProbeRuntime* runtime, const uint8_t* frame, size_t f
     }
     furi_mutex_release(runtime->mutex);
     if (reply_now) {
-        send_result_to(runtime->app, source, op_id, FLOCK_PROBE_SCHEMA_VERSION, inner_type,
+        send_result_to(runtime->app, source, op_id, schema, inner_type,
             FlockProbeResultCancelled, FLOCK_ERR_NONE, found ? NULL : "not running");
     }
 }
@@ -423,16 +457,18 @@ void probe_runtime_send_ok(FlockBridgeApp* app) {
     ProbeOperation* op = runtime->executing;
     if (op && !op->terminal_sent) {
         op->terminal_sent = true;
-        remember_terminal(runtime, op->op_id, op->inner_type);
+        remember_terminal(runtime, op->op_id, op->schema, op->inner_type);
         // The arm counts only for a handler that asked for it: a command that
-        // is allowed disarmed (BLE back to passive) completes normally
+        // is allowed disarmed (BLE back to passive) completes normally.
         uint8_t error_code = FLOCK_ERR_NONE;
         FlockProbeResult result = flock_probe_terminal_result(
             op->cancel_requested, op->arm_required, flock_bridge_probes_armed(app),
             (int32_t)(op->deadline_tick - furi_get_tick()) <= 0, runtime->should_stop, &error_code);
+        char detail_buffer[FLOCK_PROBE_RESULT_DETAIL_MAX + 1];
+        const char* detail = terminal_detail(op, NULL, detail_buffer);
         furi_mutex_release(runtime->mutex);
         send_result_to(app, op->source, op->op_id, op->schema, op->inner_type,
-            result, error_code, NULL);
+            result, error_code, detail);
     } else {
         furi_mutex_release(runtime->mutex);
     }
@@ -445,31 +481,84 @@ void probe_runtime_send_error(FlockBridgeApp* app, uint8_t error_code, const cha
     ProbeOperation* op = runtime->executing;
     if (op && !op->terminal_sent) {
         op->terminal_sent = true;
-        remember_terminal(runtime, op->op_id, op->inner_type);
+        remember_terminal(runtime, op->op_id, op->schema, op->inner_type);
         FlockProbeResult result = error_code == FLOCK_ERR_TIMEOUT ? FlockProbeResultTimeout : FlockProbeResultRefused;
         if (runtime->should_stop) {
             result = FlockProbeResultInterrupted;
             error_code = FLOCK_ERR_NONE;
         }
+        char detail_buffer[FLOCK_PROBE_RESULT_DETAIL_MAX + 1];
+        const char* bounded_detail = terminal_detail(op, detail, detail_buffer);
         furi_mutex_release(runtime->mutex);
         send_result_to(app, op->source, op->op_id, op->schema, op->inner_type,
-            result, error_code, detail);
+            result, error_code, bounded_detail);
     } else {
         furi_mutex_release(runtime->mutex);
     }
 }
 
 bool probe_runtime_cancel_requested(FlockBridgeApp* app) {
+    return probe_runtime_stop_reason(app) != FlockProbeStopRunning;
+}
+
+FlockProbeStopReason probe_runtime_stop_reason(FlockBridgeApp* app) {
     ProbeRuntime* runtime = app->probe_runtime;
-    if (!runtime) return false;
+    if (!runtime) return FlockProbeStopRunning;
     furi_mutex_acquire(runtime->mutex, FuriWaitForever);
     ProbeOperation* op = runtime->executing;
-    bool cancel = !op ||
-        flock_probe_terminal_cancelled(
-            op->cancel_requested, op->arm_required, flock_bridge_probes_armed(app)) ||
-        (int32_t)(op->deadline_tick - furi_get_tick()) <= 0;
+    FlockProbeStopReason reason = FlockProbeStopRunning;
+    if (runtime->should_stop) {
+        reason = FlockProbeStopInterrupted;
+    } else if (!op || op->cancel_requested) {
+        reason = FlockProbeStopCancelled;
+    } else if (op->arm_required && !flock_bridge_probes_armed(app)) {
+        reason = FlockProbeStopDisarmed;
+    } else if ((int32_t)(op->deadline_tick - furi_get_tick()) <= 0) {
+        reason = FlockProbeStopDeadline;
+    }
     furi_mutex_release(runtime->mutex);
-    return cancel;
+    return reason;
+}
+
+uint8_t probe_runtime_current_schema(FlockBridgeApp* app) {
+    if (!app || !app->probe_runtime) return 0;
+    ProbeRuntime* runtime = app->probe_runtime;
+    furi_mutex_acquire(runtime->mutex, FuriWaitForever);
+    uint8_t schema = runtime->executing ? runtime->executing->schema : 0;
+    furi_mutex_release(runtime->mutex);
+    return schema;
+}
+
+bool probe_runtime_emit_observation(
+    FlockBridgeApp* app, FlockProbeObservationType type, uint8_t flags,
+    const uint8_t* data, uint16_t data_len) {
+    if (!app || !app->probe_runtime || (data_len > 0 && !data)) return false;
+    ProbeRuntime* runtime = app->probe_runtime;
+    furi_mutex_acquire(runtime->mutex, FuriWaitForever);
+    ProbeOperation* op = runtime->executing;
+    if (!op || op->op_id == 0 || op->terminal_sent ||
+        !flock_protocol_probe_observation_fits(op->observation_count, op->observation_bytes, data_len)) {
+        if (op && op->op_id != 0 && !op->terminal_sent) op->observations_dropped = true;
+        furi_mutex_release(runtime->mutex);
+        return false;
+    }
+
+    furi_mutex_acquire(app->mutex, FuriWaitForever);
+    uint32_t uptime_ms = (uint32_t)(
+        (uint64_t)furi_get_tick() * 1000ULL / furi_kernel_get_tick_frequency());
+    size_t len = flock_protocol_create_probe_observation(
+        op->op_id, op->schema, op->inner_type, type, flags, uptime_ms,
+        data, data_len, app->tx_buffer, sizeof(app->tx_buffer));
+    if (len == 0) {
+        op->observations_dropped = true;
+    } else {
+        op->observation_count++;
+        op->observation_bytes += data_len;
+        flock_bridge_send_data_to(app, op->source, app->tx_buffer, len);
+    }
+    furi_mutex_release(app->mutex);
+    furi_mutex_release(runtime->mutex);
+    return len > 0;
 }
 
 void probe_runtime_note_arm_required(FlockBridgeApp* app) {
@@ -493,7 +582,12 @@ static void check_assembly_timeout(ProbeRuntime* runtime) {
 static void run_operation(ProbeRuntime* runtime, ProbeOperation* op) {
     bool already_expired = (int32_t)(op->deadline_tick - furi_get_tick()) <= 0;
     if (!already_expired) {
-        flock_bridge_execute_probe(runtime->app, op->inner_type, op->frame, op->frame_len);
+        if (op->schema == 2 && op->inner_type != FlockMsgTypeLfProbeTx) {
+            probe_runtime_send_error(runtime->app, FLOCK_ERR_INVALID_PARAM,
+                "Schema 2 only allocated for LF");
+        } else {
+            flock_bridge_execute_probe(runtime->app, op->inner_type, op->frame, op->frame_len);
+        }
     }
     furi_mutex_acquire(runtime->mutex, FuriWaitForever);
     if (!op->terminal_sent) {
@@ -502,9 +596,12 @@ static void run_operation(ProbeRuntime* runtime, ProbeOperation* op) {
             op->cancel_requested, op->arm_required, flock_bridge_probes_armed(runtime->app),
             (int32_t)(op->deadline_tick - furi_get_tick()) <= 0, runtime->should_stop, &error);
         op->terminal_sent = true;
-        remember_terminal(runtime, op->op_id, op->inner_type);
+        remember_terminal(runtime, op->op_id, op->schema, op->inner_type);
+        char detail_buffer[FLOCK_PROBE_RESULT_DETAIL_MAX + 1];
+        const char* detail = terminal_detail(op, NULL, detail_buffer);
         furi_mutex_release(runtime->mutex);
-        send_result_to(runtime->app, op->source, op->op_id, op->schema, op->inner_type, result, error, NULL);
+        send_result_to(runtime->app, op->source, op->op_id, op->schema, op->inner_type,
+            result, error, detail);
     } else {
         furi_mutex_release(runtime->mutex);
     }
@@ -562,7 +659,7 @@ void probe_runtime_free(ProbeRuntime* runtime) {
     furi_thread_join(runtime->worker);
     furi_thread_free(runtime->worker);
     assembly_clear(&runtime->assembly);
-    if (runtime->executing) {
+    if (runtime->executing && runtime->executing->used && !runtime->executing->terminal_sent) {
         ProbeOperation interrupted = *runtime->executing;
         send_result_to(runtime->app, interrupted.source, interrupted.op_id, interrupted.schema,
             interrupted.inner_type, FlockProbeResultInterrupted, FLOCK_ERR_NONE, "FAP stopped");

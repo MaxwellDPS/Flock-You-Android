@@ -18,12 +18,13 @@ from flock_protocol import (
     FlockErrorCode, FlockStatusResponse, FlockWifiNetwork, FlockSubGhzDetection,
     FlockBleDevice, FlockIrDetection, FlockNfcDetection, FlockWipsAlert,
     FlockLfProbePayload, FlockIrStrobePayload, FlockWifiProbePayload,
-    FlockSubGhzReplayPayload, WifiSecurityType, SubGhzModulation,
+    FlockSubGhzReplayPayload, FlockLfProbeV2Payload, FlockRfOutputEvent,
+    FlockTpmsListenWindow, WifiSecurityType, SubGhzModulation,
     WipsAlertType, WipsSeverity,
     FlockSubGhzActivity, FlockNrf24Device, FlockLoopMeasurement, FlockPassiveStatus,
     SubGhzProbeType, PassiveStatusCode,
     FLOCK_PROTOCOL_VERSION, FLOCK_HEADER_SIZE, FLOCK_MAX_PAYLOAD_SIZE,
-    FLOCK_MAX_MESSAGE_SIZE, FlockProbeResult
+    FLOCK_MAX_MESSAGE_SIZE, FlockProbeResult, FlockProbeObservationType
 )
 
 
@@ -674,6 +675,71 @@ class TestProbeEnvelope:
         op_id, schema, inner, total, count, fragment = FlockProtocol.parse_probe_request(frames[0][4:])
         assert (op_id, schema, inner, total, count, fragment) == (0x78563412, 1, 0x0E, 2, 1, b'\xc4\x09')
 
+    def test_schema2_lf_golden_and_old_schema_interoperability(self):
+        payload = FlockLfProbeV2Payload(2500, 500, 1000, 0b11, 0)
+        frame = FlockProtocol.create_lf_probe_schema2(payload)[0]
+        assert frame == bytes.fromhex(
+            '01 23 12 00 12 34 56 78 02 0e 08 00 01 00 c4 09 f4 01 e8 03 03 00')
+        parsed = FlockProtocol.parse_probe_request(frame[4:])
+        assert parsed[:5] == (0x78563412, 2, 0x0E, 8, 1)
+        assert FlockLfProbeV2Payload.unpack(parsed[5]) == payload
+        # A PR1 app still sends the schema-1 two-byte golden request unchanged.
+        legacy = FlockProtocol.create_probe_request_frames(
+            0x78563412, 0x0E, struct.pack('<H', 2500), schema=1)
+        assert legacy[0] == bytes.fromhex(
+            '01 23 0c 00 12 34 56 78 01 0e 02 00 01 00 c4 09')
+        assert FlockProtocol.parse_probe_request(legacy[0][4:])[1] == 1
+
+    @pytest.mark.parametrize('payload', [
+        FlockLfProbeV2Payload(99), FlockLfProbeV2Payload(5001),
+        FlockLfProbeV2Payload(1000, 1001, 0),
+        FlockLfProbeV2Payload(1000, 0, 2001),
+        FlockLfProbeV2Payload(1000, 0, 0, 4),
+        FlockLfProbeV2Payload(1000, 0, 0, 3, 1),
+        FlockLfProbeV2Payload(2001, 1000, 2000, 3),
+    ])
+    def test_schema2_lf_negative_ranges_and_budget(self, payload):
+        with pytest.raises(ValueError):
+            payload.validate()
+        with pytest.raises(ValueError):
+            FlockProtocol.create_lf_probe_schema2(payload)
+
+    def test_schema2_lf_exact_length_zero_mask_and_8000_boundary(self):
+        assert FlockLfProbeV2Payload.unpack(FlockLfProbeV2Payload(2000, 1000, 2000, 3).pack())
+        assert FlockLfProbeV2Payload.unpack(FlockLfProbeV2Payload(100, 0, 0, 0).pack())
+        for body in (bytes(7), bytes(9)):
+            with pytest.raises(ValueError):
+                FlockLfProbeV2Payload.unpack(body)
+
+    def test_rf_output_and_tpms_window_golden_bodies(self):
+        output = FlockRfOutputEvent(1, 125000, 2500, 0)
+        assert output.pack() == bytes.fromhex('01 48 e8 01 00 c4 09 00')
+        assert FlockRfOutputEvent.unpack(output.pack()) == output
+        window = FlockTpmsListenWindow(1, 1, 315000000, 500, 255, 0x000f)
+        assert window.pack() == bytes.fromhex('01 01 c0 84 c6 12 f4 01 ff 0f 00')
+        assert FlockTpmsListenWindow.unpack(window.pack()) == window
+        for value, cls in ((output, FlockRfOutputEvent), (window, FlockTpmsListenWindow)):
+            body = value.pack()
+            for malformed in (body[:-1], body + b'x'):
+                with pytest.raises(ValueError):
+                    cls.unpack(malformed)
+        with pytest.raises(ValueError):
+            FlockRfOutputEvent(0).pack()
+        with pytest.raises(ValueError):
+            FlockTpmsListenWindow(1, 6, 315000000, 0, 0, 0).pack()
+
+    def test_schema2_observation_wrapper_and_unknown_body_preservation(self):
+        frame = FlockProtocol.create_probe_observation(
+            0x78563412, 2, 0x0E, FlockProbeObservationType.RF_OUTPUT_EVENT,
+            bytes.fromhex('01 48 e8 01 00 c4 09 00'), observed_uptime_ms=0x01020304)
+        parsed = FlockProtocol.parse_probe_observation(frame[4:])
+        assert parsed[:6] == (0x78563412, 2, 0x0E, 4, 1, 0x01020304)
+        assert parsed[6] == bytes.fromhex('01 48 e8 01 00 c4 09 00')
+        unknown = FlockProtocol.create_probe_observation(7, 2, 0x0E, 200, b'\x00raw\xff')
+        assert FlockProtocol.parse_probe_observation(unknown[4:])[-1] == b'\x00raw\xff'
+        with pytest.raises(ValueError):
+            FlockProtocol.create_probe_observation(1, 2, 0x0E, 4, bytes(257))
+
     def test_bounded_chunks_and_empty_params(self):
         frames = FlockProtocol.create_probe_request_frames(7, 0x14, bytes(range(256)) * 8)
         assert len(frames) == 5
@@ -715,13 +781,14 @@ class TestProbeEnvelope:
         assert len(old.pack()) == 23
         assert FlockStatusResponse.unpack(old.pack()).has_probe_status_tail is False
         current = FlockStatusResponse(
-            probe_schema_version=1, implemented_probes=0x5ff,
+            probe_schema_version=2, implemented_probes=0x5ff,
             external_protocol_version=2, external_capabilities=0x1234,
             probes_armed=True, arm_remaining_ms=0x4567)
         packed = current.pack_with_probe_tail()
         assert len(packed) == 42
         unpacked = FlockStatusResponse.unpack(packed + b'future')
         assert unpacked.has_probe_status_tail is True
+        assert unpacked.probe_schema_version == 2
         assert unpacked.implemented_probes == 0x5ff
         assert unpacked.external_capabilities == 0x1234
         assert unpacked.arm_remaining_ms == 0x4567

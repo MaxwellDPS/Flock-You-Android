@@ -387,7 +387,10 @@ class SettingsViewModel @Inject constructor(
                 // not scanning is running (the scanning service repeats it when it sees the
                 // switch). The cell history tables and the joined-network file used to be left
                 // to the service, which only deleted them at its next start of scanning.
-                com.flockyou.data.EphemeralStoredDataPurge.purge(application, repository)
+                val failed = com.flockyou.data.EphemeralStoredDataPurge.purge(application, repository)
+                if (failed.isNotEmpty()) {
+                    Log.e("SettingsViewModel", "Ephemeral stored-data purge incomplete: $failed")
+                }
             } else {
                 // The detections live in the scanning service's process, so the clear has to go
                 // over IPC; the local call only covers this process's (normally empty) instance.

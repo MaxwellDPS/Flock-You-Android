@@ -130,8 +130,12 @@ class QuickWipeTileService : TileService() {
         Log.w(TAG, "Performing Quick Wipe - deleting all detection data")
 
         try {
-            // Clear persistent database
-            detectionRepository.deleteAllDetections()
+            // Fences active probe work, then clears its durable rows together with the other
+            // stored observations. Failures are reported after the remaining wipe steps.
+            val storedFailures = com.flockyou.data.EphemeralStoredDataPurge.purge(
+                applicationContext,
+                detectionRepository
+            )
             // The own-device list holds the user's own MACs/SSIDs: wipe it too
             ownDeviceRepository.clear()
             // Saved places (coordinates) and their learned baselines
@@ -161,7 +165,10 @@ class QuickWipeTileService : TileService() {
                 serviceConnection.clearWifiRfAnomalies()
             }
 
-            Log.i(TAG, "Quick Wipe completed successfully")
+            Log.i(TAG, "Quick Wipe steps finished")
+            if (storedFailures.isNotEmpty()) {
+                throw IllegalStateException("not deleted: ${storedFailures.joinToString(", ")}")
+            }
 
             withContext(Dispatchers.Main) {
                 updateTileAfterWipe()

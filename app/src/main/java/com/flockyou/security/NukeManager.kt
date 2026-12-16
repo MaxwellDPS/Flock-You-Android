@@ -525,6 +525,16 @@ class NukeManager @Inject constructor(
      */
     private suspend fun wipeDatabase(secureWipe: Boolean, passes: Int): Boolean = withContext(Dispatchers.IO) {
         try {
+            // Room-file deletion alone does not clear live session mirrors. Fence executors
+            // first so a late event cannot recreate a probe row after the files are removed.
+            val probeRunsFenced = try {
+                com.flockyou.data.EphemeralStoredDataPurge.wipeProbeRuns(context)
+                true
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to clear active-probe runs before database wipe", e)
+                false
+            }
+
             // Scan captures are recorded scan data: they go with the detections
             com.flockyou.capture.CaptureStore.wipeAll(context)
 
@@ -563,7 +573,7 @@ class NukeManager @Inject constructor(
             val databasesDir = context.getDatabasePath(DATABASE_NAME).parentFile
             val databaseFiles = databasesDir?.walkTopDown()?.filter { it.isFile }?.toList() ?: emptyList()
 
-            var success = true
+            var success = probeRunsFenced
             var filesDeleted = 0
             var filesFailed = 0
 

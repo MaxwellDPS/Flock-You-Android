@@ -20,7 +20,8 @@ logger = logging.getLogger(__name__)
 FLOCK_PROTOCOL_VERSION = 1
 FLOCK_HEADER_SIZE = 4
 FLOCK_MAX_PAYLOAD_SIZE = 500
-FLOCK_PROBE_SCHEMA_VERSION = 1
+FLOCK_PROBE_SCHEMA_VERSION = 2
+FLOCK_PROBE_SCHEMA_VERSION_MIN = 1
 FLOCK_PROBE_MAX_PARAM_SIZE = 2048
 FLOCK_PROBE_MAX_CHUNKS = 16
 FLOCK_MAX_MESSAGE_SIZE = FLOCK_HEADER_SIZE + FLOCK_MAX_PAYLOAD_SIZE
@@ -142,6 +143,8 @@ class FlockProbeObservationType(IntEnum):
     WIFI_MANAGEMENT = 1
     BLE_SCAN_RESPONSE = 2
     SUBGHZ_DECODER_TEXT = 3
+    RF_OUTPUT_EVENT = 4
+    TPMS_LISTEN_WINDOW = 5
 
 
 class WifiSecurityType(IntEnum):
@@ -516,6 +519,94 @@ class FlockLfProbePayload:
 
 
 @dataclass
+class FlockLfProbeV2Payload:
+    duration_ms: int = 1000
+    pre_listen_ms_per_frequency: int = 500
+    post_listen_ms_per_frequency: int = 1000
+    frequency_mask: int = 0b11
+    wake_profile: int = 0
+
+    def pack(self) -> bytes:
+        return struct.pack(
+            '<HHHBB', self.duration_ms, self.pre_listen_ms_per_frequency,
+            self.post_listen_ms_per_frequency, self.frequency_mask, self.wake_profile)
+
+    def validate(self) -> None:
+        count = int(bool(self.frequency_mask & 1)) + int(bool(self.frequency_mask & 2))
+        total = self.duration_ms + count * (
+            self.pre_listen_ms_per_frequency + self.post_listen_ms_per_frequency)
+        if not 100 <= self.duration_ms <= 5000:
+            raise ValueError("duration_ms must be 100..5000")
+        if not 0 <= self.pre_listen_ms_per_frequency <= 1000:
+            raise ValueError("pre listen must be 0..1000")
+        if not 0 <= self.post_listen_ms_per_frequency <= 2000:
+            raise ValueError("post listen must be 0..2000")
+        if self.frequency_mask & ~0b11:
+            raise ValueError("unsupported frequency mask")
+        if self.wake_profile != 0:
+            raise ValueError("unsupported wake profile")
+        if total > 8000:
+            raise ValueError("schedule exceeds 8000 ms")
+
+    @classmethod
+    def unpack(cls, data: bytes) -> 'FlockLfProbeV2Payload':
+        if len(data) != 8:
+            raise ValueError("Schema 2 LF body must be exactly eight bytes")
+        payload = cls(*struct.unpack('<HHHBB', data))
+        payload.validate()
+        return payload
+
+
+@dataclass
+class FlockRfOutputEvent:
+    event: int
+    frequency_hz: int = 125000
+    planned_duration_ms: int = 1000
+    stop_reason: int = 0
+
+    def pack(self) -> bytes:
+        if self.event not in (1, 2) or not 0 <= self.stop_reason <= 4:
+            raise ValueError("Invalid RF output event")
+        return struct.pack('<BIHB', self.event, self.frequency_hz,
+                           self.planned_duration_ms, self.stop_reason)
+
+    @classmethod
+    def unpack(cls, data: bytes) -> 'FlockRfOutputEvent':
+        if len(data) != 8:
+            raise ValueError("RF output event must be exactly eight bytes")
+        event = cls(*struct.unpack('<BIHB', data))
+        event.pack()
+        return event
+
+
+@dataclass
+class FlockTpmsListenWindow:
+    phase: int
+    window_status: int
+    frequency_hz: int
+    actual_duration_ms: int
+    emitted_decoder_frames: int
+    preset_mask: int
+
+    def pack(self) -> bytes:
+        if self.phase not in (1, 2) or not 1 <= self.window_status <= 5:
+            raise ValueError("Invalid TPMS listen window")
+        if not 0 <= self.emitted_decoder_frames <= 255:
+            raise ValueError("Decoder-frame count must be saturated to u8")
+        return struct.pack(
+            '<BBIHBH', self.phase, self.window_status, self.frequency_hz,
+            self.actual_duration_ms, self.emitted_decoder_frames, self.preset_mask)
+
+    @classmethod
+    def unpack(cls, data: bytes) -> 'FlockTpmsListenWindow':
+        if len(data) != 11:
+            raise ValueError("TPMS listen window must be exactly eleven bytes")
+        window = cls(*struct.unpack('<BBIHBH', data))
+        window.pack()
+        return window
+
+
+@dataclass
 class FlockIrStrobePayload:
     frequency_hz: int = 14
     duty_cycle: int = 50
@@ -728,6 +819,22 @@ class FlockProtocol:
         return FlockProtocol.create_message(FlockMessageType.LF_PROBE_TX, payload.pack())
 
     @staticmethod
+    def create_lf_probe_schema2(payload: FlockLfProbeV2Payload, op_id: int = 0x78563412) -> List[bytes]:
+        payload.validate()
+        return FlockProtocol.create_probe_request_frames(
+            op_id, FlockMessageType.LF_PROBE_TX, payload.pack(), schema=2)
+
+    @staticmethod
+    def create_probe_observation(op_id: int, schema: int, inner_type: int,
+                                 observation_type: int, data: bytes,
+                                 flags: int = 1, observed_uptime_ms: int = 0) -> bytes:
+        if len(data) > 256:
+            raise ValueError("Observation data too large")
+        payload = struct.pack('<IBBBBIH', op_id, schema, inner_type,
+                              observation_type, flags, observed_uptime_ms, len(data)) + data
+        return FlockProtocol.create_message(FlockMessageType.PROBE_OBSERVATION, payload)
+
+    @staticmethod
     def create_ir_strobe(frequency_hz: int = 14, duty_cycle: int = 50,
                          duration_ms: int = 1000) -> bytes:
         """Create an IR strobe TX message."""
@@ -796,18 +903,21 @@ class FlockProtocol:
         return FlockPassiveStatus.unpack(payload)
 
     @staticmethod
-    def create_probe_request_frames(op_id: int, inner_type: int, params: bytes) -> List[bytes]:
+    def create_probe_request_frames(op_id: int, inner_type: int, params: bytes,
+                                    schema: int = 1) -> List[bytes]:
         if not 1 <= op_id <= 0xffffffff:
             raise ValueError("op_id must be nonzero u32")
         if not 0x0E <= inner_type <= 0x18:
             raise ValueError("inner_type must be a legacy probe")
+        if not FLOCK_PROBE_SCHEMA_VERSION_MIN <= schema <= FLOCK_PROBE_SCHEMA_VERSION:
+            raise ValueError("unsupported probe schema")
         if len(params) > FLOCK_PROBE_MAX_PARAM_SIZE:
             raise ValueError("params too large")
         chunk_count = 1 if len(params) <= 490 else 1 + (len(params) - 490 + 493) // 494
         if not 1 <= chunk_count <= FLOCK_PROBE_MAX_CHUNKS:
             raise ValueError("too many chunks")
         first = params[:490]
-        request = struct.pack('<IBBHH', op_id, FLOCK_PROBE_SCHEMA_VERSION, inner_type,
+        request = struct.pack('<IBBHH', op_id, schema, inner_type,
                               len(params), chunk_count) + first
         frames = [FlockProtocol.create_message(FlockMessageType.PROBE_REQUEST, request)]
         offset = len(first)
@@ -832,7 +942,8 @@ class FlockProtocol:
             raise ValueError("Malformed probe request length")
         op_id, schema, inner_type, total, count = struct.unpack('<IBBHH', payload[:10])
         fragment = payload[10:]
-        if (op_id == 0 or schema != 1 or not 0x0E <= inner_type <= 0x18 or total > 2048 or
+        if (op_id == 0 or not 1 <= schema <= FLOCK_PROBE_SCHEMA_VERSION or
+                not 0x0E <= inner_type <= 0x18 or total > 2048 or
                 not 1 <= count <= 16 or len(fragment) > 490 or len(fragment) > total):
             raise ValueError("Malformed probe request")
         if count == 1 and len(fragment) != total:
@@ -846,7 +957,8 @@ class FlockProtocol:
         if not 13 <= len(payload) <= 77:
             raise ValueError("Malformed probe result length")
         op_id, schema, inner_type, result, error, uptime, detail_len = struct.unpack('<IBBBBIB', payload[:13])
-        if (op_id == 0 or schema != 1 or not 0x0E <= inner_type <= 0x18 or
+        if (op_id == 0 or not 1 <= schema <= FLOCK_PROBE_SCHEMA_VERSION or
+                not 0x0E <= inner_type <= 0x18 or
                 detail_len > 64 or len(payload) != 13 + detail_len):
             raise ValueError("Malformed probe result")
         return (op_id, schema, inner_type, FlockProbeResult(result), error, uptime,
@@ -858,7 +970,8 @@ class FlockProtocol:
             raise ValueError("Malformed probe observation length")
         op_id, schema, inner_type, observation_type, flags, uptime, data_len = \
             struct.unpack('<IBBBBIH', payload[:14])
-        if (op_id == 0 or schema != 1 or not 0x0E <= inner_type <= 0x18 or
+        if (op_id == 0 or not 1 <= schema <= FLOCK_PROBE_SCHEMA_VERSION or
+                not 0x0E <= inner_type <= 0x18 or
                 data_len > 256 or len(payload) != 14 + data_len):
             raise ValueError("Malformed probe observation")
         return op_id, schema, inner_type, observation_type, flags, uptime, payload[14:]

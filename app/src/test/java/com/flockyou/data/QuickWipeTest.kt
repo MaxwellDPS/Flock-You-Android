@@ -88,7 +88,7 @@ class QuickWipeTest {
 
     @Test
     fun `failures inside the stored-observation purge fail that step only`() = runBlocking {
-        val failed = QuickWipe.run(steps(storedFailures = listOf("cell history")))
+        val failed = QuickWipe.run(steps(storedFailures = listOf("probe runs", "cell history")))
         assertEquals(listOf(QuickWipe.STEP_STORED_OBSERVATIONS), failed)
         assertEquals(allSteps, ran)
     }

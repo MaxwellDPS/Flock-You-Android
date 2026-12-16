@@ -18,6 +18,7 @@ App(
         "handlers/probes/subghz/replay.c",
         "handlers/probes/subghz/subghz_tx.c",
         "handlers/probes/lf/probe.c",
+        "handlers/probes/lf/tire_schedule.c",
         "handlers/probes/ir/strobe.c",
         "handlers/probes/wifi/probe.c",
         "handlers/probes/ble/scan.c",

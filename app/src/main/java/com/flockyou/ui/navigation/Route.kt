@@ -84,6 +84,7 @@ sealed interface Route {
     @Serializable data object ServiceHealth : Route
     @Serializable data object FlipperSettings : Route
     @Serializable data object ActiveProbes : Route
+    @Serializable data object ActiveProbeHistory : Route
     @Serializable data object BugSweep : Route
     @Serializable data object TestMode : Route
 
@@ -141,6 +142,10 @@ sealed interface Route {
     @Serializable
     data class DetectionDetail(val id: String) : Route
 
+    /** One locally stored active-probe run, indexed only by its random local UUID. */
+    @Serializable
+    data class ActiveProbeRunDetail(val id: String) : Route
+
     /**
      * Detail of one cell tower. [cellId] is the tower's identifier as the cellular screens
      * show it; it must pass [isValidCellId] (not blank, at most [MAX_CELL_ID_LENGTH] chars).
@@ -164,6 +169,15 @@ sealed interface Route {
         /** Query key of the cell id in the [CELL_TOWER_NAME] string route. */
         internal const val CELL_TOWER_ARG_ID = "id"
 
+        /** Prefix of the legacy active-probe run detail route (followed by `?id=`). */
+        const val ACTIVE_PROBE_RUN_DETAIL_NAME = "active_probe_run"
+        internal const val ACTIVE_PROBE_RUN_ARG_ID = "id"
+
+        private val ACTIVE_PROBE_RUN_ID = Regex(
+            "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-" +
+                "[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+        )
+
         /** Prefix of the old-style string route of [ProtectionSensor] (followed by `?sensor=`). */
         const val PROTECTION_SENSOR_NAME = "protection_sensor"
 
@@ -181,6 +195,10 @@ sealed interface Route {
         fun isValidCellId(cellId: String?): Boolean =
             cellId != null && cellId.isNotBlank() && cellId.length <= MAX_CELL_ID_LENGTH
 
+        /** Active-probe run routes accept only canonical random UUID text, never a wire operation ID. */
+        fun isValidActiveProbeRunId(id: String?): Boolean =
+            id != null && ACTIVE_PROBE_RUN_ID.matches(id)
+
         /** Every argument-less destination, in the order the old NavHost declared them. */
         val objects: List<Route> = listOf(
             Main, Map, RouteSweep, EvidenceBundle, Settings, KnownCameras, Nearby,
@@ -189,7 +207,7 @@ sealed interface Route {
             UltrasonicDetection, SatelliteDetection, WifiSecurity, AiSettings, ServiceHealth,
             FlipperSettings, ActiveProbes, BugSweep, TestMode,
             Home, Detections, Cellular, Flipper,
-            Bluetooth, Gnss, CellInfo, CellTimeline,
+            Bluetooth, Gnss, CellInfo, CellTimeline, ActiveProbeHistory,
             Protection, Automation, BackgroundScanning, Developer, EspSniffer, AdsbReceiver,
             AlertCustomization, Drones
         )
@@ -207,7 +225,8 @@ sealed interface Route {
             byLegacyName[trimmed]?.let { return it }
             val path = trimmed.substringBefore('?')
             if (path != TRACKER_LOCATE_NAME && path != DETECTION_DETAIL_NAME &&
-                path != CELL_TOWER_NAME && path != PROTECTION_SENSOR_NAME
+                path != CELL_TOWER_NAME && path != PROTECTION_SENSOR_NAME &&
+                path != ACTIVE_PROBE_RUN_DETAIL_NAME
             ) return null
             val query = trimmed.substringAfter('?', missingDelimiterValue = "")
             val params = query.split('&')
@@ -220,6 +239,10 @@ sealed interface Route {
             if (path == DETECTION_DETAIL_NAME) {
                 val id = params[DETECTION_DETAIL_ARG_ID]
                 return if (DeepLink.isValidId(id)) DetectionDetail(id!!) else null
+            }
+            if (path == ACTIVE_PROBE_RUN_DETAIL_NAME) {
+                val id = params[ACTIVE_PROBE_RUN_ARG_ID]
+                return if (isValidActiveProbeRunId(id)) ActiveProbeRunDetail(id!!) else null
             }
             if (path == PROTECTION_SENSOR_NAME) {
                 val id = params[PROTECTION_SENSOR_ARG]
@@ -279,6 +302,7 @@ val Route.legacyName: String
         Route.ServiceHealth -> "service_health"
         Route.FlipperSettings -> "flipper_settings"
         Route.ActiveProbes -> "active_probes"
+        Route.ActiveProbeHistory -> "active_probe_history"
         Route.BugSweep -> "bug_sweep"
         Route.TestMode -> "test_mode"
         Route.Home -> "home"
@@ -303,6 +327,8 @@ val Route.legacyName: String
             "${Route.CELL_TOWER_NAME}?${Route.CELL_TOWER_ARG_ID}=${Route.encode(cellId)}"
         is Route.DetectionDetail ->
             "${Route.DETECTION_DETAIL_NAME}?${Route.DETECTION_DETAIL_ARG_ID}=${Route.encode(id)}"
+        is Route.ActiveProbeRunDetail ->
+            "${Route.ACTIVE_PROBE_RUN_DETAIL_NAME}?${Route.ACTIVE_PROBE_RUN_ARG_ID}=${Route.encode(id)}"
         is Route.TrackerLocate ->
             "${Route.TRACKER_LOCATE_NAME}?${TrackerLocateArgs.ARG_ADDRESS}=${Route.encode(mac)}" +
                 "&${TrackerLocateArgs.ARG_NAME}=${Route.encode(name)}" +
@@ -326,6 +352,7 @@ fun Route.isEnabled(): Boolean = when (this) {
         sensor == ProtectionSensors.ULTRASONIC -> OemFeatureFlags.ULTRASONIC_DETECTION_ENABLED
         else -> true
     }
+    is Route.ActiveProbeRunDetail -> Route.isValidActiveProbeRunId(id)
     else -> true
 }
 
@@ -342,6 +369,10 @@ val Route.isTabDestination: Boolean
 /** The full-screen detail of the detection with this [id]. */
 fun Route.Companion.detectionDetail(id: String): Route.DetectionDetail =
     Route.DetectionDetail(id)
+
+/** The locally identified active-probe run with this UUID. */
+fun Route.Companion.activeProbeRunDetail(id: String): Route.ActiveProbeRunDetail =
+    Route.ActiveProbeRunDetail(id)
 
 /** The detail screen of the cell tower with this [cellId]. */
 fun Route.Companion.cellTower(cellId: String): Route.CellTower = Route.CellTower(cellId)

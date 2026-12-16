@@ -29,7 +29,7 @@ object ActiveProbeAuthorization {
     /** Exact lowercase SHA-256 comparison without early-exit timing differences. */
     fun integrityMatches(settings: ActiveProbeSettings): Boolean {
         val stored = settings.authorizationTokenHash
-        if (stored.isBlank()) return true // accepted legacy record; the repository backfills once
+        if (stored.isBlank()) return !settings.authorizationHashBackfilled // accepted legacy only before atomic backfill
         if (!stored.matches(Regex("[0-9a-f]{64}"))) return false
         val expected = integrityHash(settings.authorizationNote, settings.authorizationTimestamp)
         return MessageDigest.isEqual(stored.toByteArray(Charsets.US_ASCII), expected.toByteArray(Charsets.US_ASCII))

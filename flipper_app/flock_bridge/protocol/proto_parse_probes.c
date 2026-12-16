@@ -45,6 +45,40 @@ bool flock_protocol_parse_lf_probe(
     return true;
 }
 
+bool flock_protocol_parse_lf_probe_v2(
+    const uint8_t* buffer,
+    size_t length,
+    FlockLfProbeV2Payload* payload) {
+    if (!buffer || !payload) return false;
+    FlockMessageHeader header;
+    if (!flock_protocol_parse_header(buffer, length, &header)) return false;
+    if (header.type != FlockMsgTypeLfProbeTx || header.payload_length != 8 ||
+        length != HEADER_SIZE + 8 ||
+        flock_protocol_frame_length(&header, length) != HEADER_SIZE + 8) return false;
+
+    const uint8_t* p = buffer + HEADER_SIZE;
+    payload->duration_ms = (uint16_t)p[0] | ((uint16_t)p[1] << 8);
+    payload->pre_listen_ms_per_frequency = (uint16_t)p[2] | ((uint16_t)p[3] << 8);
+    payload->post_listen_ms_per_frequency = (uint16_t)p[4] | ((uint16_t)p[5] << 8);
+    payload->frequency_mask = p[6];
+    payload->wake_profile = p[7];
+
+    if (payload->duration_ms < 100 || payload->duration_ms > 5000 ||
+        payload->pre_listen_ms_per_frequency > 1000 ||
+        payload->post_listen_ms_per_frequency > 2000 ||
+        (payload->frequency_mask & ~(FLOCK_TIRE_FREQUENCY_315 | FLOCK_TIRE_FREQUENCY_433_92)) != 0 ||
+        payload->wake_profile != FLOCK_TIRE_WAKE_CONTINUOUS_UNMODULATED_125KHZ) return false;
+
+    const uint8_t frequency_count =
+        ((payload->frequency_mask & FLOCK_TIRE_FREQUENCY_315) ? 1U : 0U) +
+        ((payload->frequency_mask & FLOCK_TIRE_FREQUENCY_433_92) ? 1U : 0U);
+    const uint32_t schedule_ms = (uint32_t)payload->duration_ms +
+        (uint32_t)frequency_count *
+            ((uint32_t)payload->pre_listen_ms_per_frequency +
+             (uint32_t)payload->post_listen_ms_per_frequency);
+    return schedule_ms <= 8000;
+}
+
 bool flock_protocol_parse_ir_strobe(
     const uint8_t* buffer,
     size_t length,

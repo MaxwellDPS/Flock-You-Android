@@ -6,15 +6,20 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class FlipperProbeOperationTrackerTest {
-    private fun result(opId: Long, inner: Int = 0x0e, code: FlipperProbeResultCode = FlipperProbeResultCode.COMPLETED): FlipperMessage {
+    private fun result(
+        opId: Long,
+        inner: Int = 0x0e,
+        code: FlipperProbeResultCode = FlipperProbeResultCode.COMPLETED,
+        schema: Int = 1
+    ): FlipperMessage {
         val payload = ByteBuffer.allocate(13).order(ByteOrder.LITTLE_ENDIAN)
-            .putInt(opId.toInt()).put(1).put(inner.toByte()).put(code.wireValue.toByte()).put(0).putInt(123).put(0).array()
+            .putInt(opId.toInt()).put(schema.toByte()).put(inner.toByte()).put(code.wireValue.toByte()).put(0).putInt(123).put(0).array()
         return FlipperProtocol.parseMessage(frame(payload, 0x43))!!
     }
 
-    private fun observation(opId: Long, size: Int = 1, inner: Int = 0x0e): FlipperMessage {
+    private fun observation(opId: Long, size: Int = 1, inner: Int = 0x0e, schema: Int = 1): FlipperMessage {
         val payload = ByteBuffer.allocate(14 + size).order(ByteOrder.LITTLE_ENDIAN)
-            .putInt(opId.toInt()).put(1).put(inner.toByte()).put(250.toByte()).put(3).putInt(123)
+            .putInt(opId.toInt()).put(schema.toByte()).put(inner.toByte()).put(250.toByte()).put(3).putInt(123)
             .putShort(size.toShort()).put(ByteArray(size)).array()
         return FlipperProtocol.parseMessage(frame(payload, 0x44))!!
     }
@@ -42,6 +47,19 @@ class FlipperProbeOperationTrackerTest {
         assertNull(tracker.accept(result(42)))
         assertNull(tracker.accept(FlipperMessage.Error(-1, "local parse error")))
         assertEquals(42L, op.opId)
+    }
+
+    @Test
+    fun `results and observations echo the requested schema exactly`() {
+        val tracker = FlipperProbeOperationTracker()
+        tracker.registerV2(42, 0x0e, FlipperProbeProtocol.SCHEMA_2)
+        assertNull(tracker.accept(result(42, schema = 1)))
+        assertNull(tracker.accept(observation(42, schema = 1)))
+        assertNotNull(tracker.accept(observation(42, schema = 2)))
+        assertTrue(tracker.accept(result(42, schema = 2)) is FlipperProbeOperationTracker.Event.Terminal)
+        assertTrue(tracker.outstanding.isEmpty())
+        assertNull(tracker.accept(result(42, schema = 2)))
+        assertNull(tracker.registerV2(43, 0x0e, 3))
     }
 
     @Test

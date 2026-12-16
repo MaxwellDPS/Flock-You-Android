@@ -25,7 +25,7 @@ class RouteTest {
         // Phase 2 destinations
         "home", "detections", "cellular", "flipper",
         // Phase 3 sensor destinations
-        "bluetooth", "gnss", "cell_info", "cell_timeline",
+        "bluetooth", "gnss", "cell_info", "cell_timeline", "active_probe_history",
         // Settings hierarchy destinations
         "protection", "automation", "background_scanning", "developer", "esp_sniffer", "aircraft_receiver",
         "alert_customization",
@@ -134,7 +134,7 @@ class RouteTest {
 
     @Test
     fun `objects lists every argument-less destination with Phase 2 and 3 routes appended`() {
-        assertEquals(43, Route.objects.size)
+        assertEquals(44, Route.objects.size)
         assertEquals(
             listOf(
                 Route.Home, Route.Detections, Route.Cellular, Route.Flipper,

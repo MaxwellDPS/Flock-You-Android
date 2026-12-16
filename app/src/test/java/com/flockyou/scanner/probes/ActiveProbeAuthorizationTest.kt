@@ -44,6 +44,7 @@ class ActiveProbeAuthorizationTest {
         val mismatchCurrent = mismatch.copy(authorizationTimestamp = now - 1)
         assertEquals(ActiveProbeAuthorization.Denial.INTEGRITY, evaluate(mismatchCurrent).denial)
         assertFalse(ActiveProbeAuthorization.integrityMatches(settings().copy(authorizationTokenHash = "A".repeat(64))))
+        assertFalse(ActiveProbeAuthorization.integrityMatches(settings().copy(authorizationHashBackfilled = true)))
     }
 
     @Test
