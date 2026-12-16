@@ -35,7 +35,9 @@ object OtherPassiveProbes {
             backend = PassiveProbeBackend.FLIPPER_NFC,
             limitation = "Reads ISO 15693 tags within a few centimetres of the Flipper, not at " +
                 "more than a metre, so it cannot count a crowd passing by. It lists each tag's " +
-                "UID and how often it came back. The Flipper's NFC field is on while it polls.",
+                "UID and how often the Flipper reported it; a tag that stays in the field is " +
+                "reported again every minute, so a repeat does not prove it left and came back. " +
+                "The Flipper's NFC field is on while it polls.",
             analyzerFactory = { VicinityTagAnalyzer() }
         ),
         PassiveProbeSpec(
@@ -54,7 +56,9 @@ object OtherPassiveProbes {
             limitation = "Needs the ESP32 board with an nRF24 module. A device is listed when " +
                 "its packets are heard, with the channels it was heard on. Its type and " +
                 "\"unencrypted keystrokes\" are shown only where the board reports them; a " +
-                "device without that note is not thereby secure, and nothing is tested or sent.",
+                "device without that note is not thereby secure, and nothing is tested or sent. " +
+                "The address is shown in the order it was heard on air; the detail gives the " +
+                "reverse, register order as well.",
             analyzerFactory = { Nrf24DeviceAnalyzer() }
         ),
 

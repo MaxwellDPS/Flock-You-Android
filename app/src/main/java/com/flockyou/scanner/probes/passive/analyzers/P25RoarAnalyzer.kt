@@ -9,7 +9,8 @@ import com.flockyou.scanner.probes.passive.PassiveProbeHit
  * `p25_roar`: finds channels with a carrier that stays up, from the activity windows of the
  * P25 listener profile. Energy only: nothing is demodulated, so a hit states the measured
  * duty cycle and signal strength and that this is consistent with a trunked control channel,
- * never that it is one.
+ * never that it is one. The profile sweeps 851-869 MHz in 600 kHz slices, far wider than a
+ * 12.5 kHz channel, so a hit names the slice the carrier is in ("around"), not its channel.
  *
  * One hit when a channel qualifies, then at most one update per channel every
  * [UPDATE_INTERVAL_MS] while the carrier stays (see [SustainedCarrierTracker]).
@@ -37,16 +38,18 @@ class P25RoarAnalyzer(
         val measured = "duty ${activity.dutyPercent} % in the last ${activity.windowMs} ms window, " +
             "${event.windows} windows in a row, ${activity.rssiText()}"
         val detail = if (event.first) {
-            "$measured. A carrier that never drops is consistent with a trunked radio control " +
+            "$measured. ${sweepSliceNote(activity.frequencyHz)} A carrier that never drops is consistent with a trunked radio control " +
                 "channel; it was not decoded and may be any other continuous transmitter."
         } else {
-            "$measured. Still up after ${formatDuration(timestampMs - event.sinceMs)}."
+            "$measured. Still up after ${formatDuration(timestampMs - event.sinceMs)}, " +
+                "somewhere in the slice ${sweepSliceText(activity.frequencyHz)}."
         }
         return listOf(
             PassiveProbeHit(
                 probeId = PROBE_ID,
                 timestampMs = timestampMs,
-                title = if (event.first) "Continuous carrier at $channel" else "Carrier still at $channel",
+                // "around": the frequency is the centre of a sweep slice, not a channel
+                title = if (event.first) "Continuous carrier around $channel" else "Carrier still around $channel",
                 detail = detail,
                 identifier = channel,
                 frequencyHz = activity.frequencyHz,

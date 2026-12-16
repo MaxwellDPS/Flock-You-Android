@@ -39,8 +39,13 @@ data class PassiveProbeUiState(
     val flipperMissing: Boolean,
     val categoryEnabled: Boolean
 ) {
+    /**
+     * The probe is open: Stop is offered. A phone probe whose scanner is off counts, because
+     * it is still subscribed and starts showing detections once the scanner is switched on.
+     */
     val isRunning: Boolean
-        get() = state == PassiveProbeState.Starting || state == PassiveProbeState.Listening
+        get() = state == PassiveProbeState.Starting || state == PassiveProbeState.Listening ||
+            state is PassiveProbeState.ScannerOff
 
     /** Start is offered: not permanently unavailable, category on, Flipper there if needed. */
     val canStart: Boolean

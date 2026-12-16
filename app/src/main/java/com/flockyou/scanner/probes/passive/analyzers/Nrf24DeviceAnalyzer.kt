@@ -16,6 +16,13 @@ import com.flockyou.scanner.probes.passive.PassiveProbeHit
  * appears only when the flag bit is set, and its absence is not a statement that the device
  * encrypts.
  *
+ * Address byte order. The board reports the address in on-air order, the first byte received
+ * first (`esp32_firmware/flock_nrf24_promisc.h`, `Nrf24DeviceRecord`), and the Flipper passes
+ * it on unchanged. That order is what a hit shows and what identifies the device. The nRF24
+ * chip's address registers, and with them the board's set-address command that the
+ * keystroke-injection probe uses, take the same bytes in the REVERSE order, so the detail
+ * line gives that order too: nobody should have to guess which way round to type it.
+ *
  * At most [MAX_DEVICES] addresses are remembered; the one not heard for longest goes first.
  */
 class Nrf24DeviceAnalyzer : PassiveProbeAnalyzer {
@@ -71,6 +78,8 @@ class Nrf24DeviceAnalyzer : PassiveProbeAnalyzer {
         val typeName = typeName(device.type)
         val channels = device.channels.joinToString(", ")
         val detail = buildString {
+            append("Address as heard on air; in nRF24 register order (as the injection probe ")
+            append("takes it) it is ${registerOrder(seen)}. ")
             append(if (device.channels.size == 1) "Channel $channels" else "Channels $channels")
             append(". Packets reported by the board: ${device.packetCount}. ")
             append(if (typeName != null) "Device type: $typeName." else "Device type not identified by the board.")
@@ -96,6 +105,10 @@ class Nrf24DeviceAnalyzer : PassiveProbeAnalyzer {
         const val REFRESH_INTERVAL_MS = 60_000L
 
         const val MAX_DEVICES = 256
+
+        /** The address bytes reversed: the order the nRF24 address registers take. */
+        fun registerOrder(device: FlipperNrf24Device): String =
+            device.address.reversed().joinToString(":") { "%02X".format(it) }
 
         /** Names of the device types of the 0x44 message (Flock Bridge protocol). */
         fun typeName(type: Nrf24DeviceType): String? = when (type) {

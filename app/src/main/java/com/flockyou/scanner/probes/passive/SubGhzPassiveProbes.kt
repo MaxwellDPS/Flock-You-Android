@@ -35,9 +35,9 @@ object SubGhzPassiveProbes {
             probeId = "tpms_listener",
             backend = PassiveProbeBackend.FLIPPER_SUBGHZ,
             subGhzProbeType = SubGhzProbeType.TPMS,
-            limitation = "Listens on 315 and 433.92 MHz only, and only for the tyre sensor " +
-                "protocols the Flipper firmware can decode; the stock firmware has none, so " +
-                "nothing is heard unless the installed firmware adds them. A sensor is heard " +
+            limitation = "Experimental, not yet tried on air. Listens on 315 and 433.92 MHz " +
+                "only, and decodes only two kinds of tyre sensor: Ford and Toyota (PMV-C210). " +
+                "Sensors of other makes are not heard at all. A sensor is heard " +
                 "from a few metres. \"High pressure\" only means a reading above 40 PSI: it " +
                 "says nothing about what kind of vehicle the tyre is on.",
             analyzerFactory = { TpmsListenerAnalyzer() }
@@ -46,8 +46,10 @@ object SubGhzPassiveProbes {
             probeId = "thermal_map",
             backend = PassiveProbeBackend.FLIPPER_SUBGHZ,
             subGhzProbeType = SubGhzProbeType.THERMAL,
-            limitation = "Decodes only the weather / temperature sensor protocols the Flipper " +
-                "firmware has a decoder for. It lists sensors and their readings; it does not " +
+            limitation = "Experimental, not yet tried on air. Listens on 433.92 MHz for three " +
+                "sensor families only: Acurite 592TXR, Acurite 606TX and LaCrosse TX141TH-Bv2. " +
+                "Other weather sensors, and all on 868 / 915 MHz, are not heard. " +
+                "It lists sensors and their readings; it does not " +
                 "locate them, and it cannot tell a server-room sensor from a garden one. " +
                 "\"Hot spot\" is the app's own mark for a reading of 35 °C or more.",
             analyzerFactory = { ThermalMapAnalyzer() }
@@ -56,7 +58,8 @@ object SubGhzPassiveProbes {
             probeId = "pager_snoops",
             backend = PassiveProbeBackend.FLIPPER_SUBGHZ,
             subGhzProbeType = SubGhzProbeType.PAGER,
-            limitation = "POCSAG at 512 / 1200 / 2400 baud inside 387-464 MHz only. Paging on " +
+            limitation = "Experimental, not yet tried on air. POCSAG at 512 / 1200 / 2400 baud " +
+                "on one frequency inside 387-464 MHz only (439.9875 MHz unless set). Paging on " +
                 "929-932 MHz and on VHF is out of the radio's range and cannot be heard. " +
                 "Messages are other people's communication: they are shown here only, kept " +
                 "in memory and gone when the app closes.",
@@ -66,9 +69,10 @@ object SubGhzPassiveProbes {
             probeId = "power_grid_map",
             backend = PassiveProbeBackend.FLIPPER_SUBGHZ,
             subGhzProbeType = SubGhzProbeType.POWER_GRID,
-            limitation = "Best effort: meter (ERT) transmissions in 902-928 MHz are short, fast " +
-                "and hop between channels, and the Flipper listens on one channel at a time, so " +
-                "most are missed. Where a frame cannot be decoded only carrier activity is " +
+            limitation = "Experimental, not yet tried on air. Meter (ERT) transmissions in " +
+                "902-928 MHz are short, fast and hop between channels, and the Flipper listens " +
+                "on one channel at a time, so most are missed. Only the ERT SCM message is " +
+                "decoded; where a frame cannot be decoded only carrier activity is " +
                 "reported. Meters on 433 MHz are not covered. Consumption is the meter's raw " +
                 "counter in its own unit; changes are counted from when the meter was first " +
                 "heard in this session.",
@@ -82,8 +86,9 @@ object SubGhzPassiveProbes {
                 "while you walk. It shows which sensor reported and when, not where its " +
                 "detection zone ends; sensors that do not transmit on a trip are not seen, and " +
                 "a sensor's routine check-in counts like a trip. Only protocols the Flipper " +
-                "can decode are heard, and for those it treats as remote controls it sends no " +
-                "ID, so their senders are counted together per frequency.",
+                "can decode are heard: Honeywell / Ademco 5800 on 345 MHz (experimental, not " +
+                "yet tried on air) and the fixed-code protocols of the Flipper's own firmware. " +
+                "Remote controls on these frequencies are listed too.",
             analyzerFactory = { BlindSpotterAnalyzer() }
         ),
 

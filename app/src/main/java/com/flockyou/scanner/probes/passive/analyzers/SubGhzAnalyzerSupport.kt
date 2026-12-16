@@ -45,9 +45,26 @@ internal object DecoderText {
     fun isProtocol(frame: FlipperSubGhzDecodedFrame, wanted: String): Boolean =
         normalize(frame.protocolName).startsWith(wanted) || normalize(firstLine(frame.text)).startsWith(wanted)
 
-    /** The frame's protocol name for display: the decoder name, else the text's first line. */
-    fun displayName(frame: FlipperSubGhzDecodedFrame): String =
-        frame.protocolName.trim().ifEmpty { firstLine(frame.text) }.take(MAX_NAME_LENGTH)
+    /**
+     * The frame's protocol name for display: the decoder name, else the text's first line.
+     *
+     * The name field on the wire holds 15 characters, so the firmware cuts a longer decoder
+     * name ("LaCrosse-TX141THBv2" arrives as "LaCrosse-TX141T"). Flock Bridge's own decoders
+     * print their full name as the first line of the text; when that line is a single word
+     * that continues the cut name, it is used instead. The SDK decoders' first line carries
+     * more than the name ("Princeton 24bit"), and their names fit, so they are left alone.
+     */
+    fun displayName(frame: FlipperSubGhzDecodedFrame): String {
+        val name = frame.protocolName.trim()
+        if (name.isEmpty()) return firstLine(frame.text).take(MAX_NAME_LENGTH)
+        if (name.length >= WIRE_NAME_LENGTH) {
+            val full = firstLine(frame.text)
+            if (full.length > name.length && full.startsWith(name) && full.none { it.isWhitespace() || it == ':' }) {
+                return full.take(MAX_NAME_LENGTH)
+            }
+        }
+        return name.take(MAX_NAME_LENGTH)
+    }
 
     /** The first run of decimal digits in [value], e.g. "1200 baud" -> 1200. */
     fun leadingDecimal(value: String?): Long? =
@@ -55,6 +72,9 @@ internal object DecoderText {
 
     private val DECIMAL = Regex("\\d{1,18}")
     private const val MAX_NAME_LENGTH = 32
+
+    /** `protocol_name[16]` of the firmware's detection record: 15 characters and a NUL. */
+    private const val WIRE_NAME_LENGTH = 15
 }
 
 /** A map that forgets its oldest entry beyond [maxEntries], so a long session stays bounded. */
@@ -67,6 +87,27 @@ internal fun formatMhz(frequencyHz: Long): String {
     val text = String.format(Locale.US, "%.4f", frequencyHz / 1_000_000.0).trimEnd('0')
     return (if (text.endsWith('.')) text + "0" else text) + " MHz"
 }
+
+/**
+ * Width of one slice of the firmware's band sweeps (`scanners/subghz/subghz_profiles.c`: the
+ * P25 and MicCheck profiles step through their band in 600 kHz steps with the 650 kHz
+ * receiver). A frequency reported by such a profile is the centre of a slice, not the
+ * frequency of the transmitter.
+ */
+internal const val SWEEP_SLICE_WIDTH_HZ = 600_000L
+
+/** "854.0-854.6 MHz": the slice a swept profile's centre frequency stands for. */
+internal fun sweepSliceText(centreHz: Long): String {
+    val low = formatMhz(centreHz - SWEEP_SLICE_WIDTH_HZ / 2).removeSuffix(" MHz")
+    return "$low-${formatMhz(centreHz + SWEEP_SLICE_WIDTH_HZ / 2)}"
+}
+
+/**
+ * Says where a carrier found by a band sweep is: somewhere in a slice, never "at" its centre.
+ */
+internal fun sweepSliceNote(centreHz: Long): String =
+    "The band is swept in ${SWEEP_SLICE_WIDTH_HZ / 1000} kHz slices: the carrier is somewhere in " +
+        "${sweepSliceText(centreHz)}, and ${formatMhz(centreHz)} is only the centre of that slice."
 
 /** "42 s", "3 min 05 s", "2 h 04 min". */
 internal fun formatDuration(durationMs: Long): String {

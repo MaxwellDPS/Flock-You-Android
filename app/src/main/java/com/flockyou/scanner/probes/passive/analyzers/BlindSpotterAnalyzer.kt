@@ -13,16 +13,33 @@ import kotlin.math.abs
  * `blind_spotter`: counts the transmissions ("trips") of each alarm sensor while the user
  * walks, and shows how long ago the sensor's previous trip was.
  *
- * The frames come from the Flipper SDK's own decoders, whose text differs per decoder, so the
- * sensor is identified leniently: a `Sn:` field, else `Id:`, else `Key:` (hexadecimal, with
- * or without `0x`), else a CRC-32 of the whole text. With the fallback a sensor whose frames
- * differ from one transmission to the next shows up as several entries.
+ * The frames come from Flock Bridge's Honeywell-5800 decoder (345 MHz) and from the Flipper
+ * SDK's own decoders, whose text differs per decoder, so the sensor is identified leniently:
+ * a `Sn:` field, else `Serial:`, else `Id:`, else `Key:` (hexadecimal, with or without `0x`,
+ * with or without a space after the colon), else a CRC-32 of the whole text. With the
+ * fallback a sensor whose frames differ from one transmission to the next shows up as
+ * several entries. The formats this was checked against (the decoders' `get_string`):
+ * ```
+ * Honeywell-5800\nId:A1B2C\nCh:1\nEvent:80\nOpen:1\nTamper:0\nAlarm:0\nBatt:1\nHeartbeat:0
+ * Princeton 24bit\r\nKey:0x00A1B2C4\r\nYek:0x...\r\nSn:0x0A1B2 Btn:4\r\n...
+ * Magellan 32bit\r\nKey:0x...\r\nSn:123045, Event:0x21\r\n...
+ * Holtek 40bit\r\nKey:0x...\r\nSn:0x0A1B2 Btn:4 ...     Honeywell 48bit\r\nKey:0x...\r\nSn:0x0A1B2\r\n...
+ * GangQi 34bit\r\nKey: 0x...\r\nSerial: 0x0A1B2\r\n...   Hollarm 42bit\r\nKey: 0x...\r\nSerial: 0x0A1B2C  Sum: ..
+ * SMC5326 25bit\r\nKey:0A1B2C4         Te:300us\r\n...
+ * ```
+ * For a Honeywell-5800 frame the state bits it carries (open, tamper, alarm, low battery,
+ * supervision message) are added to the hit.
+ *
+ * The BlindSpotter profile feeds every decoder the firmware has, so frames of its weather,
+ * tyre, meter and pager decoders can arrive too (433.92 MHz is shared with weather sensors).
+ * Those are not alarm sensors and are ignored ([NOT_ALARM_PROTOCOLS]).
  *
  * What the firmware sends per decoded frame (`scanners/subghz/subghz_decoder.c`): first a
- * `SubGhzScanResult` (protocol name and frequency only), then, except for protocols it
- * classes as remote controls, a `SubGhzDecoded` with the text. So a scan result is held back
- * until the next message: if that is the decoded text of the same frame the two are one
- * transmission; if not, the transmission is counted without an ID, per protocol and
+ * `SubGhzScanResult` (protocol name and frequency only), then a `SubGhzDecoded` with the
+ * text. While this profile runs the text is sent for every protocol; a firmware that does
+ * not do that leaves it out for protocols it classes as remote controls. So a scan result is
+ * held back until the next message: if that is the decoded text of the same frame the two
+ * are one transmission; if not, the transmission is counted without an ID, per protocol and
  * frequency. A held-back transmission is therefore listed when the Flipper's next message
  * arrives, with its own time.
  *
@@ -63,7 +80,9 @@ class BlindSpotterAnalyzer(
             is FlipperMessage.SubGhzScanResult -> {
                 flushHeld(hits)
                 for (detection in message.result.detections) {
-                    if (onProfile(detection.frequency) && held.size < MAX_HELD) held += Held(detection, timestampMs)
+                    if (onProfile(detection.frequency) && !notAlarm(detection.protocolName) && held.size < MAX_HELD) {
+                        held += Held(detection, timestampMs)
+                    }
                 }
             }
             else -> flushHeld(hits)
@@ -96,12 +115,13 @@ class BlindSpotterAnalyzer(
 
     private fun onDecoded(frame: FlipperSubGhzDecodedFrame, timestampMs: Long): PassiveProbeHit? {
         if (!onProfile(frame.frequency)) return null
+        if (notAlarm(frame.protocolName) || notAlarm(DecoderText.firstLine(frame.text))) return null
         val protocol = DecoderText.displayName(frame).ifEmpty { "Unknown protocol" }
         val (label, id, note) = identify(frame.text)
         return trip(
             key = "${protocol.lowercase(Locale.ROOT)}/$label/$id",
             title = "$protocol sensor $label $id",
-            note = note,
+            note = listOfNotNull(honeywellState(frame), note).joinToString(" · ").ifEmpty { null },
             frequencyHz = frame.frequency,
             rssi = frame.rssi,
             timestampMs = timestampMs
@@ -157,6 +177,24 @@ class BlindSpotterAnalyzer(
         )
     }
 
+    private fun notAlarm(protocolName: String): Boolean {
+        val name = protocolName.trim().uppercase(Locale.ROOT)
+        return NOT_ALARM_PROTOCOLS.any { name.startsWith(it) }
+    }
+
+    /** The state bits of a Honeywell-5800 frame that are set, e.g. "open, tamper". */
+    private fun honeywellState(frame: FlipperSubGhzDecodedFrame): String? {
+        if (!DecoderText.isProtocol(frame, HONEYWELL_5800)) return null
+        val fields = DecoderText.fields(frame.text)
+        val state = ArrayList<String>()
+        if (fields["open"] == "1") state += "open"
+        if (fields["tamper"] == "1") state += "tamper"
+        if (fields["alarm"] == "1") state += "alarm"
+        if (fields["batt"] == "0") state += "low battery"
+        if (fields["heartbeat"] == "1") state += "supervision message (routine check-in, not a trip)"
+        return state.joinToString(", ").ifEmpty { null }
+    }
+
     private fun onProfile(frequencyHz: Long): Boolean =
         profileFrequenciesHz.isEmpty() || profileFrequenciesHz.any { abs(it - frequencyHz) <= FREQUENCY_TOLERANCE_HZ }
 
@@ -164,8 +202,9 @@ class BlindSpotterAnalyzer(
         const val PROBE_ID = "blind_spotter"
 
         /**
-         * The listener profile's frequencies, from the passive-probes contract's hardware
-         * table (blind_spotter: "315 / 319.5 / 345 / 433.92"). While the profile runs the
+         * The listener profile's frequencies: `blind_spotter_frequencies` in the firmware's
+         * `scanners/subghz/subghz_profiles.c` (345.0, 319.5, 433.92, 315.0 MHz; the order
+         * does not matter here). While the profile runs the
          * Flipper hops only these, so this filter drops only frames decoded before the radio
          * retuned (a "listening" reply precedes the retune by up to one scheduler tick). An
          * empty list switches the filter off.
@@ -198,8 +237,18 @@ class BlindSpotterAnalyzer(
         private const val MAX_HELD = 16
         private const val MAX_NAME_LENGTH = 32
 
+        /**
+         * Names (upper case, as they start) of Flock Bridge's own decoders that are not alarm
+         * sensors: `flock_subghz_decoders.h`. "ACURITE-" and "LACROSSE-" are its weather
+         * decoders; the SDK has no decoder with those names.
+         */
+        val NOT_ALARM_PROTOCOLS: List<String> = listOf("POCSAG", "ERT-", "ACURITE-", "LACROSSE-", "TPMS")
+
+        /** [DecoderText.isProtocol] form of the firmware's "Honeywell-5800" (not the SDK's "Honeywell"). */
+        private const val HONEYWELL_5800 = "HONEYWELL5800"
+
         /** Serial first (stable per device), then ID, then the whole key. */
-        private val ID_FIELDS: List<Pair<String, Regex>> = listOf("Sn", "Id", "Key").map { label ->
+        private val ID_FIELDS: List<Pair<String, Regex>> = listOf("Sn", "Serial", "Id", "Key").map { label ->
             label to Regex("(?i)(?<![a-z0-9])$label\\s*[:=]\\s*(?:0x)?([0-9a-f]{1,16})(?![0-9a-f])")
         }
     }

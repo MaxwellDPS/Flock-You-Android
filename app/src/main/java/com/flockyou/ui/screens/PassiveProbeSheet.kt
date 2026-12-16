@@ -60,6 +60,8 @@ internal fun passiveProbeStatusText(ui: PassiveProbeUiState): String {
             "The ${ui.probe.category.displayName} category is switched off. Switch it on to listen."
         ui.flipperMissing -> "No Flipper connected. Connect a Flipper Zero running Flock Bridge to listen."
         state is PassiveProbeState.Error -> "Error: ${state.message}"
+        // Not a fault and not "unavailable": the user switched the scanner off
+        state is PassiveProbeState.ScannerOff -> "Scanner off: ${state.reason}"
         state == PassiveProbeState.Starting -> "Starting: waiting for the Flipper to confirm."
         state == PassiveProbeState.Listening -> "Listening. Nothing is transmitted."
         else -> "Not listening."

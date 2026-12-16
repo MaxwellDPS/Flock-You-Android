@@ -9,9 +9,12 @@ import com.flockyou.scanner.probes.passive.PassiveProbeHit
 /**
  * `vicinity_tracker`: ISO 15693 (NFC-V) tags in the Flipper's NFC scan results.
  *
- * One hit per distinct UID when it is first read, and one more each time it is read again
- * after it was gone for [ABSENCE_GAP_MS] (a new sighting, with the running count). A tag that
- * stays in the field is polled over and over; those repeats are not hits. Other NFC types are
+ * One hit per distinct UID when it is first read, and one more each time the Flipper reports
+ * it again [ABSENCE_GAP_MS] or more after its last report. The firmware
+ * (`scanners/nfc/nfc_scanner.c`) reports a tag when it is new, when it returns after 15 s
+ * away, and every 60 s while it stays in the field, and the report does not say which of
+ * the last two it is. A repeat is therefore called a report, never a new sighting: a tag
+ * left on the Flipper gets one every minute. Other NFC types are
  * ignored. An NFC-V entry without UID (the Flipper was not switched to UID reporting) is
  * tracked as one anonymous tag.
  *
@@ -51,7 +54,11 @@ class VicinityTagAnalyzer : PassiveProbeAnalyzer {
         val sightings = tags.getValue(key).sightings
 
         val what = if (uid != null) "UID $uid" else "The Flipper reported no UID for it"
-        val count = if (sightings == 1) "First sighting" else "Sighting $sightings"
+        val count = if (sightings == 1) {
+            "First sighting"
+        } else {
+            "Report $sightings (it came back, or it is still in the field: the Flipper repeats a tag that stays every 60 s)"
+        }
         return PassiveProbeHit(
             probeId = PROBE_ID,
             timestampMs = now,
@@ -69,7 +76,7 @@ class VicinityTagAnalyzer : PassiveProbeAnalyzer {
     companion object {
         const val PROBE_ID = "vicinity_tracker"
 
-        /** A tag not read for this long and then read again is a new sighting. */
+        /** Reports of one tag closer together than this are one report. */
         const val ABSENCE_GAP_MS = 5_000L
 
         const val MAX_TAGS = 500

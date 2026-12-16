@@ -6,6 +6,7 @@ import com.flockyou.scanner.flipper.FlipperNfcDetection
 import com.flockyou.scanner.flipper.FlipperNfcScanResult
 import com.flockyou.scanner.flipper.NfcType
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -49,10 +50,13 @@ class VicinityTagAnalyzerTest {
     fun `a tag that left and came back is a new sighting with the count`() {
         analyzer.onMessage(nfc(tag(1)), 0)
         val second = analyzer.onMessage(nfc(tag(1)), gap).single()
-        assertTrue(second.detail.contains("Sighting 2"))
+        assertTrue(second.detail.contains("Report 2"))
+        // The firmware repeats a tag that stays in the field: never called a new sighting
+        assertTrue(second.detail.contains("still in the field"))
+        assertFalse(second.detail.contains("Sighting"))
         assertTrue(analyzer.onMessage(nfc(tag(1)), gap + 100).isEmpty())
         val third = analyzer.onMessage(nfc(tag(1)), 3 * gap).single()
-        assertTrue(third.detail.contains("Sighting 3"))
+        assertTrue(third.detail.contains("Report 3"))
     }
 
     @Test

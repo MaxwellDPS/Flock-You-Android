@@ -410,7 +410,14 @@ class PassiveProbeEngineTest {
 
         rig.phone.status.value = PhoneSourceStatus.ScannerOff("Bluetooth scanning is off")
         runCurrent()
-        assertEquals(PassiveProbeState.Unavailable("Bluetooth scanning is off"), rig.state("phone"))
+        // Switched off is its own state, not "unavailable": it comes back by itself
+        assertEquals(PassiveProbeState.ScannerOff("Bluetooth scanning is off"), rig.state("phone"))
+        rig.phone.status.value = PhoneSourceStatus.ScannerOn
+        runCurrent()
+        assertEquals(PassiveProbeState.Listening, rig.state("phone"))
+        rig.phone.status.value = PhoneSourceStatus.Unavailable("no raw frames in this build")
+        runCurrent()
+        assertEquals(PassiveProbeState.Unavailable("no raw frames in this build"), rig.state("phone"))
 
         rig.engine.stop("phone")
         runCurrent()

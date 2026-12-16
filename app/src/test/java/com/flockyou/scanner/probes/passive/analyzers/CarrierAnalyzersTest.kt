@@ -45,7 +45,7 @@ class CarrierAnalyzersTest {
         assertEquals(listOf(0, 0, 1, 0, 0, 0), hits.map { it.size })
         val hit = hits[2].single()
         assertEquals("p25_roar", hit.probeId)
-        assertEquals("Continuous carrier at 854.2 MHz", hit.title)
+        assertEquals("Continuous carrier around 854.2 MHz", hit.title)
         assertEquals("854.2 MHz", hit.identifier)
         assertEquals(p25Channel, hit.frequencyHz)
         assertEquals(-61, hit.rssi)
@@ -60,7 +60,7 @@ class CarrierAnalyzersTest {
     fun `p25 wording states the measurement and never claims a detection`() {
         val analyzer = P25RoarAnalyzer()
         val (first, update) = p25(analyzer, List(63) { 100 }).flatten()
-        assertEquals("Carrier still at 854.2 MHz", update.title)
+        assertEquals("Carrier still around 854.2 MHz", update.title)
         for (hit in listOf(first, update)) {
             assertFalse(hit.title, hit.title.contains("P25"))
             assertFalse(hit.title, hit.title.contains("detected", ignoreCase = true))
@@ -87,8 +87,8 @@ class CarrierAnalyzersTest {
         // ten minutes, one window per second
         val hits = p25(analyzer, List(600) { 98 }).flatten()
         assertEquals(10, hits.size)
-        assertEquals("Continuous carrier at 854.2 MHz", hits[0].title)
-        assertTrue(hits.drop(1).all { it.title == "Carrier still at 854.2 MHz" })
+        assertEquals("Continuous carrier around 854.2 MHz", hits[0].title)
+        assertTrue(hits.drop(1).all { it.title == "Carrier still around 854.2 MHz" })
         assertEquals(2_000L + P25RoarAnalyzer.UPDATE_INTERVAL_MS, hits[1].timestampMs)
         assertTrue(hits[1].detail, hits[1].detail.contains("Still up after 1 min 02 s"))
         assertTrue(hits[1].detail, hits[1].detail.contains("63 windows in a row"))
@@ -104,7 +104,7 @@ class CarrierAnalyzersTest {
         // still the same run: the next update is an update, not a new first report
         val later = p25(analyzer, List(60) { 97 }, startMs = 9_000).flatten().single()
         assertEquals(2_000L + P25RoarAnalyzer.UPDATE_INTERVAL_MS, later.timestampMs)
-        assertEquals("Carrier still at 854.2 MHz", later.title)
+        assertEquals("Carrier still around 854.2 MHz", later.title)
     }
 
     @Test
@@ -118,7 +118,7 @@ class CarrierAnalyzersTest {
         p25(analyzer, listOf(10, 10), startMs = 15_000)
         val back = p25(analyzer, listOf(97, 97, 97), startMs = 100_000)
         assertEquals(listOf(0, 0, 1), back.map { it.size })
-        assertEquals("Continuous carrier at 854.2 MHz", back[2].single().title)
+        assertEquals("Continuous carrier around 854.2 MHz", back[2].single().title)
         assertTrue(back[2].single().detail.contains("3 windows in a row"))
     }
 
@@ -179,7 +179,7 @@ class CarrierAnalyzersTest {
         assertEquals(listOf(0, 0, 0, 0, 1, 0, 0, 0), hits.map { it.size })
         val hit = hits[4].single()
         assertEquals("mic_check", hit.probeId)
-        assertEquals("Continuous carrier at 915.0 MHz", hit.title)
+        assertEquals("Continuous carrier around 915.0 MHz", hit.title)
         assertEquals(micChannel, hit.frequencyHz)
         assertTrue(hit.detail, hit.detail.startsWith("duty 95 % in the last 500 ms window, 5 windows in a row"))
         assertTrue(hit.detail, hit.detail.contains("consistent with an analogue wireless microphone"))

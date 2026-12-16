@@ -70,6 +70,18 @@ class ActiveProbePassiveSheetTest {
     }
 
     @Test
+    fun `a phone probe whose scanner is off says so, is not unavailable, and offers stop`() {
+        val off = ui("blue_canary", PassiveProbeState.ScannerOff("Bluetooth scanning is switched off in the scan settings."))
+        val text = passiveProbeStatusText(off)
+        assertEquals("Scanner off: Bluetooth scanning is switched off in the scan settings.", text)
+        assertFalse(text.contains("Unavailable"))
+        assertFalse(text.contains("Error"))
+        // Still subscribed: it starts listing by itself when the scanner is switched on
+        assertTrue(off.isRunning)
+        assertFalse(off.canStart)
+    }
+
+    @Test
     fun `hit meta line shows only what the hit has`() {
         val bare = PassiveProbeHit("tpms_listener", 0, "Sensor", "")
         assertEquals("", passiveHitMetaText(bare))

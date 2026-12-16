@@ -9,7 +9,9 @@ import com.flockyou.scanner.probes.passive.PassiveProbeHit
  * `mic_check`: finds carriers that stay up without a break, from the activity windows of the
  * MicCheck listener profile. Energy only: no audio is demodulated and the activity window
  * carries no bandwidth, so a hit states the measured duty cycle and signal strength and that
- * this is consistent with an analogue wireless microphone, never that it is one.
+ * this is consistent with an analogue wireless microphone, never that it is one. The profile
+ * sweeps 902-928 MHz in 600 kHz slices, so a hit names the slice the carrier is in
+ * ("around"), not the microphone's frequency.
  *
  * One hit when a channel qualifies, then at most one update per channel every
  * [UPDATE_INTERVAL_MS] while the carrier stays (see [SustainedCarrierTracker]).
@@ -37,17 +39,19 @@ class MicCheckAnalyzer(
         val measured = "duty ${activity.dutyPercent} % in the last ${activity.windowMs} ms window, " +
             "${event.windows} windows in a row, ${activity.rssiText()}"
         val detail = if (event.first) {
-            "$measured. An unbroken carrier is consistent with an analogue wireless microphone " +
+            "$measured. ${sweepSliceNote(activity.frequencyHz)} An unbroken carrier is consistent with an analogue wireless microphone " +
                 "or another always-on transmitter; no audio was demodulated and its bandwidth " +
                 "was not measured."
         } else {
-            "$measured. Still up after ${formatDuration(timestampMs - event.sinceMs)}."
+            "$measured. Still up after ${formatDuration(timestampMs - event.sinceMs)}, " +
+                "somewhere in the slice ${sweepSliceText(activity.frequencyHz)}."
         }
         return listOf(
             PassiveProbeHit(
                 probeId = PROBE_ID,
                 timestampMs = timestampMs,
-                title = if (event.first) "Continuous carrier at $channel" else "Carrier still at $channel",
+                // "around": the frequency is the centre of a sweep slice, not a channel
+                title = if (event.first) "Continuous carrier around $channel" else "Carrier still around $channel",
                 detail = detail,
                 identifier = channel,
                 frequencyHz = activity.frequencyHz,

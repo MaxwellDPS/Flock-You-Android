@@ -284,7 +284,8 @@ class PassiveProbeEngine internal constructor(
                             probeId,
                             when (status) {
                                 PhoneSourceStatus.ScannerOn -> PassiveProbeState.Listening
-                                is PhoneSourceStatus.ScannerOff -> PassiveProbeState.Unavailable(status.reason)
+                                // Switched off is not "impossible here": its own state
+                                is PhoneSourceStatus.ScannerOff -> PassiveProbeState.ScannerOff(status.reason)
                                 is PhoneSourceStatus.Unavailable -> PassiveProbeState.Unavailable(status.reason)
                             }
                         )

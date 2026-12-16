@@ -79,6 +79,14 @@ sealed interface PassiveProbeState {
     /** Confirmed by the Flipper (or, for phone probes, the phone scanner is on). */
     data object Listening : PassiveProbeState
 
+    /**
+     * A phone-detection probe is open, but the phone scanner that makes its detections is
+     * switched off; [reason] says what to switch on. Nothing is wrong and nothing is
+     * missing: the probe turns to [Listening] by itself once that scanner runs, and shows
+     * the detections already stored in the meantime. Never used for Flipper-backed probes.
+     */
+    data class ScannerOff(val reason: String) : PassiveProbeState
+
     /** Cannot work in this setup; [reason] says why. */
     data class Unavailable(val reason: String) : PassiveProbeState
 
