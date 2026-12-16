@@ -52,8 +52,14 @@ data class MonitorCaptureRequest(
     companion object {
         /** Long enough to catch a beacon (sent about every 102 ms) on each visit. */
         const val DEFAULT_DWELL_MS = 250
-        /** Radiotap header plus a management frame with its first elements; no payloads. */
-        const val DEFAULT_SNAP_LENGTH = 256
+        /**
+         * Radiotap header plus a whole beacon or probe response. The daemon delivers no
+         * data-frame bodies whatever this is, so it only bounds management and control
+         * frames. 256 cut long beacons before their RSN element (the security then read as
+         * WEP and raised false evil-twin alerts) and before vendor elements at the end, such
+         * as drone Remote ID.
+         */
+        const val DEFAULT_SNAP_LENGTH = 2048
     }
 
     fun clamped(): MonitorCaptureRequest = copy(

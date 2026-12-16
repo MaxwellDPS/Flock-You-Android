@@ -177,6 +177,31 @@ class WifiEvilTwinSiblingTest {
         assertEquals(b, evilTwins().single().bssid)
     }
 
+    @Test
+    fun `sibling whose beacon was cut before its security element is not a downgrade`() {
+        // Monitor mode: the frame ended before the RSN element (Dot11Frame.SECURITY_NOT_CAPTURED)
+        history(base)
+        history(sibling)
+        evaluate(
+            ApDetails(base, rssi = -60, frequency = 2437, capabilities = wpa2),
+            ApDetails(sibling, rssi = -61, frequency = 2437, capabilities = "[RSN?][ESS]")
+        )
+        assertTrue(evilTwins().isEmpty())
+    }
+
+    @Test
+    fun `open copy of a network whose security element was not captured is still HIGH`() {
+        history(base)
+        history(sibling)
+        evaluate(
+            ApDetails(base, rssi = -60, frequency = 2437, capabilities = "[RSN?][ESS]"),
+            ApDetails(sibling, rssi = -61, frequency = 2437, capabilities = "[ESS]")
+        )
+        val twin = evilTwins().single()
+        assertEquals(AnomalyConfidence.HIGH, twin.confidence)
+        assertEquals(sibling, twin.bssid)
+    }
+
     // ==================== Assessment details ====================
 
     @Test

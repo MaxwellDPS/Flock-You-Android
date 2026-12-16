@@ -205,7 +205,9 @@ data class Dot11Frame(
             var ssid: String? = null,
             var dsChannel: Int? = null,
             var rsnAkms: List<Int>? = null,
-            var hasWpa1: Boolean = false
+            var hasWpa1: Boolean = false,
+            /** The element list ran past the captured bytes: later elements were not seen. */
+            var truncated: Boolean = false
         )
 
         private fun parseElements(data: ByteArray, start: Int, end: Int): Elements {
@@ -215,7 +217,10 @@ data class Dot11Frame(
                 val id = data[at].toInt() and 0xFF
                 val len = data[at + 1].toInt() and 0xFF
                 val value = at + 2
-                if (value + len > end) break // truncated by the snap length
+                if (value + len > end) { // truncated by the snap length
+                    out.truncated = true
+                    break
+                }
                 when (id) {
                     ELEMENT_SSID -> if (out.ssid == null && len <= MAX_SSID_BYTES) {
                         out.ssid = decodeSsid(data, value, len)
@@ -284,11 +289,26 @@ data class Dot11Frame(
                     else -> sb.append("[RSN]")
                 }
             }
-            if (sb.isEmpty() && capability and CAPABILITY_PRIVACY != 0) sb.append("[WEP]")
+            if (sb.isEmpty() && capability and CAPABILITY_PRIVACY != 0) {
+                // Privacy bit without an RSN / WPA element is WEP only when the whole element
+                // list was captured. A beacon cut by the snap length has usually lost its RSN
+                // element: calling that WEP made every such WPA2/WPA3 network look like a
+                // weak-security copy of its own sibling BSSID (false evil-twin alerts at HIGH
+                // on a test drive).
+                sb.append(if (elements.truncated) SECURITY_NOT_CAPTURED else "[WEP]")
+            }
             if (capability and CAPABILITY_ESS != 0) sb.append("[ESS]")
             if (capability and CAPABILITY_IBSS != 0) sb.append("[IBSS]")
             return sb.toString()
         }
+
+        /**
+         * Encrypted (privacy bit set), scheme not captured because the frame was truncated.
+         * Contains "RSN" on purpose: every reader of the capability string then treats the
+         * network as protected, which the privacy bit proves, and never as open or WEP. An
+         * open twin has the privacy bit clear and is still reported as open.
+         */
+        const val SECURITY_NOT_CAPTURED = "[RSN?]"
 
         private const val HEX = "0123456789ABCDEF"
 
