@@ -1,8 +1,8 @@
 /**
  * Host harness for tests/unit/test_subghz_activity.py and
  * test_subghz_profiles.py. Built with the system compiler from the firmware's
- * own sources (scanners/subghz/subghz_activity_stats.c, subghz_profiles.c)
- * and the stubs in stubs/. Reads commands on stdin, one per line:
+ * own sources (scanners/subghz/subghz_activity_stats.c, subghz_profiles.c,
+ * protocols/flock_subghz_presets.c) and the stubs in stubs/. Reads commands on stdin, one per line:
  *
  *   N                       forget the noise memory
  *   B <threshold> <freq> <t>  open a window (threshold = profile value; the
@@ -16,11 +16,18 @@
  *   F <hz>                  print "F 0|1" (subghz_profile_frequency_supported)
  *   D                       print one line per probe type 0..11:
  *                           "D type none" or
- *                           "D type name mode preset custom dwell threshold ready f1,f2,..."
+ *                           "D type name mode preset custom dwell threshold ready filter fwd f1,f2,..."
+ *                           (filter = decoder_filter in hex, fwd = forward_all_text)
+ *   R <type>                print "R <hex bytes>" = the profile's custom
+ *                           register table (pairs up to and including the
+ *                           0,0 terminator, then the 8 PATABLE bytes), or
+ *                           "R none"
+ *   G                       print "G name=hex ..." = the decoder filter flags
  */
 
 #include "../../../scanners/subghz/subghz_activity_stats.h"
 #include "../../../scanners/subghz/subghz_profiles.h"
+#include "../../../scanners/subghz/protocols/flock_subghz_decoders.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -94,15 +101,43 @@ int main(void) {
                     printf("D %u none\n", type);
                     continue;
                 }
-                printf("D %u %s %d %d %d %u %d %d ", type, p->name, (int)p->mode, (int)p->preset,
-                    p->preset_data ? 1 : 0, p->dwell_ms, p->activity_threshold_dbm,
-                    subghz_profile_is_ready(p) ? 1 : 0);
+                printf("D %u %s %d %d %d %u %d %d %x %d ", type, p->name, (int)p->mode,
+                    (int)p->preset, p->preset_data ? 1 : 0, p->dwell_ms, p->activity_threshold_dbm,
+                    subghz_profile_is_ready(p) ? 1 : 0, (unsigned)p->decoder_filter,
+                    p->forward_all_text ? 1 : 0);
                 for (unsigned i = 0; i < p->frequency_count; i++) {
                     printf("%s%lu", i ? "," : "", (unsigned long)p->frequencies[i]);
                 }
                 printf("\n");
             }
             printf("D 255 %s\n", subghz_profile_get(0xFF) ? "present" : "none");
+        } else if (cmd == 'R') {
+            unsigned type;
+            if (sscanf(args, "%u", &type) != 1) return 2;
+            const SubGhzProfile* p = subghz_profile_get((uint8_t)type);
+            if (!p || !p->preset_data) {
+                printf("R none\n");
+                continue;
+            }
+            const uint8_t* t = p->preset_data;
+            size_t n = 0;
+            printf("R ");
+            // Register pairs, at most 64 of them (the CC1101 has 47 registers)
+            while (n < 128 && !(t[n] == 0 && t[n + 1] == 0)) {
+                printf("%02x%02x", t[n], t[n + 1]);
+                n += 2;
+            }
+            for (size_t i = 0; i < 2 + 8; i++) printf("%02x", t[n + i]);
+            printf("\n");
+        } else if (cmd == 'G') {
+            printf("G decodable=%x pocsag=%x ert=%x weather=%x alarm=%x",
+                (unsigned)SubGhzProtocolFlag_Decodable, (unsigned)FLOCK_SUBGHZ_FLAG_POCSAG,
+                (unsigned)FLOCK_SUBGHZ_FLAG_ERT, (unsigned)FLOCK_SUBGHZ_FLAG_WEATHER,
+                (unsigned)FLOCK_SUBGHZ_FLAG_ALARM);
+#ifdef FLOCK_SUBGHZ_FLAG_TPMS
+            printf(" tpms=%x", (unsigned)FLOCK_SUBGHZ_FLAG_TPMS);
+#endif
+            printf("\n");
         } else if (cmd != '\n' && cmd != '#') {
             return 2;
         }

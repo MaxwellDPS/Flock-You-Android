@@ -26,6 +26,9 @@ typedef enum {
     SubGhzProfileModeActivity = 1,
 } SubGhzProfileMode;
 
+// decoder_filter value for "no restriction"
+#define SUBGHZ_PROFILE_FILTER_ALL 0
+
 // Longest list: the 902-928 MHz sweep (44 slices of 600 kHz)
 #define SUBGHZ_PROFILE_MAX_FREQUENCIES 48
 
@@ -41,6 +44,17 @@ typedef struct {
     // (lib/subghz/devices/cc1101_configs.h) or one of ours; how a decoder's
     // table is plugged in is described in subghz_profiles.c.
     const uint8_t* preset_data;
+    // Decode mode: the receiver filter while the profile is set, i.e. which
+    // decoders are fed (SubGhzProtocolFlag bits; a decoder is fed when it has
+    // any of them). SUBGHZ_PROFILE_FILTER_ALL (0) = every decodable protocol,
+    // the scanner's default. The FLOCK_SUBGHZ_FLAG_* bits of
+    // protocols/flock_subghz_decoders.h select one group of our own decoders
+    // and none of the SDK's. Restored to the default when the profile is
+    // cleared. Fits 16 bits: the SDK's flag enum is that wide on this target.
+    uint16_t decoder_filter;
+    // Decode mode: also forward the decoder text of remote-control protocols
+    // (FlockMsgTypeSubGhzDecoded). Without a profile that text is not sent.
+    bool forward_all_text;
     const uint32_t* frequencies;     // Hz
     uint8_t frequency_count;         // 1..SUBGHZ_PROFILE_MAX_FREQUENCIES (0 = cannot be run)
     uint16_t dwell_ms;               // Time per frequency / activity window (0 = scheduler default)

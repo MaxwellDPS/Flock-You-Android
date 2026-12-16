@@ -148,6 +148,7 @@ SubGhzScanner* subghz_scanner_alloc(void) {
     // Default preset settings
     scanner->current_preset = SubGhzPresetOok650;
     scanner->multi_preset_mode = true;  // Enable multi-preset by default
+    scanner->decoder_filter = SubGhzProtocolFlag_Decodable;
 
     // Initialize status flags
     scanner->protocol_registry_loaded = false;
@@ -265,7 +266,7 @@ bool subghz_scanner_start(SubGhzScanner* scanner, uint32_t frequency) {
             return false;
         }
 
-        subghz_receiver_set_filter(scanner->receiver, SubGhzProtocolFlag_Decodable);
+        subghz_receiver_set_filter(scanner->receiver, scanner->decoder_filter);
         subghz_receiver_set_rx_callback(
             scanner->receiver, subghz_decoder_receiver_callback, scanner);
         FURI_LOG_I(TAG, "SubGHz receiver initialized with callback");
@@ -466,6 +467,38 @@ void subghz_scanner_set_activity(SubGhzScanner* scanner, struct SubGhzActivity* 
     furi_mutex_release(scanner->mutex);
 }
 
+void subghz_scanner_set_listener(
+    SubGhzScanner* scanner,
+    bool active,
+    uint16_t decoder_filter,
+    bool forward_all_text) {
+    if (!scanner) return;
+
+    SubGhzProtocolFlag filter = (active && decoder_filter != 0) ?
+        (SubGhzProtocolFlag)decoder_filter : SubGhzProtocolFlag_Decodable;
+
+    furi_mutex_acquire(scanner->mutex, FuriWaitForever);
+    scanner->listener_active = active;
+    scanner->forward_all_text = active && forward_all_text;
+    if (scanner->decoder_filter != filter) {
+        scanner->decoder_filter = filter;
+        if (scanner->receiver) {
+            // One word, read by the worker for every pulse: the decoders that
+            // are no longer fed keep a half-parsed frame, so they are reset
+            // (by the worker, which owns decoding).
+            subghz_receiver_set_filter(scanner->receiver, filter);
+            scanner->reset_requested = true;
+        }
+        FURI_LOG_I(TAG, "Decoder filter: 0x%04X", (unsigned)filter);
+    }
+    // Sightings counted for one listener say nothing about the next, and
+    // nothing counted while a listener ran is a replay (see
+    // subghz_decoder_receiver_callback)
+    memset(scanner->signal_history, 0, sizeof(scanner->signal_history));
+    scanner->history_head = 0;
+    furi_mutex_release(scanner->mutex);
+}
+
 uint32_t subghz_scanner_get_frequency(SubGhzScanner* scanner) {
     if (!scanner) return 0;
     return scanner->current_frequency;
@@ -604,7 +637,7 @@ void subghz_scanner_recreate_receiver(SubGhzScanner* scanner) {
     // Create new receiver - this frees all internal decoder allocations
     scanner->receiver = subghz_receiver_alloc_init(scanner->environment);
     if (scanner->receiver) {
-        subghz_receiver_set_filter(scanner->receiver, SubGhzProtocolFlag_Decodable);
+        subghz_receiver_set_filter(scanner->receiver, scanner->decoder_filter);
         subghz_receiver_set_rx_callback(scanner->receiver, subghz_decoder_receiver_callback, scanner);
         FURI_LOG_I(TAG, "SubGHz receiver recreated (memory freed)");
     } else {

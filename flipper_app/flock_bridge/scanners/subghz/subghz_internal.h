@@ -115,6 +115,12 @@ struct SubGhzScanner {
     // preset of current_preset). Points at static data owned by the profile.
     const uint8_t* custom_preset_data;
 
+    // Listener profile options (subghz_scanner_set_listener). Written under
+    // `mutex`, read by the worker.
+    SubGhzProtocolFlag decoder_filter;   // Receiver filter (default: Decodable)
+    volatile bool listener_active;       // A listener profile is set
+    volatile bool forward_all_text;      // Forward remote-protocol text too
+
     // Registry given to the environment: the SDK registry, or a merge with
     // the extra decoders (protocols/flock_subghz_protocols.h). Released after
     // the environment is freed.

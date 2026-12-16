@@ -258,6 +258,13 @@ static void sched_apply_subghz_profile(DetectionScheduler* scheduler, uint32_t* 
         bool activity = sched_profile_is_activity(scheduler);
         subghz_scanner_set_activity(scanner, activity ? scheduler->subghz_activity : NULL);
 
+        // Which decoders are fed, replay classing off, text of remotes
+        subghz_scanner_set_listener(
+            scanner,
+            profile != NULL,
+            profile ? profile->decoder_filter : SUBGHZ_PROFILE_FILTER_ALL,
+            profile ? profile->forward_all_text : false);
+
         // Forced: the user asked for another listener, a frame in progress
         // on the old one is of no interest
         subghz_scanner_set_preset_ex(

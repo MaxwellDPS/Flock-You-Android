@@ -15,8 +15,8 @@
  * bytes. Such a table can be
  *  - one of the tables the SDK exports (lib/subghz/devices/cc1101_configs.h),
  *    e.g. subghz_device_cc1101_preset_2fsk_dev12khz_async_regs, or
- *  - a table of our own, like subghz_profile_preset_fm95 below, or one that
- *    comes with a decoder in protocols/.
+ *  - a table that comes with a decoder in protocols/
+ *    (protocols/flock_subghz_presets.h).
  * Each decode profile takes its table from a SUBGHZ_PROFILE_PRESET_DATA_*
  * macro (next section), so plugging in a decoder's preset is a one-line
  * change: declare the table `extern const uint8_t name[];` in the decoder's
@@ -29,51 +29,34 @@
  */
 
 #include "subghz_profiles.h"
+#include "protocols/flock_subghz_decoders.h"
+#include "protocols/flock_subghz_presets.h"
 
 // ============================================================================
 // Custom presets
 // ============================================================================
 
-// "FM95": 2-FSK, 9.5 kHz deviation, 270 kHz receiver bandwidth, asynchronous.
-// The register table of the Flipper POCSAG Pager application, copied from its
-// "Custom_preset_data" string:
-//   https://github.com/xMasterX/all-the-plugins
-//   base_pack/pocsag_pager/pocsag_pager_app.c (the preset it names "FM95")
-// Check of what it sets, with the CC1101 datasheet formulas (26 MHz crystal):
-// MDMCFG2 = 0x04: 2-FSK, no sync word; DEVIATN = 0x24: 26 MHz / 2^17 * (8 + 4)
-// * 2^2 = 9.52 kHz; MDMCFG4 = 0x67: 26 MHz / (8 * (4 + 2) * 2^1) = 270.8 kHz.
-// The PATABLE bytes only matter for transmitting, which a listener never does.
-static const uint8_t subghz_profile_preset_fm95[] = {
-    0x02, 0x0D, // IOCFG0: serial data output
-    0x0B, 0x06, // FSCTRL1
-    0x08, 0x32, // PKTCTRL0: asynchronous serial mode
-    0x07, 0x04, // PKTCTRL1
-    0x14, 0x00, // MDMCFG0
-    0x13, 0x02, // MDMCFG1
-    0x12, 0x04, // MDMCFG2: 2-FSK, no preamble/sync
-    0x11, 0x83, // MDMCFG3
-    0x10, 0x67, // MDMCFG4: receiver bandwidth 270.8 kHz
-    0x15, 0x24, // DEVIATN: 9.52 kHz
-    0x18, 0x18, // MCSM0
-    0x19, 0x16, // FOCCFG
-    0x1D, 0x91, // AGCCTRL0
-    0x1C, 0x00, // AGCCTRL1
-    0x1B, 0x07, // AGCCTRL2
-    0x20, 0xFB, // WORCTRL
-    0x22, 0x10, // FREND0
-    0x21, 0x56, // FREND1
-    0x00, 0x00, // end of registers
-    0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, // PATABLE
-};
+// The tables that come with a decoder live in protocols/flock_subghz_presets.c
+// (sources and limits: protocols/flock_subghz_presets.h):
+//  - flock_subghz_preset_pocsag: 2-FSK, 9.5 kHz deviation, 270 kHz receiver
+//    bandwidth - the "FM95" table of the Flipper POCSAG Pager application, with
+//    which the POCSAG decoder's timing was host-tested. (This file used to
+//    carry a second copy of the same registers; it differed only in the
+//    PATABLE, which a listener never uses, and was removed.)
+//  - flock_subghz_preset_ert_scm: the stock OOK 650 kHz table with the data
+//    rate raised to the ERT chip rate. EXPERIMENTAL, see the header.
 
 // Custom preset of each decode profile (NULL = the stock preset of the row).
 // A decoder in protocols/ that needs its own CC1101 settings is plugged in
 // here; see the file comment.
 #define SUBGHZ_PROFILE_PRESET_DATA_TPMS          NULL
-#define SUBGHZ_PROFILE_PRESET_DATA_PAGER         subghz_profile_preset_fm95
-#define SUBGHZ_PROFILE_PRESET_DATA_POWER_GRID    NULL
+#define SUBGHZ_PROFILE_PRESET_DATA_PAGER         flock_subghz_preset_pocsag
+#define SUBGHZ_PROFILE_PRESET_DATA_POWER_GRID    flock_subghz_preset_ert_scm
 #define SUBGHZ_PROFILE_PRESET_DATA_THERMAL       NULL
 #define SUBGHZ_PROFILE_PRESET_DATA_BLIND_SPOTTER NULL
+
+// Decoders the TPMS profile feeds
+#define SUBGHZ_PROFILE_FILTER_TPMS SUBGHZ_PROFILE_FILTER_ALL
 
 // ============================================================================
 // Frequency lists (Hz)
@@ -109,10 +92,13 @@ static const uint32_t pager_frequencies[] = {
 // to 912.6 MHz. A meter hops pseudo-randomly, so staying on one frequency
 // catches the same share of its transmissions as hopping would, and with the
 // 650 kHz receiver that share is smaller than rtlamr's (2.4 MHz wide).
-// Stock OOK 650 kHz preset. ERT chips are about 30 us long (rtl_433
-// src/devices/ert_scm.c: OOK_PULSE_MANCHESTER_ZEROBIT, short_width = 30); if
-// the stock preset cannot resolve them the ERT decoder brings its own
-// (SUBGHZ_PROFILE_PRESET_DATA_POWER_GRID).
+// ERT chips are about 30 us long (rtl_433 src/devices/ert_scm.c:
+// OOK_PULSE_MANCHESTER_ZEROBIT, short_width = 30). The stock OOK presets
+// cannot deliver them, so the profile loads the ERT decoder's own table
+// (flock_subghz_preset_ert_scm) and feeds only the ERT decoder: that table
+// makes the radio output about nine times as many pulses on an empty channel,
+// more than the worker can run through every decoder (see
+// protocols/flock_subghz_presets.h). EXPERIMENTAL: never tried on hardware.
 static const uint32_t power_grid_frequencies[] = {
     912600000,
 };
@@ -139,6 +125,9 @@ static const uint32_t thermal_frequencies[] = {
 //            Contacts", OOK_PULSE_RZ) and the SDK's own Magellan decoder
 // 315.0 MHz: listed by the probe's specification; a default Sub-GHz frequency
 //            of the Flipper firmware (lib/subghz/subghz_setting.c)
+// 345.0 MHz is first: it is where the profile starts, and the only frequency
+// with a decoder of our own (Honeywell-5800). On the others the SDK decoders
+// are what can match (Magellan, Princeton, Holtek, ...).
 // All OOK: stock OOK 650 kHz preset. A sensor sends only when it trips, so a
 // hop to another frequency can miss it: where the system is known, the app
 // should pin its frequency with the override.
@@ -247,12 +236,17 @@ static const SubGhzProfile subghz_profiles[] = {
     // Dwell: a sensor repeats its frame for well under a second, so a few
     // seconds per frequency is enough to hold one transmission. Profiles with
     // one frequency never retune (the dwell only paces the status reports).
+    //
+    // decoder_filter: which decoders are fed (see subghz_profiles.h). A
+    // profile that expects one kind of frame feeds only that decoder, which
+    // spares the worker the other 58; for PowerGrid that is a requirement.
     {
         .probe_type = FlockSubGhzProbeTpms,
         .name = "TPMS",
         .mode = SubGhzProfileModeDecode,
         .preset = SubGhzPreset2FSKDev476,
         .preset_data = SUBGHZ_PROFILE_PRESET_DATA_TPMS,
+        .decoder_filter = SUBGHZ_PROFILE_FILTER_TPMS,
         FREQUENCY_LIST(tpms_frequencies),
         .dwell_ms = 4000,
         .activity_threshold_dbm = ACTIVITY_THRESHOLD_650KHZ_DBM,
@@ -261,9 +255,10 @@ static const SubGhzProfile subghz_profiles[] = {
         .probe_type = FlockSubGhzProbePager,
         .name = "Pager",
         .mode = SubGhzProfileModeDecode,
-        // Reported preset; the radio is loaded with the FM95 table
+        // Reported preset; the radio is loaded with the POCSAG table
         .preset = SubGhzPreset2FSKDev238,
         .preset_data = SUBGHZ_PROFILE_PRESET_DATA_PAGER,
+        .decoder_filter = FLOCK_SUBGHZ_FLAG_POCSAG,
         FREQUENCY_LIST(pager_frequencies),
         .dwell_ms = 5000,
         .activity_threshold_dbm = ACTIVITY_THRESHOLD_650KHZ_DBM,
@@ -273,7 +268,10 @@ static const SubGhzProfile subghz_profiles[] = {
         .name = "PowerGrid",
         .mode = SubGhzProfileModeDecode,
         .preset = SubGhzPresetOok650,
+        // Reported preset; the radio is loaded with the ERT table
         .preset_data = SUBGHZ_PROFILE_PRESET_DATA_POWER_GRID,
+        // Mandatory with that table: only the ERT decoder is fed
+        .decoder_filter = FLOCK_SUBGHZ_FLAG_ERT,
         FREQUENCY_LIST(power_grid_frequencies),
         .dwell_ms = 5000,
         .activity_threshold_dbm = ACTIVITY_THRESHOLD_650KHZ_DBM,
@@ -284,6 +282,8 @@ static const SubGhzProfile subghz_profiles[] = {
         .mode = SubGhzProfileModeDecode,
         .preset = SubGhzPresetOok650,
         .preset_data = SUBGHZ_PROFILE_PRESET_DATA_THERMAL,
+        // The SDK registry has no weather decoders: only ours can match
+        .decoder_filter = FLOCK_SUBGHZ_FLAG_WEATHER,
         FREQUENCY_LIST(thermal_frequencies),
         .dwell_ms = 5000,
         .activity_threshold_dbm = ACTIVITY_THRESHOLD_650KHZ_DBM,
@@ -294,6 +294,14 @@ static const SubGhzProfile subghz_profiles[] = {
         .mode = SubGhzProfileModeDecode,
         .preset = SubGhzPresetOok650,
         .preset_data = SUBGHZ_PROFILE_PRESET_DATA_BLIND_SPOTTER,
+        // Everything: the SDK's alarm and remote decoders (Magellan,
+        // Princeton, Holtek, ...) and Honeywell-5800. There is no flag that
+        // selects "the SDK decoders" without the other extras, and the extras
+        // are cheap at the stock data rate.
+        .decoder_filter = SUBGHZ_PROFILE_FILTER_ALL,
+        // The sensor ID of the SDK decoders is only in their text ("Sn:",
+        // "Key:"), which is normally not forwarded for remote-type protocols
+        .forward_all_text = true,
         FREQUENCY_LIST(blind_spotter_frequencies),
         .dwell_ms = 2000,
         .activity_threshold_dbm = ACTIVITY_THRESHOLD_650KHZ_DBM,

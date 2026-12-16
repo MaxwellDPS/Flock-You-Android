@@ -20,6 +20,7 @@ SOURCES = [
     UNIT_DIR / "host" / "subghz_host_harness.c",
     APP_DIR / "scanners" / "subghz" / "subghz_activity_stats.c",
     APP_DIR / "scanners" / "subghz" / "subghz_profiles.c",
+    APP_DIR / "scanners" / "subghz" / "protocols" / "flock_subghz_presets.c",
 ]
 
 _binary = None

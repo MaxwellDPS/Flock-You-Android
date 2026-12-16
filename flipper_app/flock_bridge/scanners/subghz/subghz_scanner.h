@@ -32,6 +32,10 @@ typedef enum {
 // ============================================================================
 // Known Protocol IDs
 // ============================================================================
+// Sent to the phone as protocol_id (the app's SubGhzProtocols table has the
+// same numbers): never renumber. A decoder without an entry is reported with
+// id 0 and its name. The SDK registry has no tyre-pressure and no weather
+// decoders; those ids are given to the decoders in protocols/.
 
 typedef enum {
     SubGhzProtoUnknown = 0,
@@ -49,10 +53,10 @@ typedef enum {
     SubGhzProtoSecuritPlus,
     SubGhzProtoHoltek,
     SubGhzProtoChamberlain,
-    SubGhzProtoTPMS,
-    SubGhzProtoOregon,
-    SubGhzProtoAcurite,
-    SubGhzProtoLaCrosse,
+    SubGhzProtoTPMS,          // protocols/flock_tpms.c ("TPMS-...")
+    SubGhzProtoOregon,        // Reserved: no decoder (the number is on the wire)
+    SubGhzProtoAcurite,       // protocols/flock_weather.c
+    SubGhzProtoLaCrosse,      // protocols/flock_weather.c
 } SubGhzProtocolId;
 
 // ============================================================================
@@ -253,6 +257,28 @@ bool subghz_scanner_is_jamming(SubGhzScanner* scanner);
 // ============================================================================
 
 struct SubGhzActivity;
+
+/**
+ * Listener profile options (scheduler thread, when a profile is set or
+ * cleared).
+ *
+ * active:           a listener profile is set. While it is, decoded frames
+ *                   are never classed as replays: what a listener waits for
+ *                   (sensors, meters, pagers) repeats the same frame by design.
+ * decoder_filter:   SubGhzProtocolFlag bits of the decoders to feed; 0 (or
+ *                   active == false) = every decodable protocol, the default.
+ * forward_all_text: also report the decoder text of remote-control protocols
+ *                   through SubGhzDecodedCallback (their serial number is
+ *                   only in that text). Without it the text of remotes is
+ *                   not reported, as when no profile is set.
+ *
+ * The filter is kept across a stop/start and a receiver re-creation.
+ */
+void subghz_scanner_set_listener(
+    SubGhzScanner* scanner,
+    bool active,
+    uint16_t decoder_filter,
+    bool forward_all_text);
 
 /**
  * Attach (or with NULL detach) the RSSI sink of an activity profile. While one

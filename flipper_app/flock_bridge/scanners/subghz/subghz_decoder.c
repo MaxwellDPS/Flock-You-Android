@@ -9,6 +9,7 @@
  */
 
 #include "subghz_internal.h"
+#include "protocols/flock_subghz_decoders.h"
 
 // ============================================================================
 // Protocol Name Table
@@ -31,7 +32,7 @@ static const char* PROTOCOL_NAMES[] = {
     [SubGhzProtoHoltek] = "Holtek",
     [SubGhzProtoChamberlain] = "Chamberlain",
     [SubGhzProtoTPMS] = "TPMS",
-    [SubGhzProtoOregon] = "Oregon",
+    [SubGhzProtoOregon] = "Unknown", // Reserved id: no decoder
     [SubGhzProtoAcurite] = "Acurite",
     [SubGhzProtoLaCrosse] = "LaCrosse",
 };
@@ -47,21 +48,48 @@ const char* subghz_decoder_get_protocol_name(SubGhzProtocolId proto_id) {
     return "Unknown";
 }
 
+// Decoder name -> SubGhzProtocolId. The names are those of the decoders the
+// receiver really has: the SDK registry (API 88.2; read from the SDK's
+// firmware.elf, each subghz_protocol_*.name) and protocols/. A decoder that is
+// not listed keeps id 0 and is identified by its name alone.
+typedef struct {
+    const char* name;
+    bool prefix;             // Match the start of the name instead of all of it
+    SubGhzProtocolId id;
+} SubGhzProtocolNameMap;
+
+static const SubGhzProtocolNameMap PROTOCOL_NAME_MAP[] = {
+    // SDK registry
+    {"KeeLoq", false, SubGhzProtoKeeloq},
+    {"Princeton", false, SubGhzProtoPrinceton},
+    {"Nice FLO", false, SubGhzProtoNiceFlo},
+    {"Nice FloR-S", false, SubGhzProtoNiceFlorS},
+    {"CAME TWEE", false, SubGhzProtoCameTwee},
+    {"CAME", true, SubGhzProtoCame},              // "CAME", "CAME Atomo"
+    {"Faac SLH", false, SubGhzProtoFaacSlh},
+    {"GateTX", false, SubGhzProtoGateTx},
+    {"Hormann HSM", false, SubGhzProtoHormann},
+    {"Linear", true, SubGhzProtoLinear},          // "Linear", "LinearDelta3"
+    {"MegaCode", false, SubGhzProtoMegacode},
+    {"Security+", true, SubGhzProtoSecuritPlus},  // "Security+ 1.0", "Security+ 2.0"
+    {"Holtek", true, SubGhzProtoHoltek},          // "Holtek", "Holtek_HT12X"
+    {"Cham_Code", false, SubGhzProtoChamberlain},
+    // protocols/ (flock_subghz_decoders.h)
+    {"TPMS", true, SubGhzProtoTPMS},
+    {"Acurite", true, SubGhzProtoAcurite},
+    {"LaCrosse", true, SubGhzProtoLaCrosse},
+};
+
 SubGhzProtocolId subghz_decoder_identify_protocol(const char* name) {
     if (!name) return SubGhzProtoUnknown;
 
-    // Map protocol names to IDs
-    if (strstr(name, "KeeLoq")) return SubGhzProtoKeeloq;
-    if (strstr(name, "Princeton")) return SubGhzProtoPrinceton;
-    if (strstr(name, "Nice Flo")) return SubGhzProtoNiceFlo;
-    if (strstr(name, "CAME")) return SubGhzProtoCame;
-    if (strstr(name, "Hormann")) return SubGhzProtoHormann;
-    if (strstr(name, "Linear")) return SubGhzProtoLinear;
-    if (strstr(name, "TPMS")) return SubGhzProtoTPMS;
-    if (strstr(name, "Oregon")) return SubGhzProtoOregon;
-    if (strstr(name, "Acurite")) return SubGhzProtoAcurite;
-    if (strstr(name, "LaCrosse")) return SubGhzProtoLaCrosse;
-
+    for (size_t i = 0; i < sizeof(PROTOCOL_NAME_MAP) / sizeof(PROTOCOL_NAME_MAP[0]); i++) {
+        const SubGhzProtocolNameMap* entry = &PROTOCOL_NAME_MAP[i];
+        bool match = entry->prefix ?
+            strncmp(name, entry->name, strlen(entry->name)) == 0 :
+            strcmp(name, entry->name) == 0;
+        if (match) return entry->id;
+    }
     return SubGhzProtoUnknown;
 }
 
@@ -264,19 +292,50 @@ void subghz_decoder_reset_signal_state(SubGhzScanner* scanner) {
 // Signal Type Classification
 // ============================================================================
 
-static SubGhzSignalType classify_signal_type(SubGhzProtocolId protocol_id) {
+// Flags of the decoders in protocols/ (flock_subghz_decoders.h). None of the
+// SDK's decoders has one.
+#ifdef FLOCK_SUBGHZ_FLAG_TPMS
+#define FLOCK_SUBGHZ_FLAG_SENSORS \
+    (FLOCK_SUBGHZ_FLAG_ERT | FLOCK_SUBGHZ_FLAG_WEATHER | FLOCK_SUBGHZ_FLAG_ALARM | \
+     FLOCK_SUBGHZ_FLAG_TPMS)
+#else
+#define FLOCK_SUBGHZ_FLAG_SENSORS \
+    (FLOCK_SUBGHZ_FLAG_ERT | FLOCK_SUBGHZ_FLAG_WEATHER | FLOCK_SUBGHZ_FLAG_ALARM)
+#endif
+#define FLOCK_SUBGHZ_FLAG_OWN (FLOCK_SUBGHZ_FLAG_POCSAG | FLOCK_SUBGHZ_FLAG_SENSORS)
+
+static SubGhzSignalType classify_signal_type(
+    const SubGhzProtocol* protocol,
+    SubGhzProtocolId protocol_id) {
+    // Our own decoders say what they are: POCSAG is a pager; ERT-SCM (utility
+    // meter), the weather sensors, Honeywell-5800 (alarm sensor) and the tyre
+    // sensors are sensors.
+    if (protocol) {
+        if (protocol->flag & FLOCK_SUBGHZ_FLAG_POCSAG) return SubGhzSignalPager;
+        if ((protocol->flag & FLOCK_SUBGHZ_FLAG_SENSORS) ||
+            protocol->type == SubGhzProtocolWeatherStation) {
+            return SubGhzSignalSensor;
+        }
+    }
+
     switch (protocol_id) {
     case SubGhzProtoKeeloq:
     case SubGhzProtoPrinceton:
     case SubGhzProtoNiceFlo:
+    case SubGhzProtoNiceFlorS:
     case SubGhzProtoCame:
+    case SubGhzProtoCameTwee:
+    case SubGhzProtoFaacSlh:
+    case SubGhzProtoGateTx:
     case SubGhzProtoHormann:
     case SubGhzProtoLinear:
+    case SubGhzProtoMegacode:
+    case SubGhzProtoSecuritPlus:
+    case SubGhzProtoHoltek:
     case SubGhzProtoChamberlain:
         return SubGhzSignalRemote;
 
     case SubGhzProtoTPMS:
-    case SubGhzProtoOregon:
     case SubGhzProtoAcurite:
     case SubGhzProtoLaCrosse:
         return SubGhzSignalSensor;
@@ -284,6 +343,14 @@ static SubGhzSignalType classify_signal_type(SubGhzProtocolId protocol_id) {
     default:
         return SubGhzSignalUnknown;
     }
+}
+
+// True for a frame that repeats by design, so that seeing it again is not a
+// replay: everything our own decoders read (a sensor's periodic report, a
+// meter's interval message, a pager's repeated call).
+static bool signal_repeats_by_design(const SubGhzProtocol* protocol) {
+    return protocol && ((protocol->flag & FLOCK_SUBGHZ_FLAG_OWN) ||
+                        protocol->type == SubGhzProtocolWeatherStation);
 }
 
 // ============================================================================
@@ -306,7 +373,8 @@ void subghz_decoder_receiver_callback(
     subghz_protocol_decoder_base_get_string(decoder_base, protocol_data);
 
     // Get protocol name from decoder base
-    const char* name = decoder_base->protocol->name;
+    const SubGhzProtocol* protocol = decoder_base->protocol;
+    const char* name = protocol->name;
 
     // Get signal characteristics
     int8_t rssi = subghz_scanner_get_rssi(scanner);
@@ -330,15 +398,21 @@ void subghz_decoder_receiver_callback(
     // frequency. The real protocol name is kept; only the type is changed.
     uint32_t hash = subghz_decoder_compute_data_hash(
         scanner->current_frequency, furi_string_get_cstr(protocol_data));
-    SubGhzSignalType signal_type = SubGhzSignalUnknown;
+    SubGhzSignalType signal_type = classify_signal_type(protocol, protocol_id);
 
-    if (scanner->config.detect_replays && subghz_decoder_check_replay_attack(scanner, hash)) {
+    // Not for frames that repeat by design, and not while a listener profile
+    // is set: a listener waits for exactly the transmitters that send the
+    // same frame again and again (an alarm sensor's supervision message, a
+    // remote used as a panic button). Those are not counted either, so they
+    // cannot complete a replay count after the listener is stopped.
+    bool replay_applies = scanner->config.detect_replays && !scanner->listener_active &&
+                          !signal_repeats_by_design(protocol);
+    if (replay_applies && subghz_decoder_check_replay_attack(scanner, hash)) {
         signal_type = SubGhzSignalReplay;
         FURI_LOG_W(TAG, "Replay attack detected (%s)!", detection.protocol_name);
-    } else {
-        // Categorize signal type
-        signal_type = classify_signal_type(protocol_id);
     }
+    bool forward_text = scanner->forward_all_text ||
+                        classify_signal_type(protocol, protocol_id) != SubGhzSignalRemote;
 
     scanner->detection_count++;
 
@@ -368,8 +442,10 @@ void subghz_decoder_receiver_callback(
 
     // Pass the decoder's text on for sensor-type and unclassified protocols
     // (e.g. tyre pressure sensors, whose ID is only in this text). Remote
-    // control protocols are left out: their codes are not needed by the phone.
-    if (decoded_callback && classify_signal_type(protocol_id) != SubGhzSignalRemote) {
+    // control protocols are left out: their codes are not needed by the
+    // phone - except while a listener profile asks for them (BlindSpotter
+    // reads the serial number of alarm remotes and sensors from this text).
+    if (decoded_callback && forward_text) {
         decoded_callback(&detection, furi_string_get_cstr(protocol_data), callback_context);
     }
 

@@ -53,9 +53,35 @@ def profiles():
             "dwell_ms": int(fields[6]),
             "threshold": int(fields[7]),
             "ready": fields[8] == "1",
-            "frequencies": [int(f) for f in fields[9].split(",")] if len(fields) > 9 else [],
+            "filter": int(fields[9], 16),
+            "forward_all_text": fields[10] == "1",
+            "frequencies": [int(f) for f in fields[11].split(",")] if len(fields) > 11 else [],
         }
     return table
+
+
+@pytest.fixture(scope="module")
+def flags():
+    (fields,) = run(["G"])
+    assert fields[0] == "G"
+    return {name: int(value, 16) for name, value in (f.split("=") for f in fields[1:])}
+
+
+def preset_table(probe):
+    """Custom register table of a profile: ({register: value}, PATABLE bytes), or None."""
+    (fields,) = run([f"R {probe}"])
+    assert fields[0] == "R"
+    if fields[1] == "none":
+        return None
+    raw = bytes.fromhex(fields[1])
+    body, terminator, patable = raw[:-10], raw[-10:-8], raw[-8:]
+    assert terminator == b"\x00\x00"
+    assert len(body) % 2 == 0
+    registers = {}
+    for i in range(0, len(body), 2):
+        assert body[i] not in registers, f"register 0x{body[i]:02X} set twice"
+        registers[body[i]] = body[i + 1]
+    return registers, patable
 
 
 class TestProfileTable:
@@ -94,6 +120,121 @@ class TestProfileTable:
     def test_pager_uses_a_custom_register_table(self, profiles):
         # Exercises the custom-preset path of the profile struct
         assert profiles[3]["custom"]
+
+    def test_blind_spotter_starts_on_345_mhz(self, profiles):
+        # The only frequency with a decoder of our own (Honeywell-5800)
+        assert profiles[9]["frequencies"][0] == 345_000_000
+        assert set(profiles[9]["frequencies"]) == {345_000_000, 319_500_000, 433_920_000, 315_000_000}
+
+
+# CC1101 register addresses (datasheet SWRS061, table "Configuration Registers")
+MDMCFG4, MDMCFG3, MDMCFG2, DEVIATN, PKTCTRL0, IOCFG0 = 0x10, 0x11, 0x12, 0x15, 0x08, 0x02
+XTAL_HZ = 26_000_000
+
+
+def data_rate_baud(reg):
+    # Datasheet: R = (256 + DRATE_M) * 2^DRATE_E / 2^28 * f_xosc
+    return (256 + reg[MDMCFG3]) * 2 ** (reg[MDMCFG4] & 0x0F) / 2 ** 28 * XTAL_HZ
+
+
+def rx_bandwidth_hz(reg):
+    # Datasheet: BW = f_xosc / (8 * (4 + CHANBW_M) * 2^CHANBW_E)
+    chanbw_e, chanbw_m = reg[MDMCFG4] >> 6, (reg[MDMCFG4] >> 4) & 0x03
+    return XTAL_HZ / (8 * (4 + chanbw_m) * 2 ** chanbw_e)
+
+
+class TestCustomPresets:
+    def test_only_pager_and_power_grid_load_their_own_registers(self, profiles):
+        custom = {probe for probe in EXPECTED if profiles[probe]["custom"]}
+        assert {3, 4} <= custom
+        # Activity profiles measure with the stock receiver bandwidths
+        for probe, (_, mode) in EXPECTED.items():
+            if mode == ACTIVITY:
+                assert probe not in custom
+
+    def test_every_custom_table_is_listen_only_and_asynchronous(self, profiles):
+        for probe in EXPECTED:
+            table = preset_table(probe)
+            assert (table is not None) == profiles[probe]["custom"]
+            if table is None:
+                continue
+            reg, patable = table
+            # PATABLE all zero: the lowest output power setting. Nothing
+            # transmits with these tables; this keeps it so by construction.
+            assert patable == bytes(8), profiles[probe]["name"]
+            # Asynchronous serial mode with the data on GDO0: what the
+            # Flipper's pulse capture reads
+            assert reg[PKTCTRL0] == 0x32
+            assert reg[IOCFG0] == 0x0D
+
+    def test_pager_table_is_the_fm95_preset(self):
+        # 2-FSK, 9.5 kHz deviation, 270 kHz receiver: the table the POCSAG
+        # decoder was host-tested for (protocols/flock_subghz_presets.h)
+        reg, _ = preset_table(3)
+        assert (reg[MDMCFG2] >> 4) & 0x07 == 0          # 2-FSK
+        dev_e, dev_m = (reg[DEVIATN] >> 4) & 0x07, reg[DEVIATN] & 0x07
+        deviation = XTAL_HZ / 2 ** 17 * (8 + dev_m) * 2 ** dev_e
+        assert deviation == pytest.approx(9_521, abs=1)
+        assert rx_bandwidth_hz(reg) == pytest.approx(270_833, abs=1)
+        # Sampled at 8x the data rate: 26 us, fine for 417 us (2400 baud) bits
+        assert data_rate_baud(reg) == pytest.approx(4_798, abs=1)
+
+    def test_power_grid_table_resolves_ert_chips(self):
+        reg, _ = preset_table(4)
+        assert (reg[MDMCFG2] >> 4) & 0x07 == 3          # ASK/OOK
+        assert rx_bandwidth_hz(reg) == pytest.approx(650_000, abs=1)
+        # ERT SCM chips are 30.5 us (32.768 kchip/s). The CC1101 samples its
+        # asynchronous output at 8x the data rate: that must be several
+        # samples per chip, which the stock 3.79 kBaud (33 us) is not.
+        sample_us = 1e6 / (8 * data_rate_baud(reg))
+        assert sample_us < 30.5 / 4
+
+
+class TestDecoderFilters:
+    def test_flags_do_not_collide_with_the_sdk_or_each_other(self, flags):
+        own = [v for k, v in flags.items() if k != "decodable"]
+        for value in own:
+            assert bin(value).count("1") == 1
+            # SDK flags end at bit 10; the enum is 16 bits wide on the Flipper
+            # (short enums), so a flag above bit 15 would be lost
+            assert (1 << 10) < value <= (1 << 15)
+        assert len(set(own)) == len(own)
+
+    def test_pager_feeds_only_the_pocsag_decoder(self, profiles, flags):
+        assert profiles[3]["filter"] == flags["pocsag"]
+
+    def test_power_grid_feeds_only_the_ert_decoder(self, profiles, flags):
+        # Mandatory: its register table makes the radio output about nine
+        # times the pulses of a stock preset (flock_subghz_presets.h)
+        assert profiles[4]["filter"] == flags["ert"]
+
+    def test_thermal_feeds_the_weather_decoders(self, profiles, flags):
+        assert profiles[7]["filter"] == flags["weather"]
+
+    def test_blind_spotter_feeds_every_decoder_and_forwards_remote_text(self, profiles, flags):
+        # 0 = the scanner's default filter (everything decodable): the SDK's
+        # alarm / remote decoders and Honeywell-5800
+        assert profiles[9]["filter"] == 0
+        assert profiles[9]["forward_all_text"]
+
+    def test_only_blind_spotter_forwards_remote_text(self, profiles):
+        for probe in EXPECTED:
+            assert profiles[probe]["forward_all_text"] == (probe == 9)
+
+    def test_filters_never_include_sdk_flags(self, profiles, flags):
+        # A filter with an SDK band / modulation flag would feed SDK decoders
+        # too, which is exactly what the single-decoder profiles must avoid
+        own = 0
+        for name, value in flags.items():
+            if name != "decodable":
+                own |= value
+        for probe in EXPECTED:
+            assert profiles[probe]["filter"] & ~own == 0
+
+    def test_activity_profiles_have_no_filter(self, profiles):
+        for probe, (_, mode) in EXPECTED.items():
+            if mode == ACTIVITY:
+                assert profiles[probe]["filter"] == 0
 
     def test_activity_profiles_have_window_and_threshold(self, profiles):
         for probe, (name, mode) in EXPECTED.items():
