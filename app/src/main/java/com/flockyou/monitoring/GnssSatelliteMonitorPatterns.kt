@@ -566,6 +566,8 @@ internal fun GnssSatelliteMonitor.analyzeGeometry(satellites: List<SatelliteInfo
     val elevVariance = calculateVariance(elevations.map { it.toDouble() })
 
     val elevationDistribution = when {
+        // One to three satellites always look "clustered": too few to describe a distribution
+        satellites.size < minSatellitesForFix -> "Too few satellites"
         elevVariance < 100 && elevMean > 30 -> "Clustered" // Suspicious
         elevVariance < 200 -> "Narrow"
         else -> "Normal"
