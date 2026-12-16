@@ -68,12 +68,19 @@ typedef enum {
     FlockMsgTypeIrConfig = 0x21,         // Configure IR listener
     FlockMsgTypeNrf24Config = 0x22,      // Configure NRF24 scanner
 
+    // Correlated active-probe envelope requests (outer protocol version is still 1)
+    FlockMsgTypeProbeRequest = 0x23,
+    FlockMsgTypeProbeChunk = 0x24,
+    FlockMsgTypeProbeCancel = 0x25,
+
     // Scanner Status/Metadata Messages
     FlockMsgTypeSubGhzScanStatus = 0x40, // Sub-GHz scanner status/metadata
     FlockMsgTypeSubGhzDecoded = 0x41,    // Decoded Sub-GHz frame: decoder name + decoder text
 
     // Active probe result (Flipper -> phone)
     FlockMsgTypeProbeDone = 0x42,        // A probe command completed: payload = [probe message type u8]
+    FlockMsgTypeProbeResult = 0x43,      // Correlated active-probe lifecycle/result
+    FlockMsgTypeProbeObservation = 0x44, // Correlated optional observation
 
     FlockMsgTypeError = 0xFF,
 } FlockMessageType;
@@ -89,6 +96,31 @@ typedef enum {
 #define FLOCK_ERR_BUSY             0x04
 #define FLOCK_ERR_TIMEOUT          0x05
 #define FLOCK_ERR_INVALID_PARAM    0x06
+
+#define FLOCK_PROBE_SCHEMA_VERSION 1
+#define FLOCK_PROBE_MAX_PARAM_SIZE 2048
+#define FLOCK_PROBE_MAX_CHUNKS 16
+#define FLOCK_PROBE_RESULT_DETAIL_MAX 64
+#define FLOCK_PROBE_OBSERVATION_DATA_MAX 256
+
+/** Bit n is inner_type - 0x0e. iButton (bit 9) is still NOT_IMPLEMENTED. */
+#define FLOCK_PROBE_IMPLEMENTED_MASK UINT64_C(0x5ff)
+
+typedef enum {
+    FlockProbeResultAccepted = 0,
+    FlockProbeResultCompleted = 1,
+    FlockProbeResultRefused = 2,
+    FlockProbeResultCancelled = 3,
+    FlockProbeResultTimeout = 4,
+    FlockProbeResultInterrupted = 5,
+} FlockProbeResult;
+
+typedef enum {
+    FlockProbeObservationRunLogText = 0,
+    FlockProbeObservationWifiManagement = 1,
+    FlockProbeObservationBleScanResponse = 2,
+    FlockProbeObservationSubGhzDecoderText = 3,
+} FlockProbeObservationType;
 
 // ============================================================================
 // WiFi Security Types
@@ -320,8 +352,15 @@ typedef struct __attribute__((packed)) {
     uint16_t wips_alert_count;
 } FlockStatusResponse;
 
-// ============================================================================
-// Active Probe Payload Structures
+// Appended capability/arm status; the legacy 23-byte prefix never moves.
+typedef struct __attribute__((packed)) {
+    uint8_t probe_schema_version;
+    uint64_t implemented_probes;
+    uint8_t external_protocol_version;
+    uint32_t external_capabilities;
+    uint8_t probes_armed;
+    uint32_t arm_remaining_ms;
+} FlockProbeStatusTail;
 // ============================================================================
 
 // LF Probe (Tire Kicker) - 125kHz TPMS wake
@@ -453,6 +492,13 @@ size_t flock_protocol_serialize_status(
     uint8_t* buffer,
     size_t buffer_size);
 
+/** Serialize the unchanged 23-byte prefix plus the appended 19-byte probe tail. */
+size_t flock_protocol_serialize_status_with_probe_tail(
+    const FlockStatusResponse* status,
+    const FlockProbeStatusTail* tail,
+    uint8_t* buffer,
+    size_t buffer_size);
+
 /**
  * Serialize a WIPS alert into a buffer.
  * Returns the number of bytes written, or 0 on error.
@@ -501,6 +547,35 @@ size_t flock_protocol_create_heartbeat(uint8_t* buffer, size_t buffer_size);
  * from an ordinary heartbeat and from the reply to another probe.
  */
 size_t flock_protocol_create_probe_done(uint8_t probe_type, uint8_t* buffer, size_t buffer_size);
+
+typedef struct __attribute__((packed)) {
+    uint32_t op_id;
+    uint8_t schema;
+    uint8_t inner_type;
+    uint16_t total_param_len;
+    uint16_t chunk_count;
+} FlockProbeRequest;
+
+typedef struct __attribute__((packed)) {
+    uint32_t op_id;
+    uint16_t chunk_index;
+} FlockProbeChunk;
+
+bool flock_protocol_parse_probe_request(
+    const uint8_t* buffer, size_t length, FlockProbeRequest* request);
+bool flock_protocol_parse_probe_chunk(
+    const uint8_t* buffer, size_t length, FlockProbeChunk* chunk);
+bool flock_protocol_parse_probe_cancel(const uint8_t* buffer, size_t length, uint32_t* op_id);
+
+size_t flock_protocol_create_probe_result(
+    uint32_t op_id, uint8_t schema, uint8_t inner_type, FlockProbeResult result,
+    uint8_t error_code, uint32_t firmware_uptime_ms, const char* detail,
+    uint8_t* buffer, size_t buffer_size);
+
+size_t flock_protocol_create_probe_observation(
+    uint32_t op_id, uint8_t schema, uint8_t inner_type, FlockProbeObservationType observation_type,
+    uint8_t flags, uint32_t observed_uptime_ms, const uint8_t* data, uint16_t data_len,
+    uint8_t* buffer, size_t buffer_size);
 
 // ============================================================================
 // Lightweight Single-Detection Serializers (stack-friendly)

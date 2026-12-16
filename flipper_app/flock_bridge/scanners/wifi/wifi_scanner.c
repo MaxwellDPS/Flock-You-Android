@@ -88,6 +88,7 @@ static bool wifi_scanner_send_start(WifiScanner* scanner) {
 
     // The channel is part of the start payload
     scanner->current_channel = config.channel;
+    scanner->current_scan_mode = config.scan_mode;
     return true;
 }
 
@@ -129,6 +130,8 @@ static int32_t wifi_scanner_worker(void* context) {
 
         uint32_t since_result = now - scanner->last_result_tick;
         uint8_t wanted_channel = scanner->config.channel;
+        WifiScanMode wanted_mode = scanner->config.scan_mode;
+        WifiScanMode sent_mode = scanner->current_scan_mode;
         furi_mutex_release(scanner->mutex);
 
         // (Re)send the start command when it was never acknowledged, or when
@@ -147,6 +150,14 @@ static int32_t wifi_scanner_worker(void* context) {
             furi_mutex_acquire(scanner->mutex, FuriWaitForever);
             scanner->last_result_tick = furi_get_tick();
             furi_mutex_release(scanner->mutex);
+        }
+
+        // Policy or arm changed while running: re-send the full bounded scan-start,
+        // including retries. In particular, arm expiry actively returns to passive RX.
+        if (armed && sent_mode != wanted_mode) {
+            FURI_LOG_I(TAG, "WiFi scan mode changing to %s", wanted_mode == WifiScanModeActive ? "active" : "passive");
+            last_start_attempt = now;
+            armed = wifi_scanner_send_start(scanner);
         }
 
         // Monitor channel change (0 = back to hopping)
@@ -221,6 +232,13 @@ void wifi_scanner_configure(
 
     furi_mutex_acquire(scanner->mutex, FuriWaitForever);
     memcpy(&scanner->config, config, sizeof(WifiScannerConfig));
+    furi_mutex_release(scanner->mutex);
+}
+
+void wifi_scanner_set_scan_mode(WifiScanner* scanner, WifiScanMode mode) {
+    if (!scanner) return;
+    furi_mutex_acquire(scanner->mutex, FuriWaitForever);
+    scanner->config.scan_mode = mode;
     furi_mutex_release(scanner->mutex);
 }
 

@@ -60,6 +60,7 @@ struct WifiScanner {
     // State
     bool running;
     uint8_t current_channel;
+    WifiScanMode current_scan_mode;
     // Tick of the last WiFi frame from the ESP32 (guarded by mutex)
     uint32_t last_result_tick;
 

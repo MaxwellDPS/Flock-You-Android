@@ -16,11 +16,19 @@ typedef struct {
     uint32_t space_us;
     uint32_t cycles_left;
     bool next_is_mark;
+    volatile bool cancel_requested;
+    volatile bool done;
 } IrStrobeTxState;
 
 static FuriHalInfraredTxGetDataState
     ir_strobe_tx_callback(void* context, uint32_t* duration, bool* level) {
     IrStrobeTxState* st = context;
+    if (st->cancel_requested) {
+        st->done = true;
+        *level = false;
+        *duration = 1000;
+        return FuriHalInfraredTxGetDataStateLastDone;
+    }
     if (st->next_is_mark) {
         st->next_is_mark = false;
         *level = true;  // carrier on
@@ -31,8 +39,9 @@ static FuriHalInfraredTxGetDataState
     *level = false;  // carrier off
     *duration = st->space_us;
     if (st->cycles_left > 0) st->cycles_left--;
-    return (st->cycles_left == 0) ? FuriHalInfraredTxGetDataStateLastDone :
-                                    FuriHalInfraredTxGetDataStateOk;
+    bool last = st->cycles_left == 0;
+    if (last) st->done = true;
+    return last ? FuriHalInfraredTxGetDataStateLastDone : FuriHalInfraredTxGetDataStateOk;
 }
 
 void handle_ir_strobe_tx(FlockBridgeApp* app, const uint8_t* buffer, size_t length) {
@@ -101,9 +110,15 @@ void handle_ir_strobe_tx(FlockBridgeApp* app, const uint8_t* buffer, size_t leng
         .space_us = off_time_ms * 1000,
         .cycles_left = total_cycles,
         .next_is_mark = true,
+        .cancel_requested = false,
+        .done = false,
     };
     furi_hal_infrared_async_tx_set_data_isr_callback(ir_strobe_tx_callback, &st);
     furi_hal_infrared_async_tx_start(IR_CARRIER_FREQ, IR_DUTY_CYCLE);
+    while (!st.done) {
+        if (probe_runtime_cancel_requested(app)) st.cancel_requested = true;
+        furi_delay_ms(10);
+    }
     furi_hal_infrared_async_tx_wait_termination();
     furi_hal_infrared_async_tx_set_data_isr_callback(NULL, NULL);
 

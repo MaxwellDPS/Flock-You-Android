@@ -51,6 +51,12 @@ static bool is_valid_message_type(uint8_t type) {
     case FlockMsgTypeSubGhzConfig:
     case FlockMsgTypeIrConfig:
     case FlockMsgTypeNrf24Config:
+    case FlockMsgTypeProbeRequest:
+    case FlockMsgTypeProbeChunk:
+    case FlockMsgTypeProbeCancel:
+    case FlockMsgTypeProbeDone:
+    case FlockMsgTypeProbeResult:
+    case FlockMsgTypeProbeObservation:
     case FlockMsgTypeError:
         return true;
     default:
@@ -69,7 +75,7 @@ static bool is_valid_message_type(uint8_t type) {
 // but nothing bounded a client that chains commands back to back. After a
 // probe that ran longer than FLOCK_PROBE_DUTY_FREE_MS the next probe is refused
 // until as much time has passed again as that probe took.
-static void flock_bridge_dispatch_probe(
+void flock_bridge_execute_probe(
     FlockBridgeApp* app, uint8_t type, const uint8_t* buffer, size_t buffer_len) {
 
     app->probe_current_type = type;
@@ -132,7 +138,7 @@ static void flock_bridge_dispatch_probe(
 }
 
 static void dispatch_message(FlockBridgeApp* app, FlockMessageHeader* header,
-                             const uint8_t* buffer, size_t buffer_len) {
+                             const uint8_t* buffer, size_t buffer_len, FlockConnectionMode source) {
     // Rate limiting for responses
     static uint32_t last_response_tick = 0;
     const uint32_t MIN_RESPONSE_INTERVAL_MS = 5;
@@ -174,7 +180,21 @@ static void dispatch_message(FlockBridgeApp* app, FlockMessageHeader* header,
             .nfc_detection_count = (uint16_t)app->nfc_detection_count,
             .wips_alert_count = (uint16_t)app->wips_alert_count,
         };
-        size_t len = flock_protocol_serialize_status(&status, app->tx_buffer, sizeof(app->tx_buffer));
+        bool armed = flock_bridge_probes_armed(app);
+        uint64_t arm_ticks = armed ? (uint32_t)(app->probes_armed_until - furi_get_tick()) : 0;
+        uint64_t arm_ms = arm_ticks * 1000ULL / furi_kernel_get_tick_frequency();
+        FlockProbeStatusTail probe_tail = {
+            .probe_schema_version = FLOCK_PROBE_SCHEMA_VERSION,
+            .implemented_probes = FLOCK_PROBE_IMPLEMENTED_MASK,
+            .external_protocol_version = app->external_radio ?
+                external_radio_get_protocol_version(app->external_radio) : 0,
+            .external_capabilities = app->external_radio ?
+                external_radio_get_capabilities(app->external_radio) : 0,
+            .probes_armed = armed ? 1 : 0,
+            .arm_remaining_ms = arm_ms > UINT32_MAX ? UINT32_MAX : (uint32_t)arm_ms,
+        };
+        size_t len = flock_protocol_serialize_status_with_probe_tail(
+            &status, &probe_tail, app->tx_buffer, sizeof(app->tx_buffer));
         if (len > 0) {
             flock_bridge_send_data(app, app->tx_buffer, len);
         }
@@ -264,7 +284,10 @@ static void dispatch_message(FlockBridgeApp* app, FlockMessageHeader* header,
     case FlockMsgTypeMagSpoofTx:
     case FlockMsgTypeIButtonEmulate:
     case FlockMsgTypeNrf24InjectTx:
-        flock_bridge_dispatch_probe(app, header->type, buffer, buffer_len);
+    case FlockMsgTypeProbeRequest:
+    case FlockMsgTypeProbeChunk:
+    case FlockMsgTypeProbeCancel:
+        probe_runtime_receive(app->probe_runtime, header, buffer, buffer_len, source);
         break;
 
     // Passive Scan Configuration
@@ -312,6 +335,9 @@ static bool is_probe_message(uint8_t type) {
     case FlockMsgTypeMagSpoofTx:
     case FlockMsgTypeIButtonEmulate:
     case FlockMsgTypeNrf24InjectTx:
+    case FlockMsgTypeProbeRequest:
+    case FlockMsgTypeProbeChunk:
+    case FlockMsgTypeProbeCancel:
         return true;
     default:
         return false;
@@ -451,10 +477,10 @@ static void flock_bridge_process_rx(
 
         if (is_probe_message(header.type)) {
             furi_mutex_release(app->mutex);
-            dispatch_message(app, &header, app->dispatch_frame, msg_size);
+            dispatch_message(app, &header, app->dispatch_frame, msg_size, source);
             furi_mutex_acquire(app->mutex, FuriWaitForever);
         } else {
-            dispatch_message(app, &header, app->dispatch_frame, msg_size);
+            dispatch_message(app, &header, app->dispatch_frame, msg_size, source);
         }
     }
 

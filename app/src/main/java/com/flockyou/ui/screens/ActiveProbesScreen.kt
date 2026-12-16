@@ -44,6 +44,7 @@ fun ActiveProbesScreen(
     val scope = rememberCoroutineScope()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val flipperState by viewModel.flipperConnectionState.collectAsStateWithLifecycle()
+    val flipperStatus by viewModel.flipperStatus.collectAsStateWithLifecycle()
     val executionState by viewModel.probeExecutionState.collectAsStateWithLifecycle()
     val showAuthDialog by viewModel.showAuthorizationDialog.collectAsStateWithLifecycle()
     val pendingProbe by viewModel.pendingProbeConfirmation.collectAsStateWithLifecycle()
@@ -115,10 +116,19 @@ fun ActiveProbesScreen(
                 )
             }
 
+            item(key = "active_100", contentType = "active_100") {
+                ActiveProbePolicyCards(
+                    settings = settings,
+                    onConsentChange = { id, granted -> scope.launch { viewModel.setProbeConsent(id, granted) } },
+                    onSelectAll = { ids -> scope.launch { viewModel.setConsentedProbes(ids) } },
+                    onSaveGeofence = { fence -> scope.launch { viewModel.setAuthorizationGeofence(fence) } }
+                )
+            }
+
             // Execution State Indicator
             if (executionState !is ProbeExecutionState.Idle) {
                 item(key = "active_110", contentType = "active_110") {
-                    ExecutionStateCard(state = executionState)
+                    ExecutionStateCard(state = executionState, onCancel = { viewModel.cancelProbeExecution() })
                 }
             }
 
@@ -139,7 +149,8 @@ fun ActiveProbesScreen(
                         enabled = settings.publicSafetyProbesEnabled,
                         onToggle = { scope.launch { viewModel.setCategoryEnabled(ProbeCategory.PUBLIC_SAFETY, it) } },
                         probes = ProbeCatalog.BY_CATEGORY[ProbeCategory.PUBLIC_SAFETY] ?: emptyList(),
-                        onProbeClick = { viewModel.requestProbeExecution(it.id) }
+                        onProbeClick = { viewModel.requestProbeExecution(it.id) },
+                        availabilityFor = { probeAvailability(it, flipperState == FlipperConnectionState.READY, flipperStatus) }
                     )
                 }
 
@@ -151,7 +162,8 @@ fun ActiveProbesScreen(
                         enabled = settings.infrastructureProbesEnabled,
                         onToggle = { scope.launch { viewModel.setCategoryEnabled(ProbeCategory.INFRASTRUCTURE, it) } },
                         probes = ProbeCatalog.BY_CATEGORY[ProbeCategory.INFRASTRUCTURE] ?: emptyList(),
-                        onProbeClick = { viewModel.requestProbeExecution(it.id) }
+                        onProbeClick = { viewModel.requestProbeExecution(it.id) },
+                        availabilityFor = { probeAvailability(it, flipperState == FlipperConnectionState.READY, flipperStatus) }
                     )
                 }
 
@@ -163,7 +175,8 @@ fun ActiveProbesScreen(
                         enabled = settings.industrialProbesEnabled,
                         onToggle = { scope.launch { viewModel.setCategoryEnabled(ProbeCategory.INDUSTRIAL, it) } },
                         probes = ProbeCatalog.BY_CATEGORY[ProbeCategory.INDUSTRIAL] ?: emptyList(),
-                        onProbeClick = { viewModel.requestProbeExecution(it.id) }
+                        onProbeClick = { viewModel.requestProbeExecution(it.id) },
+                        availabilityFor = { probeAvailability(it, flipperState == FlipperConnectionState.READY, flipperStatus) }
                     )
                 }
 
@@ -175,7 +188,8 @@ fun ActiveProbesScreen(
                         enabled = settings.physicalAccessProbesEnabled,
                         onToggle = { scope.launch { viewModel.setCategoryEnabled(ProbeCategory.PHYSICAL_ACCESS, it) } },
                         probes = ProbeCatalog.BY_CATEGORY[ProbeCategory.PHYSICAL_ACCESS] ?: emptyList(),
-                        onProbeClick = { viewModel.requestProbeExecution(it.id) }
+                        onProbeClick = { viewModel.requestProbeExecution(it.id) },
+                        availabilityFor = { probeAvailability(it, flipperState == FlipperConnectionState.READY, flipperStatus) }
                     )
                 }
 
@@ -187,7 +201,8 @@ fun ActiveProbesScreen(
                         enabled = settings.digitalProbesEnabled,
                         onToggle = { scope.launch { viewModel.setCategoryEnabled(ProbeCategory.DIGITAL, it) } },
                         probes = ProbeCatalog.BY_CATEGORY[ProbeCategory.DIGITAL] ?: emptyList(),
-                        onProbeClick = { viewModel.requestProbeExecution(it.id) }
+                        onProbeClick = { viewModel.requestProbeExecution(it.id) },
+                        availabilityFor = { probeAvailability(it, flipperState == FlipperConnectionState.READY, flipperStatus) }
                     )
                 }
 
@@ -416,16 +431,23 @@ private fun FlipperConnectionWarning(state: FlipperConnectionState) {
 }
 
 @Composable
-private fun ExecutionStateCard(state: ProbeExecutionState) {
+private fun ExecutionStateCard(state: ProbeExecutionState, onCancel: () -> Unit) {
     val (icon, text, color) = when (state) {
         is ProbeExecutionState.Executing -> Triple(
             Icons.Default.Sync,
-            "Executing: ${state.probeName}...",
+            "Executing: ${state.probeName} (completion does not prove an observed effect)",
+            MaterialTheme.colorScheme.tertiary
+        )
+        is ProbeExecutionState.Cancelling -> Triple(
+            Icons.Default.Sync,
+            "Cancelling: ${state.probeName}",
             MaterialTheme.colorScheme.tertiary
         )
         is ProbeExecutionState.Success -> Triple(
             Icons.Default.CheckCircle,
-            "Success: ${state.probeName}",
+            "Completed: ${state.probeName}; ${state.observationCount} observation(s)" +
+                (if (state.observationsDropped) "; some dropped" else "") +
+                ". No physical effect is implied.",
             MaterialTheme.colorScheme.primary
         )
         is ProbeExecutionState.Error -> Triple(
@@ -461,8 +483,12 @@ private fun ExecutionStateCard(state: ProbeExecutionState) {
             Text(
                 text = text,
                 style = MaterialTheme.typography.bodyMedium,
-                color = color
+                color = color,
+                modifier = Modifier.weight(1f)
             )
+            if (state is ProbeExecutionState.Executing && state.cancellable) {
+                TextButton(onClick = onCancel) { Text("Cancel") }
+            }
         }
     }
 }
@@ -473,7 +499,8 @@ private fun CategorySection(
     enabled: Boolean,
     onToggle: (Boolean) -> Unit,
     probes: List<ProbeDefinition>,
-    onProbeClick: (ProbeDefinition) -> Unit
+    onProbeClick: (ProbeDefinition) -> Unit,
+    availabilityFor: (ProbeDefinition) -> ProbeUiAvailability
 ) {
     var expanded by remember { mutableStateOf(true) }
     val categoryColor = Color(category.colorHex)
@@ -538,6 +565,7 @@ private fun CategorySection(
                         ProbeRow(
                             probe = probe,
                             categoryEnabled = enabled,
+                            availability = availabilityFor(probe),
                             onClick = { onProbeClick(probe) }
                         )
                     }
@@ -551,9 +579,11 @@ private fun CategorySection(
 private fun ProbeRow(
     probe: ProbeDefinition,
     categoryEnabled: Boolean,
+    availability: ProbeUiAvailability,
     onClick: () -> Unit
 ) {
     val isActive = probe.type != ProbeType.PASSIVE
+    val rowEnabled = categoryEnabled && availability.enabled
     val typeColor = when (probe.type) {
         ProbeType.PASSIVE -> MaterialTheme.colorScheme.primary
         ProbeType.ACTIVE -> MaterialTheme.colorScheme.error
@@ -563,7 +593,7 @@ private fun ProbeRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .accessibleClickable(onClickLabel = "run probe", enabled = categoryEnabled && isActive, onClick = onClick)
+            .accessibleClickable(onClickLabel = "run probe", enabled = isActive && rowEnabled, onClick = onClick)
             .heightIn(min = 48.dp).padding(vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -588,16 +618,24 @@ private fun ProbeRow(
                 text = probe.name,
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.Medium,
-                color = if (categoryEnabled) MaterialTheme.colorScheme.onSurface
+                color = if (rowEnabled) MaterialTheme.colorScheme.onSurface
                 else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
             )
             Text(
                 text = probe.mechanism,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(
-                    alpha = if (categoryEnabled) 1f else 0.5f
+                    alpha = if (rowEnabled) 1f else 0.5f
                 )
             )
+            availability.reason?.let { reason ->
+                Text(
+                    text = reason,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (availability.enabled) MaterialTheme.colorScheme.onSurfaceVariant
+                    else MaterialTheme.colorScheme.error
+                )
+            }
             Row(
                 modifier = Modifier.padding(top = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -621,13 +659,14 @@ private fun ProbeRow(
             }
         }
 
-        // Execute button for active probes
+        // Execute affordance remains visible (grey with a reason) for every unavailable probe.
         if (isActive && categoryEnabled) {
-            IconButton(onClick = onClick) {
+            IconButton(onClick = onClick, enabled = availability.enabled) {
                 Icon(
                     imageVector = Icons.Default.PlayArrow,
                     contentDescription = "Run ${probe.name}",
-                    tint = MaterialTheme.colorScheme.primary
+                    tint = if (availability.enabled) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
                 )
             }
         }

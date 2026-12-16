@@ -324,7 +324,15 @@ data class FlipperStatusResponse(
     val bleScanCount: Int,
     val irDetectionCount: Int,
     val nfcDetectionCount: Int,
-    val wipsAlertCount: Int
+    val wipsAlertCount: Int,
+    // Appended PR1 probe status tail. A missing tail is unknown, not unsupported.
+    val probeSchemaVersion: Int = 0,
+    val implementedProbes: ULong = 0u,
+    val externalProtocolVersion: Int = 0,
+    val externalCapabilities: UInt = 0u,
+    val probesArmed: Boolean = false,
+    val armRemainingMs: Long = 0,
+    val hasProbeStatusTail: Boolean = false
 )
 
 // ============================================================================
@@ -361,6 +369,8 @@ sealed class FlipperMessage {
      * This is the only positive confirmation of a probe; a heartbeat says nothing.
      */
     data class ProbeDone(val probeType: Int) : FlipperMessage()
+    data class ProbeResult(val result: FlipperProbeResult) : FlipperMessage()
+    data class ProbeObservation(val observation: FlipperProbeObservation) : FlipperMessage()
     data class Error(val code: Int, val message: String) : FlipperMessage()
 }
 

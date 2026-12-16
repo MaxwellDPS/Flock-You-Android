@@ -11,6 +11,7 @@ enum SettingsMenuIndex {
     SettingsMenuWifi,
     SettingsMenuIr,
     SettingsMenuNfc,
+    SettingsMenuBackgroundWifiActive,
     SettingsMenuProbes,
     SettingsMenuSave,
     SettingsMenuCount,
@@ -60,6 +61,15 @@ static void flock_bridge_settings_item_label(
     case SettingsMenuNfc:
         snprintf(buf, size, "NFC: %s", app->radio_settings.enable_nfc ? "ON" : "OFF");
         break;
+    case SettingsMenuBackgroundWifiActive: {
+        bool armed = flock_bridge_probes_armed(app);
+        bool active = app->radio_settings.background_wifi_active_policy && armed;
+        // Visible policy name and effective behavior, including a disarmed ON policy.
+        snprintf(buf, size, "Background WiFi active TX: %s/%s/%s",
+            app->radio_settings.background_wifi_active_policy ? "ON" : "OFF",
+            active ? "Active" : "Passive", armed ? "armed" : "disarmed");
+        break;
+    }
     case SettingsMenuProbes:
         // Active probes arm/disarm (transmitting probes are refused unless armed)
         if (flock_bridge_probes_armed(app)) {
@@ -80,7 +90,7 @@ static void flock_bridge_settings_item_label(
 // Update the labels in place. The menu is NOT rebuilt (submenu_reset would
 // throw the cursor back to the first item after every toggle).
 static void flock_bridge_settings_refresh(FlockBridgeApp* app) {
-    char buf[40];
+    char buf[64];
     for (uint32_t index = 0; index < SettingsMenuCount; index++) {
         flock_bridge_settings_item_label(app, index, buf, sizeof(buf));
         submenu_change_item_label(app->submenu_settings, index, buf);
@@ -114,6 +124,10 @@ static void flock_bridge_settings_submenu_callback(void* context, uint32_t index
     case SettingsMenuNfc:
         app->radio_settings.enable_nfc = !app->radio_settings.enable_nfc;
         break;
+    case SettingsMenuBackgroundWifiActive:
+        app->radio_settings.background_wifi_active_policy =
+            !app->radio_settings.background_wifi_active_policy;
+        break;
     case SettingsMenuProbes:
         // The only way to arm transmitting probes: on-device, with auto-timeout
         if (flock_bridge_probes_armed(app)) {
@@ -140,7 +154,7 @@ void flock_bridge_scene_settings_on_enter(void* context) {
     submenu_reset(app->submenu_settings);
     submenu_set_header(app->submenu_settings, "Radio Settings");
 
-    char buf[40];
+    char buf[64];
     for (uint32_t index = 0; index < SettingsMenuCount; index++) {
         flock_bridge_settings_item_label(app, index, buf, sizeof(buf));
         submenu_add_item(

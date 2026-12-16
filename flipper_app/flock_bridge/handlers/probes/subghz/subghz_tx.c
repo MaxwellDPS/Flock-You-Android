@@ -14,6 +14,7 @@
 #define TAG "ProbeSubGhzTx"
 
 uint8_t flock_probe_subghz_tx_async(
+    FlockBridgeApp* app,
     uint32_t frequency,
     FuriHalSubGhzAsyncTxCallback yield,
     void* context,
@@ -37,7 +38,8 @@ uint8_t flock_probe_subghz_tx_async(
         uint32_t start = furi_get_tick();
         bool done = false;
         while (!(done = furi_hal_subghz_is_async_tx_complete())) {
-            if ((furi_get_tick() - start) > furi_ms_to_ticks(timeout_ms)) break;
+            if ((furi_get_tick() - start) > furi_ms_to_ticks(timeout_ms) ||
+                probe_runtime_cancel_requested(app)) break;
             furi_delay_ms(5);
         }
         furi_hal_subghz_stop_async_tx();

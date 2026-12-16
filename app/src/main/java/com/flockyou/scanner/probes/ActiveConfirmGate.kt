@@ -18,6 +18,8 @@ object ActiveConfirmGate {
         CATEGORY_OFF("Digital probes are switched off"),
         NO_AUTHORIZATION("No authorization recorded for active probes"),
         AUTHORIZATION_EXPIRED("The active-probe authorization has expired"),
+        AUTHORIZATION_INTEGRITY("The authorization note/timestamp integrity check failed"),
+        INVALID_GEOFENCE("The authorized area is incomplete or invalid"),
         NO_PROBE_CONSENT("No consent recorded for the WiFi presence check"),
         LOCATION_UNKNOWN("Current location is unknown, so the authorized area cannot be checked"),
         OUTSIDE_GEOFENCE("Current location is outside the authorized area"),
@@ -48,28 +50,32 @@ object ActiveConfirmGate {
         latitude: Double?,
         longitude: Double?,
         daemonCanAction: Boolean?,
-        nowMs: Long = System.currentTimeMillis()
+        nowMs: Long = System.currentTimeMillis(),
+        locationTimestampMs: Long? = null
     ): Decision {
         val probe = ProbeCatalog.WIFI_PRESENCE_CHECK
+        val authorization = ActiveProbeAuthorization.evaluate(
+            settings, probe, latitude, longitude, nowMs, locationTimestampMs
+        )
         val refusal = when {
             !featureEnabled -> Refusal.FEATURE_NOT_IN_BUILD
             !scanning -> Refusal.SCANNING_STOPPED
-            !settings.activeProbesEnabled -> Refusal.PROBES_OFF
-            !categoryEnabled(settings, probe.category) -> Refusal.CATEGORY_OFF
-            settings.authorizationNote.isBlank() || settings.authorizationTimestamp <= 0 -> Refusal.NO_AUTHORIZATION
-            // Same rule as ActiveProbeSettings.isAuthorizationExpired, against the given clock;
-            // a timestamp from the future is not a valid authorization either
-            nowMs - settings.authorizationTimestamp > settings.authorizationExpirationMs ||
-                settings.authorizationTimestamp > nowMs + CLOCK_SLACK_MS -> Refusal.AUTHORIZATION_EXPIRED
-            !settings.hasGlobalConsent -> Refusal.AUTHORIZATION_EXPIRED
-            // A recorded per-probe consent list restricts transmission to the listed probes
-            settings.consentedProbes.isNotEmpty() && probe.id !in settings.consentedProbes -> Refusal.NO_PROBE_CONSENT
-            settings.hasGeofence && (latitude == null || longitude == null || latitude.isNaN() || longitude.isNaN()) ->
-                Refusal.LOCATION_UNKNOWN
-            settings.hasGeofence && !settings.isLocationAuthorized(latitude!!, longitude!!) -> Refusal.OUTSIDE_GEOFENCE
-            daemonCanAction == null -> Refusal.DAEMON_UNKNOWN
-            !daemonCanAction -> Refusal.DAEMON_NO_ACTION
-            else -> null
+            else -> when (authorization.denial) {
+                ActiveProbeAuthorization.Denial.PROBES_OFF -> Refusal.PROBES_OFF
+                ActiveProbeAuthorization.Denial.CATEGORY_OFF -> Refusal.CATEGORY_OFF
+                ActiveProbeAuthorization.Denial.NO_AUTHORIZATION -> Refusal.NO_AUTHORIZATION
+                ActiveProbeAuthorization.Denial.EXPIRED -> Refusal.AUTHORIZATION_EXPIRED
+                ActiveProbeAuthorization.Denial.INTEGRITY -> Refusal.AUTHORIZATION_INTEGRITY
+                ActiveProbeAuthorization.Denial.NO_PROBE_CONSENT -> Refusal.NO_PROBE_CONSENT
+                ActiveProbeAuthorization.Denial.INVALID_FENCE -> Refusal.INVALID_GEOFENCE
+                ActiveProbeAuthorization.Denial.LOCATION_UNKNOWN -> Refusal.LOCATION_UNKNOWN
+                ActiveProbeAuthorization.Denial.OUTSIDE_GEOFENCE -> Refusal.OUTSIDE_GEOFENCE
+                null -> when {
+                    daemonCanAction == null -> Refusal.DAEMON_UNKNOWN
+                    !daemonCanAction -> Refusal.DAEMON_NO_ACTION
+                    else -> null
+                }
+            }
         }
         return if (refusal == null) Decision.Open else Decision.Refused(refusal)
     }

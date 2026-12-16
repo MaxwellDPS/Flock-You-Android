@@ -42,9 +42,14 @@ void handle_lf_probe_tx(FlockBridgeApp* app, const uint8_t* buffer, size_t lengt
     // Enable the carrier
     furi_hal_rfid_pin_pull_pulldown();
 
-    // Hold carrier for specified duration
+    // Hold carrier in bounded slices so cancel/disarm/deadline always reaches pin cleanup.
     notification_message(app->notifications, &sequence_blink_cyan_10);
-    furi_delay_ms(lf_payload.duration_ms);
+    uint32_t remaining_ms = lf_payload.duration_ms;
+    while (remaining_ms > 0 && !probe_runtime_cancel_requested(app)) {
+        uint32_t slice_ms = remaining_ms > 50 ? 50 : remaining_ms;
+        furi_delay_ms(slice_ms);
+        remaining_ms -= slice_ms;
+    }
 
     // Stop carrier and reset pins
     furi_hal_rfid_tim_read_stop();
