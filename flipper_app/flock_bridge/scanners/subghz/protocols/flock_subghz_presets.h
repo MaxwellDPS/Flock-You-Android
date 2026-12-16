@@ -111,6 +111,79 @@ extern const uint8_t flock_subghz_preset_ert_scm[];
  */
 #define FLOCK_SUBGHZ_FREQ_POCSAG_DAPNET 439987500UL
 
+/**
+ * TPMS (flock_tpms.c: Ford, Toyota): 2-FSK, deviation 38 kHz, RX filter
+ * 270 kHz, 19.19 kBaud. EXPERIMENTAL - never tried on hardware.
+ *
+ * Use: preset_data = flock_subghz_preset_tpms, report preset
+ * SubGhzPreset2FSKDev476, frequency FLOCK_SUBGHZ_FREQ_TPMS_315 or _433,
+ * receiver filter FLOCK_SUBGHZ_FLAG_TPMS (see the pulse rate note below).
+ *
+ * Why a table of its own: the sensors send one chip every 52 us (rtl_433
+ * src/devices/tpms_ford.c and tpms_toyota.c: ".modulation = FSK_PULSE_PCM,
+ * .short_width = 52"), i.e. 1e6 / 52 = 19231 chips per second. The stock
+ * 2-FSK presets are programmed for 4.8 kBaud, and in asynchronous mode the
+ * data output is sampled at 8 times the programmed rate (see the ERT note
+ * above): every 26 us, half a chip. They cannot deliver this signal.
+ *
+ * The table is the SDK's subghz_device_cc1101_preset_2fsk_dev47_6khz_async_regs
+ * (lib/subghz/devices/cc1101_configs.c) with two registers changed, computed
+ * with the CC1101 datasheet (SWRS061) formulas, f_xosc = 26 MHz:
+ *
+ * - Data rate = (256 + DRATE_M) * 2^DRATE_E / 2^28 * f_xosc.
+ *   Stock: MDMCFG3 0x83 (DRATE_M = 131), MDMCFG4 0x67 (DRATE_E = 7):
+ *   387 * 2^7 / 2^28 * 26e6 = 4797.9 Baud, the SDK's "4.79794 kBaud".
+ *   Here: DRATE_E = 9, DRATE_M = 131 unchanged: 387 * 2^9 / 2^28 * 26e6 =
+ *   19191.7 Baud, 0.2 % under the chip rate. MDMCFG4 = 0x69, MDMCFG3 = 0x83.
+ *   The output is then sampled every 1 / (8 * 19191.7) = 6.51 us.
+ * - RX filter bandwidth = f_xosc / (8 * (4 + CHANBW_M) * 2^CHANBW_E), the
+ *   upper four bits of MDMCFG4: 0x6_ is CHANBW_E = 1, CHANBW_M = 2:
+ *   26e6 / (8 * 6 * 2) = 270.8 kHz, unchanged from the stock table (its
+ *   "Rx BW filter is 270.833333 kHz"). The signal needs about 2 * (38 + 9.6)
+ *   = 95 kHz (Carson); the rest is room for the frequency error of sensor
+ *   and receiver, which is not compensated (FOCCFG as in the stock table).
+ * - Deviation = f_xosc / 2^17 * (8 + DEVIATION_M) * 2^DEVIATION_E.
+ *   Stock: DEVIATN 0x47 (E = 4, M = 7): 198.36 * 15 * 16 = 47607 Hz, the
+ *   SDK's "47.60742 kHz". Here: DEVIATN 0x44 (E = 4, M = 4): 198.36 * 12 * 16
+ *   = 38086 Hz. Measured in the recordings by rtl_433 25.12 (the ";freq1" /
+ *   ";freq2" lines of its -w out.ook output, half the difference): Ford
+ *   gfile059 433939200 / 433859840 Hz = +-39.7 kHz, the other Ford packets
+ *   +-36 to +-42 kHz; Toyota PMV-C210 +-24 to +-39 kHz. (FCC data quoted in
+ *   rtl_433_tests/tests/Toyota_TPMS/03/readme.txt for another Toyota sensor,
+ *   the PMV-107J: "Freq Deviation : 40kHz".) In the datasheet this field sets
+ *   the deviation the 2-FSK demodulator expects; how much a mismatch costs in
+ *   asynchronous mode is not known here, which is why the value was put
+ *   between the two sensors instead of keeping 47.6 kHz.
+ *
+ * Not known without a radio on the bench:
+ * - whether the CC1101 demodulator output follows 52 us chips cleanly at this
+ *   setting. The decoder (tpms_codec.c) rounds each pulse to whole chips and
+ *   so tolerates less than +-26 us of error per pulse; after the 6.5 us
+ *   sampling grid and the 16 us capture skew (flock_tpms.c) the host test
+ *   leaves about +-13 us. Edge jitter from noise comes out of that;
+ * - the pulse rate without a signal. A 2-FSK demodulator has no squelch: on
+ *   an empty channel the output toggles on noise all the time, and at four
+ *   times the stock data rate about four times as often as with the stock FSK
+ *   presets. Feed only the TPMS decoders
+ *   (subghz_receiver_set_filter(receiver, FLOCK_SUBGHZ_FLAG_TPMS)), as for
+ *   the ERT profile, and expect pulse queue overruns to be the first thing
+ *   to look at if nothing decodes;
+ * - the level polarity of the output (the decoder accepts both);
+ * - range: a sensor sends a few milliwatts from inside a wheel, a few times
+ *   per minute while driving and rarely when parked (rtl_433 tpms_ford.c:
+ *   "atrest: once after stopping, and every 6h thereafter").
+ * Until someone has seen it decode, present the probe as experimental.
+ */
+extern const uint8_t flock_subghz_preset_tpms[];
+
+/**
+ * rtl_433 src/devices/tpms_ford.c: "Seen on 315.00 MHz (United States). Seen
+ * on 433.92 MHz." The Toyota recordings are named *_433.92M_250k (PMV-C210,
+ * rtl_433_tests/tests/Toyota_TPMS/02) and g001_315M_250k (.../03/others).
+ */
+#define FLOCK_SUBGHZ_FREQ_TPMS_315 315000000UL
+#define FLOCK_SUBGHZ_FREQ_TPMS_433 433920000UL
+
 #ifdef __cplusplus
 }
 #endif

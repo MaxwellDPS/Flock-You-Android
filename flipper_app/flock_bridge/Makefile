@@ -62,6 +62,8 @@ SOURCES = \
 	scanners/subghz/protocols/weather_codec.c \
 	scanners/subghz/protocols/flock_honeywell5800.c \
 	scanners/subghz/protocols/honeywell5800_codec.c \
+	scanners/subghz/protocols/flock_tpms.c \
+	scanners/subghz/protocols/tpms_codec.c \
 	scanners/wifi/wifi_scanner.c \
 	scanners/wifi/wifi_deauth_detect.c \
 	scanners/ir/ir_scanner.c \
@@ -97,6 +99,7 @@ HEADERS = \
 	scanners/subghz/protocols/ert_scm_codec.h \
 	scanners/subghz/protocols/weather_codec.h \
 	scanners/subghz/protocols/honeywell5800_codec.h \
+	scanners/subghz/protocols/tpms_codec.h \
 	scanners/wifi/wifi_scanner.h \
 	scanners/wifi/wifi_scanner_internal.h \
 	scanners/ir/ir_scanner.h \

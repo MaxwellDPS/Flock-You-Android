@@ -63,6 +63,8 @@ App(
         "scanners/subghz/protocols/weather_codec.c",
         "scanners/subghz/protocols/flock_honeywell5800.c",
         "scanners/subghz/protocols/honeywell5800_codec.c",
+        "scanners/subghz/protocols/flock_tpms.c",
+        "scanners/subghz/protocols/tpms_codec.c",
         "scanners/wifi/wifi_scanner.c",
         "scanners/wifi/wifi_deauth_detect.c",
         "scanners/ir/ir_scanner.c",

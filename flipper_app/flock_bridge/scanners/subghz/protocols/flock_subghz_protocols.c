@@ -21,6 +21,8 @@ static const SubGhzProtocol* const flock_subghz_protocol_items[] = {
     &flock_protocol_acurite_606tx,
     &flock_protocol_lacrosse_tx141thbv2,
     &flock_protocol_honeywell5800,
+    &flock_protocol_tpms_ford,
+    &flock_protocol_tpms_toyota,
     NULL,
 };
 

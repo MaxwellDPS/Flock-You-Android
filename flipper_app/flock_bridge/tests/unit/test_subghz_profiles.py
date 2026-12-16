@@ -144,9 +144,9 @@ def rx_bandwidth_hz(reg):
 
 
 class TestCustomPresets:
-    def test_only_pager_and_power_grid_load_their_own_registers(self, profiles):
+    def test_tpms_pager_and_power_grid_load_their_own_registers(self, profiles):
         custom = {probe for probe in EXPECTED if profiles[probe]["custom"]}
-        assert {3, 4} <= custom
+        assert {0, 3, 4} <= custom
         # Activity profiles measure with the stock receiver bandwidths
         for probe, (_, mode) in EXPECTED.items():
             if mode == ACTIVITY:
@@ -179,6 +179,18 @@ class TestCustomPresets:
         # Sampled at 8x the data rate: 26 us, fine for 417 us (2400 baud) bits
         assert data_rate_baud(reg) == pytest.approx(4_798, abs=1)
 
+    def test_tpms_table_resolves_52_us_chips(self):
+        # Arithmetic of flock_subghz_presets.h, redone from the registers
+        reg, _ = preset_table(0)
+        assert (reg[MDMCFG2] >> 4) & 0x07 == 0          # 2-FSK
+        dev_e, dev_m = (reg[DEVIATN] >> 4) & 0x07, reg[DEVIATN] & 0x07
+        deviation = XTAL_HZ / 2 ** 17 * (8 + dev_m) * 2 ** dev_e
+        assert deviation == pytest.approx(38_086, abs=1)
+        assert rx_bandwidth_hz(reg) == pytest.approx(270_833, abs=1)
+        assert data_rate_baud(reg) == pytest.approx(19_191.7, abs=0.1)
+        # Output sampled at 8x the data rate: several samples per 52 us chip
+        assert 1e6 / (8 * data_rate_baud(reg)) < 52 / 4
+
     def test_power_grid_table_resolves_ert_chips(self):
         reg, _ = preset_table(4)
         assert (reg[MDMCFG2] >> 4) & 0x07 == 3          # ASK/OOK
@@ -199,6 +211,11 @@ class TestDecoderFilters:
             # (short enums), so a flag above bit 15 would be lost
             assert (1 << 10) < value <= (1 << 15)
         assert len(set(own)) == len(own)
+
+    def test_tpms_feeds_only_the_tpms_decoders(self, profiles, flags):
+        # The SDK has no tyre sensor decoder; the 2-FSK table is noisy
+        assert profiles[0]["filter"] == flags["tpms"]
+        assert profiles[0]["frequencies"] == [315_000_000, 433_920_000]
 
     def test_pager_feeds_only_the_pocsag_decoder(self, profiles, flags):
         assert profiles[3]["filter"] == flags["pocsag"]
@@ -242,7 +259,7 @@ class TestDecoderFilters:
                 continue
             p = profiles[probe]
             # A window must hold enough 10 ms readings to mean something, and
-            # its length must fit the u16 of the 0x43 record
+            # its length must fit the u16 of the 0x47 record
             assert 200 <= p["dwell_ms"] <= 60000, name
             assert -110 <= p["threshold"] <= -60, name
 

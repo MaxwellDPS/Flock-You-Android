@@ -45,18 +45,24 @@
 //    PATABLE, which a listener never uses, and was removed.)
 //  - flock_subghz_preset_ert_scm: the stock OOK 650 kHz table with the data
 //    rate raised to the ERT chip rate. EXPERIMENTAL, see the header.
+//  - flock_subghz_preset_tpms: the stock 2-FSK 47.6 kHz table with the data
+//    rate raised for 52 us chips and the deviation set to 38 kHz.
+//    EXPERIMENTAL, see the header.
 
 // Custom preset of each decode profile (NULL = the stock preset of the row).
 // A decoder in protocols/ that needs its own CC1101 settings is plugged in
 // here; see the file comment.
-#define SUBGHZ_PROFILE_PRESET_DATA_TPMS          NULL
+#define SUBGHZ_PROFILE_PRESET_DATA_TPMS          flock_subghz_preset_tpms
 #define SUBGHZ_PROFILE_PRESET_DATA_PAGER         flock_subghz_preset_pocsag
 #define SUBGHZ_PROFILE_PRESET_DATA_POWER_GRID    flock_subghz_preset_ert_scm
 #define SUBGHZ_PROFILE_PRESET_DATA_THERMAL       NULL
 #define SUBGHZ_PROFILE_PRESET_DATA_BLIND_SPOTTER NULL
 
-// Decoders the TPMS profile feeds
-#define SUBGHZ_PROFILE_FILTER_TPMS SUBGHZ_PROFILE_FILTER_ALL
+// Decoders the TPMS profile feeds: only the two in protocols/flock_tpms.c.
+// The SDK has no tyre sensor decoder at all, and the profile's 2-FSK preset
+// toggles the radio's output on noise several times as often as a stock
+// preset does, so the 50-odd other decoders must not be fed.
+#define SUBGHZ_PROFILE_FILTER_TPMS FLOCK_SUBGHZ_FLAG_TPMS
 
 // ============================================================================
 // Frequency lists (Hz)
@@ -67,8 +73,9 @@
 // rtl_433 src/devices/tpms_ford.c: "Seen on 315.00 MHz (United States)", "Seen
 // on 433.92 MHz", modulation FSK_PULSE_PCM; tpms_toyota.c and tpms_renault.c
 // are FSK as well. Same two frequencies as the app's TpmsModels.kt.
-// Preset: stock 2-FSK, 47.6 kHz deviation (FuriHalSubGhzPreset2FSKDev476Async).
-// Not covered: sensors that use ASK/OOK (e.g. Schrader, rtl_433 schraeder.c).
+// Preset: flock_subghz_preset_tpms. Decoders: Ford and Toyota (PMV-C210) only,
+// protocols/flock_tpms.c; every other make is not decoded, and neither are
+// sensors that use ASK/OOK (e.g. Schrader, rtl_433 schraeder.c).
 static const uint32_t tpms_frequencies[] = {
     315000000,
     433920000,
