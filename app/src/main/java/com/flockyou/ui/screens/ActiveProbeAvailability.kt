@@ -93,7 +93,10 @@ internal fun probeAvailability(
     ) {
         return ProbeUiAvailability(false, "Connected external radio does not report the required capability")
     }
-    if (capability != null && !status.wifiBoardConnected && status.externalProtocolVersion > 0) {
+    // wifiBoardConnected is the Flipper's live answer (it is in every status response, old
+    // or new), so "false" is known, not unknown: no external radio is attached. The radio's
+    // protocol version is 0 exactly then, so it must not be a condition here.
+    if (capability != null && !status.wifiBoardConnected) {
         return ProbeUiAvailability(false, "Required external radio is not connected")
     }
     if (status.probeSchemaVersion == 0) {
