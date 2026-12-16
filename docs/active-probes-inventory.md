@@ -180,6 +180,77 @@ elsewhere but is not linked to these catalog rows.
 - No test asserts that every `ACTIVE` catalog entry has a `probeMessageType` or a deliberate "needs
   input" path, so a new catalog row would fall through to "not implemented".
 
+## Per-probe gap audit
+
+Each row lists only what is missing. The layers are: app UI and input, `FlipperClient`/`FlipperProtocol`,
+Flock Bridge handler, external radio (ESP32), feedback to the app, and hardware feasibility. "Done" means
+only `ProbeDone`: no probe returns what it caused (a reply, a decloaked SSID, a woken sensor) to the app.
+
+Radio facts used below: the Flipper's CC1101 tunes roughly 300–348, 387–464 and 779–928 MHz, and decodes
+OOK/FSK packets, not LoRa or analog audio. The Flipper IR receiver only sees 38 kHz-modulated IR. Its NFC
+reads at centimetre range.
+
+### Flipper probes the app sends today
+
+| Probe | Missing |
+| --- | --- |
+| Tire Kicker | 1. `lf/probe.c` emits an unmodulated 125 kHz carrier (`furi_hal_rfid_tim_read_start`), not a sensor-specific LF wake pattern. Whether it wakes any sensor is unverified on hardware. 2. Nothing links the wake to the TPMS packets heard afterwards: no listen window, no correlation, and the result is only "done". 3. The Flipper's LF coil reaches only a few centimetres. |
+| Opticom Verifier | 1. `ir/strobe.c` sends 38 kHz-modulated IR LED bursts at 14 Hz. Opticom detectors look for high-intensity optical strobes, so this mechanism probably cannot trigger one (unverified). 2. The 10 Hz low-priority mode is never sent (`emergencyPriority = true` is hard-coded). 3. There is no coded-ID emitter mode. |
+| Ghost Car | 1. Frequency, duration and pulse count are fixed (40 kHz, 500 ms, whole duration). 2. The output is a 3.3 V logic square wave on PC3: an external driver and coil are required, and neither the app nor the docs describe them. 3. No resonant frequency is available to feed it, because Inductive Loop is not built. |
+| Honey-Potter | 1. The SSID is fixed at `NETMOTION`; the catalog's other fleet SSID `UNIT_WIFI` and user SSIDs cannot be chosen. 2. The ESP32 monitor only captures probe requests and deauth/disassoc frames (subtypes 0x04, 0x0A, 0x0C), **not probe responses (0x05)**. The decloaked reply that this probe exists to get is never captured or reported. |
+| BlueForce Handshake | 1. It needs ESP32 firmware with `CAP_BLE_SCAN`. The app does not check this before sending, so the firmware answers `NOT_IMPLEMENTED`. 2. Scan responses come back as ordinary `RESP_BLE_DEVICE` records with no flag ("the Flipper's record has no field to mark it"). The app cannot tell SCAN_RSP data from adverts, or attach the revealed model/unit ID to the body-cam detection. |
+| Zigbee Knocker | 1. No ESP32 sketch has an 802.15.4 radio or sets `EXT_RADIO_CAP_ZIGBEE`, so it is **always refused**. 2. Nothing collects beacon responses or builds the mesh map the catalog describes. 3. The app sends only channel 0 (hop). |
+
+### Probes with firmware but no app path
+
+| Probe | Missing |
+| --- | --- |
+| Sleep Denial | 1. App: no capture source or picker; `sendProbe()` shows a toast and stops. 2. Frame limit: at most 256 bytes, which is 128 big-endian µs durations, so most real captures do not fit. 3. Firmware transmits only with the OOK 650 kHz preset, so FSK alarm sensors cannot be replayed. |
+| Replay Injector | 1. App: no facility code / card number input. 2. Firmware supports 26-bit only (`require(bitLength == 26)`), not 34/37-bit. 3. It drives PC0/PC1 push-pull at 3.3 V, while Wiegand lines are usually 5 V open-collector: level shifting and wiring are undocumented. 4. Its capture source, Wire Tap, does not exist. |
+| MagSpoof | 1. App: no Track 1/2 input. 2. Firmware toggles a single pin (PC3), so the coil gets one polarity. Real MagSpoof designs reverse the current through an H-bridge, so an external driver is required. Unverified on a reader. |
+| MouseJacker | 1. App: no target address or keystroke input. 2. Target discovery is broken: nRF24 sniff packets reach the Flipper and are dropped (`sched_callbacks.c`: "no consumer … Logged, not forwarded"). 3. The channel is fixed at 5 instead of the target's channel. 4. Only unencrypted Logitech Unifying key frames are supported, with no modifiers. The ESP32 no longer claims `CAP_NRF24_MOUSEJACK`; the probe uses raw `NRF24_TX`. |
+| Master Key | 1. Firmware: `ibutton.c` refuses with `NOT_IMPLEMENTED`. It needs a real 1-Wire slave (reset → presence → ROM on Read/Search ROM). 2. App: no key input. 3. No iButton read path in Flock Bridge to capture a key. |
+
+### Probes that exist only in the catalog
+
+| Probe | Missing |
+| --- | --- |
+| Optical Bridge | All layers: protocol message, client method, handler. IEC 62056-21 also needs raw (unmodulated) IR at 300 baud through an optical head, which the Flipper's 38 kHz IR path does not provide. |
+| Wire Tap | All layers: GPIO input capture of D0/D1, a result message to the phone, an app view and storage. |
+
+### Phone-side probe
+
+| Probe | Missing |
+| --- | --- |
+| WiFi Presence Check | 1. On-air check that the frame carries the randomized station address (`WIFI_MONITOR_DAEMON.md`). 2. Works only on OEM images that ship the monitor daemon. |
+
+### Passive probes
+
+Missing from all 18: a link between the catalog row and a detector, and a way to enable it from the probe
+screen (the rows cannot be clicked). Also: `configureSubGhzScanner`, `configureIrScanner` and
+`configureNrf24Scanner` have no callers, and Flock Bridge only logs `0x20–0x22`.
+
+| Probe | Exists elsewhere | Missing beyond the above |
+| --- | --- | --- |
+| Drone ID | Yes: phone BLE/WiFi Remote ID (`service/RemoteIdScanHooks.kt`, `ui/screens/drones/`) | Only the catalog link |
+| TPMS Listener | Yes: Flipper TPMS decode → `TpmsSensorsCard.kt` (pressure in kPa) | The catalog's ">40 PSI = interceptor/armored" classification |
+| MDT Profiler | Partly: `scanner/monitor/ProbeRequestMatcher.kt` (monitor mode / ESP32) | Fleet SSID signatures: `NETMOTION` / `UNIT_WIFI` appear only in the probe code, in no pattern table |
+| Blue Canary | Partly: body-cam BLE name/OUI patterns, Axon Signal rate spike | Parsing of a "recording" flag in manufacturer data |
+| Promiscuous Scan | Partly: ESP32 `CMD_NRF24_SNIFF_*` | A wire message Flipper → phone (packets are dropped), analysis, and a view |
+| Blind Spotter | Partly: Sub-GHz decode of alarm sensors via the stock protocol registry | The walk-test workflow: a dead-zone map from where triggers were or were not heard |
+| Pager Snoops | No | A POCSAG decoder (Flock Bridge or app) and a view |
+| Power Grid Map | No | An ERT SCM/IDM decoder (900 MHz is in range) |
+| Thermal Map | No | Acurite/LaCrosse decoders: the scanner loads `subghz_protocol_registry`, not the weather-station protocols |
+| Crane Operator | No | Decoders for proprietary industrial-remote protocols; feasibility is unknown |
+| ESL Audit | No | A decoder; many ESL systems use IR or 2.4 GHz, so feasibility is unknown |
+| P25 Roar | No | 700 MHz is outside the CC1101 range. On 800 MHz, the CC1101 cannot decode P25 C4FM, so only energy detection is possible |
+| The Chirper | No | **Not feasible on the Flipper**: 173.075 MHz is outside the CC1101 range |
+| LoRaWAN Map | No | **Not feasible on the Flipper**: the CC1101 cannot demodulate LoRa (needs an SX127x/SX126x radio) |
+| Mic Check | No | **Not feasible on the Flipper**: no wideband FM audio demodulation |
+| Opticom Listener | No | **Not feasible as described**: the IR receiver needs 38 kHz modulation. Needs a photodiode front end |
+| Vicinity Tracker | No | **Not feasible as described**: Flipper NFC reads ISO 15693 at centimetres, not >1 m |
+| Inductive Loop | No | External coil and analog front end, and firmware to measure resonance |
+
 ## Where the code lives
 
 Paths are on `main`. App paths are relative to `app/src/main/java/com/flockyou/`.
@@ -214,3 +285,8 @@ Paths are on `main`. App paths are relative to `app/src/main/java/com/flockyou/`
 5. Decide whether the passive catalog rows stay. Either link each one to its real detector, or remove the
    rows that have no plan.
 6. Add `isProbeAllowed()` unit tests and a catalog-completeness test.
+7. Close the feedback gaps so the probes that work return what they caused: capture probe responses
+   (subtype 0x05) on the ESP32 for Honey-Potter, mark scan-response records for BlueForce Handshake, and
+   forward nRF24 sniff packets (Promiscuous Scan, and MouseJacker targets).
+8. Remove or relabel the 5 passive probes that the Flipper's radios cannot do (The Chirper, LoRaWAN
+   Map, Mic Check, Opticom Listener, Vicinity Tracker).
