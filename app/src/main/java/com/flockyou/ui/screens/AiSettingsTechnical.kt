@@ -17,18 +17,27 @@ import androidx.compose.ui.tooling.preview.Preview
 import com.flockyou.ai.DetectionAnalyzer
 import com.flockyou.ai.GeminiNanoDiagnostics
 import com.flockyou.ai.GeminiNanoStatus
+import com.flockyou.ai.LlmEngine
+import com.flockyou.ai.LlmEngineManager
 import com.flockyou.data.AiModel
 import com.flockyou.data.AiModelStatus
 import com.flockyou.data.AiSettings
 import com.flockyou.data.LlmEnginePreference
 import com.flockyou.ui.components.ConfirmDialog
-import com.flockyou.ui.components.KeyValueRow
+import com.flockyou.ui.components.DiagBands
 import com.flockyou.ui.components.LocalAdvancedMode
 import com.flockyou.ui.components.ProvideAdvancedMode
 import com.flockyou.ui.components.RawField
 import com.flockyou.ui.components.RawFieldsSection
 import com.flockyou.ui.components.TechnicalDetailsSection
 import com.flockyou.ui.components.flattenRawFields
+import com.flockyou.ui.components.viz.TechBlock
+import com.flockyou.ui.components.viz.TechChip
+import com.flockyou.ui.components.viz.TechFlag
+import com.flockyou.ui.components.viz.TechGroup
+import com.flockyou.ui.components.viz.TechGroups
+import com.flockyou.ui.components.viz.TechStat
+import com.flockyou.ui.components.viz.TechTone
 import com.flockyou.ui.theme.FlockTheme
 import com.flockyou.ui.theme.FlockYouTheme
 
@@ -73,9 +82,149 @@ internal fun aiModelStatusText(status: AiModelStatus): String = when (status) {
 }
 
 /**
+ * Engines tried for [preferenceId], in order, up to and including [activeEngine] (the engine in use ends the chain).
+ * Auto and Gemini Nano try Gemini Nano, then MediaPipe, then rule-based; MediaPipe tries itself first; rule-based
+ * runs alone ([LlmEngineManager.fallbackOrder]). When [activeEngine] names none of them, the whole order is shown.
+ */
+internal fun aiEngineChain(preferenceId: String, activeEngine: String): List<String> {
+    val preference = LlmEnginePreference.entries.find { it.id == preferenceId } ?: LlmEnginePreference.AUTO
+    val first = when (preference) {
+        LlmEnginePreference.MEDIAPIPE -> LlmEngine.MEDIAPIPE
+        LlmEnginePreference.RULE_BASED -> LlmEngine.RULE_BASED
+        LlmEnginePreference.AUTO, LlmEnginePreference.GEMINI_NANO -> LlmEngine.GEMINI_NANO
+    }
+    val order = listOf(first) +
+        LlmEngineManager.fallbackOrder(first, ruleBasedOnly = preference == LlmEnginePreference.RULE_BASED)
+    val activeIndex = order.indexOfFirst { it.displayName == activeEngine || it.name == activeEngine }
+    val shown = if (activeIndex >= 0) order.take(activeIndex + 1) else order
+    return shown.map { it.displayName }
+}
+
+private fun modelStatusTone(status: AiModelStatus): TechTone = when (status) {
+    AiModelStatus.Ready -> TechTone.GOOD
+    is AiModelStatus.Error -> TechTone.HIGH
+    is AiModelStatus.Downloading, AiModelStatus.Initializing -> TechTone.INFO
+    AiModelStatus.NotDownloaded -> TechTone.NEUTRAL
+}
+
+/**
+ * Groups of the AI technical details: what this phone can run, which engine is used and why (with the fallback
+ * chain), the model and its download, and Gemini Nano. Pure; the raw objects follow, folded.
+ */
+internal fun aiTechGroups(state: AiTechnicalState): List<TechGroup> {
+    val caps = state.deviceCapabilities
+    val preference = LlmEnginePreference.entries.find { it.id == state.settings.preferredEngine }
+
+    val device = TechGroup(
+        "What can this phone run?",
+        buildList {
+            if (caps == null) {
+                add(TechBlock.Note("Device capabilities", "Not detected yet."))
+                add(
+                    TechBlock.Fields(
+                        listOf(
+                            "isPixel8OrNewer" to null,
+                            "hasNpu" to null,
+                            "hasAiCore" to null,
+                            "availableRamMb" to null,
+                            "supportedModels" to null
+                        )
+                    )
+                )
+                add(TechBlock.Flags(listOf(TechFlag("playServicesInstalled", state.playServicesInstalled, TechTone.GOOD))))
+            } else {
+                add(
+                    TechBlock.Flags(
+                        listOf(
+                            TechFlag("isPixel8OrNewer", caps.isPixel8OrNewer, TechTone.GOOD),
+                            TechFlag("hasNpu", caps.hasNpu, TechTone.GOOD),
+                            TechFlag("hasAiCore", caps.hasAiCore, TechTone.GOOD),
+                            TechFlag("playServicesInstalled", state.playServicesInstalled, TechTone.GOOD)
+                        )
+                    )
+                )
+                add(TechBlock.Stats(listOf(TechStat("availableRamMb", caps.availableRamMb.toString()))))
+                add(
+                    TechBlock.Chips(
+                        label = "supportedModels",
+                        items = caps.supportedModels.map { TechChip(it.id) },
+                        mono = true,
+                        entryText = caps.supportedModels.joinToString { it.id }
+                    )
+                )
+            }
+        }
+    )
+
+    val engine = TechGroup(
+        "Which AI engine is used and why",
+        listOf(
+            TechBlock.Chain("Engine fallback", aiEngineChain(state.settings.preferredEngine, state.activeEngine), TechTone.GOOD),
+            TechBlock.Stats(
+                listOf(
+                    TechStat("Active engine", state.activeEngine, TechTone.GOOD),
+                    TechStat("Preferred engine", preference?.let { "${it.name} (${it.id})" } ?: state.settings.preferredEngine)
+                )
+            ),
+            TechBlock.Note("AI backend", state.backendLabel),
+            TechBlock.Note("Engine note", state.engineNote, if (state.engineNote.isNullOrBlank()) TechTone.NEUTRAL else TechTone.MEDIUM)
+        )
+    )
+
+    val model = TechGroup(
+        "Model and download",
+        listOf(
+            TechBlock.Stats(
+                listOf(
+                    TechStat("Model status", aiModelStatusText(state.modelStatus), modelStatusTone(state.modelStatus)),
+                    TechStat("Selected model", state.settings.selectedModel),
+                    TechStat("Selected model format", AiModel.fromId(state.settings.selectedModel).modelFormat.name)
+                )
+            ),
+            TechBlock.Flags(listOf(TechFlag("Downloading", state.isDownloading, TechTone.INFO))),
+            TechBlock.Gauge(
+                label = "Download progress",
+                value = state.downloadProgress.toFloat(),
+                min = 0f,
+                max = 100f,
+                valueText = "${state.downloadProgress}%",
+                bands = DiagBands.progress
+            ),
+            TechBlock.Note("Download error", state.downloadError, if (state.downloadError.isNullOrBlank()) TechTone.NEUTRAL else TechTone.HIGH),
+            TechBlock.Chips(
+                label = "Downloaded models",
+                items = state.downloadedModels.sorted().map { TechChip(it) },
+                mono = true,
+                entryText = state.downloadedModels.sorted().joinToString().ifEmpty { "none" }
+            )
+        )
+    )
+
+    val nano = TechGroup(
+        "Gemini Nano",
+        listOf(
+            TechBlock.Stats(
+                listOf(
+                    TechStat(
+                        "Gemini Nano status",
+                        state.geminiNanoStatus.toDisplayString(),
+                        when (state.geminiNanoStatus) {
+                            GeminiNanoStatus.Ready -> TechTone.GOOD
+                            is GeminiNanoStatus.Error -> TechTone.HIGH
+                            else -> TechTone.NEUTRAL
+                        }
+                    )
+                )
+            )
+        )
+    )
+    return listOf(device, engine, model, nano)
+}
+
+/**
  * Advanced-only "Technical details" of the on-device AI page: device capabilities, Play services,
- * Gemini Nano status, engines, model and download state, and every AI settings field.
- * Not shown in simple mode; collapsed by default in advanced mode.
+ * Gemini Nano status, engines, model and download state as visual groups ([aiTechGroups]), then the Gemini Nano
+ * objects and every AI settings field, folded. Not shown in simple mode; collapsed by default in advanced mode.
  */
 @Composable
 internal fun AiTechnicalDetailsSection(
@@ -84,47 +233,15 @@ internal fun AiTechnicalDetailsSection(
     modifier: Modifier = Modifier
 ) {
     val settingsFields = remember(state.settings) { aiSettingsRawFields(state.settings) }
-    val preference = LlmEnginePreference.entries.find { it.id == state.settings.preferredEngine }
 
     TechnicalDetailsSection(modifier = modifier, visibleInSimpleMode = false) {
-        val caps = state.deviceCapabilities
-        KeyValueRow(label = "isPixel8OrNewer", value = caps?.isPixel8OrNewer?.toString())
-        KeyValueRow(label = "hasNpu", value = caps?.hasNpu?.toString())
-        KeyValueRow(label = "hasAiCore", value = caps?.hasAiCore?.toString())
-        KeyValueRow(label = "availableRamMb", value = caps?.availableRamMb?.toString())
-        KeyValueRow(
-            label = "supportedModels",
-            value = caps?.supportedModels?.joinToString { it.id }
-        )
-        KeyValueRow(label = "playServicesInstalled", value = state.playServicesInstalled.toString())
+        val groups = remember(state) { aiTechGroups(state) }
+        TechGroups(groups)
 
-        KeyValueRow(label = "AI backend", value = state.backendLabel, mono = false)
-        KeyValueRow(label = "Active engine", value = state.activeEngine)
-        KeyValueRow(
-            label = "Preferred engine",
-            value = preference?.let { "${it.name} (${it.id})" } ?: state.settings.preferredEngine
-        )
-        KeyValueRow(label = "Engine note", value = state.engineNote, mono = false)
-
-        KeyValueRow(label = "Selected model", value = state.settings.selectedModel)
-        KeyValueRow(
-            label = "Selected model format",
-            value = AiModel.fromId(state.settings.selectedModel).modelFormat.name
-        )
-        KeyValueRow(label = "Model status", value = aiModelStatusText(state.modelStatus))
-        KeyValueRow(label = "Downloading", value = state.isDownloading.toString())
-        KeyValueRow(label = "Download progress", value = "${state.downloadProgress}%")
-        KeyValueRow(label = "Download error", value = state.downloadError, mono = false)
-        KeyValueRow(
-            label = "Downloaded models",
-            value = state.downloadedModels.sorted().joinToString().ifEmpty { "none" }
-        )
-
-        KeyValueRow(label = "Gemini Nano status", value = state.geminiNanoStatus.toDisplayString())
-        RawFieldsSection(obj = state.geminiNanoStatus, title = "Gemini Nano status object")
+        RawFieldsSection(obj = state.geminiNanoStatus, title = "Gemini Nano status object", initiallyExpanded = false)
 
         state.geminiNanoDiagnostics?.let { diagnostics ->
-            RawFieldsSection(obj = diagnostics, title = "Gemini Nano diagnostics")
+            RawFieldsSection(obj = diagnostics, title = "Gemini Nano diagnostics", initiallyExpanded = false)
         }
         if (onRunGeminiNanoDiagnostics != null) {
             OutlinedButton(
@@ -135,7 +252,7 @@ internal fun AiTechnicalDetailsSection(
             }
         }
 
-        RawFieldsSection(fields = settingsFields, title = "AI settings (all fields)")
+        RawFieldsSection(fields = settingsFields, title = "AI settings (all fields)", initiallyExpanded = false)
     }
 }
 
