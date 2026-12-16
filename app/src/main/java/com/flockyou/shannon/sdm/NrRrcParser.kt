@@ -5,11 +5,26 @@ package com.flockyou.shannon.sdm
  * algorithms for the 5G radio link. `nea0` means RRC signalling and user data go
  * unencrypted, whatever the NAS security mode command chose.
  *
- * **Not connected to the modem yet.** The modem delivers 5G RRC in SDM common item 0x08
- * ([SdmFrameParser.COMMON_NR_RRC_SIGNALING_INFO]), but nobody has published that record's
- * layout for Samsung modems, so it is not known where the RRC message starts in it or which
- * channel it is from. [RecordSampler] collects that. This class decodes a DL-DCCH message
- * once it has been cut out of the record.
+ * The modem delivers 5G RRC in SDM common item 0x08 ([SdmFrameParser.COMMON_NR_RRC_SIGNALING_INFO]).
+ * Nobody has published that record's layout for Samsung modems; this one was worked out from
+ * records sampled on a Pixel 9 Pro XL (Exynos 5400) on a live 5G standalone network in
+ * December 2026, where every sampled record fitted it:
+ * ```
+ * byte 0      number of segments the message was split into (1 for all but very long ones)
+ * byte 1      index of this segment, from 1
+ * byte 2      message counter, shared by the segments of one message
+ * byte 3      channel: 0 CCCH, 4 DCCH (1, 2 and 3 carry broadcast and paging)
+ * byte 4      direction: 0 downlink, 1 uplink
+ * bytes 5-6   length of the RRC bytes in this segment, little endian
+ * bytes 7..   RRC message bytes
+ * ```
+ * Checked against messages whose size or content is fixed by TS 38.331: the 6-byte
+ * RRCSetupRequest on channel 0 uplink, and on channel 4 downlink a 3-byte
+ * SecurityModeCommand whose algorithms (NEA2 / NIA2) matched the NAS security mode command
+ * of the same attach, answered by a 2-byte SecurityModeComplete on channel 4 uplink.
+ *
+ * Only the first segment of a message is read: the message type and the security
+ * algorithms are in its first bytes, and a SecurityModeCommand is never long enough to be split.
  *
  * Layout read, unaligned PER, bit by bit:
  * ```
@@ -24,6 +39,28 @@ package com.flockyou.shannon.sdm
  * The unit tests use messages encoded by pycrate from the TS 38.331 module.
  */
 class NrRrcParser {
+    /** Records handed to [parseRecord] */
+    @Volatile var recordsSeen = 0L
+        private set
+    /** Of those, first segments of downlink DCCH messages */
+    @Volatile var dlDcchSeen = 0L
+        private set
+    /** Of those, security mode commands decoded */
+    @Volatile var securityModeCommands = 0L
+        private set
+
+    /** Parse one SDM common 0x08 record. Null unless it is a downlink SecurityModeCommand. */
+    fun parseRecord(payload: ByteArray, timestamp: Long): NasSignalingEvent.SecurityModeCommand? {
+        recordsSeen++
+        if (payload.size <= HEADER_SIZE) return null
+        if ((payload[1].toInt() and 0xFF) != 1) return null // a later segment
+        if ((payload[3].toInt() and 0xFF) != CHANNEL_DCCH || payload[4].toInt() != DIRECTION_DOWNLINK) return null
+        val length = (payload[5].toInt() and 0xFF) or ((payload[6].toInt() and 0xFF) shl 8)
+        val end = minOf(payload.size, HEADER_SIZE + length)
+        if (end <= HEADER_SIZE) return null
+        dlDcchSeen++
+        return parseDlDcch(payload.copyOfRange(HEADER_SIZE, end), timestamp)?.also { securityModeCommands++ }
+    }
 
     /** Parse one 5G DL-DCCH-Message. Null for any other message, or one that ends early. */
     fun parseDlDcch(pdu: ByteArray, timestamp: Long): NasSignalingEvent.SecurityModeCommand? {
@@ -73,5 +110,8 @@ class NrRrcParser {
     private companion object {
         // DL-DCCH-MessageType c1 alternatives (TS 38.331 6.2.1), counted from 0
         const val MESSAGE_SECURITY_MODE_COMMAND = 4
+        const val HEADER_SIZE = 7
+        const val CHANNEL_DCCH = 4
+        const val DIRECTION_DOWNLINK = 0
     }
 }

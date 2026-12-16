@@ -109,6 +109,7 @@ class ShannonDiagMonitor(
     private val nasParser = NasMessageParser()
     private val rrcParser = LteRrcParser()
     private val nrRrcSampler = com.flockyou.shannon.sdm.RecordSampler()
+    private val nrRrcParser = com.flockyou.shannon.sdm.NrRrcParser()
     private val anomalyRules = ShannonAnomalyRules()
 
     // Decoded signalling messages with what the rules made of them, newest first
@@ -498,9 +499,9 @@ class ShannonDiagMonitor(
                     } else if (frame.command == SdmFrameParser.COMMON_NR_RRC_SIGNALING_INFO &&
                         frame.group == SdmFrameParser.GROUP_COMMON
                     ) {
-                        // 5G RRC: layout not documented, so only counted and sampled
+                        // The sampler stays: the record layout was worked out on one modem only
                         nrRrcSampler.note(frame.payload)
-                        emptyList()
+                        listOfNotNull(nrRrcParser.parseRecord(frame.payload, frame.timestamp))
                     } else {
                         listOfNotNull(nasParser.parse(frame))
                     }
@@ -588,7 +589,8 @@ class ShannonDiagMonitor(
         }
         val summary = ShannonAnomalyRules.summary(event)
         signallingLog.addFirst(ShannonSignallingNote(event.wallClockMs, summary, outcome))
-        Log.i(TAG, "SDM signalling: $summary -> $outcome")
+        // Log.i is stripped from release builds (proguard-rules.pro), so this is a warning like the statistics line
+        Log.w(TAG, "SDM signalling: $summary -> $outcome")
         while (signallingLog.size > MAX_SIGNALLING_NOTES) signallingLog.removeLast()
         verdict.anomalies.forEach(::publishAnomaly)
     }
@@ -661,7 +663,7 @@ class ShannonDiagMonitor(
                 "gsmUmts=${stats.gsmUmtsPdus} lteRrc=${stats.lteRrcPdus} lteRrcDlDcch=${stats.lteRrcDlDcchPdus} lteRrcSysInfo=${stats.lteRrcSysInfoPdus} " +
                 "rrcDecoded=${rrcParser.sysInfo.decoded} rrcUndecodable=${rrcParser.sysInfo.undecodable} " +
                 "rrcSchema=${rrcParser.sysInfo.available} rrcKinds(channel/direction:count)=[${stats.lteRrcChannels}] " +
-                "rrcFirst=[${rrcParser.sampleSummary()}] nrRrc=${nrRrcSampler.seen} " +
+                "rrcFirst=[${rrcParser.sampleSummary()}] nrRrc=${nrRrcSampler.seen} nrRrcDlDcch=${nrRrcParser.dlDcchSeen} nrRrcSecurityMode=${nrRrcParser.securityModeCommands} " +
                 "nrRrcKinds(first two bytes:count)=[${nrRrcSampler.kinds()}] nrRrcFirst=[${nrRrcSampler.samples()}] events=${stats.eventsParsed} anomalies=${stats.anomalyCount} " +
                 "lastNasAgeS=${stats.lastNasPduAtMs?.let { (now - it) / 1000 } ?: "none"} " +
                 "types(group/command:count)=${frameTally.summary()}")
