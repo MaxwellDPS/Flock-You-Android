@@ -11,7 +11,9 @@ import com.flockyou.adsb.track.AircraftTracker
  * Pure Kotlin: times are passed in ([steadyMs] from a clock that does not jump, wall-clock
  * time only to tell the UI when something was first heard).
  */
-class AdsbPipeline(private val tracker: AircraftTracker = AircraftTracker()) {
+class AdsbPipeline(
+    private val tracker: AircraftTracker = AircraftTracker(AircraftTracker.Config(trailMinIntervalMs = TRAIL_INTERVAL_MS))
+) {
     private var messages = 0L
     private val byKind = LinkedHashMap<String, Long>()
     private var lastMessageSteadyMs: Long? = null
@@ -77,7 +79,9 @@ class AdsbPipeline(private val tracker: AircraftTracker = AircraftTracker()) {
         /** Most aircraft in one snapshot (docs/ADSB_RECEIVER.md: "capped, e.g. 300"). */
         const val MAX_AIRCRAFT = 300
         /** Trail points per aircraft sent to the UI; the tracker keeps up to 60. */
-        const val TRAIL_POINTS = 20
+        const val TRAIL_POINTS = 30
+        /** One trail point every 5 s: 30 points draw the last two and a half minutes. */
+        const val TRAIL_INTERVAL_MS = 5_000L
 
         fun kindOf(message: AdsbMessage): String = when (message) {
             is AdsbMessage.Identification -> "identification"
@@ -113,8 +117,11 @@ class AdsbPipeline(private val tracker: AircraftTracker = AircraftTracker()) {
                 firstSeenWallMs = wallMs - (steadyMs - state.firstSeenMs).coerceAtLeast(0),
                 heardAgeS = ((steadyMs - state.lastSeenMs) / 1000).coerceAtLeast(0),
                 messageCount = state.messageCount,
-                trail = if (state.onGround) emptyList() else state.trail.takeLast(trailPoints).flatMap {
-                    listOf(round5(it.position.lat), round5(it.position.lon))
+                // The stored points, then the current position so the line reaches the marker
+                trail = if (state.onGround || !hasPosition) emptyList() else {
+                    val points = state.trail.takeLast(trailPoints).map { it.position }
+                    (if (points.lastOrNull() == position) points else points + position!!)
+                        .flatMap { listOf(round5(it.lat), round5(it.lon)) }
                 },
             )
         }
