@@ -46,7 +46,11 @@ static inline void flock_probe_send_ok(FlockBridgeApp* app) {
  *         reply has already been sent).
  */
 static inline bool flock_probe_check_armed(FlockBridgeApp* app) {
-    if (flock_bridge_probes_armed(app)) return true;
+    if (flock_bridge_probes_armed(app)) {
+        // From here on, losing the arm cancels this operation
+        probe_runtime_note_arm_required(app);
+        return true;
+    }
     FURI_LOG_W("FlockProbes", "Probe refused: active probes not armed on Flipper");
     flock_probe_send_error(app, FLOCK_ERR_BUSY,
         "Active probes not armed (Flipper: Settings > Active Probes)");
