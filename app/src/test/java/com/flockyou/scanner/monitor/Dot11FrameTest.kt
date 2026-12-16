@@ -66,7 +66,21 @@ class Dot11FrameTest {
         val cut = whole.copyOf(whole.size - 5)
         val f = Dot11Frame.parse(cut, 0, cut.size)!!
         assertEquals("Truncated", f.ssid)
-        assertEquals("[WEP][ESS]", f.capabilities) // RSN element was cut off: privacy bit only
+        // RSN element was cut off: encrypted, scheme unknown. Not WEP.
+        assertEquals("[RSN?][ESS]", f.capabilities)
+    }
+
+    @Test
+    fun `privacy bit with the whole element list and no RSN is WEP`() {
+        val whole = F.beacon(ap, "Old", dsChannel = 6, capability = 0x0011)
+        assertEquals("[WEP][ESS]", Dot11Frame.parse(whole, 0, whole.size)!!.capabilities)
+    }
+
+    @Test
+    fun `an open network stays open when its elements are cut`() {
+        val whole = F.beacon(ap, "Open", dsChannel = 6, capability = 0x0001, extra = ByteArray(40) { 0x7F })
+        val cut = whole.copyOf(whole.size - 5)
+        assertEquals("[ESS]", Dot11Frame.parse(cut, 0, cut.size)!!.capabilities)
     }
 
     @Test
