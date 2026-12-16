@@ -9,6 +9,7 @@ import com.flockyou.scanner.flipper.FlipperMessage
 import com.flockyou.scanner.flipper.FlipperProtocol
 import com.flockyou.scanner.flipper.FlipperScannerManager
 import com.flockyou.scanner.flipper.FlipperProbeOperation
+import com.flockyou.scanner.flipper.FlipperProbeOperationTracker
 import com.flockyou.scanner.flipper.FlipperProbeProtocol
 import com.flockyou.scanner.flipper.FlipperProbeObservation
 import com.flockyou.scanner.flipper.FlipperProbeResult
@@ -93,6 +94,52 @@ internal fun probeOutcome(probe: ProbeDefinition, sent: Boolean, reply: ProbeRep
         "${probe.name}: no confirmation from the Flipper. It may not have run; " +
             "check the connection and that Flock Bridge on the Flipper is up to date."
     )
+}
+
+/**
+ * What to write for one probe run. [frames] is empty whenever nothing may be sent; a
+ * non-empty [frames] always comes with the [operation] that will match its reply.
+ */
+internal class ProbeSendPlan(
+    val operation: FlipperProbeOperation?,
+    val frames: List<ByteArray>,
+    /** Why nothing is sent although the probe has a frame; null otherwise. */
+    val refusal: String? = null
+)
+
+/** Said when a probe is not sent because the reply to an earlier one is still outstanding. */
+internal const val PROBE_NOT_SENT_STILL_WAITING =
+    "Not sent: the Flipper has not answered an earlier probe yet, so a reply to this one " +
+        "could not be told apart from that one's. Nothing was transmitted. Try again in a few seconds."
+
+/**
+ * Registers the run with [tracker] and builds its frames. A probe is written only when its
+ * reply can be matched: if the tracker refuses to register it (an earlier run of the same
+ * kind is still outstanding), NOTHING is sent. Before, the frame was written anyway and the
+ * user was told "no confirmation", so a probe could transmit while the UI said it may not
+ * have.
+ */
+internal fun planProbeSend(
+    tracker: FlipperProbeOperationTracker,
+    probeType: Int?,
+    correlated: Boolean,
+    legacyFrame: ByteArray?,
+    nextOperationId: (excluding: Long?) -> Long = FlipperProbeProtocol::nextOperationId
+): ProbeSendPlan {
+    // No command for this probe in the app: nothing to send, nothing to register
+    if (probeType == null || legacyFrame == null) return ProbeSendPlan(null, emptyList())
+    val operation = if (correlated) {
+        val excluded = tracker.outstanding.firstOrNull { it.isV2 }?.opId
+        tracker.registerV2(nextOperationId(excluded), probeType)
+    } else {
+        tracker.registerLegacy(probeType)
+    } ?: return ProbeSendPlan(null, emptyList(), PROBE_NOT_SENT_STILL_WAITING)
+    val frames = if (operation.isV2) {
+        FlipperProbeProtocol.createRequestFrames(operation.opId, legacyFrame)
+    } else {
+        listOf(legacyFrame)
+    }
+    return ProbeSendPlan(operation, frames)
 }
 
 /** Message type of the command each app-runnable probe sends; null = the app cannot run it. */
@@ -369,23 +416,24 @@ class ActiveProbesViewModel @Inject constructor(
         val status = flipperClient.status.value
         val v2 = probeType != null && supportsCorrelatedProbe(status, probeType)
         operationTracker.advanceGeneration(flipperClient.transportGeneration.value)
-        val excluded = operationTracker.outstanding.firstOrNull { it.isV2 }?.opId
-        val operation = when {
-            probeType == null -> null
-            v2 -> operationTracker.registerV2(FlipperProbeProtocol.nextOperationId(excluded), probeType)
-            else -> operationTracker.registerLegacy(probeType)
+        val probeSettings = settings.value
+        val plan = planProbeSend(operationTracker, probeType, v2, legacyProbeFrame(probe, probeSettings))
+        plan.refusal?.let { refusal ->
+            // Not registered, so its reply could not be matched: do not transmit at all
+            currentOperation = null
+            _probeExecutionState.value = ProbeExecutionState.Error(probe.id, "${probe.name}: $refusal")
+            resetStateJob = viewModelScope.launch {
+                kotlinx.coroutines.delay(PROBE_ERROR_DISPLAY_DURATION_MS)
+                _probeExecutionState.value = ProbeExecutionState.Idle
+            }
+            return
         }
+        val operation = plan.operation
+        val frames = plan.frames
         currentOperation = operation
         // Cancellation is exposed only after the request is in the FIFO writer below, so even
         // an immediate cancel cannot overtake the request or any of its chunks.
         _probeExecutionState.value = ProbeExecutionState.Executing(probe.id, probe.name, cancellable = false)
-        val probeSettings = settings.value
-        val legacyFrame = legacyProbeFrame(probe, probeSettings)
-        val frames = if (operation?.isV2 == true && legacyFrame != null) {
-            FlipperProbeProtocol.createRequestFrames(operation.opId, legacyFrame)
-        } else {
-            listOfNotNull(legacyFrame)
-        }
 
         viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
             // Registered above, collected before the first write: a fast ACCEPTED or terminal
