@@ -142,7 +142,11 @@ class RouteSweepViewModel @Inject constructor(
     }
 
     /** Save to the document the user just created with the system file picker. */
-    fun exportTo(uri: Uri, format: SweepExportFormat) = runExport(format) { bytes ->
+    fun exportTo(uri: Uri, format: SweepExportFormat) = runExport(
+        format,
+        // The picker has already created the document: without this an empty file stays
+        onNothingToExport = { exportManager.discard(uri) }
+    ) { bytes ->
         exportManager.writeTo(uri, bytes)
         _messages.send("${format.label} saved")
     }
@@ -152,7 +156,11 @@ class RouteSweepViewModel @Inject constructor(
         _shareIntents.send(exportManager.shareIntent(suggestedFileName(format), format.mimeType, bytes))
     }
 
-    private fun runExport(format: SweepExportFormat, deliver: suspend (ByteArray) -> Unit) {
+    private fun runExport(
+        format: SweepExportFormat,
+        onNothingToExport: suspend () -> Unit = {},
+        deliver: suspend (ByteArray) -> Unit
+    ) {
         val state = _uiState.value
         val shown = state.report ?: return
         if (state.exporting) return
@@ -164,6 +172,7 @@ class RouteSweepViewModel @Inject constructor(
                 )
                 val bytes = withContext(Dispatchers.Default) { render(format, shown.window, redaction, state.ephemeralMode) }
                 if (bytes == null) {
+                    onNothingToExport()
                     _messages.send("Nothing to export: no observation in this window has both an address and a location")
                 } else {
                     deliver(bytes)
