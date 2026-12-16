@@ -26,6 +26,28 @@
 // 1024-timing cap for a raw signal. It needs about 1 KB for the stream where
 // the worker allocates about 16 KB.
 //
+// Reviewed against infrared_worker.c and furi_hal_infrared.c (1.5.1) when the
+// listeners were integrated; kept as the one receive path, for normal
+// decoding too, rather than switching between the SDK worker and this at run
+// time (a switch would need its own stop/start hand-over on the IR timer,
+// which furi_check()s every misstep). What was compared:
+//  - ISR side: the same two calls the worker makes per edge (stream send with
+//    no wait, thread flag); nothing else runs in interrupt context.
+//  - Queue full: the worker and this both raise OVERRUN, drain what is queued,
+//    then drop the signal in progress. The queue here is 256 timings where
+//    the worker's holds 1024; an overrun costs the signal being received, not
+//    more. The log line for it is rate limited (the worker prints one '#').
+//  - Silence: the HAL raises the timeout once, 150 ms after the last edge,
+//    and only while the receiver output is idle. Spaces are measured by the
+//    timer from the end of the previous mark (it is reset on that edge), so
+//    they stay exact however long the silence was.
+//  - Longer than 1024 timings without a 150 ms pause: the worker stops
+//    decoding until the next timeout; this keeps decoding and only withholds
+//    the RAW report.
+//  - Start / stop: same order of HAL calls as the worker. Start and stop are
+//    serialised by the scheduler's radio control lock (the IR strobe probe
+//    parks the scanner through detection_scheduler_pause_ir()).
+//
 // Opticom and the receiver. The Flipper's IR receiver is a remote-control
 // module (TSOP type): it has a band-pass filter around the 38 kHz carrier and
 // an AGC that suppresses unmodulated light. An Opticom emitter is a xenon
@@ -458,6 +480,8 @@ static void ir_rx_process_timeout(IrScanner* scanner) {
 
 static int32_t ir_rx_thread(void* context) {
     IrScanner* scanner = context;
+    uint32_t last_overrun_log = furi_get_tick() - furi_ms_to_ticks(1000);
+    uint32_t overruns = 0;
 
     while (true) {
         uint32_t events = furi_thread_flags_wait(IR_RX_EVENT_ALL, FuriFlagWaitAny, FuriWaitForever);
@@ -473,8 +497,17 @@ static int32_t ir_rx_thread(void* context) {
         }
         if (events & IR_RX_EVENT_OVERRUN) {
             // Timings were lost (the queue was full; it has been drained
-            // above): what was received no longer forms a signal
-            FURI_LOG_W(TAG, "IR RX overrun");
+            // above): what was received no longer forms a signal.
+            // Logged at most once a second: logging is slow, and a log line
+            // per overrun would keep this thread behind the ISR for good
+            // when the cause is a flood of edges (IR noise).
+            uint32_t now_tick = furi_get_tick();
+            overruns++;
+            if ((now_tick - last_overrun_log) >= furi_ms_to_ticks(1000)) {
+                FURI_LOG_W(TAG, "IR RX overrun (%lu since last report)", (unsigned long)overruns);
+                last_overrun_log = now_tick;
+                overruns = 0;
+            }
             infrared_reset_decoder(scanner->decoder);
             ir_strobe_reset(&scanner->strobe);
             scanner->raw_timings = 0;
