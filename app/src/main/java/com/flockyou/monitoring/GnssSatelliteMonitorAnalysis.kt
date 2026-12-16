@@ -333,8 +333,16 @@ internal fun GnssSatelliteMonitor.runAnomalyDetection(satellites: List<Satellite
     val hasGoodFix = status.satellitesUsedInFix >= GOOD_FIX_SATELLITES  // 10+ satellites
 
     // Only flag uniformity if variance is EXTREMELY low (clear spoofing indicator)
-    val isExtremelyUniform = analysis.cn0Variance < SUSPICIOUS_CN0_UNIFORMITY_THRESHOLD  // < 0.15
-    val isSomewhatUniform = analysis.cn0Variance < CN0_UNIFORMITY_WARNING_THRESHOLD  // < 0.5
+    // The spread of signal strengths says something only when there are enough signals to compare.
+    // With none or one tracked satellite calculateVariance() is 0.0, and two or three can agree by
+    // chance; a receiver that has just started, or sits indoors, tracks that few for many seconds.
+    // A spoofer has to present at least minSatellitesForFix signals to produce a position at all,
+    // so this guard cannot hide one. Same condition as cn0TooUniform and analyzeSpoofingRisk().
+    val enoughSatellitesToCompare = satellites.size >= minSatellitesForFix
+    val isExtremelyUniform = enoughSatellitesToCompare &&
+        analysis.cn0Variance < SUSPICIOUS_CN0_UNIFORMITY_THRESHOLD  // < 0.15
+    val isSomewhatUniform = enoughSatellitesToCompare &&
+        analysis.cn0Variance < CN0_UNIFORMITY_WARNING_THRESHOLD  // < 0.5
 
     // Count other spoofing indicators (excluding uniformity-related ones)
     val otherSpoofingIndicators = analysis.spoofingIndicators.filter {
