@@ -67,6 +67,8 @@ typedef enum {
     FlockMsgTypeSubGhzConfig = 0x20,     // Configure Sub-GHz listener params
     FlockMsgTypeIrConfig = 0x21,         // Configure IR listener
     FlockMsgTypeNrf24Config = 0x22,      // Configure NRF24 scanner
+    FlockMsgTypeGpioLoopMeasure = 0x23,  // Inductive-loop frequency measurement on/off
+    FlockMsgTypeNfcVConfig = 0x24,       // ISO 15693 (NFC-V) UID reporting on/off
 
     // Scanner Status/Metadata Messages
     FlockMsgTypeSubGhzScanStatus = 0x40, // Sub-GHz scanner status/metadata
@@ -74,6 +76,14 @@ typedef enum {
 
     // Active probe result (Flipper -> phone)
     FlockMsgTypeProbeDone = 0x42,        // A probe command completed: payload = [probe message type u8]
+
+    // Passive listener results (Flipper -> phone)
+    FlockMsgTypeSubGhzActivity = 0x43,   // Sub-GHz activity window (FlockSubGhzActivity)
+    FlockMsgTypeNrf24Device = 0x44,      // Sniffed nRF24 device (FlockNrf24Device)
+    FlockMsgTypeLoopMeasurement = 0x45,  // Inductive-loop measurement (FlockLoopMeasurement)
+    FlockMsgTypePassiveStatus = 0x46,    // Reply to every 0x20-0x24 config (FlockPassiveStatus)
+    // 0x47 is reserved (IrStrobe): Opticom hits are sent as FlockMsgTypeIrScanResult,
+    // protocol_name "OPTICOM", command = strobe rate in Hz x 10.
 
     FlockMsgTypeError = 0xFF,
 } FlockMessageType;
@@ -396,9 +406,27 @@ typedef struct __attribute__((packed)) {
     uint8_t keystrokes[MAX_KEYSTROKE_SIZE]; // HID keycodes
 } FlockNrf24InjectPayload;
 
+// Sub-GHz listener profile ids (probe_type of FlockSubGhzConfigPayload and of
+// FlockSubGhzActivity / FlockPassiveStatus). Never renumber.
+typedef enum {
+    FlockSubGhzProbeTpms = 0,
+    FlockSubGhzProbeP25 = 1,
+    FlockSubGhzProbeLoJack = 2,       // 173.075 MHz: outside every CC1101 band, always refused
+    FlockSubGhzProbePager = 3,
+    FlockSubGhzProbePowerGrid = 4,
+    FlockSubGhzProbeCrane = 5,
+    FlockSubGhzProbeEsl = 6,
+    FlockSubGhzProbeThermal = 7,
+    FlockSubGhzProbeLoRaWan = 8,
+    FlockSubGhzProbeBlindSpotter = 9,
+    FlockSubGhzProbeMicCheck = 10,
+    FlockSubGhzProbeCount,
+    FlockSubGhzProbeStop = 0xFF,      // Stop the listener, back to default hopping
+} FlockSubGhzProbeType;
+
 // Sub-GHz Configuration - Passive scan params
 typedef struct __attribute__((packed)) {
-    uint8_t probe_type;      // 0=TPMS, 1=P25, 2=LoJack, 3=Pager, 4=PowerGrid, 5=Crane, 6=ESL, 7=Thermal
+    uint8_t probe_type;      // FlockSubGhzProbeType
     uint32_t frequency;      // Target frequency (0=default for probe type)
     uint8_t modulation;      // 0=ASK, 1=FSK, 2=GFSK
 } FlockSubGhzConfigPayload;
@@ -412,6 +440,82 @@ typedef struct __attribute__((packed)) {
 typedef struct __attribute__((packed)) {
     uint8_t promiscuous;     // 1=scan all channels for vulnerable devices
 } FlockNrf24ConfigPayload;
+
+// GPIO loop measurement (Inductive Loop) - passive, input only
+#define FLOCK_LOOP_WINDOW_MIN_MS     100
+#define FLOCK_LOOP_WINDOW_MAX_MS     2000
+#define FLOCK_LOOP_WINDOW_DEFAULT_MS 500
+typedef struct __attribute__((packed)) {
+    uint8_t enable;          // 1=measure continuously, 0=stop
+    uint16_t window_ms;      // Measurement window, 100-2000 (0 = default 500)
+} FlockGpioLoopMeasurePayload;
+
+// NFC-V configuration (Vicinity Tracker)
+typedef struct __attribute__((packed)) {
+    uint8_t enable;          // 1=report ISO 15693 tags with their UID, 0=stop
+} FlockNfcVConfigPayload;
+
+// ============================================================================
+// Passive Listener Results (Flipper -> phone)
+// ============================================================================
+// All multi-byte fields little-endian, like every other message.
+
+// One measurement window on one frequency of an activity profile (16 bytes)
+typedef struct __attribute__((packed)) {
+    uint8_t probe_type;       // FlockSubGhzProbeType of the running profile
+    uint32_t frequency;       // Hz
+    int8_t rssi_avg;          // dBm, mean over the window
+    int8_t rssi_peak;         // dBm, maximum in the window
+    uint8_t duty_pct;         // 0-100: share of the window with signal above the threshold
+    uint16_t burst_count;     // Bursts (signal above threshold) in the window
+    uint16_t burst_mean_ms;   // Mean burst length
+    uint16_t burst_period_ms; // Regular burst period, 0 = none found
+    uint16_t window_ms;       // Length of the window
+} FlockSubGhzActivity;
+
+// nRF24 device types (device_type of FlockNrf24Device)
+#define FLOCK_NRF24_DEVICE_UNKNOWN   0
+#define FLOCK_NRF24_DEVICE_LOGITECH  1  // Logitech Unifying
+#define FLOCK_NRF24_DEVICE_MICROSOFT 2
+#define FLOCK_NRF24_DEVICE_OTHER_HID 3
+// flags of FlockNrf24Device
+#define FLOCK_NRF24_FLAG_UNENCRYPTED_KEYS 0x01  // unencrypted keystrokes seen
+
+// A device seen by the ESP32's nRF24 sniffer (11 bytes)
+typedef struct __attribute__((packed)) {
+    uint8_t address[5];
+    uint8_t address_len;      // 3-5
+    uint8_t channel;          // 0-125
+    uint16_t packet_count;
+    uint8_t device_type;      // FLOCK_NRF24_DEVICE_*
+    uint8_t flags;            // FLOCK_NRF24_FLAG_*
+} FlockNrf24Device;
+
+// One inductive-loop measurement window (11 bytes)
+typedef struct __attribute__((packed)) {
+    uint32_t frequency_hz;    // edge_count scaled to one second
+    uint32_t edge_count;      // Rising edges counted in the window
+    uint16_t window_ms;
+    uint8_t stable;           // 1 = same frequency as the previous window (within tolerance)
+} FlockLoopMeasurement;
+
+// status of FlockPassiveStatus
+typedef enum {
+    FlockPassiveListening = 0,
+    FlockPassiveStopped = 1,
+    FlockPassiveFreqUnsupported = 2,  // frequency not supported by the radio
+    FlockPassiveHardwareMissing = 3,  // required radio / hardware missing
+    FlockPassiveBusy = 4,
+    FlockPassiveNotImplemented = 5,
+    FlockPassiveInvalidRequest = 6,   // config frame could not be parsed
+} FlockPassiveStatusCode;
+
+// Reply to every passive config message 0x20-0x24 (3 bytes)
+typedef struct __attribute__((packed)) {
+    uint8_t config_msg_type;  // The config message answered (0x20-0x24)
+    uint8_t probe_type;       // 0x20: its probe_type; other configs: 0
+    uint8_t status;           // FlockPassiveStatusCode
+} FlockPassiveStatus;
 
 // ============================================================================
 // Function Prototypes - Serialization
@@ -567,6 +671,30 @@ size_t flock_protocol_serialize_single_ir(
 size_t flock_protocol_serialize_single_nfc(
     uint32_t timestamp,
     const FlockNfcDetection* detection,
+    uint8_t* buffer,
+    size_t buffer_size);
+
+/**
+ * Passive listener messages (0x43-0x46). Each returns the number of bytes
+ * written, or 0 on error.
+ */
+size_t flock_protocol_serialize_subghz_activity(
+    const FlockSubGhzActivity* activity,
+    uint8_t* buffer,
+    size_t buffer_size);
+
+size_t flock_protocol_serialize_nrf24_device(
+    const FlockNrf24Device* device,
+    uint8_t* buffer,
+    size_t buffer_size);
+
+size_t flock_protocol_serialize_loop_measurement(
+    const FlockLoopMeasurement* measurement,
+    uint8_t* buffer,
+    size_t buffer_size);
+
+size_t flock_protocol_serialize_passive_status(
+    const FlockPassiveStatus* status,
     uint8_t* buffer,
     size_t buffer_size);
 
@@ -729,3 +857,36 @@ bool flock_protocol_parse_subghz_config(
     const uint8_t* buffer,
     size_t length,
     FlockSubGhzConfigPayload* payload);
+
+/**
+ * Parse IR configuration request (0x21).
+ */
+bool flock_protocol_parse_ir_config(
+    const uint8_t* buffer,
+    size_t length,
+    FlockIrConfigPayload* payload);
+
+/**
+ * Parse NRF24 configuration request (0x22).
+ */
+bool flock_protocol_parse_nrf24_config(
+    const uint8_t* buffer,
+    size_t length,
+    FlockNrf24ConfigPayload* payload);
+
+/**
+ * Parse GPIO loop measurement request (0x23). window_ms is returned as sent
+ * (0 = default); the handler applies the default and the 100-2000 limits.
+ */
+bool flock_protocol_parse_gpio_loop_measure(
+    const uint8_t* buffer,
+    size_t length,
+    FlockGpioLoopMeasurePayload* payload);
+
+/**
+ * Parse NFC-V configuration request (0x24).
+ */
+bool flock_protocol_parse_nfcv_config(
+    const uint8_t* buffer,
+    size_t length,
+    FlockNfcVConfigPayload* payload);

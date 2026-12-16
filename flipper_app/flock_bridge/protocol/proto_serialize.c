@@ -583,3 +583,99 @@ size_t flock_protocol_serialize_single_nfc(
 
     return total_size;
 }
+
+// ============================================================================
+// Passive Listener Messages (0x43-0x46)
+// ============================================================================
+// Written field by field, little-endian, so the wire layout does not depend on
+// struct packing.
+
+static uint8_t* put_u16(uint8_t* p, uint16_t v) {
+    *p++ = (uint8_t)(v & 0xFF);
+    *p++ = (uint8_t)((v >> 8) & 0xFF);
+    return p;
+}
+
+static uint8_t* put_u32(uint8_t* p, uint32_t v) {
+    *p++ = (uint8_t)(v & 0xFF);
+    *p++ = (uint8_t)((v >> 8) & 0xFF);
+    *p++ = (uint8_t)((v >> 16) & 0xFF);
+    *p++ = (uint8_t)((v >> 24) & 0xFF);
+    return p;
+}
+
+#define SUBGHZ_ACTIVITY_PAYLOAD  16
+#define NRF24_DEVICE_PAYLOAD     11
+#define LOOP_MEASUREMENT_PAYLOAD 11
+#define PASSIVE_STATUS_PAYLOAD   3
+
+size_t flock_protocol_serialize_subghz_activity(
+    const FlockSubGhzActivity* activity,
+    uint8_t* buffer,
+    size_t buffer_size) {
+
+    if (!activity || !buffer || buffer_size < HEADER_SIZE + SUBGHZ_ACTIVITY_PAYLOAD) return 0;
+
+    write_header(buffer, FlockMsgTypeSubGhzActivity, SUBGHZ_ACTIVITY_PAYLOAD);
+    uint8_t* p = buffer + HEADER_SIZE;
+    *p++ = activity->probe_type;
+    p = put_u32(p, activity->frequency);
+    *p++ = (uint8_t)activity->rssi_avg;
+    *p++ = (uint8_t)activity->rssi_peak;
+    *p++ = activity->duty_pct > 100 ? 100 : activity->duty_pct;
+    p = put_u16(p, activity->burst_count);
+    p = put_u16(p, activity->burst_mean_ms);
+    p = put_u16(p, activity->burst_period_ms);
+    p = put_u16(p, activity->window_ms);
+    return (size_t)(p - buffer);
+}
+
+size_t flock_protocol_serialize_nrf24_device(
+    const FlockNrf24Device* device,
+    uint8_t* buffer,
+    size_t buffer_size) {
+
+    if (!device || !buffer || buffer_size < HEADER_SIZE + NRF24_DEVICE_PAYLOAD) return 0;
+
+    write_header(buffer, FlockMsgTypeNrf24Device, NRF24_DEVICE_PAYLOAD);
+    uint8_t* p = buffer + HEADER_SIZE;
+    memcpy(p, device->address, sizeof(device->address));
+    p += sizeof(device->address);
+    *p++ = device->address_len > 5 ? 5 : device->address_len;
+    *p++ = device->channel;
+    p = put_u16(p, device->packet_count);
+    *p++ = device->device_type;
+    *p++ = device->flags;
+    return (size_t)(p - buffer);
+}
+
+size_t flock_protocol_serialize_loop_measurement(
+    const FlockLoopMeasurement* measurement,
+    uint8_t* buffer,
+    size_t buffer_size) {
+
+    if (!measurement || !buffer || buffer_size < HEADER_SIZE + LOOP_MEASUREMENT_PAYLOAD) return 0;
+
+    write_header(buffer, FlockMsgTypeLoopMeasurement, LOOP_MEASUREMENT_PAYLOAD);
+    uint8_t* p = buffer + HEADER_SIZE;
+    p = put_u32(p, measurement->frequency_hz);
+    p = put_u32(p, measurement->edge_count);
+    p = put_u16(p, measurement->window_ms);
+    *p++ = measurement->stable ? 1 : 0;
+    return (size_t)(p - buffer);
+}
+
+size_t flock_protocol_serialize_passive_status(
+    const FlockPassiveStatus* status,
+    uint8_t* buffer,
+    size_t buffer_size) {
+
+    if (!status || !buffer || buffer_size < HEADER_SIZE + PASSIVE_STATUS_PAYLOAD) return 0;
+
+    write_header(buffer, FlockMsgTypePassiveStatus, PASSIVE_STATUS_PAYLOAD);
+    uint8_t* p = buffer + HEADER_SIZE;
+    *p++ = status->config_msg_type;
+    *p++ = status->probe_type;
+    *p++ = status->status;
+    return (size_t)(p - buffer);
+}

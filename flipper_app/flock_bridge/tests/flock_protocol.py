@@ -65,11 +65,19 @@ class FlockMessageType(IntEnum):
     SUBGHZ_CONFIG = 0x20
     IR_CONFIG = 0x21
     NRF24_CONFIG = 0x22
+    GPIO_LOOP_MEASURE = 0x23  # [enable u8][window_ms u16]
+    NFCV_CONFIG = 0x24        # [enable u8]
 
     # Scanner Status/Metadata Messages
     SUBGHZ_SCAN_STATUS = 0x40
     SUBGHZ_DECODED = 0x41
     PROBE_DONE = 0x42  # Active probe completed: payload = probe message type
+
+    # Passive listener results (Flipper -> phone)
+    SUBGHZ_ACTIVITY = 0x43
+    NRF24_DEVICE = 0x44
+    LOOP_MEASUREMENT = 0x45
+    PASSIVE_STATUS = 0x46  # Reply to every 0x20-0x24 config
 
     ERROR = 0xFF
 
@@ -82,6 +90,32 @@ class FlockErrorCode(IntEnum):
     BUSY = 0x04
     TIMEOUT = 0x05
     INVALID_PARAM = 0x06
+
+
+class SubGhzProbeType(IntEnum):
+    """probe_type of the Sub-GHz config (0x20). Never renumber."""
+    TPMS = 0
+    P25 = 1
+    LOJACK = 2
+    PAGER = 3
+    POWER_GRID = 4
+    CRANE = 5
+    ESL = 6
+    THERMAL = 7
+    LORAWAN = 8
+    BLIND_SPOTTER = 9
+    MIC_CHECK = 10
+    STOP = 0xFF
+
+
+class PassiveStatusCode(IntEnum):
+    LISTENING = 0
+    STOPPED = 1
+    FREQ_UNSUPPORTED = 2
+    HARDWARE_MISSING = 3
+    BUSY = 4
+    NOT_IMPLEMENTED = 5
+    INVALID_REQUEST = 6
 
 
 class WifiSecurityType(IntEnum):
@@ -482,6 +516,105 @@ class FlockSubGhzReplayPayload:
 
 
 # ============================================================================
+# Passive Listener Messages (all little-endian)
+# ============================================================================
+
+@dataclass
+class FlockSubGhzActivity:
+    """0x43: one measurement window on one frequency of an activity profile."""
+    probe_type: int = 0
+    frequency: int = 0
+    rssi_avg: int = -127
+    rssi_peak: int = -127
+    duty_pct: int = 0
+    burst_count: int = 0
+    burst_mean_ms: int = 0
+    burst_period_ms: int = 0  # 0 = no regular period found
+    window_ms: int = 0
+
+    FORMAT = '<BIbbBHHHH'
+    SIZE = 16
+
+    def pack(self) -> bytes:
+        return struct.pack(self.FORMAT, self.probe_type, self.frequency, self.rssi_avg,
+                           self.rssi_peak, min(self.duty_pct, 100), self.burst_count,
+                           self.burst_mean_ms, self.burst_period_ms, self.window_ms)
+
+    @classmethod
+    def unpack(cls, data: bytes) -> 'FlockSubGhzActivity':
+        if len(data) < cls.SIZE:
+            raise ValueError(f"Sub-GHz activity too short: {len(data)} < {cls.SIZE}")
+        return cls(*struct.unpack(cls.FORMAT, data[:cls.SIZE]))
+
+
+@dataclass
+class FlockNrf24Device:
+    """0x44: a device seen by the nRF24 sniffer."""
+    address: bytes = b'\x00' * 5
+    address_len: int = 5
+    channel: int = 0
+    packet_count: int = 0
+    device_type: int = 0  # 0 unknown, 1 Logitech Unifying, 2 Microsoft, 3 other HID
+    flags: int = 0        # bit0 = unencrypted keystrokes seen
+
+    FORMAT = '<5sBBHBB'
+    SIZE = 11
+
+    def pack(self) -> bytes:
+        return struct.pack(self.FORMAT, self.address[:5].ljust(5, b'\x00'),
+                           min(self.address_len, 5), self.channel, self.packet_count,
+                           self.device_type, self.flags)
+
+    @classmethod
+    def unpack(cls, data: bytes) -> 'FlockNrf24Device':
+        if len(data) < cls.SIZE:
+            raise ValueError(f"nRF24 device too short: {len(data)} < {cls.SIZE}")
+        return cls(*struct.unpack(cls.FORMAT, data[:cls.SIZE]))
+
+
+@dataclass
+class FlockLoopMeasurement:
+    """0x45: one inductive-loop measurement window."""
+    frequency_hz: int = 0
+    edge_count: int = 0
+    window_ms: int = 0
+    stable: int = 0
+
+    FORMAT = '<IIHB'
+    SIZE = 11
+
+    def pack(self) -> bytes:
+        return struct.pack(self.FORMAT, self.frequency_hz, self.edge_count,
+                           self.window_ms, 1 if self.stable else 0)
+
+    @classmethod
+    def unpack(cls, data: bytes) -> 'FlockLoopMeasurement':
+        if len(data) < cls.SIZE:
+            raise ValueError(f"Loop measurement too short: {len(data)} < {cls.SIZE}")
+        return cls(*struct.unpack(cls.FORMAT, data[:cls.SIZE]))
+
+
+@dataclass
+class FlockPassiveStatus:
+    """0x46: reply to a passive config message (0x20-0x24)."""
+    config_msg_type: int = 0
+    probe_type: int = 0  # 0x20: its probe_type; other configs: 0
+    status: int = 0      # PassiveStatusCode
+
+    FORMAT = '<BBB'
+    SIZE = 3
+
+    def pack(self) -> bytes:
+        return struct.pack(self.FORMAT, self.config_msg_type, self.probe_type, self.status)
+
+    @classmethod
+    def unpack(cls, data: bytes) -> 'FlockPassiveStatus':
+        if len(data) < cls.SIZE:
+            raise ValueError(f"Passive status too short: {len(data)} < {cls.SIZE}")
+        return cls(*struct.unpack(cls.FORMAT, data[:cls.SIZE]))
+
+
+# ============================================================================
 # Protocol Encoder/Decoder
 # ============================================================================
 
@@ -563,6 +696,53 @@ class FlockProtocol:
         payload = FlockSubGhzReplayPayload(frequency=frequency, data=data,
                                            repeat_count=repeat_count)
         return FlockProtocol.create_message(FlockMessageType.SUBGHZ_REPLAY_TX, payload.pack())
+
+    @staticmethod
+    def create_subghz_config(probe_type: int, frequency: int = 0, modulation: int = 0) -> bytes:
+        """Create a Sub-GHz listener config (0x20). probe_type 0xFF stops the listener."""
+        payload = struct.pack('<BIB', probe_type & 0xFF, frequency, modulation)
+        return FlockProtocol.create_message(FlockMessageType.SUBGHZ_CONFIG, payload)
+
+    @staticmethod
+    def create_ir_config(detect_opticom: bool = True) -> bytes:
+        """Create an IR listener config (0x21). False stops the listener."""
+        return FlockProtocol.create_message(
+            FlockMessageType.IR_CONFIG, struct.pack('<B', 1 if detect_opticom else 0))
+
+    @staticmethod
+    def create_nrf24_config(promiscuous: bool = True) -> bytes:
+        """Create an nRF24 sniffer config (0x22). False stops the sniffer."""
+        return FlockProtocol.create_message(
+            FlockMessageType.NRF24_CONFIG, struct.pack('<B', 1 if promiscuous else 0))
+
+    @staticmethod
+    def create_gpio_loop_measure(enable: bool = True, window_ms: int = 500) -> bytes:
+        """Create a loop measurement config (0x23). window_ms is limited to 100-2000."""
+        window = min(max(window_ms, 100), 2000)
+        return FlockProtocol.create_message(
+            FlockMessageType.GPIO_LOOP_MEASURE, struct.pack('<BH', 1 if enable else 0, window))
+
+    @staticmethod
+    def create_nfcv_config(enable: bool = True) -> bytes:
+        """Create an NFC-V config (0x24)."""
+        return FlockProtocol.create_message(
+            FlockMessageType.NFCV_CONFIG, struct.pack('<B', 1 if enable else 0))
+
+    @staticmethod
+    def parse_subghz_activity(payload: bytes) -> FlockSubGhzActivity:
+        return FlockSubGhzActivity.unpack(payload)
+
+    @staticmethod
+    def parse_nrf24_device(payload: bytes) -> FlockNrf24Device:
+        return FlockNrf24Device.unpack(payload)
+
+    @staticmethod
+    def parse_loop_measurement(payload: bytes) -> FlockLoopMeasurement:
+        return FlockLoopMeasurement.unpack(payload)
+
+    @staticmethod
+    def parse_passive_status(payload: bytes) -> FlockPassiveStatus:
+        return FlockPassiveStatus.unpack(payload)
 
     @staticmethod
     def create_error(error_code: FlockErrorCode, message: str = "") -> bytes:
