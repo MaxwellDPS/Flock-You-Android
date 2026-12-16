@@ -15,9 +15,8 @@ package com.flockyou.shannon.sdm
  * - Silent SMS (Type 0): Used by law enforcement to ping device location without
  *   user notification. Decoded structurally from LTE EMM Downlink NAS Transport
  *   (CP-DATA -> RP-DATA -> SMS-DELIVER TP-PID); see [checkForSilentSms].
- * - Forced 2G redirect: NOT detected. RRC is ASN.1 UPER (bit-packed), which this parser
- *   does not decode, and RRC records are not requested from the modem. Downgrades to 2G
- *   are still detected by CellularMonitor from the serving-cell RAT.
+ * - Forced 2G redirect and the radio-link security mode command are RRC messages, decoded
+ *   by [LteRrcParser], not here.
  * - Authentication anomalies: Malformed RAND/AUTN parameters
  * - Messages that end or refuse a connection (attach / TAU / service / registration reject,
  *   network-initiated detach): never an anomaly alone, used by [com.flockyou.shannon.ShannonAnomalyRules]
@@ -635,7 +634,9 @@ sealed class NasSignalingEvent {
         val cipherAlgorithm: CipherAlgorithm,
         val integrityAlgorithm: IntegrityAlgorithm?,
         val authType: AuthType,
-        override val isDownlink: Boolean
+        override val isDownlink: Boolean,
+        /** NAS, or the radio link's own (RRC) security mode command */
+        val layer: SecurityLayer = SecurityLayer.NAS
     ) : NasSignalingEvent()
 
     /**
@@ -668,7 +669,9 @@ sealed class NasSignalingEvent {
         override val timestamp: Long,
         override val wallClockMs: Long,
         val sourceRat: String,
-        override val isDownlink: Boolean
+        override val isDownlink: Boolean,
+        /** RRC release cause that came with the redirect, e.g. "other"; null when not known */
+        val releaseCause: String? = null
     ) : NasSignalingEvent()
 
     /**

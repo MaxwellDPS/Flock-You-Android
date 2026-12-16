@@ -174,7 +174,8 @@ class SdmFrameParserTest {
         assertTrue(frame(SdmFrameParser.GROUP_COMMON, 0x06).isSignalingFrame)
         assertTrue(frame(SdmFrameParser.GROUP_COMMON, 0x09).isSignalingFrame)
         assertFalse(frame(SdmFrameParser.GROUP_LTE, 0x5F).isSignalingFrame) // ESM
-        assertFalse(frame(SdmFrameParser.GROUP_LTE, 0x52).isSignalingFrame) // RRC OTA
+        assertTrue(frame(SdmFrameParser.GROUP_LTE, 0x52).isSignalingFrame) // RRC OTA
+        assertFalse(frame(SdmFrameParser.GROUP_LTE, 0x54).isSignalingFrame) // chunked RRC: never seen on the 5400
         assertFalse(frame(SdmFrameParser.GROUP_COMMON, 0x00).isSignalingFrame)
         assertFalse(frame(SdmFrameParser.GROUP_CONTROL, 0x01).isSignalingFrame)
     }
@@ -330,8 +331,8 @@ class SdmFrameParserTest {
         val common = frames.single { it.command == 0x10 }.payload
         assertEquals(listOf(0x03, 0x06, 0x09), enabled(common))
 
-        // LTE select (0x20): deselect all, then EMM message (0x5A) only
-        assertEquals(listOf(0x5A), enabled(frames.single { it.command == 0x20 }.payload))
+        // LTE select (0x20): deselect all, then RRC messages (0x52) and EMM messages (0x5A) only
+        assertEquals(listOf(0x52, 0x5A), enabled(frames.single { it.command == 0x20 }.payload))
         for (other in listOf(0x30, 0x40, 0x44)) {
             assertTrue(enabled(frames.single { it.command == other }.payload).isEmpty())
         }

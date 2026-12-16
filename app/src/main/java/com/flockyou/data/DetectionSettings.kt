@@ -55,10 +55,7 @@ enum class CellularPattern(val displayName: String, val description: String, val
     SDM_NULL_CIPHER("SDM Null Cipher", "Modem-level: the network switched encryption or integrity protection off", true),
     SDM_IMSI_PAGING("SDM Identity Request", "Modem-level: the network asked for the IMSI, or for the IMEI before encryption", true),
     SDM_SILENT_SMS("SDM Silent SMS", "Modem-level silent SMS (Type 0) detection", true),
-    // Not produced yet: a redirect is an RRC message and the app decodes NAS only. Kept so
-    // stored settings and presets stay valid; the description says so in the settings list.
-    // A forced move to 2G is still caught by ENCRYPTION_DOWNGRADE from the serving cell.
-    SDM_FORCED_2G("SDM Forced 2G", "Not available yet: needs radio-layer (RRC) decoding. A forced move to 2G is still caught by Encryption Downgrade", true),
+    SDM_FORCED_2G("SDM Forced 2G", "Modem-level: the network released a 4G connection with a redirect to 2G", true),
     SDM_AUTH_ANOMALY("SDM Auth Anomaly", "Modem-level authentication parameter anomaly", true)
 }
 
