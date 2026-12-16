@@ -58,7 +58,7 @@ faults to retry with backoff.
 ## Start
 
 ```
-C: START channels=2412,2437,2462,5180 dwell_ms=250 snaplen=256
+C: START channels=2412,2437,2462,5180 dwell_ms=250 snaplen=2048
 S: OK
 S: <pcap stream, until the connection closes>
 ```
@@ -68,6 +68,9 @@ S: <pcap stream, until the connection closes>
   The app sends the empty list.
 - `dwell_ms`: time per channel, 50..5000.
 - `snaplen`: bytes kept per frame including the radiotap header, 128..4096.
+  The app sends 2048 so beacons and probe responses arrive whole: with 256, long beacons
+  lost their RSN element and trailing vendor elements. A beacon that is still cut off and
+  has the privacy bit set is reported as encrypted with an unknown scheme (`[RSN?]`), not WEP.
 - On `START` the daemon takes the chip from the WiFi framework and enters monitor mode: it
   saves the WiFi and scan-always state, switches both off, and restores them later. The app
   never toggles WiFi itself. WiFi connectivity stops; scanning has priority over WiFi data.
