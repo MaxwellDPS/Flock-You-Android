@@ -113,21 +113,21 @@ class ProbeRunDaoTest {
         val run = androidTestRun("bounds")
         repository.createPending(run, ProbeRunStorage.DURABLE_REQUIRED)
         val identity = ProbeLiveIdentity.from(run)
-        repeat(32) { index ->
+        repeat(ProbeRun.MAX_AUTOMATED_OBSERVATIONS) { index ->
             assertEquals(ProbeObservationAcceptance.ACCEPTED, repository.appendObservation(
-                run.id, identity, androidTestObservation(run.id, "obs-$index", 10 + index.toLong(), 128)
+                run.id, identity, androidTestObservation(run.id, "obs-$index", 10 + index.toLong(), 115)
             ))
         }
         assertEquals(ProbeObservationAcceptance.DROPPED, repository.appendObservation(
             run.id, identity, androidTestObservation(run.id, "overflow", 100, 1)
         ))
         assertEquals(ProbeObservationAcceptance.DUPLICATE, repository.appendObservation(
-            run.id, identity, androidTestObservation(run.id, "obs-0", 101, 128)
+            run.id, identity, androidTestObservation(run.id, "obs-0", 101, 115)
         ))
         var snapshot = repository.getRunSnapshot(run.id)!!
-        assertEquals(32, snapshot.observations.size)
-        assertEquals(32, snapshot.run.observationCount)
-        assertEquals(4096, snapshot.run.observationPayloadBytes)
+        assertEquals(31, snapshot.observations.size)
+        assertEquals(31, snapshot.run.observationCount)
+        assertEquals(31 * 115, snapshot.run.observationPayloadBytes)
         assertTrue(snapshot.run.observationsDropped)
 
         assertTrue(repository.finish(run.id, identity, ProbeTerminal.complete("no effect required"), 200))
@@ -148,7 +148,9 @@ class ProbeRunDaoTest {
         assertEquals(202L, snapshot.run.effectObservedAtMs)
         assertNull(snapshot.run.transmittedAtMs)
         assertNull(snapshot.run.completionAckAtMs)
-        assertEquals(32, snapshot.observations.size) // 32 cap means the operator record is dropped.
+        // One slot is reserved for the operator record, so it is stored on a full run.
+        assertEquals(32, snapshot.observations.size)
+        assertTrue(snapshot.observations.any { it.kind == ProbeObservationKind.OPERATOR_EFFECT })
         assertTrue(snapshot.run.observationsDropped)
     }
 
