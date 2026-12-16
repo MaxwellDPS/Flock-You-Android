@@ -28,6 +28,7 @@ private const val RAW_FIELDS_INITIAL_ROWS = 50
  * Generic advanced-mode fallback: renders every field as a mono [KeyValueRow], so a key without a bespoke row is
  * never lost. Typically placed inside a [TechnicalDetailsSection].
  *
+ * @param initiallyExpanded false for a dump that sits under a visual summary of the same data
  * @param excludeKeys keys (and their descendants, `key.x` / `key[0]`) that already have a bespoke row on the same
  *   screen. Nothing else is filtered.
  *
@@ -39,7 +40,8 @@ fun RawFieldsSection(
     fields: List<RawField>,
     modifier: Modifier = Modifier,
     title: String = "All fields",
-    excludeKeys: Set<String> = emptySet()
+    excludeKeys: Set<String> = emptySet(),
+    initiallyExpanded: Boolean = true
 ) {
     val shown = remember(fields, excludeKeys) { fields.excludingKeys(excludeKeys) }
     var showAll by rememberSaveable { mutableStateOf(false) }
@@ -48,7 +50,7 @@ fun RawFieldsSection(
     ExpandableSection(
         title = title,
         modifier = modifier,
-        initiallyExpanded = true,
+        initiallyExpanded = initiallyExpanded,
         icon = Icons.Filled.DataObject,
         badge = shown.size.toString()
     ) {
@@ -79,10 +81,11 @@ fun RawFieldsSection(
     map: Map<String, Any?>,
     modifier: Modifier = Modifier,
     title: String = "All fields",
-    excludeKeys: Set<String> = emptySet()
+    excludeKeys: Set<String> = emptySet(),
+    initiallyExpanded: Boolean = true
 ) {
     val fields = remember(map) { flattenRawFields(map) }
-    RawFieldsSection(fields = fields, modifier = modifier, title = title, excludeKeys = excludeKeys)
+    RawFieldsSection(fields = fields, modifier = modifier, title = title, excludeKeys = excludeKeys, initiallyExpanded = initiallyExpanded)
 }
 
 /**
@@ -98,10 +101,11 @@ fun RawFieldsSection(
     obj: Any?,
     modifier: Modifier = Modifier,
     title: String = "All fields",
-    excludeKeys: Set<String> = emptySet()
+    excludeKeys: Set<String> = emptySet(),
+    initiallyExpanded: Boolean = true
 ) {
     val fields = remember(obj) { flattenRawFields(obj) }
-    RawFieldsSection(fields = fields, modifier = modifier, title = title, excludeKeys = excludeKeys)
+    RawFieldsSection(fields = fields, modifier = modifier, title = title, excludeKeys = excludeKeys, initiallyExpanded = initiallyExpanded)
 }
 
 // region Previews

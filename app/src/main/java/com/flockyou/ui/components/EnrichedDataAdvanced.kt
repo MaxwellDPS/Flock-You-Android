@@ -8,21 +8,21 @@ import java.util.Locale
 /*
  * Advanced-mode rows of the "Enriched Analysis" section (manifest 3f and 15a).
  *
- * [enrichedAdvancedRows] is pure (no Android imports) so the per-subtype row lists can be unit tested. The
- * composable [EnrichedDataTechnicalDetails] renders them and then always ends with a [RawFieldsSection] over the
- * whole enriched object, so any field without a bespoke row here is still shown. Nothing is filtered.
+ * [enrichedAdvancedRows] is pure (no Android imports): the per-subtype value list, kept as the contract of what the
+ * panel must show. [EnrichedDataTechnicalDetails] draws the same values visually ([enrichedTechGroups]) and ends
+ * with a folded [RawFieldsSection] over the whole enriched object. Nothing is filtered.
  */
 
 /**
- * Advanced-only "Technical details" block of [EnrichedDataSection]: the labelled rows from [enrichedAdvancedRows],
- * then every enriched field as a raw fallback. Renders nothing in simple mode.
+ * Advanced-only "Technical details" block of [EnrichedDataSection]: the [enrichedTechGroups] gauges, flags and
+ * tiles, then every enriched field as a folded raw fallback. Renders nothing in simple mode.
  */
 @Composable
 internal fun EnrichedDataTechnicalDetails(enrichedData: EnrichedDetectorData) {
-    val rows = remember(enrichedData) { enrichedAdvancedRows(enrichedData) }
-    TechnicalDetailsSection(visibleInSimpleMode = false) {
-        rows.forEach { row -> KeyValueRow(label = row.key, value = row.value) }
-        RawFieldsSection(obj = enrichedData, title = "All enriched fields")
+    val groups = remember(enrichedData) { enrichedTechGroups(enrichedData) }
+    TechnicalDetailsSection(visibleInSimpleMode = false, subtitle = "Every measurement behind this analysis") {
+        com.flockyou.ui.components.viz.TechGroups(groups)
+        RawFieldsSection(obj = enrichedData, title = "All enriched fields", initiallyExpanded = false)
     }
 }
 
@@ -55,58 +55,58 @@ private fun cellularRows(data: EnrichedDetectorData.Cellular): List<RawField> {
     val a = data.analysis
     return rows {
         add("IMSI catcher score", "${a.imsiCatcherScore}/100")
-        add("Encryption chain", listText(a.encryptionDowngradeChain, " -> "))
-        add("Downgrade with signal spike", yesNo(a.downgradeWithSignalSpike))
-        add("Downgrade with new tower", yesNo(a.downgradeWithNewTower))
-        add("Encryption downgraded", yesNo(a.encryptionDowngraded))
+        add("Encryption chain", enrichedList(a.encryptionDowngradeChain, " -> "))
+        add("Downgrade with signal spike", enrichedYesNo(a.downgradeWithSignalSpike))
+        add("Downgrade with new tower", enrichedYesNo(a.downgradeWithNewTower))
+        add("Encryption downgraded", enrichedYesNo(a.encryptionDowngraded))
         add("Current encryption", a.currentEncryption.displayName)
         add("Previous encryption", a.previousEncryption?.displayName)
         add("Vulnerability note", a.vulnerabilityNote)
         add("Network generation change", a.networkGenerationChange)
-        add("LAC/TAC changed", yesNo(a.lacTacChanged))
-        add("Operator changed", yesNo(a.operatorChanged))
-        add("Roaming", yesNo(a.isRoaming))
+        add("LAC/TAC changed", enrichedYesNo(a.lacTacChanged))
+        add("Operator changed", enrichedYesNo(a.operatorChanged))
+        add("Roaming", enrichedYesNo(a.isRoaming))
         add("Signal", "${a.currentSignalDbm} dBm (${a.signalQuality})")
         add("Signal delta", "${a.signalDeltaDbm} dB")
-        add("Signal spike detected", yesNo(a.signalSpikeDetected))
+        add("Signal spike detected", enrichedYesNo(a.signalSpikeDetected))
         add("Distance moved", "%.1f m".format(Locale.US, a.distanceMeters))
         add("Speed", "%.1f km/h".format(Locale.US, a.speedKmh))
         add("Movement type", a.movementType.displayName)
-        add("Movement known", yesNo(a.movementKnown))
-        add("Impossible speed", yesNo(a.impossibleSpeed))
+        add("Movement known", enrichedYesNo(a.movementKnown))
+        add("Impossible speed", enrichedYesNo(a.impossibleSpeed))
         add("Time between samples", enrichedDuration(a.timeBetweenSamplesMs))
         add("Cell trust", "${a.cellTrustScore}/100")
         add("Cell seen count", a.cellSeenCount.toString())
-        add("In familiar area", yesNo(a.isInFamiliarArea))
+        add("In familiar area", enrichedYesNo(a.isInFamiliarArea))
         add("Nearby trusted cells", a.nearbyTrustedCells.toString())
         add("Cell age", enrichedDuration(a.cellAgeSeconds * 1000L))
-        add("False positive likelihood", percent(a.falsePositiveLikelihood))
-        add("False positive indicators", listText(a.fpIndicators))
-        add("Likely normal handoff", yesNo(a.isLikelyNormalHandoff))
-        add("Likely carrier behaviour", yesNo(a.isLikelyCarrierBehavior))
-        add("Likely edge coverage", yesNo(a.isLikelyEdgeCoverage))
-        add("Likely 5G beam steering", yesNo(a.isLikely5gBeamSteering))
+        add("False positive likelihood", enrichedPercent(a.falsePositiveLikelihood))
+        add("False positive indicators", enrichedList(a.fpIndicators))
+        add("Likely normal handoff", enrichedYesNo(a.isLikelyNormalHandoff))
+        add("Likely carrier behaviour", enrichedYesNo(a.isLikelyCarrierBehavior))
+        add("Likely edge coverage", enrichedYesNo(a.isLikelyEdgeCoverage))
+        add("Likely 5G beam steering", enrichedYesNo(a.isLikely5gBeamSteering))
     }
 }
 
 private fun gnssRows(data: EnrichedDetectorData.Gnss): List<RawField> {
     val a = data.analysis
     return rows {
-        add("Expected constellations", listText(a.expectedConstellations.map { it.displayName }))
-        add("Observed constellations", listText(a.observedConstellations.map { it.displayName }))
-        add("Missing constellations", listText(a.missingConstellations.map { it.displayName }))
-        add("Unexpected constellation", yesNo(a.unexpectedConstellation))
+        add("Expected constellations", enrichedList(a.expectedConstellations.map { it.displayName }))
+        add("Observed constellations", enrichedList(a.observedConstellations.map { it.displayName }))
+        add("Missing constellations", enrichedList(a.missingConstellations.map { it.displayName }))
+        add("Unexpected constellation", enrichedYesNo(a.unexpectedConstellation))
         add("Constellation match score", "${a.constellationMatchScore}/100")
         add("Historical C/N0 mean", "%.2f dB-Hz".format(Locale.US, a.historicalCn0Mean))
         add("Historical C/N0 std dev", "%.2f dB-Hz".format(Locale.US, a.historicalCn0StdDev))
         add("Current C/N0 mean", "%.2f dB-Hz".format(Locale.US, a.currentCn0Mean))
         add("C/N0 variance", "%.3f".format(Locale.US, a.cn0Variance))
         add("C/N0 deviation", "%.2f sigma".format(Locale.US, a.cn0DeviationSigmas))
-        add("C/N0 anomalous", yesNo(a.cn0Anomalous))
-        add("C/N0 too uniform", yesNo(a.cn0TooUniform))
+        add("C/N0 anomalous", enrichedYesNo(a.cn0Anomalous))
+        add("C/N0 too uniform", enrichedYesNo(a.cn0TooUniform))
         add("Cumulative clock drift", "${a.cumulativeDriftNs} ns")
         add("Drift trend", a.driftTrend.displayName)
-        add("Drift anomalous", yesNo(a.driftAnomalous))
+        add("Drift anomalous", enrichedYesNo(a.driftAnomalous))
         add("Max drift in window", "${a.maxDriftInWindowNs} ns")
         add("Drift jumps", a.driftJumpCount.toString())
         add("Geometry score", "%.2f".format(Locale.US, a.geometryScore))
@@ -116,26 +116,26 @@ private fun gnssRows(data: EnrichedDetectorData.Gnss): List<RawField> {
         add("Uniformity score", "%.2f".format(Locale.US, a.uniformityScore))
         add("Signal spikes", a.signalSpikeCount.toString())
         add("Signal drops", a.signalDropCount.toString())
-        add("Spoofing likelihood", percent(a.spoofingLikelihood))
-        add("Jamming likelihood", percent(a.jammingLikelihood))
-        add("Spoofing indicators", listText(a.spoofingIndicators))
-        add("Jamming indicators", listText(a.jammingIndicators))
+        add("Spoofing likelihood", enrichedPercent(a.spoofingLikelihood))
+        add("Jamming likelihood", enrichedPercent(a.jammingLikelihood))
+        add("Spoofing indicators", enrichedList(a.spoofingIndicators))
+        add("Jamming indicators", enrichedList(a.jammingIndicators))
         add("Cross-constellation count", a.crossConstellationCount.toString())
-        add("Cross-constellation consistent", yesNo(a.crossConstellationConsistent))
-        add("All constellations identical signals", yesNo(a.allConstellationsIdenticalSignals))
+        add("Cross-constellation consistent", enrichedYesNo(a.crossConstellationConsistent))
+        add("All constellations identical signals", enrichedYesNo(a.allConstellationsIdenticalSignals))
         add("Cross-constellation spoofing adjustment", "%+.1f".format(Locale.US, a.crossConstellationSpoofingAdjustment))
-        add("False positive likelihood", percent(a.falsePositiveLikelihood))
-        add("False positive indicators", listText(a.fpIndicators))
-        add("Likely normal operation", yesNo(a.isLikelyNormalOperation))
-        add("Likely urban multipath", yesNo(a.isLikelyUrbanMultipath))
-        add("Likely indoor signal loss", yesNo(a.isLikelyIndoorSignalLoss))
+        add("False positive likelihood", enrichedPercent(a.falsePositiveLikelihood))
+        add("False positive indicators", enrichedList(a.fpIndicators))
+        add("Likely normal operation", enrichedYesNo(a.isLikelyNormalOperation))
+        add("Likely urban multipath", enrichedYesNo(a.isLikelyUrbanMultipath))
+        add("Likely indoor signal loss", enrichedYesNo(a.isLikelyIndoorSignalLoss))
         add("Satellites visible", a.totalSatellitesVisible.toString())
         add("Satellites used in fix", a.satellitesUsedInFix.toString())
-        add("Has fix", yesNo(a.hasFix))
+        add("Has fix", enrichedYesNo(a.hasFix))
         add("HDOP", a.hdop?.let { "%.2f".format(Locale.US, it) })
         add("PDOP", a.pdop?.let { "%.2f".format(Locale.US, it) })
         add("Environment", a.environmentType)
-        add("Environment confidence", percent(a.environmentConfidence * 100f))
+        add("Environment confidence", enrichedPercent(a.environmentConfidence * 100f))
         add("Environment guidance", a.environmentGuidance)
     }
 }
@@ -152,7 +152,7 @@ private fun ultrasonicRows(data: EnrichedDetectorData.Ultrasonic): List<RawField
         add("Amplitude variance", "%.2f".format(Locale.US, a.amplitudeVariance))
         add("Amplitude profile", a.amplitudeProfile.displayName)
         add("Matched source", "${a.matchedSource.displayName} (${a.matchedSource.company})")
-        add("Source confidence", percent(a.sourceConfidence))
+        add("Source confidence", enrichedPercent(a.sourceConfidence))
         add("Source category", a.sourceCategory.displayName)
         add("Noise floor", "%.1f dB".format(Locale.US, a.noiseFloorDb))
         add("SNR", "%.1f dB".format(Locale.US, a.snrDb))
@@ -161,18 +161,18 @@ private fun ultrasonicRows(data: EnrichedDetectorData.Ultrasonic): List<RawField
         add("Total detections", a.totalDetectionCount.toString())
         add("Persistence score", "%.2f".format(Locale.US, a.persistenceScore))
         add("Detection duration", enrichedDuration(a.detectionDurationMs))
-        add("Following user", yesNo(a.followingUser))
-        add("Following across locations", yesNo(a.isFollowingAcrossLocations))
-        add("Tracking likelihood", percent(a.trackingLikelihood))
-        add("Risk indicators", listText(a.riskIndicators))
-        add("False positive likelihood", percent(a.falsePositiveLikelihood))
-        add("False positive indicators", listText(a.fpIndicators))
+        add("Following user", enrichedYesNo(a.followingUser))
+        add("Following across locations", enrichedYesNo(a.isFollowingAcrossLocations))
+        add("Tracking likelihood", enrichedPercent(a.trackingLikelihood))
+        add("Risk indicators", enrichedList(a.riskIndicators))
+        add("False positive likelihood", enrichedPercent(a.falsePositiveLikelihood))
+        add("False positive indicators", enrichedList(a.fpIndicators))
         add("Concurrent beacons", a.concurrentBeaconCount.toString())
-        add("Likely ambient noise", yesNo(a.isLikelyAmbientNoise))
-        add("Likely device artifact", yesNo(a.isLikelyDeviceArtifact))
+        add("Likely ambient noise", enrichedYesNo(a.isLikelyAmbientNoise))
+        add("Likely device artifact", enrichedYesNo(a.isLikelyDeviceArtifact))
         add("Frequency stability", "%.1f Hz".format(Locale.US, a.frequencyStabilityHz))
-        add("Frequency stable", yesNo(a.isFrequencyStable))
-        add("Known modulation pattern", yesNo(a.hasKnownModulationPattern))
+        add("Frequency stable", enrichedYesNo(a.isFrequencyStable))
+        add("Known modulation pattern", enrichedYesNo(a.hasKnownModulationPattern))
         add("Modulation pattern type", a.modulationPatternType)
     }
 }
@@ -185,53 +185,53 @@ private fun wifiFollowingRows(data: EnrichedDetectorData.WifiFollowing): List<Ra
         add("Average time between sightings", enrichedDuration(a.avgTimeBetweenSightingsMs))
         add("Time pattern", a.timePattern.displayName)
         add("Tracking duration", enrichedDuration(a.trackingDurationMs))
-        add("Path correlation", percent(a.pathCorrelation * 100f))
-        add("Leads user", yesNo(a.leadsUser))
+        add("Path correlation", enrichedPercent(a.pathCorrelation * 100f))
+        add("Leads user", enrichedYesNo(a.leadsUser))
         add("Lag time", a.lagTimeMs?.let { enrichedDuration(it) })
         add("Total distance travelled", "%.0f m".format(Locale.US, a.totalDistanceTraveledMeters))
         add("Average signal", "${a.avgSignalStrength} dBm")
-        add("Signal consistency", percent(a.signalConsistency * 100f))
+        add("Signal consistency", enrichedPercent(a.signalConsistency * 100f))
         add("Signal trend", a.signalTrend.displayName)
         add("Signal variance", "%.2f".format(Locale.US, a.signalVariance))
-        add("Likely mobile", yesNo(a.likelyMobile))
-        add("Vehicle-mounted", yesNo(a.vehicleMounted))
-        add("Possible foot surveillance", yesNo(a.possibleFootSurveillance))
-        add("Following confidence", percent(a.followingConfidence))
+        add("Likely mobile", enrichedYesNo(a.likelyMobile))
+        add("Vehicle-mounted", enrichedYesNo(a.vehicleMounted))
+        add("Possible foot surveillance", enrichedYesNo(a.possibleFootSurveillance))
+        add("Following confidence", enrichedPercent(a.followingConfidence))
         add("Following duration", enrichedDuration(a.followingDurationMs))
-        add("Risk indicators", listText(a.riskIndicators))
-        add("False positive likelihood", percent(a.falsePositiveLikelihood))
-        add("False positive indicators", listText(a.fpIndicators))
-        add("Likely neighbour network", yesNo(a.isLikelyNeighborNetwork))
-        add("Likely mobile hotspot", yesNo(a.isLikelyMobileHotspot))
-        add("Likely commuter device", yesNo(a.isLikelyCommuterDevice))
-        add("Likely public transit", yesNo(a.isLikelyPublicTransit))
+        add("Risk indicators", enrichedList(a.riskIndicators))
+        add("False positive likelihood", enrichedPercent(a.falsePositiveLikelihood))
+        add("False positive indicators", enrichedList(a.fpIndicators))
+        add("Likely neighbour network", enrichedYesNo(a.isLikelyNeighborNetwork))
+        add("Likely mobile hotspot", enrichedYesNo(a.isLikelyMobileHotspot))
+        add("Likely commuter device", enrichedYesNo(a.isLikelyCommuterDevice))
+        add("Likely public transit", enrichedYesNo(a.isLikelyPublicTransit))
     }
 }
 
 private fun satelliteRows(data: EnrichedDetectorData.Satellite): List<RawField> = rows {
     add("Detector type", data.detectorType)
-    add("Timestamp", timestamp(data.timestamp))
+    add("Timestamp", enrichedTimestamp(data.timestamp))
     if (data.metadata.isEmpty()) add("Metadata", "none")
     data.metadata.forEach { (key, value) -> add("Metadata: $key", value) }
     if (data.signalCharacteristics.isEmpty()) add("Signal characteristics", "none")
     data.signalCharacteristics.forEach { (key, value) -> add("Signal: $key", value) }
-    add("Risk indicators", listText(data.riskIndicators))
+    add("Risk indicators", enrichedList(data.riskIndicators))
 }
 
 private fun rfEnvironmentRows(data: EnrichedDetectorData.RfEnvironment): List<RawField> = rows {
     add("Anomaly type", data.anomalyType)
     add("Anomaly confidence", data.anomalyConfidence)
     add("Anomaly description", data.anomalyDescription)
-    add("Contributing factors", listText(data.contributingFactors))
+    add("Contributing factors", enrichedList(data.contributingFactors))
     add("RF threat score", "${data.rfThreatScore}/100")
     add("Total networks", data.totalNetworks.toString())
     add("Hidden networks", data.hiddenNetworkCount.toString())
     add("Average signal", "${data.avgSignalStrength} dBm")
     add("Signal variance", "%.2f".format(Locale.US, data.signalVariance))
-    add("Suspicious patterns", listText(data.suspiciousPatterns))
-    add("Based on Wi-Fi proxy data", yesNo(data.isWifiProxyBased))
-    add("False positive likelihood", percent(data.falsePositiveLikelihood))
-    add("False positive indicators", listText(data.fpIndicators))
+    add("Suspicious patterns", enrichedList(data.suspiciousPatterns))
+    add("Based on Wi-Fi proxy data", enrichedYesNo(data.isWifiProxyBased))
+    add("False positive likelihood", enrichedPercent(data.falsePositiveLikelihood))
+    add("False positive indicators", enrichedList(data.fpIndicators))
 
     val s = data.environmentStatus
     if (s == null) {
@@ -241,12 +241,12 @@ private fun rfEnvironmentRows(data: EnrichedDetectorData.RfEnvironment): List<Ra
         add("Environment: 2.4 / 5 / 6 GHz", "${s.band24GHz} / ${s.band5GHz} / ${s.band6GHz}")
         add("Environment: average signal", "${s.averageSignalStrength} dBm")
         add("Environment: noise level", s.noiseLevel.displayName)
-        add("Environment: jammer suspected", yesNo(s.jammerSuspected))
+        add("Environment: jammer suspected", enrichedYesNo(s.jammerSuspected))
         add("Environment: drones", s.dronesDetected.toString())
         add("Environment: surveillance cameras", s.surveillanceCameras.toString())
         add("Environment: channel congestion", s.channelCongestion.displayName)
         add("Environment: risk", s.environmentRisk.displayName)
-        add("Environment: last scan", timestamp(s.lastScanTime))
+        add("Environment: last scan", enrichedTimestamp(s.lastScanTime))
     }
 
     val h = data.hiddenNetworkAnalysis
@@ -255,20 +255,20 @@ private fun rfEnvironmentRows(data: EnrichedDetectorData.RfEnvironment): List<Ra
     } else {
         add("Hidden: average signal", "${h.hiddenAvgSignalStrength} dBm")
         add("Hidden: visible average signal", "${h.visibleAvgSignalStrength} dBm")
-        add("Hidden: stronger than visible", yesNo(h.hiddenSignalStrongerThanVisible))
+        add("Hidden: stronger than visible", enrichedYesNo(h.hiddenSignalStrongerThanVisible))
         add("Hidden: signal variance", "%.2f".format(Locale.US, h.hiddenSignalVariance))
         add("Hidden: signal clusters", h.signalClusterCount.toString())
         add("Hidden: 2.4 / 5 / 6 GHz", "${h.hiddenBand24Count} / ${h.hiddenBand5Count} / ${h.hiddenBand6Count}")
         add("Hidden: predominant band", h.predominantBand)
-        add("Hidden: channel distribution", mapText(h.hiddenChannelDistribution))
-        add("Hidden: channel concentration", yesNo(h.channelConcentration))
-        add("Hidden: OUI distribution", mapText(h.hiddenOuiDistribution))
+        add("Hidden: channel distribution", enrichedMap(h.hiddenChannelDistribution))
+        add("Hidden: channel concentration", enrichedYesNo(h.channelConcentration))
+        add("Hidden: OUI distribution", enrichedMap(h.hiddenOuiDistribution))
         add("Hidden: shared OUI count", h.sharedOuiCount.toString())
         add("Hidden: surveillance vendor OUIs", h.knownSurveillanceOuiCount.toString())
         add("Hidden: unique OUIs", h.uniqueOuiCount.toString())
         add("Hidden: persistent BSSIDs", h.persistentHiddenBssids.toString())
         add("Hidden: new BSSIDs this scan", h.newHiddenBssidsThisScan.toString())
-        add("Hidden: appeared simultaneously", yesNo(h.simultaneousAppearance))
+        add("Hidden: appeared simultaneously", enrichedYesNo(h.simultaneousAppearance))
         add("Hidden: near surveillance cameras", h.hiddenNearSurveillanceCameras.toString())
         add("Hidden: open and hidden from same OUI", h.openAndHiddenFromSameOui.toString())
     }
@@ -276,7 +276,7 @@ private fun rfEnvironmentRows(data: EnrichedDetectorData.RfEnvironment): List<Ra
 
 private fun wifiSsidRows(data: EnrichedDetectorData.WifiSsidMatch): List<RawField> = rows {
     add("SSID", data.ssid.ifEmpty { null })
-    add("Hidden", yesNo(data.isHidden))
+    add("Hidden", enrichedYesNo(data.isHidden))
     add("BSSID", data.bssid)
     add("Channel", data.channel.toString())
     add("Frequency", "${data.frequencyMhz} MHz")
@@ -301,28 +301,28 @@ private fun bleRows(data: EnrichedDetectorData.Ble): List<RawField> {
         add("Average RSSI", "${a.averageRssi} dBm")
         add("RSSI variance", "%.2f".format(Locale.US, a.rssiVariance))
         add("Advertising rate", "%.1f pkt/s".format(Locale.US, a.advertisingRate))
-        add("Connectable", yesNo(a.isConnectable))
+        add("Connectable", enrichedYesNo(a.isConnectable))
         add("TX power", a.txPowerLevel?.let { "$it dBm" })
         add("Estimated distance", a.estimatedDistanceMeters?.let { "%.1f m".format(Locale.US, it) })
-        add("Service UUIDs", listText(a.serviceUuids))
-        add("Manufacturer IDs", listText(a.manufacturerIds.map { "0x%04X".format(Locale.US, it) }))
-        add("Tracker device", yesNo(a.isTrackerDevice))
+        add("Service UUIDs", enrichedList(a.serviceUuids))
+        add("Manufacturer IDs", enrichedList(a.manufacturerIds.map { "0x%04X".format(Locale.US, it) }))
+        add("Tracker device", enrichedYesNo(a.isTrackerDevice))
         add("Tracker sightings", a.trackerSightingCount.toString())
         add("Distinct locations", a.distinctLocationCount.toString())
-        add("Following user", yesNo(a.isFollowingUser))
+        add("Following user", enrichedYesNo(a.isFollowingUser))
         add("Duration", "${a.durationMinutes} min")
-        add("Possession signal", yesNo(a.isPossessionSignal))
+        add("Possession signal", enrichedYesNo(a.isPossessionSignal))
         add("Suspicion score", "${a.suspicionScore}/100")
-        add("Suspicion reasons", listText(a.suspicionReasons))
-        add("BLE spam", yesNo(a.isBleSpam))
+        add("Suspicion reasons", enrichedList(a.suspicionReasons))
+        add("BLE spam", enrichedYesNo(a.isBleSpam))
         add("Spam type", a.spamType)
         add("Spam events", a.spamEventsCount.toString())
         add("Spam events per second", "%.1f".format(Locale.US, a.spamEventsPerSecond))
-        add("False positive likelihood", percent(a.falsePositiveLikelihood))
-        add("False positive indicators", listText(a.fpIndicators))
-        add("Likely consumer device", yesNo(a.isLikelyConsumerDevice))
-        add("Likely own device", yesNo(a.isLikelyOwnDevice))
-        add("Passing by", yesNo(a.isPassingBy))
+        add("False positive likelihood", enrichedPercent(a.falsePositiveLikelihood))
+        add("False positive indicators", enrichedList(a.fpIndicators))
+        add("Likely consumer device", enrichedYesNo(a.isLikelyConsumerDevice))
+        add("Likely own device", enrichedYesNo(a.isLikelyOwnDevice))
+        add("Passing by", enrichedYesNo(a.isPassingBy))
     }
 }
 
@@ -332,18 +332,18 @@ private fun tpmsRows(data: EnrichedDetectorData.TpmsFollowing): List<RawField> {
         add("Sensor ID", a.sensorId)
         add("Protocol", a.protocol)
         add("Frequency", "${a.frequencyHz} Hz (%.2f MHz)".format(Locale.US, a.frequencyHz / 1_000_000.0))
-        add("First seen", timestamp(a.firstSeen))
-        add("Last seen", timestamp(a.lastSeen))
+        add("First seen", enrichedTimestamp(a.firstSeen))
+        add("Last seen", enrichedTimestamp(a.lastSeen))
         add("Sightings", a.sightings.toString())
         add("Distinct locations", a.distinctLocations.toString())
         add("Encounters", a.episodes.toString())
         add("Days", a.days.toString())
         add("Following score", "${a.score}/100")
-        add("Own vehicle candidate", yesNo(a.ownVehicleCandidate))
+        add("Own vehicle candidate", enrichedYesNo(a.ownVehicleCandidate))
         add("Last RSSI", "${a.lastRssi} dBm")
         add("Last pressure", a.lastPressureKpa?.let { "%.1f kPa".format(Locale.US, it) })
         add("Last temperature", a.lastTemperatureC?.let { "%.1f °C".format(Locale.US, it) })
-        add("Evidence", listText(a.reasons))
+        add("Evidence", enrichedList(a.reasons))
     }
 }
 
@@ -351,10 +351,10 @@ private fun shannonAdvancedRows(data: EnrichedDetectorData.Shannon): List<RawFie
     val a = data.anomaly
     return rows {
         add("Anomaly ID", a.id)
-        add("Timestamp", timestamp(a.timestamp))
+        add("Timestamp", enrichedTimestamp(a.timestamp))
         add("Type", "${a.type.displayName} (${a.type.name})")
         add("Severity", a.severity.displayName)
-        add("Confidence", percent(a.confidence * 100f))
+        add("Confidence", enrichedPercent(a.confidence * 100f))
         add("Description", a.description)
         if (a.details.isEmpty()) add("Details", "none")
         a.details.forEach { (key, value) -> add("Detail: $key", value) }
@@ -376,17 +376,17 @@ private class RowsBuilder {
 
 private inline fun rows(block: RowsBuilder.() -> Unit): List<RawField> = RowsBuilder().apply(block).out
 
-private fun yesNo(value: Boolean): String = if (value) "Yes" else "No"
+internal fun enrichedYesNo(value: Boolean): String = if (value) "Yes" else "No"
 
-private fun percent(value: Float): String = "%.0f %%".format(Locale.US, value)
+internal fun enrichedPercent(value: Float): String = "%.0f %%".format(Locale.US, value)
 
-private fun listText(items: Collection<Any?>, separator: String = "\n"): String =
+internal fun enrichedList(items: Collection<Any?>, separator: String = "\n"): String =
     if (items.isEmpty()) "none" else items.joinToString(separator) { it.toString() }
 
-private fun mapText(entries: Map<*, *>): String =
+internal fun enrichedMap(entries: Map<*, *>): String =
     if (entries.isEmpty()) "none" else entries.entries.joinToString("\n") { "${it.key}: ${it.value}" }
 
-private fun timestamp(epochMillis: Long): String? =
+internal fun enrichedTimestamp(epochMillis: Long): String? =
     epochMillis.takeIf { it > 0 }?.let { "${UiTimeFormat.format(it, "yyyy-MM-dd HH:mm:ss")} ($it)" }
 
 /** "1h 02m 03s (3723000 ms)"; the raw milliseconds stay visible for advanced users. */

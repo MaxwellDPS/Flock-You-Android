@@ -67,7 +67,6 @@ import com.flockyou.ui.components.DetectionTimeline
 import com.flockyou.ui.components.EnrichedDataSection
 import com.flockyou.ui.components.ExpandableSection
 import com.flockyou.ui.components.FlockTopBar
-import com.flockyou.ui.components.KeyValueRow
 import com.flockyou.ui.components.LocalAdvancedMode
 import com.flockyou.ui.components.ProvideAdvancedMode
 import com.flockyou.ui.components.RelatedDetectionsSection
@@ -387,13 +386,11 @@ private fun DetectionDetailBody(
         detailItem("technical") {
             TechnicalDetailsSection(
                 title = "Technical details",
-                subtitle = "Raw data, scoring and enriched analysis",
+                subtitle = "Score, signal, sightings, identity and raw frame",
                 initiallyExpanded = false
             ) {
-                // Own-device state (the list row's "Yours" marker); otherwise only implied by the menu label
-                KeyValueRow(label = "Own device", value = ownDeviceLabel(state), copyable = false)
-                DetectionRawTechnicalSection(detection = detection, ouiVendor = ouiVendor)
-                DetectionHeuristicsSection(detection)
+                // Own-device state (the list row's "Yours" marker) is one of the identity facts
+                DetectionRawTechnicalSection(detection = detection, ouiVendor = ouiVendor, ownDevice = ownDeviceLabel(state))
                 state.enrichedData?.let { EnrichedDataSection(enrichedData = it) }
             }
         }
