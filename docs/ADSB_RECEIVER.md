@@ -1,7 +1,8 @@
 # ADS-B receiver over USB (design)
 
-Status: phase 1 (decoder core) in progress. Decisions below were agreed with the maintainer
-in issue #78. Later phases are designs, not code.
+Status: phase 1 (decoder core) is written and unit tested: pure Kotlin in
+`app/src/main/java/com/flockyou/adsb/`, not wired into the app yet. Decisions below were
+agreed with the maintainer in issue #78. Later phases are designs, not code.
 
 Flock-You receives aircraft broadcasts (Mode S / ADS-B on 1090 MHz) from an RTL-SDR stick
 plugged into the phone's USB-C port, shows every aircraft it hears on the map in real time,
@@ -54,13 +55,13 @@ RTL-SDR stick
    │  USB bulk transfers, 8-bit I/Q at 2 Msps            (phase 2, librtlsdr + libusb via NDK)
    ▼
 SampleSource ──► ModeSDemodulator ──► ModeSFrame ──► Crc24 check / repair
-                 magnitude, preamble,   56 or 112 bits     (1-bit repair for DF17/18 only)
-                 PPM bit slicing
+                 magnitude, preamble,   112 bits, DF 17/18 (1-bit repair for DF17/18 only)
+                 PPM bit slicing        only for now
                                                     │
                                                     ▼
-                                             AdsbDecoder (DF 4/5/11/17/18/20/21)
-                                             identification, airborne & surface position,
-                                             velocity, altitude, squawk
+                                             AdsbDecoder (DF 17, DF 18 with CF 0)
+                                             identification, airborne & surface position
+                                             with altitude, velocity
                                                     │
                                                     ▼
                                              AircraftTracker  (per ICAO address, in memory)
@@ -74,17 +75,17 @@ SampleSource ──► ModeSDemodulator ──► ModeSFrame ──► Crc24 che
 
 | Part | File(s) | Notes |
 |------|---------|-------|
-| Sample source | `adsb/source/SampleSource.kt`, `RtlSdrUsbSource.kt` or `RtlTcpSource.kt` | Interface: `suspend fun read(buffer: ByteArray): Int`. Implementation depends on the open decision. |
+| Sample source (phase 2) | `adsb/source/SampleSource.kt`, `RtlSdrUsbSource.kt` | Interface: `suspend fun read(buffer: ByteArray): Int`. Implemented over `librtlsdr` + libusb (option A in Decisions taken); an `rtl_tcp` source was rejected. |
 | USB access | `adsb/source/RtlSdrUsbAccess.kt`, `res/xml/adsb_device_filter.xml` | Permission request by `PendingIntent` from the service; attach/detach handling; one owner at a time. |
 | Demodulator (phase 1, done) | `adsb/demod/ModeSDemodulator.kt` | Pure Kotlin, magnitude lookup table, preamble check, PPM slicing; frames that straddle two sample blocks are found. Emits only DF 17/18 frames with good or one-bit-repaired parity for now. Move to C through the NDK only if profiling on a Pixel shows the JVM cannot keep up with 2 Msps. |
 | Frame checks (phase 1, done) | `adsb/decode/Crc24.kt`, `ModeSFrame.kt` | CRC-24 per DO-260B; one-bit repair for DF 17/18 only, never in the format bits. Address/parity replies (DF 4/5/20/21) are a later step: accepted only for aircraft already confirmed by a DF 17/18 frame. |
 | Decoder (phase 1, done) | `adsb/decode/AdsbDecoder.kt`, `AdsbMessages.kt` | DF 17, and DF 18 with control field 0: identification and category (TC 1-4), surface position (5-8), airborne position with barometric (9-18) or GNSS (20-22) altitude, velocity subtypes 1-4 (19). Other type codes are passed on as `Other`. Gillham-coded altitudes (Q bit clear) are returned as unknown. |
 | CPR (phase 1, done) | `adsb/decode/CprDecoder.kt` | Global airborne and surface (surface needs a reference for its 90° ambiguity), local airborne and surface. Latitudes outside -90..90 are rejected; the surface zone check uses the hemisphere actually decoded. |
-| Tracker (phase 1, done) | `adsb/track/AircraftTracker.kt`, `AircraftState.kt` | State per ICAO address, memory only, time passed in. Global decoding from an even/odd pair (10 s airborne, 50 s surface), local decoding from the aircraft's own position while under 30 s old; positions implying over 1,200 kt are dropped; expiry 60 s; at most 1,000 aircraft; trail of the last 60 positions. The phone's position is used only as a surface reference and never stored on an aircraft. |
+| Tracker (phase 1, done) | `adsb/track/AircraftTracker.kt`, `AircraftState.kt` | State per ICAO address, memory only, time passed in. Global decoding from an even/odd pair: 10 s apart at most airborne; on the surface 50 s when both messages report a ground speed of 25 kt or less, otherwise (faster, or speed unknown) 25 s (DO-260B A.1.7.8, ICAO Doc 9871). Surface pairs also need a reference: the aircraft's own recent position, else the phone's. Local decoding from the aircraft's own position while under 30 s old. A position implying over 1,200 kt (the interval floored at 1 s) is dropped and the stored even/odd pair cleared; when it came from a global pair, the last position and the trail are cleared too, so the next clean pair starts a new track. Expiry 60 s; at most 1,000 aircraft (least recently heard dropped first); trail of the last 60 positions. The phone's position is used only as a surface reference and never stored on an aircraft. |
 | Service wiring | `service/AdsbSubsystem.kt`, hooks in `ScanningServiceFeatureHooks.kt` | Started and stopped through the existing feature hooks, never in `onCreate`/`onDestroy` directly. Status reported like other subsystems, including "No receiver attached" and "USB permission needed". |
 | Live data to UI | new state flow in `ScanningServiceState.kt`, carried over the existing IPC | Not detection rows: hundreds of aircraft would flood the history. Snapshot capped (e.g. 300 aircraft), sent at most once a second. |
-| Map | `ui/components/AdsbLiveMapLayer.kt`, `ui/screens/MapAdsbLayer.kt` | Same pattern as the live drone layer (`RemoteIdLiveMapLayer.kt` / `MapLiveDroneLayer.kt`). `MapScreen.kt` is already ~1,440 lines, so it gets only a one-line call into the new file. |
-| Settings | `data/AdsbSettings.kt` (multi-process DataStore), section in detection settings | Switch, gain, "show aircraft on map", optional range limit. |
+| Map | `ui/components/AdsbLiveMapLayer.kt`, `ui/screens/MapAdsbLayer.kt` | Same pattern as the live drone layer (`RemoteIdLiveMapLayer.kt` / `MapLiveDroneLayer.kt`). `MapScreen.kt` keeps only a one-line call into the new file; the map's layers each live in their own file. |
+| Settings | `data/AdsbSettings.kt` (multi-process DataStore), a page under `ui/screens/settings/` (the old tabbed detection settings screen is gone) | Switch, gain, "show aircraft on map", optional range limit. |
 
 ### Map layer
 
@@ -137,7 +138,7 @@ Rules that follow from the existing constraints:
 
 | Phase | Content | Needs a stick? |
 |-------|---------|----------------|
-| 1 | Decoder core: CRC-24, frame parsing, DF17/18 messages, CPR, aircraft tracker, demodulator fed from 8-bit I/Q. JVM unit tests with cited test vectors and a small I/Q fixture. Pure Kotlin, no Android types, not wired into the app yet. | No |
+| 1 (done) | Decoder core: CRC-24, frame parsing, DF17/18 messages, CPR, aircraft tracker, demodulator fed from 8-bit I/Q. JVM unit tests with cited test vectors and synthetic I/Q built from them; a recorded I/Q fixture from a real stick follows with phase 2. Pure Kotlin, no Android types, not wired into the app yet. | No |
 | 2 | `librtlsdr` + libusb from pinned source through the NDK (CI builds it for every flavor, stripped when the flag is off), notices in `NOTICE.md` and `assets/licenses/`, USB permission dialog and attach/detach, `AdsbSubsystem`, settings switch, service status. Device checks (wipe trigger, Device Integrity) before merge. | Yes |
 | 3 | Live map layer, aircraft sheet, design tokens. | Yes |
 | 4 | Surveillance aircraft detections, watch-list import, orbit analysis, wipe paths. | Yes, plus real-world tuning |

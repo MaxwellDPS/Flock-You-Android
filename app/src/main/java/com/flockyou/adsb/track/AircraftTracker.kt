@@ -15,11 +15,12 @@ import kotlin.math.sqrt
  * Keeps the current state of every aircraft heard, in memory only.
  *
  * Positions are decoded globally from an even/odd CPR pair received within [Config.pairWindowMs]
- * (airborne) or [Config.surfacePairWindowMs] (surface), and locally from the aircraft's own
- * last position while that is fresh. A decoded position that would mean flying faster than
- * [Config.maxPlausibleSpeedKt] is discarded and the CPR pair cleared, so one bad pair cannot
- * stick. Surface positions also need a reference ([receiverPosition] or a last position) to
- * resolve their 90° ambiguity.
+ * (airborne) or the surface window (see [Config.surfacePairWindowMs]), and locally from the
+ * aircraft's own last position while that is fresh. A decoded position that would mean flying
+ * faster than [Config.maxPlausibleSpeedKt] is discarded and the CPR pair cleared, so one bad pair
+ * cannot stick; when the rejected position came from a global pair, the last position and the
+ * trail are cleared as well. Surface positions also need a reference ([receiverPosition] or a
+ * last position) to resolve their 90° ambiguity.
  *
  * Not thread-safe: call it from one thread (the receiver's decode loop). Time is passed in.
  */
@@ -30,8 +31,19 @@ class AircraftTracker(private val config: Config = Config()) {
         val expiryMs: Long = 60_000,
         /** Even and odd airborne messages further apart than this are not paired. */
         val pairWindowMs: Long = 10_000,
-        /** Surface aircraft move slowly; DO-260B allows a longer pairing window. */
+        /**
+         * Even and odd surface messages further apart than this are not paired, when both carry
+         * a ground speed of at most [slowSurfaceMaxSpeedKt]. DO-260B A.1.7.8 / ICAO Doc 9871:
+         * 50 s, unless the ground speed in either surface message is above 25 kt or unknown.
+         */
         val surfacePairWindowMs: Long = 50_000,
+        /**
+         * Surface pairing window when either message's ground speed is above
+         * [slowSurfaceMaxSpeedKt] or unknown (DO-260B A.1.7.8: 25 s).
+         */
+        val fastSurfacePairWindowMs: Long = 25_000,
+        /** Highest surface ground speed for which [surfacePairWindowMs] applies. */
+        val slowSurfaceMaxSpeedKt: Double = 25.0,
         /** A last position older than this is not used as a local decoding reference. */
         val localReferenceMaxAgeMs: Long = 30_000,
         /** Positions implying a faster ground speed than this are rejected. */
@@ -52,6 +64,10 @@ class AircraftTracker(private val config: Config = Config()) {
         var odd: Pair<CprPosition, Long>? = null
         var evenSurface: Boolean = false
         var oddSurface: Boolean = false
+
+        /** Ground speed carried by the stored surface message itself; null when unknown or airborne. */
+        var evenSurfaceSpeedKt: Double? = null
+        var oddSurfaceSpeedKt: Double? = null
     }
 
     private val entries = LinkedHashMap<Int, Entry>()
@@ -80,7 +96,7 @@ class AircraftTracker(private val config: Config = Config()) {
                     altitudeSource = if (message.altitudeFt != null) message.altitudeSource else base.altitudeSource,
                     onGround = false,
                 )
-                applyPosition(entry, withAltitude, message.cpr, surface = false, nowMs)
+                applyPosition(entry, withAltitude, message.cpr, surface = false, surfaceSpeedKt = null, nowMs)
             }
             is AdsbMessage.SurfacePosition -> {
                 val onGround = base.copy(
@@ -90,7 +106,7 @@ class AircraftTracker(private val config: Config = Config()) {
                     trackDeg = message.trackDeg ?: base.trackDeg,
                     verticalRateFpm = null,
                 )
-                applyPosition(entry, onGround, message.cpr, surface = true, nowMs)
+                applyPosition(entry, onGround, message.cpr, surface = true, surfaceSpeedKt = message.groundSpeedKt, nowMs)
             }
             is AdsbMessage.Velocity -> base.copy(
                 groundSpeedKt = message.groundSpeedKt ?: base.groundSpeedKt,
@@ -102,13 +118,22 @@ class AircraftTracker(private val config: Config = Config()) {
         }
     }
 
-    private fun applyPosition(entry: Entry, state: AircraftState, cpr: CprPosition, surface: Boolean, nowMs: Long): AircraftState {
+    private fun applyPosition(
+        entry: Entry,
+        state: AircraftState,
+        cpr: CprPosition,
+        surface: Boolean,
+        surfaceSpeedKt: Double?,
+        nowMs: Long,
+    ): AircraftState {
         if (cpr.format == CprFormat.EVEN) {
             entry.even = cpr to nowMs
             entry.evenSurface = surface
+            entry.evenSurfaceSpeedKt = surfaceSpeedKt
         } else {
             entry.odd = cpr to nowMs
             entry.oddSurface = surface
+            entry.oddSurfaceSpeedKt = surfaceSpeedKt
         }
         val global = decodeGlobal(entry, cpr.format == CprFormat.ODD, surface, nowMs, state)
         val decoded = global ?: decodeLocal(state, cpr, surface, nowMs) ?: return state
@@ -124,7 +149,13 @@ class AircraftTracker(private val config: Config = Config()) {
                 entry.odd = null
                 // A global pair that disagrees with the last position means one of them is wrong:
                 // trust neither, so the next clean pair starts again instead of being rejected forever.
-                return if (global != null) state.copy(position = null, positionAtMs = null) else state
+                // The trail goes too: it ends at the position no longer trusted, and a new track
+                // must not be drawn joined to it.
+                return if (global != null) {
+                    state.copy(position = null, positionAtMs = null, trail = emptyList())
+                } else {
+                    state
+                }
             }
         }
         val point = TrackPoint(decoded, state.altitudeFt, nowMs)
@@ -139,7 +170,7 @@ class AircraftTracker(private val config: Config = Config()) {
         val (even, evenAt) = entry.even ?: return null
         val (odd, oddAt) = entry.odd ?: return null
         if (entry.evenSurface != surface || entry.oddSurface != surface) return null
-        val window = if (surface) config.surfacePairWindowMs else config.pairWindowMs
+        val window = if (surface) surfacePairWindowMs(entry) else config.pairWindowMs
         if (kotlin.math.abs(evenAt - oddAt) > window || nowMs - minOf(evenAt, oddAt) > window) return null
         return if (surface) {
             val reference = freshPosition(state, nowMs) ?: receiverPosition ?: return null
@@ -147,6 +178,16 @@ class AircraftTracker(private val config: Config = Config()) {
         } else {
             CprDecoder.globalAirborne(even, odd, latestIsOdd)
         }
+    }
+
+    /**
+     * DO-260B A.1.7.8 / ICAO Doc 9871: 50 s, unless the ground speed in either surface message
+     * is above 25 kt or unknown, in which case 25 s.
+     */
+    private fun surfacePairWindowMs(entry: Entry): Long {
+        val slow = listOf(entry.evenSurfaceSpeedKt, entry.oddSurfaceSpeedKt)
+            .all { it != null && it <= config.slowSurfaceMaxSpeedKt }
+        return if (slow) config.surfacePairWindowMs else config.fastSurfacePairWindowMs
     }
 
     private fun decodeLocal(state: AircraftState, cpr: CprPosition, surface: Boolean, nowMs: Long): GeoPoint? {

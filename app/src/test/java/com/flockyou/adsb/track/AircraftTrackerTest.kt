@@ -159,4 +159,89 @@ class AircraftTrackerTest {
         assertEquals(home.lon, after.position!!.lon, 1e-3)
         assertEquals(3, after.trail.size)
     }
+    @Test
+    fun `a global pair that disagrees with the last position clears the trail`() {
+        val tracker = AircraftTracker()
+        val home = GeoPoint(52.0, 4.0)
+        tracker.update(airborne(home.lat, home.lon, CprFormat.ODD), t0)
+        tracker.update(airborne(home.lat, home.lon, CprFormat.EVEN), t0 + 1_000)
+        tracker.update(airborne(home.lat, home.lon, CprFormat.ODD), t0 + 2_000)
+        assertEquals(2, tracker[0xABCDEF]!!.trail.size)
+
+        // 40 s later the last position is too old for local decoding, so the next odd message
+        // gives nothing; the even after it completes a global pair 150 NM away, which would
+        // mean about 13,000 kt.
+        val far = GeoPoint(home.lat + 2.5, home.lon)
+        tracker.update(airborne(far.lat, far.lon, CprFormat.ODD), t0 + 42_000)
+        assertEquals(2, tracker[0xABCDEF]!!.trail.size)
+        tracker.update(airborne(far.lat, far.lon, CprFormat.EVEN), t0 + 43_000)
+        val dropped = tracker[0xABCDEF]!!
+        assertNull(dropped.position)
+        assertNull(dropped.positionAtMs)
+        assertTrue("trail cleared", dropped.trail.isEmpty())
+
+        // The next clean pair starts a new trail, not joined to the old one.
+        tracker.update(airborne(far.lat, far.lon, CprFormat.ODD), t0 + 44_000)
+        tracker.update(airborne(far.lat, far.lon, CprFormat.EVEN), t0 + 45_000)
+        val restarted = tracker[0xABCDEF]!!
+        assertEquals(far.lat, restarted.position!!.lat, 1e-3)
+        assertEquals(1, restarted.trail.size)
+        assertEquals(far.lat, restarted.trail.single().position.lat, 1e-3)
+    }
+
+    @Test
+    fun `a local position that disagrees keeps the last position and trail`() {
+        val tracker = AircraftTracker()
+        val home = GeoPoint(52.0, 4.0)
+        tracker.update(airborne(home.lat, home.lon, CprFormat.ODD), t0)
+        tracker.update(airborne(home.lat, home.lon, CprFormat.EVEN), t0 + 1_000)
+        // Outside the 10 s pair window, so this one decodes locally, 150 NM away in 15 s.
+        tracker.update(airborne(home.lat + 2.5, home.lon, CprFormat.EVEN), t0 + 16_000)
+        val state = tracker[0xABCDEF]!!
+        assertEquals(home.lat, state.position!!.lat, 1e-3)
+        assertEquals(1, state.trail.size)
+    }
+
+    private val surfaceAt = GeoPoint(52.3206, 4.7347)
+
+    private fun surface(format: CprFormat, speedKt: Double?) = AdsbMessage.SurfacePosition(
+        icao = 0x123456,
+        typeCode = 7,
+        groundSpeedKt = speedKt,
+        trackDeg = null,
+        cpr = CprTestEncoder.encode(surfaceAt.lat, surfaceAt.lon, format, surface = true),
+    )
+
+    private fun surfacePairDecodes(firstKt: Double?, secondKt: Double?, gapMs: Long): Boolean {
+        val tracker = AircraftTracker()
+        tracker.receiverPosition = GeoPoint(51.99, 4.375)
+        tracker.update(surface(CprFormat.EVEN, firstKt), t0)
+        tracker.update(surface(CprFormat.ODD, secondKt), t0 + gapMs)
+        val position = tracker[0x123456]!!.position ?: return false
+        assertEquals(surfaceAt.lat, position.lat, 1e-3)
+        assertEquals(surfaceAt.lon, position.lon, 1e-3)
+        return true
+    }
+
+    @Test
+    fun `surface pair window is 50 s at or below 25 kt`() {
+        assertTrue(surfacePairDecodes(10.0, 25.0, 40_000))
+        assertTrue(surfacePairDecodes(0.0, 0.0, 50_000))
+        assertFalse(surfacePairDecodes(10.0, 10.0, 51_000))
+    }
+
+    @Test
+    fun `surface pair window is 25 s above 25 kt in either message`() {
+        assertTrue(surfacePairDecodes(30.0, 30.0, 25_000))
+        assertFalse(surfacePairDecodes(30.0, 30.0, 26_000))
+        assertFalse(surfacePairDecodes(10.0, 26.0, 40_000))
+        assertFalse(surfacePairDecodes(26.0, 10.0, 40_000))
+    }
+
+    @Test
+    fun `surface pair window is 25 s when a ground speed is unknown`() {
+        assertTrue(surfacePairDecodes(null, 10.0, 25_000))
+        assertFalse(surfacePairDecodes(null, 10.0, 40_000))
+        assertFalse(surfacePairDecodes(10.0, null, 40_000))
+    }
 }
