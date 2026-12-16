@@ -19,9 +19,9 @@ import com.flockyou.service.RogueWifiMonitor
 import com.flockyou.ui.components.FindingCard
 import com.flockyou.ui.components.KeyValueRow
 import com.flockyou.ui.components.LocalAdvancedMode
-import com.flockyou.ui.components.RawField
 import com.flockyou.ui.components.RawFieldsSection
 import com.flockyou.ui.components.TechnicalDetailsSection
+import com.flockyou.ui.components.viz.TechGroups
 import com.flockyou.ui.components.UiTimeFormat
 import com.flockyou.ui.components.flattenRawFields
 import com.flockyou.ui.components.sensor.SensorAlertBanner
@@ -200,7 +200,7 @@ internal fun WifiAnomalyItem(
 /**
  * One flagged network: lock icon, SSID or "(Hidden)", threat level, reason, signal and times seen. Technical
  * details (collapsed by default in both modes) list BSSID, frequency, security, first / last seen, times
- * seen and location; advanced adds every field.
+ * seen and location; advanced shows them as groups (signal gauge, sighting span) and adds every field, folded.
  */
 @Composable
 internal fun WifiSuspiciousNetworkItem(network: RogueWifiMonitor.SuspiciousNetwork) {
@@ -214,25 +214,28 @@ internal fun WifiSuspiciousNetworkItem(network: RogueWifiMonitor.SuspiciousNetwo
         meta = "${network.rssi} dBm · seen ${network.seenCount}x"
     ) {
         TechnicalDetailsSection { adv ->
-            KeyValueRow(label = "BSSID", value = network.bssid)
-            KeyValueRow(label = "Frequency", value = "${network.frequency} MHz")
-            KeyValueRow(
-                label = "Security",
-                value = if (network.isOpen) "Open (No encryption)" else "Encrypted",
-                mono = false
-            )
-            KeyValueRow(label = "First seen", value = UiTimeFormat.format(network.firstSeen, WIFI_TIME_PATTERN))
-            KeyValueRow(label = "Last seen", value = UiTimeFormat.format(network.lastSeen, WIFI_TIME_PATTERN))
-            KeyValueRow(label = "Times seen", value = network.seenCount.toString())
-            wifiLocation(network.latitude, network.longitude)?.let { KeyValueRow(label = "Location", value = it) }
             if (adv) {
-                RawFieldsSection(obj = network)
+                val groups = remember(network) { wifiSuspiciousNetworkGroups(network) }
+                TechGroups(groups)
+                RawFieldsSection(obj = network, initiallyExpanded = false)
+            } else {
+                KeyValueRow(label = "BSSID", value = network.bssid)
+                KeyValueRow(label = "Frequency", value = "${network.frequency} MHz")
+                KeyValueRow(
+                    label = "Security",
+                    value = if (network.isOpen) "Open (No encryption)" else "Encrypted",
+                    mono = false
+                )
+                KeyValueRow(label = "First seen", value = UiTimeFormat.format(network.firstSeen, WIFI_TIME_PATTERN))
+                KeyValueRow(label = "Last seen", value = UiTimeFormat.format(network.lastSeen, WIFI_TIME_PATTERN))
+                KeyValueRow(label = "Times seen", value = network.seenCount.toString())
+                wifiLocation(network.latitude, network.longitude)?.let { KeyValueRow(label = "Location", value = it) }
             }
         }
     }
 }
 
-/** One rogue-WiFi timeline event; advanced shows every field under "Event fields". */
+/** One rogue-WiFi timeline event; advanced shows it as groups under "Event fields", then every field (folded). */
 @Composable
 internal fun WifiEventItem(event: RogueWifiMonitor.WifiEvent) {
     val advanced = LocalAdvancedMode.current
@@ -259,10 +262,10 @@ internal fun WifiEventItem(event: RogueWifiMonitor.WifiEvent) {
         )
         if (advanced) {
             val rows = remember(event) { flattenRawFields(event) }
+            val groups = remember(event) { wifiEventGroups(event) }
             TechnicalDetailsSection(title = "Event fields", visibleInSimpleMode = false) { _ ->
-                KeyValueRow(label = "Time", value = UiTimeFormat.format(event.timestamp, WIFI_DATE_TIME_PATTERN))
-                KeyValueRow(label = "Location", value = wifiLocation(event.latitude, event.longitude))
-                rows.forEach { row: RawField -> KeyValueRow(label = row.key, value = row.value) }
+                TechGroups(groups)
+                RawFieldsSection(fields = rows, title = "All event fields", initiallyExpanded = false)
             }
         }
     }

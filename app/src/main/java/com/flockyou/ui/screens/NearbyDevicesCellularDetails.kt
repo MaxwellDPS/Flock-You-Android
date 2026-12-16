@@ -10,11 +10,17 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import com.flockyou.service.CellularMonitor
 import com.flockyou.ui.components.KeyValueRow
 import com.flockyou.ui.components.RawFieldsSection
 import com.flockyou.ui.components.TechnicalDetailsSection
+import com.flockyou.ui.components.viz.TechBlock
+import com.flockyou.ui.components.viz.TechGroup
+import com.flockyou.ui.components.viz.TechGroups
+import com.flockyou.ui.components.viz.TechStat
+import com.flockyou.ui.components.viz.TechTone
 import com.flockyou.ui.navigation.ProtectionSensors
 import com.flockyou.ui.navigation.Route
 import com.flockyou.ui.theme.FlockTheme
@@ -22,8 +28,9 @@ import java.util.Locale
 
 /*
  * "Technical details" sections of the Nearby > Cell segment (split from NearbyDevicesCellularTab.kt).
- * Each lists the bespoke rows, then a RawFieldsSection over the whole object without the keys shown above it, so
- * a field without a bespoke row (e.g. CellularAnomaly.analysis) is still rendered in advanced mode.
+ * Advanced mode shows visual groups (trust and signal gauges, before -> now chains, sighting span, identifiers),
+ * then a folded RawFieldsSection over the whole object without the keys shown above it, so a field without a
+ * bespoke row (e.g. CellularAnomaly.analysis) is still rendered. The groups are pure (NearbyCellularGroupsTest).
  */
 
 /** The Cellular sensor screen (every anomaly, serving cell with all fields, tower list). */
@@ -88,23 +95,19 @@ internal fun NearbyCurrentCellTechnicalDetails(
     onNavigate: ((Route) -> Unit)?
 ) {
     TechnicalDetailsSection(title = "Technical details") { advanced ->
-        KeyValueRow("Cell ID", cellStatus.cellId)
-        KeyValueRow("Trust score", "${cellStatus.trustScore} / 100")
-        KeyValueRow("Trust", if (cellStatus.isTrustedCell) "Trusted" else "Learning")
         if (advanced) {
-            KeyValueRow("Location", cellLatLon6(cellStatus.latitude, cellStatus.longitude))
-            KeyValueRow("PCI", cellStatus.pci?.toString())
-            KeyValueRow("ARFCN", cellArfcnText(cellStatus.arfcn, cellStatus.arfcnKind))
-            KeyValueRow("Bands", cellStatus.bands)
-            KeyValueRow("Bandwidth", cellKhz(cellStatus.bandwidthKhz))
-            KeyValueRow("RSRP", cellDbm(cellStatus.rsrp))
-            KeyValueRow("RSRQ", cellDb(cellStatus.rsrq))
-            KeyValueRow("SINR", cellDb(cellStatus.sinr))
-            KeyValueRow("Timing advance", cellStatus.timingAdvance?.toString())
-            KeyValueRow("ASU", cellStatus.asu?.toString())
-            KeyValueRow("Encryption", cellStatus.encryption)
-            KeyValueRow("SIM slot", cellStatus.simSlot?.toString())
-            RawFieldsSection(obj = cellStatus, title = "Other fields", excludeKeys = CURRENT_CELL_SHOWN_KEYS)
+            val groups = remember(cellStatus) { nearbyCurrentCellGroups(cellStatus) }
+            TechGroups(groups)
+            RawFieldsSection(
+                obj = cellStatus,
+                title = "Other fields",
+                excludeKeys = CURRENT_CELL_SHOWN_KEYS,
+                initiallyExpanded = false
+            )
+        } else {
+            KeyValueRow("Cell ID", cellStatus.cellId)
+            KeyValueRow("Trust score", "${cellStatus.trustScore} / 100")
+            KeyValueRow("Trust", if (cellStatus.isTrustedCell) "Trusted" else "Learning")
         }
         if (onNavigate != null) {
             CellNavLinkButton("Open Cellular sensor") { onNavigate(NearbyCellularSensorRoute) }
@@ -116,25 +119,10 @@ internal fun NearbyCurrentCellTechnicalDetails(
 @Composable
 internal fun NearbyAnomalyTechnicalDetails(anomaly: CellularMonitor.CellularAnomaly) {
     TechnicalDetailsSection(visibleInSimpleMode = false) { _ ->
-        KeyValueRow("Confidence", anomaly.confidence.displayName)
-        KeyValueRow(
-            "Contributing factors",
-            anomaly.contributingFactors.takeIf { it.isNotEmpty() }?.joinToString("\n") { "• $it" },
-            mono = false
-        )
-        KeyValueRow("Technical details", anomaly.technicalDetails, mono = false)
-        KeyValueRow("Cell ID", anomaly.cellId?.toString())
-        KeyValueRow("Previous cell ID", anomaly.previousCellId?.toString())
-        KeyValueRow("Signal", cellDbm(anomaly.signalStrength))
-        KeyValueRow("Previous signal", cellDbm(anomaly.previousSignalStrength))
-        KeyValueRow("Network type", anomaly.networkType)
-        KeyValueRow("Previous network type", anomaly.previousNetworkType)
-        KeyValueRow("MCC-MNC", anomaly.mccMnc)
-        KeyValueRow("Location", cellLatLon6(anomaly.latitude, anomaly.longitude))
-        KeyValueRow("Time", nearbyDateTime(anomaly.timestamp))
-        KeyValueRow("Anomaly ID", anomaly.id)
+        val groups = remember(anomaly) { nearbyAnomalyGroups(anomaly) }
+        TechGroups(groups)
         // The fallback renders `analysis` (every key of CellularAnomalyAnalysis) and anything added later.
-        RawFieldsSection(obj = anomaly, title = "Other fields", excludeKeys = ANOMALY_SHOWN_KEYS)
+        RawFieldsSection(obj = anomaly, title = "Other fields", excludeKeys = ANOMALY_SHOWN_KEYS, initiallyExpanded = false)
     }
 }
 
@@ -148,31 +136,185 @@ internal fun NearbyTowerTechnicalDetails(
     onNavigate: ((Route) -> Unit)?
 ) {
     TechnicalDetailsSection(visibleInSimpleMode = false) { _ ->
-        KeyValueRow("Cell ID", tower.cellId)
-        KeyValueRow("Network type", tower.networkType)
-        KeyValueRow("Trust", if (tower.isTrusted) "Trusted" else "Learning")
-        KeyValueRow("Signal range", "${tower.minSignal} to ${tower.maxSignal} dBm")
-        KeyValueRow("Last signal", cellDbm(tower.lastSignal))
-        KeyValueRow("Seen", "${tower.seenCount}x")
-        KeyValueRow("First seen", nearbyDateTime(tower.firstSeen))
-        KeyValueRow("Last seen", nearbyDateTime(tower.lastSeen))
-        KeyValueRow("RAT", tower.rat)
-        KeyValueRow("PCI", tower.pci?.toString())
-        KeyValueRow("PSC", tower.psc?.toString())
-        KeyValueRow("ARFCN", cellArfcnText(tower.arfcn, tower.arfcnKind))
-        KeyValueRow("Bands", tower.bands)
-        KeyValueRow("Bandwidth", cellKhz(tower.bandwidthKhz))
-        KeyValueRow("RSRP", cellDbm(tower.lastRsrp))
-        KeyValueRow("RSRQ", cellDb(tower.lastRsrq))
-        KeyValueRow("SINR", cellDb(tower.lastSinr))
-        KeyValueRow("Timing advance", tower.lastTimingAdvance?.toString())
-        KeyValueRow("Encryption", tower.encryption)
-        KeyValueRow("SIM slot", tower.simSlot?.toString())
-        KeyValueRow("Subscription ID", tower.subscriptionId?.toString())
-        KeyValueRow("Location", cellLatLon6(tower.latitude, tower.longitude))
-        RawFieldsSection(obj = tower, title = "Other fields", excludeKeys = TOWER_SHOWN_KEYS)
+        val groups = remember(tower) { nearbyTowerGroups(tower) }
+        TechGroups(groups)
+        RawFieldsSection(obj = tower, title = "Other fields", excludeKeys = TOWER_SHOWN_KEYS, initiallyExpanded = false)
     }
     if (onNavigate != null && Route.isValidCellId(tower.cellId)) {
         CellNavLinkButton("Open tower") { onNavigate(Route.CellTower(tower.cellId)) }
     }
 }
+
+// region Groups (pure)
+
+private fun cellRadioReadings(rsrp: Int?, rsrq: Int?, sinr: Int?): List<RadioTechReading> = listOf(
+    RadioTechReading("RSRP", rsrp, cellDbm(rsrp)),
+    RadioTechReading("RSRQ", rsrq, cellDb(rsrq), radioTechRsrqBands),
+    RadioTechReading("SINR", sinr, cellDb(sinr), radioTechSinrBands)
+)
+
+/** Advanced Technical details of the serving cell: trust, identity, radio and signal quality. */
+internal fun nearbyCurrentCellGroups(cell: CellularMonitor.CellStatus): List<TechGroup> = listOf(
+    TechGroup(
+        "Can you trust this cell?",
+        listOf(
+            radioTechTrustGauge("Trust score", cell.trustScore, "${cell.trustScore} / 100"),
+            TechBlock.Stats(
+                listOf(
+                    TechStat(
+                        "Trust",
+                        if (cell.isTrustedCell) "Trusted" else "Learning",
+                        if (cell.isTrustedCell) TechTone.GOOD else TechTone.MEDIUM
+                    ),
+                    TechStat("Encryption", radioTechValue(cell.encryption))
+                )
+            )
+        )
+    ),
+    TechGroup(
+        "Which cell is it?",
+        listOf(
+            TechBlock.Stats(
+                listOf(
+                    TechStat("Bands", radioTechValue(cell.bands)),
+                    TechStat("Bandwidth", radioTechValue(cellKhz(cell.bandwidthKhz)))
+                )
+            ),
+            TechBlock.Fields(
+                listOf(
+                    "Cell ID" to cell.cellId,
+                    "PCI" to cell.pci?.toString(),
+                    "ARFCN" to cellArfcnText(cell.arfcn, cell.arfcnKind),
+                    "SIM slot" to cell.simSlot?.toString(),
+                    "Location" to cellLatLon6(cell.latitude, cell.longitude)
+                )
+            )
+        )
+    ),
+    TechGroup(
+        "Signal quality",
+        radioTechSignalBlocks(cellRadioReadings(cell.rsrp, cell.rsrq, cell.sinr)) + TechBlock.Stats(
+            listOf(
+                TechStat("Timing advance", radioTechValue(cell.timingAdvance?.toString())),
+                TechStat("ASU", radioTechValue(cell.asu?.toString()))
+            )
+        )
+    )
+)
+
+/**
+ * Technical details of a cellular anomaly: how sure it is and why, what changed (cell, network type, signal as
+ * before -> now chains), and where and when. The "Cell ID" and "Network type" chains carry the previous value
+ * first; with no previous value they hold just the current one.
+ */
+internal fun nearbyAnomalyGroups(anomaly: CellularMonitor.CellularAnomaly): List<TechGroup> = listOf(
+    TechGroup(
+        "Why it was flagged",
+        listOf(
+            TechBlock.Stats(listOf(TechStat("Confidence", anomaly.confidence.displayName, anomaly.severity.techTone()))),
+            TechBlock.Bullets("Contributing factors", anomaly.contributingFactors, anomaly.severity.techTone()),
+            TechBlock.Note("Technical details", anomaly.technicalDetails.takeIf { it.isNotBlank() })
+        )
+    ),
+    TechGroup(
+        "What changed?",
+        buildList {
+            add(
+                TechBlock.Chain(
+                    "Cell ID",
+                    listOfNotNull(anomaly.previousCellId?.toString(), radioTechValue(anomaly.cellId?.toString())),
+                    if (anomaly.previousCellId != null) anomaly.severity.techTone() else TechTone.NEUTRAL
+                )
+            )
+            add(
+                TechBlock.Chain(
+                    "Network type",
+                    listOfNotNull(anomaly.previousNetworkType?.takeIf { it.isNotBlank() }, radioTechValue(anomaly.networkType)),
+                    if (anomaly.previousNetworkType != null) anomaly.severity.techTone() else TechTone.NEUTRAL
+                )
+            )
+            addAll(
+                radioTechSignalBlocks(
+                    listOf(
+                        RadioTechReading("Signal", anomaly.signalStrength, cellDbm(anomaly.signalStrength)),
+                        RadioTechReading("Previous signal", anomaly.previousSignalStrength, cellDbm(anomaly.previousSignalStrength))
+                    )
+                )
+            )
+        }
+    ),
+    TechGroup(
+        "Where and when",
+        listOf(
+            TechBlock.Fields(
+                listOf(
+                    "MCC-MNC" to anomaly.mccMnc,
+                    "Location" to cellLatLon6(anomaly.latitude, anomaly.longitude),
+                    "Time" to nearbyDateTime(anomaly.timestamp),
+                    "Anomaly ID" to anomaly.id
+                )
+            )
+        )
+    )
+)
+
+/** Technical details of a seen tower: trust and sightings, signal (last, range, quality), identity. */
+internal fun nearbyTowerGroups(tower: CellularMonitor.SeenCellTower): List<TechGroup> = listOf(
+    TechGroup(
+        "Have you seen it before?",
+        listOf(
+            TechBlock.Stats(
+                listOf(
+                    TechStat("Trust", if (tower.isTrusted) "Trusted" else "Learning", if (tower.isTrusted) TechTone.GOOD else TechTone.MEDIUM),
+                    TechStat("Seen", "${tower.seenCount}x")
+                )
+            ),
+            TechBlock.Span(
+                "First seen",
+                nearbyDateTime(tower.firstSeen),
+                "Last seen",
+                nearbyDateTime(tower.lastSeen),
+                sightingSpanText(tower.firstSeen, tower.lastSeen)
+            )
+        )
+    ),
+    TechGroup(
+        "Signal",
+        radioTechSignalBlocks(
+            listOf(RadioTechReading("Last signal", tower.lastSignal, cellDbm(tower.lastSignal))) +
+                cellRadioReadings(tower.lastRsrp, tower.lastRsrq, tower.lastSinr)
+        ) + TechBlock.Stats(
+            listOf(
+                TechStat("Signal range", "${tower.minSignal} to ${tower.maxSignal} dBm"),
+                TechStat("Timing advance", radioTechValue(tower.lastTimingAdvance?.toString()))
+            )
+        )
+    ),
+    TechGroup(
+        "Which tower is it?",
+        listOf(
+            TechBlock.Stats(
+                listOf(
+                    TechStat("Network type", radioTechValue(tower.networkType)),
+                    TechStat("RAT", radioTechValue(tower.rat)),
+                    TechStat("Bands", radioTechValue(tower.bands)),
+                    TechStat("Bandwidth", radioTechValue(cellKhz(tower.bandwidthKhz))),
+                    TechStat("Encryption", radioTechValue(tower.encryption))
+                )
+            ),
+            TechBlock.Fields(
+                listOf(
+                    "Cell ID" to tower.cellId,
+                    "PCI" to tower.pci?.toString(),
+                    "PSC" to tower.psc?.toString(),
+                    "ARFCN" to cellArfcnText(tower.arfcn, tower.arfcnKind),
+                    "SIM slot" to tower.simSlot?.toString(),
+                    "Subscription ID" to tower.subscriptionId?.toString(),
+                    "Location" to cellLatLon6(tower.latitude, tower.longitude)
+                )
+            )
+        )
+    )
+)
+
+// endregion

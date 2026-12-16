@@ -56,6 +56,17 @@ import com.flockyou.ui.components.RawFieldsSection
 import com.flockyou.ui.components.StatusChip
 import com.flockyou.ui.components.StatusTone
 import com.flockyou.ui.components.TechnicalDetailsSection
+import com.flockyou.ui.components.viz.TechBar
+import com.flockyou.ui.components.viz.TechBlock
+import com.flockyou.ui.components.viz.TechFlag
+import com.flockyou.ui.components.viz.TechGroup
+import com.flockyou.ui.components.viz.TechGroups
+import com.flockyou.ui.components.viz.TechStat
+import com.flockyou.ui.components.viz.TechTone
+import com.flockyou.ui.screens.RadioTechReading
+import com.flockyou.ui.screens.radioTechRsrqBands
+import com.flockyou.ui.screens.radioTechSignalBlocks
+import com.flockyou.ui.screens.radioTechSinrBands
 import com.flockyou.ui.components.UiTimeFormat
 import com.flockyou.ui.components.sensor.MapPoint
 import com.flockyou.ui.components.sensor.ObservationMap
@@ -340,42 +351,118 @@ private fun TowerSummaryCard(tower: CellularMonitor.SeenCellTower, advanced: Boo
 }
 
 /**
- * Every other stored identifier (collapsed by default in both modes), plus in advanced mode every
- * column of the tower through [RawFieldsSection] and what the screen has loaded.
+ * Every other stored identifier (collapsed by default in both modes). Simple mode: the identifier rows. Advanced
+ * mode: the same values as visual groups ([towerTechnicalGroups]: identity, last radio reading on its bands, what
+ * the screen has loaded), then every column of the tower through a folded [RawFieldsSection].
  */
 @Composable
 private fun TowerTechnicalDetails(tower: CellularMonitor.SeenCellTower, loadState: TowerLoadState) {
     TechnicalDetailsSection { advanced ->
-        KeyValueRow("Radio technology (RAT)", orUnknown(tower.rat))
-        KeyValueRow("MCC-MNC", orUnknown(mccMncText(tower.mcc, tower.mnc)))
-        KeyValueRow("LAC", orUnknown(tower.lac?.toString()))
-        KeyValueRow("TAC", orUnknown(tower.tac?.toString()))
-        KeyValueRow("PCI / PSC", orUnknown(pciPscText(tower)))
-        KeyValueRow("ARFCN", orUnknown(arfcnText(tower)))
-        KeyValueRow("Bands", orUnknown(tower.bands))
-        KeyValueRow("Bandwidth", orUnknown(tower.bandwidthKhz?.let { "$it kHz" }))
-        KeyValueRow("SIM slot", orUnknown(tower.simSlot?.let(::simLabel)))
-        KeyValueRow("Encryption", orUnknown(tower.encryption), mono = false)
-        KeyValueRow("Last RSRP", orUnknown(dbm(tower.lastRsrp)))
-        KeyValueRow("Last RSRQ", orUnknown(tower.lastRsrq?.let { "$it dB" }))
-        KeyValueRow("Last SINR", orUnknown(tower.lastSinr?.let { "$it dB" }))
-        KeyValueRow("Last timing advance", orUnknown(tower.lastTimingAdvance?.toString()))
         if (advanced) {
-            KeyValueRow("Subscription ID", orUnknown(tower.subscriptionId?.toString()))
-            KeyValueRow("Last location (your phone)", orUnknown(formatLocation(tower.latitude, tower.longitude)))
-            KeyValueRow("Sightings loaded", "${loadState.sightingsLoaded} of ${loadState.sightingCount}")
-            KeyValueRow("Sightings loading", loadState.sightingsLoading.toString())
-            KeyValueRow("All sightings loaded", loadState.sightingsEndReached.toString())
-            KeyValueRow("Events loaded", "${loadState.eventsLoaded} of ${loadState.eventCount}")
-            KeyValueRow("Events loading", loadState.eventsLoading.toString())
-            KeyValueRow("All events loaded", loadState.eventsEndReached.toString())
-            KeyValueRow("Map points", loadState.mapPoints.toString())
-            KeyValueRow("Selected sighting", loadState.selectedSightingId)
-            KeyValueRow("Ephemeral mode (not saved)", loadState.ephemeral.toString())
-            RawFieldsSection(obj = tower, title = "All stored fields")
+            val groups = remember(tower, loadState) { towerTechnicalGroups(tower, loadState) }
+            TechGroups(groups)
+            RawFieldsSection(obj = tower, title = "All stored fields", initiallyExpanded = false)
+        } else {
+            towerTechnicalRows(tower).forEach { (label, value) ->
+                KeyValueRow(label, value, mono = label != "Encryption")
+            }
         }
     }
 }
+
+/** The simple-mode identifier rows of the tower's Technical details (also the advanced groups' contract). */
+internal fun towerTechnicalRows(tower: CellularMonitor.SeenCellTower): List<Pair<String, String>> = listOf(
+    "Radio technology (RAT)" to orUnknown(tower.rat),
+    "MCC-MNC" to orUnknown(mccMncText(tower.mcc, tower.mnc)),
+    "LAC" to orUnknown(tower.lac?.toString()),
+    "TAC" to orUnknown(tower.tac?.toString()),
+    "PCI / PSC" to orUnknown(pciPscText(tower)),
+    "ARFCN" to orUnknown(arfcnText(tower)),
+    "Bands" to orUnknown(tower.bands),
+    "Bandwidth" to orUnknown(tower.bandwidthKhz?.let { "$it kHz" }),
+    "SIM slot" to orUnknown(tower.simSlot?.let(::simLabel)),
+    "Encryption" to orUnknown(tower.encryption),
+    "Last RSRP" to orUnknown(dbm(tower.lastRsrp)),
+    "Last RSRQ" to orUnknown(tower.lastRsrq?.let { "$it dB" }),
+    "Last SINR" to orUnknown(tower.lastSinr?.let { "$it dB" }),
+    "Last timing advance" to orUnknown(tower.lastTimingAdvance?.toString())
+)
+
+/**
+ * Advanced Technical details of a tower: which tower (radio technology, band, encryption, identifiers), its last
+ * radio reading (RSRP / RSRQ / SINR on their bands) and what the screen has loaded. Holds every row of
+ * [towerTechnicalRows] plus the advanced rows (CellTowerTechnicalGroupsTest).
+ */
+internal fun towerTechnicalGroups(tower: CellularMonitor.SeenCellTower, load: TowerLoadState): List<TechGroup> = listOf(
+    TechGroup(
+        "Which tower is it?",
+        listOf(
+            TechBlock.Stats(
+                listOf(
+                    TechStat("Radio technology (RAT)", orUnknown(tower.rat)),
+                    TechStat("Bands", orUnknown(tower.bands)),
+                    TechStat("Bandwidth", orUnknown(tower.bandwidthKhz?.let { "$it kHz" })),
+                    TechStat("Encryption", orUnknown(tower.encryption))
+                )
+            ),
+            TechBlock.Fields(
+                listOf(
+                    "MCC-MNC" to orUnknown(mccMncText(tower.mcc, tower.mnc)),
+                    "LAC" to orUnknown(tower.lac?.toString()),
+                    "TAC" to orUnknown(tower.tac?.toString()),
+                    "PCI / PSC" to orUnknown(pciPscText(tower)),
+                    "ARFCN" to orUnknown(arfcnText(tower)),
+                    "SIM slot" to orUnknown(tower.simSlot?.let(::simLabel)),
+                    "Subscription ID" to orUnknown(tower.subscriptionId?.toString()),
+                    "Last location (your phone)" to orUnknown(formatLocation(tower.latitude, tower.longitude))
+                )
+            )
+        )
+    ),
+    TechGroup(
+        "Last radio reading",
+        radioTechSignalBlocks(
+            listOf(
+                RadioTechReading("Last RSRP", tower.lastRsrp, dbm(tower.lastRsrp)),
+                RadioTechReading("Last RSRQ", tower.lastRsrq, tower.lastRsrq?.let { "$it dB" }, radioTechRsrqBands),
+                RadioTechReading("Last SINR", tower.lastSinr, tower.lastSinr?.let { "$it dB" }, radioTechSinrBands)
+            ),
+            missingText = UNKNOWN
+        ) + TechBlock.Stats(listOf(TechStat("Last timing advance", orUnknown(tower.lastTimingAdvance?.toString()))))
+    ),
+    TechGroup(
+        "What this screen has loaded",
+        listOf(
+            TechBlock.Distribution(
+                "Sightings loaded",
+                listOf(
+                    TechBar("Loaded", load.sightingsLoaded.toFloat(), load.sightingsLoaded.toString()),
+                    TechBar("Stored", load.sightingCount.toFloat(), load.sightingCount.toString())
+                ),
+                "${load.sightingsLoaded} of ${load.sightingCount}"
+            ),
+            TechBlock.Distribution(
+                "Events loaded",
+                listOf(
+                    TechBar("Loaded", load.eventsLoaded.toFloat(), load.eventsLoaded.toString()),
+                    TechBar("Stored", load.eventCount.toFloat(), load.eventCount.toString())
+                ),
+                "${load.eventsLoaded} of ${load.eventCount}"
+            ),
+            TechBlock.Flags(
+                listOf(
+                    TechFlag("Sightings loading", load.sightingsLoading, TechTone.INFO),
+                    TechFlag("All sightings loaded", load.sightingsEndReached, TechTone.GOOD),
+                    TechFlag("Events loading", load.eventsLoading, TechTone.INFO),
+                    TechFlag("All events loaded", load.eventsEndReached, TechTone.GOOD),
+                    TechFlag("Ephemeral mode (not saved)", load.ephemeral, TechTone.MEDIUM)
+                )
+            ),
+            TechBlock.Stats(listOf(TechStat("Map points", load.mapPoints.toString()))),
+            TechBlock.Fields(listOf("Selected sighting" to load.selectedSightingId))
+        )
+    )
+)
 
 // endregion
 

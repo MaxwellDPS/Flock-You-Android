@@ -29,6 +29,12 @@ import androidx.compose.ui.semantics.semantics
 import com.flockyou.service.ScanStatistics
 import com.flockyou.service.WifiIdleStatusText
 import com.flockyou.ui.components.KeyValueRow
+import com.flockyou.ui.components.LocalAdvancedMode
+import com.flockyou.ui.components.viz.TechBlock
+import com.flockyou.ui.components.viz.TechGroup
+import com.flockyou.ui.components.viz.TechGroupView
+import com.flockyou.ui.components.viz.TechStat
+import com.flockyou.ui.components.viz.TechTone
 import com.flockyou.ui.components.StatusChip
 import com.flockyou.ui.components.StatusTone
 import com.flockyou.ui.components.color
@@ -54,11 +60,42 @@ internal fun wifiScanIntervalLabel(intervalMs: Long): String = when {
 }
 
 /**
+ * The throttle rows as a visual group (advanced mode): the system throttle and pacing interval, and where the
+ * requested scans went. Same labels and values as the simple rows (WifiTechGroupsTest).
+ */
+internal fun wifiThrottleGroup(stats: ScanStatistics): TechGroup {
+    val throttleOn = stats.wifiScanThrottleEnabled == true && !stats.wifiThrottleBypassActive
+    return TechGroup(
+        "Is Android throttling the scans?",
+        listOf(
+            TechBlock.Stats(
+                listOf(
+                    TechStat(
+                        "System throttle",
+                        wifiThrottleLabel(stats.wifiScanThrottleEnabled, stats.wifiThrottleBypassActive),
+                        if (throttleOn) TechTone.MEDIUM else TechTone.NEUTRAL
+                    ),
+                    TechStat("Scan interval", wifiScanIntervalLabel(stats.wifiScanIntervalMs))
+                )
+            ),
+            TechBlock.Stats(
+                listOf(
+                    TechStat("Requested scans", stats.totalWifiScans.toString()),
+                    radioTechCount("Throttled scans", stats.throttledWifiScans, TechTone.MEDIUM),
+                    radioTechCount("Failed scans", stats.failedWifiScans, TechTone.HIGH),
+                    TechStat("Not made (device idle)", stats.wifiIdleSkippedScans.toString())
+                )
+            )
+        )
+    )
+}
+
+/**
  * WiFi scan throttle details: throttle state, bypass, pacing interval, requested / throttled / failed /
  * idle-skipped scan counts, and the device-idle notice ([WifiIdleNotice]).
  *
  * Used by the Service Health "Live Scan Activity" card (with its leading divider) and the Wi-Fi sensor screen's
- * scan health card ([showDivider] = false, which draws its own heading).
+ * scan health card ([showDivider] = false, which draws its own heading). Advanced mode draws [wifiThrottleGroup].
  */
 @Composable
 internal fun WifiThrottleStatusSection(scanStats: ScanStatistics, showDivider: Boolean = true) {
@@ -71,6 +108,9 @@ internal fun WifiThrottleStatusSection(scanStats: ScanStatistics, showDivider: B
                 modifier = Modifier.padding(top = FlockTheme.spacing.md, bottom = FlockTheme.spacing.sm),
                 color = MaterialTheme.colorScheme.outlineVariant
             )
+        }
+        // Advanced mode: the group below carries its own heading.
+        if (showDivider && !LocalAdvancedMode.current) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
@@ -88,6 +128,12 @@ internal fun WifiThrottleStatusSection(scanStats: ScanStatistics, showDivider: B
                     modifier = Modifier.semantics { heading() }
                 )
             }
+        }
+        if (LocalAdvancedMode.current) {
+            val group = remember(scanStats) { wifiThrottleGroup(scanStats) }
+            TechGroupView(group)
+            WifiIdleNotice(scanStats = scanStats)
+            return@Column
         }
         val throttle = wifiThrottleLabel(scanStats.wifiScanThrottleEnabled, scanStats.wifiThrottleBypassActive)
         KeyValueRow(

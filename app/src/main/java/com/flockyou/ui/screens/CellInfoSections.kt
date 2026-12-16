@@ -27,7 +27,6 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.dp
 import com.flockyou.shannon.ShannonAnomaly
 import com.flockyou.shannon.ShannonDiagStatistics
 import com.flockyou.shannon.ShannonSignallingNote
@@ -40,6 +39,12 @@ import com.flockyou.ui.components.sensor.SensorAnomalyCard
 import com.flockyou.ui.components.sensor.SensorEmptyState
 import com.flockyou.ui.components.sensor.sensorSection
 import com.flockyou.ui.components.sensor.sensorSectionHeader
+import com.flockyou.ui.components.viz.TechBlock
+import com.flockyou.ui.components.viz.TechFlag
+import com.flockyou.ui.components.viz.TechGroup
+import com.flockyou.ui.components.viz.TechGroups
+import com.flockyou.ui.components.viz.TechStat
+import com.flockyou.ui.components.viz.TechTone
 import com.flockyou.ui.theme.FlockTheme
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -129,15 +134,10 @@ internal fun LazyListScope.cellInfoContent(model: CellInfoUiModel, advanced: Boo
     if (advanced) {
         sensorSection(key = "technical", contentType = "technical") {
             TechnicalDetailsSection(visibleInSimpleMode = false, badge = "ADVANCED") { _ ->
-                KeyValueRow(label = "Report timestamp", value = model.reportTimestampText)
-                KeyValueRow(label = "Report error", value = model.error ?: "None", mono = false)
-                KeyValueRow(label = "Permission missing", value = if (model.permissionMissing) "Yes" else "No", mono = false)
-                KeyValueRow(label = "SIMs", value = model.sims.size.toString())
-                KeyValueRow(label = "Neighbour cells", value = model.neighbourCount.toString())
+                val groups = remember(model) { cellInfoReportGroups(model) }
+                TechGroups(groups)
                 if (model.hasReport) {
-                    RawFieldsSection(fields = model.reportRaw, title = "Report fields")
-                } else {
-                    KeyValueRow(label = "Cell info report", value = "Not reported yet", mono = false)
+                    RawFieldsSection(fields = model.reportRaw, title = "Report fields", initiallyExpanded = false)
                 }
             }
         }
@@ -227,8 +227,9 @@ private fun CellCard(cell: CellCardModel, advanced: Boolean) {
 @Composable
 private fun CellTechnicalDetails(cell: CellCardModel) {
     TechnicalDetailsSection(visibleInSimpleMode = false, badge = cell.extras.size.toString()) { _ ->
-        FieldRows(cell.extras)
-        RawFieldsSection(fields = cell.otherRaw, title = "Other fields")
+        val groups = remember(cell.extras) { cellExtrasGroups(cell.extras) }
+        TechGroups(groups)
+        RawFieldsSection(fields = cell.otherRaw, title = "Other fields", initiallyExpanded = false)
     }
 }
 
@@ -278,7 +279,9 @@ private fun ShannonStatusCard(shannon: ShannonSectionModel, advanced: Boolean) {
             TechnicalDetailsSection(visibleInSimpleMode = false, title = "Diag statistics") { _ ->
                 val stats = shannon.statistics
                 if (stats != null) {
-                    RawFieldsSection(obj = stats, title = "All statistics")
+                    val groups = remember(stats) { shannonStatisticsGroups(stats) }
+                    TechGroups(groups)
+                    RawFieldsSection(obj = stats, title = "All statistics", initiallyExpanded = false)
                 } else {
                     KeyValueRow(label = "Statistics", value = "Not reported", mono = false)
                 }
@@ -302,7 +305,7 @@ private fun ShannonSignallingLog(stats: ShannonDiagStatistics) {
         } else {
             val timeFormat = remember { SimpleDateFormat("HH:mm:ss", Locale.US) }
             notes.forEach { note ->
-                Column(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                Column(modifier = Modifier.fillMaxWidth().padding(vertical = FlockTheme.spacing.xs)) {
                     Text(
                         text = "${timeFormat.format(Date(note.timestamp))}  ${note.message}",
                         style = MaterialTheme.typography.bodyMedium
@@ -335,3 +338,107 @@ private fun ShannonAnomalyItem(anomaly: ShannonAnomaly) {
         rawObject = anomaly
     )
 }
+
+// region Technical groups (pure)
+
+/** Report-level Technical details: when it was read, whether it failed, and how much it holds. */
+internal fun cellInfoReportGroups(model: CellInfoUiModel): List<TechGroup> = listOf(
+    TechGroup(
+        "The cell info report",
+        buildList {
+            add(TechBlock.Fields(listOf("Report timestamp" to model.reportTimestampText)))
+            add(
+                TechBlock.Note(
+                    "Report error",
+                    model.error ?: "None",
+                    if (model.error != null) TechTone.HIGH else TechTone.NEUTRAL
+                )
+            )
+            add(TechBlock.Flags(listOf(TechFlag("Permission missing", model.permissionMissing, TechTone.HIGH))))
+            add(
+                TechBlock.Stats(
+                    listOf(
+                        TechStat("SIMs", model.sims.size.toString()),
+                        TechStat("Neighbour cells", model.neighbourCount.toString())
+                    )
+                )
+            )
+            if (!model.hasReport) add(TechBlock.Note("Cell info report", "Not reported yet"))
+        }
+    )
+)
+
+/** Labels of [advancedCellExtras] rows that are a power level in dBm, drawn on the cellular dBm bands. */
+private val CELL_EXTRA_DBM_LABELS = setOf(
+    "RSRP", "RSSI", "Signal (dBm)", "SS-RSRP", "CSI-RSRP", "RSCP", "CDMA dBm", "EVDO dBm"
+)
+
+/** Labels of [advancedCellExtras] rows that are a quality ratio in dB, with their bands. */
+private val CELL_EXTRA_DB_BANDS = mapOf(
+    "RSRQ" to radioTechRsrqBands,
+    "SS-RSRQ" to radioTechRsrqBands,
+    "CSI-RSRQ" to radioTechRsrqBands,
+    "SINR / RSSNR" to radioTechSinrBands,
+    "SS-SINR" to radioTechSinrBands,
+    "CSI-SINR" to radioTechSinrBands
+)
+
+/** Other radio measurements without a meaningful common scale: tiles. */
+private val CELL_EXTRA_MEASURE_LABELS = setOf(
+    "Ec/No", "ASU", "Level (0-4)", "CQI", "Timing advance", "BER", "CDMA Ec/Io", "EVDO Ec/Io", "EVDO SNR"
+)
+
+/** State of the cell's registration: tiles. */
+private val CELL_EXTRA_STATE_LABELS = setOf("RAT", "Registered (serving)", "Connection status", "Encryption source")
+
+/** When it was seen: tiles. */
+private val CELL_EXTRA_SEEN_LABELS = setOf("Sightings", "First seen", "Last seen")
+
+/** "-98 dBm" / "-12 dB" -> -98 / -12; null for "Unknown" or anything else. */
+private fun leadingInt(text: String): Int? = text.substringBefore(' ').toIntOrNull()
+
+/**
+ * A cell card's advanced rows ([advancedCellExtras]) as groups: its state, signal on banded scales (dBm levels and
+ * RSRQ / SINR; a value that is "Unknown" becomes a tile), other measurements, sightings, and the identifiers. Every
+ * row lands in exactly one block, with its label and text unchanged (CellInfoTechGroupsTest).
+ */
+internal fun cellExtrasGroups(extras: List<CellField>): List<TechGroup> {
+    val state = extras.filter { it.label in CELL_EXTRA_STATE_LABELS }
+    val levels = extras.filter { it.label in CELL_EXTRA_DBM_LABELS || it.label in CELL_EXTRA_DB_BANDS }
+    val measures = extras.filter { it.label in CELL_EXTRA_MEASURE_LABELS }
+    val seen = extras.filter { it.label in CELL_EXTRA_SEEN_LABELS }
+    val placed = (state + levels + measures + seen).toSet()
+    val identifiers = extras.filterNot { it in placed }
+    return listOfNotNull(
+        state.takeIf { it.isNotEmpty() }?.let { rows ->
+            TechGroup("Is it serving you?", listOf(TechBlock.Stats(rows.map { TechStat(it.label, it.value) })))
+        },
+        levels.takeIf { it.isNotEmpty() }?.let { rows ->
+            TechGroup(
+                "Signal",
+                radioTechSignalBlocks(
+                    rows.map { f ->
+                        RadioTechReading(
+                            label = f.label,
+                            value = leadingInt(f.value),
+                            text = f.value,
+                            bands = CELL_EXTRA_DB_BANDS[f.label] ?: com.flockyou.ui.components.viz.TechBands.cellularDbm
+                        )
+                    },
+                    missingText = CELL_UNKNOWN
+                )
+            )
+        },
+        measures.takeIf { it.isNotEmpty() }?.let { rows ->
+            TechGroup("Other measurements", listOf(TechBlock.Stats(rows.map { TechStat(it.label, it.value) })))
+        },
+        seen.takeIf { it.isNotEmpty() }?.let { rows ->
+            TechGroup("Sightings", listOf(TechBlock.Stats(rows.map { TechStat(it.label, it.value) })))
+        },
+        identifiers.takeIf { it.isNotEmpty() }?.let { rows ->
+            TechGroup("Identifiers", listOf(TechBlock.Fields(rows.map { it.label to it.value })))
+        }
+    )
+}
+
+// endregion
