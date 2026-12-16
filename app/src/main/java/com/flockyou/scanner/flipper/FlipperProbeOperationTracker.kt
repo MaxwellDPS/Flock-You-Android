@@ -12,6 +12,8 @@ class FlipperProbeOperationTracker {
         val opId: Long,
         val innerType: Int,
         val kind: Kind,
+        /** Request schema echoed by results/observations; legacy entries use the schema-1 sentinel. */
+        val requestedSchema: Int = FlipperProbeProtocol.SCHEMA,
         val state: State = State.SENT,
         val observations: List<FlipperProbeObservation> = emptyList(),
         val aggregateObservationBytes: Int = 0,
@@ -52,17 +54,27 @@ class FlipperProbeOperationTracker {
         return operation
     }
 
-    fun registerV2(opId: Long, innerType: Int): Operation? {
+    fun registerV2(
+        opId: Long,
+        innerType: Int,
+        requestedSchema: Int = FlipperProbeProtocol.SCHEMA
+    ): Operation? {
         if (opId == 0L || opId > 0xffff_ffffL || innerType !in 0x0e..0x18 ||
+            (requestedSchema != FlipperProbeProtocol.SCHEMA && requestedSchema != FlipperProbeProtocol.SCHEMA_2) ||
             operations.any { it.kind == Kind.V2 }
         ) return null
-        val operation = Operation(generation, opId, innerType, Kind.V2)
+        val operation = Operation(generation, opId, innerType, Kind.V2, requestedSchema)
         operations += operation
         return operation
     }
 
     fun abandon(operation: Operation) {
-        operations.remove(operation)
+        // Copies may have advanced state or accumulated observations since registration.
+        operations.removeAll {
+            it.generation == operation.generation && it.opId == operation.opId &&
+                it.innerType == operation.innerType && it.kind == operation.kind &&
+                it.requestedSchema == operation.requestedSchema
+        }
     }
 
     fun markCancelling(opId: Long): Boolean {
@@ -93,7 +105,7 @@ class FlipperProbeOperationTracker {
     private fun acceptResult(result: FlipperProbeResult): Event? {
         val op = operations.singleOrNull {
             it.kind == Kind.V2 && it.state != State.TERMINAL && it.opId == result.opId &&
-                it.innerType == result.innerType && result.schema == FlipperProbeProtocol.SCHEMA
+                it.innerType == result.innerType && result.schema == it.requestedSchema
         } ?: return null
         if (!result.result.terminal) {
             val accepted = op.copy(state = State.SENT)
@@ -108,7 +120,7 @@ class FlipperProbeOperationTracker {
     private fun acceptObservation(observation: FlipperProbeObservation): Event? {
         val op = operations.singleOrNull {
             it.kind == Kind.V2 && it.state != State.TERMINAL && it.opId == observation.opId &&
-                it.innerType == observation.innerType && observation.schema == FlipperProbeProtocol.SCHEMA
+                it.innerType == observation.innerType && observation.schema == it.requestedSchema
         } ?: return null
         val dataBytes = observation.dataLength
         if (op.observations.size >= FlipperProbeProtocol.MAX_OBSERVATIONS ||

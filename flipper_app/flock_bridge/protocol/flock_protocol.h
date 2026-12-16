@@ -108,11 +108,14 @@ typedef enum {
 #define FLOCK_ERR_TIMEOUT          0x05
 #define FLOCK_ERR_INVALID_PARAM    0x06
 
-#define FLOCK_PROBE_SCHEMA_VERSION 1
+#define FLOCK_PROBE_SCHEMA_VERSION_MIN 1
+#define FLOCK_PROBE_SCHEMA_VERSION 2
 #define FLOCK_PROBE_MAX_PARAM_SIZE 2048
 #define FLOCK_PROBE_MAX_CHUNKS 16
 #define FLOCK_PROBE_RESULT_DETAIL_MAX 64
 #define FLOCK_PROBE_OBSERVATION_DATA_MAX 256
+#define FLOCK_PROBE_MAX_OBSERVATIONS 32
+#define FLOCK_PROBE_MAX_OBSERVATION_BYTES 4096
 
 /** Bit n is inner_type - 0x0e. iButton (bit 9) is still NOT_IMPLEMENTED. */
 #define FLOCK_PROBE_IMPLEMENTED_MASK UINT64_C(0x5ff)
@@ -131,7 +134,38 @@ typedef enum {
     FlockProbeObservationWifiManagement = 1,
     FlockProbeObservationBleScanResponse = 2,
     FlockProbeObservationSubGhzDecoderText = 3,
+    FlockProbeObservationRfOutputEvent = 4,
+    FlockProbeObservationTpmsListenWindow = 5,
 } FlockProbeObservationType;
+
+#define FLOCK_PROBE_OBSERVATION_FLAG_OPERATION_TAGGED (1U << 0)
+#define FLOCK_PROBE_OBSERVATION_FLAG_TIME_WINDOW (1U << 1)
+
+typedef enum {
+    FlockProbeRfOutputStart = 1,
+    FlockProbeRfOutputStop = 2,
+} FlockProbeRfOutputEvent;
+
+typedef enum {
+    FlockProbeRfStopNormal = 0,
+    FlockProbeRfStopCancelled = 1,
+    FlockProbeRfStopDisarmed = 2,
+    FlockProbeRfStopDeadline = 3,
+    FlockProbeRfStopHardwareError = 4,
+} FlockProbeRfStopReason;
+
+typedef enum {
+    FlockProbeTpmsPhasePre = 1,
+    FlockProbeTpmsPhasePost = 2,
+} FlockProbeTpmsPhase;
+
+typedef enum {
+    FlockProbeTpmsWindowComplete = 1,
+    FlockProbeTpmsWindowCancelled = 2,
+    FlockProbeTpmsWindowRadioError = 3,
+    FlockProbeTpmsWindowNoDecoder = 4,
+    FlockProbeTpmsWindowCoverageUnknown = 5,
+} FlockProbeTpmsWindowStatus;
 
 // ============================================================================
 // WiFi Security Types
@@ -378,6 +412,19 @@ typedef struct __attribute__((packed)) {
 typedef struct __attribute__((packed)) {
     uint16_t duration_ms;    // Duration to hold 125kHz carrier (100-5000ms)
 } FlockLfProbePayload;
+
+#define FLOCK_TIRE_FREQUENCY_315 (1U << 0)
+#define FLOCK_TIRE_FREQUENCY_433_92 (1U << 1)
+#define FLOCK_TIRE_WAKE_CONTINUOUS_UNMODULATED_125KHZ 0
+
+/** Correlated schema-2 LF body: exactly eight bytes, with no struct padding on the wire. */
+typedef struct __attribute__((packed)) {
+    uint16_t duration_ms;
+    uint16_t pre_listen_ms_per_frequency;
+    uint16_t post_listen_ms_per_frequency;
+    uint8_t frequency_mask;
+    uint8_t wake_profile;
+} FlockLfProbeV2Payload;
 
 // IR Strobe (Opticom Verifier) - Traffic preemption test
 typedef struct __attribute__((packed)) {
@@ -672,6 +719,14 @@ bool flock_protocol_parse_probe_chunk(
     const uint8_t* buffer, size_t length, FlockProbeChunk* chunk);
 bool flock_protocol_parse_probe_cancel(const uint8_t* buffer, size_t length, uint32_t* op_id);
 
+static inline bool flock_protocol_probe_schema_supported(uint8_t schema) {
+    return schema >= FLOCK_PROBE_SCHEMA_VERSION_MIN && schema <= FLOCK_PROBE_SCHEMA_VERSION;
+}
+
+/** Accept one additional observation without crossing the 32-event/4096-byte bounds. */
+bool flock_protocol_probe_observation_fits(
+    uint16_t emitted_count, uint32_t aggregate_bytes, uint16_t data_len);
+
 size_t flock_protocol_create_probe_result(
     uint32_t op_id, uint8_t schema, uint8_t inner_type, FlockProbeResult result,
     uint8_t error_code, uint32_t firmware_uptime_ms, const char* detail,
@@ -681,6 +736,22 @@ size_t flock_protocol_create_probe_observation(
     uint32_t op_id, uint8_t schema, uint8_t inner_type, FlockProbeObservationType observation_type,
     uint8_t flags, uint32_t observed_uptime_ms, const uint8_t* data, uint16_t data_len,
     uint8_t* buffer, size_t buffer_size);
+
+/** Exact payload-body serializers for observation types 4 and 5 (no outer frame). */
+size_t flock_protocol_create_rf_output_event_data(
+    uint8_t event, uint32_t frequency_hz, uint16_t planned_duration_ms, uint8_t stop_reason,
+    uint8_t* data, size_t data_size);
+bool flock_protocol_parse_rf_output_event_data(
+    const uint8_t* data, size_t data_size, uint8_t* event, uint32_t* frequency_hz,
+    uint16_t* planned_duration_ms, uint8_t* stop_reason);
+
+size_t flock_protocol_create_tpms_listen_window_data(
+    uint8_t phase, uint8_t window_status, uint32_t frequency_hz, uint16_t actual_duration_ms,
+    uint8_t emitted_decoder_frames, uint16_t preset_mask, uint8_t* data, size_t data_size);
+bool flock_protocol_parse_tpms_listen_window_data(
+    const uint8_t* data, size_t data_size, uint8_t* phase, uint8_t* window_status,
+    uint32_t* frequency_hz, uint16_t* actual_duration_ms, uint8_t* emitted_decoder_frames,
+    uint16_t* preset_mask);
 
 // ============================================================================
 // Lightweight Single-Detection Serializers (stack-friendly)
@@ -845,6 +916,12 @@ bool flock_protocol_parse_lf_probe(
     const uint8_t* buffer,
     size_t length,
     FlockLfProbePayload* payload);
+
+/** Parse and validate the exact eight-byte schema-2 LF frame and its 8000 ms schedule budget. */
+bool flock_protocol_parse_lf_probe_v2(
+    const uint8_t* buffer,
+    size_t length,
+    FlockLfProbeV2Payload* payload);
 
 /**
  * Parse IR strobe (Opticom Verifier) request.

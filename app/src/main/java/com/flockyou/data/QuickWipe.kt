@@ -17,7 +17,7 @@ import kotlinx.coroutines.CancellationException
  *  - saved places and their learned baselines
  *  - watch-listed (learned) signatures and analysis feedback
  *  - recorded scan captures and the WiFi presence-check state
- *  - memory-only (ephemeral mode) detections
+ *  - memory-only (ephemeral mode) detections and active-probe runs/observations
  *  - what the scanning service holds in memory: seen devices, cellular and satellite
  *    history, WiFi / RF anomaly and event lists, errors, counters
  *

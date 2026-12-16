@@ -4,6 +4,8 @@ import com.flockyou.scanner.flipper.FlipperProtocol
 import com.flockyou.scanner.flipper.FlipperStatusResponse
 import com.flockyou.scanner.probes.ProbeCatalog
 import com.flockyou.scanner.probes.ProbeType
+import com.flockyou.scanner.probes.execution.GhostCarInputs
+import com.flockyou.scanner.probes.execution.TireKickerInputs
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -54,6 +56,11 @@ class ActiveProbeAvailabilityTest {
             externalProtocolVersion = 0, externalCapabilities = 0u
         ))
         assertTrue(unknownRadio.enabled)
+        val absentRadioWithoutInfo = probeAvailability(probe, true, status().copy(
+            wifiBoardConnected = false, externalProtocolVersion = 0, externalCapabilities = 0u
+        ))
+        assertFalse(absentRadioWithoutInfo.enabled)
+        assertTrue(absentRadioWithoutInfo.reason!!.contains("not connected"))
         val disconnected = probeAvailability(probe, false, null)
         assertFalse(disconnected.enabled)
         assertTrue(disconnected.reason!!.contains("disconnected"))
@@ -143,5 +150,17 @@ class ActiveProbeAvailabilityTest {
         assertFalse(supportsCorrelatedProbe(status().copy(hasProbeStatusTail = false), 0x0e))
         assertFalse(supportsCorrelatedProbe(status().copy(probeSchemaVersion = 0), 0x0e))
         assertFalse(supportsCorrelatedProbe(status().copy(implementedProbes = 0u), 0x0e))
+    }
+
+    @Test
+    fun `schema 2 is selected only for Tire on current version 2 tail`() {
+        val tire = TireKickerInputs()
+        assertNull(requestedProbeSchema(null, tire))
+        assertNull(requestedProbeSchema(status().copy(hasProbeStatusTail = false), tire))
+        assertEquals(1, requestedProbeSchema(status(), tire))
+        assertEquals(1, requestedProbeSchema(status().copy(probeSchemaVersion = 2), GhostCarInputs()))
+        assertEquals(2, requestedProbeSchema(status().copy(probeSchemaVersion = 2), tire))
+        // A future tail remains schema 1 until explicit Tire schema support is allocated here.
+        assertEquals(1, requestedProbeSchema(status().copy(probeSchemaVersion = 3), tire))
     }
 }

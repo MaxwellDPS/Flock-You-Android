@@ -8,6 +8,7 @@ import com.flockyou.BuildConfig
 import com.flockyou.data.PrivacySettingsRepository
 import com.flockyou.data.repository.DetectionRepository
 import com.flockyou.data.repository.FlockYouDatabase
+import com.flockyou.data.repository.ProbeRunRepository
 import com.flockyou.security.SecureFileWiper
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
@@ -24,6 +25,7 @@ import java.util.concurrent.TimeUnit
  *  - `detections` (timestamp)
  *  - `cellular_events` - the cellular timeline (timestamp)
  *  - `seen_cell_towers` - tower history with last location (lastSeen)
+ *  - `probe_runs` (createdAtMs; observations cascade; session memory is pruned too)
  * plus quarantined copies of an unreadable database after [QUARANTINE_MAX_AGE_MS].
  *
  * Exempt:
@@ -40,7 +42,8 @@ class DataRetentionWorker @AssistedInject constructor(
     @Assisted workerParams: WorkerParameters,
     private val detectionRepository: DetectionRepository,
     private val privacySettingsRepository: PrivacySettingsRepository,
-    private val database: FlockYouDatabase
+    private val database: FlockYouDatabase,
+    private val probeRunRepository: ProbeRunRepository
 ) : CoroutineWorker(context, workerParams) {
 
     companion object {
@@ -222,6 +225,10 @@ class DataRetentionWorker @AssistedInject constructor(
         try {
             // Delete old detections
             detectionRepository.deleteOldDetections(cutoffTimestamp)
+
+            // Run creation time drives retention; observations cascade in Room and this also
+            // prunes the worker process's session-only mirror.
+            probeRunRepository.deleteOlderThan(cutoffTimestamp)
 
             // Cellular timeline and tower history carry location and time as well
             val cellularDao = database.cellularDao()

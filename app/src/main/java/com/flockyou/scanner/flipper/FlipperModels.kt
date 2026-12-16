@@ -77,6 +77,15 @@ data class FlipperSubGhzDecodedFrame(
     val text: String
 )
 
+/** One real decoder frame after its ordinary TPMS detection path has completed. */
+data class FlipperProbeDecodedFrame(
+    val frame: FlipperSubGhzDecodedFrame,
+    val receivedAtMs: Long,
+    val sourceObservation: FlipperProbeObservation? = null,
+    /** Weak links to rows actually stored by the ordinary detection path, never invented run IDs. */
+    val storedDetectionIds: List<String> = emptyList()
+)
+
 /**
  * Real-time Sub-GHz scanner status/metadata.
  * Sent periodically and on frequency hops to provide visibility into scanner state.
@@ -332,7 +341,9 @@ data class FlipperStatusResponse(
     val externalCapabilities: UInt = 0u,
     val probesArmed: Boolean = false,
     val armRemainingMs: Long = 0,
-    val hasProbeStatusTail: Boolean = false
+    val hasProbeStatusTail: Boolean = false,
+    /** Phone wall-clock receipt/snapshot time; not firmware uptime. */
+    val receivedAtMs: Long? = null
 )
 
 // ============================================================================

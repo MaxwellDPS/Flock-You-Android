@@ -96,8 +96,12 @@ class QuickWipeConfirmationActivity : ComponentActivity() {
 
         lifecycleScope.launch {
             try {
-                // Clear persistent database
-                detectionRepository.deleteAllDetections()
+                // Fences active probes and clears their durable and session records along with
+                // the other stored observations. Every stored step runs even after a failure.
+                val storedFailures = com.flockyou.data.EphemeralStoredDataPurge.purge(
+                    applicationContext,
+                    detectionRepository
+                )
                 // The own-device list holds the user's own MACs/SSIDs: wipe it too
                 ownDeviceRepository.clear()
                 // Saved places (coordinates) and their learned baselines
@@ -129,7 +133,10 @@ class QuickWipeConfirmationActivity : ComponentActivity() {
                     serviceConnection.clearWifiRfAnomalies()
                 }
 
-                Log.i(TAG, "Quick Wipe completed successfully")
+                Log.i(TAG, "Quick Wipe steps finished")
+                if (storedFailures.isNotEmpty()) {
+                    Log.e(TAG, "Quick Wipe incomplete: ${storedFailures.joinToString(", ")}")
+                }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: Exception) {

@@ -5,19 +5,27 @@ import android.util.Log
 import com.flockyou.data.repository.CellularDao
 import com.flockyou.data.repository.DetectionRepository
 import com.flockyou.data.repository.FlockYouDatabase
+import com.flockyou.data.repository.ProbeRunRepository
 import com.flockyou.detection.tpms.TpmsStateStore
 import com.flockyou.export.ExportShareFiles
 import com.flockyou.integrity.IntegritySettingsRepository
 import com.flockyou.service.JoinedNetworkStore
+import com.flockyou.ui.screens.ActiveProbesCoordinator
+import dagger.hilt.EntryPoint
+import dagger.hilt.InstallIn
+import dagger.hilt.android.EntryPointAccessors
+import dagger.hilt.components.SingletonComponent
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 
 /**
  * Deletes everything observed that is stored on disk when ephemeral mode is switched on: what
  * the confirmation dialog promises (detections, recorded drone flights, cell tower history,
- * remembered Wi-Fi network fingerprints, tyre sensor history, device integrity events) plus the
+ * remembered Wi-Fi network fingerprints, tyre sensor history, active-probe runs and observations,
+ * device integrity events) plus the
  * plaintext export copies in the cache.
  *
  * One function for both sides: the settings screen calls it when it writes the setting (so the
@@ -36,6 +44,38 @@ object EphemeralStoredDataPurge {
 
     /** Directory of the TPMS state file, as in `TpmsMonitor`. */
     internal const val TPMS_DIR = "tpms"
+    internal const val PROBE_WIPE_TIMEOUT_MS = 5_000L
+
+    @EntryPoint
+    @InstallIn(SingletonComponent::class)
+    internal interface ProbeRunsEntryPoint {
+        fun activeProbesCoordinator(): ActiveProbesCoordinator
+    }
+
+    /**
+     * Fence session callbacks before removing durable rows. The timeout keeps an unresponsive
+     * executor from holding up an emergency/privacy wipe; repository fencing makes later events
+     * no-ops rather than inserts. A timeout is a reported failure, not a silent success.
+     */
+    suspend fun wipeProbeRuns(context: Context) {
+        val entryPoint = EntryPointAccessors.fromApplication(
+            context.applicationContext,
+            ProbeRunsEntryPoint::class.java
+        )
+        val completed = withTimeoutOrNull(PROBE_WIPE_TIMEOUT_MS) {
+            // Cooperative cancel retains the writer's FIFO order; the subsequent store wipe
+            // fences terminals/observations and never waits indefinitely for physical hardware.
+            entryPoint.activeProbesCoordinator().coordinator.wipe()
+        }
+        if (completed == null) throw IllegalStateException("probe run cleanup timed out")
+    }
+
+    internal suspend fun wipeProbeRuns(repository: ProbeRunRepository) {
+        val completed = withTimeoutOrNull(PROBE_WIPE_TIMEOUT_MS) {
+            repository.wipeSessionAndDurable()
+        }
+        if (completed == null) throw IllegalStateException("probe run cleanup timed out")
+    }
 
     /**
      * @return the names of the steps that failed (empty when everything was deleted)
@@ -48,7 +88,8 @@ object EphemeralStoredDataPurge {
                 cellularDao = { FlockYouDatabase.getDatabase(app).cellularDao() },
                 filesDir = app.filesDir,
                 cacheDir = app.cacheDir,
-                clearIntegrityEvents = { IntegritySettingsRepository(app).clearEvents() }
+                clearIntegrityEvents = { IntegritySettingsRepository(app).clearEvents() },
+                wipeProbeRuns = { wipeProbeRuns(app) }
             )
         )
     }
@@ -59,8 +100,11 @@ object EphemeralStoredDataPurge {
         cellularDao: () -> CellularDao,
         filesDir: File,
         cacheDir: File,
-        clearIntegrityEvents: suspend () -> Unit
+        clearIntegrityEvents: suspend () -> Unit,
+        wipeProbeRuns: suspend () -> Unit = {}
     ): List<Pair<String, suspend () -> Unit>> = listOf(
+        // Fence the session first; a late executor event must not recreate a deleted run.
+        "probe runs" to wipeProbeRuns,
         // Detections, recorded drone flights, cell sightings
         "detections" to { detectionRepository.deleteAllDetections() },
         "cell history" to {

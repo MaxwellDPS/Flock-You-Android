@@ -138,6 +138,10 @@ SubGhzScanner* subghz_scanner_alloc(void) {
     memset(scanner, 0, sizeof(SubGhzScanner));
 
     scanner->mutex = furi_mutex_alloc(FuriMutexTypeNormal);
+    if (!scanner->mutex) {
+        free(scanner);
+        return NULL;
+    }
 
     // Default config
     scanner->config.rssi_threshold = -90;
@@ -318,6 +322,12 @@ bool subghz_scanner_start(SubGhzScanner* scanner, uint32_t frequency) {
             SUBGHZ_PULSE_STREAM_ENTRIES * sizeof(uint32_t), sizeof(uint32_t));
     }
     scanner->pulse_overrun = false;
+    if (!scanner->pulse_stream) {
+        FURI_LOG_E(TAG, "Failed to allocate SubGHz pulse stream");
+        furi_mutex_release(scanner->mutex);
+        subghz_scanner_stop(scanner);
+        return false;
+    }
 
     scanner->running = true;
     scanner->should_stop = false;
@@ -330,6 +340,12 @@ bool subghz_scanner_start(SubGhzScanner* scanner, uint32_t frequency) {
     // Start worker thread (runs the decoder and the whole callback chain)
     scanner->worker_thread = furi_thread_alloc_ex(
         "SubGhzScanWorker", SUBGHZ_WORKER_STACK_SIZE, subghz_scanner_worker, scanner);
+    if (!scanner->worker_thread) {
+        FURI_LOG_E(TAG, "Failed to allocate SubGHz decoder worker");
+        furi_mutex_release(scanner->mutex);
+        subghz_scanner_stop(scanner);
+        return false;
+    }
     furi_thread_start(scanner->worker_thread);
 
     furi_mutex_release(scanner->mutex);
@@ -343,7 +359,8 @@ bool subghz_scanner_start(SubGhzScanner* scanner, uint32_t frequency) {
 // ============================================================================
 
 void subghz_scanner_stop(SubGhzScanner* scanner) {
-    if (!scanner || !scanner->running) return;
+    if (!scanner || (!scanner->running && !scanner->worker_thread &&
+                     !scanner->device_begun && !scanner->pulse_stream)) return;
 
     FURI_LOG_I(TAG, "Stopping Sub-GHz scanner");
 
@@ -613,6 +630,88 @@ void subghz_scanner_cycle_preset(SubGhzScanner* scanner) {
     // Cycle to next preset
     SubGhzPresetType next = (scanner->current_preset + 1) % SubGhzPresetTypeCount;
     subghz_scanner_set_preset(scanner, next);
+}
+
+static bool ascii_name_contains(const char* name, const char* token) {
+    if (!name || !token) return false;
+    size_t token_len = strlen(token);
+    for (const char* p = name; *p; p++) {
+        size_t i = 0;
+        while (i < token_len && p[i]) {
+            char a = p[i];
+            char b = token[i];
+            if (a >= 'A' && a <= 'Z') a = (char)(a - 'A' + 'a');
+            if (b >= 'A' && b <= 'Z') b = (char)(b - 'A' + 'a');
+            if (a != b) break;
+            i++;
+        }
+        if (i == token_len) return true;
+    }
+    return false;
+}
+
+SubGhzTpmsCoverage subghz_scanner_get_tpms_coverage(
+    SubGhzScanner* scanner, uint32_t frequency_hz, uint16_t* preset_mask) {
+    if (preset_mask) *preset_mask = 0;
+    if (!scanner || !scanner->environment) return SubGhzTpmsCoverageUnknown;
+    const SubGhzProtocolRegistry* registry =
+        subghz_environment_get_protocol_registry(scanner->environment);
+    if (!registry || !registry->items) return SubGhzTpmsCoverageUnknown;
+
+    const uint32_t frequency_flag = frequency_hz == 315000000 ? SubGhzProtocolFlag_315 :
+        (frequency_hz == 433920000 ? SubGhzProtocolFlag_433 : 0);
+    bool found_name = false;
+    bool inconclusive = false;
+    bool available = false;
+    uint16_t compatible = 0;
+
+    for (size_t i = 0; i < registry->size; i++) {
+        const SubGhzProtocol* protocol = registry->items[i];
+        if (!protocol) {
+            inconclusive = true;
+            continue;
+        }
+        const char* name = protocol->name;
+        if (!ascii_name_contains(name, "tpms") && !ascii_name_contains(name, "schrader")) {
+            if (!name) inconclusive = true;
+            continue;
+        }
+        found_name = true;
+        const uint32_t flags = (uint32_t)protocol->flag;
+        if (!protocol->decoder || !(flags & SubGhzProtocolFlag_Decodable)) {
+            if (!protocol->decoder) inconclusive = true;
+            continue;
+        }
+
+        const uint32_t known_frequencies =
+            flags & (SubGhzProtocolFlag_315 | SubGhzProtocolFlag_433 | SubGhzProtocolFlag_868);
+        if (frequency_flag == 0 || (known_frequencies != 0 && !(flags & frequency_flag))) {
+            if (frequency_flag == 0) inconclusive = true;
+            continue;
+        }
+        if (known_frequencies == 0) inconclusive = true;
+
+        uint16_t protocol_presets = 0;
+        if (flags & SubGhzProtocolFlag_AM) {
+            protocol_presets |= (1U << SubGhzPresetOok650) | (1U << SubGhzPresetOok270);
+        }
+        if (flags & SubGhzProtocolFlag_FM) {
+            protocol_presets |= (1U << SubGhzPreset2FSKDev238) |
+                (1U << SubGhzPreset2FSKDev476);
+        }
+        if (protocol_presets == 0) {
+            inconclusive = true;
+            continue;
+        }
+        compatible |= protocol_presets;
+        if (known_frequencies != 0) available = true;
+    }
+
+    if (preset_mask) *preset_mask = compatible;
+    if (available) return SubGhzTpmsCoverageAvailable;
+    if (inconclusive) return SubGhzTpmsCoverageUnknown;
+    if (!found_name || registry->size == 0) return SubGhzTpmsCoverageNone;
+    return SubGhzTpmsCoverageNone;
 }
 
 void subghz_scanner_recreate_receiver(SubGhzScanner* scanner) {

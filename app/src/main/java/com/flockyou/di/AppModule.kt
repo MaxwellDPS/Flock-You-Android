@@ -14,6 +14,11 @@ import com.flockyou.data.repository.DetectionRepository
 import com.flockyou.data.repository.FlockYouDatabase
 import com.flockyou.data.repository.OuiDao
 import com.flockyou.data.repository.OuiRepository
+import com.flockyou.data.repository.ProbeObservationDao
+import com.flockyou.data.repository.ProbeRunDao
+import com.flockyou.data.repository.ProbeRunRepository
+import com.flockyou.data.repository.SessionProbeRunStore
+import com.flockyou.scanner.probes.execution.ProbeRunStore
 import com.flockyou.network.OrbotHelper
 import com.flockyou.network.TorAwareHttpClient
 import com.flockyou.privilege.PrivilegeMode
@@ -114,6 +119,31 @@ object AppModule {
     fun provideDetectionDao(database: FlockYouDatabase): DetectionDao {
         return database.detectionDao()
     }
+
+    @Provides
+    @Singleton
+    fun provideProbeRunDao(database: FlockYouDatabase): ProbeRunDao = database.probeRunDao()
+
+    @Provides
+    @Singleton
+    fun provideProbeObservationDao(database: FlockYouDatabase): ProbeObservationDao = database.probeObservationDao()
+
+    @Provides
+    @Singleton
+    fun provideSessionProbeRunStore(): SessionProbeRunStore = SessionProbeRunStore()
+
+    @Provides
+    @Singleton
+    fun provideProbeRunRepository(
+        database: FlockYouDatabase,
+        runDao: ProbeRunDao,
+        observationDao: ProbeObservationDao,
+        session: SessionProbeRunStore
+    ): ProbeRunRepository = ProbeRunRepository(runDao, observationDao, session, database)
+
+    @Provides
+    @Singleton
+    fun provideProbeRunStore(repository: ProbeRunRepository): ProbeRunStore = repository
 
     @Provides
     @Singleton

@@ -6,6 +6,8 @@ import com.flockyou.data.PrivacySettingsRepository
 import com.flockyou.data.RetentionPeriod
 import com.flockyou.data.model.Detection
 import com.flockyou.data.repository.DetectionRepository
+import com.flockyou.data.repository.ProbeRunRepository
+import com.flockyou.scanner.probes.execution.*
 import com.flockyou.utils.TestDataFactory
 import com.flockyou.utils.TestHelpers
 import dagger.hilt.android.testing.HiltAndroidRule
@@ -43,6 +45,9 @@ class DataRetentionWorkerE2ETest {
     @Inject
     lateinit var privacySettingsRepository: PrivacySettingsRepository
 
+    @Inject
+    lateinit var probeRunRepository: ProbeRunRepository
+
     private val context = TestHelpers.getContext()
 
     @Before
@@ -51,6 +56,7 @@ class DataRetentionWorkerE2ETest {
         TestHelpers.clearAppData(context)
         runBlocking {
             detectionRepository.deleteAllDetections()
+            probeRunRepository.wipeSessionAndDurable()
         }
     }
 
@@ -58,6 +64,7 @@ class DataRetentionWorkerE2ETest {
     fun cleanup() {
         runBlocking {
             detectionRepository.deleteAllDetections()
+            probeRunRepository.wipeSessionAndDurable()
         }
     }
 
@@ -293,4 +300,52 @@ class DataRetentionWorkerE2ETest {
         val after = detectionRepository.allDetections.first()
         assertEquals("50 recent detections should remain", 50, after.size)
     }
+
+    @Test
+    fun dataRetention_deletesOldProbeRunsCascadesObservationsAndPrunesSession() = runTest {
+        val now = System.currentTimeMillis()
+        val oldDurable = probeRun("retention-old-durable", now - 3 * 60 * 60 * 1000L)
+        val recentDurable = probeRun("retention-recent-durable", now)
+        val oldMemory = probeRun("retention-old-memory", now - 3 * 60 * 60 * 1000L)
+
+        probeRunRepository.createPending(oldDurable, ProbeRunStorage.DURABLE_REQUIRED)
+        probeRunRepository.createPending(recentDurable, ProbeRunStorage.DURABLE_REQUIRED)
+        probeRunRepository.createPending(oldMemory, ProbeRunStorage.MEMORY_ONLY)
+        listOf(oldDurable, recentDurable, oldMemory).forEach { run ->
+            val observation = ProbeObservation.create(
+                id = "observation-${run.id}",
+                runId = run.id,
+                phase = ProbeObservationPhase.EXECUTION,
+                kind = ProbeObservationKind.RUN_LOG,
+                outcome = ProbeObservationOutcome.UNKNOWN,
+                correlation = ProbeObservationCorrelation.OPERATION_TAGGED,
+                receivedAtMs = run.createdAtMs + 1,
+                payload = ProbeObservationPayload.RunLog("retention"),
+                payloadBytes = 9,
+                dedupeKey = "a".repeat(64)
+            )
+            probeRunRepository.appendObservation(run.id, ProbeLiveIdentity.from(run), observation)
+        }
+
+        probeRunRepository.deleteOlderThan(now - 60 * 60 * 1000L)
+
+        assertNull(probeRunRepository.getRunSnapshot(oldDurable.id))
+        assertNull(probeRunRepository.getRunSnapshot(oldMemory.id))
+        assertEquals(1, probeRunRepository.getRunSnapshot(recentDurable.id)?.observations?.size)
+    }
+
+    private fun probeRun(id: String, createdAtMs: Long): ProbeRun = ProbeRun.created(
+        ProbeRunCreation(
+            id = id,
+            probeId = "tire_kicker",
+            executorKind = ProbeExecutorKind.FLIPPER,
+            radioResource = ProbeRadioResource.FLIPPER_WORKER,
+            ownerKey = "retention.test",
+            executionMode = ProbeExecutionMode.LEGACY,
+            parametersJson = ProbeInputJson.encode(TireKickerInputs()),
+            authorizationTimestampMs = 1,
+            authorizationExpiresAtMs = 2
+        ),
+        atMs = createdAtMs
+    )
 }

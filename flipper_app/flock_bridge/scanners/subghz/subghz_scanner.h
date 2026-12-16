@@ -71,6 +71,12 @@ typedef enum {
     SubGhzPresetTypeCount
 } SubGhzPresetType;
 
+typedef enum {
+    SubGhzTpmsCoverageUnknown,
+    SubGhzTpmsCoverageNone,
+    SubGhzTpmsCoverageAvailable,
+} SubGhzTpmsCoverage;
+
 // ============================================================================
 // Callback
 // ============================================================================
@@ -227,6 +233,15 @@ SubGhzPresetType subghz_scanner_get_preset(SubGhzScanner* scanner);
  * Cycle to the next preset (for automatic modulation coverage).
  */
 void subghz_scanner_cycle_preset(SubGhzScanner* scanner);
+
+/**
+ * Enumerate the actual installed SubGhzEnvironment registry for TPMS/Schrader
+ * decoders and frequency/modulation flags. No local protocol enum is treated as
+ * proof a decoder exists. Call after a successful start (registry allocation
+ * is deferred until then). The returned mask uses the four preset bits 0..3.
+ */
+SubGhzTpmsCoverage subghz_scanner_get_tpms_coverage(
+    SubGhzScanner* scanner, uint32_t frequency_hz, uint16_t* preset_mask);
 
 // ============================================================================
 // Decode State

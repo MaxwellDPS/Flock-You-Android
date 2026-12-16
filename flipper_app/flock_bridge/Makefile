@@ -17,6 +17,7 @@ SOURCES = \
 	handlers/probes/subghz/replay.c \
 	handlers/probes/subghz/subghz_tx.c \
 	handlers/probes/lf/probe.c \
+	handlers/probes/lf/tire_schedule.c \
 	handlers/probes/ir/strobe.c \
 	handlers/probes/wifi/probe.c \
 	handlers/probes/ble/scan.c \
@@ -92,6 +93,7 @@ HEADERS = \
 	scanners/ble/ble_scanner_internal.h \
 	scanners/subghz/subghz_scanner.h \
 	scanners/subghz/subghz_internal.h \
+	handlers/probes/lf/tire_schedule.h \
 	scanners/subghz/subghz_profiles.h \
 	scanners/subghz/subghz_activity.h \
 	scanners/subghz/subghz_activity_stats.h \

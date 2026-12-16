@@ -13,6 +13,8 @@ import com.flockyou.ui.components.headingSemantics
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
@@ -31,6 +33,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flockyou.scanner.flipper.FlipperConnectionState
 import com.flockyou.scanner.probes.*
+import com.flockyou.scanner.probes.execution.TireKickerInputs
 import com.flockyou.ui.components.SectionHeader
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -39,6 +42,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun ActiveProbesScreen(
     onNavigateBack: () -> Unit,
+    onOpenHistory: () -> Unit = {},
     viewModel: ActiveProbesViewModel = hiltViewModel()
 ) {
     val context = LocalContext.current
@@ -67,7 +71,13 @@ fun ActiveProbesScreen(
     pendingProbe?.let { probe ->
         ProbeConfirmationDialog(
             probe = probe,
-            onConfirm = { viewModel.confirmProbeExecution() },
+            maxLfDurationMs = settings.maxLfDurationMs,
+            peerStatus = flipperStatus,
+            onConfirm = { tireInputs ->
+                // Reconfirm with the edited typed Tire inputs, then consume that pending request.
+                if (tireInputs != null) viewModel.requestProbeExecution(probe.id, tireInputs)
+                viewModel.confirmProbeExecution()
+            },
             onDismiss = { viewModel.dismissProbeConfirmation() }
         )
     }
@@ -92,6 +102,9 @@ fun ActiveProbesScreen(
                     }
                 },
                 actions = {
+                    IconButton(onClick = onOpenHistory) {
+                        Icon(Icons.Default.History, contentDescription = "Active probe run history")
+                    }
                     // Connection status indicator
                     FlipperStatusChip(state = flipperState)
                 }
@@ -837,9 +850,23 @@ private fun ClearAuthorizationCard(
 @Composable
 private fun ProbeConfirmationDialog(
     probe: ProbeDefinition,
-    onConfirm: () -> Unit,
+    maxLfDurationMs: Int,
+    peerStatus: com.flockyou.scanner.flipper.FlipperStatusResponse?,
+    onConfirm: (TireKickerInputs?) -> Unit,
     onDismiss: () -> Unit
 ) {
+    var tireState by remember(probe.id, maxLfDurationMs) {
+        mutableStateOf(
+            TireKickerInputUiState(
+                durationMs = minOf(TireKickerInputs.DEFAULT_DURATION_MS, maxLfDurationMs)
+            )
+        )
+    }
+    val tireInputs = if (probe.id == ProbeCatalog.TIRE_KICKER.id) {
+        tireState.toInputs(maxLfDurationMs).getOrNull()
+    } else {
+        null
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = {
@@ -851,7 +878,7 @@ private fun ProbeConfirmationDialog(
         },
         title = { Text("Send ${probe.name}?") },
         text = {
-            Column {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                 Text(
                     text = "This transmits. Target: ${probe.targetSystem}.",
                     style = MaterialTheme.typography.bodyMedium
@@ -871,9 +898,23 @@ private fun ProbeConfirmationDialog(
                     text = "It is sent only if active probes are also armed on the Flipper.",
                     style = MaterialTheme.typography.bodySmall
                 )
+                if (probe.id == ProbeCatalog.TIRE_KICKER.id) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    TireKickerInputCard(
+                        state = tireState,
+                        maxLfDurationMs = maxLfDurationMs,
+                        peerStatus = peerStatus,
+                        onChange = { tireState = it }
+                    )
+                }
             }
         },
-        confirmButton = { TextButton(onClick = onConfirm) { Text("Send") } },
+        confirmButton = {
+            TextButton(
+                onClick = { onConfirm(tireInputs) },
+                enabled = probe.id != ProbeCatalog.TIRE_KICKER.id || tireInputs != null
+            ) { Text("Send") }
+        },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
     )
 }

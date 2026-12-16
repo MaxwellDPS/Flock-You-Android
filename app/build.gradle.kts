@@ -343,6 +343,10 @@ android {
     }
     // Note: composeOptions.kotlinCompilerExtensionVersion is not needed with Kotlin 2.0+
     // The compose compiler is now a Kotlin compiler plugin (org.jetbrains.kotlin.plugin.compose)
+    // MigrationTestHelper reads the exact exported schemas as instrumentation assets.
+    sourceSets {
+        getByName("androidTest").assets.srcDir("$projectDir/schemas")
+    }
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
@@ -398,6 +402,10 @@ android {
             // Release variants: oemRelease, sideloadRelease, systemRelease
         }
     }
+}
+
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
 }
 
 // ================================================================
@@ -538,6 +546,7 @@ dependencies {
     testImplementation("io.mockk:mockk:1.13.8")
     
     // Testing - Instrumented Tests
+    androidTestImplementation("androidx.room:room-testing:2.6.1")
     androidTestImplementation("androidx.test.ext:junit:1.1.5")
     androidTestImplementation("androidx.test.espresso:espresso-core:3.5.1")
     androidTestImplementation(platform("androidx.compose:compose-bom:2024.12.01"))

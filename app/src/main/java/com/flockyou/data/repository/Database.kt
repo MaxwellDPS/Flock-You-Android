@@ -860,10 +860,12 @@ object DatabaseKeyManager {
         CellularEventEntity::class,
         OwnDevice::class,
         DroneFlightEntity::class,
-        CellSightingEntity::class
+        CellSightingEntity::class,
+        ProbeRunEntity::class,
+        ProbeObservationEntity::class
     ],
     version = FlockYouDatabase.SCHEMA_VERSION,
-    exportSchema = false
+    exportSchema = true
 )
 @TypeConverters(Converters::class)
 abstract class FlockYouDatabase : RoomDatabase() {
@@ -873,6 +875,8 @@ abstract class FlockYouDatabase : RoomDatabase() {
     abstract fun ownDeviceDao(): OwnDeviceDao
     abstract fun droneFlightDao(): DroneFlightDao
     abstract fun cellSightingDao(): CellSightingDao
+    abstract fun probeRunDao(): ProbeRunDao
+    abstract fun probeObservationDao(): ProbeObservationDao
 
     companion object {
         private const val TAG = "FlockYouDatabase"
@@ -883,7 +887,7 @@ abstract class FlockYouDatabase : RoomDatabase() {
          * [ALL_MIGRATIONS]: a missing upgrade path is no longer papered over by wiping the
          * database, Room throws at open instead (DatabaseMigrationCoverageTest guards this).
          */
-        internal const val SCHEMA_VERSION = 13
+        internal const val SCHEMA_VERSION = 14
 
         @Volatile
         private var INSTANCE: FlockYouDatabase? = null
@@ -1094,11 +1098,87 @@ abstract class FlockYouDatabase : RoomDatabase() {
             }
         }
 
+        /** v14: additive active-probe run/evidence tables; all enum projections store names. */
+        private val MIGRATION_13_14 = object : Migration(13, 14) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS probe_runs (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        probeId TEXT NOT NULL,
+                        executorKind TEXT NOT NULL,
+                        radioResource TEXT NOT NULL,
+                        ownerKey TEXT NOT NULL,
+                        executionMode TEXT NOT NULL,
+                        schemaVersion INTEGER,
+                        wireOperationId INTEGER,
+                        transportGeneration INTEGER,
+                        lifecycle TEXT NOT NULL,
+                        createdAtMs INTEGER NOT NULL,
+                        updatedAtMs INTEGER NOT NULL,
+                        endedAtMs INTEGER,
+                        cancelRequestedAtMs INTEGER,
+                        writeAcceptedAtMs INTEGER,
+                        workerAcceptedAtMs INTEGER,
+                        transmittedAtMs INTEGER,
+                        completionAckAtMs INTEGER,
+                        effectObservedAtMs INTEGER,
+                        operatorConfirmedAtMs INTEGER,
+                        operatorEffect TEXT NOT NULL,
+                        parametersJson TEXT NOT NULL,
+                        authorizationTimestampMs INTEGER NOT NULL,
+                        authorizationExpiresAtMs INTEGER NOT NULL,
+                        authorizationTokenHash TEXT,
+                        authorizationNote TEXT,
+                        latitude REAL,
+                        longitude REAL,
+                        firmwareIdentity TEXT,
+                        probeSchemaVersion INTEGER,
+                        implementedProbesMask INTEGER,
+                        externalRadioProtocolVersion INTEGER,
+                        externalCapabilitiesMask INTEGER,
+                        armStateKnown INTEGER NOT NULL,
+                        probesArmed INTEGER,
+                        armRemainingMs INTEGER,
+                        statusCapturedAtMs INTEGER,
+                        terminalErrorCode INTEGER,
+                        terminalDetail TEXT,
+                        observationCount INTEGER NOT NULL,
+                        observationPayloadBytes INTEGER NOT NULL,
+                        observationsDropped INTEGER NOT NULL
+                    )
+                """)
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_probe_runs_createdAtMs ON probe_runs(createdAtMs)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_probe_runs_probeId_createdAtMs ON probe_runs(probeId, createdAtMs)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_probe_runs_ownerKey_lifecycle ON probe_runs(ownerKey, lifecycle)")
+                db.execSQL("""
+                    CREATE TABLE IF NOT EXISTS probe_observations (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        runId TEXT NOT NULL,
+                        phase TEXT NOT NULL,
+                        kind TEXT NOT NULL,
+                        outcome TEXT NOT NULL,
+                        correlation TEXT NOT NULL,
+                        receivedAtMs INTEGER NOT NULL,
+                        firmwareUptimeMs INTEGER,
+                        detectionId TEXT,
+                        captureId TEXT,
+                        payloadJson TEXT NOT NULL,
+                        payloadBytes INTEGER NOT NULL,
+                        dedupeKey TEXT NOT NULL,
+                        FOREIGN KEY(runId) REFERENCES probe_runs(id) ON DELETE CASCADE
+                    )
+                """)
+                db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS index_probe_observations_runId_dedupeKey ON probe_observations(runId, dedupeKey)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_probe_observations_detectionId ON probe_observations(detectionId)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_probe_observations_captureId ON probe_observations(captureId)")
+            }
+        }
+
         /** Every registered migration. Declared after the migrations: initialisation order. */
         internal val ALL_MIGRATIONS: Array<Migration> = arrayOf(
             MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7,
             MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11,
-            MIGRATION_11_12, MIGRATION_12_13
+            MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14
         )
 
         /**
