@@ -151,4 +151,20 @@ class CellInfoFormatTest {
         assertEquals(mapOf("rat" to "NR", "pci" to 7, "bandwidthKhz" to 100000), props)
         assertEquals("100 MHz", value(cellFieldsOf(props, false), "Bandwidth"))
     }
+
+    @Test
+    fun `shannon last signalling message age`() {
+        assertEquals("None yet", shannonLastNasText(null, 1_000_000L))
+        assertEquals("12 s ago", shannonLastNasText(1_000_000L, 1_012_000L))
+        assertEquals("5 min ago", shannonLastNasText(1_000_000L, 1_000_000L + 5 * 60_000L + 30_000L))
+        assertEquals("1 h 2 min ago", shannonLastNasText(1_000_000L, 1_000_000L + 62 * 60_000L))
+        // a clock step backwards never shows a negative age
+        assertEquals("0 s ago", shannonLastNasText(1_000_000L, 999_000L))
+    }
+
+    @Test
+    fun `shannon signalling counts by family`() {
+        val stats = com.flockyou.shannon.ShannonDiagStatistics(lteNasPdus = 6, nrNasPdus = 6, gsmUmtsPdus = 0)
+        assertEquals("LTE 6 · 5G 6 · 2G/3G 0", shannonPduCountsText(stats))
+    }
 }
