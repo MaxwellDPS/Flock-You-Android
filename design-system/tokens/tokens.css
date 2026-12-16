@@ -121,6 +121,8 @@
   --fy-map-known-camera: #546E7A;
   --fy-map-remote-id-drone: #6A1B9A;
   --fy-map-remote-id-operator: #00838F;
+  --fy-map-adsb-aircraft: #1565C0;
+  --fy-map-adsb-ground: #6D4C41;
   --fy-map-marker-outline: #FFFFFF;
   --fy-shadow-color: 0 0 0;
   color-scheme: dark;
@@ -200,6 +202,8 @@
   --fy-map-known-camera: #546E7A;
   --fy-map-remote-id-drone: #6A1B9A;
   --fy-map-remote-id-operator: #00838F;
+  --fy-map-adsb-aircraft: #1565C0;
+  --fy-map-adsb-ground: #6D4C41;
   --fy-map-marker-outline: #FFFFFF;
   --fy-shadow-color: 31 41 55;
   color-scheme: light;
@@ -280,6 +284,8 @@
     --fy-map-known-camera: #546E7A;
     --fy-map-remote-id-drone: #6A1B9A;
     --fy-map-remote-id-operator: #00838F;
+    --fy-map-adsb-aircraft: #1565C0;
+    --fy-map-adsb-ground: #6D4C41;
     --fy-map-marker-outline: #FFFFFF;
     --fy-shadow-color: 31 41 55;
     color-scheme: light;

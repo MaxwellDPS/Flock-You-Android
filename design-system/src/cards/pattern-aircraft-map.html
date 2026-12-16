@@ -1,0 +1,118 @@
+<!-- card
+group: Patterns
+title: Screen pattern: aircraft on the map
+description: Design target, not built yet (docs/ADSB_RECEIVER.md, phase 3). The live aircraft layer of the Map tab (planned ui/components/AdsbLiveMapLayer.kt, ui/screens/MapAdsbLayer.kt): aircraft heard by the USB receiver, each drawn from its own ADS-B broadcast. Same chrome and sheet as the drones map. Marker colours are the map-adsb-* tokens; all identifiers here are made up.
+height: 3780
+-->
+<p class="ds-label">Map tab with the aircraft layer on - five aircraft, one of each state</p>
+<div class="phone">
+  <div class="map-stage" style="min-height:580px">
+    <svg class="ac-trails" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true" focusable="false">
+      <polyline class="ac-trail casing" points="3,19 14,22 26,26"/><polyline class="ac-trail" points="3,19 14,22 26,26"/>
+      <polyline class="ac-trail casing" points="71,12 71,27"/><polyline class="ac-trail" points="71,12 71,27"/>
+      <polyline class="ac-trail casing stale" points="40,49 36,58 30,66"/><polyline class="ac-trail stale" points="40,49 36,58 30,66"/>
+      <polyline class="ac-trail casing" points="78,59 86,62 92,59 94,53 90,47 81,45 74,47 72,52"/><polyline class="ac-trail" points="78,59 86,62 92,59 94,53 90,47 81,45 74,47 72,52"/>
+    </svg>
+    <div class="row" style="position:absolute;top:var(--fy-space-md);left:var(--fy-space-md);right:var(--fy-space-md);gap:var(--fy-space-sm);flex-wrap:wrap">
+      <span class="map-chrome row t-title-medium" style="gap:var(--fy-space-sm);padding:var(--fy-space-xs) var(--fy-space-lg);flex-wrap:wrap;justify-content:flex-start">Map <span class="chip tone-active"><span class="chip-dot"></span>5 aircraft</span></span>
+    </div>
+    <div style="position:absolute;right:var(--fy-space-md);bottom:var(--fy-space-md);display:flex;flex-direction:column;gap:var(--fy-space-sm)">
+      <span class="map-chrome" role="img" aria-label="Show all aircraft">{{icon:map}}</span>
+      <span class="map-chrome" role="img" aria-label="Go to my location">{{icon:location}}</span>
+    </div>
+    <div class="ac" style="left:50%;top:47%"><span class="you-dot"></span><span class="ac-label t-label-medium" style="top:12px">You</span></div>
+    <div class="ac" style="left:26%;top:26%" role="img" aria-label="Aircraft TEST123, 34,000 feet, 450 knots, heading south-east, position 2 seconds old">
+      <span class="ac-mark" style="--track:116deg">{{icon:flight}}</span>
+      <span class="ac-label"><b class="t-data-small">TEST123</b><span class="t-data-small sub">34,000 ft &middot; 450 kt</span><span class="t-label-small sub">2 s ago</span></span>
+    </div>
+    <div class="ac" style="left:71%;top:27%" role="img" aria-label="Selected aircraft TEST456, 12,500 feet, 280 knots, heading south, position 1 second old">
+      <span class="ac-mark selected" style="--track:180deg">{{icon:flight}}</span>
+      <span class="ac-label selected"><b class="t-data-small">TEST456</b><span class="t-data-small sub">12,500 ft &middot; 280 kt</span><span class="t-label-small sub">1 s ago</span></span>
+    </div>
+    <div class="ac" style="left:30%;top:66%" role="img" aria-label="Aircraft 000A03, altitude unknown, 310 knots, heading south-west, position 45 seconds old, fading">
+      <span class="ac-mark stale" style="--track:205deg">{{icon:flight}}</span>
+      <span class="ac-label"><b class="t-data-small">000A03</b><span class="t-data-small sub">altitude unknown &middot; 310 kt</span><span class="t-label-small age">{{icon:history}}Position 45 s old</span></span>
+    </div>
+    <div class="ac" style="left:72%;top:52%" role="img" aria-label="Aircraft TEST789, threat level high, 2,400 feet, 95 knots, position 3 seconds old">
+      <span class="ac-mark" style="--track:194deg">{{icon:flight}}</span>
+      <span class="ac-label"><b class="t-data-small">TEST789</b><span class="t-data-small sub">2,400 ft &middot; 95 kt</span><span class="t-label-small sub">3 s ago</span><span class="badge compact sev-high">{{icon:warning}}HIGH</span></span>
+    </div>
+    <div class="ac" style="left:40%;top:86%" role="img" aria-label="Aircraft TEST321, on the ground, 12 knots, position 4 seconds old">
+      <span class="ac-mark ground" style="--track:90deg">{{icon:flight}}</span>
+      <span class="ac-label"><b class="t-data-small">TEST321</b><span class="t-data-small sub">on ground &middot; 12 kt</span><span class="t-label-small sub">4 s ago</span></span>
+    </div>
+  </div>
+  <div style="background:var(--fy-surface);border-radius:var(--fy-radius-xl) var(--fy-radius-xl) 0 0;box-shadow:var(--fy-elevation-level3);padding:var(--fy-space-sm) var(--fy-space-lg) var(--fy-space-lg);display:flex;flex-direction:column;gap:var(--fy-space-md)">
+    <span style="align-self:center;width:32px;height:4px;border-radius:var(--fy-radius-full);background:var(--fy-on-surface-variant);opacity:.5"></span>
+    <div><div class="t-title-medium">5 aircraft on the map</div><div class="t-body-small muted">7 heard &middot; 2 sent no position</div></div>
+    <div class="row" style="align-items:flex-start;gap:var(--fy-space-sm)"><span class="muted row">{{icon:info_outline sm}}</span><div class="t-body-small muted grow">Shows only aircraft that broadcast ADS-B on 1090 MHz. An empty map does not mean an empty sky.</div></div>
+    <div class="row wrap t-label-medium" role="list" aria-label="Map key" style="gap:var(--fy-space-xs) var(--fy-space-md)">
+      <span class="row" role="listitem" style="gap:var(--fy-space-xs)"><span class="ac-mark inline" style="--track:45deg">{{icon:flight}}</span>In the air</span>
+      <span class="row" role="listitem" style="gap:var(--fy-space-xs)"><span class="ac-mark inline ground" style="--track:45deg">{{icon:flight}}</span>On the ground</span>
+      <span class="row" role="listitem" style="gap:var(--fy-space-xs)"><span class="ac-mark inline stale" style="--track:45deg">{{icon:flight}}</span>Position over 30 s old</span>
+      <span class="row" role="listitem" style="gap:var(--fy-space-xs)"><span class="ac-mark inline no-track"></span>Direction not sent</span>
+    </div>
+    <div class="t-title-small" role="heading" aria-level="3">Aircraft heard (7)</div>
+    <div>
+      <div class="row" style="gap:var(--fy-space-md);min-height:var(--fy-size-row-min-height);padding:var(--fy-space-sm) 0">{{icon:flight}}<div class="grow"><div class="row wrap" style="gap:var(--fy-space-sm)"><span class="t-data-medium">TEST789</span><span class="badge compact sev-high">{{icon:warning}}HIGH</span></div><div class="t-data-small muted">000A04 &middot; 2,400 ft &middot; 95 kt</div></div><span class="t-data-small muted" style="white-space:nowrap;flex:none">3 s ago</span></div>
+      <div class="settings-divider" style="margin:0"></div>
+      <div class="row" style="gap:var(--fy-space-md);min-height:var(--fy-size-row-min-height);padding:var(--fy-space-sm) 0">{{icon:flight}}<div class="grow"><div class="t-data-medium">TEST123</div><div class="t-data-small muted">000A01 &middot; 34,000 ft &middot; 450 kt</div></div><span class="t-data-small muted" style="white-space:nowrap;flex:none">2 s ago</span></div>
+      <div class="settings-divider" style="margin:0"></div>
+      <div class="row" style="gap:var(--fy-space-md);min-height:var(--fy-size-row-min-height);padding:var(--fy-space-sm) 0;background:var(--fy-secondary-container);color:var(--fy-on-secondary-container);margin:0 calc(var(--fy-space-sm) * -1);padding-left:var(--fy-space-sm);padding-right:var(--fy-space-sm);border-radius:var(--fy-radius-sm)" aria-selected="true">{{icon:flight}}<div class="grow"><div class="t-data-medium">TEST456</div><div class="t-data-small">000A02 &middot; 12,500 ft &middot; 280 kt</div><div class="t-label-small">Selected on the map</div></div><span class="t-data-small" style="white-space:nowrap;flex:none">1 s ago</span></div>
+      <div class="settings-divider" style="margin:0"></div>
+      <div class="row" style="gap:var(--fy-space-md);min-height:var(--fy-size-row-min-height);padding:var(--fy-space-sm) 0">{{icon:flight}}<div class="grow"><div class="t-data-medium">TEST321</div><div class="t-data-small muted">000A05 &middot; on ground &middot; 12 kt</div></div><span class="t-data-small muted" style="white-space:nowrap;flex:none">4 s ago</span></div>
+      <div class="settings-divider" style="margin:0"></div>
+      <div class="row" style="gap:var(--fy-space-md);min-height:var(--fy-size-row-min-height);padding:var(--fy-space-sm) 0">{{icon:flight}}<div class="grow"><div class="t-data-medium">000A03</div><div class="t-data-small muted">callsign not sent &middot; altitude unknown &middot; 310 kt</div><div class="t-label-small row" style="gap:var(--fy-space-xxs);font-weight:700">{{icon:history xs}}Position 45 s old</div></div><span class="t-data-small muted" style="white-space:nowrap;flex:none">1 s ago</span></div>
+      <div class="settings-divider" style="margin:0"></div>
+      <div class="row" style="gap:var(--fy-space-md);min-height:var(--fy-size-row-min-height);padding:var(--fy-space-sm) 0"><span class="muted row">{{icon:flight}}</span><div class="grow"><div class="t-data-medium">000A06</div><div class="t-data-small muted">TEST654 &middot; 8,000 ft</div><div class="t-label-small muted">No position sent. Not on the map.</div></div><span class="t-data-small muted" style="white-space:nowrap;flex:none">6 s ago</span></div>
+      <div class="settings-divider" style="margin:0"></div>
+      <div class="row" style="gap:var(--fy-space-md);min-height:var(--fy-size-row-min-height);padding:var(--fy-space-sm) 0"><span class="muted row">{{icon:flight}}</span><div class="grow"><div class="t-data-medium">000A07</div><div class="t-data-small muted">callsign not sent &middot; altitude unknown</div><div class="t-label-small muted">No position sent. Not on the map.</div></div><span class="t-data-small muted" style="white-space:nowrap;flex:none">11 s ago</span></div>
+    </div>
+    <div class="t-body-small muted">2 more were heard only once or twice. They are not shown until heard again, because a single message can be a decoding error.</div>
+  </div>
+</div>
+<p class="ds-label">Marker states, enlarged - each state differs by shape or words, not only by colour</p>
+<div class="state-grid">
+  <div class="state-cell"><span class="ac-mark inline" style="--track:39deg">{{icon:flight}}</span><div class="t-title-small">In the air</div><div class="t-body-small muted">Glyph turned to its track, solid trail, label with altitude, speed and position age.</div></div>
+  <div class="state-cell"><span class="ac-mark inline stale" style="--track:307deg">{{icon:flight}}</span><div class="t-title-small">Position over 30 s old</div><div class="t-body-small muted">Dashed ring, faded glyph, dotted trail, "Position 45 s old" in the label. Removed at 60 s.</div></div>
+  <div class="state-cell"><span class="ac-mark inline ground" style="--track:90deg">{{icon:flight}}</span><div class="t-title-small">On the ground</div><div class="t-body-small muted">Smaller glyph in the ground colour, no trail, "on ground" where the altitude would be.</div></div>
+  <div class="state-cell"><span class="row" style="gap:var(--fy-space-sm)"><span class="ac-mark inline" style="--track:194deg">{{icon:flight}}</span><span class="badge compact sev-high">{{icon:warning}}HIGH</span></span><div class="t-title-small">Also a detection</div><div class="t-body-small muted">Same marker. The threat badge in the label carries the severity (glyph and word).</div></div>
+  <div class="state-cell"><span class="ac-mark inline selected" style="--track:180deg">{{icon:flight}}</span><div class="t-title-small">Selected</div><div class="t-body-small muted">Larger, white disc with a ring, inverted label, drawn on top. Its sheet is open.</div></div>
+  <div class="state-cell"><span class="ac-mark inline no-track"></span><div class="t-title-small">Direction not sent</div><div class="t-body-small muted">A round dot. The glyph is never pointed north as a guess.</div></div>
+</div>
+<p class="ds-label">Receiving, nothing heard - the sheet says what an empty map means</p>
+<div class="phone">
+  <div class="map-stage" style="min-height:160px">
+    <div class="ac" style="left:50%;top:45%"><span class="you-dot"></span><span class="ac-label t-label-medium" style="top:12px">You</span></div>
+  </div>
+  <div style="background:var(--fy-surface);border-radius:var(--fy-radius-xl) var(--fy-radius-xl) 0 0;box-shadow:var(--fy-elevation-level3);padding:var(--fy-space-sm) var(--fy-space-lg) var(--fy-space-lg);display:flex;flex-direction:column;gap:var(--fy-space-md)">
+    <span style="align-self:center;width:32px;height:4px;border-radius:var(--fy-radius-full);background:var(--fy-on-surface-variant);opacity:.5"></span>
+    <div><div class="t-title-medium">No aircraft heard yet</div><div class="t-body-small muted">Receiving for 2 min</div></div>
+    <div class="t-body-medium">Shows only aircraft that broadcast ADS-B on 1090 MHz. An empty map does not mean an empty sky.</div>
+    <div class="t-body-small muted">Many light aircraft and helicopters use other systems this receiver cannot hear. Reception also needs a clear view of the sky: try a window or go outside.</div>
+  </div>
+</div>
+<h3 class="ds-sub">Layout</h3>
+<table class="tok compact"><tbody>
+  <tr><td>Where</td><td>a layer of the Map tab (<code>Route.Map</code>), shown when the receiver is on and "Show aircraft on map" is on; one call from <code>MapScreen.kt</code> into its own file, like the live drone layer</td></tr>
+  <tr><td>Chrome</td><td>the map's title pill gains a <code>StatusChip</code> with the count on the map ("5 aircraft"); with the receiver on but not receiving it shows the receiver state instead ("No receiver attached", "USB permission needed", "Receiver error"; see the Aircraft receiver card)</td></tr>
+  <tr><td>Marker</td><td><code>Icons.Default.Flight</code>, 28dp in a 36dp box (48dp tap area), turned to the track, fill <code>mapAdsbAircraft</code> / <code>mapAdsbGround</code>, outline <code>mapMarkerOutline</code></td></tr>
+  <tr><td>Label</td><td>line 1 callsign, or the aircraft address when no callsign was sent (<code>dataSmall</code>, bold); line 2 altitude and ground speed (<code>dataSmall</code>); line 3 seconds since the last position; a <code>ThreatBadge(compact)</code> last when the aircraft is a detection. Text wraps and the label grows with the font scale; no fixed height. A label is moved to stay inside the visible map, never clipped. Labels that would overlap are dropped (the marker stays and a tap still opens the sheet), keeping the selected aircraft, detections, then the nearest</td></tr>
+  <tr><td>Trail</td><td>the tracker's trail (last 60 positions), 3dp in <code>mapAdsbAircraft</code> over a 6dp <code>mapMarkerOutline</code> casing; dotted once the position is over 30 s old; none on the ground</td></tr>
+  <tr><td>You</td><td><code>UserPositionMapLayer</code>, unchanged</td></tr>
+  <tr><td>Sheet</td><td>header with counts, the coverage note (always visible, not behind a tap), the key, then "Aircraft heard". A tap on a marker or a row selects the aircraft and opens its sheet (Aircraft sheet card)</td></tr>
+  <tr><td>Row</td><td>callsign or address (<code>dataMedium</code>), then address, altitude and speed (<code>dataSmall</code>); trailing: time since the last message of any kind. A stale position and "No position sent" get their own line in words. At least a touch target tall, the whole row one button</td></tr>
+  <tr><td>List order</td><td>detections first, then aircraft with a position, then those without; inside each group by callsign, then address. Not by "last heard", so rows do not jump every second</td></tr>
+</tbody></table>
+<h3 class="ds-sub">Rules</h3>
+<table class="tok compact"><tbody>
+  <tr><td>Colour</td><td>only <code>map-adsb-aircraft</code> and <code>map-adsb-ground</code> for markers. Severity colour appears only inside the threat badge of an aircraft that is also a detection</td></tr>
+  <tr><td>Position age</td><td>in every label and row, in seconds. From 30 s without a position the marker fades and turns dashed and the label says "Position N s old"; at 60 s the aircraft is removed</td></tr>
+  <tr><td>Altitude</td><td>"altitude unknown" when none was decoded (not sent, or above 50,175 ft, which is not decoded yet). Never 0</td></tr>
+  <tr><td>No position</td><td>listed by aircraft address with "No position sent. Not on the map." Never placed on the map and never given a distance guessed from signal strength</td></tr>
+  <tr><td>Unconfirmed</td><td>an aircraft heard only once or twice is not drawn and not listed; the sheet states how many are held back and why. Proposed rule: shown from the third message inside the 60 s expiry window</td></tr>
+  <tr><td>Coverage</td><td>the coverage note is on the sheet whenever the layer is on. Mode S without ADS-B and 978 MHz UAT are not received at all</td></tr>
+  <tr><td>Privacy</td><td>your position is a reference for the map only and is never stored with an aircraft. Nothing is looked up online: no registration, owner or photo</td></tr>
+  <tr><td>Units</td><td>feet and knots as broadcast on the map; the sheet adds metric</td></tr>
+  <tr><td>Spoken</td><td>one node per marker and per row: callsign or address, state, altitude, speed, position age, and "Threat level: High" when it is a detection</td></tr>
+</tbody></table>

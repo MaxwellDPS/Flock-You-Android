@@ -124,6 +124,10 @@ MAP_USAGE = {
     "knownCamera": "Known-camera layer: marker and cluster fill for any other camera from the imported dataset.",
     "remoteIdDrone": "Drone Remote ID: marker for the drone's reported position.",
     "remoteIdOperator": "Drone Remote ID: marker for the operator's reported position and the line to the drone.",
+    "adsbAircraft": "Aircraft layer (ADS-B): marker fill and trail of an aircraft in the air. Always with the aircraft "
+                    "glyph, the white outline and a text label; a stale position is dashed and labelled, not recoloured.",
+    "adsbGround": "Aircraft layer (ADS-B): marker fill of an aircraft that reports being on the ground. Always with the "
+                  "smaller glyph and the words \"on ground\" in the label.",
     "markerOutline": "Outline and glyph on every map marker, so it reads on light and dark tiles.",
 }
 

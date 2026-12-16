@@ -285,6 +285,35 @@ h1, h2, h3, p { margin: 0; }
 .actionbar .btn { flex: 1; padding: 0 var(--fy-space-md); min-height: var(--fy-size-touch-target); }
 .pill-count { display: inline-block; padding: var(--fy-space-xxs) var(--fy-space-sm); border-radius: var(--fy-radius-full); background: var(--fy-primary-container); color: var(--fy-on-primary-container); font-size: 11px; line-height: 16px; font-weight: 500; }
 
+/* Aircraft layer (planned: AdsbLiveMapLayer / MapAdsbLayer). The marker is the aircraft glyph turned to the track,
+   in a map-adsb-* colour with the white marker outline. State is shape plus words, never colour alone. */
+.map-stage { position: relative; min-height: 470px; background: var(--fy-surface-variant); overflow: hidden; }
+.map-stage > .ac-trails { position: absolute; inset: 0; width: 100%; height: 100%; }
+.ac-trail { fill: none; stroke: var(--fy-map-adsb-aircraft); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.ac-trail.casing { stroke: var(--fy-map-marker-outline); stroke-width: 6; }
+.ac-trail.stale { stroke-dasharray: 1 7; }
+.ac { position: absolute; width: 0; height: 0; }
+.ac-mark { --track: 0deg; position: absolute; left: -18px; top: -18px; width: 36px; height: 36px; display: grid; place-items: center; border-radius: var(--fy-radius-full); color: var(--fy-map-adsb-aircraft); border: 2px solid transparent; }
+.ac-mark .ic { width: 28px; height: 28px; stroke: var(--fy-map-marker-outline); stroke-width: 2.5; paint-order: stroke; stroke-linejoin: round; transform: rotate(var(--track)); }
+.ac-mark.inline { position: static; flex: none; }
+.ac-mark.ground { color: var(--fy-map-adsb-ground); }
+.ac-mark.ground .ic { width: 20px; height: 20px; }
+.ac-mark.stale { border: 2px dashed var(--fy-map-adsb-aircraft); background: color-mix(in srgb, var(--fy-map-marker-outline) calc(var(--fy-opacity-scrim) * 100%), transparent); }
+.ac-mark.stale .ic { opacity: var(--fy-opacity-muted); }
+.ac-mark.selected { left: -24px; top: -24px; width: 48px; height: 48px; background: var(--fy-map-marker-outline); border: 3px solid var(--fy-map-adsb-aircraft); box-shadow: var(--fy-elevation-level2); }
+.ac-mark.selected.inline { width: 48px; height: 48px; }
+.ac-mark.no-track::after { content: ""; width: 14px; height: 14px; border-radius: var(--fy-radius-full); background: currentColor; border: 2px solid var(--fy-map-marker-outline); }
+.ac-label { position: absolute; top: 20px; left: 0; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: var(--fy-space-xxs); padding: var(--fy-space-xxs) var(--fy-space-sm); border-radius: var(--fy-radius-sm); background: var(--fy-surface); color: var(--fy-on-surface); box-shadow: var(--fy-elevation-level1); white-space: nowrap; text-align: center; }
+.ac-label.selected { top: 28px; background: var(--fy-inverse-surface); color: var(--fy-inverse-on-surface); }
+.ac-label .sub { color: var(--fy-on-surface-variant); }
+.ac-label.selected .sub { color: inherit; }
+.ac-label .age { display: inline-flex; align-items: center; gap: var(--fy-space-xxs); font-weight: 700; }
+.ac-label .age .ic { width: var(--fy-size-icon-xs); height: var(--fy-size-icon-xs); }
+.you-dot { position: absolute; left: -9px; top: -9px; width: 18px; height: 18px; border-radius: var(--fy-radius-full); background: var(--fy-primary); border: 3px solid var(--fy-map-marker-outline); box-shadow: var(--fy-elevation-level1); }
+.map-chrome { display: flex; align-items: center; justify-content: center; min-width: var(--fy-size-touch-target); min-height: var(--fy-size-touch-target); border-radius: var(--fy-radius-full); background: var(--fy-surface); color: var(--fy-on-surface); box-shadow: var(--fy-elevation-level2); }
+.state-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(136px, 1fr)); gap: var(--fy-space-sm); }
+.state-cell { display: flex; flex-direction: column; align-items: flex-start; gap: var(--fy-space-xs); padding: var(--fy-space-md); border-radius: var(--fy-radius-md); background: var(--fy-surface-variant); min-width: 0; }
+
 .do-dont { display: grid; grid-template-columns: 1fr 1fr; gap: var(--fy-space-md); }
 .do-dont > div { border-radius: var(--fy-radius-md); padding: var(--fy-space-md); background: var(--fy-surface); border-top: 3px solid var(--fy-status-active); }
 .do-dont > div.dont { border-top-color: var(--fy-status-error); }

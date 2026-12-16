@@ -1,0 +1,137 @@
+<!-- card
+group: Patterns
+title: Screen pattern: aircraft sheet
+description: Design target, not built yet (docs/ADSB_RECEIVER.md, phase 3). The sheet a tap on an aircraft marker or an "Aircraft heard" row opens: every field the tracker holds (adsb/track/AircraftState.kt), each with a plain empty state. Built from KeyValueRow, StatusChip and ThreatBadge; nothing is looked up online. All identifiers here are made up.
+height: 3920
+-->
+<p class="ds-label">In the air, everything sent</p>
+<div class="phone">
+  <div class="sheet" style="box-shadow:var(--fy-elevation-level3)">
+    <div class="handle"></div>
+    <div class="content" style="padding-top:0">
+      <div class="row" style="align-items:flex-start;gap:var(--fy-space-md)">
+        <span class="ac-mark inline" style="--track:180deg">{{icon:flight}}</span>
+        <div class="grow"><div class="t-title-large" style="font-family:var(--fy-font-mono)">TEST456</div><div class="t-body-small muted">Aircraft address (ICAO) <span class="t-data-small">000A02</span></div></div>
+        <span class="icon-btn" role="img" aria-label="Close">{{icon:close}}</span>
+      </div>
+      <div class="row wrap" style="gap:var(--fy-space-xs)"><span class="chip tone-active">In the air</span><span class="chip tone-info">{{icon:history}}Position 1 s ago</span></div>
+      <div>
+        <div class="kv t-body-small"><span>Callsign</span><span class="t-data-medium">TEST456</span></div>
+        <div class="kv t-body-small"><span>Aircraft address (ICAO)</span><span class="t-data-medium">000A02</span></div>
+        <div class="kv t-body-small"><span>Category</span><span class="t-data-medium">A3 &middot; large aircraft</span></div>
+        <div class="kv t-body-small"><span>Position</span><span class="t-data-medium">received 1 s ago</span></div>
+        <div class="kv t-body-small"><span>From you</span><span class="t-data-medium">14 km NE</span></div>
+        <div class="kv t-body-small"><span>Air or ground</span><span class="t-data-medium">in the air</span></div>
+        <div class="kv t-body-small"><span>Altitude</span><span class="t-data-medium">12,500 ft &middot; 3,810 m<br>barometric</span></div>
+        <div class="kv t-body-small"><span>Ground speed</span><span class="t-data-medium">280 kt &middot; 519 km/h</span></div>
+        <div class="kv t-body-small"><span>Track (direction of travel)</span><span class="t-data-medium">180&deg; S</span></div>
+        <div class="kv t-body-small"><span>Heading (where the nose points)</span><span class="t-data-medium">178&deg; S</span></div>
+        <div class="kv t-body-small"><span>Climb or descent</span><span class="t-data-medium">&minus;800 ft/min &middot; descending</span></div>
+        <div class="kv t-body-small"><span>First heard</span><span class="t-data-medium">14:02:11 &middot; 6 min ago</span></div>
+        <div class="kv t-body-small"><span>Last heard</span><span class="t-data-medium">1 s ago</span></div>
+        <div class="kv t-body-small"><span>Messages received</span><span class="t-data-medium">412</span></div>
+      </div>
+      <div class="row" style="align-items:flex-start;gap:var(--fy-space-sm)"><span class="muted row">{{icon:info_outline sm}}</span><div class="t-body-small muted grow">ADS-B is not authenticated and can be faked. Treat what you see here as an indication, not proof.</div></div>
+      <div class="row" style="align-items:flex-start;gap:var(--fy-space-sm)"><span class="muted row">{{icon:lock sm}}</span><div class="t-body-small muted grow">Everything here comes from the aircraft's own broadcast. Nothing is looked up online, and your position is not stored with it.</div></div>
+      <div class="card variant"><div class="row" style="gap:var(--fy-space-md);min-height:var(--fy-size-touch-target);padding:var(--fy-space-sm) var(--fy-space-lg)"><span class="muted row">{{icon:tune}}</span><div class="grow t-title-small">Technical details</div><span class="t-label-small muted" style="background:var(--fy-surface);border-radius:var(--fy-radius-xs);padding:var(--fy-space-xxs) var(--fy-space-xs)">ADVANCED</span><span class="muted row">{{icon:expand_more}}</span></div></div>
+    </div>
+  </div>
+</div>
+<p class="ds-label">Heard, but almost nothing sent - every row stays and says so</p>
+<div class="phone">
+  <div class="sheet" style="box-shadow:var(--fy-elevation-level3)">
+    <div class="handle"></div>
+    <div class="content" style="padding-top:0">
+      <div class="row" style="align-items:flex-start;gap:var(--fy-space-md)">
+        <span class="muted row" style="min-height:36px">{{icon:flight}}</span>
+        <div class="grow"><div class="t-title-large" style="font-family:var(--fy-font-mono)">000A07</div><div class="t-body-small muted">Aircraft address (ICAO). No callsign sent.</div></div>
+        <span class="icon-btn" role="img" aria-label="Close">{{icon:close}}</span>
+      </div>
+      <div class="row wrap" style="gap:var(--fy-space-xs)"><span class="chip tone-inactive">No position sent</span><span class="chip tone-inactive">Not on the map</span></div>
+      <div>
+        <div class="kv t-body-small"><span>Callsign</span><span class="t-body-small muted" style="font-family:var(--fy-font-default)">not sent</span></div>
+        <div class="kv t-body-small"><span>Aircraft address (ICAO)</span><span class="t-data-medium">000A07</span></div>
+        <div class="kv t-body-small"><span>Category</span><span class="t-body-small muted" style="font-family:var(--fy-font-default)">not sent</span></div>
+        <div class="kv t-body-small"><span>Position</span><span class="t-body-small muted" style="font-family:var(--fy-font-default)">not sent</span></div>
+        <div class="kv t-body-small"><span>From you</span><span class="t-body-small muted" style="font-family:var(--fy-font-default)">unknown without a position</span></div>
+        <div class="kv t-body-small"><span>Air or ground</span><span class="t-body-small muted" style="font-family:var(--fy-font-default)">not sent</span></div>
+        <div class="kv t-body-small"><span>Altitude</span><span class="t-body-small muted" style="font-family:var(--fy-font-default)">altitude unknown</span></div>
+        <div class="kv t-body-small"><span>Ground speed</span><span class="t-body-small muted" style="font-family:var(--fy-font-default)">not sent</span></div>
+        <div class="kv t-body-small"><span>Track (direction of travel)</span><span class="t-body-small muted" style="font-family:var(--fy-font-default)">not sent</span></div>
+        <div class="kv t-body-small"><span>Heading (where the nose points)</span><span class="t-body-small muted" style="font-family:var(--fy-font-default)">not sent</span></div>
+        <div class="kv t-body-small"><span>Climb or descent</span><span class="t-body-small muted" style="font-family:var(--fy-font-default)">not sent</span></div>
+        <div class="kv t-body-small"><span>First heard</span><span class="t-data-medium">14:08:02 &middot; 20 s ago</span></div>
+        <div class="kv t-body-small"><span>Last heard</span><span class="t-data-medium">11 s ago</span></div>
+        <div class="kv t-body-small"><span>Messages received</span><span class="t-data-medium">3</span></div>
+      </div>
+      <div class="t-body-small muted">This aircraft has not broadcast a position. Flock You does not guess one from signal strength.</div>
+      <div class="row" style="align-items:flex-start;gap:var(--fy-space-sm)"><span class="muted row">{{icon:info_outline sm}}</span><div class="t-body-small muted grow">ADS-B is not authenticated and can be faked. Treat what you see here as an indication, not proof.</div></div>
+    </div>
+  </div>
+</div>
+<p class="ds-label">Also a detection - the usual banner and badge carry the severity, then the same rows</p>
+<div class="phone">
+  <div class="sheet" style="box-shadow:var(--fy-elevation-level3)">
+    <div class="handle"></div>
+    <div class="content" style="padding-top:0">
+      <div class="row" style="align-items:flex-start;gap:var(--fy-space-md)">
+        <span class="ac-mark inline" style="--track:194deg">{{icon:flight}}</span>
+        <div class="grow"><div class="t-title-large" style="font-family:var(--fy-font-mono)">TEST789</div><div class="t-body-small muted">Aircraft address (ICAO) <span class="t-data-small">000A04</span></div></div>
+        <span class="icon-btn" role="img" aria-label="Close">{{icon:close}}</span>
+      </div>
+      <div class="row wrap" style="gap:var(--fy-space-xs)"><span class="badge compact sev-high">{{icon:warning}}HIGH</span><span class="chip tone-active">In the air</span><span class="chip tone-info">{{icon:history}}Position 3 s ago</span></div>
+      <div class="banner sev-high">{{icon:warning}}<div class="grow"><div class="title">On a watch list you imported</div><div class="text">The address 000A04 is in "Example list". An aircraft can send any address, so this is an indication, not proof.</div><div class="t-label-large" style="margin-top:var(--fy-space-xs);color:var(--sev-on)">Open detection</div></div></div>
+      <div>
+        <div class="kv t-body-small"><span>Altitude</span><span class="t-data-medium">2,400 ft &middot; 730 m<br>GNSS</span></div>
+        <div class="kv t-body-small"><span>Ground speed</span><span class="t-data-medium">95 kt &middot; 176 km/h</span></div>
+        <div class="kv t-body-small"><span>Other rows</span><span class="t-body-small muted" style="font-family:var(--fy-font-default)">as in the first sheet</span></div>
+      </div>
+    </div>
+  </div>
+</div>
+<p class="ds-label">Position going stale, altitude not decoded, on the ground - the header chips and the rows that change</p>
+<div class="stack">
+  <div class="card pad stack">
+    <div class="row wrap" style="gap:var(--fy-space-xs)"><span class="chip tone-active">In the air</span><span class="chip tone-warning">{{icon:history}}Position 45 s old</span></div>
+    <div>
+      <div class="kv t-body-small"><span>Position</span><span class="t-data-medium">received 45 s ago<br>leaves the map at 60 s</span></div>
+      <div class="kv t-body-small"><span>Altitude</span><span class="t-body-small muted" style="font-family:var(--fy-font-default)">altitude unknown</span></div>
+    </div>
+  </div>
+  <div class="card pad stack">
+    <div class="row wrap" style="gap:var(--fy-space-xs)"><span class="chip tone-inactive">On the ground</span><span class="chip tone-info">{{icon:history}}Position 4 s ago</span></div>
+    <div>
+      <div class="kv t-body-small"><span>Air or ground</span><span class="t-data-medium">on the ground</span></div>
+      <div class="kv t-body-small"><span>Altitude</span><span class="t-data-medium">on the ground</span></div>
+      <div class="kv t-body-small"><span>Climb or descent</span><span class="t-body-small muted" style="font-family:var(--fy-font-default)">not sent</span></div>
+    </div>
+  </div>
+</div>
+<h3 class="ds-sub">Fields - one row per AircraftState field, always present</h3>
+<table class="tok compact"><thead><tr><th>Row</th><th>Field</th><th>Shown as</th><th>When missing</th></tr></thead><tbody>
+  <tr><td>Callsign</td><td><code>callsign</code></td><td>as sent, trimmed</td><td>"not sent" (also for an empty callsign)</td></tr>
+  <tr><td>Aircraft address (ICAO)</td><td><code>icaoHex</code></td><td>six hex digits</td><td>always present</td></tr>
+  <tr><td>Category</td><td><code>category</code></td><td>code and its name from DO-260B, e.g. "A3 &middot; large aircraft"</td><td>"not sent"; a "no information" code (A0, B0 &hellip;) reads "A0 &middot; no category information"</td></tr>
+  <tr><td>Position</td><td><code>positionAtMs</code></td><td>"received N s ago", counting every second</td><td>"not sent"</td></tr>
+  <tr><td>From you</td><td><code>position</code> and the phone's fix</td><td>distance and compass direction, worked out on the spot</td><td>"unknown without a position", or "unknown without your location"</td></tr>
+  <tr><td>Air or ground</td><td><code>onGround</code></td><td>"in the air" / "on the ground"</td><td>"not sent" until a position message has arrived</td></tr>
+  <tr><td>Altitude</td><td><code>altitudeFt</code>, <code>altitudeSource</code></td><td>feet and metres, then "barometric" or "GNSS" on a second line</td><td>"altitude unknown"; "on the ground" for a surface position. Never 0</td></tr>
+  <tr><td>Ground speed</td><td><code>groundSpeedKt</code></td><td>knots and km/h</td><td>"not sent"</td></tr>
+  <tr><td>Track</td><td><code>trackDeg</code></td><td>degrees and compass point</td><td>"not sent"; the map then draws the round dot</td></tr>
+  <tr><td>Heading</td><td><code>headingDeg</code></td><td>degrees and compass point</td><td>"not sent" (most aircraft send track only)</td></tr>
+  <tr><td>Climb or descent</td><td><code>verticalRateFpm</code></td><td>signed ft/min and "climbing" / "descending" / "level"</td><td>"not sent"</td></tr>
+  <tr><td>First heard / Last heard</td><td><code>firstSeenMs</code>, <code>lastSeenMs</code></td><td>clock time and age / age only</td><td>always present</td></tr>
+  <tr><td>Messages received</td><td><code>messageCount</code></td><td>count</td><td>always present</td></tr>
+</tbody></table>
+<h3 class="ds-sub">Rules</h3>
+<table class="tok compact"><tbody>
+  <tr><td>Sheet</td><td>the map's bottom sheet, xl top radius, handle, close button; the map stays visible with the aircraft selected. Content scrolls; nothing has a fixed height</td></tr>
+  <tr><td>Header</td><td>callsign, or the address when no callsign was sent (<code>titleLarge</code> in IBM Plex Mono); "aircraft address (ICAO)" is spelled out here once</td></tr>
+  <tr><td>Chips</td><td><code>StatusChip</code>: air or ground, and the position age. The age chip turns to the warning tone with the words "Position N s old" from 30 s; the words change, not only the colour</td></tr>
+  <tr><td>Empty states</td><td>a row is never dropped and never shows 0 or a dash. "not sent" is in IBM Plex Sans, muted, so it does not read as a measurement</td></tr>
+  <tr><td>Detection</td><td><code>ThreatBadge</code> and a severity banner with "Open detection" (<code>Route.DetectionDetail(id)</code>). No other severity colour on the sheet</td></tr>
+  <tr><td>Honesty lines</td><td>the "can be faked" line is on every sheet. The privacy line is on every sheet with a position</td></tr>
+  <tr><td>Not designed</td><td>registration, owner, operator, aircraft type by lookup, photo, route, signal strength as a distance. None of it is broadcast and nothing is fetched</td></tr>
+  <tr><td>Advanced</td><td>Technical details, collapsed: coordinates, trail length, altitude source code, then <code>RawFieldsSection</code> of the <code>AircraftState</code></td></tr>
+  <tr><td>Updates</td><td>ages tick once a second from a separate flow read only by the age texts, so the sheet does not recompose as a whole</td></tr>
+</tbody></table>
