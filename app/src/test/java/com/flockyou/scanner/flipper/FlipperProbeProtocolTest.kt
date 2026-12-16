@@ -22,7 +22,8 @@ class FlipperProbeProtocolTest {
         for (type in intArrayOf(0x23, 0x24, 0x25, 0x43, 0x44)) assertTrue(FlipperProtocol.isKnownMessageType(type))
         for (type in 0x0e..0x18) assertTrue(FlipperProtocol.isKnownMessageType(type))
         assertTrue(FlipperProtocol.isKnownMessageType(0x42))
-        assertFalse(FlipperProtocol.isKnownMessageType(0x26))
+        // 0x26 and 0x27 are passive listener configs; 0x28 is the first free id after them
+        assertFalse(FlipperProtocol.isKnownMessageType(0x28))
     }
 
     @Test

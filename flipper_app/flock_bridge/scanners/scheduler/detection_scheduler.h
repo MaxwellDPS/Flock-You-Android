@@ -3,6 +3,7 @@
 #include "../../flock_bridge_app.h"
 #include "../../protocol/flock_protocol.h"
 #include "../../helpers/external_radio.h"
+#include "../subghz/subghz_profiles.h"
 
 // ============================================================================
 // Detection Scheduler
@@ -114,6 +115,11 @@ typedef void (*SubGhzDecodedFrameCallback)(
     const char* decoded_text,
     void* context);
 
+// One closed measurement window of an activity listener profile
+typedef void (*SubGhzActivityCallback)(
+    const FlockSubGhzActivity* activity,
+    void* context);
+
 typedef void (*BleDetectionCallback)(
     const FlockBleDevice* device,
     void* context);
@@ -176,6 +182,7 @@ typedef struct {
     SubGhzDetectionCallback subghz_callback;
     SubGhzScanStatusCallback subghz_status_callback;  // Scanner status updates
     SubGhzDecodedFrameCallback subghz_decoded_callback; // Decoder text of decoded frames (optional)
+    SubGhzActivityCallback subghz_activity_callback;    // Activity windows of a listener profile (optional)
     BleDetectionCallback ble_callback;
     WifiDetectionCallback wifi_callback;
     WifiDeauthCallback wifi_deauth_callback;
@@ -267,6 +274,43 @@ uint32_t detection_scheduler_get_current_frequency(DetectionScheduler* scheduler
 void detection_scheduler_set_frequency(
     DetectionScheduler* scheduler,
     uint32_t frequency);
+
+/**
+ * Sub-GHz listener profile.
+ *
+ * While a profile is set the scheduler hops only the profile's frequency list,
+ * with the profile's preset (no preset cycling) and dwell time; an
+ * activity-mode profile also gets its RSSI windows measured and reported
+ * through SchedulerConfig.subghz_activity_callback. Clearing the profile
+ * returns to the default table and preset cycling. One profile at a time:
+ * setting another replaces the current one.
+ *
+ * The call only records the request; the scheduler thread retunes within one
+ * tick (SCHEDULER_TICK_MS). Listening only - nothing here transmits. Call
+ * without app->mutex held (it takes the scheduler's radio control lock).
+ */
+typedef enum {
+    SubGhzProfileSetOk,           // Accepted: the scheduler switches to it
+    SubGhzProfileSetNoRadio,      // No internal Sub-GHz scanner (disabled, or source = External)
+    SubGhzProfileSetBadFrequency, // No frequency of the request can be tuned by the radio
+    SubGhzProfileSetNotReady,     // Profile is a placeholder / its mode is not implemented
+} SubGhzProfileSetResult;
+
+/**
+ * @param profile             from subghz_profile_get(); must be static data
+ * @param frequency_override  0 = the profile's own list; otherwise listen on
+ *                            this single frequency with the profile's settings
+ */
+SubGhzProfileSetResult detection_scheduler_set_subghz_profile(
+    DetectionScheduler* scheduler,
+    const SubGhzProfile* profile,
+    uint32_t frequency_override);
+
+/** Back to default hopping. Safe to call when no profile is set. */
+void detection_scheduler_clear_subghz_profile(DetectionScheduler* scheduler);
+
+/** probe_type of the profile that is set, or FlockSubGhzProbeStop (0xFF) for none. */
+uint8_t detection_scheduler_get_subghz_profile_type(DetectionScheduler* scheduler);
 
 /**
  * Pause/resume specific scan types.

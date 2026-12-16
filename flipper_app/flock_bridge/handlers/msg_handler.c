@@ -6,6 +6,7 @@
  */
 
 #include "handlers.h"
+#include "passive/passive.h"
 #include <furi.h>
 #include <furi_hal_power.h>
 
@@ -51,6 +52,8 @@ static bool is_valid_message_type(uint8_t type) {
     case FlockMsgTypeSubGhzConfig:
     case FlockMsgTypeIrConfig:
     case FlockMsgTypeNrf24Config:
+    case FlockMsgTypeGpioLoopMeasure:
+    case FlockMsgTypeNfcVConfig:
     case FlockMsgTypeProbeRequest:
     case FlockMsgTypeProbeChunk:
     case FlockMsgTypeProbeCancel:
@@ -68,8 +71,11 @@ static bool is_valid_message_type(uint8_t type) {
 // Message Dispatch - Routes messages to appropriate handlers
 // ============================================================================
 
-// Runs one active probe command. Called holding dispatch_mutex (not app->mutex),
-// so probes are strictly serialised and the bookkeeping below needs no other lock.
+// Runs one active probe command. Called on the probe worker thread
+// (handlers/probes/runtime), one probe at a time, without dispatch_mutex and
+// without app->mutex: the bookkeeping below is the worker's alone. A passive
+// listener config can arrive on an RX thread meanwhile; the hardware arbiter
+// (handlers/hw_arbiter.h) keeps the two off the same radio or pin.
 //
 // Duty limit: each handler bounds its own output (FLOCK_PROBE_MAX_AIRTIME_MS),
 // but nothing bounded a client that chains commands back to back. After a
@@ -87,6 +93,15 @@ void flock_bridge_execute_probe(
             return;
         }
         app->probe_cooldown_active = false;
+    }
+
+    // Refused while the passive listener that shares this probe's radio or pin
+    // is on: the listener would be disturbed (or, for PC0, an input driven).
+    const char* refusal = NULL;
+    if (!flock_hw_probe_begin(type, &refusal)) {
+        FURI_LOG_W(TAG, "Probe 0x%02X refused: %s", type, refusal);
+        flock_probe_send_error(app, FLOCK_ERR_BUSY, refusal);
+        return;
     }
 
     uint32_t start = furi_get_tick();
@@ -128,6 +143,8 @@ void flock_bridge_execute_probe(
     default:
         break;
     }
+
+    flock_hw_probe_end();
 
     uint32_t end = furi_get_tick();
     uint32_t elapsed = end - start;
@@ -290,22 +307,14 @@ static void dispatch_message(FlockBridgeApp* app, FlockMessageHeader* header,
         probe_runtime_receive(app->probe_runtime, header, buffer, buffer_len, source);
         break;
 
-    // Passive Scan Configuration
-    case FlockMsgTypeSubGhzConfig: {
-        FlockSubGhzConfigPayload config_payload;
-        if (flock_protocol_parse_subghz_config(buffer, buffer_len, &config_payload)) {
-            FURI_LOG_I(TAG, "SubGHz Config: type=%u, freq=%lu, mod=%u",
-                config_payload.probe_type, config_payload.frequency, config_payload.modulation);
-        }
-        break;
-    }
-
+    // Passive listener configuration: always answered with PassiveStatus.
+    // Dispatched without app->mutex (see flock_bridge_process_rx).
+    case FlockMsgTypeSubGhzConfig:
     case FlockMsgTypeIrConfig:
-        FURI_LOG_I(TAG, "IR Config requested");
-        break;
-
     case FlockMsgTypeNrf24Config:
-        FURI_LOG_I(TAG, "NRF24 Config requested");
+    case FlockMsgTypeGpioLoopMeasure:
+    case FlockMsgTypeNfcVConfig:
+        flock_passive_handle_config(app, header->type, buffer, buffer_len);
         break;
 
     default:
@@ -475,7 +484,10 @@ static void flock_bridge_process_rx(
         // (and detections from now on) to it.
         flock_bridge_link_frame_received(app, source);
 
-        if (is_probe_message(header.type)) {
+        // Passive configs take the scheduler's radio control lock, which must
+        // never be waited for while holding app->mutex (a scanner worker that
+        // is being joined under that lock may be blocked on app->mutex).
+        if (is_probe_message(header.type) || flock_passive_is_config_message(header.type)) {
             furi_mutex_release(app->mutex);
             dispatch_message(app, &header, app->dispatch_frame, msg_size, source);
             furi_mutex_acquire(app->mutex, FuriWaitForever);

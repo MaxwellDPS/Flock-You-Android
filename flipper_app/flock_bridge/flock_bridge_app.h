@@ -114,6 +114,10 @@ typedef enum {
     FlockBridgeEventNfcDetection,
     FlockBridgeEventWipsAlert,
     FlockBridgeEventRefreshStatus,
+
+    // Both links to the phone are down: stop the passive listeners. Posted by
+    // the link state callbacks, handled on the main thread (flock_bridge.c).
+    FlockBridgeEventLinkLost,
 } FlockBridgeCustomEvent;
 
 // ============================================================================

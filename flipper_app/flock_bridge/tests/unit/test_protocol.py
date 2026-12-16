@@ -20,6 +20,8 @@ from flock_protocol import (
     FlockLfProbePayload, FlockIrStrobePayload, FlockWifiProbePayload,
     FlockSubGhzReplayPayload, WifiSecurityType, SubGhzModulation,
     WipsAlertType, WipsSeverity,
+    FlockSubGhzActivity, FlockNrf24Device, FlockLoopMeasurement, FlockPassiveStatus,
+    SubGhzProbeType, PassiveStatusCode,
     FLOCK_PROTOCOL_VERSION, FLOCK_HEADER_SIZE, FLOCK_MAX_PAYLOAD_SIZE,
     FLOCK_MAX_MESSAGE_SIZE, FlockProbeResult
 )
@@ -381,6 +383,72 @@ class TestFlockSubGhzDecoded:
     def test_parse_subghz_decoded_too_short(self):
         with pytest.raises(ValueError):
             FlockProtocol.parse_subghz_decoded(b'\x00' * 26)
+
+
+class TestPassiveMessages:
+    """Passive listener configs (0x20-0x22, 0x26, 0x27) and results (0x45-0x48). Byte layouts
+    are the ones in protocol/flock_protocol.h (little-endian)."""
+
+    def test_subghz_config_layout(self):
+        msg = FlockProtocol.create_subghz_config(SubGhzProbeType.LORAWAN, 868100000, 1)
+        assert msg == bytes([1, 0x20, 6, 0, 8]) + struct.pack('<I', 868100000) + bytes([1])
+
+    def test_subghz_config_stop(self):
+        msg = FlockProtocol.create_subghz_config(SubGhzProbeType.STOP)
+        assert msg[4] == 0xFF and len(msg) == 10
+
+    def test_ir_and_nrf24_config(self):
+        assert FlockProtocol.create_ir_config(True) == bytes([1, 0x21, 1, 0, 1])
+        assert FlockProtocol.create_ir_config(False) == bytes([1, 0x21, 1, 0, 0])
+        assert FlockProtocol.create_nrf24_config(True) == bytes([1, 0x22, 1, 0, 1])
+
+    def test_gpio_loop_measure(self):
+        assert FlockProtocol.create_gpio_loop_measure(True, 500) == bytes([1, 0x26, 3, 0, 1, 0xF4, 0x01])
+        # window limited to 100-2000
+        assert FlockProtocol.create_gpio_loop_measure(True, 5)[5:] == struct.pack('<H', 100)
+        assert FlockProtocol.create_gpio_loop_measure(False, 9999)[4:] == bytes([0]) + struct.pack('<H', 2000)
+
+    def test_nfcv_config(self):
+        assert FlockProtocol.create_nfcv_config(True) == bytes([1, 0x27, 1, 0, 1])
+
+    def test_subghz_activity_roundtrip(self):
+        a = FlockSubGhzActivity(probe_type=1, frequency=851012500, rssi_avg=-72, rssi_peak=-41,
+                                duty_pct=97, burst_count=3, burst_mean_ms=480,
+                                burst_period_ms=0, window_ms=1500)
+        packed = a.pack()
+        assert len(packed) == 16
+        assert packed[0] == 1 and packed[1:5] == struct.pack('<I', 851012500)
+        assert FlockProtocol.parse_subghz_activity(packed) == a
+
+    def test_nrf24_device_roundtrip(self):
+        d = FlockNrf24Device(address=bytes([1, 2, 3, 4, 5]), address_len=5, channel=74,
+                             packet_count=300, device_type=1, flags=1)
+        packed = d.pack()
+        assert len(packed) == 11
+        assert packed[7:9] == struct.pack('<H', 300)
+        assert FlockProtocol.parse_nrf24_device(packed) == d
+
+    def test_loop_measurement_roundtrip(self):
+        m = FlockLoopMeasurement(frequency_hz=87500, edge_count=43750, window_ms=500, stable=1)
+        packed = m.pack()
+        assert len(packed) == 11
+        assert FlockProtocol.parse_loop_measurement(packed) == m
+
+    def test_passive_status_roundtrip(self):
+        st_ = FlockPassiveStatus(config_msg_type=0x20, probe_type=SubGhzProbeType.LOJACK,
+                                 status=PassiveStatusCode.FREQ_UNSUPPORTED)
+        assert st_.pack() == bytes([0x20, 2, 2])
+        assert FlockProtocol.parse_passive_status(st_.pack()) == st_
+
+    def test_truncated_payloads_are_rejected(self):
+        with pytest.raises(ValueError):
+            FlockProtocol.parse_subghz_activity(b'\x00' * 15)
+        with pytest.raises(ValueError):
+            FlockProtocol.parse_nrf24_device(b'\x00' * 10)
+        with pytest.raises(ValueError):
+            FlockProtocol.parse_loop_measurement(b'\x00' * 10)
+        with pytest.raises(ValueError):
+            FlockProtocol.parse_passive_status(b'\x00' * 2)
 
 
 class TestFlockNfcDetection:

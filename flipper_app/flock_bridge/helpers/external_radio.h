@@ -90,6 +90,9 @@ typedef enum {
     ExtRadioCmdBleSetChannel = 0x32,
 
     // nRF24 specific commands (0x40-0x4F)
+    // SniffStart payload: none or [0] = directed sniff on the configured
+    // address / channel (ExtRadioRespNrf24Packet); [1] = promiscuous sweep,
+    // receive only (needs EXT_RADIO_CAP_NRF24_PROMISC; ExtRadioRespNrf24Device)
     ExtRadioCmdNrf24SniffStart = 0x40,
     ExtRadioCmdNrf24SniffStop = 0x41,
     ExtRadioCmdNrf24SetChannel = 0x42,
@@ -131,6 +134,7 @@ typedef enum {
     ExtRadioRespNrf24Packet = 0x40,
     ExtRadioRespNrf24SniffDone = 0x41,
     ExtRadioRespNrf24TxDone = 0x42,
+    ExtRadioRespNrf24Device = 0x43,  // promiscuous sniffer: ExtNrf24Device
 } ExtRadioResponse;
 
 // ============================================================================
@@ -196,6 +200,11 @@ typedef enum {
 #define EXT_RADIO_CAP_ZIGBEE         (1 << 11)
 // WiFi scan and monitor cover 5 GHz too (dual-band chip such as the ESP32-C5)
 #define EXT_RADIO_CAP_WIFI_5GHZ      (1 << 12)
+// ExtRadioCmdNrf24SniffStart [1] sweeps promiscuously and reports
+// ExtRadioRespNrf24Device (FlockMulti >= 2.4.0). EXT_RADIO_CAP_NRF24_SNIFF
+// alone is also set by older firmware, whose sniffer only listens on one
+// configured address and reports nothing useful for device discovery.
+#define EXT_RADIO_CAP_NRF24_PROMISC  (1 << 13)
 
 // WiFi network from external radio
 typedef struct __attribute__((packed)) {
@@ -244,6 +253,19 @@ typedef struct __attribute__((packed)) {
     uint8_t payload_len;
     // Payload follows
 } ExtNrf24Packet;
+
+// Device found by the promiscuous nRF24 sniffer (ExtRadioRespNrf24Device).
+// Wire format: must match `Nrf24DeviceRecord` in the ESP32 firmware
+// (flock_nrf24_promisc.h), 11 bytes. Deliberately the layout of the
+// Flipper -> phone FlockNrf24Device.
+typedef struct __attribute__((packed)) {
+    uint8_t address[5];     // on-air order (first byte received first)
+    uint8_t address_len;    // 5
+    uint8_t channel;        // 2400 + channel MHz, where it was last heard
+    uint16_t packet_count;  // CRC-valid frames since the sniffer started (LE)
+    uint8_t device_type;    // FLOCK_NRF24_DEVICE_*; 0 unless a payload matched a published signature
+    uint8_t flags;          // FLOCK_NRF24_FLAG_*
+} ExtNrf24Device;
 
 // ============================================================================
 // External Radio Manager
@@ -399,6 +421,19 @@ ExtRadioAckResult external_radio_send_command_wait_ack(
  * the UART ISR, so it may take mutexes. Register before external_radio_start().
  */
 void external_radio_set_data_callback(
+    ExternalRadioManager* manager,
+    ExtRadioDataCallback callback,
+    void* context);
+
+/**
+ * Register the consumer of the nRF24 sniffer's frames (ExtRadioRespNrf24Packet,
+ * ExtRadioRespNrf24SniffDone, ExtRadioRespNrf24Device). While one is
+ * registered these frames go to it instead of the general data callback.
+ * Invoked from the external radio worker thread (may take mutexes; must not
+ * send commands that wait for a reply). Pass NULL to unregister. May be
+ * called while the manager is running.
+ */
+void external_radio_set_nrf24_callback(
     ExternalRadioManager* manager,
     ExtRadioDataCallback callback,
     void* context);

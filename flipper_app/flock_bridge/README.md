@@ -204,14 +204,53 @@ Monitors Sub-GHz radio frequencies for RF signals.
 
 **Detected Signal Types:**
 - Remote controls (car, garage)
-- Weather sensors
-- TPMS (tire pressure)
-- Pager signals
-- Replay attacks
+- Replay attacks (the same frame again; not reported while a listener profile runs, and
+  never for sensors and pagers, which repeat by design)
 - RF jamming
+- With a listener profile (below): weather sensors, tyre sensors, alarm sensors, utility
+  meters, pager messages
 
-**Supported Protocols (19+):**
-Keeloq, Princeton, Nice Flo, Nice Flor-S, CAME, CAME Twee, FAAC SLH, GateTX, Hormann, Linear, Megacode, Security+, Holtek, Chamberlain, TPMS, Oregon Scientific, Acurite, LaCrosse
+**Decoders:**
+- The 53 protocols of the Flipper firmware's own Sub-GHz registry (Princeton, KeeLoq, CAME,
+  Nice FLO, Security+ 1.0 / 2.0, Holtek, Magellan, Honeywell (doorbell), ...). That registry
+  has no weather, tyre-pressure, pager or meter decoder.
+- Flock Bridge's own receive-only decoders in `scanners/subghz/protocols/`: POCSAG,
+  ERT-SCM, Acurite-592TXR, Acurite-606TX, LaCrosse-TX141THBv2, Honeywell-5800, TPMS-Ford,
+  TPMS-Toyota. Each is tested on the host against recordings or published frames; none has
+  been tried on air. Most need a listener profile to be heard (their own radio settings).
+
+### Sub-GHz Listener Profiles (`0x20`)
+
+A Sub-GHz Config message selects a profile by probe type; type `0xFF` stops it and the
+scanner goes back to its default hopping. One profile runs at a time. Payload:
+`[probe_type u8][frequency u32, 0 = the profile's list][modulation u8, ignored]`. A frequency
+outside 300-348 / 387-464 / 779-928 MHz is refused with status 2.
+
+Decode profiles feed chosen decoders and send Sub-GHz Decoded Frame (`0x41`):
+
+| Type | Profile | Frequencies | Radio settings | Decoders fed |
+|------|---------|-------------|----------------|--------------|
+| 0 | TPMS | 315.0, 433.92 MHz | own 2-FSK table, 38 kHz deviation (experimental) | TPMS-Ford, TPMS-Toyota only |
+| 3 | Pager | 439.9875 MHz | own 2-FSK table, 9.5 kHz deviation | POCSAG only |
+| 4 | PowerGrid | 912.6 MHz | own OOK table, raised data rate (experimental) | ERT-SCM only |
+| 7 | Thermal | 433.92 MHz | stock OOK 650 kHz | the three weather decoders |
+| 9 | BlindSpotter | 345.0, 319.5, 433.92, 315.0 MHz | stock OOK 650 kHz | all; text is sent for remote-control protocols too |
+
+Activity profiles decode nothing. They measure signal strength and send one Sub-GHz
+Activity (`0x47`) per window and frequency: duty cycle, burst count, mean burst length,
+burst period, average and peak RSSI.
+
+| Type | Profile | Frequencies |
+|------|---------|-------------|
+| 1 | P25 | 851-869 MHz in 30 slices of 600 kHz; a frequency is the centre of a slice |
+| 5 | Crane | 433.42, 433.92, 434.42, 868.35, 915.0 MHz |
+| 6 | ESL | 433.92, 868.35 MHz |
+| 8 | LoRaWAN | US915 sub-band 2 (903.9-905.3 MHz), EU868 (867.1-868.5 MHz) |
+| 10 | MicCheck | 902-928 MHz in 44 slices of 600 kHz |
+
+Type 2 (LoJack, 173.075 MHz) is outside every band the radio tunes and is always refused.
+Sources for every frequency and register value are in `scanners/subghz/subghz_profiles.c`
+and `scanners/subghz/protocols/flock_subghz_presets.h`. Nothing here was tried on air.
 
 **Configuration:**
 - RSSI threshold: -90 dBm default
@@ -283,6 +322,16 @@ NEC, NEC Extended, Samsung32, RC5, RC5X, RC6, SIRC, SIRC15, SIRC20, Kaseikyo, RC
 - Brute force attacks (rapid different codes)
 - Replay attacks (suspicious repetition)
 
+**Opticom strobe listener (`0x21`):** when enabled, the IR scanner also looks for flash
+trains at the two traffic-preemption priority rates, about 10 Hz (low priority) and about
+14 Hz (high priority), and reports them as an IR result with protocol name `OPTICOM`,
+command = rate in Hz x 10, address = flashes counted. Windows are 9.5-10.5 Hz and
+13.5-14.5 Hz; a train needs 8 flashes (12 if flashes were missed). Rates and tolerances are
+from the GTT Opticom 792 emitter data sheet and the TOMAR 1790-1014 / SSLC-1014 data sheets
+(cited in `scanners/ir/ir_strobe_detect.h`). The Flipper's IR receiver is a 38 kHz band-pass
+remote-control module, while an emitter flashes without a carrier: expect short range and
+dropped flashes. Not tested against an emitter.
+
 ### NFC Scanner
 
 Passive NFC card and tag detection.
@@ -303,6 +352,49 @@ Passive NFC card and tag detection.
 - Transit cards
 - Access control cards
 - Phone NFC
+
+**ISO 15693 UID reporting (`0x27`):** when enabled, a Type V tag's UID is read with one
+INVENTORY request and reported (8 bytes, most significant byte first), and tags are
+deduplicated by UID like other cards. Range is the Flipper antenna's few centimetres.
+
+### Inductive Loop Listener (`0x26`)
+
+Measures the oscillation frequency (20-150 kHz) of a vehicle-detector loop and reports one
+Loop Measurement (`0x45`) per window (100-2000 ms, default 500 ms) with the frequency, the
+edge count and a `stable` flag (all sub-windows agree within 0.5 %).
+
+The Flipper cannot sense a loop's field by itself. **External circuit required:**
+
+```
+pickup coil --||-- amplifier / comparator --[1 k]--> pin 16 (PC0)
+                                     GND ----------> pin 18 (GND)
+                                     3V3 <---------- pin 9  (3.3 V)
+```
+
+- Pickup coil: a few dozen turns (air coil or ferrite rod), AC-coupled.
+- Comparator with hysteresis, powered from the Flipper's 3.3 V, giving a clean 0 / 3.3 V
+  square wave. Open-collector types (LM393) work: the pin's internal pull-up is on.
+- 1 k series resistor at the pin (PC0 is also the Wiegand probe's D0 output).
+- Never more than 3.3 V on the pin; never connect a coil or loop to it directly.
+
+The pin is an input for as long as the listener runs. Edges are counted in hardware by
+LPTIM2 (no interrupts), which is why the pin is PC0: it is the only header pin with a free
+counter input. Resolution is +/-1 edge per window: +/-2 Hz at 500 ms, +/-10 Hz at 100 ms.
+The Wiegand probe drives the same pin, so the two exclude each other: a Wiegand probe sent
+while the listener runs is refused with an error ("PC0 in use by the loop listener"), and
+the listener answers "busy" while a Wiegand replay is in progress. Details in `handlers/passive/passive_gpio.c`. Not tested on hardware.
+
+### nRF24 Promiscuous Sniffer (`0x22`, external board)
+
+Starts the receive-only promiscuous sniffer of the external board's nRF24L01+ and forwards
+each device it finds as NRF24 Device (`0x48`): address (on-air byte order, the reverse of
+the order the nRF24 address registers and the injection probe take), channel, frame
+count, and vendor / unencrypted-keystroke flags only when a payload matched a published
+signature (otherwise 0). Needs FlockMulti firmware 2.4.0 or later (capability
+`nRF24 Promiscuous`); with older firmware or no nRF24 module the reply is "hardware missing".
+Method (Travis Goodspeed's 2-byte-address trick, Enhanced ShockBurst CRC check) and sources
+are in `esp32_firmware/flock_nrf24_promisc.h` and `flock_nrf24_esb.h`. While sniffing, the
+board refuses nRF24 transmit commands. Not tested on air.
 
 ---
 
@@ -663,6 +755,8 @@ ESP32 Pin Mapping:
 |------|-------------|
 | `esp32_firmware/flock_multiboard.ino` | Full multi-radio firmware (recommended) |
 | `esp32_firmware/flock_wifi_scanner.ino` | WiFi-only firmware (basic) |
+| `esp32_firmware/flock_nrf24_promisc.h` | nRF24 promiscuous sniffer (part of the multi-radio firmware) |
+| `esp32_firmware/flock_nrf24_esb.h` | Enhanced ShockBurst frame recovery, host-testable |
 
 ### Capability Detection
 
@@ -682,6 +776,7 @@ The firmware reports capabilities based on detected hardware:
 | nRF24 Inject | `0x200` | 2.4GHz packet injection |
 | nRF24 MouseJack | `0x400` | Wireless keyboard attack |
 | Zigbee | `0x800` | Zigbee scan / beacon |
+| nRF24 Promiscuous | `0x2000` | Promiscuous device sweep (firmware 2.4.0+) |
 
 ### Protocol
 
@@ -746,15 +841,29 @@ The same framing is implemented in the app (`scanner/flipper/FlipperProtocol.kt`
 | 0x0C | NFC Scan Request | App → Flipper |
 | 0x0D | NFC Scan Result | Flipper → App |
 | 0x0E-0x18 | Active Probes (transmit; see [Active Probes](#active-probes)) | App → Flipper |
-| 0x20 | Sub-GHz Config | App → Flipper |
-| 0x21 | IR Config | App → Flipper |
-| 0x22 | NRF24 Config | App → Flipper |
+| 0x20 | Sub-GHz Config (listener profile) | App → Flipper |
+| 0x21 | IR Config (Opticom strobe listener on/off) | App → Flipper |
+| 0x22 | NRF24 Config (promiscuous sniffer on/off) | App → Flipper |
+| 0x26 | GPIO Loop Measure (on/off, window) | App → Flipper |
+| 0x27 | NFC-V Config (ISO 15693 UID reporting on/off) | App → Flipper |
 | 0x40 | Sub-GHz Scan Status | Flipper → App |
 | 0x41 | Sub-GHz Decoded Frame | Flipper → App |
+| 0x42 | Probe Done | Flipper → App |
+| 0x45 | Loop Measurement | Flipper → App |
+| 0x46 | Passive Status | Flipper → App |
+| 0x47 | Sub-GHz Activity | Flipper → App |
+| 0x48 | NRF24 Device | Flipper → App |
 | 0xFF | Error Response | Flipper → App |
 
-The three configuration messages (`0x20` to `0x22`) are accepted and logged; the firmware
-does not act on them and sends no reply.
+`0x23`-`0x25` and `0x43`-`0x44` are not passive listener messages: they are reserved for the
+active-probe envelope messages (probe request, chunk, result, observation).
+
+The five passive configuration messages (`0x20`-`0x22`, `0x26`, `0x27`) start or stop a
+listener. Each is answered with exactly one Passive Status (`0x46`):
+`[config message type u8][probe type u8, 0 unless 0x20][status u8]`, status 0 listening,
+1 stopped, 2 frequency not supported, 3 hardware missing, 4 busy, 5 not implemented,
+6 invalid request. All listeners are stopped when the phone disconnects (both USB and
+Bluetooth gone) and when the app exits.
 
 ### Status Response (0x06)
 
@@ -916,7 +1025,9 @@ make test-coverage
 ```
 tests/
 ├── unit/                    # Unit tests
-│   └── test_protocol.py     # Protocol encoding/decoding
+│   ├── test_protocol.py     # Protocol encoding/decoding
+│   ├── test_passive_logic.c # Host test: strobe detector, loop arithmetic, ESB frames
+│   └── test_passive_logic.py # Builds and runs it with the host C compiler
 ├── e2e/                     # End-to-end tests
 │   ├── test_fap_communication.py # Real device communication
 │   └── test_subghz_ble.py   # Sub-GHz and BLE scanners

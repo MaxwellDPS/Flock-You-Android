@@ -28,10 +28,15 @@ data class TpmsReading(
  * which weather and utility sensors do not. A frame without a readable ID is dropped:
  * there is nothing to track.
  *
- * The stock Flipper firmware has no TPMS decoders in its built-in Sub-GHz registry, which
- * is the registry the Flock Bridge app uses; frames only arrive on firmware builds whose
- * registry includes them. The field labels above could not be checked against firmware
- * sources (none are in this repository).
+ * The Flipper firmware's own Sub-GHz registry has no TPMS decoder. Flock Bridge adds two
+ * (Ford and Toyota PMV-C210, `flipper_app/flock_bridge/scanners/subghz/protocols/
+ * tpms_codec.c`), whose text is, lines separated by LF and the `Temp` line only when the
+ * frame carries a temperature:
+ * ```
+ * TPMS-Ford\nId:45BB320F\nkPa:182.7\nTemp:19C\nFlags:46
+ * ```
+ * The other layouts above are accepted for firmware builds with other decoders; they could
+ * not be checked against any source.
  */
 object TpmsFrameParser {
 

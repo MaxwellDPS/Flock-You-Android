@@ -371,6 +371,14 @@ sealed class FlipperMessage {
     data class ProbeDone(val probeType: Int) : FlipperMessage()
     data class ProbeResult(val result: FlipperProbeResult) : FlipperMessage()
     data class ProbeObservation(val observation: FlipperProbeObservation) : FlipperMessage()
+    /** One activity window of a running Sub-GHz listener profile (0x47). */
+    data class SubGhzActivity(val activity: FlipperSubGhzActivity) : FlipperMessage()
+    /** A device seen by the nRF24 sniffer (0x48). */
+    data class Nrf24Device(val device: FlipperNrf24Device) : FlipperMessage()
+    /** One inductive-loop measurement window (0x45). */
+    data class LoopMeasurement(val measurement: FlipperLoopMeasurement) : FlipperMessage()
+    /** The Flipper's reply to a passive config message (0x46). */
+    data class PassiveStatus(val status: FlipperPassiveStatus) : FlipperMessage()
     data class Error(val code: Int, val message: String) : FlipperMessage()
 }
 

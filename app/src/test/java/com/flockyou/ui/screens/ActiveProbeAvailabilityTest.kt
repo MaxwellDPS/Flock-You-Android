@@ -60,6 +60,26 @@ class ActiveProbeAvailabilityTest {
     }
 
     @Test
+    fun `radio probes are not runnable when the flipper reports no external radio`() {
+        // No board attached: the Flipper reports it as not connected, with version and
+        // capabilities 0 because no board ever answered
+        val noBoard = status().copy(wifiBoardConnected = false, externalProtocolVersion = 0, externalCapabilities = 0u)
+        for (id in listOf("honey_potter", "blueforce_handshake", "zigbee_knocker")) {
+            val availability = probeAvailability(ProbeCatalog.getById(id)!!, true, noBoard)
+            assertFalse(id, availability.enabled)
+            assertEquals(id, "Required external radio is not connected", availability.reason)
+        }
+        // A board that dropped out after it had reported itself
+        val dropped = status().copy(wifiBoardConnected = false)
+        assertFalse(probeAvailability(ProbeCatalog.getById("honey_potter")!!, true, dropped).enabled)
+        // Probes that need no external radio are not affected
+        assertTrue(probeAvailability(ProbeCatalog.getById("tire_kicker")!!, true, noBoard).enabled)
+        // Old firmware without the status tail stays "unknown", as before
+        val old = noBoard.copy(hasProbeStatusTail = false, probeSchemaVersion = 0, implementedProbes = 0u)
+        assertTrue(probeAvailability(ProbeCatalog.getById("zigbee_knocker")!!, true, old).enabled)
+    }
+
+    @Test
     fun `input missing catalog only and passive are never made runnable accidentally`() {
         val magspoof = probeAvailability(ProbeCatalog.getById("magspoof")!!, true, status())
         assertFalse(magspoof.enabled)
@@ -71,6 +91,49 @@ class ActiveProbeAvailabilityTest {
         assertFalse(probeAvailability(passive, true, status()).enabled)
         val presence = probeAvailability(ProbeCatalog.WIFI_PRESENCE_CHECK, false, null)
         assertTrue(presence.reason!!.contains("OEM") || presence.enabled)
+    }
+
+    @Test
+    fun `passive rows stay enabled and open their listener without flipper, master toggle or arm`() {
+        val passives = ProbeCatalog.ALL_PROBES.filter { it.type == ProbeType.PASSIVE }
+        assertTrue(passives.isNotEmpty())
+        for (probe in passives) {
+            // never runnable as a transmission...
+            assertFalse(probe.id, probeAvailability(probe, true, status()).enabled)
+            // ...but its row is a listener: no Flipper, no status, disarmed, master toggle off
+            for (row in listOf(
+                probeRowAvailability(probe, flipperConnected = false, status = null),
+                probeRowAvailability(probe, true, status().copy(probesArmed = false)),
+                probeRowAvailability(probe, true, status().copy(implementedProbes = 0u))
+            )) {
+                assertTrue(probe.id, row.enabled)
+                assertTrue(probe.id, probeRowEnabled(probe, categoryEnabled = true, transmitEnabled = false, availability = row))
+                assertFalse(probe.id, probeRowEnabled(probe, categoryEnabled = false, transmitEnabled = true, availability = row))
+                assertFalse(probe.id, row.reason.orEmpty().contains("Passive catalog entry"))
+            }
+        }
+        // A probe that can never work still opens its sheet, and says why on the row
+        val chirper = probeRowAvailability(ProbeCatalog.getById("the_chirper")!!, true, status())
+        assertTrue(chirper.enabled)
+        assertTrue(chirper.reason!!.startsWith("Unavailable:"))
+        assertTrue(chirper.reason!!.contains("173.075 MHz"))
+        // A startable listener has no reason line
+        assertEquals(null, probeRowAvailability(ProbeCatalog.getById("tpms_listener")!!, false, null).reason)
+        // A passive probe without a listener spec is not offered
+        val orphan = probeRowAvailability(passives.first(), true, status(), passiveSpec = null)
+        assertFalse(orphan.enabled)
+    }
+
+    @Test
+    fun `transmitting rows need category, master toggle and availability`() {
+        val lf = ProbeCatalog.getById("tire_kicker")!!
+        val available = probeRowAvailability(lf, true, status())
+        assertEquals(probeAvailability(lf, true, status()), available)
+        assertTrue(available.enabled)
+        assertTrue(probeRowEnabled(lf, true, true, available))
+        assertFalse(probeRowEnabled(lf, true, false, available))
+        assertFalse(probeRowEnabled(lf, false, true, available))
+        assertFalse(probeRowEnabled(lf, true, true, probeRowAvailability(lf, false, status())))
     }
 
     @Test

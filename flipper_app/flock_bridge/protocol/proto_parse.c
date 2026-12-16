@@ -196,3 +196,82 @@ bool flock_protocol_parse_subghz_config(
 
     return true;
 }
+
+// One-byte on/off configs (IR 0x21, NRF24 0x22, NFC-V 0x27)
+static bool parse_flag_config(
+    const uint8_t* buffer,
+    size_t length,
+    uint8_t expected_type,
+    uint8_t* flag) {
+
+    FlockMessageHeader header;
+    if (!buffer || !flag || !flock_protocol_parse_header(buffer, length, &header)) {
+        return false;
+    }
+    // Never read past this frame: bound inner lengths by payload_length too
+    length = flock_protocol_frame_length(&header, length);
+
+    if (header.type != expected_type || header.payload_length < 1) {
+        return false;
+    }
+
+    if (length < HEADER_SIZE + 1) {
+        return false;
+    }
+
+    *flag = buffer[HEADER_SIZE];
+    return true;
+}
+
+bool flock_protocol_parse_ir_config(
+    const uint8_t* buffer,
+    size_t length,
+    FlockIrConfigPayload* payload) {
+
+    if (!payload) return false;
+    return parse_flag_config(buffer, length, FlockMsgTypeIrConfig, &payload->detect_opticom);
+}
+
+bool flock_protocol_parse_nrf24_config(
+    const uint8_t* buffer,
+    size_t length,
+    FlockNrf24ConfigPayload* payload) {
+
+    if (!payload) return false;
+    return parse_flag_config(buffer, length, FlockMsgTypeNrf24Config, &payload->promiscuous);
+}
+
+bool flock_protocol_parse_nfcv_config(
+    const uint8_t* buffer,
+    size_t length,
+    FlockNfcVConfigPayload* payload) {
+
+    if (!payload) return false;
+    return parse_flag_config(buffer, length, FlockMsgTypeNfcVConfig, &payload->enable);
+}
+
+bool flock_protocol_parse_gpio_loop_measure(
+    const uint8_t* buffer,
+    size_t length,
+    FlockGpioLoopMeasurePayload* payload) {
+
+    FlockMessageHeader header;
+    if (!buffer || !payload || !flock_protocol_parse_header(buffer, length, &header)) {
+        return false;
+    }
+    // Never read past this frame: bound inner lengths by payload_length too
+    length = flock_protocol_frame_length(&header, length);
+
+    if (header.type != FlockMsgTypeGpioLoopMeasure || header.payload_length < 3) {
+        return false;
+    }
+
+    if (length < HEADER_SIZE + 3) {
+        return false;
+    }
+
+    const uint8_t* p = buffer + HEADER_SIZE;
+    payload->enable = p[0];
+    payload->window_ms = (uint16_t)p[1] | ((uint16_t)p[2] << 8);
+    return true;
+}

@@ -4,6 +4,9 @@
 #include <lib/nfc/protocols/nfc_protocol.h>
 #include <lib/nfc/protocols/iso14443_3a/iso14443_3a.h>
 #include <lib/nfc/protocols/iso14443_3a/iso14443_3a_poller_sync.h>
+#include <lib/nfc/protocols/iso15693_3/iso15693_3.h>
+#include <lib/nfc/protocols/iso15693_3/iso15693_3_poller.h>
+#include <lib/nfc/nfc_poller.h>
 #include <string.h>
 #include <stdlib.h>
 
@@ -69,6 +72,9 @@ struct FlockNfcScanner {
 
     // Card history (owner thread only)
     UidHistoryEntry uid_history[MAX_UID_HISTORY];
+
+    // Read and report the UID of ISO 15693 tags (passive listener 0x27)
+    volatile bool nfcv_uid_enabled;
 
     // Sync
     FuriMutex* mutex;
@@ -321,6 +327,64 @@ static UidHistoryEntry* nfc_history_add(
     return slot;
 }
 
+// ----------------------------------------------------------------------------
+// ISO 15693 UID (inventory only)
+// ----------------------------------------------------------------------------
+// The SDK has no synchronous ISO 15693 poller, and its normal poller reads the
+// tag's system information and whole memory before it reports. Here the
+// poller is started in extended mode (nfc_poller_start_ex): for a protocol
+// without a parent the callback gets the Nfc events, and on PollerReady it
+// sends one INVENTORY request with the SDK's iso15693_3_poller_inventory()
+// and stops. Nothing but the UID is requested from the tag.
+// The SDK returns the UID most significant byte first (0xE0 first), as tags
+// are labelled.
+
+#define NFCV_INVENTORY_TIMEOUT_MS 300
+#define NFCV_INVENTORY_POLL_MS 5
+
+typedef struct {
+    volatile bool done;
+    Iso15693_3Error error;
+    uint8_t uid[ISO15693_3_UID_SIZE];
+} NfcvInventoryContext;
+
+// Runs on the SDK's NFC worker thread
+static NfcCommand nfcv_inventory_callback(NfcGenericEventEx event, void* context) {
+    NfcvInventoryContext* ctx = context;
+    const NfcEvent* nfc_event = (const NfcEvent*)event.parent_event_data;
+
+    if (nfc_event->type == NfcEventTypePollerReady) {
+        ctx->error = iso15693_3_poller_inventory((Iso15693_3Poller*)event.poller, ctx->uid);
+        ctx->done = true;
+        return NfcCommandStop;
+    }
+    return NfcCommandContinue;
+}
+
+// @param uid  receives ISO15693_3_UID_SIZE (8) bytes on success
+static bool nfcv_read_uid(Nfc* nfc, uint8_t* uid) {
+    NfcvInventoryContext ctx = {.done = false, .error = Iso15693_3ErrorNotPresent};
+
+    NfcPoller* poller = nfc_poller_alloc(nfc, NfcProtocolIso15693_3);
+    nfc_poller_start_ex(poller, nfcv_inventory_callback, &ctx);
+
+    for (uint32_t waited = 0; !ctx.done && waited < NFCV_INVENTORY_TIMEOUT_MS;
+         waited += NFCV_INVENTORY_POLL_MS) {
+        furi_delay_ms(NFCV_INVENTORY_POLL_MS);
+    }
+
+    // Joins the NFC worker: the callback cannot run after this returns
+    nfc_poller_stop(poller);
+    nfc_poller_free(poller);
+
+    if (!ctx.done || ctx.error != Iso15693_3ErrorNone) {
+        FURI_LOG_D(TAG, "ISO15693 inventory failed (done %d, error %d)", ctx.done, (int)ctx.error);
+        return false;
+    }
+    memcpy(uid, ctx.uid, ISO15693_3_UID_SIZE);
+    return true;
+}
+
 // Called with the SDK scanner stopped, so the Nfc instance is free for a poller.
 static void nfc_process_detection(FlockNfcScanner* scanner) {
     // Take the pending protocols
@@ -350,7 +414,8 @@ static void nfc_process_detection(FlockNfcScanner* scanner) {
 
     // UID / SAK / ATQA: available for ISO14443-A cards through the SDK's
     // synchronous 3A poller (anticollision + select only, no data is read).
-    // Other technologies are reported without a UID.
+    // ISO 15693 tags get their UID read when the vicinity listener is on
+    // (see below). Other technologies are reported without a UID.
     bool uid_usable = false;
     if (detection.base.type == FlockNfcTypeA) {
         Iso14443_3aData data = {0};
@@ -379,6 +444,18 @@ static void nfc_process_detection(FlockNfcScanner* scanner) {
             // Card left the field before it could be read: report without UID
             FURI_LOG_D(TAG, "NFC UID read failed (error %d)", (int)error);
         }
+    }
+
+    if (detection.base.type == FlockNfcTypeV && scanner->nfcv_uid_enabled) {
+        uint8_t uid[ISO15693_3_UID_SIZE];
+        if (nfcv_read_uid(scanner->nfc, uid)) {
+            memcpy(detection.base.uid, uid, ISO15693_3_UID_SIZE);
+            detection.base.uid_len = ISO15693_3_UID_SIZE;
+            // An ISO 15693 UID is fixed per tag: it is the dedupe key
+            uid_usable = true;
+        }
+        // On failure (tag left the field): reported without UID, as when the
+        // listener is off
     }
 
     // Type name: the card name, or the technology when the card is unknown
@@ -446,6 +523,24 @@ static void nfc_process_detection(FlockNfcScanner* scanner) {
 // Public API
 // ============================================================================
 
+// The app has one NFC scanner (owned by the detection scheduler). The passive
+// listener handler reaches it through this instead of through the scheduler.
+static FlockNfcScanner* flock_nfc_scanner_instance = NULL;
+
+FlockNfcScanner* flock_nfc_scanner_get_instance(void) {
+    return flock_nfc_scanner_instance;
+}
+
+void flock_nfc_scanner_set_nfcv_uid(FlockNfcScanner* scanner, bool enable) {
+    if (!scanner) return;
+    scanner->nfcv_uid_enabled = enable;
+}
+
+bool flock_nfc_scanner_get_nfcv_uid(FlockNfcScanner* scanner) {
+    if (!scanner) return false;
+    return scanner->nfcv_uid_enabled;
+}
+
 FlockNfcScanner* flock_nfc_scanner_alloc(void) {
     FlockNfcScanner* scanner = malloc(sizeof(FlockNfcScanner));
     if (!scanner) return NULL;
@@ -476,6 +571,8 @@ FlockNfcScanner* flock_nfc_scanner_alloc(void) {
         return NULL;
     }
 
+    flock_nfc_scanner_instance = scanner;
+
     FURI_LOG_I(TAG, "NFC scanner allocated");
     return scanner;
 }
@@ -484,6 +581,8 @@ void flock_nfc_scanner_free(FlockNfcScanner* scanner) {
     if (!scanner) return;
 
     flock_nfc_scanner_stop(scanner);
+
+    if (flock_nfc_scanner_instance == scanner) flock_nfc_scanner_instance = NULL;
 
     if (scanner->sdk_scanner) {
         nfc_scanner_free(scanner->sdk_scanner);

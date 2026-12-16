@@ -66,6 +66,21 @@ void on_subghz_decoded(const FlockSubGhzDetection* detection, const char* decode
     furi_mutex_release(app->mutex);
 }
 
+void on_subghz_activity(const FlockSubGhzActivity* activity, void* context) {
+    FlockBridgeApp* app = context;
+    if (!app || !activity) return;
+
+    furi_mutex_acquire(app->mutex, FuriWaitForever);
+
+    size_t len = flock_protocol_serialize_subghz_activity(
+        activity, app->tx_buffer, sizeof(app->tx_buffer));
+    if (len > 0) {
+        flock_bridge_send_data(app, app->tx_buffer, len);
+    }
+
+    furi_mutex_release(app->mutex);
+}
+
 void on_ble_detection(const FlockBleDevice* device, void* context) {
     FlockBridgeApp* app = context;
     if (!app || !device) return;

@@ -144,6 +144,26 @@ bool flock_nfc_scanner_is_running(FlockNfcScanner* scanner);
 void flock_nfc_scanner_tick(FlockNfcScanner* scanner);
 
 /**
+ * The app's NFC scanner, or NULL when none is allocated (NFC scanning is off
+ * in the app configuration). There is one per app, owned by the detection
+ * scheduler.
+ */
+FlockNfcScanner* flock_nfc_scanner_get_instance(void);
+
+/**
+ * ISO 15693 (NFC-V) UID reporting (passive listener 0x24).
+ *
+ * The scanner polls ISO 15693 with every other technology whether this is on
+ * or not, and reports such a tag as type V. With this off the report carries
+ * no UID (all type V tags of one kind count as one card). With it on, one
+ * INVENTORY request reads the tag's 8-byte UID (no memory is read); the UID
+ * is reported (uid_len 8, most significant byte first, 0xE0 first) and is the
+ * dedupe key, so each tag is reported once per presence like other cards.
+ */
+void flock_nfc_scanner_set_nfcv_uid(FlockNfcScanner* scanner, bool enable);
+bool flock_nfc_scanner_get_nfcv_uid(FlockNfcScanner* scanner);
+
+/**
  * Get scanner statistics.
  */
 void flock_nfc_scanner_get_stats(FlockNfcScanner* scanner, FlockNfcScannerStats* stats);

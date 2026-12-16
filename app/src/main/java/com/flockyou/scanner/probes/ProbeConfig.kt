@@ -48,7 +48,7 @@ data class ProbeDefinition(
 )
 
 /**
- * Master probe catalog - all 35 probes from the specification.
+ * Master probe catalog - all 32 probes (18 passive, see scanner/probes/passive).
  */
 object ProbeCatalog {
 

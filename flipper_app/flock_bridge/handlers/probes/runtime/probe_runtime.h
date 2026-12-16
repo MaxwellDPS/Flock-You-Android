@@ -28,5 +28,12 @@ void probe_runtime_receive(
 void probe_runtime_send_ok(FlockBridgeApp* app);
 void probe_runtime_send_error(FlockBridgeApp* app, uint8_t error_code, const char* detail);
 
-/** Cooperative cancellation, disarm, and the 9000 ms execution deadline. */
+/**
+ * The current operation's handler passed the arm gate (it transmits). From
+ * then on losing the arm cancels it; an operation that never asked for the arm
+ * is not cancelled by a disarmed Flipper.
+ */
+void probe_runtime_note_arm_required(FlockBridgeApp* app);
+
+/** Cooperative cancellation, disarm (if the arm was required), and the 9000 ms execution deadline. */
 bool probe_runtime_cancel_requested(FlockBridgeApp* app);

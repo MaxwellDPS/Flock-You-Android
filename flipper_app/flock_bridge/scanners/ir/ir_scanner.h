@@ -117,6 +117,28 @@ void ir_scanner_stop(IrScanner* scanner);
 bool ir_scanner_is_running(IrScanner* scanner);
 
 /**
+ * The app's IR scanner, or NULL when none is allocated (IR scanning is off in
+ * the app configuration). There is one per app, owned by the detection
+ * scheduler.
+ */
+IrScanner* ir_scanner_get_instance(void);
+
+/**
+ * Switch the Opticom strobe-rate detector on or off (passive listener 0x21).
+ * It runs on the same receive path as the remote-control decoding and does
+ * not disturb it. While on, a recognised ~10 Hz / ~14 Hz flash train is
+ * reported through the scan callback as a FlockIrDetection with
+ *   protocol_name = "OPTICOM", command = rate in Hz x 10 (e.g. 140),
+ *   address = flashes counted in the train so far,
+ * when the train is recognised and then at most once per second. The setting
+ * survives stop / start (e.g. the pause around an IR transmission); the
+ * detector itself starts over. See ir_scanner.c for what the receiver can
+ * and cannot see.
+ */
+void ir_scanner_set_opticom(IrScanner* scanner, bool enable);
+bool ir_scanner_get_opticom(IrScanner* scanner);
+
+/**
  * Get scanner statistics.
  */
 void ir_scanner_get_stats(IrScanner* scanner, IrScannerStats* stats);

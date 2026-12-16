@@ -157,7 +157,7 @@ offset  size  field
 | 10 | `0x18` | MouseJacker nRF24 | 1 |
 | 11..63 | — | reserved | 0 |
 
-External capability bits are copied exactly from bundled `helpers/external_radio.h`: WiFi scan 0, monitor 1, deauth 2, inject 3, Sub-GHz RX 4, TX 5, BLE scan 6, BLE advertising 7, nRF24 sniff 8, inject 9, MouseJack 10, Zigbee 11, WiFi 5 GHz 12. Do not renumber them or write equivalents from memory. `external_protocol_version=0` and capabilities zero mean old/unknown/no-Info firmware; when a connected radio has answered Info with a present tail, zero capability bits are definitive absences. Missing status or a missing tail is **unknown**, never proof that a radio or probe is unsupported.
+External capability bits are copied exactly from bundled `helpers/external_radio.h`: WiFi scan 0, monitor 1, deauth 2, inject 3, Sub-GHz RX 4, TX 5, BLE scan 6, BLE advertising 7, nRF24 sniff 8, inject 9, MouseJack 10, Zigbee 11, WiFi 5 GHz 12, nRF24 promiscuous sniffer 13 (receive only; used by the passive `promiscuous_scan` listener, not by any probe). Do not renumber them or write equivalents from memory. `external_protocol_version=0` and capabilities zero mean old/unknown/no-Info firmware; when a connected radio has answered Info with a present tail, zero capability bits are definitive absences. Missing status or a missing tail is **unknown**, never proof that a radio or probe is unsupported.
 
 `arm_remaining_ms` is the remaining Flipper lease at response serialization time, computed wrap-safely from `furi_get_tick()` and `probes_armed_until`; it is not Unix time and not the app’s 24 h authorization. Calling `flock_bridge_probes_armed()` first preserves automatic expiry. Stale UI snapshots display “last reported” state and never extend the firmware lease.
 

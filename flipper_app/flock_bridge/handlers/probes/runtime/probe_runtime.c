@@ -1,5 +1,6 @@
 /** Bounded, correlated active-probe reassembly, serialization, and worker dispatch. */
 #include "probe_runtime.h"
+#include "probe_terminal.h"
 #include "../probes.h"
 #include "../../handlers.h"
 #include <furi.h>
@@ -17,6 +18,7 @@ typedef struct {
     uint8_t inner_type;
     FlockConnectionMode source;
     bool cancel_requested;
+    bool arm_required; // Its handler passed the arm gate: losing the arm cancels it
     bool terminal_sent;
     bool accepted_sent;
     uint32_t accepted_tick;
@@ -87,6 +89,8 @@ static void send_result_to(
         if (result == FlockProbeResultCompleted) {
             len = flock_protocol_create_probe_done(inner_type, app->tx_buffer, sizeof(app->tx_buffer));
         } else {
+            // Never an Error frame with code 0
+            error_code = flock_probe_legacy_error_code(result, error_code, &detail);
             len = flock_protocol_create_error(error_code, detail, app->tx_buffer, sizeof(app->tx_buffer));
         }
     } else {
@@ -420,18 +424,12 @@ void probe_runtime_send_ok(FlockBridgeApp* app) {
     if (op && !op->terminal_sent) {
         op->terminal_sent = true;
         remember_terminal(runtime, op->op_id, op->inner_type);
-        FlockProbeResult result = FlockProbeResultCompleted;
+        // The arm counts only for a handler that asked for it: a command that
+        // is allowed disarmed (BLE back to passive) completes normally
         uint8_t error_code = FLOCK_ERR_NONE;
-        if (op->cancel_requested || !flock_bridge_probes_armed(app)) {
-            result = FlockProbeResultCancelled;
-        } else if ((int32_t)(op->deadline_tick - furi_get_tick()) <= 0) {
-            result = FlockProbeResultTimeout;
-            error_code = FLOCK_ERR_TIMEOUT;
-        }
-        if (runtime->should_stop) {
-            result = FlockProbeResultInterrupted;
-            error_code = FLOCK_ERR_NONE;
-        }
+        FlockProbeResult result = flock_probe_terminal_result(
+            op->cancel_requested, op->arm_required, flock_bridge_probes_armed(app),
+            (int32_t)(op->deadline_tick - furi_get_tick()) <= 0, runtime->should_stop, &error_code);
         furi_mutex_release(runtime->mutex);
         send_result_to(app, op->source, op->op_id, op->schema, op->inner_type,
             result, error_code, NULL);
@@ -466,10 +464,20 @@ bool probe_runtime_cancel_requested(FlockBridgeApp* app) {
     if (!runtime) return false;
     furi_mutex_acquire(runtime->mutex, FuriWaitForever);
     ProbeOperation* op = runtime->executing;
-    bool cancel = !op || op->cancel_requested || !flock_bridge_probes_armed(app) ||
+    bool cancel = !op ||
+        flock_probe_terminal_cancelled(
+            op->cancel_requested, op->arm_required, flock_bridge_probes_armed(app)) ||
         (int32_t)(op->deadline_tick - furi_get_tick()) <= 0;
     furi_mutex_release(runtime->mutex);
     return cancel;
+}
+
+void probe_runtime_note_arm_required(FlockBridgeApp* app) {
+    ProbeRuntime* runtime = app->probe_runtime;
+    if (!runtime) return;
+    furi_mutex_acquire(runtime->mutex, FuriWaitForever);
+    if (runtime->executing) runtime->executing->arm_required = true;
+    furi_mutex_release(runtime->mutex);
 }
 
 static void check_assembly_timeout(ProbeRuntime* runtime) {
@@ -489,15 +497,10 @@ static void run_operation(ProbeRuntime* runtime, ProbeOperation* op) {
     }
     furi_mutex_acquire(runtime->mutex, FuriWaitForever);
     if (!op->terminal_sent) {
-        bool cancelled = op->cancel_requested || !flock_bridge_probes_armed(runtime->app);
-        bool timeout = (int32_t)(op->deadline_tick - furi_get_tick()) <= 0;
-        FlockProbeResult result = cancelled ? FlockProbeResultCancelled :
-            (timeout ? FlockProbeResultTimeout : FlockProbeResultCompleted);
-        uint8_t error = timeout ? FLOCK_ERR_TIMEOUT : FLOCK_ERR_NONE;
-        if (runtime->should_stop) {
-            result = FlockProbeResultInterrupted;
-            error = FLOCK_ERR_NONE;
-        }
+        uint8_t error = FLOCK_ERR_NONE;
+        FlockProbeResult result = flock_probe_terminal_result(
+            op->cancel_requested, op->arm_required, flock_bridge_probes_armed(runtime->app),
+            (int32_t)(op->deadline_tick - furi_get_tick()) <= 0, runtime->should_stop, &error);
         op->terminal_sent = true;
         remember_terminal(runtime, op->op_id, op->inner_type);
         furi_mutex_release(runtime->mutex);

@@ -32,6 +32,10 @@ typedef enum {
 // ============================================================================
 // Known Protocol IDs
 // ============================================================================
+// Sent to the phone as protocol_id (the app's SubGhzProtocols table has the
+// same numbers): never renumber. A decoder without an entry is reported with
+// id 0 and its name. The SDK registry has no tyre-pressure and no weather
+// decoders; those ids are given to the decoders in protocols/.
 
 typedef enum {
     SubGhzProtoUnknown = 0,
@@ -49,10 +53,10 @@ typedef enum {
     SubGhzProtoSecuritPlus,
     SubGhzProtoHoltek,
     SubGhzProtoChamberlain,
-    SubGhzProtoTPMS,
-    SubGhzProtoOregon,
-    SubGhzProtoAcurite,
-    SubGhzProtoLaCrosse,
+    SubGhzProtoTPMS,          // protocols/flock_tpms.c ("TPMS-...")
+    SubGhzProtoOregon,        // Reserved: no decoder (the number is on the wire)
+    SubGhzProtoAcurite,       // protocols/flock_weather.c
+    SubGhzProtoLaCrosse,      // protocols/flock_weather.c
 } SubGhzProtocolId;
 
 // ============================================================================
@@ -140,6 +144,18 @@ void subghz_scanner_stop(SubGhzScanner* scanner);
 bool subghz_scanner_set_frequency(SubGhzScanner* scanner, uint32_t frequency);
 
 /**
+ * Retune now, without waiting for a frame in progress (listener profiles:
+ * profile switch, fixed-length activity windows). Returns false if the scanner
+ * is not running or the frequency is not allowed.
+ */
+bool subghz_scanner_retune(SubGhzScanner* scanner, uint32_t frequency);
+
+/**
+ * True if the radio can tune to `frequency` (no region or TX check).
+ */
+bool subghz_scanner_frequency_allowed(SubGhzScanner* scanner, uint32_t frequency);
+
+/**
  * Get current frequency.
  */
 uint32_t subghz_scanner_get_frequency(SubGhzScanner* scanner);
@@ -189,6 +205,20 @@ void subghz_scanner_recreate_receiver(SubGhzScanner* scanner);
 bool subghz_scanner_set_preset(SubGhzScanner* scanner, SubGhzPresetType preset);
 
 /**
+ * Set the preset of a listener profile.
+ * @param preset       stock preset, or the one reported when preset_data is set
+ * @param preset_data  CC1101 register table for FuriHalSubGhzPresetCustom, or
+ *                     NULL for the stock preset. Must stay valid (static data).
+ * @param force        true: switch even while a frame is being received
+ * Returns false if the change was deferred (only when !force).
+ */
+bool subghz_scanner_set_preset_ex(
+    SubGhzScanner* scanner,
+    SubGhzPresetType preset,
+    const uint8_t* preset_data,
+    bool force);
+
+/**
  * Get current preset.
  */
 SubGhzPresetType subghz_scanner_get_preset(SubGhzScanner* scanner);
@@ -221,3 +251,39 @@ bool subghz_scanner_hop_hold_requested(SubGhzScanner* scanner);
  * True if jamming is currently detected at the tuned frequency.
  */
 bool subghz_scanner_is_jamming(SubGhzScanner* scanner);
+
+// ============================================================================
+// Activity Measurement (listener profiles)
+// ============================================================================
+
+struct SubGhzActivity;
+
+/**
+ * Listener profile options (scheduler thread, when a profile is set or
+ * cleared).
+ *
+ * active:           a listener profile is set. While it is, decoded frames
+ *                   are never classed as replays: what a listener waits for
+ *                   (sensors, meters, pagers) repeats the same frame by design.
+ * decoder_filter:   SubGhzProtocolFlag bits of the decoders to feed; 0 (or
+ *                   active == false) = every decodable protocol, the default.
+ * forward_all_text: also report the decoder text of remote-control protocols
+ *                   through SubGhzDecodedCallback (their serial number is
+ *                   only in that text). Without it the text of remotes is
+ *                   not reported, as when no profile is set.
+ *
+ * The filter is kept across a stop/start and a receiver re-creation.
+ */
+void subghz_scanner_set_listener(
+    SubGhzScanner* scanner,
+    bool active,
+    uint16_t decoder_filter,
+    bool forward_all_text);
+
+/**
+ * Attach (or with NULL detach) the RSSI sink of an activity profile. While one
+ * is attached the worker feeds it a sample every SUBGHZ_ACTIVITY_SAMPLE_MS and
+ * jamming detection is off (a continuous carrier is what such a profile
+ * measures). The sink must outlive the scanner.
+ */
+void subghz_scanner_set_activity(SubGhzScanner* scanner, struct SubGhzActivity* activity);

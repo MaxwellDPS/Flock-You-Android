@@ -5,6 +5,7 @@
  */
 
 #include "../probes.h"
+#include "../../passive/passive.h"
 #include <furi.h>
 #include <furi_hal_gpio.h>
 
@@ -48,6 +49,17 @@ void handle_wiegand_replay_tx(FlockBridgeApp* app, const uint8_t* buffer, size_t
         wiegand_payload.card_number >= (1UL << cn_bits)) {
         flock_probe_send_error(app, FLOCK_ERR_INVALID_PARAM,
             "Wiegand facility/card value out of range for format");
+        return;
+    }
+
+    // D0 is PC0, the pin the inductive-loop listener counts edges on
+    // (handlers/passive/passive_gpio.c). Driving it while that listener runs
+    // would push current into whatever feeds the pin and corrupt its
+    // measurement: refuse until the listener is stopped.
+    if (flock_passive_gpio_is_listening()) {
+        FURI_LOG_W(TAG, "Wiegand refused: loop listener holds PC0");
+        flock_probe_send_error(app, FLOCK_ERR_BUSY,
+            "PC0 in use by the loop listener - stop it first");
         return;
     }
 

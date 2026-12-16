@@ -26,6 +26,14 @@ SOURCES = \
 	handlers/probes/access/wiegand.c \
 	handlers/probes/access/magspoof.c \
 	handlers/probes/access/ibutton.c \
+	handlers/hw_arbiter.c \
+	handlers/passive/passive.c \
+	handlers/passive/passive_subghz.c \
+	handlers/passive/passive_ir.c \
+	handlers/passive/passive_nrf24.c \
+	handlers/passive/passive_gpio.c \
+	handlers/passive/loop_measure.c \
+	handlers/passive/passive_nfc.c \
 	handlers/probes/runtime/probe_runtime.c \
 	helpers/usb_cdc.c \
 	helpers/bt_serial.c \
@@ -44,15 +52,32 @@ SOURCES = \
 	scanners/ble/ble_tracker_detect.c \
 	scanners/subghz/subghz_scanner.c \
 	scanners/subghz/subghz_decoder.c \
+	scanners/subghz/subghz_profiles.c \
+	scanners/subghz/subghz_activity.c \
+	scanners/subghz/subghz_activity_stats.c \
+	scanners/subghz/protocols/flock_subghz_protocols.c \
+	scanners/subghz/protocols/flock_subghz_presets.c \
+	scanners/subghz/protocols/flock_pocsag.c \
+	scanners/subghz/protocols/pocsag_codec.c \
+	scanners/subghz/protocols/flock_ert_scm.c \
+	scanners/subghz/protocols/ert_scm_codec.c \
+	scanners/subghz/protocols/flock_weather.c \
+	scanners/subghz/protocols/weather_codec.c \
+	scanners/subghz/protocols/flock_honeywell5800.c \
+	scanners/subghz/protocols/honeywell5800_codec.c \
+	scanners/subghz/protocols/flock_tpms.c \
+	scanners/subghz/protocols/tpms_codec.c \
 	scanners/wifi/wifi_scanner.c \
 	scanners/wifi/wifi_deauth_detect.c \
 	scanners/ir/ir_scanner.c \
+	scanners/ir/ir_strobe_detect.c \
 	scanners/nfc/nfc_scanner.c
 
 HEADERS = \
 	flock_bridge_app.h \
 	handlers/handlers.h \
 	handlers/probes/probes.h \
+	handlers/passive/passive.h \
 	helpers/usb_cdc.h \
 	helpers/bt_serial.h \
 	helpers/wips_engine.h \
@@ -67,9 +92,22 @@ HEADERS = \
 	scanners/ble/ble_scanner_internal.h \
 	scanners/subghz/subghz_scanner.h \
 	scanners/subghz/subghz_internal.h \
+	scanners/subghz/subghz_profiles.h \
+	scanners/subghz/subghz_activity.h \
+	scanners/subghz/subghz_activity_stats.h \
+	scanners/subghz/protocols/flock_subghz_protocols.h \
+	scanners/subghz/protocols/flock_subghz_decoders.h \
+	scanners/subghz/protocols/flock_subghz_presets.h \
+	scanners/subghz/protocols/pocsag_codec.h \
+	scanners/subghz/protocols/ert_scm_codec.h \
+	scanners/subghz/protocols/weather_codec.h \
+	scanners/subghz/protocols/honeywell5800_codec.h \
+	scanners/subghz/protocols/tpms_codec.h \
 	scanners/wifi/wifi_scanner.h \
 	scanners/wifi/wifi_scanner_internal.h \
 	scanners/ir/ir_scanner.h \
+	scanners/ir/ir_strobe_detect.h \
+	handlers/passive/loop_measure.h \
 	scanners/nfc/nfc_scanner.h
 
 # Default target
