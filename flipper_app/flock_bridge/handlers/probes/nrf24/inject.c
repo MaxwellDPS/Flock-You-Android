@@ -86,6 +86,7 @@ void handle_nrf24_inject_tx(FlockBridgeApp* app, const uint8_t* buffer, size_t l
 
     // Send each keystroke (key down, then key up)
     for (uint8_t i = 0; i < nrf_payload.keystroke_len; i++) {
+        if (probe_runtime_cancel_requested(app)) break;
         if ((furi_get_tick() - start_tick) > furi_ms_to_ticks(FLOCK_PROBE_MAX_AIRTIME_MS)) {
             FURI_LOG_W(TAG, "NRF24: airtime cap reached after %u keystrokes", i);
             flock_probe_send_error(app, FLOCK_ERR_TIMEOUT, "NRF24 inject exceeded max airtime");

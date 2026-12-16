@@ -364,6 +364,10 @@ FlockBridgeApp* flock_bridge_app_alloc(void) {
         FURI_LOG_I(TAG, "Bluetooth Serial allocated");
     }
 
+    // Long active probes run here, leaving both RX paths free to receive cancellation.
+    app->probe_runtime = probe_runtime_alloc(app);
+    furi_check(app->probe_runtime);
+
     // Initialize default radio settings
     // BLE source is External-only to allow BT Serial for communication
     app->radio_settings.subghz_source = FlockRadioSourceInternal;
@@ -440,6 +444,13 @@ void flock_bridge_app_free(FlockBridgeApp* app) {
     }
     if (app->bt_serial) {
         flock_bt_serial_stop(app->bt_serial);
+    }
+
+    // RX threads are joined, but probe handlers may still own hardware: cancel and join
+    // before stopping/freeing the scheduler and external radio they call back into.
+    if (app->probe_runtime) {
+        probe_runtime_free(app->probe_runtime);
+        app->probe_runtime = NULL;
     }
 
     // 2. Stop the scheduler, then the external radio worker (it dispatches

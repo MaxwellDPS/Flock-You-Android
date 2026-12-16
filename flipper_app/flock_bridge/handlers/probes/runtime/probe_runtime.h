@@ -1,0 +1,32 @@
+#pragma once
+
+#include "../../../flock_bridge_app.h"
+#include "../../../protocol/flock_protocol.h"
+
+#define FLOCK_PROBE_ASSEMBLY_INTER_CHUNK_MS 2000
+#define FLOCK_PROBE_ASSEMBLY_TOTAL_MS 5000
+#define FLOCK_PROBE_EXECUTION_MS 9000
+#define FLOCK_PROBE_MAX_OBSERVATIONS 32
+#define FLOCK_PROBE_MAX_OBSERVATION_BYTES 4096
+
+typedef struct ProbeRuntime ProbeRuntime;
+
+/** Allocates and starts the one runtime worker. Existing FlockBridgeApp owns it. */
+ProbeRuntime* probe_runtime_alloc(FlockBridgeApp* app);
+/** Cancels, joins, then frees. Call after RX stops and before radio/scheduler teardown. */
+void probe_runtime_free(ProbeRuntime* runtime);
+
+/** Handle one legacy/envelope/cancel frame. Nonblocking; frame is copied or moved to bounded storage. */
+void probe_runtime_receive(
+    ProbeRuntime* runtime,
+    const FlockMessageHeader* header,
+    const uint8_t* frame,
+    size_t frame_len,
+    FlockConnectionMode source);
+
+/** The current worker operation's legacy or correlated terminal reply. First terminal wins. */
+void probe_runtime_send_ok(FlockBridgeApp* app);
+void probe_runtime_send_error(FlockBridgeApp* app, uint8_t error_code, const char* detail);
+
+/** Cooperative cancellation, disarm, and the 9000 ms execution deadline. */
+bool probe_runtime_cancel_requested(FlockBridgeApp* app);

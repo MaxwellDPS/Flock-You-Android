@@ -125,11 +125,12 @@ void handle_subghz_replay_tx(FlockBridgeApp* app, const uint8_t* buffer, size_t 
     };
     const char* err_msg = NULL;
     uint8_t err = flock_probe_subghz_tx_async(
-        replay_payload.frequency, replay_tx_yield, &st,
+        app, replay_payload.frequency, replay_tx_yield, &st,
         (uint32_t)(total_us / 1000) + 1000, &err_msg);
 
     flock_probe_subghz_radio_release(app, scanner_parked);
 
+    if (err != FLOCK_ERR_NONE && probe_runtime_cancel_requested(app)) err = FLOCK_ERR_NONE;
     if (err != FLOCK_ERR_NONE) {
         flock_probe_send_error(app, err, err_msg ? err_msg : "SubGHz replay failed");
         return;

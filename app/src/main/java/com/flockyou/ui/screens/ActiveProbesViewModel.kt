@@ -8,16 +8,23 @@ import com.flockyou.scanner.flipper.FlipperConnectionState
 import com.flockyou.scanner.flipper.FlipperMessage
 import com.flockyou.scanner.flipper.FlipperProtocol
 import com.flockyou.scanner.flipper.FlipperScannerManager
+import com.flockyou.scanner.flipper.FlipperProbeOperation
+import com.flockyou.scanner.flipper.FlipperProbeProtocol
+import com.flockyou.scanner.flipper.FlipperProbeObservation
+import com.flockyou.scanner.flipper.FlipperProbeResult
+import com.flockyou.scanner.flipper.FlipperProbeResultCode
+import com.flockyou.scanner.flipper.FlipperStatusResponse
 import com.flockyou.scanner.probes.*
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
 
@@ -28,6 +35,8 @@ import javax.inject.Inject
  */
 internal fun needsProbeReauthorization(settings: ActiveProbeSettings): Boolean =
     !settings.hasGlobalConsent
+
+private data class TimedLocation(val latitude: Double, val longitude: Double, val timestampMs: Long)
 
 private val ARM_GATE_WORDS = Regex("\\b(arm|armed|disarmed)\\b", RegexOption.IGNORE_CASE)
 
@@ -50,8 +59,10 @@ internal fun probeReplyErrorMessage(probeName: String, code: Int, message: Strin
 
 /** What the Flipper said about a probe that was sent, or that it said nothing. */
 internal sealed class ProbeReply {
-    object Done : ProbeReply()
+    data class Done(val observationCount: Int = 0, val observationsDropped: Boolean = false) : ProbeReply()
     data class Refused(val code: Int, val message: String) : ProbeReply()
+    object Cancelled : ProbeReply()
+    object Interrupted : ProbeReply()
     object Silence : ProbeReply()
 }
 
@@ -61,7 +72,7 @@ internal sealed class ProbeReply {
  * phone's own parse errors (see FlipperProtocol.parseMessage), not a verdict of the Flipper.
  */
 internal fun probeReplyFor(probeType: Int, message: FlipperMessage): ProbeReply? = when {
-    message is FlipperMessage.ProbeDone && message.probeType == probeType -> ProbeReply.Done
+    message is FlipperMessage.ProbeDone && message.probeType == probeType -> ProbeReply.Done()
     message is FlipperMessage.Error && message.code >= 0 -> ProbeReply.Refused(message.code, message.message)
     else -> null
 }
@@ -69,10 +80,14 @@ internal fun probeReplyFor(probeType: Int, message: FlipperMessage): ProbeReply?
 /** The outcome shown to the user. Nothing but [ProbeReply.Done] is reported as success. */
 internal fun probeOutcome(probe: ProbeDefinition, sent: Boolean, reply: ProbeReply): ProbeExecutionState = when {
     !sent -> ProbeExecutionState.Error(probe.id, "Failed to execute ${probe.name}")
-    reply is ProbeReply.Done -> ProbeExecutionState.Success(probe.id, probe.name)
+    reply is ProbeReply.Done -> ProbeExecutionState.Success(
+        probe.id, probe.name, reply.observationCount, reply.observationsDropped
+    )
     reply is ProbeReply.Refused -> ProbeExecutionState.Error(
         probe.id, probeReplyErrorMessage(probe.name, reply.code, reply.message)
     )
+    reply is ProbeReply.Cancelled -> ProbeExecutionState.Error(probe.id, "${probe.name} cancelled; completion is not an observed effect.")
+    reply is ProbeReply.Interrupted -> ProbeExecutionState.Error(probe.id, "${probe.name} interrupted by a transport/firmware change; not retransmitted automatically.")
     else -> ProbeExecutionState.Error(
         probe.id,
         "${probe.name}: no confirmation from the Flipper. It may not have run; " +
@@ -112,13 +127,64 @@ class ActiveProbesViewModel @Inject constructor(
 
     // Resets the execution state to Idle after the result has been shown
     private var resetStateJob: Job? = null
+    private val operationTracker = com.flockyou.scanner.flipper.FlipperProbeOperationTracker()
+    @Volatile private var currentOperation: FlipperProbeOperation? = null
+
+    /** One FIFO writer keeps a late cancel behind every request/chunk frame. */
+    private sealed interface ProbeWrite {
+        val client: FlipperClient
+        val generation: Long
+
+        data class Request(
+            override val client: FlipperClient,
+            override val generation: Long,
+            val frames: List<ByteArray>,
+            val completion: CompletableDeferred<Boolean>
+        ) : ProbeWrite
+
+        data class Cancel(
+            override val client: FlipperClient,
+            override val generation: Long,
+            val frame: ByteArray
+        ) : ProbeWrite
+    }
+
+    // A single operation contributes one request and at most one cancel. Writes complete or
+    // fail back to the operation even when the writer has not started draining the queue yet.
+    private val probeWrites = Channel<ProbeWrite>(capacity = 2)
+
+    init {
+        viewModelScope.launch(Dispatchers.IO) {
+            for (write in probeWrites) {
+                when (write) {
+                    is ProbeWrite.Request -> {
+                        // The generation check and the synchronous write are repeated for every
+                        // frame: chunks must not cross onto a peer selected after reconnecting.
+                        val sent = write.frames.all { frame ->
+                            writeOnCapturedGeneration(write, frame)
+                        }
+                        write.completion.complete(sent)
+                    }
+                    is ProbeWrite.Cancel -> writeOnCapturedGeneration(write, write.frame)
+                }
+            }
+        }
+    }
+
+    private fun writeOnCapturedGeneration(write: ProbeWrite, frame: ByteArray): Boolean = try {
+        write.client.transportGeneration.value == write.generation &&
+            write.client.sendRawCommand(frame)
+    } catch (e: Exception) {
+        Log.w(TAG, "Active probe write failed", e)
+        false
+    }
 
     /**
      * Most recent last-known location (lat, lon) from any provider, or null when there is no
      * permission or no recent fix. Used for the active-probe geofence check, which fails
      * closed on null.
      */
-    private fun currentLocation(): Pair<Double, Double>? {
+    private fun currentLocation(): TimedLocation? {
         val fine = androidx.core.content.ContextCompat.checkSelfPermission(
             appContext, android.Manifest.permission.ACCESS_FINE_LOCATION
         ) == android.content.pm.PackageManager.PERMISSION_GRANTED
@@ -140,7 +206,7 @@ class ActiveProbesViewModel @Inject constructor(
                 }
                 .filter { now - it.time <= MAX_LOCATION_AGE_MS }
                 .maxByOrNull { it.time }
-                ?.let { it.latitude to it.longitude }
+                ?.let { TimedLocation(it.latitude, it.longitude, it.time) }
         } catch (e: Exception) {
             Log.w(TAG, "Unable to read current location for geofence check", e)
             null
@@ -165,6 +231,7 @@ class ActiveProbesViewModel @Inject constructor(
 
     val flipperConnectionState: StateFlow<FlipperConnectionState> = flipperScannerManager.connectionState
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), FlipperConnectionState.DISCONNECTED)
+    val flipperStatus: StateFlow<FlipperStatusResponse?> = flipperScannerManager.flipperStatus
 
     val isFlipperConnected: Boolean
         get() = flipperConnectionState.value == FlipperConnectionState.READY
@@ -254,12 +321,13 @@ class ActiveProbesViewModel @Inject constructor(
 
         // Pass the current location so the geofence restriction is actually evaluated
         val currentSettings = settings.value
-        val location = if (currentSettings.hasGeofence) currentLocation() else null
+        val location = if (currentSettings.hasAnyGeofenceData) currentLocation() else null
         val result = settingsRepository.isProbeAllowed(
             currentSettings,
             probeId,
-            currentLatitude = location?.first,
-            currentLongitude = location?.second
+            currentLatitude = location?.latitude,
+            currentLongitude = location?.longitude,
+            locationTimestampMs = location?.timestampMs
         )
         when (result) {
             is ProbeAllowedResult.Allowed ->
@@ -279,58 +347,96 @@ class ActiveProbesViewModel @Inject constructor(
     }
 
     private fun executeProbe(probe: ProbeDefinition) {
-        if (!isFlipperConnected) {
+        val flipperClient = flipperScannerManager.client
+        if (!isFlipperConnected || flipperClient == null) {
             viewModelScope.launch { _toastMessage.emit("Flipper Zero not connected") }
             return
         }
-
-        val flipperClient = flipperScannerManager.client
-        if (flipperClient == null) {
-            viewModelScope.launch { _toastMessage.emit("Flipper client not initialized") }
+        val availability = probeAvailability(probe, isFlipperConnected, flipperClient.status.value)
+        if (!availability.enabled) {
+            viewModelScope.launch { _toastMessage.emit(availability.reason ?: "Probe unavailable") }
             return
         }
-
-        // One probe at a time: a second tap while one is in flight is ignored
-        if (_probeExecutionState.value is ProbeExecutionState.Executing) {
+        if (_probeExecutionState.value is ProbeExecutionState.Executing ||
+            _probeExecutionState.value is ProbeExecutionState.Cancelling
+        ) {
             viewModelScope.launch { _toastMessage.emit("A probe is already running") }
             return
         }
 
         resetStateJob?.cancel()
-        _probeExecutionState.value = ProbeExecutionState.Executing(probe.id, probe.name)
+        val probeType = probeMessageType(probe.id)
+        val status = flipperClient.status.value
+        val v2 = probeType != null && supportsCorrelatedProbe(status, probeType)
+        operationTracker.advanceGeneration(flipperClient.transportGeneration.value)
+        val excluded = operationTracker.outstanding.firstOrNull { it.isV2 }?.opId
+        val operation = when {
+            probeType == null -> null
+            v2 -> operationTracker.registerV2(FlipperProbeProtocol.nextOperationId(excluded), probeType)
+            else -> operationTracker.registerLegacy(probeType)
+        }
+        currentOperation = operation
+        // Cancellation is exposed only after the request is in the FIFO writer below, so even
+        // an immediate cancel cannot overtake the request or any of its chunks.
+        _probeExecutionState.value = ProbeExecutionState.Executing(probe.id, probe.name, cancellable = false)
         val probeSettings = settings.value
+        val legacyFrame = legacyProbeFrame(probe, probeSettings)
+        val frames = if (operation?.isV2 == true && legacyFrame != null) {
+            FlipperProbeProtocol.createRequestFrames(operation.opId, legacyFrame)
+        } else {
+            listOfNotNull(legacyFrame)
+        }
 
-        viewModelScope.launch {
-            val probeType = probeMessageType(probe.id)
-            // Listen before sending, so a fast reply is not missed. The state stays
-            // Executing until the Flipper has answered (or the wait runs out), so a second
-            // probe cannot be started while this one is still transmitting and a late reply
-            // cannot be taken for the next probe's.
+        viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            // Registered above, collected before the first write: a fast ACCEPTED or terminal
+            // result cannot race the listener. Legacy timeout is unchanged; v2 is 16 seconds.
             val replyWait = async(start = CoroutineStart.UNDISPATCHED) {
-                if (probeType == null) return@async ProbeReply.Silence
-                withTimeoutOrNull(PROBE_REPLY_TIMEOUT_MS) {
-                    flipperClient.messages.mapNotNull { probeReplyFor(probeType, it) }.first()
-                } ?: ProbeReply.Silence
+                if (operation == null) return@async ProbeReply.Silence
+                awaitProbeReply(flipperClient, operation)
             }
-            // The USB/BLE write can block; keep it off the main thread.
-            val sent = withContext(Dispatchers.IO) { sendProbe(flipperClient, probe, probeSettings) }
-            val reply = if (sent) replyWait.await() else ProbeReply.Silence
+            val requestCompletion = CompletableDeferred<Boolean>()
+            val queued = if (frames.isEmpty()) {
+                requestCompletion.complete(false)
+                false
+            } else {
+                val request = ProbeWrite.Request(
+                    flipperClient,
+                    operation?.generation ?: flipperClient.transportGeneration.value,
+                    frames,
+                    requestCompletion
+                )
+                probeWrites.trySend(request).isSuccess.also { success ->
+                    if (!success) requestCompletion.complete(false)
+                }
+            }
+            if (queued && operation?.isV2 == true) {
+                _probeExecutionState.value = ProbeExecutionState.Executing(
+                    probe.id, probe.name, cancellable = true
+                )
+            }
+            val sent = requestCompletion.await()
+            val currentGeneration = flipperClient.transportGeneration.value
+            val reply = when {
+                sent -> replyWait.await()
+                operation != null && currentGeneration != operation.generation -> {
+                    // The writer stopped between frames. Do not report a generic send failure
+                    // when the peer changed, and clear this generation's correlation state.
+                    operationTracker.advanceGeneration(currentGeneration)
+                    ProbeReply.Interrupted
+                }
+                else -> ProbeReply.Silence
+            }
             replyWait.cancel()
+            if (reply is ProbeReply.Silence) operation?.let(operationTracker::abandon)
+            currentOperation = null
 
             val outcome = probeOutcome(probe, sent, reply)
             if (sent && probeSettings.logActiveProbeUsage) {
-                // Usage record (same switch as the WiFi presence check): which probe, and
-                // what the Flipper said. No target data is involved in these probes.
                 Log.w(TAG, "Active probe ${probe.id} requested, result ${outcome::class.simpleName}")
             }
             _probeExecutionState.value = outcome
-
-            // Reset to idle after a delay so the result stays visible to the user
-            val showFor = if (outcome is ProbeExecutionState.Error) {
-                PROBE_ERROR_DISPLAY_DURATION_MS
-            } else {
-                PROBE_RESULT_DISPLAY_DURATION_MS
-            }
+            val showFor = if (outcome is ProbeExecutionState.Error) PROBE_ERROR_DISPLAY_DURATION_MS
+            else PROBE_RESULT_DISPLAY_DURATION_MS
             resetStateJob = viewModelScope.launch {
                 kotlinx.coroutines.delay(showFor)
                 _probeExecutionState.value = ProbeExecutionState.Idle
@@ -338,56 +444,83 @@ class ActiveProbesViewModel @Inject constructor(
         }
     }
 
-    /** Sends the probe's command. Runs on Dispatchers.IO. Returns true if it was written. */
-    private fun sendProbe(
-        flipperClient: FlipperClient,
-        probe: ProbeDefinition,
-        probeSettings: ActiveProbeSettings
-    ): Boolean {
-        return when (probe.id) {
-            // Public Safety & Fleet
-            "tire_kicker" -> flipperClient.sendTpmsWakeupSignal(probeSettings.maxLfDurationMs)
-            "opticom_verifier" -> flipperClient.sendTrafficInfraTest(
-                emergencyPriority = true,
-                durationMs = probeSettings.maxIrStrobeDurationMs
-            )
-            "honey_potter" -> flipperClient.sendWifiHoneyPot("NETMOTION")
-            "blueforce_handshake" -> flipperClient.sendBleActiveScan(true)
+    fun cancelProbeExecution() {
+        val operation = currentOperation ?: return
+        val client = flipperScannerManager.client ?: return
+        if (!operation.isV2 || !operationTracker.markCancelling(operation.opId)) return
+        val executing = _probeExecutionState.value as? ProbeExecutionState.Executing
+        _probeExecutionState.value = ProbeExecutionState.Cancelling(
+            executing?.probeId ?: "", executing?.probeName ?: "Probe", operation.opId
+        )
+        probeWrites.trySend(
+            ProbeWrite.Cancel(client, operation.generation, FlipperProbeProtocol.createCancel(operation.opId))
+        )
+    }
 
-            // Infrastructure
-            "zigbee_knocker" -> flipperClient.sendZigbeeBeacon(0)
-            "ghost_car" -> flipperClient.sendInductiveLoopPulse(frequencyHz = 40000, durationMs = 500)
+    private suspend fun awaitProbeReply(
+        client: FlipperClient,
+        operation: FlipperProbeOperation
+    ): ProbeReply = withTimeoutOrNull(
+        if (operation.isV2) FlipperProbeProtocol.OPERATION_DEADLINE_MS else PROBE_REPLY_TIMEOUT_MS
+    ) {
+        val inputs = merge<Any>(
+            client.messages.map { it },
+            client.transportGeneration.drop(1).map { GenerationChange(it) }
+        )
+        inputs.mapNotNull { input ->
+            val event = when (input) {
+                is GenerationChange -> operationTracker.advanceGeneration(input.generation)
+                    .firstOrNull { sameOperation(it.operation, operation) }
+                is FlipperMessage -> {
+                    if (client.transportGeneration.value != operation.generation) {
+                        operationTracker.advanceGeneration(client.transportGeneration.value)
+                            .firstOrNull { sameOperation(it.operation, operation) }
+                    } else operationTracker.accept(input)
+                }
+                else -> null
+            }
+            event?.takeIf { sameOperation(it.operation, operation) }?.toProbeReply()
+        }.first()
+    } ?: ProbeReply.Silence
 
-            // Physical Access
-            "sleep_denial" -> {
-                // Requires captured signal data - show message
-                _toastMessage.tryEmit("Sleep Denial requires captured signal data")
-                false
-            }
-            "replay_injector" -> {
-                _toastMessage.tryEmit("Replay Injector requires captured card data")
-                false
-            }
-            "magspoof" -> {
-                _toastMessage.tryEmit("MagSpoof requires track data input")
-                false
-            }
-            "master_key" -> {
-                _toastMessage.tryEmit("Master Key requires iButton key data")
-                false
-            }
+    private fun sameOperation(a: FlipperProbeOperation, b: FlipperProbeOperation): Boolean =
+        a.generation == b.generation && a.opId == b.opId && a.innerType == b.innerType && a.kind == b.kind
 
-            // Digital
-            "mousejacker" -> {
-                _toastMessage.tryEmit("MouseJacker requires target address and payload")
-                false
-            }
+    private fun com.flockyou.scanner.flipper.FlipperProbeOperationTracker.Event.toProbeReply(): ProbeReply? = when (this) {
+        is com.flockyou.scanner.flipper.FlipperProbeOperationTracker.Event.Accepted -> null
+        is com.flockyou.scanner.flipper.FlipperProbeOperationTracker.Event.Observed -> null
+        is com.flockyou.scanner.flipper.FlipperProbeOperationTracker.Event.LegacyDone ->
+            ProbeReply.Done(operation.observations.size, operation.observationsDropped)
+        is com.flockyou.scanner.flipper.FlipperProbeOperationTracker.Event.LegacyRefused ->
+            ProbeReply.Refused(error.code, error.message)
+        is com.flockyou.scanner.flipper.FlipperProbeOperationTracker.Event.Interrupted -> ProbeReply.Interrupted
+        is com.flockyou.scanner.flipper.FlipperProbeOperationTracker.Event.Terminal -> when (result.result) {
+            FlipperProbeResultCode.COMPLETED -> ProbeReply.Done(operation.observations.size, operation.observationsDropped)
+            FlipperProbeResultCode.REFUSED -> ProbeReply.Refused(result.errorCode, result.detail)
+            FlipperProbeResultCode.CANCELLED -> ProbeReply.Cancelled
+            FlipperProbeResultCode.TIMEOUT -> ProbeReply.Refused(result.errorCode, "Probe timed out on the Flipper")
+            FlipperProbeResultCode.INTERRUPTED -> ProbeReply.Interrupted
+            FlipperProbeResultCode.ACCEPTED -> null
+        }
+    }
 
-            else -> {
-                Log.w(TAG, "Probe execution not implemented: ${probe.id}")
-                _toastMessage.tryEmit("Probe not implemented: ${probe.name}")
-                false
-            }
+    private data class GenerationChange(val generation: Long)
+
+    private fun legacyProbeFrame(probe: ProbeDefinition, probeSettings: ActiveProbeSettings): ByteArray? = when (probe.id) {
+        "tire_kicker" -> FlipperProtocol.createLfProbeRequest(probeSettings.maxLfDurationMs)
+        "opticom_verifier" -> FlipperProtocol.createIrStrobeRequest(14, probeSettings.maxIrStrobeDurationMs)
+        "honey_potter" -> FlipperProtocol.createWifiProbeRequest("NETMOTION")
+        "blueforce_handshake" -> FlipperProtocol.createBleActiveScanRequest(true)
+        "zigbee_knocker" -> FlipperProtocol.createZigbeeBeaconRequest(0)
+        "ghost_car" -> FlipperProtocol.createGpioLoopPulseRequest(40000, 500)
+        "sleep_denial" -> null.also { _toastMessage.tryEmit("Sleep Denial requires captured signal data") }
+        "replay_injector" -> null.also { _toastMessage.tryEmit("Replay Injector requires captured card data") }
+        "magspoof" -> null.also { _toastMessage.tryEmit("MagSpoof requires track data input") }
+        "master_key" -> null.also { _toastMessage.tryEmit("Master Key requires iButton key data") }
+        "mousejacker" -> null.also { _toastMessage.tryEmit("MouseJacker requires target address and payload") }
+        else -> null.also {
+            Log.w(TAG, "Probe execution not implemented: ${probe.id}")
+            _toastMessage.tryEmit("Probe not implemented: ${probe.name}")
         }
     }
 
@@ -403,6 +536,16 @@ class ActiveProbesViewModel @Inject constructor(
         settingsRepository.setSafetyLimits(maxLfDurationMs, maxIrStrobeDurationMs, maxReplayCount)
     }
 
+    suspend fun setProbeConsent(probeId: String, granted: Boolean) {
+        if (granted) settingsRepository.grantProbeConsent(probeId)
+        else settingsRepository.revokeProbeConsent(probeId)
+    }
+
+    suspend fun setConsentedProbes(probeIds: Set<String>) = settingsRepository.setConsentedProbes(probeIds)
+
+    suspend fun setAuthorizationGeofence(geofence: ActiveProbeSettingsRepository.GeofenceBounds?) =
+        settingsRepository.setAuthorizationGeofence(geofence)
+
     suspend fun clearAuthorization() {
         settingsRepository.clearAuthorization()
     }
@@ -410,7 +553,17 @@ class ActiveProbesViewModel @Inject constructor(
 
 sealed class ProbeExecutionState {
     object Idle : ProbeExecutionState()
-    data class Executing(val probeId: String, val probeName: String) : ProbeExecutionState()
-    data class Success(val probeId: String, val probeName: String) : ProbeExecutionState()
+    data class Executing(
+        val probeId: String,
+        val probeName: String,
+        val cancellable: Boolean = false
+    ) : ProbeExecutionState()
+    data class Cancelling(val probeId: String, val probeName: String, val operationId: Long?) : ProbeExecutionState()
+    data class Success(
+        val probeId: String,
+        val probeName: String,
+        val observationCount: Int = 0,
+        val observationsDropped: Boolean = false
+    ) : ProbeExecutionState()
     data class Error(val probeId: String, val message: String) : ProbeExecutionState()
 }

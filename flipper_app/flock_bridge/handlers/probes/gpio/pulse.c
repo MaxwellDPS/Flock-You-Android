@@ -59,10 +59,25 @@ void handle_gpio_pulse_tx(FlockBridgeApp* app, const uint8_t* buffer, size_t len
     // microsecond timing.
     bool slow = half_period_us >= 2000;
     for (uint32_t i = 0; i < total_pulses; i++) {
+        if ((i & 31) == 0 && probe_runtime_cancel_requested(app)) break;
         furi_hal_gpio_write(&gpio_ext_pc3, true);
-        if (slow) furi_delay_ms(half_period_us / 1000); else furi_delay_us(half_period_us);
+        if (slow) {
+            uint32_t delay_left = half_period_us / 1000;
+            while (delay_left && !probe_runtime_cancel_requested(app)) {
+                uint32_t slice = delay_left > 50 ? 50 : delay_left;
+                furi_delay_ms(slice);
+                delay_left -= slice;
+            }
+        } else furi_delay_us(half_period_us);
         furi_hal_gpio_write(&gpio_ext_pc3, false);
-        if (slow) furi_delay_ms(half_period_us / 1000); else furi_delay_us(half_period_us);
+        if (slow) {
+            uint32_t delay_left = half_period_us / 1000;
+            while (delay_left && !probe_runtime_cancel_requested(app)) {
+                uint32_t slice = delay_left > 50 ? 50 : delay_left;
+                furi_delay_ms(slice);
+                delay_left -= slice;
+            }
+        } else furi_delay_us(half_period_us);
     }
 
     // Reset GPIO to input (high-impedance)

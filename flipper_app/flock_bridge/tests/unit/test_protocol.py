@@ -21,7 +21,7 @@ from flock_protocol import (
     FlockSubGhzReplayPayload, WifiSecurityType, SubGhzModulation,
     WipsAlertType, WipsSeverity,
     FLOCK_PROTOCOL_VERSION, FLOCK_HEADER_SIZE, FLOCK_MAX_PAYLOAD_SIZE,
-    FLOCK_MAX_MESSAGE_SIZE
+    FLOCK_MAX_MESSAGE_SIZE, FlockProbeResult
 )
 
 
@@ -597,6 +597,69 @@ class TestParseResults:
         assert ts == timestamp
         assert len(parsed) == 1
         assert parsed[0].sak == 0x08
+
+
+class TestProbeEnvelope:
+    def test_golden_lf_request(self):
+        frames = FlockProtocol.create_probe_request_frames(0x78563412, 0x0E, struct.pack('<H', 2500))
+        assert frames == [bytes.fromhex('01 23 0c 00 12 34 56 78 01 0e 02 00 01 00 c4 09')]
+        op_id, schema, inner, total, count, fragment = FlockProtocol.parse_probe_request(frames[0][4:])
+        assert (op_id, schema, inner, total, count, fragment) == (0x78563412, 1, 0x0E, 2, 1, b'\xc4\x09')
+
+    def test_bounded_chunks_and_empty_params(self):
+        frames = FlockProtocol.create_probe_request_frames(7, 0x14, bytes(range(256)) * 8)
+        assert len(frames) == 5
+        assert all(len(frame) <= 504 for frame in frames)
+        assert FlockProtocol.create_probe_request_frames(1, 0x0E, b'')[0][4:] == \
+            struct.pack('<IBBHH', 1, 1, 0x0E, 0, 1)
+        with pytest.raises(ValueError):
+            FlockProtocol.create_probe_request_frames(1, 0x0E, bytes(2049))
+        with pytest.raises(ValueError):
+            FlockProtocol.create_probe_request_frames(0, 0x0E, b'')
+        with pytest.raises(ValueError):
+            FlockProtocol.create_probe_cancel(0)
+
+    def test_result_every_code_and_negative_lengths(self):
+        for code in FlockProbeResult:
+            body = struct.pack('<IBBBBIBB', 0x12345678, 1, 0x0E, code, 5, 0x01020304, 1, ord('x'))
+            parsed = FlockProtocol.parse_probe_result(body)
+            assert parsed == (0x12345678, 1, 0x0E, code, 5, 0x01020304, 'x')
+            with pytest.raises(ValueError):
+                FlockProtocol.parse_probe_result(body + b'trailing')
+            with pytest.raises(ValueError):
+                FlockProtocol.parse_probe_result(body[:-1])
+        with pytest.raises(ValueError):
+            FlockProtocol.parse_probe_result(bytes(13))
+
+    def test_observation_exact_body_and_bounds(self):
+        body = struct.pack('<IBBBBIH', 1, 1, 0x10, 1, 3, 123, 2) + b'ok'
+        parsed = FlockProtocol.parse_probe_observation(body)
+        assert parsed[-1] == b'ok'
+        with pytest.raises(ValueError):
+            FlockProtocol.parse_probe_observation(body[:-1])
+        with pytest.raises(ValueError):
+            FlockProtocol.parse_probe_observation(body + b'x')
+        with pytest.raises(ValueError):
+            FlockProtocol.parse_probe_observation(body[:13])
+
+    def test_status_prefix_tail_and_future_suffix(self):
+        old = FlockStatusResponse(battery_percent=85)
+        assert len(old.pack()) == 23
+        assert FlockStatusResponse.unpack(old.pack()).has_probe_status_tail is False
+        current = FlockStatusResponse(
+            probe_schema_version=1, implemented_probes=0x5ff,
+            external_protocol_version=2, external_capabilities=0x1234,
+            probes_armed=True, arm_remaining_ms=0x4567)
+        packed = current.pack_with_probe_tail()
+        assert len(packed) == 42
+        unpacked = FlockStatusResponse.unpack(packed + b'future')
+        assert unpacked.has_probe_status_tail is True
+        assert unpacked.implemented_probes == 0x5ff
+        assert unpacked.external_capabilities == 0x1234
+        assert unpacked.arm_remaining_ms == 0x4567
+        for length in (22, 24, 41):
+            with pytest.raises(ValueError):
+                FlockStatusResponse.unpack(bytes(length))
 
 
 if __name__ == '__main__':

@@ -25,7 +25,7 @@ class ActiveProbeResultTest {
 
     @Test
     fun `only a probe done naming this probe is success`() {
-        assertEquals(ProbeReply.Done, probeReplyFor(type, FlipperMessage.ProbeDone(type)))
+        assertEquals(ProbeReply.Done(), probeReplyFor(type, FlipperMessage.ProbeDone(type)))
         // The reply to another probe, and ordinary traffic, settle nothing
         assertNull(probeReplyFor(type, FlipperMessage.ProbeDone(FlipperProtocol.MSG_IR_STROBE_TX)))
         assertNull(probeReplyFor(type, FlipperMessage.Heartbeat))
@@ -42,11 +42,11 @@ class ActiveProbeResultTest {
 
     @Test
     fun `silence is an error, not success`() {
-        assertTrue(probeOutcome(probe, sent = true, reply = ProbeReply.Done) is ProbeExecutionState.Success)
+        assertTrue(probeOutcome(probe, sent = true, reply = ProbeReply.Done()) is ProbeExecutionState.Success)
         val silent = probeOutcome(probe, sent = true, reply = ProbeReply.Silence)
         assertTrue(silent is ProbeExecutionState.Error)
         assertTrue((silent as ProbeExecutionState.Error).message.contains("no confirmation"))
-        assertTrue(probeOutcome(probe, sent = false, reply = ProbeReply.Done) is ProbeExecutionState.Error)
+        assertTrue(probeOutcome(probe, sent = false, reply = ProbeReply.Done()) is ProbeExecutionState.Error)
         assertTrue(
             probeOutcome(probe, sent = true, reply = ProbeReply.Refused(6, "LF duration out of range"))
                 is ProbeExecutionState.Error

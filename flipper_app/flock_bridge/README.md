@@ -46,6 +46,9 @@ Flock Bridge is a sophisticated Flipper Zero FAP (Flipper Application Package) t
 - Wireless keyboard/mouse injection
 - Physical access control testing (Wiegand, MagSpoof; iButton emulation is not implemented)
 - All transmitting probes are off until armed on the Flipper (Settings > Active Probes, 5 minutes)
+- Correlated v2 envelopes/results (outer VERSION remains 1), bounded worker cancellation, and appended capability/arm status
+- Routine external WiFi scans are passive unless **Background WiFi active TX** is ON **and** probes are armed
+- See [PR1 protocol/behavior](../../docs/ACTIVE_PROBES_PROTOCOL.md), [PR1 guide](../../docs/ACTIVE_PROBES_PR1.md), and [hardware notes](../../docs/ACTIVE_PROBES_HARDWARE.md). PR1 is compile/unit-tested, not on-target verified
 
 ### Security Analysis
 - **WIPS Engine** - Real-time WiFi Intrusion Prevention System

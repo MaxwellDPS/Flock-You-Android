@@ -86,6 +86,7 @@ void handle_wiegand_replay_tx(FlockBridgeApp* app, const uint8_t* buffer, size_t
 
     // Transmit Wiegand data, MSB first
     for (int bit = total_bits - 1; bit >= 0; bit--) {
+        if (probe_runtime_cancel_requested(app)) break;
         const GpioPin* pin = (wiegand_data & (1ULL << bit)) ? &gpio_ext_pc1 : &gpio_ext_pc0;
         furi_hal_gpio_write(pin, false);
         furi_delay_us(PULSE_WIDTH_US);

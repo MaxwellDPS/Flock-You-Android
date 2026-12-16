@@ -24,6 +24,7 @@ typedef struct FlockNfcScanner FlockNfcScanner;
 typedef struct FlockWipsEngine FlockWipsEngine;
 typedef struct ExternalRadioManager ExternalRadioManager;
 typedef struct DetectionScheduler DetectionScheduler;
+typedef struct ProbeRuntime ProbeRuntime;
 typedef struct CliVcp CliVcp;
 
 // ============================================================================
@@ -58,6 +59,8 @@ typedef struct __attribute__((packed)) {
     bool enable_wifi;
     bool enable_ir;
     bool enable_nfc;
+    // Visible policy: routine external WiFi probe requests are allowed only when also armed.
+    bool background_wifi_active_policy;
 } FlockRadioSettings;
 
 // ============================================================================
@@ -268,9 +271,10 @@ struct FlockBridgeApp {
     volatile bool probes_armed;
     volatile uint32_t probes_armed_until;  // furi tick
 
-    // Probe bookkeeping, only touched while holding dispatch_mutex:
-    // the probe being handled (echoed in its ProbeDone reply), and the duty
-    // limit across commands (see flock_bridge_dispatch_probe in msg_handler.c).
+    // One bounded runtime worker owns legacy/v2 execution, assembly, cancellation and replies.
+    ProbeRuntime* probe_runtime;
+
+    // Probe reply type and duty limit, touched by the probe runtime worker.
     uint8_t probe_current_type;
     bool probe_cooldown_active;
     uint32_t probe_cooldown_until;  // furi tick
@@ -315,6 +319,10 @@ void flock_bridge_app_free(FlockBridgeApp* app);
  * if that send fails.
  */
 bool flock_bridge_send_data(FlockBridgeApp* app, const uint8_t* data, size_t length);
+
+/** Queue a frame for one captured request source. FlockConnectionNone uses the latest global route. */
+bool flock_bridge_send_data_to(
+    FlockBridgeApp* app, FlockConnectionMode source, const uint8_t* data, size_t length);
 
 /** Start the TX thread behind flock_bridge_send_data(). Call once, before the transports start. */
 void flock_bridge_tx_start(FlockBridgeApp* app);

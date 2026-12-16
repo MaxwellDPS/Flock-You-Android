@@ -1,0 +1,127 @@
+/** Exact-length correlated active-probe envelope parsing and serialization. */
+#include "flock_protocol.h"
+#include <string.h>
+
+static uint16_t read_u16(const uint8_t* p) {
+    return (uint16_t)p[0] | ((uint16_t)p[1] << 8);
+}
+
+static void write_u16(uint8_t* p, uint16_t value) {
+    p[0] = value & 0xff;
+    p[1] = (value >> 8) & 0xff;
+}
+
+static void write_u32(uint8_t* p, uint32_t value) {
+    p[0] = value & 0xff;
+    p[1] = (value >> 8) & 0xff;
+    p[2] = (value >> 16) & 0xff;
+    p[3] = (value >> 24) & 0xff;
+}
+
+static bool inner_type_valid(uint8_t type) {
+    return type >= FlockMsgTypeLfProbeTx && type <= FlockMsgTypeNrf24InjectTx;
+}
+
+bool flock_protocol_parse_probe_request(
+    const uint8_t* buffer, size_t length, FlockProbeRequest* request) {
+    if (!buffer || !request) return false;
+    FlockMessageHeader header;
+    if (!flock_protocol_parse_header(buffer, length, &header) ||
+        header.type != FlockMsgTypeProbeRequest || header.payload_length < 10 ||
+        header.payload_length > FLOCK_MAX_PAYLOAD_SIZE ||
+        length != FLOCK_HEADER_SIZE + (size_t)header.payload_length) return false;
+    const uint8_t* p = buffer + FLOCK_HEADER_SIZE;
+    request->op_id = (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
+                     ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+    request->schema = p[4];
+    request->inner_type = p[5];
+    request->total_param_len = read_u16(p + 6);
+    request->chunk_count = read_u16(p + 8);
+    const uint16_t fragment_len = header.payload_length - 10;
+    if (request->op_id == 0 || request->schema != FLOCK_PROBE_SCHEMA_VERSION ||
+        !inner_type_valid(request->inner_type) ||
+        request->total_param_len > FLOCK_PROBE_MAX_PARAM_SIZE ||
+        request->chunk_count == 0 || request->chunk_count > FLOCK_PROBE_MAX_CHUNKS ||
+        fragment_len > 490 || fragment_len > request->total_param_len) return false;
+    if (request->chunk_count == 1) return fragment_len == request->total_param_len;
+    return fragment_len > 0 && request->total_param_len > fragment_len;
+}
+
+bool flock_protocol_parse_probe_chunk(
+    const uint8_t* buffer, size_t length, FlockProbeChunk* chunk) {
+    if (!buffer || !chunk) return false;
+    FlockMessageHeader header;
+    if (!flock_protocol_parse_header(buffer, length, &header) ||
+        header.type != FlockMsgTypeProbeChunk || header.payload_length < 6 ||
+        header.payload_length > FLOCK_MAX_PAYLOAD_SIZE ||
+        length != FLOCK_HEADER_SIZE + (size_t)header.payload_length) return false;
+    const uint8_t* p = buffer + FLOCK_HEADER_SIZE;
+    chunk->op_id = (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
+                   ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+    chunk->chunk_index = read_u16(p + 4);
+    return chunk->op_id != 0 && chunk->chunk_index > 0 &&
+           chunk->chunk_index < FLOCK_PROBE_MAX_CHUNKS;
+}
+
+bool flock_protocol_parse_probe_cancel(const uint8_t* buffer, size_t length, uint32_t* op_id) {
+    if (!buffer || !op_id) return false;
+    FlockMessageHeader header;
+    if (!flock_protocol_parse_header(buffer, length, &header) ||
+        header.type != FlockMsgTypeProbeCancel || header.payload_length != 4 ||
+        length != FLOCK_HEADER_SIZE + 4) return false;
+    const uint8_t* p = buffer + FLOCK_HEADER_SIZE;
+    *op_id = (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
+             ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+    return *op_id != 0;
+}
+
+static void write_header(uint8_t* buffer, uint8_t type, uint16_t payload_length) {
+    buffer[0] = FLOCK_PROTOCOL_VERSION;
+    buffer[1] = type;
+    write_u16(buffer + 2, payload_length);
+}
+
+size_t flock_protocol_create_probe_result(
+    uint32_t op_id, uint8_t schema, uint8_t inner_type, FlockProbeResult result,
+    uint8_t error_code, uint32_t firmware_uptime_ms, const char* detail,
+    uint8_t* buffer, size_t buffer_size) {
+    if (!buffer || op_id == 0 || schema != FLOCK_PROBE_SCHEMA_VERSION ||
+        !inner_type_valid(inner_type) || result > FlockProbeResultInterrupted) return 0;
+    size_t detail_len = 0;
+    if (detail) {
+        while (detail_len < FLOCK_PROBE_RESULT_DETAIL_MAX && detail[detail_len] != '\0') detail_len++;
+    }
+    const size_t payload_len = 13 + detail_len;
+    if (buffer_size < FLOCK_HEADER_SIZE + payload_len) return 0;
+    write_header(buffer, FlockMsgTypeProbeResult, payload_len);
+    uint8_t* p = buffer + FLOCK_HEADER_SIZE;
+    write_u32(p, op_id);
+    p[4] = schema;
+    p[5] = inner_type;
+    p[6] = result;
+    p[7] = error_code;
+    write_u32(p + 8, firmware_uptime_ms);
+    p[12] = detail_len;
+    if (detail_len) memcpy(p + 13, detail, detail_len);
+    return FLOCK_HEADER_SIZE + payload_len;
+}
+
+size_t flock_protocol_create_probe_observation(
+    uint32_t op_id, uint8_t schema, uint8_t inner_type, FlockProbeObservationType observation_type,
+    uint8_t flags, uint32_t observed_uptime_ms, const uint8_t* data, uint16_t data_len,
+    uint8_t* buffer, size_t buffer_size) {
+    if (!buffer || op_id == 0 || schema != FLOCK_PROBE_SCHEMA_VERSION ||
+        !inner_type_valid(inner_type) || data_len > FLOCK_PROBE_OBSERVATION_DATA_MAX ||
+        (data_len > 0 && !data) || buffer_size < FLOCK_HEADER_SIZE + 14 + (size_t)data_len) return 0;
+    write_header(buffer, FlockMsgTypeProbeObservation, 14 + data_len);
+    uint8_t* p = buffer + FLOCK_HEADER_SIZE;
+    write_u32(p, op_id);
+    p[4] = schema;
+    p[5] = inner_type;
+    p[6] = observation_type;
+    p[7] = flags;
+    write_u32(p + 8, observed_uptime_ms);
+    write_u16(p + 12, data_len);
+    if (data_len) memcpy(p + 14, data, data_len);
+    return FLOCK_HEADER_SIZE + 14 + data_len;
+}
