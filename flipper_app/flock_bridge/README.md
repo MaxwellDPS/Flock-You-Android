@@ -280,6 +280,16 @@ NEC, NEC Extended, Samsung32, RC5, RC5X, RC6, SIRC, SIRC15, SIRC20, Kaseikyo, RC
 - Brute force attacks (rapid different codes)
 - Replay attacks (suspicious repetition)
 
+**Opticom strobe listener (`0x21`):** when enabled, the IR scanner also looks for flash
+trains at the two traffic-preemption priority rates, about 10 Hz (low priority) and about
+14 Hz (high priority), and reports them as an IR result with protocol name `OPTICOM`,
+command = rate in Hz x 10, address = flashes counted. Windows are 9.5-10.5 Hz and
+13.5-14.5 Hz; a train needs 8 flashes (12 if flashes were missed). Rates and tolerances are
+from the GTT Opticom 792 emitter data sheet and the TOMAR 1790-1014 / SSLC-1014 data sheets
+(cited in `scanners/ir/ir_strobe_detect.h`). The Flipper's IR receiver is a 38 kHz band-pass
+remote-control module, while an emitter flashes without a carrier: expect short range and
+dropped flashes. Not tested against an emitter.
+
 ### NFC Scanner
 
 Passive NFC card and tag detection.
@@ -300,6 +310,47 @@ Passive NFC card and tag detection.
 - Transit cards
 - Access control cards
 - Phone NFC
+
+**ISO 15693 UID reporting (`0x24`):** when enabled, a Type V tag's UID is read with one
+INVENTORY request and reported (8 bytes, most significant byte first), and tags are
+deduplicated by UID like other cards. Range is the Flipper antenna's few centimetres.
+
+### Inductive Loop Listener (`0x23`)
+
+Measures the oscillation frequency (20-150 kHz) of a vehicle-detector loop and reports one
+Loop Measurement (`0x45`) per window (100-2000 ms, default 500 ms) with the frequency, the
+edge count and a `stable` flag (all sub-windows agree within 0.5 %).
+
+The Flipper cannot sense a loop's field by itself. **External circuit required:**
+
+```
+pickup coil --||-- amplifier / comparator --[1 k]--> pin 16 (PC0)
+                                     GND ----------> pin 18 (GND)
+                                     3V3 <---------- pin 9  (3.3 V)
+```
+
+- Pickup coil: a few dozen turns (air coil or ferrite rod), AC-coupled.
+- Comparator with hysteresis, powered from the Flipper's 3.3 V, giving a clean 0 / 3.3 V
+  square wave. Open-collector types (LM393) work: the pin's internal pull-up is on.
+- 1 k series resistor at the pin (PC0 is also the Wiegand probe's D0 output).
+- Never more than 3.3 V on the pin; never connect a coil or loop to it directly.
+
+The pin is an input for as long as the listener runs. Edges are counted in hardware by
+LPTIM2 (no interrupts), which is why the pin is PC0: it is the only header pin with a free
+counter input. Resolution is +/-1 edge per window: +/-2 Hz at 500 ms, +/-10 Hz at 100 ms.
+A Wiegand probe sent while listening takes the pin; the listener drops that window and
+resumes afterwards. Details in `handlers/passive/passive_gpio.c`. Not tested on hardware.
+
+### nRF24 Promiscuous Sniffer (`0x22`, external board)
+
+Starts the receive-only promiscuous sniffer of the external board's nRF24L01+ and forwards
+each device it finds as NRF24 Device (`0x44`): address (on-air byte order), channel, frame
+count, and vendor / unencrypted-keystroke flags only when a payload matched a published
+signature (otherwise 0). Needs FlockMulti firmware 2.4.0 or later (capability
+`nRF24 Promiscuous`); with older firmware or no nRF24 module the reply is "hardware missing".
+Method (Travis Goodspeed's 2-byte-address trick, Enhanced ShockBurst CRC check) and sources
+are in `esp32_firmware/flock_nrf24_promisc.h` and `flock_nrf24_esb.h`. While sniffing, the
+board refuses nRF24 transmit commands. Not tested on air.
 
 ---
 
@@ -660,6 +711,8 @@ ESP32 Pin Mapping:
 |------|-------------|
 | `esp32_firmware/flock_multiboard.ino` | Full multi-radio firmware (recommended) |
 | `esp32_firmware/flock_wifi_scanner.ino` | WiFi-only firmware (basic) |
+| `esp32_firmware/flock_nrf24_promisc.h` | nRF24 promiscuous sniffer (part of the multi-radio firmware) |
+| `esp32_firmware/flock_nrf24_esb.h` | Enhanced ShockBurst frame recovery, host-testable |
 
 ### Capability Detection
 
@@ -679,6 +732,7 @@ The firmware reports capabilities based on detected hardware:
 | nRF24 Inject | `0x200` | 2.4GHz packet injection |
 | nRF24 MouseJack | `0x400` | Wireless keyboard attack |
 | Zigbee | `0x800` | Zigbee scan / beacon |
+| nRF24 Promiscuous | `0x2000` | Promiscuous device sweep (firmware 2.4.0+) |
 
 ### Protocol
 
@@ -913,7 +967,9 @@ make test-coverage
 ```
 tests/
 ├── unit/                    # Unit tests
-│   └── test_protocol.py     # Protocol encoding/decoding
+│   ├── test_protocol.py     # Protocol encoding/decoding
+│   ├── test_passive_logic.c # Host test: strobe detector, loop arithmetic, ESB frames
+│   └── test_passive_logic.py # Builds and runs it with the host C compiler
 ├── e2e/                     # End-to-end tests
 │   ├── test_fap_communication.py # Real device communication
 │   └── test_subghz_ble.py   # Sub-GHz and BLE scanners

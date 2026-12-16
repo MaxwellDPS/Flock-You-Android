@@ -58,6 +58,11 @@ struct ExternalRadioManager {
     ExtRadioDataCallback data_callback;
     void* data_callback_context;
 
+    // Consumer of the nRF24 sniffer's frames (passive listener). Set and
+    // read under `mutex`; invoked from the worker thread.
+    ExtRadioDataCallback nrf24_callback;
+    void* nrf24_callback_context;
+
     // RX state machine (worker thread only)
     ExternalRadioRxState rx_state;
 
