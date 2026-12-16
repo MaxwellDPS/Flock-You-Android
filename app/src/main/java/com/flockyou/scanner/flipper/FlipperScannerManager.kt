@@ -99,7 +99,7 @@ class FlipperScannerManager @Inject constructor(
         val rawFallback = _probeMessages.mapNotNull { message ->
             val observation = (message as? FlipperMessage.ProbeObservation)?.observation
                 ?: return@mapNotNull null
-            synchronized(runDecodedFrames) { runDecodedFrames.remove(observation) }
+            synchronized(runDecodedFrames) { runDecodedFrames[observation] }
         }
         merge(direct, rawFallback).collect { evidence ->
             if (evidence.sourceObservation != null) {
@@ -112,6 +112,13 @@ class FlipperScannerManager @Inject constructor(
             emit(evidence)
         }
     }
+
+    /**
+     * Decoder evidence stored for an operation-tagged observation, for the executor to map in
+     * message order. The cache is bounded, so entries are read and not removed.
+     */
+    fun decodedFrameFor(observation: FlipperProbeObservation): FlipperProbeDecodedFrame? =
+        synchronized(runDecodedFrames) { runDecodedFrames[observation] }
 
     private val _lastError = MutableStateFlow<String?>(null)
     val lastError: StateFlow<String?> = _lastError.asStateFlow()

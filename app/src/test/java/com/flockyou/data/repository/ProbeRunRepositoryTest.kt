@@ -50,14 +50,16 @@ class ProbeRunRepositoryTest {
                 it.ownerKey == firstArg<String>() && it.lifecycle in setOf("PENDING", "SENT", "LISTENING")
             }
         }
-        coEvery { runDao.recoverInterrupted(any(), any()) } answers {
+        coEvery { runDao.recoverInterrupted(any(), any(), any()) } answers {
             val owner = firstArg<String>()
             val at = secondArg<Long>()
             val matches = durableRuns.values.filter {
                 it.ownerKey == owner && it.lifecycle in setOf("PENDING", "SENT", "LISTENING")
             }
             matches.forEach { entity ->
-                durableRuns[entity.id] = entity.copy(lifecycle = "INTERRUPTED", endedAtMs = at, updatedAtMs = at)
+                durableRuns[entity.id] = entity.copy(
+                    lifecycle = "INTERRUPTED", terminalDetail = thirdArg(), endedAtMs = at, updatedAtMs = at
+                )
             }
             matches.size
         }
@@ -136,6 +138,30 @@ class ProbeRunRepositoryTest {
     }
 
     @Test
+    fun `committed row replaces mirror even when its timestamp is not newer`() = runTest {
+        val run = testRun("same-ms")
+        repository.createPending(run, ProbeRunStorage.DURABLE_REQUIRED)
+        val identity = ProbeLiveIdentity.from(run)
+        coEvery { runDao.markListening(any(), any(), any(), any(), any()) } answers {
+            val entity = durableRuns.getValue(firstArg())
+            durableRuns[entity.id] = entity.copy(lifecycle = "LISTENING", updatedAtMs = arg(4))
+            1
+        }
+        coEvery { runDao.finish(any(), any(), any(), any(), any(), any(), any(), any()) } answers {
+            val entity = durableRuns.getValue(firstArg())
+            durableRuns[entity.id] = entity.copy(lifecycle = arg(4), endedAtMs = arg(7), updatedAtMs = arg(7))
+            1
+        }
+        repository.markListening(run.id, identity, 1005)
+        assertEquals(ProbeRunLifecycle.LISTENING, session.getRunSnapshot(run.id)!!.run.lifecycle)
+        // An older wall-clock stamp than the milestone: a strictly-newer check kept the mirror LISTENING.
+        assertTrue(repository.finish(run.id, identity, ProbeTerminal.complete(), 1000))
+        assertEquals("COMPLETE", durableRuns.getValue(run.id).lifecycle)
+        assertEquals(ProbeRunLifecycle.COMPLETE, session.getRunSnapshot(run.id)!!.run.lifecycle)
+        assertTrue(repository.persistenceWarnings.value.isEmpty())
+    }
+
+    @Test
     fun `stale callback does not settle memory or durable state`() = runTest {
         val run = testRun("stale")
         repository.createPending(run, ProbeRunStorage.DURABLE_REQUIRED)
@@ -157,6 +183,7 @@ class ProbeRunRepositoryTest {
         assertEquals(ProbeRunLifecycle.INTERRUPTED, session.getRunSnapshot("mine")!!.run.lifecycle)
         assertEquals(ProbeRunLifecycle.PENDING, session.getRunSnapshot("other")!!.run.lifecycle)
         assertEquals(1, insertCalls)
+        assertEquals(SessionProbeRunStore.RECOVERY_DETAIL, durableRuns.getValue("mine").terminalDetail)
         assertTrue(repository.recoverInterrupted("ui.flipper", 101).isEmpty())
         assertNull(session.getRunSnapshot("mine")!!.run.transmittedAtMs)
     }

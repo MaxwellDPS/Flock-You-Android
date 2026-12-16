@@ -139,10 +139,11 @@ interface ProbeRunDao {
     suspend fun updateOperatorEffect(runId: String, effect: String, atMs: Long): Int
 
     @Query(
-        """UPDATE probe_runs SET lifecycle = 'INTERRUPTED', endedAtMs = :atMs, updatedAtMs = :atMs
+        """UPDATE probe_runs SET lifecycle = 'INTERRUPTED', terminalDetail = :detail,
+            endedAtMs = :atMs, updatedAtMs = :atMs
         WHERE ownerKey = :ownerKey AND lifecycle IN ('PENDING', 'SENT', 'LISTENING')"""
     )
-    suspend fun recoverInterrupted(ownerKey: String, atMs: Long): Int
+    suspend fun recoverInterrupted(ownerKey: String, atMs: Long, detail: String): Int
 
     @Query("DELETE FROM probe_runs WHERE createdAtMs < :cutoffMs")
     suspend fun deleteOlderThan(cutoffMs: Long): Int

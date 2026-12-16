@@ -101,8 +101,13 @@ class FlipperProbeExecutor @Inject constructor(
             }
             // Old peers/schema 1 have no operation-tagged receive schedule. Complete the explicit
             // bounded app-side post windows before finishing even when NO_RESPONSE is UNKNOWN.
+            // A refused, interrupted or cancelled request never transmitted: a post window then
+            // would label unrelated traffic as POST evidence. A timeout leaves TX state unknown,
+            // so its bounded post windows are still recorded (as TIME_WINDOW / UNKNOWN coverage).
+            val mayHaveTransmitted = completion.terminal.lifecycle == ProbeRunLifecycle.COMPLETE ||
+                completion.terminal.lifecycle == ProbeRunLifecycle.TIMED_OUT
             if (sent && isLocalWindowProbe(launch)) {
-                runLocalWindows(active, ProbeObservationPhase.FOLLOW_UP)
+                if (mayHaveTransmitted) runLocalWindows(active, ProbeObservationPhase.FOLLOW_UP)
             } else if (sent && launch.inputs is TireKickerInputs &&
                 launch.inputs.frequencies.isEmpty() && run.schemaVersion == FlipperProbeProtocol.SCHEMA_2
             ) {
@@ -226,9 +231,14 @@ class FlipperProbeExecutor @Inject constructor(
             is FlipperProbeOperationTracker.Event.Accepted -> active.sink.workerAccepted(clock())
             is FlipperProbeOperationTracker.Event.Observed -> {
                 val observation = (message as FlipperMessage.ProbeObservation).observation
-                // Manager publishes stored decoder evidence before this raw message. Tracker still
-                // accounts for it; only the subsequent domain mapping is suppressed as a duplicate.
-                if (observation.data is FlipperProbeObservationData.SubGhzDecoderText) return
+                // Manager stores decoder evidence before publishing this raw message, and messages
+                // are ordered against the terminal result while the separate decoded-frame flow is
+                // not. Map the evidence here, in message order, so a terminal or RF STOP in the same
+                // notification cannot overtake it; the decoded-frame flow copy is then a no-op.
+                if (observation.data is FlipperProbeObservationData.SubGhzDecoderText) {
+                    manager.decodedFrameFor(observation)?.let { handleDecoded(active, it) }
+                    return
+                }
                 mapObservation(active, observation)?.let { mapped ->
                     if (mapped.first == ProbeObservationKind.RF_OUTPUT) {
                         val data = observation.data as FlipperProbeObservationData.RfOutput
@@ -275,6 +285,8 @@ class FlipperProbeExecutor @Inject constructor(
     private suspend fun handleDecoded(active: ActiveRun, evidence: FlipperProbeDecodedFrame) {
         val inputs = active.launch.inputs as? TireKickerInputs ?: return
         val source = evidence.sourceObservation
+        // Operation evidence can arrive twice (ordered message path and decoded-frame flow).
+        if (source != null && !active.mappedDecoded.add(evidence)) return
         val local = active.localWindow
         val phase: ProbeObservationPhase
         val listenPhase: ProbeTpmsListenPhase
@@ -367,7 +379,11 @@ class FlipperProbeExecutor @Inject constructor(
                 active.sink.listening(at)
                 observation(
                     active, active.phase, ProbeObservationKind.TPMS_WINDOW,
-                    if (data.windowStatus == FlipperProbeObservationData.TpmsListenWindow.COMPLETE) {
+                    // Frames the firmware decoder emitted in this window are not "no response", even
+                    // when none of them parsed into (or fitted the budget as) a stored reading.
+                    if (data.windowStatus == FlipperProbeObservationData.TpmsListenWindow.COMPLETE &&
+                        data.emittedDecoderFrames == 0
+                    ) {
                         ProbeObservationOutcome.NO_RESPONSE
                     } else ProbeObservationOutcome.UNKNOWN,
                     correlation, at, wire.observedUptimeMs,
@@ -522,6 +538,10 @@ class FlipperProbeExecutor @Inject constructor(
         @Volatile var cancelRequested = false
         @Volatile var cancelEnqueued = false
         @Volatile var observationsDropped = false
+        /** Identity, not equality: two equal-looking RF receptions are distinct evidence. */
+        val mappedDecoded: MutableSet<FlipperProbeDecodedFrame> = java.util.Collections.synchronizedSet(
+            java.util.Collections.newSetFromMap(java.util.IdentityHashMap())
+        )
     }
 
     private data class RemoteCompletion(val terminal: ProbeTerminal, val completionAck: Boolean)

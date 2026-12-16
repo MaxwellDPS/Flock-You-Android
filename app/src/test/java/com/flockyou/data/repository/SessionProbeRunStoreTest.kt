@@ -169,6 +169,43 @@ class SessionProbeRunStoreTest {
         assertTrue(store.recoverInterrupted("ui.flipper", 501).isEmpty())
     }
 
+    @Test
+    fun `dropped substantive observation does not set effect observed`() = runTest {
+        val run = testRun("full")
+        store.createPending(run, ProbeRunStorage.MEMORY_ONLY)
+        val identity = ProbeLiveIdentity.from(run)
+        repeat(ProbeRun.MAX_OBSERVATIONS) { index ->
+            assertEquals(
+                ProbeObservationAcceptance.ACCEPTED,
+                store.appendObservation(run.id, identity, observation(run.id, "log-$index", 20L + index))
+            )
+        }
+        val reading = ProbeObservation.create(
+            runId = run.id, phase = ProbeObservationPhase.FOLLOW_UP, kind = ProbeObservationKind.TPMS_READING,
+            outcome = ProbeObservationOutcome.OBSERVED, correlation = ProbeObservationCorrelation.TIME_WINDOW,
+            receivedAtMs = 99, payload = ProbeObservationPayload.RunLog("reading"), payloadBytes = 1,
+            dedupeKey = digest("reading")
+        )
+        assertTrue(reading.substantiveEffect)
+        assertEquals(ProbeObservationAcceptance.DROPPED, store.appendObservation(run.id, identity, reading))
+        val current = store.getRunSnapshot(run.id)!!.run
+        assertNull(current.effectObservedAtMs)
+        assertTrue(current.observationsDropped)
+    }
+
+    @Test
+    fun `forced adopt replaces a mirror with a newer timestamp`() = runTest {
+        val run = testRun("mirror")
+        store.createPending(run, ProbeRunStorage.DURABLE_REQUIRED)
+        val identity = ProbeLiveIdentity.from(run)
+        store.markListening(run.id, identity, 1005)
+        val committed = store.getRunSnapshot(run.id)!!.run.copy(observationCount = 1, updatedAtMs = 1000)
+        store.adoptDurable(com.flockyou.scanner.probes.execution.ProbeRunSnapshot(committed, emptyList()))
+        assertEquals(0, store.getRunSnapshot(run.id)!!.run.observationCount)
+        store.adoptDurable(com.flockyou.scanner.probes.execution.ProbeRunSnapshot(committed, emptyList()), force = true)
+        assertEquals(1, store.getRunSnapshot(run.id)!!.run.observationCount)
+    }
+
     private fun testRun(id: String, createdAt: Long = 1, owner: String = "ui.flipper"): ProbeRun =
         ProbeRun.created(ProbeRunCreation(
             id = id,

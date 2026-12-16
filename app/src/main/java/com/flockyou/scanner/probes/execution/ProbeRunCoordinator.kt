@@ -1,6 +1,7 @@
 package com.flockyou.scanner.probes.execution
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -8,6 +9,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 
 /** Durable-required creation failures are distinct: callers report audit unavailable; nothing sent. */
@@ -101,10 +103,15 @@ class ProbeRunCoordinator(
                     ProbeTerminal(ProbeRunLifecycle.TIMED_OUT, ProbeExecutorLocalError.LOCAL_DEADLINE, "Local execution deadline expired")
                 } catch (cancelled: CancellationException) {
                     // Record unknown hardware state before propagating structured concurrency cancellation.
-                    store.finish(
-                        launch.run.id, execution.identity,
-                        ProbeTerminal(ProbeRunLifecycle.INTERRUPTED, detail = "Execution scope cancelled; not retransmitted"), wallClock()
-                    )
+                    // The caller's Job is already cancelled, so the write must not be cancellable:
+                    // otherwise Room throws again and the durable row stays SENT/LISTENING.
+                    withContext(NonCancellable) {
+                        store.finish(
+                            launch.run.id, execution.identity,
+                            ProbeTerminal(ProbeRunLifecycle.INTERRUPTED, detail = "Execution scope cancelled; not retransmitted"),
+                            wallClock()
+                        )
+                    }
                     throw cancelled
                 } catch (failure: Exception) {
                     ProbeTerminal(
@@ -123,13 +130,31 @@ class ProbeRunCoordinator(
                     terminalDetail = terminal.detail
                 )
             }
-        } finally {
-            removeExecution(launch.run.id)
-            locksMutex.withLock {
-                val stillUsed = executionsMutex.withLock {
-                    executions.values.any { ResourceKey(it.launch.run.executorKind, it.launch.run.radioResource) == resourceKey }
+        } catch (cancelled: CancellationException) {
+            // Cancelled while still queued behind another run on this resource: nothing was
+            // written, so the PENDING row must not be left for process-death recovery.
+            if (!execution.started) {
+                withContext(NonCancellable) {
+                    store.finish(
+                        launch.run.id, execution.identity,
+                        ProbeTerminal(
+                            ProbeRunLifecycle.CANCELLED,
+                            ProbeExecutorLocalError.CANCELLED_BEFORE_WRITE,
+                            "Execution scope cancelled before executor write"
+                        ), wallClock()
+                    )
                 }
-                if (!stillUsed) locks.remove(resourceKey)
+            }
+            throw cancelled
+        } finally {
+            withContext(NonCancellable) {
+                removeExecution(launch.run.id)
+                locksMutex.withLock {
+                    val stillUsed = executionsMutex.withLock {
+                        executions.values.any { ResourceKey(it.launch.run.executorKind, it.launch.run.radioResource) == resourceKey }
+                    }
+                    if (!stillUsed) locks.remove(resourceKey)
+                }
             }
         }
     }

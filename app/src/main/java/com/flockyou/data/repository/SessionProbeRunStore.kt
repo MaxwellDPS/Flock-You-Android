@@ -48,13 +48,16 @@ class SessionProbeRunStore : ProbeRunStore {
 
     override suspend fun getRunSnapshot(runId: String): ProbeRunSnapshot? = mutex.withLock { state.value[runId] }
 
-    /** Adds a Room row to this process without overwriting a newer local mirror. */
-    internal suspend fun adoptDurable(snapshot: ProbeRunSnapshot) = mutex.withLock {
+    /**
+     * Adds a Room row to this process without overwriting a newer local mirror. [force] is for a
+     * row just committed by this process: it replaces the mirror whatever the timestamps say.
+     */
+    internal suspend fun adoptDurable(snapshot: ProbeRunSnapshot, force: Boolean = false) = mutex.withLock {
         val existing = state.value[snapshot.run.id]
         if (existing == null) {
             putLocked(snapshot)
             durableIds += snapshot.run.id
-        } else if (snapshot.run.updatedAtMs > existing.run.updatedAtMs) {
+        } else if (force || snapshot.run.updatedAtMs > existing.run.updatedAtMs) {
             putLocked(snapshot)
             durableIds += snapshot.run.id
         }
@@ -136,7 +139,7 @@ class SessionProbeRunStore : ProbeRunStore {
         }
         val fits = current.observations.size < ProbeRun.MAX_OBSERVATIONS &&
             current.run.observationPayloadBytes + observation.payloadBytes <= ProbeRun.MAX_OBSERVATION_PAYLOAD_BYTES
-        val effectAt = if (observation.substantiveEffect && current.run.effectObservedAtMs == null) {
+        val effectAt = if (fits && observation.substantiveEffect && current.run.effectObservedAtMs == null) {
             observation.receivedAtMs
         } else current.run.effectObservedAtMs
         val updatedRun = current.run.copy(

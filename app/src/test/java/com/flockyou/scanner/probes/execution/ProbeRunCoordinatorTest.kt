@@ -6,6 +6,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -383,6 +384,64 @@ class ProbeRunCoordinatorTest {
         val result = running.await()
         assertEquals(ProbeRunLifecycle.COMPLETE, result.lifecycle)
         assertNull(store.getRunSnapshot(data.run.id))
+    }
+
+    /** Like Room: a suspending write from an already-cancelled coroutine throws instead of writing. */
+    private class CancellableStore(private val inner: ProbeRunStore = InMemoryProbeRunStore()) : ProbeRunStore by inner {
+        override suspend fun finish(
+            runId: String, expected: ProbeLiveIdentity, terminal: ProbeTerminal, atMs: Long
+        ): Boolean {
+            kotlin.coroutines.coroutineContext.ensureActive()
+            return inner.finish(runId, expected, terminal, atMs)
+        }
+    }
+
+    @Test
+    fun scopeCancelledMidRunStillWritesInterruptedTerminal() = runTest {
+        val store = CancellableStore()
+        val entered = CompletableDeferred<Unit>()
+        val executor = RecordingExecutor { _, sink ->
+            sink.writeAccepted(2)
+            entered.complete(Unit)
+            delay(Long.MAX_VALUE)
+            ProbeTerminal.complete()
+        }
+        val launch = launch()
+        val coordinator = coordinator(store, executor)
+        val job = launch { coordinator.execute(launch, ProbeRunStorage.MEMORY_ONLY, 3) }
+        entered.await()
+        job.cancelAndJoin()
+        val run = store.getRunSnapshot(launch.run.id)!!.run
+        assertEquals(ProbeRunLifecycle.INTERRUPTED, run.lifecycle)
+        assertTrue(coordinator.activeRuns.value.isEmpty())
+    }
+
+    @Test
+    fun scopeCancelledWhileQueuedFinishesPendingRowAsCancelledBeforeWrite() = runTest {
+        val store = CancellableStore()
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val executor = RecordingExecutor { _, _ ->
+            entered.complete(Unit)
+            release.await()
+            ProbeTerminal.complete()
+        }
+        val coordinator = coordinator(store, executor)
+        val first = launch(wireOperationId = 1)
+        val queued = launch(wireOperationId = 2)
+        val firstJob = launch { coordinator.execute(first, ProbeRunStorage.MEMORY_ONLY, 3) }
+        entered.await()
+        val queuedJob = launch(start = CoroutineStart.UNDISPATCHED) {
+            coordinator.execute(queued, ProbeRunStorage.MEMORY_ONLY, 4)
+        }
+        queuedJob.cancelAndJoin()
+        val run = store.getRunSnapshot(queued.run.id)!!.run
+        assertEquals(ProbeRunLifecycle.CANCELLED, run.lifecycle)
+        assertEquals(ProbeExecutorLocalError.CANCELLED_BEFORE_WRITE, run.terminalErrorCode)
+        assertEquals(1, executor.calls.count { it == "execute" })
+        release.complete(Unit)
+        firstJob.join()
+        assertEquals(ProbeRunLifecycle.COMPLETE, store.getRunSnapshot(first.run.id)!!.run.lifecycle)
     }
 
     private val storeHolder = Holder(InMemoryProbeRunStore())

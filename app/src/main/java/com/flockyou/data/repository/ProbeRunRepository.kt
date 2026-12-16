@@ -12,6 +12,7 @@ import com.flockyou.scanner.probes.execution.ProbeRunStorage
 import com.flockyou.scanner.probes.execution.ProbeRunStore
 import com.flockyou.scanner.probes.execution.ProbeTerminal
 import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -91,6 +92,8 @@ class ProbeRunRepository @Inject constructor(
                     ProbeRunSnapshot(entity.toDomain(), observationDao.getForRun(runId).map { it.toDomain() })
                 }
             }
+        } catch (error: CancellationException) {
+            throw error
         } catch (error: Exception) {
             warn(runId, error)
             null
@@ -191,7 +194,7 @@ class ProbeRunRepository @Inject constructor(
                         entity.toDomain(), observationDao.getForRun(entity.id).map { it.toDomain() }
                     ))
                 }
-                runDao.recoverInterrupted(ownerKey, atMs)
+                runDao.recoverInterrupted(ownerKey, atMs, SessionProbeRunStore.RECOVERY_DETAIL)
                 active.map { entity ->
                     entity.toDomain().copy(
                         lifecycle = ProbeRunLifecycle.INTERRUPTED,
@@ -201,6 +204,8 @@ class ProbeRunRepository @Inject constructor(
                     )
                 }
             }
+        } catch (error: CancellationException) {
+            throw error
         } catch (error: Exception) {
             activeWarningRuns(ownerKey).forEach { warn(it, error) }
             emptyList()
@@ -259,11 +264,15 @@ class ProbeRunRepository @Inject constructor(
                 val entity = runDao.getRun(runId) ?: return@run null
                 ProbeRunSnapshot(entity.toDomain(), observationDao.getForRun(runId).map { it.toDomain() })
             }
+        } catch (error: CancellationException) {
+            throw error
         } catch (error: Exception) {
             warn(runId, error)
             null
         }
         if (existing == null) return memory()
+        // A warning means an earlier durable write failed and the mirror holds progress Room lacks.
+        val mirrorAhead = runId in _persistenceWarnings.value
         session.adoptDurable(existing)
         return try {
             val result = transactions.run { durable() }
@@ -274,9 +283,14 @@ class ProbeRunRepository @Inject constructor(
                     ProbeRunSnapshot(entity.toDomain(), observationDao.getForRun(runId).map { it.toDomain() })
                 }
             }
-            if (committed != null) session.adoptDurable(committed) else memory()
+            // Timestamps are wall-clock and not monotonic (an observation can carry an older
+            // receivedAtMs than the last milestone), so the committed row replaces the mirror
+            // outright unless the mirror is known to be ahead of Room.
+            if (committed != null) session.adoptDurable(committed, force = !mirrorAhead) else memory()
             clearWarning(runId)
             result
+        } catch (error: CancellationException) {
+            throw error
         } catch (error: Exception) {
             warn(runId, error)
             // A failed later write must preserve live progress, without rewriting past milestones.

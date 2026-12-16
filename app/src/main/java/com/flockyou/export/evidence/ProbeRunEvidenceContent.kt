@@ -156,7 +156,7 @@ object ProbeRunEvidenceContent {
                 append(row("Operator verdict", run.operatorEffect.name))
                 append(row("Terminal error", run.terminalErrorCode))
                 append(row("Terminal detail", run.terminalDetail))
-                append(row("Observation summary", summarizeProbeObservations(redacted.snapshot.observations).name))
+                append(row("Observation summary", summarizeProbeObservations(redacted.snapshot.observations, run).name))
                 append(row("Observation count", redacted.snapshot.observations.size))
                 append(row("Location precision", redacted.redaction.location.name))
                 append("</table>")

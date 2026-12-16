@@ -132,16 +132,6 @@ class ScreenLockReceiver : BroadcastReceiver() {
             val app = applicationContext ?: error("No application context")
             // Includes active-probe runs in both Room and this process's fenced session memory.
             val storedFailures = EphemeralStoredDataPurge.purge(app, detectionRepository).toMutableList()
-            try {
-                // The real Flipper coordinator belongs to the UI process, not :scanning. Room
-                // deletion alone leaves both memory-only runs and durable session mirrors there.
-                wipeUiProbeRuns(app)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                storedFailures += "UI probe runs"
-                Log.e(TAG, "Could not wipe UI-process probe runs", e)
-            }
             // The own-device list holds the user's own MACs/SSIDs: wipe it too
             ownDeviceRepository.clear()
             // Saved places (coordinates) and their learned baselines
@@ -167,6 +157,19 @@ class ScreenLockReceiver : BroadcastReceiver() {
             service?.get()?.let { svc ->
                 svc.clearWifiRfAnomalies()
                 svc.notifyClientsAfterPurge()
+            }
+
+            // Last, because it waits on work owned by another process and can take the whole
+            // timeout: nothing else in the purge may be held up behind it.
+            try {
+                // The real Flipper coordinator belongs to the UI process, not :scanning. Room
+                // deletion alone leaves both memory-only runs and durable session mirrors there.
+                wipeUiProbeRuns(app)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                storedFailures += "UI probe runs"
+                Log.e(TAG, "Could not wipe UI-process probe runs", e)
             }
 
             Log.i(TAG, "Auto-purge on screen lock completed")

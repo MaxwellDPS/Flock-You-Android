@@ -32,6 +32,7 @@ class FlipperProbeExecutorTest {
         val decoded = MutableSharedFlow<FlipperProbeDecodedFrame>(extraBufferCapacity = 64)
         val generationFlow = MutableStateFlow(generation)
         val writes = mutableListOf<ByteArray>()
+        val decodedByObservation = mutableMapOf<FlipperProbeObservation, FlipperProbeDecodedFrame>()
         val manager = mockk<FlipperScannerManager>()
         val client = mockk<FlipperClient>()
         var now = 1000L
@@ -45,6 +46,7 @@ class FlipperProbeExecutorTest {
             every { manager.client } returns client
             every { manager.probeMessages } returns messages
             every { manager.probeDecodedFrames } returns decoded
+            every { manager.decodedFrameFor(any()) } answers { decodedByObservation[firstArg()] }
             every { client.transportGeneration } returns generationFlow
             every { client.sendRawCommand(any()) } answers {
                 val frame = firstArg<ByteArray>()
@@ -407,9 +409,101 @@ class FlipperProbeExecutorTest {
         return FlipperProtocol.parseMessage(payload(body, 0x44))!!
     }
 
-    private fun listenWindow(f: Fixture, phase: Int, status: Int, frequency: Long): FlipperMessage {
+    @Test
+    fun completeWindowWithEmittedDecoderFramesIsNotNoResponse() = runTest {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        val f = Fixture(
+            CoroutineScope(backgroundScope.coroutineContext + dispatcher),
+            inputs = TireKickerInputs(frequencies = setOf(TpmsFrequency.MHZ_315))
+        )
+        var terminal: ProbeTerminal? = null
+        val job = launch { terminal = f.executor.execute(f.launch, f.sink) }
+        runCurrent()
+        f.messages.emit(listenWindow(f, 1, 1, 315000000))
+        f.messages.emit(listenWindow(f, 2, 1, 315000000, emittedFrames = 3))
+        f.messages.emit(result(f, FlipperProbeResultCode.COMPLETED))
+        advanceUntilIdle()
+        job.join()
+        assertEquals(ProbeRunLifecycle.COMPLETE, terminal?.lifecycle)
+        val windows = f.sink.observations.filter { it.kind == ProbeObservationKind.TPMS_WINDOW }
+        assertEquals(
+            listOf(ProbeObservationOutcome.NO_RESPONSE, ProbeObservationOutcome.UNKNOWN), windows.map { it.outcome }
+        )
+        assertEquals(ProbeObservationOutcome.UNKNOWN, summarizeProbeObservations(f.sink.observations, f.run))
+    }
+
+    @Test
+    fun summaryWithRunIsUnknownWhenASelectedFrequencyHasNoWindow() = runTest {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        // Default inputs select both frequencies; only 315 MHz windows arrive.
+        val f = Fixture(CoroutineScope(backgroundScope.coroutineContext + dispatcher), inputs = TireKickerInputs())
+        assertTrue((f.launch.inputs as TireKickerInputs).frequencies.size > 1)
+        val job = launch { f.executor.execute(f.launch, f.sink) }
+        runCurrent()
+        f.messages.emit(listenWindow(f, 1, 1, 315000000))
+        f.messages.emit(listenWindow(f, 2, 1, 315000000))
+        f.messages.emit(result(f, FlipperProbeResultCode.COMPLETED))
+        advanceUntilIdle()
+        job.join()
+        // Without the run the stored windows alone look fully covered.
+        assertEquals(ProbeObservationOutcome.NO_RESPONSE, summarizeProbeObservations(f.sink.observations))
+        assertEquals(ProbeObservationOutcome.UNKNOWN, summarizeProbeObservations(f.sink.observations, f.run))
+    }
+
+    @Test
+    fun decoderEvidenceIsMappedInMessageOrderAndOnlyOnce() = runTest {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        val f = Fixture(CoroutineScope(backgroundScope.coroutineContext + dispatcher), inputs = TireKickerInputs())
+        val job = launch { f.executor.execute(f.launch, f.sink) }
+        runCurrent()
+        val decoder = decoder(f)
+        val evidence = FlipperProbeDecodedFrame(
+            FlipperSubGhzDecodedFrame(88, 315000000, -50, 15, "Schrader TPMS", "Id:0x1A2B3C4D\nBar:2.3\nTemp:21 C"),
+            ++f.now, decoder.observation, listOf("ordinary-detection-id")
+        )
+        // The decoded-frame flow has delivered nothing yet; only the ordered message path has it.
+        f.decodedByObservation[decoder.observation] = evidence
+        f.messages.emit(decoder)
+        assertEquals(1, f.sink.observations.count { it.kind == ProbeObservationKind.TPMS_READING })
+        // The late copy on the unordered flow must not be stored (or counted as a dropped duplicate).
+        f.decoded.emit(evidence)
+        f.messages.emit(result(f, FlipperProbeResultCode.COMPLETED))
+        advanceUntilIdle()
+        job.join()
+        assertEquals(1, f.sink.observations.count { it.kind == ProbeObservationKind.TPMS_READING })
+        assertEquals(1, f.sink.observations.count { it.kind == ProbeObservationKind.SUBGHZ_DECODER })
+    }
+
+    @Test
+    fun refusedLegacyTireKickerRecordsNoPostWindowEvidence() = runTest {
+        val dispatcher = UnconfinedTestDispatcher(testScheduler)
+        val f = Fixture(
+            CoroutineScope(backgroundScope.coroutineContext + dispatcher), schema = null, opId = 0,
+            inputs = TireKickerInputs(
+                preListenMsPerFrequency = 10, postListenMsPerFrequency = 20,
+                frequencies = setOf(TpmsFrequency.MHZ_433_92)
+            )
+        )
+        val delays = mutableListOf<Long>()
+        f.onDelay = { delays += it }
+        var terminal: ProbeTerminal? = null
+        val job = launch { terminal = f.executor.execute(f.launch, f.sink) }
+        runCurrent()
+        runCurrent()
+        assertTrue(f.writes.isNotEmpty())
+        f.messages.emit(FlipperMessage.Error(3, "not armed"))
+        advanceUntilIdle()
+        job.join()
+        assertEquals(ProbeRunLifecycle.REFUSED, terminal?.lifecycle)
+        assertEquals(listOf(10L), delays)
+        assertTrue(f.sink.observations.none { it.phase == ProbeObservationPhase.FOLLOW_UP })
+    }
+
+    private fun listenWindow(
+        f: Fixture, phase: Int, status: Int, frequency: Long, emittedFrames: Int = 0
+    ): FlipperMessage {
         val data = le(11).put(phase.toByte()).put(status.toByte()).putInt(frequency.toInt())
-            .putShort(500).put(0).putShort(1).array()
+            .putShort(500).put(emittedFrames.toByte()).putShort(1).array()
         val body = le(25).putInt(f.run.wireOperationId!!.toInt()).put(f.run.schemaVersion!!.toByte())
             .put(0x0e).put(5).put(1).putInt(90).putShort(11).put(data).array()
         return FlipperProtocol.parseMessage(payload(body, 0x44))!!

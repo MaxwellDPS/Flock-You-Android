@@ -169,7 +169,7 @@ class InMemoryProbeRunStore : ProbeRunStore {
         }
         val fits = current.observations.size < ProbeRun.MAX_OBSERVATIONS &&
             current.run.observationPayloadBytes + observation.payloadBytes <= ProbeRun.MAX_OBSERVATION_PAYLOAD_BYTES
-        val effectAt = if (observation.substantiveEffect && current.run.effectObservedAtMs == null) {
+        val effectAt = if (fits && observation.substantiveEffect && current.run.effectObservedAtMs == null) {
             observation.receivedAtMs
         } else current.run.effectObservedAtMs
         val updatedRun = current.run.copy(

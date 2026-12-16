@@ -121,7 +121,7 @@ fun activeProbeMilestones(snapshot: ProbeRunSnapshot): List<ActiveProbeMilestone
 
 /** History and detail share exactly the domain summary; UNKNOWN and NO_RESPONSE are not generic failures. */
 fun activeProbeObservationSummary(snapshot: ProbeRunSnapshot): String {
-    val outcome = summarizeProbeObservations(snapshot.observations)
+    val outcome = summarizeProbeObservations(snapshot.observations, snapshot.run)
     val base = when (outcome) {
         ProbeObservationOutcome.OBSERVED ->
             "OBSERVED: substantive decoded evidence; correlation does not prove wake causality"
@@ -269,10 +269,21 @@ class ActiveProbeHistoryViewModel @Inject constructor(
                         originalPayload = effect.name.toByteArray(Charsets.UTF_8)
                     )
                 )
-                val accepted = withContext(Dispatchers.IO) {
-                    repository.confirmOperatorEffect(run.id, effect, normalized, observation, now)
+                // The note lives only in the operator observation, which shares the run's bounded
+                // observation budget; say so when the verdict was saved but the note was not.
+                val (accepted, noteStored) = withContext(Dispatchers.IO) {
+                    val saved = repository.confirmOperatorEffect(run.id, effect, normalized, observation, now)
+                    saved to (saved && repository.getRunSnapshot(run.id)?.observations
+                        ?.any { it.id == observationId } == true)
                 }
-                _messages.send(if (accepted) "Operator verdict saved" else "Run changed or no longer exists; verdict not saved")
+                _messages.send(
+                    when {
+                        !accepted -> "Run changed or no longer exists; verdict not saved"
+                        normalized != null && !noteStored ->
+                            "Verdict saved, but the note was NOT stored: this run's observation limit is full"
+                        else -> "Operator verdict saved"
+                    }
+                )
             } catch (e: Exception) {
                 Log.w(TAG, "Operator verdict failed", e)
                 _messages.send("Could not save operator verdict: ${e.message ?: "unknown error"}")
