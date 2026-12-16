@@ -39,6 +39,7 @@ object AdsbDecoder {
             in 9..18 -> airbornePosition(frame, icao, tc, AltitudeSource.BAROMETRIC)
             19 -> velocity(frame, icao, tc)
             in 20..22 -> airbornePosition(frame, icao, tc, AltitudeSource.GNSS)
+            28 -> aircraftStatus(frame, icao, tc)
             else -> AdsbMessage.Other(icao, tc)
         }
     }
@@ -53,6 +54,34 @@ object AdsbDecoder {
             }
         }.trimEnd()
         return AdsbMessage.Identification(icao, tc, "$set$ca", callsign)
+    }
+
+    /**
+     * Type code 28. Subtype 1: emergency state in ME bits 8-10, then the 13-bit Mode A identity
+     * code in ME bits 11-23 in the order C1 A1 C2 A2 C4 A4 X B1 D1 B2 D2 B4 D4 (ICAO Annex 10
+     * Vol IV, 3.1.2.6.7.1, the ID field of DF 5/21). Layout and the published test frame
+     * (8DA2C1B6E112B600000000760759: state 0, code 6513) checked against pyModeS
+     * (github.com/junzis/pyModeS, decoder/bds/bds61.py, _idcode.py, tests/test_bds61.py).
+     * Subtype 2 (ACAS resolution advisory) is not decoded.
+     */
+    private fun aircraftStatus(frame: ModeSFrame, icao: Int, tc: Int): AdsbMessage {
+        if (frame.bits(ME + 5, 3) != 1L) return AdsbMessage.Other(icao, tc)
+        return AdsbMessage.AircraftStatus(
+            icao = icao,
+            typeCode = tc,
+            emergencyState = frame.bits(ME + 8, 3).toInt(),
+            squawk = squawk(frame.bits(ME + 11, 13).toInt()),
+        )
+    }
+
+    /** 13-bit identity code (C1 A1 C2 A2 C4 A4 X B1 D1 B2 D2 B4 D4, first bit highest) to four octal digits ABCD. */
+    internal fun squawk(idCode: Int): String {
+        fun bit(position: Int) = (idCode ushr (12 - position)) and 1
+        val a = (bit(5) shl 2) or (bit(3) shl 1) or bit(1)
+        val b = (bit(11) shl 2) or (bit(9) shl 1) or bit(7)
+        val c = (bit(4) shl 2) or (bit(2) shl 1) or bit(0)
+        val d = (bit(12) shl 2) or (bit(10) shl 1) or bit(8)
+        return "$a$b$c$d"
     }
 
     private fun cpr(frame: ModeSFrame): CprPosition = CprPosition(

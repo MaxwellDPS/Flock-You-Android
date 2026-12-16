@@ -22,7 +22,15 @@ import kotlin.math.sqrt
  * trail are cleared as well. Surface positions also need a reference ([receiverPosition] or a
  * last position) to resolve their 90° ambiguity.
  *
- * Not thread-safe: call it from one thread (the receiver's decode loop). Time is passed in.
+ * An address is confirmed after [Config.minMessagesToConfirm] messages: parity passes by chance
+ * for about one random bit pattern in 150,000 once one-bit repair is allowed, so a single frame
+ * can carry an address no aircraft has. Unconfirmed aircraft are tracked but left out of
+ * [snapshot] by default, and a frame that needed a repair never starts a new aircraft.
+ *
+ * Not thread-safe: call it from one thread (the receiver's decode loop). Time is passed in and
+ * should come from a clock that does not jump (elapsed time since boot). If it does go back by
+ * more than [Config.clockStepToleranceMs], all stored times are moved back by the same amount,
+ * so expiry and pairing keep working; a smaller step back is treated as no time passing.
  */
 class AircraftTracker(private val config: Config = Config()) {
 
@@ -57,6 +65,10 @@ class AircraftTracker(private val config: Config = Config()) {
         val maxAircraft: Int = 1_000,
         /** Trail points kept per aircraft. */
         val trailLength: Int = 60,
+        /** Messages heard from an address before it counts as a real aircraft. */
+        val minMessagesToConfirm: Int = 3,
+        /** A step back of the passed-in time larger than this moves all stored times with it. */
+        val clockStepToleranceMs: Long = 1_000,
     )
 
     private class Entry(var state: AircraftState) {
@@ -78,13 +90,58 @@ class AircraftTracker(private val config: Config = Config()) {
     /** Number of aircraft currently tracked. */
     val size: Int get() = entries.size
 
-    /** Applies one decoded message received at [nowMs]. */
-    fun update(message: AdsbMessage, nowMs: Long) {
+    /** Aircraft heard but not yet confirmed (see [Config.minMessagesToConfirm]). */
+    val unconfirmedCount: Int get() = entries.values.count { !it.state.confirmed }
+
+    /** Latest time passed in, after correction for clock steps. */
+    private var latestMs = Long.MIN_VALUE
+
+    /**
+     * Keeps time from running backwards. A small step back is ignored (no time passes); a larger
+     * one is taken as a clock change and every stored time is moved back by the same amount.
+     */
+    private fun steady(nowMs: Long): Long {
+        if (latestMs == Long.MIN_VALUE || nowMs >= latestMs) {
+            latestMs = nowMs
+            return nowMs
+        }
+        val back = latestMs - nowMs
+        if (back <= config.clockStepToleranceMs) return latestMs
+        for (entry in entries.values) {
+            val st = entry.state
+            entry.state = st.copy(
+                firstSeenMs = st.firstSeenMs - back,
+                lastSeenMs = st.lastSeenMs - back,
+                positionAtMs = st.positionAtMs?.minus(back),
+                trail = st.trail.map { it.copy(atMs = it.atMs - back) },
+            )
+            entry.even = entry.even?.let { it.first to it.second - back }
+            entry.odd = entry.odd?.let { it.first to it.second - back }
+        }
+        latestMs = nowMs
+        return nowMs
+    }
+
+    /**
+     * Applies one decoded message received at [atMs]. [repaired] says the frame needed a one-bit
+     * repair: such a frame updates an aircraft already heard but never starts a new one, since
+     * the repaired bit may have been in the address.
+     *
+     * @return false when the message was not applied (a repaired frame from an unknown address).
+     */
+    fun update(message: AdsbMessage, atMs: Long, repaired: Boolean = false): Boolean {
+        val nowMs = steady(atMs)
+        if (repaired && message.icao !in entries) return false
         val entry = entries.getOrPut(message.icao) {
             evictIfFull()
             Entry(AircraftState(icao = message.icao, firstSeenMs = nowMs, lastSeenMs = nowMs))
         }
-        val base = entry.state.copy(lastSeenMs = nowMs, messageCount = entry.state.messageCount + 1)
+        val count = entry.state.messageCount + 1
+        val base = entry.state.copy(
+            lastSeenMs = nowMs,
+            messageCount = count,
+            confirmed = count >= config.minMessagesToConfirm,
+        )
         entry.state = when (message) {
             is AdsbMessage.Identification -> base.copy(
                 callsign = message.callsign.ifEmpty { base.callsign },
@@ -113,9 +170,16 @@ class AircraftTracker(private val config: Config = Config()) {
                 trackDeg = message.trackDeg ?: base.trackDeg,
                 headingDeg = message.headingDeg ?: base.headingDeg,
                 verticalRateFpm = message.verticalRateFpm,
+                airspeedKt = message.airspeedKt ?: base.airspeedKt,
+                airspeedType = if (message.airspeedKt != null) message.airspeedType else base.airspeedType,
+            )
+            is AdsbMessage.AircraftStatus -> base.copy(
+                squawk = message.squawk,
+                emergencyState = message.emergencyState,
             )
             is AdsbMessage.Other -> base
         }
+        return true
     }
 
     private fun applyPosition(
@@ -201,7 +265,8 @@ class AircraftTracker(private val config: Config = Config()) {
     }
 
     /** Drops aircraft not heard for [Config.expiryMs]. */
-    fun expire(nowMs: Long) {
+    fun expire(atMs: Long) {
+        val nowMs = steady(atMs)
         entries.values.removeAll { nowMs - it.state.lastSeenMs > config.expiryMs }
     }
 
@@ -211,8 +276,14 @@ class AircraftTracker(private val config: Config = Config()) {
         entries.remove(oldest.state.icao)
     }
 
-    /** Current state of every tracked aircraft, most recently heard first. */
-    fun snapshot(): List<AircraftState> = entries.values.map { it.state }.sortedByDescending { it.lastSeenMs }
+    /**
+     * Current state of the tracked aircraft, most recently heard first. Unconfirmed aircraft
+     * (possible decoding errors) are included only when [includeUnconfirmed] is set.
+     */
+    fun snapshot(includeUnconfirmed: Boolean = false): List<AircraftState> = entries.values
+        .map { it.state }
+        .filter { includeUnconfirmed || it.confirmed }
+        .sortedByDescending { it.lastSeenMs }
 
     /** State of one aircraft, or null. */
     operator fun get(icao: Int): AircraftState? = entries[icao]?.state
@@ -221,6 +292,7 @@ class AircraftTracker(private val config: Config = Config()) {
     fun clear() {
         entries.clear()
         receiverPosition = null
+        latestMs = Long.MIN_VALUE
     }
 
     companion object {

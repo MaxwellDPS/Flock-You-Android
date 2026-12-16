@@ -113,4 +113,29 @@ class AdsbDecoderTest {
         bytes[0] = (18 shl 3).toByte()
         assertTrue(AdsbDecoder.decode(ModeSFrame.of(bytes)) is AdsbMessage.Identification)
     }
+
+    @Test
+    fun `aircraft status gives emergency state and squawk`() {
+        // Published frame and values: pyModeS tests/test_bds61.py (state 0, squawk 6513)
+        val msg = decode("8DA2C1B6E112B600000000760759") as AdsbMessage.AircraftStatus
+        assertEquals(0xA2C1B6, msg.icao)
+        assertEquals(28, msg.typeCode)
+        assertEquals(0, msg.emergencyState)
+        assertEquals("6513", msg.squawk)
+    }
+
+    @Test
+    fun `identity code to squawk`() {
+        // pyModeS _idcode.py docstring and tests/test_surv.py
+        assertEquals("1200", AdsbDecoder.squawk(0x0808))
+        assertEquals("7500", AdsbDecoder.squawk(0x0AA2))
+        assertEquals("0000", AdsbDecoder.squawk(0))
+    }
+
+    @Test
+    fun `aircraft status subtype 2 is passed on undecoded`() {
+        val bytes = ModeSFrame.fromHex("8DA2C1B6E112B600000000760759")!!.toByteArray()
+        bytes[4] = 0xE2.toByte() // type code 28, subtype 2
+        assertEquals(AdsbMessage.Other(0xA2C1B6, 28), AdsbDecoder.decode(ModeSFrame.of(bytes)))
+    }
 }

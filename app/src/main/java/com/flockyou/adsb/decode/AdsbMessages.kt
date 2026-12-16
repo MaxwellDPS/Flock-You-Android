@@ -90,6 +90,19 @@ sealed class AdsbMessage {
         val gnssBaroDifferenceFt: Int?,
     ) : AdsbMessage()
 
+    /** Type code 28, subtype 1: emergency / priority status and the Mode A code. */
+    data class AircraftStatus(
+        override val icao: Int,
+        override val typeCode: Int,
+        /**
+         * Emergency state, 0-7 (DO-260B 2.2.3.2.7.8.1.1): 0 none, 1 general, 2 lifeguard / medical,
+         * 3 minimum fuel, 4 no communications, 5 unlawful interference, 6 downed aircraft, 7 reserved.
+         */
+        val emergencyState: Int,
+        /** Mode A code ("squawk") as four octal digits, e.g. "7500". */
+        val squawk: String,
+    ) : AdsbMessage()
+
     /** A valid ADS-B frame of a type code this decoder does not interpret yet. */
     data class Other(override val icao: Int, override val typeCode: Int) : AdsbMessage()
 }

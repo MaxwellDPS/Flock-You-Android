@@ -1,5 +1,6 @@
 package com.flockyou.adsb.track
 
+import com.flockyou.adsb.decode.AirspeedType
 import com.flockyou.adsb.decode.AltitudeSource
 import com.flockyou.adsb.decode.GeoPoint
 import java.util.Locale
@@ -25,9 +26,22 @@ data class AircraftState(
     val trackDeg: Double? = null,
     val headingDeg: Double? = null,
     val verticalRateFpm: Int? = null,
+    /** Airspeed in knots and its kind, from velocity messages that carry airspeed instead of ground speed. */
+    val airspeedKt: Int? = null,
+    val airspeedType: AirspeedType? = null,
+    /** Mode A code as four octal digits, when the aircraft sent a status message. */
+    val squawk: String? = null,
+    /** Emergency state 0-7 from the same message (0 = none); see [com.flockyou.adsb.decode.AdsbMessage.AircraftStatus]. */
+    val emergencyState: Int? = null,
     val firstSeenMs: Long,
     val lastSeenMs: Long,
     val messageCount: Int = 0,
+    /**
+     * True once [AircraftTracker.Config.minMessagesToConfirm] messages have been heard. Until
+     * then the address may be a decoding error and the aircraft is left out of
+     * [AircraftTracker.snapshot] unless asked for.
+     */
+    val confirmed: Boolean = false,
     /** Recent positions, oldest first, at most [AircraftTracker.Config.trailLength]. */
     val trail: List<TrackPoint> = emptyList(),
 ) {

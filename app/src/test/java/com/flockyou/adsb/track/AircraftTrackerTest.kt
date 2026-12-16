@@ -107,7 +107,7 @@ class AircraftTrackerTest {
         assertNotNull(tracker[1])
         assertNull(tracker[2])
         assertNotNull(tracker[3])
-        assertEquals(listOf(3, 1), tracker.snapshot().map { it.icao })
+        assertEquals(listOf(3, 1), tracker.snapshot(includeUnconfirmed = true).map { it.icao })
     }
 
     @Test
@@ -243,5 +243,83 @@ class AircraftTrackerTest {
         assertTrue(surfacePairDecodes(null, 10.0, 25_000))
         assertFalse(surfacePairDecodes(null, 10.0, 40_000))
         assertFalse(surfacePairDecodes(10.0, null, 40_000))
+    }
+
+    @Test
+    fun `an aircraft is listed only after three messages`() {
+        val tracker = AircraftTracker()
+        val ident = msg("8D4840D6202CC371C32CE0576098")
+        tracker.update(ident, t0)
+        tracker.update(ident, t0 + 500)
+        assertTrue(tracker.snapshot().isEmpty())
+        assertEquals(1, tracker.unconfirmedCount)
+        assertEquals(1, tracker.snapshot(includeUnconfirmed = true).size)
+        assertFalse(tracker[0x4840D6]!!.confirmed)
+        tracker.update(ident, t0 + 1_000)
+        assertEquals(listOf(0x4840D6), tracker.snapshot().map { it.icao })
+        assertTrue(tracker[0x4840D6]!!.confirmed)
+        assertEquals(0, tracker.unconfirmedCount)
+    }
+
+    @Test
+    fun `a repaired frame updates a known aircraft but never starts a new one`() {
+        val tracker = AircraftTracker()
+        val ident = msg("8D4840D6202CC371C32CE0576098")
+        assertFalse(tracker.update(ident, t0, repaired = true))
+        assertEquals(0, tracker.size)
+        assertTrue(tracker.update(ident, t0))
+        assertTrue(tracker.update(ident, t0 + 500, repaired = true))
+        assertEquals(2, tracker[0x4840D6]!!.messageCount)
+    }
+
+    @Test
+    fun `a clock that steps back does not stop expiry`() {
+        val tracker = AircraftTracker()
+        val ident = msg("8D4840D6202CC371C32CE0576098")
+        tracker.update(ident, t0)
+        // The clock is set back by an hour; the aircraft is heard once more, then falls silent
+        val back = t0 - 3_600_000
+        tracker.update(ident, back + 1_000)
+        val state = tracker[0x4840D6]!!
+        assertEquals(back + 1_000, state.lastSeenMs)
+        // How long the clock really ran between the two messages is unknown: taken as no time
+        assertEquals(state.lastSeenMs, state.firstSeenMs)
+        tracker.expire(back + 1_000 + 59_000)
+        assertEquals(1, tracker.size)
+        tracker.expire(back + 1_000 + 61_000)
+        assertEquals(0, tracker.size)
+    }
+
+    @Test
+    fun `a clock step back moves a stored half of a position pair with it`() {
+        val tracker = AircraftTracker()
+        tracker.update(msg(airborneEven), t0)
+        val back = t0 - 3_600_000
+        tracker.update(msg(airborneOdd), back + 2_000)
+        assertNotNull("the pair is 2 s apart on the corrected clock", tracker[0x40621D]!!.position)
+    }
+
+    @Test
+    fun `a small step back counts as no time passing`() {
+        val tracker = AircraftTracker()
+        val ident = msg("8D4840D6202CC371C32CE0576098")
+        tracker.update(ident, t0)
+        tracker.update(ident, t0 - 200)
+        assertEquals(t0, tracker[0x4840D6]!!.lastSeenMs)
+        assertEquals(t0, tracker[0x4840D6]!!.firstSeenMs)
+    }
+
+    @Test
+    fun `airspeed and the status message are kept`() {
+        val tracker = AircraftTracker()
+        tracker.update(msg("8DA05F219B06B6AF189400CBC33F"), t0)
+        val a = tracker[0xA05F21]!!
+        assertEquals(375, a.airspeedKt)
+        assertEquals(com.flockyou.adsb.decode.AirspeedType.TRUE, a.airspeedType)
+        assertNull(a.groundSpeedKt)
+        tracker.update(msg("8DA2C1B6E112B600000000760759"), t0)
+        val b = tracker[0xA2C1B6]!!
+        assertEquals("6513", b.squawk)
+        assertEquals(0, b.emergencyState)
     }
 }
