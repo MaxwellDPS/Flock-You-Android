@@ -102,4 +102,90 @@ class ModeSDemodulatorTest {
         assertEquals(0, count)
         assertEquals(200_000L, demod.stats.samples)
     }
+
+    /**
+     * One frame that starts [offset] of a sample late: each 0.5 µs pulse puts (1 - offset) of
+     * its amplitude in its own sample and [offset] in the next. Gaussian noise of [sigma] on I
+     * and Q. A simple model of a real stick (no filter shape, no frequency error).
+     */
+    private fun offsetIq(frame: ModeSFrame, amplitude: Double, sigma: Double, offset: Double, rnd: java.util.Random, gap: Int = 300): ByteArray {
+        val c = chips(frame)
+        val n = gap + c.size + gap
+        val out = ByteArray(2 * n)
+        val phase0 = rnd.nextDouble() * 6.28
+        for (s in 0 until n) {
+            val k = s - gap
+            fun on(i: Int) = if (i in c.indices && c[i]) 1.0 else 0.0
+            val a = amplitude * ((1 - offset) * on(k) + offset * on(k - 1))
+            val ph = phase0 + 0.05 * s
+            out[2 * s] = (127.5 + a * cos(ph) + rnd.nextGaussian() * sigma).roundToInt().coerceIn(0, 255).toByte()
+            out[2 * s + 1] = (127.5 + a * sin(ph) + rnd.nextGaussian() * sigma).roundToInt().coerceIn(0, 255).toByte()
+        }
+        return out
+    }
+
+    private fun decodedShare(amplitude: Double, sigma: Double, offset: Double, runs: Int, rnd: java.util.Random): Double {
+        var ok = 0
+        repeat(runs) {
+            val demod = ModeSDemodulator()
+            demod.feed(offsetIq(identification, amplitude, sigma, offset, rnd)) { if (it.frame == identification) ok++ }
+        }
+        return ok.toDouble() / runs
+    }
+
+    @Test
+    fun `a strong frame is found at every start offset, also half a sample late`() {
+        val rnd = java.util.Random(11)
+        for (step in 0 until 20) {
+            val offset = step / 20.0
+            val share = decodedShare(amplitude = 100.0, sigma = 3.0, offset = offset, runs = 50, rnd = rnd)
+            assertTrue("offset $offset: $share", share >= 0.98)
+        }
+    }
+
+    @Test
+    fun `medium frames are found more often than the plain slicer alone manages`() {
+        // 13.5 dB. Over all start offsets the plain slicer finds 55 % in this model (none from
+        // offset 0.40 to 0.65). With magnitudes only at 2 Msps a pulse split in two keeps little
+        // margin, so the middle offsets stay weak; the bound is what was measured, less a margin.
+        val rnd = java.util.Random(12)
+        val shares = (0 until 20).map { decodedShare(amplitude = 40.0, sigma = 6.0, offset = it / 20.0, runs = 150, rnd = rnd) }
+        assertTrue("overall ${shares.average()}", shares.average() >= 0.68)
+        assertTrue("offset 0.35: ${shares[7]}", shares[7] >= 0.45)
+        assertTrue("offset 0.65: ${shares[13]}", shares[13] >= 0.40)
+    }
+
+    @Test
+    fun `the offset slicer is counted and reports the frame start`() {
+        val demod = ModeSDemodulator()
+        val found = mutableListOf<ModeSDemodulator.Demodulated>()
+        demod.feed(offsetIq(identification, 100.0, 3.0, 0.5, java.util.Random(13))) { found += it }
+        assertEquals(listOf(identification), found.map { it.frame })
+        assertEquals(300L, found[0].sampleIndex)
+        assertEquals(1L, demod.stats.offsetFrames)
+        assertEquals(1L, demod.stats.frames)
+    }
+
+    @Test
+    fun `thirty seconds of noise give no frames`() {
+        for (sigma in listOf(3.0, 30.0)) {
+            val demod = ModeSDemodulator()
+            val rnd = java.util.Random(14)
+            val block = ByteArray(2 * 1_000_000)
+            var count = 0
+            repeat(60) {
+                for (i in block.indices) block[i] = (127.5 + rnd.nextGaussian() * sigma).roundToInt().coerceIn(0, 255).toByte()
+                demod.feed(block) { count++ }
+            }
+            assertEquals("sigma $sigma", 0, count)
+        }
+    }
+
+    @Test
+    fun `a negative length is treated as no samples`() {
+        val demod = ModeSDemodulator()
+        demod.feed(ByteArray(10), -4) { }
+        assertEquals(0L, demod.stats.samples)
+    }
+
 }
