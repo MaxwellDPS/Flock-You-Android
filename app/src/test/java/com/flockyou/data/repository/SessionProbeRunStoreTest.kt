@@ -74,8 +74,8 @@ class SessionProbeRunStoreTest {
         val run = testRun("bounds")
         store.createPending(run, ProbeRunStorage.MEMORY_ONLY)
         val identity = ProbeLiveIdentity.from(run)
-        repeat(32) { index ->
-            val result = store.appendObservation(run.id, identity, observation(run.id, "obs-$index", 20 + index.toLong(), 128))
+        repeat(ProbeRun.MAX_AUTOMATED_OBSERVATIONS) { index ->
+            val result = store.appendObservation(run.id, identity, observation(run.id, "obs-$index", 20 + index.toLong(), 115))
             assertEquals(ProbeObservationAcceptance.ACCEPTED, result)
         }
         assertEquals(
@@ -84,12 +84,12 @@ class SessionProbeRunStoreTest {
         )
         assertEquals(
             ProbeObservationAcceptance.DUPLICATE,
-            store.appendObservation(run.id, identity, observation(run.id, "obs-0", 101, 128))
+            store.appendObservation(run.id, identity, observation(run.id, "obs-0", 101, 115))
         )
         val snapshot = store.getRunSnapshot(run.id)!!
-        assertEquals(32, snapshot.run.observationCount)
-        assertEquals(4096, snapshot.run.observationPayloadBytes)
-        assertEquals(32, snapshot.observations.size)
+        assertEquals(31, snapshot.run.observationCount)
+        assertEquals(31 * 115, snapshot.run.observationPayloadBytes)
+        assertEquals(31, snapshot.observations.size)
         assertTrue(snapshot.run.observationsDropped)
         // Bounded evidence is dropped, never silently evicting the baseline at the front.
         assertEquals(digest("obs-0"), snapshot.observations.first().dedupeKey)
@@ -174,7 +174,7 @@ class SessionProbeRunStoreTest {
         val run = testRun("full")
         store.createPending(run, ProbeRunStorage.MEMORY_ONLY)
         val identity = ProbeLiveIdentity.from(run)
-        repeat(ProbeRun.MAX_OBSERVATIONS) { index ->
+        repeat(ProbeRun.MAX_AUTOMATED_OBSERVATIONS) { index ->
             assertEquals(
                 ProbeObservationAcceptance.ACCEPTED,
                 store.appendObservation(run.id, identity, observation(run.id, "log-$index", 20L + index))
@@ -205,6 +205,56 @@ class SessionProbeRunStoreTest {
         store.adoptDurable(com.flockyou.scanner.probes.execution.ProbeRunSnapshot(committed, emptyList()), force = true)
         assertEquals(1, store.getRunSnapshot(run.id)!!.run.observationCount)
     }
+
+    @Test
+    fun `operator note is stored on a run whose automated budget is full`() = runTest {
+        val run = testRun("busy")
+        store.createPending(run, ProbeRunStorage.MEMORY_ONLY)
+        val identity = ProbeLiveIdentity.from(run)
+        repeat(ProbeRun.MAX_AUTOMATED_OBSERVATIONS) { index ->
+            store.appendObservation(run.id, identity, observation(run.id, "log-$index", 20L + index))
+        }
+        assertEquals(
+            ProbeObservationAcceptance.DROPPED,
+            store.appendObservation(run.id, identity, observation(run.id, "one-too-many", 90))
+        )
+        val first = operatorNote(run.id, "first", 100)
+        val second = operatorNote(run.id, "second", 101)
+        assertTrue(store.confirmOperatorEffect(run.id, ProbeOperatorEffect.REFUTED, "first", first, 100))
+        assertTrue(store.confirmOperatorEffect(run.id, ProbeOperatorEffect.CONFIRMED, "second", second, 101))
+
+        // The newest note replaces the older one in the single reserved slot.
+        val snapshot = store.getRunSnapshot(run.id)!!
+        assertEquals(ProbeRun.MAX_OBSERVATIONS, snapshot.observations.size)
+        assertEquals(ProbeRun.MAX_OBSERVATIONS, snapshot.run.observationCount)
+        assertTrue(snapshot.observations.any { it.id == second.id })
+        assertFalse(snapshot.observations.any { it.id == first.id })
+        assertEquals(snapshot.observations.sumOf { it.payloadBytes }, snapshot.run.observationPayloadBytes)
+    }
+
+    @Test
+    fun `automated payload cannot use the operator note reserve`() = runTest {
+        val run = testRun("bytes")
+        store.createPending(run, ProbeRunStorage.MEMORY_ONLY)
+        val identity = ProbeLiveIdentity.from(run)
+        assertEquals(ProbeObservationAcceptance.ACCEPTED, store.appendObservation(
+            run.id, identity, observation(run.id, "big", 20, bytes = ProbeRun.MAX_AUTOMATED_PAYLOAD_BYTES)
+        ))
+        assertEquals(
+            ProbeObservationAcceptance.DROPPED,
+            store.appendObservation(run.id, identity, observation(run.id, "one-more-byte", 21))
+        )
+        val note = operatorNote(run.id, "full", 30, bytes = ProbeRun.OPERATOR_RESERVED_PAYLOAD_BYTES)
+        assertTrue(store.confirmOperatorEffect(run.id, ProbeOperatorEffect.CONFIRMED, "full", note, 30))
+        assertTrue(store.getRunSnapshot(run.id)!!.observations.any { it.id == note.id })
+    }
+
+    private fun operatorNote(runId: String, key: String, at: Long, bytes: Int = 8) = ProbeObservation.create(
+        runId = runId, phase = ProbeObservationPhase.OPERATOR, kind = ProbeObservationKind.OPERATOR_EFFECT,
+        outcome = ProbeObservationOutcome.OBSERVED, correlation = ProbeObservationCorrelation.OPERATOR,
+        receivedAtMs = at, payload = ProbeObservationPayload.OperatorEffect(ProbeOperatorEffect.CONFIRMED, key),
+        payloadBytes = bytes, dedupeKey = digest("operator-$key")
+    )
 
     private fun testRun(id: String, createdAt: Long = 1, owner: String = "ui.flipper"): ProbeRun =
         ProbeRun.created(ProbeRunCreation(

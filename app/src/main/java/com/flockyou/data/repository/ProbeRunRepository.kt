@@ -4,6 +4,7 @@ import androidx.room.withTransaction
 import com.flockyou.scanner.probes.execution.ProbeLiveIdentity
 import com.flockyou.scanner.probes.execution.ProbeObservation
 import com.flockyou.scanner.probes.execution.ProbeObservationAcceptance
+import com.flockyou.scanner.probes.execution.ProbeObservationKind
 import com.flockyou.scanner.probes.execution.ProbeOperatorEffect
 import com.flockyou.scanner.probes.execution.ProbeRun
 import com.flockyou.scanner.probes.execution.ProbeRunLifecycle
@@ -310,8 +311,9 @@ class ProbeRunRepository @Inject constructor(
         }
         val current = observationDao.getForRun(runId)
         val duplicate = current.any { it.dedupeKey == observation.dedupeKey || it.id == observation.id }
-        val fits = !duplicate && current.size < ProbeRun.MAX_OBSERVATIONS &&
-            current.sumOf { it.payloadBytes } + observation.payloadBytes <= ProbeRun.MAX_OBSERVATION_PAYLOAD_BYTES
+        val fits = !duplicate && ProbeRun.automatedObservationFits(
+            current.size, current.sumOf { it.payloadBytes }, observation.payloadBytes
+        )
         var inserted = false
         if (fits) inserted = observationDao.insertIfAbsent(observation.toEntity()) >= 0
         val accepted = fits && inserted
@@ -347,17 +349,21 @@ class ProbeRunRepository @Inject constructor(
         if (observation == null) return true
         val current = observationDao.getForRun(runId)
         val duplicate = current.any { it.dedupeKey == observation.dedupeKey || it.id == observation.id }
-        val fits = !duplicate && current.size < ProbeRun.MAX_OBSERVATIONS &&
-            current.sumOf { it.payloadBytes } + observation.payloadBytes <= ProbeRun.MAX_OBSERVATION_PAYLOAD_BYTES
-        val inserted = if (fits) observationDao.insertIfAbsent(observation.toEntity()) >= 0 else false
-        val accepted = fits && inserted
+        // Never crowded out by automated evidence; at the bound, the oldest earlier operator
+        // note makes way for the current verdict's note.
+        val evicted = if (duplicate) null else ProbeRun.operatorObservationEvictions(
+            current, observation.payloadBytes,
+            { it.kind == ProbeObservationKind.OPERATOR_EFFECT.name }, { it.payloadBytes }
+        )
+        evicted?.forEach { observationDao.deleteById(it.id) }
+        val inserted = if (evicted != null) observationDao.insertIfAbsent(observation.toEntity()) >= 0 else false
+        val kept = if (evicted != null) current - evicted.toSet() else current
         val updated = runDao.getRun(runId) ?: return true
         runDao.updateObservationAccounting(
             runId = runId,
-            count = if (accepted) current.size + 1 else current.size,
-            payloadBytes = if (accepted) current.sumOf { it.payloadBytes } + observation.payloadBytes
-            else current.sumOf { it.payloadBytes },
-            dropped = updated.observationsDropped || !accepted,
+            count = if (inserted) kept.size + 1 else kept.size,
+            payloadBytes = kept.sumOf { it.payloadBytes } + if (inserted) observation.payloadBytes else 0,
+            dropped = updated.observationsDropped || !inserted || !evicted.isNullOrEmpty(),
             effectObservedAtMs = updated.effectObservedAtMs,
             updatedAtMs = atMs
         )

@@ -86,7 +86,7 @@ class ProbeObservationTest {
         val run = testRun()
         store.createPending(run, ProbeRunStorage.MEMORY_ONLY)
         val identity = ProbeLiveIdentity.from(run)
-        val base = window(run.id, "base", received = 2, bytes = 4096)
+        val base = window(run.id, "base", received = 2, bytes = ProbeRun.MAX_AUTOMATED_PAYLOAD_BYTES)
         assertEquals(ProbeObservationAcceptance.ACCEPTED, store.appendObservation(run.id, identity, base))
         assertEquals(ProbeObservationAcceptance.DUPLICATE, store.appendObservation(run.id, identity, base.copy(id = UUID.randomUUID().toString())))
         val dropped = window(run.id, "drop", received = 3, bytes = 1)

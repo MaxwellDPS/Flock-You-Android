@@ -21,6 +21,9 @@ interface ProbeObservationDao {
     @Query("SELECT * FROM probe_observations WHERE runId = :runId AND dedupeKey = :dedupeKey")
     suspend fun getByDedupeKey(runId: String, dedupeKey: String): ProbeObservationEntity?
 
+    @Query("DELETE FROM probe_observations WHERE id = :id")
+    suspend fun deleteById(id: String): Int
+
     @Query("SELECT COUNT(*) FROM probe_observations WHERE runId = :runId")
     suspend fun countForRun(runId: String): Int
 

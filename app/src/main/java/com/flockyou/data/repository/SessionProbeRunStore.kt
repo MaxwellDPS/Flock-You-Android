@@ -3,6 +3,7 @@ package com.flockyou.data.repository
 import com.flockyou.scanner.probes.execution.ProbeLiveIdentity
 import com.flockyou.scanner.probes.execution.ProbeObservation
 import com.flockyou.scanner.probes.execution.ProbeObservationAcceptance
+import com.flockyou.scanner.probes.execution.ProbeObservationKind
 import com.flockyou.scanner.probes.execution.ProbeOperatorEffect
 import com.flockyou.scanner.probes.execution.ProbeRun
 import com.flockyou.scanner.probes.execution.ProbeRunLifecycle
@@ -137,8 +138,9 @@ class SessionProbeRunStore : ProbeRunStore {
             )))
             return@withLock ProbeObservationAcceptance.DUPLICATE
         }
-        val fits = current.observations.size < ProbeRun.MAX_OBSERVATIONS &&
-            current.run.observationPayloadBytes + observation.payloadBytes <= ProbeRun.MAX_OBSERVATION_PAYLOAD_BYTES
+        val fits = ProbeRun.automatedObservationFits(
+            current.observations.size, current.run.observationPayloadBytes, observation.payloadBytes
+        )
         val effectAt = if (fits && observation.substantiveEffect && current.run.effectObservedAtMs == null) {
             observation.receivedAtMs
         } else current.run.effectObservedAtMs
@@ -183,13 +185,18 @@ class SessionProbeRunStore : ProbeRunStore {
                 if (nextObservations.any { it.dedupeKey == observation.dedupeKey }) {
                     nextRun = nextRun.copy(observationsDropped = true)
                 } else {
-                    val fits = nextObservations.size < ProbeRun.MAX_OBSERVATIONS &&
-                        nextRun.observationPayloadBytes + observation.payloadBytes <= ProbeRun.MAX_OBSERVATION_PAYLOAD_BYTES
-                    if (fits) {
-                        nextObservations += observation
+                    // Never crowded out by automated evidence; at the bound, the oldest earlier
+                    // operator note makes way for the current verdict's note.
+                    val evicted = ProbeRun.operatorObservationEvictions(
+                        nextObservations, observation.payloadBytes,
+                        { it.kind == ProbeObservationKind.OPERATOR_EFFECT }, { it.payloadBytes }
+                    )
+                    if (evicted != null) {
+                        nextObservations = nextObservations - evicted.toSet() + observation
                         nextRun = nextRun.copy(
-                            observationCount = nextRun.observationCount + 1,
-                            observationPayloadBytes = nextRun.observationPayloadBytes + observation.payloadBytes
+                            observationCount = nextObservations.size,
+                            observationPayloadBytes = nextObservations.sumOf { it.payloadBytes },
+                            observationsDropped = nextRun.observationsDropped || evicted.isNotEmpty()
                         )
                     } else nextRun = nextRun.copy(observationsDropped = true)
                 }

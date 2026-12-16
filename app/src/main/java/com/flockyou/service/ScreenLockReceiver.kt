@@ -28,9 +28,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
 
@@ -48,6 +49,7 @@ class ScreenLockReceiver : BroadcastReceiver() {
         private const val TAG = "ScreenLockReceiver"
         private const val UI_PROBE_WIPE_WORK_NAME = "screen_lock_ui_probe_wipe"
         internal const val UI_PROBE_WIPE_TIMEOUT_MS = 15_000L
+        private const val UI_PROBE_WIPE_POLL_MS = 250L
 
         /**
          * Register this receiver dynamically in the scanning service.
@@ -185,21 +187,46 @@ class ScreenLockReceiver : BroadcastReceiver() {
     private suspend fun wipeUiProbeRuns(context: Context) {
         val workManager = WorkManager.getInstance(context.applicationContext)
         val request = OneTimeWorkRequestBuilder<ScreenLockProbeWipeWorker>()
-            // Expedited work uses SystemJobService in the application's default (UI) process,
-            // even when WorkManager was just initialized by this :scanning process.
-            .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+            .apply {
+                // Expedited work uses SystemJobService in the application's default (UI) process,
+                // even when WorkManager was just initialized by this :scanning process. Before
+                // Android 12 it would instead need a foreground notification from the worker, and
+                // fails without one; a plain unconstrained job is started promptly there.
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+                }
+            }
             .build()
         workManager.enqueueUniqueWork(UI_PROBE_WIPE_WORK_NAME, ExistingWorkPolicy.REPLACE, request)
-        val completed = withTimeoutOrNull(UI_PROBE_WIPE_TIMEOUT_MS) {
-            workManager.getWorkInfoByIdFlow(request.id)
-                .filterNotNull()
-                .first { it.state.isFinished }
+        // Poll rather than observe: the worker finishes in the UI process, and WorkManager's
+        // database is not set up to notify observers in another process, so a flow here can
+        // miss the terminal state and report a timeout for a wipe that did happen.
+        val completed = awaitFinished(UI_PROBE_WIPE_TIMEOUT_MS, UI_PROBE_WIPE_POLL_MS) {
+            withContext(Dispatchers.IO) { workManager.getWorkInfoById(request.id).get() }
         } ?: throw IllegalStateException("UI probe run cleanup timed out; cleanup remains queued")
         if (completed.state != WorkInfo.State.SUCCEEDED) {
             val detail = completed.outputData.getString(ScreenLockProbeWipeWorker.KEY_FAILURE)
             throw IllegalStateException(detail ?: "UI probe run cleanup ended as ${completed.state}")
         }
     }
+}
+
+/**
+ * Re-read a work record every [pollMs] until it is finished; null when [timeoutMs] passes first.
+ * A record that is missing (not yet written, or pruned) counts as not finished.
+ */
+internal suspend fun awaitFinished(
+    timeoutMs: Long,
+    pollMs: Long,
+    read: suspend () -> WorkInfo?
+): WorkInfo? = withTimeoutOrNull(timeoutMs) {
+    while (true) {
+        val info = read()
+        if (info != null && info.state.isFinished) return@withTimeoutOrNull info
+        delay(pollMs)
+    }
+    @Suppress("UNREACHABLE_CODE")
+    null
 }
 
 /** Main-process owner of the UI's coordinator/session; used only by screen-lock auto-purge. */

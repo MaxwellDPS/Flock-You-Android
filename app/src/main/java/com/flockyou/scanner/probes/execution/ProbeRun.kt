@@ -190,6 +190,43 @@ data class ProbeRun(
         const val MAX_OBSERVATIONS = 32
         const val MAX_OBSERVATION_PAYLOAD_BYTES = 4096
 
+        /** A 512-byte operator note plus its verdict byte. */
+        const val OPERATOR_RESERVED_PAYLOAD_BYTES = 513
+
+        // One slot and one full-size note are held back from automated observations, so a busy
+        // run can never crowd out the operator's verdict note.
+        const val MAX_AUTOMATED_OBSERVATIONS = MAX_OBSERVATIONS - 1
+        const val MAX_AUTOMATED_PAYLOAD_BYTES = MAX_OBSERVATION_PAYLOAD_BYTES - OPERATOR_RESERVED_PAYLOAD_BYTES
+
+        /** Whether an automated observation of [addBytes] fits beside [count] rows of [bytes]. */
+        fun automatedObservationFits(count: Int, bytes: Int, addBytes: Int): Boolean =
+            count < MAX_AUTOMATED_OBSERVATIONS && bytes + addBytes <= MAX_AUTOMATED_PAYLOAD_BYTES
+
+        /**
+         * Earlier operator observations (oldest first) to drop so a new operator observation of
+         * [addBytes] fits within the run's bounds. Empty when it fits as is; null when it cannot
+         * fit even then, which the automated reserve rules out for a note of legal size.
+         */
+        fun <T> operatorObservationEvictions(
+            current: List<T>,
+            addBytes: Int,
+            isOperator: (T) -> Boolean,
+            payloadBytes: (T) -> Int
+        ): List<T>? {
+            var count = current.size
+            var bytes = current.sumOf(payloadBytes)
+            val evicted = mutableListOf<T>()
+            val candidates = current.filter(isOperator).iterator()
+            while (count >= MAX_OBSERVATIONS || bytes + addBytes > MAX_OBSERVATION_PAYLOAD_BYTES) {
+                if (!candidates.hasNext()) return null
+                val oldest = candidates.next()
+                evicted += oldest
+                count -= 1
+                bytes -= payloadBytes(oldest)
+            }
+            return evicted
+        }
+
         fun created(creation: ProbeRunCreation, atMs: Long): ProbeRun {
             val environment = creation.environment
             return ProbeRun(
