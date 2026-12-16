@@ -1,5 +1,6 @@
 package com.flockyou.ui.screens
 
+import com.flockyou.ui.components.asTechTone
 import com.flockyou.scanner.flipper.FlipperClient
 import com.flockyou.scanner.flipper.FlipperConnectionState
 import com.flockyou.scanner.flipper.ScanSchedulerStatus
@@ -248,9 +249,9 @@ private fun environmentGroups(rfStatus: RfSignalAnalyzer.RfEnvironmentStatus): L
             listOf(
                 TechBlock.Stats(
                     listOf(
-                        stat("Environment risk", rfStatus.environmentRisk.tone().radioTechTone()),
-                        stat("RF noise level", rfStatus.noiseLevel.tone().radioTechTone()),
-                        stat("Channel congestion", rfStatus.channelCongestion.tone().radioTechTone())
+                        stat("Environment risk", rfStatus.environmentRisk.tone().asTechTone()),
+                        stat("RF noise level", rfStatus.noiseLevel.tone().asTechTone()),
+                        stat("Channel congestion", rfStatus.channelCongestion.tone().asTechTone())
                     )
                 ),
                 TechBlock.Flags(listOf(TechFlag("Jammer suspected", rfStatus.jammerSuspected, TechTone.HIGH)))

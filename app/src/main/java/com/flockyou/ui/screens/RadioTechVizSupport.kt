@@ -15,15 +15,6 @@ import com.flockyou.ui.components.viz.TechTone
 /** The text a key/value row shows for [value]: the value, or the dash KeyValueRow draws for a missing one. */
 internal fun radioTechText(value: String?): String = value?.takeIf { it.isNotBlank() } ?: TECH_NOT_AVAILABLE
 
-/** Technical-panel tone of a status chip tone (the word next to it carries the meaning). */
-internal fun StatusTone.radioTechTone(): TechTone = when (this) {
-    StatusTone.ACTIVE -> TechTone.GOOD
-    StatusTone.WARNING, StatusTone.PAUSED -> TechTone.MEDIUM
-    StatusTone.ERROR -> TechTone.HIGH
-    StatusTone.INFO -> TechTone.INFO
-    StatusTone.DISABLED, StatusTone.INACTIVE -> TechTone.NEUTRAL
-}
-
 /** A tile for an optional value ("—" when missing). */
 internal fun radioStat(label: String, value: String?, tone: TechTone = TechTone.NEUTRAL) =
     TechStat(label, radioTechText(value), if (value.isNullOrBlank()) TechTone.NEUTRAL else tone)

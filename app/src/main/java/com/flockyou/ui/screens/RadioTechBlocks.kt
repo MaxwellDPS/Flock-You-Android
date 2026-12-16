@@ -77,11 +77,3 @@ internal fun radioTechGood(label: String, on: Boolean): TechFlag = TechFlag(labe
 /** A yes/no fact that is neither good nor bad. */
 internal fun radioTechInfo(label: String, on: Boolean): TechFlag = TechFlag(label, on, TechTone.INFO)
 
-/** The tech tone of a subsystem status tone. */
-internal fun StatusTone.radioTechTone(): TechTone = when (this) {
-    StatusTone.ACTIVE -> TechTone.GOOD
-    StatusTone.WARNING, StatusTone.PAUSED -> TechTone.MEDIUM
-    StatusTone.ERROR -> TechTone.HIGH
-    StatusTone.INFO -> TechTone.INFO
-    StatusTone.DISABLED, StatusTone.INACTIVE -> TechTone.NEUTRAL
-}

@@ -1,5 +1,6 @@
 package com.flockyou.ui.screens
 
+import com.flockyou.ui.components.asTechTone
 import com.flockyou.ai.EnrichedDetectorData
 import com.flockyou.monitoring.GnssSatelliteMonitor.GnssAnomaly
 import com.flockyou.monitoring.GnssSatelliteMonitor.GnssEnvironmentStatus
@@ -72,7 +73,7 @@ internal fun gnssSummaryTechGroups(status: GnssEnvironmentStatus): List<TechGrou
         "Is the receiver being spoofed or jammed?",
         listOf(
             TechBlock.Stats(
-                listOf(TechStat("Spoofing risk", status.spoofingRiskLevel.name, status.spoofingRiskLevel.tone().radioTechTone()))
+                listOf(TechStat("Spoofing risk", status.spoofingRiskLevel.name, status.spoofingRiskLevel.tone().asTechTone()))
             ),
             TechBlock.Flags(listOf(TechFlag("Jamming detected", status.jammingDetected, TechTone.HIGH)))
         )

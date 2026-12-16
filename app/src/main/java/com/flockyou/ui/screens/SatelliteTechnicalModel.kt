@@ -1,5 +1,6 @@
 package com.flockyou.ui.screens
 
+import com.flockyou.ui.components.asTechTone
 import com.flockyou.monitoring.SatelliteMonitor
 import com.flockyou.monitoring.SatelliteMonitor.SatelliteCellInfo
 import com.flockyou.monitoring.SatelliteMonitor.SatelliteConnectionEvent
@@ -510,7 +511,7 @@ internal fun satOverviewTechGroups(
                 add(
                     TechBlock.Stats(
                         listOf(
-                            radioStat("Spoofing risk", rows["Spoofing risk"], status?.spoofingRiskLevel?.tone()?.radioTechTone() ?: TechTone.NEUTRAL),
+                            radioStat("Spoofing risk", rows["Spoofing risk"], status?.spoofingRiskLevel?.tone()?.asTechTone() ?: TechTone.NEUTRAL),
                             radioStat("Jamming", rows["Jamming"], if (status?.jammingDetected == true) TechTone.HIGH else TechTone.GOOD)
                         )
                     )
