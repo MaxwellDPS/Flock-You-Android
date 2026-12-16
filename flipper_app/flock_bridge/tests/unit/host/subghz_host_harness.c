@@ -1,3 +1,6 @@
+// strtok_r is POSIX, not C11: glibc hides it under -std=c11 without this.
+#define _POSIX_C_SOURCE 200809L
+
 /**
  * Host harness for tests/unit/test_subghz_activity.py and
  * test_subghz_profiles.py. Built with the system compiler from the firmware's
