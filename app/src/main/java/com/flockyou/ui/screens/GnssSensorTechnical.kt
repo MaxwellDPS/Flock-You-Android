@@ -30,9 +30,9 @@ import com.flockyou.ui.components.KeyValueRow
 import com.flockyou.ui.components.RawField
 import com.flockyou.ui.components.RawFieldsSection
 import com.flockyou.ui.components.TechnicalDetailsSection
-import com.flockyou.ui.components.UiTimeFormat
 import com.flockyou.ui.components.flattenRawFields
 import com.flockyou.ui.components.sensor.sensorSection
+import com.flockyou.ui.components.viz.TechGroups
 import com.flockyou.ui.theme.FlockTheme
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
@@ -47,9 +47,7 @@ private const val CN0_STRONG_DBHZ = 40f
 /** C/N0 at or above this (and below [CN0_STRONG_DBHZ]) is a usable signal (dB-Hz). */
 private const val CN0_USABLE_DBHZ = 25f
 
-private const val NS_PER_MS = 1_000_000.0
 private const val HZ_PER_MHZ = 1_000_000f
-private const val TIME_PATTERN = "yyyy-MM-dd HH:mm:ss"
 
 /**
  * GNSS "Technical details" sections, one lazy item each (collapsed by default in both modes, via
@@ -79,7 +77,7 @@ internal fun LazyListScope.gnssTechnicalItems(
         GnssTechnicalSummary(status = state.gnssStatus)
     }
     sensorSection(key = "gnss-tech-satellites", contentType = "gnss-tech") {
-        GnssSatelliteTable(satellites = state.satellites)
+        GnssSatelliteTable(satellites = state.satellites, status = state.gnssStatus)
     }
     sensorSection(key = "gnss-tech-measurements", contentType = "gnss-tech") {
         GnssMeasurementsSection(measurements = state.measurements)
@@ -98,40 +96,38 @@ internal fun LazyListScope.gnssTechnicalItems(
     }
 }
 
-private fun Float?.fmt1(): String? = this?.let { String.format(Locale.US, "%.1f", it) }
-
 private fun yesNo(value: Boolean): String = if (value) "Yes" else "No"
 
 @Composable
 private fun GnssTechnicalSummary(status: GnssEnvironmentStatus?) {
-    TechnicalDetailsSection(title = "GNSS technical details") { _ ->
+    TechnicalDetailsSection(title = "GNSS technical details") { advanced ->
         if (status == null) {
             GnssNoData("No GNSS status yet.")
+        } else if (advanced) {
+            val groups = remember(status) { gnssSummaryTechGroups(status) }
+            TechGroups(groups)
         } else {
-            KeyValueRow(label = "Avg C/N0", value = String.format(Locale.US, "%.1f dB-Hz", status.averageCn0DbHz))
-            KeyValueRow(label = "Raw measurements available", value = yesNo(status.hasRawMeasurements))
-            KeyValueRow(label = "HDOP", value = status.hdop.fmt1())
-            KeyValueRow(label = "VDOP", value = status.vdop.fmt1())
-            KeyValueRow(label = "PDOP", value = status.pdop.fmt1())
-            KeyValueRow(label = "Fix accuracy", value = status.fixAccuracyMeters?.let { "${it.fmt1()} m" })
-            KeyValueRow(label = "Spoofing risk", value = status.spoofingRiskLevel.name)
-            KeyValueRow(label = "Jamming detected", value = yesNo(status.jammingDetected))
-            KeyValueRow(label = "Status time", value = UiTimeFormat.format(status.timestamp, TIME_PATTERN))
+            val rows = remember(status) { gnssSummaryRows(status) }
+            rows.forEach { (label, value) -> KeyValueRow(label = label, value = value) }
         }
     }
 }
 
 @Composable
-private fun GnssSatelliteTable(satellites: List<SatelliteInfo>) {
+private fun GnssSatelliteTable(satellites: List<SatelliteInfo>, status: GnssEnvironmentStatus?) {
     val inFix = remember(satellites) { satellites.count { it.usedInFix } }
     TechnicalDetailsSection(
         title = "Satellites",
         subtitle = if (satellites.isEmpty()) null else "$inFix of ${satellites.size} in fix",
         badge = satellites.size.toString()
-    ) { _ ->
+    ) { advanced ->
         if (satellites.isEmpty()) {
             GnssNoData("No satellites reported.")
         } else {
+            if (advanced) {
+                val groups = remember(status, satellites) { gnssConstellationTechGroups(status, satellites) }
+                TechGroups(groups)
+            }
             Text(
                 text = "system · satellite · fix · C/N0\nelevation/azimuth · baseband C/N0 · EPH/ALM · carrier",
                 style = FlockTheme.typography.dataSmall,
@@ -216,33 +212,25 @@ private fun GnssSatelliteRow(sv: SatelliteInfo) {
 
 @Composable
 private fun GnssMeasurementsSection(measurements: GnssMeasurementData?) {
-    val multipath = remember(measurements) { measurements?.multipathIndicators?.count { it == 1 } ?: 0 }
+    val multipath = remember(measurements) { measurements?.let { gnssMultipathCount(it) } ?: 0 }
     TechnicalDetailsSection(
         title = "Raw GNSS measurements",
         badge = measurements?.measurementCount?.toString()
-    ) { _ ->
+    ) { advanced ->
         if (measurements == null) {
             GnssNoData("No raw measurements. This phone may not expose them, or GNSS is not running.")
+        } else if (advanced) {
+            val groups = remember(measurements) { gnssMeasurementTechGroups(measurements) }
+            TechGroups(groups)
         } else {
-            KeyValueRow(label = "Measurements", value = measurements.measurementCount.toString())
-            KeyValueRow(label = "Pseudorange", value = if (measurements.hasPseudorange) "Available" else "Not available")
-            KeyValueRow(label = "Carrier phase", value = if (measurements.hasCarrierPhase) "Available" else "Not available")
-            KeyValueRow(label = "Doppler", value = if (measurements.hasDoppler) "Available" else "Not available")
-            KeyValueRow(
-                label = "Clock bias",
-                value = measurements.clockBiasNs?.let { String.format(Locale.US, "%.2f ms", it / NS_PER_MS) }
-            )
-            KeyValueRow(
-                label = "Clock drift",
-                value = measurements.clockDriftNsPerSec?.let { String.format(Locale.US, "%.2f ns/s", it) }
-            )
-            KeyValueRow(label = "Clock discontinuities", value = measurements.clockDiscontinuityCount?.toString())
-            KeyValueRow(
-                label = "Multipath satellites",
-                value = if (measurements.multipathIndicators.isEmpty()) null else "$multipath",
-                emphasis = if (multipath > 0) FlockTheme.colors.statusWarning else null
-            )
-            KeyValueRow(label = "Measurements time", value = UiTimeFormat.format(measurements.timestamp, TIME_PATTERN))
+            val rows = remember(measurements) { gnssMeasurementRows(measurements) }
+            rows.forEach { (label, value) ->
+                KeyValueRow(
+                    label = label,
+                    value = value,
+                    emphasis = if (label == "Multipath satellites" && multipath > 0) FlockTheme.colors.statusWarning else null
+                )
+            }
         }
     }
 }
@@ -261,19 +249,9 @@ private fun GnssAnalysisSection(state: GnssUiState) {
         if (latest == null || analysis == null) {
             GnssNoData("No anomaly analysis yet. It is built when the detector flags an anomaly.")
         } else {
-            KeyValueRow(label = "From anomaly", value = "${latest.type.displayName} · ${latest.id}")
-            KeyValueRow(label = "Anomaly time", value = UiTimeFormat.format(latest.timestamp, TIME_PATTERN))
-            KeyValueRow(label = "Environment", value = analysis.environmentType)
-            KeyValueRow(label = "Environment confidence", value = String.format(Locale.US, "%.2f", analysis.environmentConfidence))
-            KeyValueRow(label = "Environment guidance", value = analysis.environmentGuidance, mono = false)
-            KeyValueRow(label = "Spoofing likelihood", value = String.format(Locale.US, "%.0f%%", analysis.spoofingLikelihood))
-            KeyValueRow(label = "Jamming likelihood", value = String.format(Locale.US, "%.0f%%", analysis.jammingLikelihood))
-            KeyValueRow(label = "Cross-constellation consistent", value = yesNo(analysis.crossConstellationConsistent))
-            KeyValueRow(
-                label = "False-positive likelihood",
-                value = String.format(Locale.US, "%.0f%%", analysis.falsePositiveLikelihood)
-            )
-            RawFieldsSection(obj = analysis, title = "All analysis fields")
+            val groups = remember(latest) { gnssAnalysisTechGroups(latest) }
+            TechGroups(groups)
+            RawFieldsSection(obj = analysis, title = "All analysis fields", initiallyExpanded = false)
         }
     }
 }
@@ -335,7 +313,11 @@ private fun GnssDetectorStateSection(detectorAnalyses: Any?) {
             } else {
                 groups.groups.forEach { (group, rows) ->
                     key(group) {
-                        RawFieldsSection(fields = rows, title = DETECTOR_GROUP_TITLES[group] ?: group)
+                        RawFieldsSection(
+                            fields = rows,
+                            title = DETECTOR_GROUP_TITLES[group] ?: group,
+                            initiallyExpanded = false
+                        )
                     }
                 }
             }
@@ -392,17 +374,17 @@ private fun GnssRawFields(state: GnssUiState) {
 private fun GnssRawFieldsContent(fieldSets: GnssRawFieldSets) {
     val status = fieldSets.status
     if (status != null) {
-        RawFieldsSection(fields = status, title = "GNSS status")
+        RawFieldsSection(fields = status, title = "GNSS status", initiallyExpanded = false)
     } else {
         GnssNoData("GNSS status: none yet.")
     }
     val measurements = fieldSets.measurements
     if (measurements != null) {
-        RawFieldsSection(fields = measurements, title = "Raw measurements")
+        RawFieldsSection(fields = measurements, title = "Raw measurements", initiallyExpanded = false)
     } else {
         GnssNoData("Raw measurements: none.")
     }
-    RawFieldsSection(fields = fieldSets.monitorStatus, title = "GNSS monitor status")
+    RawFieldsSection(fields = fieldSets.monitorStatus, title = "GNSS monitor status", initiallyExpanded = false)
 }
 
 @Composable

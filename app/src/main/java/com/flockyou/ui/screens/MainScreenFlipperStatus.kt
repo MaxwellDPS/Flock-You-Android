@@ -20,6 +20,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import com.flockyou.scanner.flipper.FlipperStatusResponse
 import com.flockyou.ui.components.ExpandableSection
@@ -31,6 +32,7 @@ import com.flockyou.ui.components.TechnicalDetailsSection
 import com.flockyou.ui.components.color
 import com.flockyou.ui.components.headingSemantics
 import com.flockyou.ui.components.stateDescriptionSemantics
+import com.flockyou.ui.components.viz.TechGroups
 import com.flockyou.ui.theme.FlockTheme
 
 // Flipper device status: battery, uptime, scanning, detections, WIPS alerts, capabilities, and the per-scanner
@@ -141,15 +143,13 @@ internal fun FlipperDeviceStatusCard(
 
             if (status != null) {
                 TechnicalDetailsSection(title = "Scanner counters") { advanced ->
-                    KeyValueRow(label = "WiFi scans", value = status.wifiScanCount.toString())
-                    KeyValueRow(label = "Sub-GHz detections", value = status.subGhzDetectionCount.toString())
-                    KeyValueRow(label = "BLE scans", value = status.bleScanCount.toString())
-                    KeyValueRow(label = "NFC detections", value = status.nfcDetectionCount.toString())
+                    if (!advanced) {
+                        flipperCounterRows(status, advanced = false).forEach { (label, value) ->
+                            KeyValueRow(label = label, value = value)
+                        }
+                    }
                     if (advanced) {
-                        KeyValueRow(label = "IR detections", value = status.irDetectionCount.toString())
-                        KeyValueRow(label = "WIPS alerts (device)", value = status.wipsAlertCount.toString())
-                        KeyValueRow(label = "Uptime (raw)", value = "${status.uptimeSeconds}s")
-                        KeyValueRow(label = "Protocol version", value = "v${status.protocolVersion}")
+                        TechGroups(remember(status) { flipperCounterTechGroups(status) })
                         ExpandableSection(
                             title = "Scanner status",
                             expanded = statsExpanded,
