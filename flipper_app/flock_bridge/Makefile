@@ -31,6 +31,7 @@ SOURCES = \
 	handlers/passive/passive_ir.c \
 	handlers/passive/passive_nrf24.c \
 	handlers/passive/passive_gpio.c \
+	handlers/passive/loop_measure.c \
 	handlers/passive/passive_nfc.c \
 	helpers/usb_cdc.c \
 	helpers/bt_serial.c \
@@ -54,6 +55,7 @@ SOURCES = \
 	scanners/wifi/wifi_scanner.c \
 	scanners/wifi/wifi_deauth_detect.c \
 	scanners/ir/ir_scanner.c \
+	scanners/ir/ir_strobe_detect.c \
 	scanners/nfc/nfc_scanner.c
 
 HEADERS = \
@@ -81,6 +83,8 @@ HEADERS = \
 	scanners/wifi/wifi_scanner.h \
 	scanners/wifi/wifi_scanner_internal.h \
 	scanners/ir/ir_scanner.h \
+	scanners/ir/ir_strobe_detect.h \
+	handlers/passive/loop_measure.h \
 	scanners/nfc/nfc_scanner.h
 
 # Default target

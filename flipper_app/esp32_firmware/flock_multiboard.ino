@@ -126,8 +126,10 @@
 // 2.2.0: protocol version 1 (see flock_esp32_common.h)
 // 2.3.0: SCAN_DONE status byte, CAP_WIFI_5GHZ, probe sent during a scan,
 //        dual-band monitor hop, refused monitor channels NACKed
+// 2.4.0: nRF24 promiscuous sniffer (CMD_NRF24_SNIFF_START [1],
+//        RESP_NRF24_DEVICE, CAP_NRF24_PROMISC)
 #define FIRMWARE_VERSION_MAJOR 2
-#define FIRMWARE_VERSION_MINOR 3
+#define FIRMWARE_VERSION_MINOR 4
 #define FIRMWARE_VERSION_PATCH 0
 #define FIRMWARE_NAME "FlockMulti"
 
@@ -640,6 +642,9 @@ bool nrf24_tx_packet(const uint8_t* data, size_t len) {
     return false;
 }
 
+// Promiscuous sniffer (receive only). Needs the helpers above.
+#include "flock_nrf24_promisc.h"
+
 // ============================================================================
 // Info Response
 // ============================================================================
@@ -667,7 +672,7 @@ void send_info() {
     if (nrf24_available) {
         // CAP_NRF24_MOUSEJACK is no longer claimed: CMD_NRF24_MOUSEJACK was
         // removed (the Flipper builds the frames and sends CMD_NRF24_TX).
-        caps |= CAP_NRF24_SNIFF | CAP_NRF24_INJECT;
+        caps |= CAP_NRF24_SNIFF | CAP_NRF24_INJECT | CAP_NRF24_PROMISC;
     }
 
     // No Zigbee capability (bit 11): the ESP32 has no IEEE 802.15.4 radio.
@@ -710,6 +715,9 @@ void send_info() {
 //                          (128) frames per 5 s: the Flipper's own injection
 //                          limit is 64 keys (128 key-down / key-up frames) and
 //                          5 s of airtime. Over the cap: NACK_RATE_LIMITED.
+//                          All four nRF24 commands above are NACK_BUSY while
+//                          the promiscuous sniffer runs (flock_nrf24_promisc.h):
+//                          the sniffer itself never transmits.
 //   CMD_NRF24_MOUSEJACK    removed. The Flipper never sent it (it sends
 //                          CMD_NRF24_TX per frame), and it transmitted a whole
 //                          keystroke sequence from one command while blocking
@@ -831,16 +839,26 @@ void handle_command(uint8_t cmd, const uint8_t* payload, size_t len) {
 
         // nRF24 commands
         case CMD_NRF24_SNIFF_START:
-            if (nrf24_available) {
-                nrf24_start_rx();
+            // No payload or [0]: directed sniff on the configured address and
+            // channel. [1]: promiscuous sweep (flock_nrf24_promisc.h).
+            if (!nrf24_available) {
+                send_nack(cmd, NACK_NO_HARDWARE);
+            } else if (len >= 1 && payload[0] > 1) {
+                send_nack(cmd, NACK_INVALID_PARAM);
+            } else if (len >= 1 && payload[0] == 1) {
+                nrf24_promisc_start();  // restarting clears the device table
                 send_ack(cmd);
             } else {
-                send_nack(cmd, NACK_NO_HARDWARE);
+                nrf24_promisc_stop();
+                nrf24_start_rx();
+                send_ack(cmd);
             }
             break;
 
         case CMD_NRF24_SNIFF_STOP:
+            // Stops whichever sniffer runs
             if (nrf24_available) {
+                nrf24_promisc_stop();
                 nrf24_stop_rx();
                 send_ack(cmd);
             } else {
@@ -852,6 +870,8 @@ void handle_command(uint8_t cmd, const uint8_t* payload, size_t len) {
             // [channel], 0..NRF24_MAX_CHANNEL
             if (!nrf24_available) {
                 send_nack(cmd, NACK_NO_HARDWARE);
+            } else if (nrf24_promisc_active) {
+                send_nack(cmd, NACK_BUSY);
             } else if (len >= 1 && nrf24_set_channel(payload[0])) {
                 send_ack(cmd);
             } else {
@@ -862,6 +882,8 @@ void handle_command(uint8_t cmd, const uint8_t* payload, size_t len) {
         case CMD_NRF24_SET_ADDRESS:
             if (!nrf24_available) {
                 send_nack(cmd, NACK_NO_HARDWARE);
+            } else if (nrf24_promisc_active) {
+                send_nack(cmd, NACK_BUSY);
             } else if (len >= 5) {
                 nrf24_set_address(payload);
                 send_ack(cmd);
@@ -874,6 +896,9 @@ void handle_command(uint8_t cmd, const uint8_t* payload, size_t len) {
             // [frame 1..32 bytes]; rate capped (see the bounds above)
             if (!nrf24_available) {
                 send_nack(cmd, NACK_NO_HARDWARE);
+            } else if (nrf24_promisc_active) {
+                // 2-byte address, CRC off: a frame sent now would be malformed
+                send_nack(cmd, NACK_BUSY);
             } else if (len < 1 || len > 32) {
                 send_nack(cmd, NACK_INVALID_PARAM);
             } else if (!rate_take(&nrf24_tx_rate_sec, &nrf24_tx_rate_5s)) {
@@ -889,6 +914,8 @@ void handle_command(uint8_t cmd, const uint8_t* payload, size_t len) {
             // [channel][addr0][addr1][addr2][addr3][addr4]
             if (!nrf24_available) {
                 send_nack(cmd, NACK_NO_HARDWARE);
+            } else if (nrf24_promisc_active) {
+                send_nack(cmd, NACK_BUSY);
             } else if (len >= 6 && nrf24_set_channel(payload[0])) {
                 nrf24_set_address(&payload[1]);
                 send_ack(cmd);
@@ -924,7 +951,7 @@ void check_nrf24_rx() {
         Nrf24Packet pkt;
         memcpy(pkt.address, nrf24_address, 5);
         pkt.channel = nrf24_channel;
-        pkt.rssi = -50;  // nRF24 doesn't provide RSSI
+        pkt.rssi = 0;  // not measured: the nRF24 has no RSSI
         pkt.payload_len = 32;
 
         uint8_t payload[32];
@@ -1083,7 +1110,8 @@ void loop() {
     ble_service();
 
     // Check for incoming RF data
-    check_nrf24_rx();
+    check_nrf24_rx();          // directed sniffer
+    nrf24_promisc_service();   // promiscuous sniffer (only one of the two runs)
     check_cc1101_rx();
 
     // Small delay to prevent tight loop

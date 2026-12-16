@@ -132,7 +132,8 @@ enum Command {
     CMD_BLE_SET_CHANNEL = 0x32,  // not implemented (NACK)
 
     // nRF24 specific commands (0x40-0x4F), multi-board only
-    CMD_NRF24_SNIFF_START = 0x40,
+    CMD_NRF24_SNIFF_START = 0x40,  // no payload / [0]: directed (one address, one channel);
+                                   // [1]: promiscuous sweep (CAP_NRF24_PROMISC), receive only
     CMD_NRF24_SNIFF_STOP = 0x41,
     CMD_NRF24_SET_CHANNEL = 0x42,
     CMD_NRF24_SET_ADDRESS = 0x43,
@@ -173,6 +174,7 @@ enum Response {
     RESP_NRF24_PACKET = 0x40,
     RESP_NRF24_SNIFF_DONE = 0x41,
     RESP_NRF24_TX_DONE = 0x42,
+    RESP_NRF24_DEVICE = 0x43,  // promiscuous sniffer: Nrf24DeviceRecord (flock_nrf24_promisc.h)
 };
 
 // Radio types (ExternalRadioType in external_radio.h)
@@ -200,6 +202,10 @@ enum RadioType {
 #define CAP_NRF24_MOUSEJACK (1 << 10) // never advertised since 2.2.0
 // (1 << 11) is EXT_RADIO_CAP_ZIGBEE on the Flipper: not used by this firmware
 #define CAP_WIFI_5GHZ      (1 << 12)  // dual-band chip: scan and monitor cover 5 GHz
+// CMD_NRF24_SNIFF_START [1] really sweeps promiscuously and reports
+// RESP_NRF24_DEVICE (FlockMulti >= 2.4.0). CAP_NRF24_SNIFF alone is also set
+// by older firmware, whose sniffer only listens on one configured address.
+#define CAP_NRF24_PROMISC  (1 << 13)
 
 // Why a command was refused: second byte of the NACK payload
 // (ExtRadioNackReason in external_radio.h). Legacy firmware sends no reason.

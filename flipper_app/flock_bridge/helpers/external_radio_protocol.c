@@ -111,8 +111,23 @@ static void external_radio_dispatch_frame(ExternalRadioManager* manager) {
         furi_semaphore_release(manager->response_sem);
         consumed = true;
     }
+    // nRF24 sniffer frames have their own consumer when one is registered
+    ExtRadioDataCallback nrf24_cb = NULL;
+    void* nrf24_ctx = NULL;
+    if (!consumed &&
+        (manager->rx_cmd == ExtRadioRespNrf24Packet ||
+         manager->rx_cmd == ExtRadioRespNrf24SniffDone ||
+         manager->rx_cmd == ExtRadioRespNrf24Device)) {
+        nrf24_cb = manager->nrf24_callback;
+        nrf24_ctx = manager->nrf24_callback_context;
+    }
     furi_mutex_release(manager->mutex);
     if (consumed) return;
+
+    if (nrf24_cb) {
+        nrf24_cb(manager->rx_cmd, manager->rx_buffer, manager->rx_payload_len, nrf24_ctx);
+        return;
+    }
 
     // Async callback - thread context, so handlers may take mutexes
     ExtRadioDataCallback cb = manager->data_callback;
@@ -766,6 +781,17 @@ ExtRadioAckResult external_radio_send_command_wait_ack(
 }
 
 // Utility Functions
+
+void external_radio_set_nrf24_callback(
+    ExternalRadioManager* manager,
+    ExtRadioDataCallback callback,
+    void* context) {
+    if (!manager) return;
+    furi_mutex_acquire(manager->mutex, FuriWaitForever);
+    manager->nrf24_callback_context = context;
+    manager->nrf24_callback = callback;
+    furi_mutex_release(manager->mutex);
+}
 
 void external_radio_set_data_callback(
     ExternalRadioManager* manager,
