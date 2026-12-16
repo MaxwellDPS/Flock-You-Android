@@ -288,9 +288,16 @@ The Shannon diagnostic feature is designed to degrade gracefully:
   session it started has been silent for 10 s (`refreshes=` in the progress line). Six
   refreshes in a row without a single byte end the session ("the modem stopped answering
   item selections") and it is started again with the usual backoff, so a dead session
-  no longer shows as Active. Not known: whether the modem keeps records over gaps longer
-  than 20 s, whether a dedicated flush command exists, and why the continuous stream
-  measured with app v0.1.1 (below, trace records included) no longer occurs.
+  no longer shows as Active. The modem keeps records while it is not asked: with a 120 s
+  gap and an airplane-mode cycle inside it, the attach messages arrived with the next
+  selection, about 100 s late (how much it keeps beyond that was not measured). So a
+  message is seen at most one refresh interval late in normal running, but the first
+  burst after a restart or a stalled refresh can carry older history, and rules that
+  time by arrival see it as new. Verified with this change on the same phone: five
+  minutes, six refreshes a minute, no restart, NAS of an airplane cycle decoded, the
+  scanning process at about 13% of one core. Not known: whether a dedicated flush
+  command exists, and why the continuous stream measured with app v0.1.1 (below, trace
+  records included) no longer occurs.
 - **Session open but silent**: reported once after 30 seconds; a session that never
   delivered a byte is closed and started again after 10 minutes. Silence after data has
   arrived is treated as an idle radio and left alone
