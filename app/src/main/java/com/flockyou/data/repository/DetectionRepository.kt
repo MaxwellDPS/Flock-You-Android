@@ -39,6 +39,16 @@ class DetectionRepository @Inject constructor(
     fun getDetectionsByDeviceType(deviceType: DeviceType): Flow<List<Detection>> {
         return detectionDao.getDetectionsByDeviceType(deviceType)
     }
+
+    /** Newest [limit] rows of [deviceTypes] on [protocol]; read-only, for the passive probe sheets. */
+    fun observeByProtocolAndDeviceTypes(
+        protocol: DetectionProtocol, deviceTypes: Set<DeviceType>, limit: Int
+    ): Flow<List<Detection>> =
+        detectionDao.observeByProtocolAndDeviceTypes(protocol.name, deviceTypes.map { it.name }, limit)
+
+    /** Newest [limit] rows of [methods]; read-only, for the passive probe sheets. */
+    fun observeByDetectionMethods(methods: Set<DetectionMethod>, limit: Int): Flow<List<Detection>> =
+        detectionDao.observeByDetectionMethods(methods.map { it.name }, limit)
     
     suspend fun getDetectionByMacAddress(macAddress: String): Detection? {
         return detectionDao.getDetectionByMacAddress(macAddress)

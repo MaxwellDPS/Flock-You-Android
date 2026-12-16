@@ -132,6 +132,14 @@ interface DetectionDao {
     
     @Query("SELECT * FROM detections WHERE deviceType = :deviceType ORDER BY lastSeenTimestamp DESC")
     fun getDetectionsByDeviceType(deviceType: DeviceType): Flow<List<Detection>>
+
+    /** Newest rows of some device types on one protocol (passive probe sheets, read-only). Enum names. */
+    @Query("SELECT * FROM detections WHERE protocol = :protocol AND deviceType IN (:deviceTypes) ORDER BY lastSeenTimestamp DESC LIMIT :limit")
+    fun observeByProtocolAndDeviceTypes(protocol: String, deviceTypes: List<String>, limit: Int): Flow<List<Detection>>
+
+    /** Newest rows of some detection methods (passive probe sheets, read-only). Enum names. */
+    @Query("SELECT * FROM detections WHERE detectionMethod IN (:methods) ORDER BY lastSeenTimestamp DESC LIMIT :limit")
+    fun observeByDetectionMethods(methods: List<String>, limit: Int): Flow<List<Detection>>
     
     @Query("SELECT * FROM detections WHERE macAddress = :macAddress ORDER BY lastSeenTimestamp DESC LIMIT 1")
     suspend fun getDetectionByMacAddress(macAddress: String): Detection?
