@@ -18,6 +18,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -47,6 +48,12 @@ fun ActiveProbesScreen(
     val executionState by viewModel.probeExecutionState.collectAsStateWithLifecycle()
     val showAuthDialog by viewModel.showAuthorizationDialog.collectAsStateWithLifecycle()
     val pendingProbe by viewModel.pendingProbeConfirmation.collectAsStateWithLifecycle()
+    // The passive probe whose sheet is open
+    var passiveProbeId by rememberSaveable { mutableStateOf<String?>(null) }
+
+    passiveProbeId?.let { id ->
+        PassiveProbeSheet(probeId = id, onDismiss = { passiveProbeId = null })
+    }
 
     // Toast messages
     LaunchedEffect(Unit) {
@@ -129,68 +136,23 @@ fun ActiveProbesScreen(
                 }
             }
 
-            // Category Sections (only show if master toggle is on)
+            // Categories are always listed: passive listeners need only their category's
+            // toggle. Rows that transmit stay disabled until the master toggle is on.
+            items(ProbeCategory.entries, key = { "category_${it.name}" }, contentType = { "category" }) { category ->
+                CategorySection(
+                    category = category,
+                    enabled = settings.isCategoryEnabled(category),
+                    transmitEnabled = settings.activeProbesEnabled,
+                    onToggle = { scope.launch { viewModel.setCategoryEnabled(category, it) } },
+                    probes = ProbeCatalog.BY_CATEGORY[category] ?: emptyList(),
+                    onProbeClick = {
+                        if (it.type == ProbeType.PASSIVE) passiveProbeId = it.id
+                        else viewModel.requestProbeExecution(it.id)
+                    }
+                )
+            }
+
             if (settings.activeProbesEnabled) {
-                // Public Safety & Fleet
-                item(key = "active_125", contentType = "active_125") {
-                    Spacer(modifier = Modifier.height(16.dp))
-                    CategorySection(
-                        category = ProbeCategory.PUBLIC_SAFETY,
-                        enabled = settings.publicSafetyProbesEnabled,
-                        onToggle = { scope.launch { viewModel.setCategoryEnabled(ProbeCategory.PUBLIC_SAFETY, it) } },
-                        probes = ProbeCatalog.BY_CATEGORY[ProbeCategory.PUBLIC_SAFETY] ?: emptyList(),
-                        onProbeClick = { viewModel.requestProbeExecution(it.id) }
-                    )
-                }
-
-                // Infrastructure
-                item(key = "active_137", contentType = "active_137") {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    CategorySection(
-                        category = ProbeCategory.INFRASTRUCTURE,
-                        enabled = settings.infrastructureProbesEnabled,
-                        onToggle = { scope.launch { viewModel.setCategoryEnabled(ProbeCategory.INFRASTRUCTURE, it) } },
-                        probes = ProbeCatalog.BY_CATEGORY[ProbeCategory.INFRASTRUCTURE] ?: emptyList(),
-                        onProbeClick = { viewModel.requestProbeExecution(it.id) }
-                    )
-                }
-
-                // Industrial
-                item(key = "active_149", contentType = "active_149") {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    CategorySection(
-                        category = ProbeCategory.INDUSTRIAL,
-                        enabled = settings.industrialProbesEnabled,
-                        onToggle = { scope.launch { viewModel.setCategoryEnabled(ProbeCategory.INDUSTRIAL, it) } },
-                        probes = ProbeCatalog.BY_CATEGORY[ProbeCategory.INDUSTRIAL] ?: emptyList(),
-                        onProbeClick = { viewModel.requestProbeExecution(it.id) }
-                    )
-                }
-
-                // Physical Access
-                item(key = "active_161", contentType = "active_161") {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    CategorySection(
-                        category = ProbeCategory.PHYSICAL_ACCESS,
-                        enabled = settings.physicalAccessProbesEnabled,
-                        onToggle = { scope.launch { viewModel.setCategoryEnabled(ProbeCategory.PHYSICAL_ACCESS, it) } },
-                        probes = ProbeCatalog.BY_CATEGORY[ProbeCategory.PHYSICAL_ACCESS] ?: emptyList(),
-                        onProbeClick = { viewModel.requestProbeExecution(it.id) }
-                    )
-                }
-
-                // Digital
-                item(key = "active_173", contentType = "active_173") {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    CategorySection(
-                        category = ProbeCategory.DIGITAL,
-                        enabled = settings.digitalProbesEnabled,
-                        onToggle = { scope.launch { viewModel.setCategoryEnabled(ProbeCategory.DIGITAL, it) } },
-                        probes = ProbeCatalog.BY_CATEGORY[ProbeCategory.DIGITAL] ?: emptyList(),
-                        onProbeClick = { viewModel.requestProbeExecution(it.id) }
-                    )
-                }
-
                 // Safety Limits
                 item(key = "active_185", contentType = "active_185") {
                     Spacer(modifier = Modifier.height(16.dp))
@@ -471,6 +433,7 @@ private fun ExecutionStateCard(state: ProbeExecutionState) {
 private fun CategorySection(
     category: ProbeCategory,
     enabled: Boolean,
+    transmitEnabled: Boolean,
     onToggle: (Boolean) -> Unit,
     probes: List<ProbeDefinition>,
     onProbeClick: (ProbeDefinition) -> Unit
@@ -538,6 +501,7 @@ private fun CategorySection(
                         ProbeRow(
                             probe = probe,
                             categoryEnabled = enabled,
+                            transmitEnabled = transmitEnabled,
                             onClick = { onProbeClick(probe) }
                         )
                     }
@@ -551,9 +515,12 @@ private fun CategorySection(
 private fun ProbeRow(
     probe: ProbeDefinition,
     categoryEnabled: Boolean,
+    transmitEnabled: Boolean,
     onClick: () -> Unit
 ) {
     val isActive = probe.type != ProbeType.PASSIVE
+    // A passive row opens its listener sheet; a transmitting row also needs the master toggle
+    val rowEnabled = categoryEnabled && (!isActive || transmitEnabled)
     val typeColor = when (probe.type) {
         ProbeType.PASSIVE -> MaterialTheme.colorScheme.primary
         ProbeType.ACTIVE -> MaterialTheme.colorScheme.error
@@ -563,7 +530,11 @@ private fun ProbeRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .accessibleClickable(onClickLabel = "run probe", enabled = categoryEnabled && isActive, onClick = onClick)
+            .accessibleClickable(
+                onClickLabel = if (isActive) "run probe" else "open listener",
+                enabled = rowEnabled,
+                onClick = onClick
+            )
             .heightIn(min = 48.dp).padding(vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -621,8 +592,7 @@ private fun ProbeRow(
             }
         }
 
-        // Execute button for active probes
-        if (isActive && categoryEnabled) {
+        if (isActive && rowEnabled) {
             IconButton(onClick = onClick) {
                 Icon(
                     imageVector = Icons.Default.PlayArrow,
@@ -630,6 +600,13 @@ private fun ProbeRow(
                     tint = MaterialTheme.colorScheme.primary
                 )
             }
+        } else if (!isActive && rowEnabled) {
+            // The row itself is the control; the chevron only shows that it opens something
+            Icon(
+                imageVector = Icons.Default.ChevronRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }
