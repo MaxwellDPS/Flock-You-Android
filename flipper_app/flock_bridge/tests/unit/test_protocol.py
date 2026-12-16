@@ -386,7 +386,7 @@ class TestFlockSubGhzDecoded:
 
 
 class TestPassiveMessages:
-    """Passive listener configs (0x20-0x24) and results (0x43-0x46). Byte layouts
+    """Passive listener configs (0x20-0x22, 0x26, 0x27) and results (0x45-0x48). Byte layouts
     are the ones in protocol/flock_protocol.h (little-endian)."""
 
     def test_subghz_config_layout(self):
@@ -403,13 +403,13 @@ class TestPassiveMessages:
         assert FlockProtocol.create_nrf24_config(True) == bytes([1, 0x22, 1, 0, 1])
 
     def test_gpio_loop_measure(self):
-        assert FlockProtocol.create_gpio_loop_measure(True, 500) == bytes([1, 0x23, 3, 0, 1, 0xF4, 0x01])
+        assert FlockProtocol.create_gpio_loop_measure(True, 500) == bytes([1, 0x26, 3, 0, 1, 0xF4, 0x01])
         # window limited to 100-2000
         assert FlockProtocol.create_gpio_loop_measure(True, 5)[5:] == struct.pack('<H', 100)
         assert FlockProtocol.create_gpio_loop_measure(False, 9999)[4:] == bytes([0]) + struct.pack('<H', 2000)
 
     def test_nfcv_config(self):
-        assert FlockProtocol.create_nfcv_config(True) == bytes([1, 0x24, 1, 0, 1])
+        assert FlockProtocol.create_nfcv_config(True) == bytes([1, 0x27, 1, 0, 1])
 
     def test_subghz_activity_roundtrip(self):
         a = FlockSubGhzActivity(probe_type=1, frequency=851012500, rssi_avg=-72, rssi_peak=-41,

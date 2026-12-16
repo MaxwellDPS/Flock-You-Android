@@ -4,7 +4,7 @@
  * Starts and stops the promiscuous sniffer of the external multi-radio board
  * (ExtRadioCmdNrf24SniffStart with payload [1] / ExtRadioCmdNrf24SniffStop)
  * and forwards every device the board reports (ExtRadioRespNrf24Device) to
- * the phone as FlockMsgTypeNrf24Device (0x44).
+ * the phone as FlockMsgTypeNrf24Device (0x48).
  *
  * The board does the work (esp32_firmware/flock_nrf24_promisc.h, with the
  * sources of the method): it sweeps the 2.4 GHz channels, recovers Enhanced

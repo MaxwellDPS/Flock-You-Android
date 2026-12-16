@@ -456,7 +456,7 @@ class FlipperClient(private val context: Context) {
     fun stopSubGhzListener(): Boolean = configureSubGhzScanner(SubGhzProbeType.STOP)
 
     /**
-     * Inductive Loop: start or stop the loop frequency measurement (0x23, input only).
+     * Inductive Loop: start or stop the loop frequency measurement (0x26, input only).
      * @param windowMs measurement window, limited to 100-2000 ms
      */
     fun configureLoopMeasurement(
@@ -464,7 +464,7 @@ class FlipperClient(private val context: Context) {
         windowMs: Int = FlipperProtocol.LOOP_WINDOW_DEFAULT_MS
     ): Boolean = sendRawCommand(FlipperProtocol.createGpioLoopMeasureRequest(enable, windowMs))
 
-    /** Vicinity Tracker: switch ISO 15693 UID reporting on or off (0x24). */
+    /** Vicinity Tracker: switch ISO 15693 UID reporting on or off (0x27). */
     fun configureNfcV(enable: Boolean): Boolean =
         sendRawCommand(FlipperProtocol.createNfcVConfigRequest(enable))
 

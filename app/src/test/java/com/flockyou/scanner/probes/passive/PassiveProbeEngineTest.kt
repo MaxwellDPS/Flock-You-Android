@@ -137,7 +137,7 @@ class PassiveProbeEngineTest {
         for (id in listOf("ir", "nrf", "loop", "nfc")) rig.engine.start(id)
         runCurrent()
         assertEquals(
-            listOf(0x21, 0x22, 0x23, 0x24),
+            listOf(0x21, 0x22, 0x26, 0x27),
             rig.link.sent.map { it[1].toInt() }
         )
         assertTrue(rig.link.sent.all { it[4].toInt() == 1 })
@@ -182,7 +182,7 @@ class PassiveProbeEngineTest {
             val rig = rig()
             rig.engine.start("loop")
             runCurrent()
-            rig.link.messages.emit(status(0x23, 0, code))
+            rig.link.messages.emit(status(0x26, 0, code))
             runCurrent()
             assertEquals(code.name, expected, rig.state("loop"))
         }
@@ -195,7 +195,7 @@ class PassiveProbeEngineTest {
         rig.engine.start("loop")
         runCurrent()
         rig.link.messages.emit(status(0x22, 0, PassiveStatusCode.HARDWARE_MISSING))
-        rig.link.messages.emit(status(0x23, 0, PassiveStatusCode.UNKNOWN, raw = 99))
+        rig.link.messages.emit(status(0x26, 0, PassiveStatusCode.UNKNOWN, raw = 99))
         runCurrent()
         assertTrue((rig.state("nrf") as PassiveProbeState.Unavailable).reason.contains("nRF24"))
         assertTrue((rig.state("loop") as PassiveProbeState.Error).message.contains("99"))
@@ -265,7 +265,7 @@ class PassiveProbeEngineTest {
         val rig = rig()
         rig.link.messages.emit(loop(1))
         runCurrent()
-        listen(rig, "loop", 0x23)
+        listen(rig, "loop", 0x26)
         advanceTimeBy(1_000)
         rig.link.messages.emit(loop(50_000))
         advanceTimeBy(1_000)
@@ -281,7 +281,7 @@ class PassiveProbeEngineTest {
     @Test
     fun `hits are a ring of 200 per probe`() = runTest {
         val rig = rig()
-        listen(rig, "loop", 0x23)
+        listen(rig, "loop", 0x26)
         repeat(250) {
             rig.link.messages.emit(loop(it.toLong()))
             runCurrent()
@@ -298,7 +298,7 @@ class PassiveProbeEngineTest {
     @Test
     fun `stop sends the stop config, goes idle and keeps the hits`() = runTest {
         val rig = rig()
-        listen(rig, "loop", 0x23)
+        listen(rig, "loop", 0x26)
         rig.link.messages.emit(loop(7))
         runCurrent()
         rig.link.sent.clear()
@@ -447,7 +447,7 @@ class PassiveProbeEngineTest {
         val rig = Rig(engine, link, phone)
         runCurrent()
         listen(rig, "bad", 0x21)
-        listen(rig, "loop", 0x23)
+        listen(rig, "loop", 0x26)
         rig.link.messages.emit(loop(1))
         rig.link.messages.emit(loop(2))
         runCurrent()

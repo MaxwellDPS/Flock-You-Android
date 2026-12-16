@@ -4,7 +4,7 @@ import java.nio.ByteBuffer
 
 /**
  * Models and parsers of the passive-listener messages of the Flock Bridge protocol
- * (firmware `protocol/flock_protocol.h`, message types 0x43-0x46). All multi-byte fields are
+ * (firmware `protocol/flock_protocol.h`, message types 0x45-0x48). All multi-byte fields are
  * little-endian, like the rest of the protocol.
  */
 
@@ -32,7 +32,7 @@ object SubGhzProbeType {
 }
 
 /**
- * 0x43: one measurement window on one frequency while an activity listener profile runs.
+ * 0x47: one measurement window on one frequency while an activity listener profile runs.
  * RSSI only; nothing is decoded.
  */
 data class FlipperSubGhzActivity(
@@ -63,7 +63,7 @@ enum class Nrf24DeviceType {
     }
 }
 
-/** 0x44: a device seen by the external radio's nRF24 sniffer. */
+/** 0x48: a device seen by the external radio's nRF24 sniffer. */
 data class FlipperNrf24Device(
     /** The address bytes actually used ([addressLength] of the 5 on the wire). */
     val address: ByteArray,
@@ -132,7 +132,7 @@ enum class PassiveStatusCode {
 }
 
 /**
- * 0x46: the Flipper's reply to a passive config message (0x20-0x24).
+ * 0x46: the Flipper's reply to a passive config message (0x20-0x22, 0x26, 0x27).
  * [probeType] is the Sub-GHz probe type for a 0x20 config and 0 for the others.
  */
 data class FlipperPassiveStatus(

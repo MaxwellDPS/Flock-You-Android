@@ -1,5 +1,5 @@
 /**
- * Passive listeners - inductive-loop measurement (FlockMsgTypeGpioLoopMeasure, 0x23)
+ * Passive listeners - inductive-loop measurement (FlockMsgTypeGpioLoopMeasure, 0x26)
  *
  * Measures the frequency of a 20-150 kHz logic-level signal on GPIO header
  * pin 16 (PC0) and sends one FlockMsgTypeLoopMeasurement (0x45) per window

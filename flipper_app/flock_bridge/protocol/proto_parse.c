@@ -197,7 +197,7 @@ bool flock_protocol_parse_subghz_config(
     return true;
 }
 
-// One-byte on/off configs (IR 0x21, NRF24 0x22, NFC-V 0x24)
+// One-byte on/off configs (IR 0x21, NRF24 0x22, NFC-V 0x27)
 static bool parse_flag_config(
     const uint8_t* buffer,
     size_t length,

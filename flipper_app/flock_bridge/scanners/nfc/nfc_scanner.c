@@ -73,7 +73,7 @@ struct FlockNfcScanner {
     // Card history (owner thread only)
     UidHistoryEntry uid_history[MAX_UID_HISTORY];
 
-    // Read and report the UID of ISO 15693 tags (passive listener 0x24)
+    // Read and report the UID of ISO 15693 tags (passive listener 0x27)
     volatile bool nfcv_uid_enabled;
 
     // Sync

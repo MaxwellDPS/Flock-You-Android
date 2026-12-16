@@ -10,10 +10,10 @@ enum class PassiveProbeBackend {
     /** Flipper IR receiver (config 0x21). */
     FLIPPER_IR,
 
-    /** Flipper NFC, ISO 15693 UID reporting (config 0x24). */
+    /** Flipper NFC, ISO 15693 UID reporting (config 0x27). */
     FLIPPER_NFC,
 
-    /** Flipper GPIO loop frequency measurement (config 0x23). */
+    /** Flipper GPIO loop frequency measurement (config 0x26). */
     FLIPPER_GPIO,
 
     /** nRF24 sniffer on the ESP32 board behind the Flipper (config 0x22). */

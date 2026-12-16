@@ -560,7 +560,7 @@ All paths below are under `ui/screens/` unless they start with `ui/`.
 | `data/AiSettings.kt` | 719 | AI settings DataStore: engine selection, model paths, analysis preferences |
 | `scanner/probes/passive/PassiveProbeEngine.kt` | ~330 | Passive (listen-only) probes: start/stop over the Flipper, confirmation by PassiveStatus, per-probe analyzers, hit ring (in memory, UI process) |
 | `scanner/probes/passive/SubGhzPassiveProbes.kt`, `OtherPassiveProbes.kt` | ~130 each | One `PassiveProbeSpec` per passive catalog probe: backend, hardware limitation text, analyzer (analyzers in `passive/analyzers/`) |
-| `scanner/flipper/FlipperPassiveModels.kt` | ~225 | Passive listener wire messages 0x43-0x46: models and parsers |
+| `scanner/flipper/FlipperPassiveModels.kt` | ~225 | Passive listener wire messages 0x45-0x48: models and parsers |
 | `data/MultiProcessDataStore.kt` | 80 | `multiProcessPreferencesDataStore(name)` delegate; required for every preferences store |
 | `data/repository/DatabaseKeyMigration.kt` | 283 | SQLCipher key migration/verification; quarantines an unreadable DB as `*.unreadable-<ts>` |
 | `ai/PromptSanitizer.kt` | 68 | Strips prompt-injection markers from detection text before it reaches the LLM |

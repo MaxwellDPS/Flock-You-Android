@@ -585,7 +585,7 @@ size_t flock_protocol_serialize_single_nfc(
 }
 
 // ============================================================================
-// Passive Listener Messages (0x43-0x46)
+// Passive Listener Messages (0x45-0x48)
 // ============================================================================
 // Written field by field, little-endian, so the wire layout does not depend on
 // struct packing.

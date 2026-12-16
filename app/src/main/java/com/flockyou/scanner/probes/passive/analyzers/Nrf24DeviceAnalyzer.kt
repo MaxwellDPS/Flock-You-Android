@@ -7,7 +7,7 @@ import com.flockyou.scanner.probes.passive.PassiveProbeAnalyzer
 import com.flockyou.scanner.probes.passive.PassiveProbeHit
 
 /**
- * `promiscuous_scan`: devices the nRF24 sniffer on the ESP32 board reports (0x44).
+ * `promiscuous_scan`: devices the nRF24 sniffer on the ESP32 board reports (0x48).
  *
  * One hit per address when it is first heard. The same address is reported again only when
  * something new is known about it (another channel, its device type, unencrypted
@@ -110,7 +110,7 @@ class Nrf24DeviceAnalyzer : PassiveProbeAnalyzer {
         fun registerOrder(device: FlipperNrf24Device): String =
             device.address.reversed().joinToString(":") { "%02X".format(it) }
 
-        /** Names of the device types of the 0x44 message (Flock Bridge protocol). */
+        /** Names of the device types of the 0x48 message (Flock Bridge protocol). */
         fun typeName(type: Nrf24DeviceType): String? = when (type) {
             Nrf24DeviceType.LOGITECH_UNIFYING -> "Logitech Unifying device"
             Nrf24DeviceType.MICROSOFT -> "Microsoft wireless device"

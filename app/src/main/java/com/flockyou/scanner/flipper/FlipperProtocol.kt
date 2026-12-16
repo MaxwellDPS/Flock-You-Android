@@ -53,8 +53,9 @@ object FlipperProtocol {
     const val MSG_SUBGHZ_CONFIG = 0x20        // Configure Sub-GHz listener params
     const val MSG_IR_CONFIG = 0x21            // Configure IR listener
     const val MSG_NRF24_CONFIG = 0x22         // Configure NRF24 scanner
-    const val MSG_GPIO_LOOP_MEASURE = 0x23    // Inductive-loop frequency measurement on/off
-    const val MSG_NFCV_CONFIG = 0x24          // ISO 15693 (NFC-V) UID reporting on/off
+    // 0x23-0x25 belong to the probe envelope messages, not to the passive listeners
+    const val MSG_GPIO_LOOP_MEASURE = 0x26    // Inductive-loop frequency measurement on/off
+    const val MSG_NFCV_CONFIG = 0x27          // ISO 15693 (NFC-V) UID reporting on/off
 
     // Scanner Status/Metadata Messages
     const val MSG_SUBGHZ_SCAN_STATUS = 0x40   // Sub-GHz scanner status/metadata
@@ -62,11 +63,12 @@ object FlipperProtocol {
     const val MSG_PROBE_DONE = 0x42           // Active probe completed: payload = probe message type
 
     // Passive listener results (Flipper -> phone), see FlipperPassiveModels.kt
-    const val MSG_SUBGHZ_ACTIVITY = 0x43      // Activity window of a Sub-GHz listener profile
-    const val MSG_NRF24_DEVICE = 0x44         // Device seen by the nRF24 sniffer
+    // 0x43-0x44 belong to the probe envelope messages
     const val MSG_LOOP_MEASUREMENT = 0x45     // Inductive-loop measurement window
-    const val MSG_PASSIVE_STATUS = 0x46       // Reply to every passive config (0x20-0x24)
-    // 0x47 is reserved. Opticom hits arrive as MSG_IR_SCAN_RESULT with protocol name
+    const val MSG_PASSIVE_STATUS = 0x46       // Reply to every passive config (0x20-0x22, 0x26, 0x27)
+    const val MSG_SUBGHZ_ACTIVITY = 0x47      // Activity window of a Sub-GHz listener profile
+    const val MSG_NRF24_DEVICE = 0x48         // Device seen by the nRF24 sniffer
+    // There is no IR strobe message. Opticom hits arrive as MSG_IR_SCAN_RESULT with protocol name
     // OPTICOM_PROTOCOL_NAME and the strobe rate (Hz x 10) in the command field.
 
     /** Protocol name of an Opticom strobe hit in an IR scan result. */
@@ -887,10 +889,18 @@ object FlipperProtocol {
 
     /** True for every message type of the protocol (FlockMessageType in flock_protocol.h). */
     fun isKnownMessageType(type: Int): Boolean =
-        type in MSG_HEARTBEAT..MSG_NRF24_INJECT_TX ||
-            type in MSG_SUBGHZ_CONFIG..MSG_NFCV_CONFIG ||
-            type in MSG_SUBGHZ_SCAN_STATUS..MSG_PASSIVE_STATUS ||
-            type == MSG_ERROR
+        type in MSG_HEARTBEAT..MSG_NRF24_INJECT_TX || type in OTHER_MESSAGE_TYPES
+
+    /**
+     * The message types above the scan and probe commands, one by one. Not ranges: the ids
+     * between them are not all this protocol's.
+     */
+    private val OTHER_MESSAGE_TYPES: Set<Int> = setOf(
+        MSG_SUBGHZ_CONFIG, MSG_IR_CONFIG, MSG_NRF24_CONFIG, MSG_GPIO_LOOP_MEASURE, MSG_NFCV_CONFIG,
+        MSG_SUBGHZ_SCAN_STATUS, MSG_SUBGHZ_DECODED, MSG_PROBE_DONE,
+        MSG_LOOP_MEASUREMENT, MSG_PASSIVE_STATUS, MSG_SUBGHZ_ACTIVITY, MSG_NRF24_DEVICE,
+        MSG_ERROR
+    )
 
     fun hasCompleteMessage(data: ByteArray): Boolean {
         if (data.size < HEADER_SIZE) return false

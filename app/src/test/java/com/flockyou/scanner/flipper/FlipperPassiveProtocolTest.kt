@@ -11,7 +11,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 /**
- * Passive listener messages: configs 0x20-0x24 and results 0x43-0x46. The byte layouts are
+ * Passive listener messages: configs 0x20-0x22, 0x26, 0x27 and results 0x45-0x48. The byte layouts are
  * the ones of the firmware (`protocol/flock_protocol.h`), little-endian.
  */
 class FlipperPassiveProtocolTest {
@@ -59,11 +59,11 @@ class FlipperPassiveProtocolTest {
     @Test
     fun `loop measure config`() {
         assertArrayEquals(
-            byteArrayOf(1, 0x23, 3, 0, 1, 0xF4.toByte(), 0x01),
+            byteArrayOf(1, 0x26, 3, 0, 1, 0xF4.toByte(), 0x01),
             FlipperProtocol.createGpioLoopMeasureRequest(true, 500)
         )
         assertArrayEquals(
-            byteArrayOf(1, 0x23, 3, 0, 0, 0xF4.toByte(), 0x01),
+            byteArrayOf(1, 0x26, 3, 0, 0, 0xF4.toByte(), 0x01),
             FlipperProtocol.createGpioLoopMeasureRequest(false)
         )
     }
@@ -84,22 +84,29 @@ class FlipperPassiveProtocolTest {
 
     @Test
     fun `nfc-v, ir and nrf24 configs are one flag byte`() {
-        assertArrayEquals(byteArrayOf(1, 0x24, 1, 0, 1), FlipperProtocol.createNfcVConfigRequest(true))
-        assertArrayEquals(byteArrayOf(1, 0x24, 1, 0, 0), FlipperProtocol.createNfcVConfigRequest(false))
+        assertArrayEquals(byteArrayOf(1, 0x27, 1, 0, 1), FlipperProtocol.createNfcVConfigRequest(true))
+        assertArrayEquals(byteArrayOf(1, 0x27, 1, 0, 0), FlipperProtocol.createNfcVConfigRequest(false))
         assertArrayEquals(byteArrayOf(1, 0x21, 1, 0, 0), FlipperProtocol.createIrConfigRequest(false))
         assertArrayEquals(byteArrayOf(1, 0x22, 1, 0, 1), FlipperProtocol.createNrf24ConfigRequest(true))
     }
 
     @Test
     fun `new message types are known`() {
-        for (type in listOf(0x23, 0x24, 0x43, 0x44, 0x45, 0x46)) {
+        for (type in listOf(0x20, 0x21, 0x22, 0x26, 0x27, 0x45, 0x46, 0x47, 0x48)) {
             assertTrue("0x${type.toString(16)}", FlipperProtocol.isKnownMessageType(type))
         }
-        assertFalse(FlipperProtocol.isKnownMessageType(0x25))
-        assertFalse(FlipperProtocol.isKnownMessageType(0x47)) // reserved, not defined
+        // 0x23-0x25 and 0x43-0x44 are the probe envelope's ids: no passive message, and
+        // nothing here may claim them
+        for (type in listOf(0x23, 0x24, 0x25, 0x43, 0x44, 0x28, 0x49, 0x4F)) {
+            assertFalse("0x${type.toString(16)}", FlipperProtocol.isKnownMessageType(type))
+        }
+        assertEquals(0x26, FlipperProtocol.MSG_GPIO_LOOP_MEASURE)
+        assertEquals(0x27, FlipperProtocol.MSG_NFCV_CONFIG)
+        assertEquals(0x47, FlipperProtocol.MSG_SUBGHZ_ACTIVITY)
+        assertEquals(0x48, FlipperProtocol.MSG_NRF24_DEVICE)
     }
 
-    // ---- 0x43 Sub-GHz activity ----
+    // ---- 0x47 Sub-GHz activity ----
 
     private val activityPayload = le({
         put(1) // P25
@@ -141,7 +148,7 @@ class FlipperPassiveProtocolTest {
             putShort(0xFFFF.toShort())
             putShort(0xFFFF.toShort())
         }, 16)
-        val a = (FlipperProtocol.parseMessage(message(0x43, payload)) as FlipperMessage.SubGhzActivity).activity
+        val a = (FlipperProtocol.parseMessage(message(0x47, payload)) as FlipperMessage.SubGhzActivity).activity
         assertEquals(0xFFFFFFFFL, a.frequencyHz)
         assertEquals(-128, a.rssiAvg)
         assertEquals(127, a.rssiPeak)
@@ -153,11 +160,11 @@ class FlipperPassiveProtocolTest {
     @Test
     fun `truncated sub-ghz activity is an error, not a crash`() {
         for (length in 0 until 16) {
-            assertParseError(FlipperProtocol.parseMessage(message(0x43, activityPayload.copyOf(length))))
+            assertParseError(FlipperProtocol.parseMessage(message(0x47, activityPayload.copyOf(length))))
         }
     }
 
-    // ---- 0x44 nRF24 device ----
+    // ---- 0x48 nRF24 device ----
 
     private val nrf24Payload = le({
         put(byteArrayOf(0x11, 0x22, 0x33, 0x44, 0x55))
@@ -170,7 +177,7 @@ class FlipperPassiveProtocolTest {
 
     @Test
     fun `nrf24 device is parsed`() {
-        val device = (FlipperProtocol.parseMessage(message(0x44, nrf24Payload)) as FlipperMessage.Nrf24Device).device
+        val device = (FlipperProtocol.parseMessage(message(0x48, nrf24Payload)) as FlipperMessage.Nrf24Device).device
         assertEquals("11:22:33:44:55", device.addressString)
         assertEquals(5, device.addressLength)
         assertEquals(74, device.channel)
@@ -182,11 +189,11 @@ class FlipperPassiveProtocolTest {
     @Test
     fun `nrf24 address length is bounded and short addresses are cut`() {
         val short = nrf24Payload.copyOf().also { it[5] = 3 }
-        val three = (FlipperProtocol.parseMessage(message(0x44, short)) as FlipperMessage.Nrf24Device).device
+        val three = (FlipperProtocol.parseMessage(message(0x48, short)) as FlipperMessage.Nrf24Device).device
         assertEquals("11:22:33", three.addressString)
 
         val bogus = nrf24Payload.copyOf().also { it[5] = 0xFF.toByte(); it[9] = 0x7F; it[10] = 0 }
-        val device = (FlipperProtocol.parseMessage(message(0x44, bogus)) as FlipperMessage.Nrf24Device).device
+        val device = (FlipperProtocol.parseMessage(message(0x48, bogus)) as FlipperMessage.Nrf24Device).device
         assertEquals(5, device.addressLength)
         assertEquals(5, device.address.size)
         assertEquals(Nrf24DeviceType.UNKNOWN, device.deviceType)
@@ -196,7 +203,7 @@ class FlipperPassiveProtocolTest {
     @Test
     fun `truncated nrf24 device is an error`() {
         for (length in 0 until 11) {
-            assertParseError(FlipperProtocol.parseMessage(message(0x44, nrf24Payload.copyOf(length))))
+            assertParseError(FlipperProtocol.parseMessage(message(0x48, nrf24Payload.copyOf(length))))
         }
     }
 
@@ -247,11 +254,11 @@ class FlipperPassiveProtocolTest {
 
     @Test
     fun `an unknown status code is kept as unknown with its raw value`() {
-        val parsed = FlipperProtocol.parseMessage(message(0x46, byteArrayOf(0x23, 0, 0x63)))
+        val parsed = FlipperProtocol.parseMessage(message(0x46, byteArrayOf(0x26, 0, 0x63)))
         val status = (parsed as FlipperMessage.PassiveStatus).status
         assertEquals(PassiveStatusCode.UNKNOWN, status.status)
         assertEquals(0x63, status.rawStatus)
-        assertEquals(0x23, status.configMessageType)
+        assertEquals(0x26, status.configMessageType)
     }
 
     @Test
@@ -272,7 +279,7 @@ class FlipperPassiveProtocolTest {
     @Test
     fun `a frame shorter than its declared length is incomplete, not parsed`() {
         // Header says 16 bytes, only 10 arrived
-        val partial = message(0x43, activityPayload.copyOf(10), declaredLength = 16)
+        val partial = message(0x47, activityPayload.copyOf(10), declaredLength = 16)
         assertNull(FlipperProtocol.parseMessage(partial))
     }
 

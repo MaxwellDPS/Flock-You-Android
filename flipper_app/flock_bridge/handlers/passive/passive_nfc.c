@@ -1,5 +1,5 @@
 /**
- * Passive listeners - ISO 15693 UID reporting (FlockMsgTypeNfcVConfig, 0x24)
+ * Passive listeners - ISO 15693 UID reporting (FlockMsgTypeNfcVConfig, 0x27)
  *
  * The NFC scanner (scanners/nfc/nfc_scanner.c) polls every technology of the
  * SDK scanner, ISO 15693 included, whether this listener is on or not, and

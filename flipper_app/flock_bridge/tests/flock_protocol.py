@@ -65,8 +65,9 @@ class FlockMessageType(IntEnum):
     SUBGHZ_CONFIG = 0x20
     IR_CONFIG = 0x21
     NRF24_CONFIG = 0x22
-    GPIO_LOOP_MEASURE = 0x23  # [enable u8][window_ms u16]
-    NFCV_CONFIG = 0x24        # [enable u8]
+    # 0x23-0x25 are reserved for the probe envelope messages of another change
+    GPIO_LOOP_MEASURE = 0x26  # [enable u8][window_ms u16]
+    NFCV_CONFIG = 0x27        # [enable u8]
 
     # Scanner Status/Metadata Messages
     SUBGHZ_SCAN_STATUS = 0x40
@@ -74,10 +75,11 @@ class FlockMessageType(IntEnum):
     PROBE_DONE = 0x42  # Active probe completed: payload = probe message type
 
     # Passive listener results (Flipper -> phone)
-    SUBGHZ_ACTIVITY = 0x43
-    NRF24_DEVICE = 0x44
+    # 0x43-0x44 are reserved for the probe envelope messages of another change
     LOOP_MEASUREMENT = 0x45
-    PASSIVE_STATUS = 0x46  # Reply to every 0x20-0x24 config
+    PASSIVE_STATUS = 0x46  # Reply to every passive config (0x20-0x22, 0x26, 0x27)
+    SUBGHZ_ACTIVITY = 0x47
+    NRF24_DEVICE = 0x48
 
     ERROR = 0xFF
 
@@ -521,7 +523,7 @@ class FlockSubGhzReplayPayload:
 
 @dataclass
 class FlockSubGhzActivity:
-    """0x43: one measurement window on one frequency of an activity profile."""
+    """0x47: one measurement window on one frequency of an activity profile."""
     probe_type: int = 0
     frequency: int = 0
     rssi_avg: int = -127
@@ -549,7 +551,7 @@ class FlockSubGhzActivity:
 
 @dataclass
 class FlockNrf24Device:
-    """0x44: a device seen by the nRF24 sniffer."""
+    """0x48: a device seen by the nRF24 sniffer."""
     address: bytes = b'\x00' * 5
     address_len: int = 5
     channel: int = 0
@@ -596,7 +598,7 @@ class FlockLoopMeasurement:
 
 @dataclass
 class FlockPassiveStatus:
-    """0x46: reply to a passive config message (0x20-0x24)."""
+    """0x46: reply to a passive config message (0x20-0x22, 0x26, 0x27)."""
     config_msg_type: int = 0
     probe_type: int = 0  # 0x20: its probe_type; other configs: 0
     status: int = 0      # PassiveStatusCode
@@ -717,14 +719,14 @@ class FlockProtocol:
 
     @staticmethod
     def create_gpio_loop_measure(enable: bool = True, window_ms: int = 500) -> bytes:
-        """Create a loop measurement config (0x23). window_ms is limited to 100-2000."""
+        """Create a loop measurement config (0x26). window_ms is limited to 100-2000."""
         window = min(max(window_ms, 100), 2000)
         return FlockProtocol.create_message(
             FlockMessageType.GPIO_LOOP_MEASURE, struct.pack('<BH', 1 if enable else 0, window))
 
     @staticmethod
     def create_nfcv_config(enable: bool = True) -> bytes:
-        """Create an NFC-V config (0x24)."""
+        """Create an NFC-V config (0x27)."""
         return FlockProtocol.create_message(
             FlockMessageType.NFCV_CONFIG, struct.pack('<B', 1 if enable else 0))
 

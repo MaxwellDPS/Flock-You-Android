@@ -2,7 +2,7 @@
  * Passive listeners - configuration handlers
  *
  * The phone starts and stops a passive listener with one of the config
- * messages 0x20-0x24. flock_passive_handle_config() parses the message, calls
+ * messages 0x20-0x22, 0x26, 0x27. flock_passive_handle_config() parses the message, calls
  * the backend and ALWAYS answers with one FlockMsgTypePassiveStatus frame, so
  * the phone never has to guess what the Flipper did.
  *
@@ -22,12 +22,12 @@
 #include "../../flock_bridge_app.h"
 #include "../../protocol/flock_protocol.h"
 
-/** True for the passive config message types (0x20-0x24). */
+/** True for the passive config message types (0x20-0x22, 0x26, 0x27; not 0x23-0x25). */
 bool flock_passive_is_config_message(uint8_t type);
 
 /**
  * Handle one passive config frame and reply with PassiveStatus.
- * @param msg_type  message type of the frame (0x20-0x24)
+ * @param msg_type  message type of the frame (a passive config type)
  * @param buffer    the complete frame (header + payload)
  */
 void flock_passive_handle_config(
@@ -73,7 +73,7 @@ uint8_t flock_passive_ir_config(FlockBridgeApp* app, bool enable);
 /** passive_nrf24.c - nRF24 promiscuous sniffer on the external radio (0x22). */
 uint8_t flock_passive_nrf24_config(FlockBridgeApp* app, bool enable);
 
-/** passive_gpio.c - inductive-loop frequency measurement (0x23). window_ms is already 100-2000. */
+/** passive_gpio.c - inductive-loop frequency measurement (0x26). window_ms is already 100-2000. */
 uint8_t flock_passive_gpio_config(FlockBridgeApp* app, bool enable, uint16_t window_ms);
 
 /**
@@ -83,5 +83,5 @@ uint8_t flock_passive_gpio_config(FlockBridgeApp* app, bool enable, uint16_t win
  */
 bool flock_passive_gpio_is_listening(void);
 
-/** passive_nfc.c - ISO 15693 UID reporting (0x24). */
+/** passive_nfc.c - ISO 15693 UID reporting (0x27). */
 uint8_t flock_passive_nfc_config(FlockBridgeApp* app, bool enable);
