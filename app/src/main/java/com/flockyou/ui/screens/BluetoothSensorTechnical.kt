@@ -20,6 +20,14 @@ import com.flockyou.ui.components.RawFieldsSection
 import com.flockyou.ui.components.TechnicalDetailsSection
 import com.flockyou.ui.components.UiTimeFormat
 import com.flockyou.ui.components.sensor.SensorDiagnosticsSection
+import com.flockyou.ui.components.viz.TechBands
+import com.flockyou.ui.components.viz.TechBar
+import com.flockyou.ui.components.viz.TechBlock
+import com.flockyou.ui.components.viz.TechChip
+import com.flockyou.ui.components.viz.TechGroup
+import com.flockyou.ui.components.viz.TechGroups
+import com.flockyou.ui.components.viz.TechStat
+import com.flockyou.ui.components.viz.TechTone
 import com.flockyou.ui.theme.FlockTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -30,8 +38,9 @@ import kotlinx.coroutines.flow.map
  * Technical details and BLE sensor diagnostics of the Bluetooth LE sensor screen (Bluetooth.dc.html, "advanced"
  * tweak). One "Technical details" section: collapsed in simple mode ("Advanced mode shows all"), expanded with the
  * ADVANCED badge in advanced mode. It starts with the radio rows of the design (scan mode, adverts / s, address
- * rotation, strongest device, manufacturer IDs, spam window), then the scan details (manifest "TD" rows), and in
- * advanced mode every counter, every scan statistics / scan settings field and the 24 h buckets as raw fields.
+ * rotation, strongest device, manufacturer IDs, spam window), then the scan details (manifest "TD" rows). Advanced
+ * mode shows those values and every counter as visual groups (bleTechnicalGroups), then every scan statistics /
+ * scan settings field and the 24 h buckets as folded raw fields.
  */
 
 /** BLE-relevant scan statistics, as labelled raw fields. */
@@ -58,7 +67,8 @@ internal fun bleSpamWindowLine(): String =
 
 /**
  * The single "Technical details" section of the Bluetooth screen. Collapsed by default in both modes. Simple
- * mode: the radio and scan rows behind it. Advanced mode: plus every counter and raw field.
+ * mode: the radio and scan rows behind it. Advanced mode: those values and every counter as [bleTechnicalGroups],
+ * then every raw field, folded.
  */
 @Composable
 internal fun BleTechnicalDetailsSection(model: BluetoothScreenModel, settings: BleScanSettingsUi) {
@@ -72,6 +82,15 @@ internal fun BleTechnicalDetailsSection(model: BluetoothScreenModel, settings: B
         subtitle = if (advancedMode) null else "Advanced mode shows all",
         badge = if (advancedMode) "ADVANCED" else null
     ) { advanced ->
+        if (advanced) {
+            val groups = remember(model, settings) { bleTechnicalGroups(model, settings) }
+            TechGroups(groups)
+            RawFieldsSection(map = bleStats, title = "BLE scan statistics", initiallyExpanded = false)
+            RawFieldsSection(obj = stats, title = "Scan statistics · all fields", initiallyExpanded = false)
+            RawFieldsSection(obj = settings.scanSettings, title = "Scan settings · all fields", initiallyExpanded = false)
+            RawFieldsSection(obj = state.history24h, title = "Last 24 hours · buckets", initiallyExpanded = false)
+            return@TechnicalDetailsSection
+        }
         // Radio rows of the design.
         KeyValueRow(label = "Scan mode", value = bleScanModeLine(settings))
         KeyValueRow(label = "Adverts / s", value = radio.advertsPerSecondLabel)
@@ -82,7 +101,7 @@ internal fun BleTechnicalDetailsSection(model: BluetoothScreenModel, settings: B
         KeyValueRow(
             label = "Strongest",
             value = radio.strongest?.let { s ->
-                "${if (advanced) s.idLineFull else s.idLine} ${s.device.rssi} dBm"
+                "${s.idLine} ${s.device.rssi} dBm"
             }
         )
         KeyValueRow(label = "Mfr IDs", value = radio.manufacturerIdSummary.ifBlank { null })
@@ -102,33 +121,121 @@ internal fun BleTechnicalDetailsSection(model: BluetoothScreenModel, settings: B
             value = if (settings.continuousScan) "Continuous (privileged)" else "Duty-cycled (sideload)",
             mono = false
         )
-        if (advanced) {
-            KeyValueRow(label = "Base scan window", value = "${settings.baseWindowSeconds} s")
-            KeyValueRow(label = "Base gap between scans", value = "${settings.baseGapSeconds} s")
-            KeyValueRow(label = "BLE scanning enabled", value = if (settings.enableBleScanning) "Yes" else "No")
-            KeyValueRow(label = "Battery mode", value = settings.batteryModeName, mono = false)
-            KeyValueRow(label = "Auto battery mode", value = if (settings.autoBatteryAdaptive) "Yes" else "No")
-            KeyValueRow(label = "Privilege mode", value = settings.privilegeModeName)
-            KeyValueRow(label = "Connectable devices", value = radio.connectableCount.toString())
-            KeyValueRow(label = "Address types", value = radio.addressTypeSummary.ifBlank { null })
-            KeyValueRow(label = "Scanning", value = if (state.isScanning) "Yes" else "No")
-            KeyValueRow(label = "Subsystem status", value = state.bleStatus.toIpcString())
-            KeyValueRow(label = "Seen BLE devices (list)", value = state.seenBleDevices.size.toString())
-            KeyValueRow(label = "Seen BLE devices (unique keys)", value = model.nearbyTotal.toString())
-            KeyValueRow(
-                label = "Detections, 24 h (shown, cap $BLE_DETECTIONS_24H_CAP)",
-                value = state.bleDetections24h.size.toString()
-            )
-            KeyValueRow(label = "Detections, 24 h (unique ids)", value = model.detections.size.toString())
-            KeyValueRow(label = "Tracker detections, 24 h", value = state.trackerCount24h.toString())
-            KeyValueRow(label = "Trackers among seen devices", value = model.trackersNearby.toString())
-            KeyValueRow(label = "History buckets", value = state.history24h.size.toString())
-            RawFieldsSection(map = bleStats, title = "BLE scan statistics")
-            RawFieldsSection(obj = stats, title = "Scan statistics · all fields")
-            RawFieldsSection(obj = settings.scanSettings, title = "Scan settings · all fields")
-            RawFieldsSection(obj = state.history24h, title = "Last 24 hours · buckets")
-        }
     }
+}
+
+/** " · "-separated summary ("004C ×9 · 0075 ×3") as chips; [entryText] keeps the summary text. */
+private fun bleSummaryChips(label: String, summary: String): TechBlock.Chips {
+    val parts = summary.split(" · ").filter { it.isNotBlank() }
+    return TechBlock.Chips(label, parts.map { TechChip(it) }, mono = true, entryText = radioTechValue(summary.ifBlank { null }))
+}
+
+/**
+ * Advanced Technical details of the Bluetooth screen as groups: the radio (scan mode, advert rate, address
+ * rotation, strongest device on the RSSI bands, company IDs), how it is scanning, and what it has seen. Every row
+ * the former key/value list showed is in here (BluetoothTechGroupsTest).
+ */
+internal fun bleTechnicalGroups(model: BluetoothScreenModel, settings: BleScanSettingsUi): List<TechGroup> {
+    val state = model.state
+    val radio = model.radio
+    val stats = state.scanStats
+    val strongest = radio.strongest
+    val others = (model.nearbyTotal - radio.randomAddressCount).coerceAtLeast(0)
+    return listOf(
+        TechGroup(
+            "What the radio hears",
+            buildList {
+                if (strongest != null) {
+                    add(
+                        TechBlock.Gauge(
+                            "Strongest",
+                            strongest.device.rssi.toFloat(),
+                            TechBands.rssi.first().from,
+                            TechBands.rssi.last().to,
+                            "${strongest.idLineFull} ${strongest.device.rssi} dBm",
+                            TechBands.rssi
+                        )
+                    )
+                }
+                add(
+                    TechBlock.Stats(
+                        buildList {
+                            if (strongest == null) add(TechStat("Strongest", radioTechValue(null)))
+                            add(TechStat("Adverts / s", radio.advertsPerSecondLabel))
+                            add(TechStat("Your devices", model.ownNearby.toString()))
+                            add(TechStat("Connectable devices", radio.connectableCount.toString()))
+                        }
+                    )
+                )
+                add(
+                    TechBlock.Distribution(
+                        "Address rotation",
+                        listOf(
+                            TechBar("Random", radio.randomAddressCount.toFloat(), radio.randomAddressCount.toString()),
+                            TechBar("Other", others.toFloat(), others.toString())
+                        ),
+                        "${radio.randomAddressCount} random of ${model.nearbyTotal} devices"
+                    )
+                )
+                add(bleSummaryChips("Mfr IDs", radio.manufacturerIdSummary))
+                if (radio.manufacturerIdAll.isNotBlank() && radio.manufacturerIdAll != radio.manufacturerIdSummary) {
+                    add(bleSummaryChips("Mfr IDs (all)", radio.manufacturerIdAll))
+                }
+                add(bleSummaryChips("Address types", radio.addressTypeSummary))
+            }
+        ),
+        TechGroup(
+            "How is it scanning?",
+            listOf(
+                TechBlock.Stats(
+                    listOf(
+                        TechStat("Scan mode", bleScanModeLine(settings)),
+                        TechStat("Scan type", if (settings.continuousScan) "Continuous (privileged)" else "Duty-cycled (sideload)"),
+                        TechStat("Base scan window", "${settings.baseWindowSeconds} s"),
+                        TechStat("Base gap between scans", "${settings.baseGapSeconds} s"),
+                        TechStat("BLE scan duration setting", "${settings.bleScanDurationSeconds} s"),
+                        TechStat("Battery mode", radioTechValue(settings.batteryModeName)),
+                        TechStat("Privilege mode", settings.privilegeModeName),
+                        TechStat("Subsystem status", state.bleStatus.toIpcString())
+                    )
+                ),
+                TechBlock.Flags(
+                    listOf(
+                        radioTechGood("BLE scanning enabled", settings.enableBleScanning),
+                        radioTechInfo("Auto battery mode", settings.autoBatteryAdaptive),
+                        radioTechGood("Scanning", state.isScanning)
+                    )
+                ),
+                TechBlock.Stats(
+                    listOf(
+                        TechStat("Total BLE scans", stats.totalBleScans.toString()),
+                        TechStat(
+                            "Last BLE success",
+                            stats.lastBleSuccessTime?.let { UiTimeFormat.format(it, BLE_DATE_TIME_PATTERN) } ?: "Never"
+                        ),
+                        TechStat("Spam window", bleSpamWindowLine())
+                    )
+                )
+            )
+        ),
+        TechGroup(
+            "What it has seen",
+            listOf(
+                TechBlock.Stats(
+                    listOf(
+                        TechStat("BLE devices seen", stats.bleDevicesSeen.toString()),
+                        TechStat("Seen BLE devices (list)", state.seenBleDevices.size.toString()),
+                        TechStat("Seen BLE devices (unique keys)", model.nearbyTotal.toString()),
+                        TechStat("Detections, 24 h (shown, cap $BLE_DETECTIONS_24H_CAP)", state.bleDetections24h.size.toString()),
+                        TechStat("Detections, 24 h (unique ids)", model.detections.size.toString()),
+                        radioTechCount("Tracker detections, 24 h", state.trackerCount24h, TechTone.HIGH),
+                        radioTechCount("Trackers among seen devices", model.trackersNearby, TechTone.HIGH),
+                        TechStat("History buckets", state.history24h.size.toString())
+                    )
+                )
+            )
+        )
+    )
 }
 
 /** The BLE slice of the sensor health state, derived off the main thread. */
