@@ -9,6 +9,7 @@ import com.flockyou.data.model.SignalStrength
 import com.flockyou.data.model.ThreatLevel
 import com.flockyou.privilege.PrivilegeMode
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -42,6 +43,34 @@ class FeasibilityDataTest {
         for (mode in listOf(PrivilegeMode.Sideload, PrivilegeMode.System(), PrivilegeMode.OEM())) {
             val result = FeasibilityData.getProtocolFeasibility(DetectionProtocol.WIFI, mode)
             assertEquals("WiFi should be DEGRADED on $mode", FeasibilityLevel.DEGRADED, result.level)
+        }
+    }
+
+    @Test
+    fun `OEM WiFi text follows whether the image has the monitor service`() {
+        val without = FeasibilityData.getProtocolFeasibility(
+            DetectionProtocol.WIFI, PrivilegeMode.OEM(), wifiMonitorAvailable = false
+        )
+        assertTrue(without.summary.contains("No monitor mode"))
+        assertTrue(without.whatDoesnt.any { it.startsWith("Monitor mode") })
+
+        val with = FeasibilityData.getProtocolFeasibility(
+            DetectionProtocol.WIFI, PrivilegeMode.OEM(), wifiMonitorAvailable = true
+        )
+        assertEquals(FeasibilityLevel.DEGRADED, with.level)
+        assertFalse(with.summary.contains("No monitor mode"))
+        assertTrue(with.summary.contains("has monitor mode"))
+        assertTrue(with.whatWorks.any { it.startsWith("Monitor mode") })
+        assertFalse(with.whatDoesnt.any { it.startsWith("Monitor mode") })
+    }
+
+    @Test
+    fun `the monitor service changes nothing for sideload and system installs`() {
+        for (mode in listOf(PrivilegeMode.Sideload, PrivilegeMode.System())) {
+            assertEquals(
+                FeasibilityData.getProtocolFeasibility(DetectionProtocol.WIFI, mode, wifiMonitorAvailable = false),
+                FeasibilityData.getProtocolFeasibility(DetectionProtocol.WIFI, mode, wifiMonitorAvailable = true)
+            )
         }
     }
 

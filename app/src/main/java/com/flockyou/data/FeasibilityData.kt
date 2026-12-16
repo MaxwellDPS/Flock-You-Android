@@ -4,6 +4,7 @@ import com.flockyou.data.model.Detection
 import com.flockyou.data.model.DetectionProtocol
 import com.flockyou.data.model.DetectionSource
 import com.flockyou.privilege.PrivilegeMode
+import com.flockyou.scanner.monitor.WifiMonitorCapability
 
 /**
  * Feasibility level for a detection protocol or pattern given the current privilege mode.
@@ -44,10 +45,20 @@ object FeasibilityData {
 
     // ==================== PROTOCOL-LEVEL FEASIBILITY ====================
 
-    fun getProtocolFeasibility(protocol: DetectionProtocol, mode: PrivilegeMode): ProtocolFeasibility {
+    /**
+     * [wifiMonitorAvailable]: this image has the WiFi monitor service
+     * (`docs/WIFI_MONITOR_DAEMON.md`). It changes what the OEM WiFi entry says: with the
+     * service, raw frames can be observed, so "no monitor mode" would be wrong.
+     */
+    fun getProtocolFeasibility(
+        protocol: DetectionProtocol,
+        mode: PrivilegeMode,
+        wifiMonitorAvailable: Boolean =
+            WifiMonitorCapability.detect() == WifiMonitorCapability.Status.AVAILABLE
+    ): ProtocolFeasibility {
         return when (protocol) {
             DetectionProtocol.BLUETOOTH_LE -> getBleProtocolFeasibility(mode)
-            DetectionProtocol.WIFI -> getWifiProtocolFeasibility(mode)
+            DetectionProtocol.WIFI -> getWifiProtocolFeasibility(mode, wifiMonitorAvailable)
             DetectionProtocol.CELLULAR -> getCellularProtocolFeasibility(mode)
             DetectionProtocol.GNSS -> getGnssProtocolFeasibility(mode)
             DetectionProtocol.RF -> getRfProtocolFeasibility(mode)
@@ -103,7 +114,7 @@ object FeasibilityData {
         }
     }
 
-    private fun getWifiProtocolFeasibility(mode: PrivilegeMode): ProtocolFeasibility {
+    private fun getWifiProtocolFeasibility(mode: PrivilegeMode, monitorAvailable: Boolean): ProtocolFeasibility {
         return when (mode) {
             is PrivilegeMode.Sideload -> ProtocolFeasibility(
                 level = FeasibilityLevel.DEGRADED,
@@ -136,7 +147,24 @@ object FeasibilityData {
                 ),
                 upgradeNote = "Monitor mode requires custom OS regardless of install mode"
             )
-            is PrivilegeMode.OEM -> ProtocolFeasibility(
+            is PrivilegeMode.OEM -> if (monitorAvailable) ProtocolFeasibility(
+                // Still not "full": raw frames only while WiFi is not connected and the switch is on
+                level = FeasibilityLevel.DEGRADED,
+                summary = "Full scan rate. This system image has monitor mode: with Raw frame capture " +
+                    "switched on, deauth floods and karma responders are seen directly while WiFi is " +
+                    "not connected; otherwise deauth detection is heuristic",
+                whatWorks = listOf(
+                    "Frequent WiFi scanning (10s intervals)",
+                    "Full SSID and MAC pattern matching",
+                    "Evil twin and following network detection",
+                    "Monitor mode (raw 802.11 frames) while WiFi is not connected, if Raw frame capture is switched on"
+                ),
+                whatDoesnt = listOf(
+                    "Raw frames while WiFi is connected or Raw frame capture is off (deauth detection is heuristic then)",
+                    "Channels the phone's radio cannot open in monitor mode"
+                ),
+                upgradeNote = null
+            ) else ProtocolFeasibility(
                 level = FeasibilityLevel.DEGRADED,
                 summary = "Full scan rate. No monitor mode without custom OS - deauth detection remains heuristic",
                 whatWorks = listOf(
