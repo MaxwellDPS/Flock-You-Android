@@ -172,17 +172,20 @@ internal fun BleDetectionHandler.trackForBleSpam(context: BleDetectionContext) {
 
     // Track device name changes from same MAC (Flipper impersonation detection)
     context.deviceName?.let { name ->
-        val nameEvents = deviceNameHistory.computeIfAbsent(context.macAddress) { CopyOnWriteArrayList() }
-        // Only add if name is different from most recent
-        val lastEvent = nameEvents.lastOrNull()
-        if (lastEvent == null || lastEvent.deviceName != name) {
-            nameEvents.add(DeviceNameEvent(
-                timestamp = now,
-                deviceName = name
-            ))
+        // Scan callbacks run concurrently and the spam check prunes these lists too. The
+        // prune, the "is the newest name different" read and the append are done inside
+        // compute() so they are one step per address: a read of the last element after
+        // another thread emptied the list threw ArrayIndexOutOfBoundsException and took
+        // the scanning process down.
+        deviceNameHistory.compute(context.macAddress) { _, existing ->
+            val nameEvents = existing ?: CopyOnWriteArrayList()
+            nameEvents.removeIf { it.timestamp < cutoff }
+            // ArrayList(collection) copies through toArray(), which is atomic here.
+            if (ArrayList(nameEvents).lastOrNull()?.deviceName != name) {
+                nameEvents.add(DeviceNameEvent(timestamp = now, deviceName = name))
+            }
+            nameEvents
         }
-        // Prune old events
-        nameEvents.removeIf { it.timestamp < cutoff }
     }
 }
 
@@ -281,13 +284,20 @@ internal fun BleDetectionHandler.checkBleSpamAttackLocked(context: BleDetectionC
     // Check for rapid device name changes (Flipper impersonation)
     // Entries are only pruned when the same MAC is seen again, so apply the window here
     // too; otherwise a MAC that cycled names once and left would re-alert forever.
-    for ((mac, allNameEvents) in deviceNameHistory) {
-        allNameEvents.removeIf { it.timestamp < spamCutoff }
-        if (allNameEvents.isEmpty()) {
-            deviceNameHistory.remove(mac, allNameEvents)
-            continue
+    for (mac in deviceNameHistory.keys) {
+        // Prune and copy in one step per address (see trackForBleSpam): a plain toList()
+        // reads the size and then the element, and can be overtaken by a prune in between.
+        var nameEvents: List<DeviceNameEvent> = emptyList()
+        deviceNameHistory.computeIfPresent(mac) { _, allNameEvents ->
+            allNameEvents.removeIf { it.timestamp < spamCutoff }
+            if (allNameEvents.isEmpty()) {
+                null
+            } else {
+                nameEvents = ArrayList(allNameEvents)
+                allNameEvents
+            }
         }
-        val nameEvents: List<DeviceNameEvent> = allNameEvents.toList()
+        if (nameEvents.isEmpty()) continue
         if (nameEvents.size >= DEVICE_NAME_CHANGE_THRESHOLD) {
             val uniqueNames = nameEvents.map { it.deviceName }.toSet().size
             if (uniqueNames >= DEVICE_NAME_CHANGE_THRESHOLD) {
