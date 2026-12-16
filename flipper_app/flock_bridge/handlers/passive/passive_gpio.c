@@ -40,11 +40,17 @@
  * function 14, STM32WB55 pin data: LPTIM2_IN1 on PB1 / PC0 / PD12; PC3 is
  * LPTIM2_ETR, a trigger, not a counting input). The pins no probe uses (PA4,
  * PA6, PA7, PB2, PB3) have no free counter behind them.
- *   The clash is handled like this: config messages and probes are dispatched
- * one at a time, so the two never start together. If a Wiegand probe runs
- * while the listener is on, the probe takes the pin (output, then analog);
- * the listener notices, discards that window, never touches the pin while it
- * is an output, and takes it back as an input once the probe has released it.
+ *   The clash is handled by refusal, in both directions. Config messages
+ * and probes are dispatched one at a time (app->dispatch_mutex) and the
+ * Wiegand probe is synchronous, so the two can never start together:
+ *  - the Wiegand probe refuses (error "busy") while this listener runs
+ *    (flock_passive_gpio_is_listening());
+ *  - this listener refuses ("busy") while PC0 is an output, i.e. while
+ *    anything is driving it.
+ * As a second line of defence the measurement thread still watches the pin:
+ * should something re-configure it anyway, that window is discarded, the pin
+ * is never touched while it is an output, and it is taken back as an input
+ * once it has been released to analog.
  * The ext-radio UART (pins 13 / 14), the Ghost Car and MagSpoof pin (PC3) and
  * the iButton pin are not involved.
  *
@@ -75,8 +81,8 @@
  *
  * Replies:
  *   listening   measuring (a second enable only updates the window)
- *   busy        LPTIM2 is in use (PWM on PA4), or PC0 is being driven by a
- *               probe right now
+ *   busy        LPTIM2 is in use (PWM on PA4), or PC0 is being driven (a
+ *               Wiegand replay in progress)
  *   hardware missing  the measurement thread could not be created
  *   stopped     answer to a stop; always succeeds
  * Stopping joins the thread, resets and unclocks LPTIM2 (there is no
@@ -294,6 +300,10 @@ static void loop_stop(void) {
 
     furi_hal_power_insomnia_exit();
     FURI_LOG_I(TAG, "Loop listener stopped");
+}
+
+bool flock_passive_gpio_is_listening(void) {
+    return loop_thread != NULL;
 }
 
 uint8_t flock_passive_gpio_config(FlockBridgeApp* app, bool enable, uint16_t window_ms) {

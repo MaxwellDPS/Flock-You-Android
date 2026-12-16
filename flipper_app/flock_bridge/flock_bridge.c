@@ -7,6 +7,7 @@
 
 #include "flock_bridge_app.h"
 #include "handlers/handlers.h"
+#include "handlers/passive/passive.h"
 #include "helpers/bt_serial.h"
 #include "helpers/wips_engine.h"
 #include "helpers/external_radio.h"
@@ -76,6 +77,37 @@ static bool flock_bridge_custom_event_callback(void* context, uint32_t event);
 // Bluetooth Connection State Callback
 // ============================================================================
 
+// The passive listeners are stopped when the last link to the phone goes away
+// (handlers/passive/passive.h). Not from the link callbacks themselves: those
+// run on the BT service thread, the USB CDC RX thread, or on whichever thread
+// pauses BT serial - the scheduler thread among them, which may hold the radio
+// control lock that the Sub-GHz stop takes, while the loop and nRF24 stops
+// join a thread and wait for the radio board. The callbacks only post an
+// event; flock_bridge_custom_event_callback() does the work on the main thread.
+static void flock_bridge_link_lost_check(FlockBridgeApp* app) {
+    furi_mutex_acquire(app->mutex, FuriWaitForever);
+    bool any_link = app->usb_connected || app->bt_connected;
+    furi_mutex_release(app->mutex);
+    if (!any_link && app->view_dispatcher) {
+        view_dispatcher_send_custom_event(app->view_dispatcher, FlockBridgeEventLinkLost);
+    }
+}
+
+// Main thread. If a message handler is still running (a probe in progress)
+// the event is posted again, so the GUI is not blocked for the whole probe.
+static void flock_bridge_handle_link_lost(FlockBridgeApp* app) {
+    if (furi_mutex_acquire(app->dispatch_mutex, 100) != FuriStatusOk) {
+        view_dispatcher_send_custom_event(app->view_dispatcher, FlockBridgeEventLinkLost);
+        return;
+    }
+    // A link that came back in the meantime changes nothing: the phone treats
+    // every listener as stopped when it loses the Flipper and starts what it
+    // wants again.
+    FURI_LOG_I(TAG, "Link lost: stopping passive listeners");
+    flock_passive_stop_all(app);
+    furi_mutex_release(app->dispatch_mutex);
+}
+
 // Called from the BT service thread (or from whoever pauses/resumes BT serial).
 
 static void flock_bridge_bt_state_changed(void* context, bool connected) {
@@ -86,7 +118,10 @@ static void flock_bridge_bt_state_changed(void* context, bool connected) {
     flock_bridge_link_state_changed(app, FlockConnectionBluetooth, connected);
     // The arm switch was set for the client that was connected then: a link
     // going away ends it, so another client cannot use the rest of the window.
-    if (!connected) flock_bridge_probes_disarm(app);
+    if (!connected) {
+        flock_bridge_probes_disarm(app);
+        flock_bridge_link_lost_check(app);
+    }
     notification_message(
         app->notifications, connected ? &sequence_blink_green_100 : &sequence_blink_red_100);
 }
@@ -108,7 +143,10 @@ static void flock_bridge_usb_state_changed(void* context, bool connected) {
     flock_bridge_link_state_changed(app, FlockConnectionUsb, connected);
     // The arm switch was set for the client that was connected then: a link
     // going away ends it, so another client cannot use the rest of the window.
-    if (!connected) flock_bridge_probes_disarm(app);
+    if (!connected) {
+        flock_bridge_probes_disarm(app);
+        flock_bridge_link_lost_check(app);
+    }
     notification_message(
         app->notifications, connected ? &sequence_blink_green_100 : &sequence_blink_red_100);
 }
@@ -443,6 +481,12 @@ void flock_bridge_app_free(FlockBridgeApp* app) {
         flock_bt_serial_stop(app->bt_serial);
     }
 
+    // 1b. Stop the passive listeners while the scheduler and the radio board
+    //     are still there to be told: the loop listener owns a thread, LPTIM2,
+    //     PC0 and a sleep inhibit that nothing below would release. No
+    //     handler runs any more, so nothing can start one again.
+    flock_passive_stop_all(app);
+
     // 2. Stop the scheduler, then the external radio worker (it dispatches
     //    frames into the scheduler's router). No detection callback runs
     //    after this.
@@ -543,6 +587,10 @@ bool flock_bridge_navigation_event_callback(void* context) {
 
 static bool flock_bridge_custom_event_callback(void* context, uint32_t event) {
     FlockBridgeApp* app = context;
+    if (event == FlockBridgeEventLinkLost) {
+        flock_bridge_handle_link_lost(app);
+        return true;
+    }
     return scene_manager_handle_custom_event(app->scene_manager, event);
 }
 

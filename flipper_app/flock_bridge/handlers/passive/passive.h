@@ -45,7 +45,17 @@ void flock_passive_send_status(
 
 /**
  * Stop every passive listener and return the radios to normal scanning.
- * Called when the app shuts down; sends nothing to the phone.
+ * Sends nothing to the phone. Called
+ *  - when the last link to the phone is lost: nobody is left to hear a
+ *    listener, and the loop listener holds a thread, LPTIM2 and a sleep
+ *    inhibit. The link callbacks only post FlockBridgeEventLinkLost; the
+ *    call is made from the app's main (view dispatcher) thread, holding
+ *    app->dispatch_mutex, see flock_bridge.c;
+ *  - when the app exits, before the scanners are stopped and freed.
+ * The caller must not hold app->mutex (backends take the radio control lock,
+ * and the loop thread takes app->mutex to send), and no config handler may
+ * run at the same time (hold app->dispatch_mutex, or have the RX threads
+ * joined). Can take about a second: the nRF24 stop waits for the board's ACK.
  */
 void flock_passive_stop_all(FlockBridgeApp* app);
 
@@ -65,6 +75,13 @@ uint8_t flock_passive_nrf24_config(FlockBridgeApp* app, bool enable);
 
 /** passive_gpio.c - inductive-loop frequency measurement (0x23). window_ms is already 100-2000. */
 uint8_t flock_passive_gpio_config(FlockBridgeApp* app, bool enable, uint16_t window_ms);
+
+/**
+ * passive_gpio.c - true while the loop listener runs, i.e. while it owns PC0.
+ * The Wiegand probe (D0 = PC0) refuses to transmit while this is true. Call
+ * from the message dispatcher (it serialises probes and listener configs).
+ */
+bool flock_passive_gpio_is_listening(void);
 
 /** passive_nfc.c - ISO 15693 UID reporting (0x24). */
 uint8_t flock_passive_nfc_config(FlockBridgeApp* app, bool enable);
