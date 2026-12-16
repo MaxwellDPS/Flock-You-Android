@@ -212,6 +212,35 @@ internal object ShannonNoDataWatch {
 }
 
 /**
+ * Keeps a started session delivering. The modem answers an item selection with what it has
+ * logged and then goes silent (see [com.flockyou.shannon.sdm.SdmCommands.refreshSequence]), so
+ * a session this app started writes the selections again whenever no byte has arrived for
+ * [REFRESH_AFTER_MS]. Every selection is acknowledged, so a refresh that brings no byte at all
+ * means the session is gone: after [MAX_UNANSWERED] of those in a row the session is closed and
+ * started again, and is no longer reported as active.
+ */
+internal object ShannonStreamRefresh {
+    /** Silence after which the selections are written again; also the longest a NAS message waits. */
+    const val REFRESH_AFTER_MS = 10_000L
+
+    /** Refreshes in a row without a single byte after which the session is restarted. */
+    const val MAX_UNANSWERED = 6
+
+    enum class Action { NONE, REFRESH, RESTART }
+
+    /**
+     * @param silentForMs time since the last byte
+     * @param sinceRefreshMs time since the last refresh (or since the session was started)
+     * @param unanswered refreshes written since the last byte
+     */
+    fun action(silentForMs: Long, sinceRefreshMs: Long, unanswered: Int): Action = when {
+        silentForMs < REFRESH_AFTER_MS || sinceRefreshMs < REFRESH_AFTER_MS -> Action.NONE
+        unanswered >= MAX_UNANSWERED -> Action.RESTART
+        else -> Action.REFRESH
+    }
+}
+
+/**
  * Periodic progress line of an open diagnostic session, at warning level so release builds
  * show it. Every minute for the first [FAST_LINES] lines after the monitor starts, then every
  * [SLOW_INTERVAL_MS], so a long-running service does not fill the log.
@@ -231,9 +260,10 @@ internal object ShannonHeartbeat {
         bytes: Long,
         framesDecoded: Long,
         framesCorrupt: Long,
-        emptyReads: Long
+        emptyReads: Long,
+        refreshes: Long = 0L
     ): String = "SDM session open ${openForMs / 1000}s: access=$access sessionStarted=$sessionStarted " +
-        "bytes=$bytes frames=$framesDecoded corrupt=$framesCorrupt emptyReads=$emptyReads"
+        "bytes=$bytes frames=$framesDecoded corrupt=$framesCorrupt emptyReads=$emptyReads refreshes=$refreshes"
 
     /** The first bytes of a read as hex: a frame's header, never more than [HEAD_BYTES]. */
     fun hexHead(buffer: ByteArray, length: Int): String =
