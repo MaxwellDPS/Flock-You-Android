@@ -50,6 +50,7 @@ SOURCES = \
 	scanners/subghz/subghz_decoder.c \
 	scanners/subghz/subghz_profiles.c \
 	scanners/subghz/subghz_activity.c \
+	scanners/subghz/subghz_activity_stats.c \
 	scanners/subghz/protocols/flock_subghz_protocols.c \
 	scanners/wifi/wifi_scanner.c \
 	scanners/wifi/wifi_deauth_detect.c \
@@ -77,6 +78,7 @@ HEADERS = \
 	scanners/subghz/subghz_internal.h \
 	scanners/subghz/subghz_profiles.h \
 	scanners/subghz/subghz_activity.h \
+	scanners/subghz/subghz_activity_stats.h \
 	scanners/subghz/protocols/flock_subghz_protocols.h \
 	scanners/wifi/wifi_scanner.h \
 	scanners/wifi/wifi_scanner_internal.h \

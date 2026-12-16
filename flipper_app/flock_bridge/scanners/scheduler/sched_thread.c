@@ -284,9 +284,10 @@ static void sched_apply_subghz_profile(DetectionScheduler* scheduler, uint32_t* 
             } else {
                 uint32_t freq = subghz_scanner_get_frequency(scanner);
                 if (activity) {
+                    // Fresh tick: the window starts after the retune
                     subghz_activity_begin(
                         scheduler->subghz_activity, profile->probe_type, freq,
-                        profile->activity_threshold_dbm, now);
+                        profile->activity_threshold_dbm, furi_get_tick());
                 }
                 if (scheduler->ext_subghz_rx_active && scheduler->external_radio) {
                     sched_ext_subghz_send_freq(scheduler, freq);
@@ -523,8 +524,10 @@ int32_t scheduler_thread_func(void* context) {
                     // window. Close it before the radio is retuned; it is
                     // reported below, outside the lock.
                     if (activity_mode) {
+                        // Fresh tick, not the loop's: the locks above may
+                        // have been waited for
                         activity_report = subghz_activity_end(
-                            scheduler->subghz_activity, now, &activity_record);
+                            scheduler->subghz_activity, furi_get_tick(), &activity_record);
                     }
 
                     // Find next valid frequency (skip invalid ones)
@@ -593,7 +596,7 @@ int32_t scheduler_thread_func(void* context) {
                             profile->probe_type,
                             subghz_scanner_get_frequency(scheduler->subghz_internal),
                             profile->activity_threshold_dbm,
-                            now);
+                            furi_get_tick());
                     }
 
                     hopped = found_valid;
