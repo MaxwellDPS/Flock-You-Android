@@ -50,6 +50,7 @@ import com.flockyou.ui.components.sensor.SensorHourBucket
 import com.flockyou.ui.components.sensor.sensorSection
 import com.flockyou.ui.components.sensor.sensorSectionHeader
 import com.flockyou.ui.components.toColor
+import com.flockyou.ui.components.viz.TechBlockView
 import com.flockyou.ui.theme.FlockTheme
 import com.flockyou.ui.theme.tintedContainer
 import kotlinx.coroutines.flow.StateFlow
@@ -210,9 +211,8 @@ private fun SatelliteProviderCard(state: SatelliteConnectionState, advanced: Boo
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = FlockTheme.spacing.sm)
             )
-            satTypicalProviderRows(state.provider).forEach { (label, value) ->
-                KeyValueRow(label = "$label (typical, not measured)", value = value)
-            }
+            val typical = remember(state.provider) { satTypicalProviderBlock(state.provider) }
+            TechBlockView(typical)
         }
     }
 }
@@ -282,15 +282,13 @@ private fun SatelliteHistoryRowCard(row: SatelliteHistoryRow, advanced: Boolean)
             )
         }
         if (advanced) {
-            KeyValueRow(label = "timestamp", value = event.timestamp.toString())
-            KeyValueRow(label = "connectionType", value = event.connectionType.name)
-            KeyValueRow(label = "networkName", value = event.networkName ?: "null")
-            KeyValueRow(label = "wasExpected", value = event.wasExpected.toString())
-            KeyValueRow(
-                label = "terrestrialSignalAtSwitch",
-                value = event.terrestrialSignalAtSwitch?.let { "$it dBm" } ?: "null"
-            )
-            KeyValueRow(label = "duration", value = event.duration?.let { satDurationText(it) } ?: "null")
+            val blocks = remember(event) { satHistoryEventBlocks(event) }
+            Column(
+                modifier = Modifier.padding(top = FlockTheme.spacing.sm),
+                verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
+            ) {
+                blocks.forEach { TechBlockView(it) }
+            }
         }
     }
 }

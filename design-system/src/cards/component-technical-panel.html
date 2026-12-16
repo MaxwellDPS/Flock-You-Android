@@ -1,0 +1,70 @@
+<!-- card
+group: Components
+title: Technical panel
+description: TechGroups(groups) in ui/components/viz/TechViz.kt, built from the pure model in viz/TechModel.kt. Advanced-mode technical data drawn as banded gauges, flag chips, chains, tiles and diverging bars instead of label/value walls. Used by the detection detail screen and the enriched-analysis panel.
+height: 1180
+-->
+<p class="ds-label">Groups answer one question each. Every value keeps its word: band name, flag label, unit.</p>
+<div class="card pad">
+  <div class="tv-group">
+    <div class="t-title-small">Cell-site simulator assessment</div>
+    <div>
+      <div class="tv-head t-label-medium"><span>IMSI catcher score</span><b class="t-data-medium sev-high sev-text">81/100</b><span class="sev-high sev-text">&middot; High</span></div>
+      <div class="tv-track">
+        <div class="tv-band" style="--c:var(--fy-threat-low-accent);flex:40"></div>
+        <div class="tv-band" style="--c:var(--fy-threat-medium-accent);flex:30"></div>
+        <div class="tv-band on" style="--c:var(--fy-threat-high-accent);flex:30"></div>
+        <div class="tv-mark" style="left:81%"></div>
+      </div>
+      <div class="tv-bands"><span style="flex:40">Low</span><span style="flex:30">Elevated</span><span class="on" style="flex:30;--c:var(--fy-threat-high-text)">High</span></div>
+    </div>
+  </div>
+  <div class="tv-group">
+    <div class="t-title-small">Encryption</div>
+    <div class="t-label-medium muted">Encryption chain</div>
+    <div class="tv-chain"><span>5G</span><i>&rarr;</i><span>4G</span><i>&rarr;</i><span class="last" style="--c:var(--fy-threat-high-text)">2G</span></div>
+    <div class="tv-tiles">
+      <div class="tv-tile" style="--c:var(--fy-threat-high-text)"><b>Weak</b><span>Current encryption</span></div>
+      <div class="tv-tile"><b>Strong</b><span>Previous encryption</span></div>
+    </div>
+    <div class="tv-flags">
+      <span class="tv-flag on" style="--c:var(--fy-threat-high-text)">&#9888; Encryption downgraded</span>
+      <span class="tv-flag on" style="--c:var(--fy-threat-high-text)">&#9888; Downgrade with new tower</span>
+      <span class="tv-flag on" style="--c:var(--fy-status-active)">&#10003; In familiar area</span>
+      <span class="tv-flag off">&minus; Roaming</span>
+      <span class="tv-flag off">&minus; Operator changed</span>
+    </div>
+  </div>
+  <div class="tv-group">
+    <div class="t-title-small">Signal</div>
+    <div>
+      <div class="tv-head t-label-medium"><span>RSSI</span><b class="t-data-medium" style="color:var(--fy-signal-good)">-58 dBm</b><span style="color:var(--fy-signal-good)">&middot; Good</span></div>
+      <div class="tv-track">
+        <div class="tv-band" style="--c:var(--fy-signal-very-weak);flex:20"></div>
+        <div class="tv-band" style="--c:var(--fy-signal-weak);flex:10"></div>
+        <div class="tv-band" style="--c:var(--fy-signal-medium);flex:10"></div>
+        <div class="tv-band on" style="--c:var(--fy-signal-good);flex:10"></div>
+        <div class="tv-band" style="--c:var(--fy-signal-excellent);flex:20"></div>
+        <div class="tv-mark" style="left:60%"></div>
+      </div>
+      <div class="tv-bands"><span style="flex:20">Very weak</span><span style="flex:10">Weak</span><span style="flex:10">Medium</span><span class="on" style="flex:10;--c:var(--fy-signal-good)">Good</span><span style="flex:20">Excellent</span></div>
+    </div>
+    <div>
+      <div class="tv-head t-body-medium"><span style="color:var(--fy-on-surface)">Signal confidence</span><b class="t-data-medium" style="color:var(--fy-threat-info-text)">+5%</b></div>
+      <div class="tv-div" style="--c:var(--fy-threat-info-accent)"><i style="left:50%;width:12.5%"></i></div>
+      <div class="t-body-small muted">Good signal at -58 dBm</div>
+    </div>
+  </div>
+</div>
+<h3 class="ds-sub">Blocks</h3>
+<table class="tok compact"><tbody>
+  <tr><td>Gauge</td><td>value on a scale of bands (<code>TechBands</code>: threatScore, risk, falsePositive, trust, rssi, cellularDbm, cn0); the band holding the value is full strength, the rest at <code>opacity.tint</code>; marker in onSurface; band words under the track, hidden (never clipped) when they do not fit</td></tr>
+  <tr><td>Flags</td><td>yes/no chips: set ones first, tinted in their tone (threat accent with Warning, statusActive with CheckCircle for reassuring, info with Info); unset ones outlined, onSurfaceVariant, Remove icon</td></tr>
+  <tr><td>Chain</td><td>ordered steps joined by arrows; the last (current) step carries the tone</td></tr>
+  <tr><td>Stats</td><td>tiles on surfaceVariant: value in mono, label in labelSmall</td></tr>
+  <tr><td>Contributions</td><td>signed adjustments either side of zero: a raise in the info tone, a cut muted; the signed value and a note always written</td></tr>
+  <tr><td>Distribution, Span, Note, Bullets</td><td>bars relative to the largest value; first/last on a line; prose on an inset with a tone stripe; indicator lines with tone dots</td></tr>
+  <tr><td>Fields</td><td><code>KeyValueRow</code>, only for exact identifiers (MAC, IDs, Unix times)</td></tr>
+  <tr><td>Accessibility</td><td>one node per block, read as "label, value, band"; colour is never the only cue</td></tr>
+  <tr><td>No data lost</td><td>every block flattens to label/value pairs (<code>entries()</code>); tests check each panel shows every value of the old row list</td></tr>
+</tbody></table>

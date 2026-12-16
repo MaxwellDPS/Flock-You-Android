@@ -26,6 +26,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import com.flockyou.data.model.ThreatLevel
 import com.flockyou.detection.tpms.TpmsOwnership
+import com.flockyou.detection.tpms.TpmsSensorRecord
 import com.flockyou.detection.tpms.TpmsSensorView
 import com.flockyou.detection.tpms.TpmsUiState
 import com.flockyou.ui.components.KeyValueRow
@@ -36,6 +37,13 @@ import com.flockyou.ui.components.ThreatBadge
 import com.flockyou.ui.components.expandableSemantics
 import com.flockyou.ui.components.sensor.diagnosticsTime
 import com.flockyou.ui.components.toTextColor
+import com.flockyou.ui.components.viz.TechBands
+import com.flockyou.ui.components.viz.TechBlock
+import com.flockyou.ui.components.viz.TechFlag
+import com.flockyou.ui.components.viz.TechGroup
+import com.flockyou.ui.components.viz.TechGroups
+import com.flockyou.ui.components.viz.TechStat
+import com.flockyou.ui.components.viz.TechTone
 import com.flockyou.ui.theme.FlockTheme
 import java.time.Instant
 import java.time.ZoneId
@@ -135,12 +143,19 @@ private fun TpmsSummaryCard(state: TpmsUiState) {
                 )
             }
             TechnicalDetailsSection { advanced ->
-                KeyValueRow(label = "Trips observed", value = state.tripsObserved.toString())
-                KeyValueRow(label = "Frames received", value = state.framesReceived.toString())
-                KeyValueRow(label = "Has location", value = if (state.hasLocation) "Yes" else "No")
                 if (advanced) {
-                    KeyValueRow(label = "Detection enabled", value = if (state.enabled) "Yes" else "No")
-                    RawFieldsSection(obj = state, title = "All TPMS fields", excludeKeys = setOf("sensors"))
+                    val groups = remember(state) { tpmsSummaryGroups(state) }
+                    TechGroups(groups)
+                    RawFieldsSection(
+                        obj = state,
+                        title = "All TPMS fields",
+                        excludeKeys = setOf("sensors"),
+                        initiallyExpanded = false
+                    )
+                } else {
+                    KeyValueRow(label = "Trips observed", value = state.tripsObserved.toString())
+                    KeyValueRow(label = "Frames received", value = state.framesReceived.toString())
+                    KeyValueRow(label = "Has location", value = if (state.hasLocation) "Yes" else "No")
                 }
             }
         }
@@ -244,24 +259,93 @@ private fun TpmsSensorRow(
         }
 
         TechnicalDetailsSection { advanced ->
-            KeyValueRow(label = "Protocol", value = record.protocol)
-            KeyValueRow(label = "Frequency", value = "%.2f MHz".format(Locale.US, record.frequencyHz / 1_000_000.0))
-            KeyValueRow(label = "Last pressure", value = record.lastPressureKpa?.let { "%.0f kPa".format(Locale.US, it) })
-            KeyValueRow(label = "Last temperature", value = record.lastTemperatureC?.let { "%.0f °C".format(Locale.US, it) })
             if (advanced) {
-                KeyValueRow(label = "Last RSSI", value = "${record.lastRssi} dBm")
-                KeyValueRow(label = "First seen", value = diagnosticsTime(record.firstSeen))
-                KeyValueRow(label = "Last seen", value = diagnosticsTime(record.lastSeen))
-                KeyValueRow(label = "Ownership", value = sensor.ownership.name)
-                KeyValueRow(label = "Score", value = "${assessment.score}/100")
-                KeyValueRow(label = "Threat level", value = assessment.threatLevel.name)
-                KeyValueRow(label = "Encounters", value = assessment.episodes.toString())
-                KeyValueRow(label = "Days heard", value = assessment.days.toString())
-                KeyValueRow(label = "Reasons", value = assessment.reasons.joinToString("\n"), mono = false)
-                RawFieldsSection(obj = sensor, title = "All sensor fields")
+                val groups = remember(sensor) { tpmsSensorGroups(sensor) }
+                TechGroups(groups)
+                RawFieldsSection(obj = sensor, title = "All sensor fields", initiallyExpanded = false)
+            } else {
+                tpmsSensorRows(record).forEach { (label, value) -> KeyValueRow(label = label, value = value) }
             }
         }
     }
+}
+
+/** Frequency and last readings of a sensor: the simple-mode rows (and part of the advanced groups' contract). */
+internal fun tpmsSensorRows(record: TpmsSensorRecord): List<Pair<String, String?>> = listOf(
+    "Protocol" to record.protocol,
+    "Frequency" to "%.2f MHz".format(Locale.US, record.frequencyHz / 1_000_000.0),
+    "Last pressure" to record.lastPressureKpa?.let { "%.0f kPa".format(Locale.US, it) },
+    "Last temperature" to record.lastTemperatureC?.let { "%.0f °C".format(Locale.US, it) }
+)
+
+/** Advanced summary: what the TPMS monitor has heard, and whether it can judge following. */
+internal fun tpmsSummaryGroups(state: TpmsUiState): List<TechGroup> = listOf(
+    TechGroup(
+        "What the monitor has heard",
+        listOf(
+            TechBlock.Stats(
+                listOf(
+                    TechStat("Trips observed", state.tripsObserved.toString()),
+                    TechStat("Frames received", state.framesReceived.toString())
+                )
+            ),
+            TechBlock.Flags(
+                listOf(
+                    TechFlag("Has location", state.hasLocation, TechTone.GOOD),
+                    TechFlag("Detection enabled", state.enabled, TechTone.GOOD)
+                )
+            )
+        )
+    )
+)
+
+/**
+ * Advanced Technical details of one sensor: its readings and signal, when it was heard, and whether it is
+ * following you (score on the risk bands, threat level, encounters, days, reasons). Holds every row the former
+ * key/value list showed (TpmsTechGroupsTest).
+ */
+internal fun tpmsSensorGroups(sensor: TpmsSensorView): List<TechGroup> {
+    val record = sensor.record
+    val assessment = sensor.assessment
+    val tone = assessment.threatLevel.techTone()
+    return listOf(
+        TechGroup(
+            "Sensor",
+            listOf(
+                TechBlock.Stats(tpmsSensorRows(record).map { (label, value) -> TechStat(label, radioTechValue(value)) }),
+                TechBlock.Gauge(
+                    "Last RSSI",
+                    record.lastRssi.toFloat(),
+                    TechBands.rssi.first().from,
+                    TechBands.rssi.last().to,
+                    "${record.lastRssi} dBm",
+                    TechBands.rssi
+                ),
+                TechBlock.Span(
+                    "First seen",
+                    radioTechValue(diagnosticsTime(record.firstSeen)),
+                    "Last seen",
+                    radioTechValue(diagnosticsTime(record.lastSeen)),
+                    sightingSpanText(record.firstSeen, record.lastSeen)
+                )
+            )
+        ),
+        TechGroup(
+            "Is it following you?",
+            listOf(
+                TechBlock.Gauge("Score", assessment.score.toFloat(), 0f, 100f, "${assessment.score}/100", TechBands.risk),
+                TechBlock.Stats(
+                    listOf(
+                        TechStat("Threat level", assessment.threatLevel.name, tone),
+                        TechStat("Ownership", sensor.ownership.name),
+                        TechStat("Encounters", assessment.episodes.toString()),
+                        TechStat("Days heard", assessment.days.toString())
+                    )
+                ),
+                TechBlock.Bullets("Reasons", assessment.reasons, if (assessment.isFollowing) tone else TechTone.NEUTRAL)
+            )
+        )
+    )
 }
 
 /** Locale short date + time; immutable and thread-safe. */

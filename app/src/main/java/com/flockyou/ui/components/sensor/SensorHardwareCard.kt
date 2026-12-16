@@ -34,13 +34,14 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flockyou.config.OemFeatureFlags
 import com.flockyou.scanner.esp.EspBoardStatus
 import com.flockyou.scanner.esp.EspSnifferStatus
-import com.flockyou.ui.components.KeyValueRow
 import com.flockyou.ui.components.LocalAdvancedMode
 import com.flockyou.ui.components.RawFieldsSection
 import com.flockyou.ui.components.StatusChip
 import com.flockyou.ui.components.StatusTone
 import com.flockyou.ui.components.headingSemantics
+import com.flockyou.ui.components.viz.TechGroupView
 import com.flockyou.ui.screens.HardwareState
+import com.flockyou.ui.screens.espBoardTechGroup
 import com.flockyou.ui.theme.FlockTheme
 import com.flockyou.ui.theme.FlockYouTheme
 import kotlinx.coroutines.flow.Flow
@@ -180,13 +181,9 @@ fun SensorHardwareCard(
                     boards.other.forEach { board -> BoardRow(board = board, advanced = true) }
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                KeyValueRow(label = "Sniffer running", value = if (status.running) "Yes" else "No")
-                KeyValueRow(label = "Boards", value = status.boards.size.toString())
-                KeyValueRow(
-                    label = "Waiting for USB permission",
-                    value = if (status.waitingForPermission) "Yes" else "No"
-                )
-                RawFieldsSection(obj = status, title = "All sniffer fields")
+                val summary = remember(status) { sensorHardwareSummaryTechGroup(status) }
+                TechGroupView(summary)
+                RawFieldsSection(obj = status, title = "All sniffer fields", initiallyExpanded = false)
             }
         }
     }
@@ -203,10 +200,10 @@ private fun BoardRow(board: EspBoardStatus, advanced: Boolean) {
             chip = boardChip(board)
         )
         if (advanced) {
-            KeyValueRow(label = "Port", value = board.port)
-            KeyValueRow(label = "Firmware", value = board.firmware)
-            KeyValueRow(label = "Records received", value = board.recordsReceived.toString())
-            KeyValueRow(label = "Records dropped", value = board.recordsDropped.toString())
+            val details = remember(board) {
+                espBoardTechGroup(board.port, board.firmware, board.recordsReceived, board.recordsDropped)
+            }
+            TechGroupView(details)
         }
     }
 }

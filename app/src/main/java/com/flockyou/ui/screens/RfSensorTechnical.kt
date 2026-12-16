@@ -27,8 +27,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flockyou.R
 import com.flockyou.monitoring.ScannerThreadingMonitor
 import com.flockyou.service.DetectorHealthStatus
-import com.flockyou.scanner.flipper.FlipperClient
-import com.flockyou.scanner.flipper.FlipperConnectionState
 import com.flockyou.scanner.flipper.ScanSchedulerStatus
 import com.flockyou.service.RfSignalAnalyzer
 import com.flockyou.ui.components.LocalAdvancedMode
@@ -41,13 +39,12 @@ import com.flockyou.ui.components.color
 import com.flockyou.ui.components.flattenRawFields
 import com.flockyou.ui.components.headingSemantics
 import com.flockyou.ui.components.sensor.SensorDiagnosticsSection
-import com.flockyou.ui.components.sensor.diagnosticsTime
 import com.flockyou.ui.components.sensor.icon
+import com.flockyou.ui.components.viz.TechGroups
 import com.flockyou.ui.theme.FlockTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
-import java.util.Locale
 
 /*
  * Screen-level "Technical details" of the RF sensor screen: Flipper link, sub-GHz scanner, RF environment (noise,
@@ -77,21 +74,48 @@ internal fun RfScreenTechnicalDetails(
         subtitle = if (advancedMode) null else "Advanced mode shows all",
         badge = if (advancedMode) "ADVANCED" else null
     ) { advanced ->
-        if (flipper != null) {
-            RfTechSubheading("Flipper link")
-            FlipperLinkRows(flipper, advanced)
-            RfTechSubheading("Sub-GHz scanner")
-            SubGhzScannerRows(flipper.subGhzActivity, flipper.flipper.scanSchedulerStatus, advanced)
-        }
-        if (rfStatus != null) {
-            RfTechSubheading("Radio environment (Wi-Fi scans)")
-            RfEnvironmentRows(rfStatus)
-            if (advanced) RawFieldsSection(obj = rfStatus, title = "All RF status fields")
+        if (advanced) {
+            RfAdvancedTechnicalDetails(rfStatus, flipper, snapshots)
         } else {
-            KeyValueRow(label = "Radio environment", value = "No RF scan yet", mono = false)
+            if (flipper != null) {
+                RfTechSubheading("Flipper link")
+                FlipperLinkRows(flipper)
+                RfTechSubheading("Sub-GHz scanner")
+                SubGhzScannerRows(flipper.subGhzActivity, flipper.flipper.scanSchedulerStatus)
+            }
+            if (rfStatus != null) {
+                RfTechSubheading("Radio environment (Wi-Fi scans)")
+                RfEnvironmentRows(rfStatus)
+            } else {
+                KeyValueRow(label = "Radio environment", value = RF_NO_SCAN_YET, mono = false)
+            }
         }
-        if (advanced) RfScanSnapshots(snapshots)
     }
+}
+
+/** Advanced: the visual groups, then every raw field folded (latest sub-GHz status, RF status, scan snapshots). */
+@Composable
+private fun RfAdvancedTechnicalDetails(
+    rfStatus: RfSignalAnalyzer.RfEnvironmentStatus?,
+    flipper: FlipperSensorTabState?,
+    snapshots: List<RfSignalAnalyzer.RfSnapshot>
+) {
+    val input = flipper?.let {
+        RfFlipperTechInput(
+            flipper = it.flipper,
+            isInstalling = it.isInstalling,
+            installProgress = it.installProgress,
+            subGhz = it.subGhzActivity
+        )
+    }
+    val groups = remember(rfStatus, input) { rfScreenTechGroups(rfStatus, input) }
+    TechGroups(groups)
+    val latest = flipper?.subGhzActivity?.latest
+    if (latest != null) {
+        RawFieldsSection(obj = latest, title = "Latest sub-GHz scanner status (raw)", initiallyExpanded = false)
+    }
+    if (rfStatus != null) RawFieldsSection(obj = rfStatus, title = "All RF status fields", initiallyExpanded = false)
+    RfScanSnapshots(snapshots)
 }
 
 /** One flattened snapshot: stable key, section title and every field (including its HiddenNetworkAnalysis). */
@@ -131,7 +155,7 @@ private fun RfScanSnapshots(snapshots: List<RfSignalAnalyzer.RfSnapshot>) {
     }
     list.forEach { item ->
         key(item.key) {
-            RawFieldsSection(fields = item.fields, title = item.title)
+            RawFieldsSection(fields = item.fields, title = item.title, initiallyExpanded = false)
         }
     }
 }
@@ -150,91 +174,38 @@ private fun RfTechSubheading(text: String) {
 
 /** Link rows ported from the old connection card, plus FAP, WIPS and raw capture counts. */
 @Composable
-private fun FlipperLinkRows(state: FlipperSensorTabState, advanced: Boolean) {
+private fun FlipperLinkRows(state: FlipperSensorTabState) {
     val flipper = state.flipper
-    val ready = flipper.connectionState == FlipperConnectionState.READY
-    val reconnect = flipper.autoReconnectState
-    val scheduler = flipper.scanSchedulerStatus
-    val status = flipper.status
-    KeyValueRow(label = "Link", value = "${flipper.connectionType.name} · ${flipper.connectionState.name}")
-    KeyValueRow(label = "Status", value = flipperStatusText(flipperStatusLevel(flipper), flipper), mono = false)
-    KeyValueRow(label = "Bluetooth link") {
-        if (flipper.connectionType == FlipperClient.ConnectionType.BLUETOOTH && ready) {
-            FlipperSignalBars(rssi = flipper.connectionRssi)
-        } else {
-            Text(
-                text = "Only for a Bluetooth connection",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+    val rows = rfFlipperLinkRows(
+        RfFlipperTechInput(flipper, state.isInstalling, state.installProgress, state.subGhzActivity),
+        advanced = false
+    )
+    rows.forEachIndexed { index, (label, value) ->
+        KeyValueRow(label = label, value = value, mono = label !in FLIPPER_PROSE_LABELS)
+        // The bars row sits after "Status", as before.
+        if (index == 1) {
+            KeyValueRow(label = "Bluetooth link") {
+                if (rfFlipperShowsLinkBars(flipper)) {
+                    FlipperSignalBars(rssi = flipper.connectionRssi)
+                } else {
+                    Text(
+                        text = RF_BLUETOOTH_LINK_ONLY,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
         }
-    }
-    KeyValueRow(label = "Link RSSI", value = flipper.connectionRssi?.let { "$it dBm" })
-    KeyValueRow(
-        label = "FAP",
-        value = when {
-            state.isInstalling -> "installing · ${state.installProgress.orEmpty()}"
-            ready -> "Flock Bridge · running"
-            flipper.connectionState == FlipperConnectionState.LAUNCHING_FAP -> "launching"
-            else -> state.installProgress ?: "not running"
-        },
-        mono = false
-    )
-    KeyValueRow(
-        label = "WIPS",
-        value = "${if (scheduler.wipsEnabled) "on" else "off"} · ${flipper.wipsAlertCount} alerts" +
-            (status?.let { " (device ${it.wipsAlertCount})" } ?: "")
-    )
-    KeyValueRow(label = "Raw captures (sub-GHz)", value = status?.subGhzDetectionCount?.toString())
-    KeyValueRow(label = "Active scans", value = if (ready) "${flipperActiveLoopCount(flipper)} of 3" else null)
-    KeyValueRow(label = "Detections", value = flipper.detectionCount.toString())
-    KeyValueRow(label = "Battery", value = status?.batteryPercent?.let { "$it%" })
-    KeyValueRow(label = "Protocol version", value = status?.protocolVersion?.toString())
-    KeyValueRow(label = "Last error", value = flipper.lastError, mono = false)
-    if (advanced) {
-        KeyValueRow(label = "Auto-reconnecting", value = if (reconnect.isReconnecting) "Yes" else "No")
-        KeyValueRow(label = "Reconnect attempt", value = "${reconnect.attemptNumber} of ${reconnect.maxAttempts}")
-        KeyValueRow(label = "Last reconnect attempt", value = diagnosticsTime(reconnect.lastAttemptTimestamp))
-        KeyValueRow(label = "Next attempt delay", value = "${reconnect.nextAttemptDelayMs} ms")
     }
 }
 
-private fun mhz(hz: Long?): String? = hz?.let { String.format(Locale.US, "%.2f MHz", it / 1_000_000.0) }
+/** Flipper link rows drawn in the body font, as before. */
+private val FLIPPER_PROSE_LABELS = setOf("Status", "FAP", "Last error")
 
-/** Sub-GHz scanner rows: floor, peak, preset, hop state, range; per band and the raw status in advanced mode. */
+/** Sub-GHz scanner rows: floor, peak, preset, hop state, range, last reading (simple mode). */
 @Composable
-private fun SubGhzScannerRows(activity: SubGhzActivity, scheduler: ScanSchedulerStatus, advanced: Boolean) {
-    val latest = activity.latest
-    val floor = activity.floor
-    val peak = activity.peak
-    KeyValueRow(label = "RSSI floor", value = floor?.let { "${it.floorRssi} dBm @${it.centerMhz}" })
-    KeyValueRow(label = "Peak", value = peak?.let { "${mhz(it.peakFrequencyHz)} · ${it.peakRssi} dBm" })
-    KeyValueRow(label = "Preset (bandwidth)", value = latest?.presetName)
-    KeyValueRow(
-        label = "Current frequency",
-        value = latest?.let { "${mhz(it.currentFrequency)} · ${it.currentRssi} dBm" }
-    )
-    KeyValueRow(label = "Jamming at frequency", value = latest?.let { if (it.jammingDetected) "Yes" else "No" })
-    KeyValueRow(
-        label = "Range",
-        value = "${mhz(scheduler.subGhzFrequencyStart)} – ${mhz(scheduler.subGhzFrequencyEnd)}"
-    )
-    KeyValueRow(label = "Last reading", value = diagnosticsTime(activity.latestAtMs))
-    if (advanced) {
-        activity.bands.forEach { band ->
-            KeyValueRow(
-                label = "${band.centerMhz} MHz",
-                value = if (band.samples == 0L) null else
-                    "last ${band.lastRssi} dBm · peak ${band.peakRssi} dBm · floor ${band.floorRssi} dBm · " +
-                        "${band.samples} readings · ${subGhzActivityWord(band)}"
-            )
-        }
-        if (latest != null) {
-            RawFieldsSection(obj = latest, title = "Latest sub-GHz scanner status (raw)")
-        } else {
-            KeyValueRow(label = "Sub-GHz scanner status", value = "none received yet", mono = false)
-        }
-    }
+private fun SubGhzScannerRows(activity: SubGhzActivity, scheduler: ScanSchedulerStatus) {
+    rfSubGhzRows(activity, scheduler).forEach { (label, value) -> KeyValueRow(label = label, value = value) }
 }
 
 /** Noise level, channel congestion, counts, last scan and band distribution 2.4 / 5 / 6 GHz. */
