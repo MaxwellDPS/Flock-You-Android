@@ -512,7 +512,7 @@ This is the only source in the app that sees the signalling messages themselves.
 | LTE `0x5A` | 4G NAS messages | `NasMessageParser` | Security mode command, identity request, authentication request, rejects, detach, the phone's own security mode complete |
 | Common `0x09` | 5G NAS messages | `NasMessageParser` | Same as 4G NAS, for 5G standalone |
 | LTE `0x52` | 4G RRC messages | `LteRrcParser`, `LteRrcSysInfo`, `UperDecoder` | Release with redirect, radio-link security mode, handover security, handover to 2G, broadcast reselection priorities |
-| Common `0x08` | 5G RRC messages | `RecordSampler` (counted and sampled only) | Not decoded yet, see Limits below |
+| Common `0x08` | 5G RRC messages | `NrRrcParser` (plus `RecordSampler`, which counts and samples the records) | Radio-link security mode command |
 
 The 4G RRC record is `channel (1 byte) | direction (1 byte, 0 = downlink) | length (2 bytes, little endian) | PDU`, with channel 0 CCCH, 1 PCCH, 2 BCCH-BCH, 3 BCCH-DL-SCH, 4 DCCH. The layout comes from the SCAT project's Shannon parser and was confirmed on a Pixel 9 Pro XL (Exynos 5400) on a live network in December 2026: every channel carried messages of the expected kind and size, and all system information and DCCH messages that the decoder was given decoded.
 
@@ -524,8 +524,8 @@ RRC messages are ASN.1 unaligned PER. `UperDecoder` is a small schema-driven dec
 
 | What the modem saw | Shannon anomaly | Severity, confidence |
 |---|---|---|
-| Null cipher (EEA0 / NEA0 / A5/0) in a security mode command: NAS, 4G radio link (RRC), or the security configuration of a 4G handover | `NULL_CIPHER` | CRITICAL, 1.0 |
-| Null integrity (EIA0 / NIA0) with a real cipher, same three places | `NULL_INTEGRITY` | HIGH, 0.9 |
+| Null cipher (EEA0 / NEA0 / A5/0) in a security mode command: NAS, 4G or 5G radio link (RRC), or the security configuration of a 4G handover | `NULL_CIPHER` | CRITICAL, 1.0 |
+| Null integrity (EIA0 / NIA0) with a real cipher, same places | `NULL_INTEGRITY` | HIGH, 0.9 |
 | IMSI requested in a message with a NAS security header (after authentication) | `IMSI_PAGING` | CRITICAL, 0.95 |
 | IMSI requested in a plain message on 2G/3G, or on 4G with no secured connection following within 15 s, or followed by a second request, a null cipher, a reject or a redirect to 2G | `IMSI_PAGING` | CRITICAL, 0.85 |
 | IMSI requested in a plain message on 4G, and the phone's own security mode complete follows within 15 s | `IMSI_PAGING` | LOW, 0.9 |
@@ -560,7 +560,7 @@ In advanced mode the cellular screen lists the last decoded signalling messages 
 
 #### Limits
 
-- **5G radio link (RRC) is not decoded.** The modem delivers the records (common item `0x08`), but their layout is not documented; the app counts and samples them so a decoder can be written. A reader for the 5G RRC security mode command exists (`NrRrcParser`) and is not connected yet. 5G NAS is decoded.
+- **Only one 5G radio-link (RRC) message is read:** the security mode command, which gives the cipher and integrity algorithm of the 5G radio link. The record layout (common item `0x08`) is not documented anywhere; it was worked out from records of one modem (Exynos 5400) on one network and is described in `NrRrcParser`. 5G system information, release and handover messages are not decoded. 5G NAS is decoded.
 - **Messages are timed by arrival.** The modem buffers records and the session is polled, so a message can reach the rules up to about 10 seconds after it was sent. The 15 s and 30 s windows above are measured on arrival times.
 - **Radio-link drops are not seen as such.** A catcher that takes the IMSI and simply stops transmitting produces no further message; the held IMSI request is then reported at its full rating when the 15 seconds run out.
 - **No SIB3** is weak evidence on its own and has only been checked against one real network (no false alert). Read it together with an identity request or a downgrade.
