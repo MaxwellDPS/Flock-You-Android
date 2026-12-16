@@ -33,12 +33,11 @@ import com.flockyou.ui.components.TechnicalDetailsSection
 import com.flockyou.ui.components.ThreatBadge
 import com.flockyou.ui.components.accessibleClickable
 import com.flockyou.ui.components.expandableSemantics
-import com.flockyou.ui.components.UiTimeFormat
-import com.flockyou.ui.components.flattenRawFields
 import com.flockyou.ui.components.sensor.icon
 import com.flockyou.ui.components.sensor.sensorRelativeTime
 import com.flockyou.ui.components.severityStripe
 import com.flockyou.ui.components.toColor
+import com.flockyou.ui.components.viz.TechGroups
 import com.flockyou.ui.theme.FlockTheme
 
 /*
@@ -57,19 +56,7 @@ internal fun rfConfidenceShort(confidence: RfSignalAnalyzer.AnomalyConfidence): 
 internal fun RfFlaggedAnomalyRow(anomaly: RfSignalAnalyzer.RfAnomaly) {
     val timeText = remember(anomaly.timestamp) { sensorRelativeTime(anomaly.timestamp, System.currentTimeMillis()) }
     val confidence = rfConfidenceShort(anomaly.confidence)
-    val details = remember(anomaly) {
-        flattenRawFields(
-            linkedMapOf<String, Any?>(
-                "Anomaly id" to anomaly.id,
-                "Type" to anomaly.type.displayName,
-                "Confidence" to anomaly.confidence.displayName,
-                "Severity" to anomaly.severity.name,
-                "Time" to UiTimeFormat.format(anomaly.timestamp, RF_DATE_TIME_PATTERN),
-                "Location" to rfLocationText(anomaly.latitude, anomaly.longitude),
-                "Hidden in simple mode" to if (anomaly.isAdvancedOnly) "Yes" else "No"
-            )
-        )
-    }
+    val details = remember(anomaly) { rfAnomalyDetailRows(anomaly) }
     RfFlaggedRow(
         level = anomaly.severity,
         icon = anomaly.type.icon(),
@@ -88,26 +75,31 @@ internal fun RfFlaggedAnomalyRow(anomaly: RfSignalAnalyzer.RfAnomaly) {
             color = MaterialTheme.colorScheme.onSurface
         )
         TechnicalDetailsSection { advanced ->
-            if (anomaly.contributingFactors.isNotEmpty()) {
-                FlagSubheading("Contributing factors")
-                anomaly.contributingFactors.forEach { factor ->
+            if (advanced) {
+                val groups = remember(anomaly) { rfAnomalyTechGroups(anomaly) }
+                TechGroups(groups)
+                RawFieldsSection(obj = anomaly, initiallyExpanded = false)
+            } else {
+                if (anomaly.contributingFactors.isNotEmpty()) {
+                    FlagSubheading("Contributing factors")
+                    anomaly.contributingFactors.forEach { factor ->
+                        Text(
+                            text = "• $factor",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+                if (anomaly.technicalDetails.isNotBlank()) {
+                    FlagSubheading("Details")
                     Text(
-                        text = "• $factor",
-                        style = MaterialTheme.typography.bodySmall,
+                        text = anomaly.technicalDetails,
+                        style = FlockTheme.typography.dataSmall,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                 }
+                details.forEach { row -> KeyValueRow(label = row.key, value = row.value) }
             }
-            if (anomaly.technicalDetails.isNotBlank()) {
-                FlagSubheading("Details")
-                Text(
-                    text = anomaly.technicalDetails,
-                    style = FlockTheme.typography.dataSmall,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-            }
-            details.forEach { row -> KeyValueRow(label = row.key, value = row.value) }
-            if (advanced) RawFieldsSection(obj = anomaly)
         }
     }
 }
@@ -123,16 +115,16 @@ internal fun RfFlaggedDroneRow(drone: RfSignalAnalyzer.DroneInfo) {
         advancedLine = "BSSID ${drone.bssid} · seen ${drone.seenCount}×"
     ) {
         TechnicalDetailsSection { advanced ->
-            KeyValueRow(label = "Manufacturer", value = drone.manufacturer, mono = false)
-            KeyValueRow(label = "SSID", value = drone.ssid)
-            KeyValueRow(label = "Estimated distance", value = drone.estimatedDistance, mono = false)
-            KeyValueRow(label = "BSSID", value = drone.bssid)
-            KeyValueRow(label = "First seen", value = UiTimeFormat.format(drone.firstSeen, RF_TIME_PATTERN))
-            KeyValueRow(label = "Last seen", value = UiTimeFormat.format(drone.lastSeen, RF_TIME_PATTERN))
-            KeyValueRow(label = "Times seen", value = drone.seenCount.toString())
-            KeyValueRow(label = "Signal strength", value = "${drone.rssi} dBm")
-            KeyValueRow(label = "Location", value = rfLocationText(drone.latitude, drone.longitude))
-            if (advanced) RawFieldsSection(obj = drone)
+            if (advanced) {
+                val groups = remember(drone) { rfDroneTechGroups(drone) }
+                TechGroups(groups)
+                RawFieldsSection(obj = drone, initiallyExpanded = false)
+            } else {
+                val rows = remember(drone) { rfDroneDetailRows(drone) }
+                rows.forEach { (label, value) ->
+                    KeyValueRow(label = label, value = value, mono = label != "Manufacturer" && label != "Estimated distance")
+                }
+            }
         }
     }
 }
