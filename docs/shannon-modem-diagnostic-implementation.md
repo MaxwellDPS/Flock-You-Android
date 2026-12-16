@@ -12,7 +12,7 @@ What exists in the app (`app/src/main/java/com/flockyou/shannon/`, OEM flavor on
 |---|---|
 | Phase 2/3 capture of `/dev/umts_dm0` | Implemented inside the app's scanning service in Kotlin (`ShannonDiagMonitor.kt`). There is no native daemon, no JNI bridge, no init service, no GSMTAP output and no Unix socket |
 | SCAT parser port (2.1) | Partly: SDM framing (`sdm/SdmFrameParser.kt`), session commands (`sdm/SdmCommands.kt`), signalling records (`sdm/SdmSignaling.kt`), and a NAS decoder limited to the messages below (`sdm/NasMessageParser.kt`, `sdm/NasPduLocator.kt`). No PHY, RRC, PDCP or L2 parsing |
-| Events decoded | Identity Request (IMSI), Security Mode Command with a null cipher, Authentication Request with malformed RAND/AUTN (LTE EMM, 5G NAS, GSM MM / RR ciphering mode command), silent SMS (Type 0) in LTE Downlink NAS Transport, attach / TAU / registration reject (parsed, not reported as anomalies) |
+| Events decoded | Identity Request (IMSI; IMEI / IMEISV when sent without a NAS security header), Security Mode Command with a null cipher or null integrity, Authentication Request with malformed RAND/AUTN (LTE EMM, 5G NAS, GSM MM / RR ciphering mode command), silent SMS (Type 0) in LTE Downlink NAS Transport. Attach / TAU / registration / service / location updating reject and network-initiated detach / deregistration are parsed and are an anomaly only within 30 s after an IMSI request. Rules and ratings: `ShannonAnomalyRules.kt` |
 | RRC events, forced-2G redirect | Not implemented: RRC records are not requested and not decoded |
 | AT interface `/dev/umts_router` (2.4) | Not implemented |
 | SIPC interception, RIL shim (3.3) | Not implemented |

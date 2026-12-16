@@ -54,6 +54,21 @@ object NasPduLocator {
         return body
     }
 
+    /**
+     * True when the PDU carries a NAS security header (integrity protected, with or without
+     * ciphering), i.e. it was sent after a security context was set up. A plain message is
+     * accepted by a phone without any key, so anyone can send it. GSM layer 3 has no such
+     * header and always returns false.
+     */
+    fun isSecurityProtected(payload: ByteArray, layout: Layout): Boolean {
+        fun u(i: Int) = payload[i].toInt() and 0xFF
+        return when (layout) {
+            Layout.EPS_MM -> payload.isNotEmpty() && (u(0) and 0x0F) == EPS_MM_PD && (u(0) ushr 4) in 1..4
+            Layout.FIVEG_MM -> payload.size >= 2 && u(0) == FIVEG_MM_EPD && (u(1) and 0x0F) in 1..4
+            Layout.GSM_MM, Layout.GSM_RR -> false
+        }
+    }
+
     /** Offset of the message type in a raw NAS PDU, or null if the header does not match. */
     private fun rawMessageTypeOffset(p: ByteArray, layout: Layout): Int? {
         fun u(i: Int) = p[i].toInt() and 0xFF

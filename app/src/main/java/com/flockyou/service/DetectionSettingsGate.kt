@@ -189,7 +189,8 @@ object DetectionSettingsGate {
 
     fun shannonAnomalyPattern(typeName: String): CellularPattern? = when (typeName) {
         "NULL_CIPHER" -> CellularPattern.SDM_NULL_CIPHER
-        "IMSI_PAGING" -> CellularPattern.SDM_IMSI_PAGING
+        "NULL_INTEGRITY" -> CellularPattern.SDM_NULL_CIPHER
+        "IMSI_PAGING", "DEVICE_IDENTITY_REQUEST" -> CellularPattern.SDM_IMSI_PAGING
         "SILENT_SMS" -> CellularPattern.SDM_SILENT_SMS
         "FORCED_2G" -> CellularPattern.SDM_FORCED_2G
         "AUTH_ANOMALY" -> CellularPattern.SDM_AUTH_ANOMALY

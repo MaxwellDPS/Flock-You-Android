@@ -766,7 +766,9 @@ class CellularDetectionHandler @Inject constructor(
         // Map ShannonAnomalyType to CellularPattern for settings check
         val pattern = when (anomaly.type) {
             com.flockyou.shannon.ShannonAnomalyType.NULL_CIPHER -> CellularPattern.SDM_NULL_CIPHER
-            com.flockyou.shannon.ShannonAnomalyType.IMSI_PAGING -> CellularPattern.SDM_IMSI_PAGING
+            com.flockyou.shannon.ShannonAnomalyType.NULL_INTEGRITY -> CellularPattern.SDM_NULL_CIPHER
+            com.flockyou.shannon.ShannonAnomalyType.IMSI_PAGING,
+            com.flockyou.shannon.ShannonAnomalyType.DEVICE_IDENTITY_REQUEST -> CellularPattern.SDM_IMSI_PAGING
             com.flockyou.shannon.ShannonAnomalyType.SILENT_SMS -> CellularPattern.SDM_SILENT_SMS
             com.flockyou.shannon.ShannonAnomalyType.FORCED_2G -> CellularPattern.SDM_FORCED_2G
             com.flockyou.shannon.ShannonAnomalyType.AUTH_ANOMALY -> CellularPattern.SDM_AUTH_ANOMALY
@@ -781,7 +783,9 @@ class CellularDetectionHandler @Inject constructor(
         // Map to DetectionMethod
         val method = when (anomaly.type) {
             com.flockyou.shannon.ShannonAnomalyType.NULL_CIPHER -> DetectionMethod.SDM_NULL_CIPHER_DETECTED
-            com.flockyou.shannon.ShannonAnomalyType.IMSI_PAGING -> DetectionMethod.SDM_IMSI_PAGING_DETECTED
+            com.flockyou.shannon.ShannonAnomalyType.NULL_INTEGRITY -> DetectionMethod.SDM_NULL_CIPHER_DETECTED
+            com.flockyou.shannon.ShannonAnomalyType.IMSI_PAGING,
+            com.flockyou.shannon.ShannonAnomalyType.DEVICE_IDENTITY_REQUEST -> DetectionMethod.SDM_IMSI_PAGING_DETECTED
             com.flockyou.shannon.ShannonAnomalyType.SILENT_SMS -> DetectionMethod.SDM_SILENT_SMS_DETECTED
             com.flockyou.shannon.ShannonAnomalyType.FORCED_2G -> DetectionMethod.SDM_FORCED_2G_DETECTED
             com.flockyou.shannon.ShannonAnomalyType.AUTH_ANOMALY -> DetectionMethod.SDM_AUTHENTICATION_ANOMALY
