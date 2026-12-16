@@ -9,9 +9,9 @@ import java.util.concurrent.ConcurrentSkipListMap
  * The statistics line then shows what the records look like on a real modem, which is what
  * a decoder has to be written from.
  *
- * Only [SAMPLE_BYTES] bytes of one record per kind are kept, in memory and in the local log
- * line: enough for a record header and a message type, too little to hold an identity.
- * Nothing is decoded.
+ * Only [SAMPLE_BYTES] bytes of one record per kind are kept, plus [SHAPE_BYTES] bytes of each
+ * distinct record shape, in memory and in the local log: enough for a record header and the
+ * start of a message. Nothing is decoded and nothing leaves the device.
  */
 class RecordSampler {
     @Volatile
@@ -20,10 +20,15 @@ class RecordSampler {
 
     private val tally = ConcurrentSkipListMap<String, Long>()
     private val sample = ConcurrentSkipListMap<String, String>()
+    private val shapeTally = ConcurrentSkipListMap<String, Long>()
 
     fun note(payload: ByteArray) {
         seen++
         if (payload.size < 2) return
+        // A shape is the record's first SHAPE_BYTES bytes plus its length: the header fields vary
+        // between shapes, the message bodies mostly do not, so a few dozen shapes show the layout.
+        val shape = payload.take(SHAPE_BYTES).joinToString("") { "%02x".format(it) } + " of ${payload.size}"
+        if (shape in shapeTally || shapeTally.size < MAX_SHAPES) shapeTally[shape] = (shapeTally[shape] ?: 0L) + 1
         val key = "%02x%02x".format(payload[0], payload[1])
         if (key !in tally && tally.size >= MAX_KINDS) return
         tally[key] = (tally[key] ?: 0L) + 1
@@ -38,7 +43,30 @@ class RecordSampler {
     /** Start of the first record of each kind, e.g. "04000900280a of 13; ..." */
     fun samples(): String = sample.values.joinToString("; ")
 
+    /**
+     * Every distinct record shape with its count, e.g. "0101da0100082a00 of 15 x57", split
+     * into lines short enough for one log entry each.
+     */
+    fun shapeLines(maxChars: Int = 900): List<String> {
+        val lines = mutableListOf<String>()
+        val current = StringBuilder()
+        for ((shape, count) in shapeTally) {
+            val item = "$shape x$count"
+            if (current.isNotEmpty() && current.length + item.length + 2 > maxChars) {
+                lines += current.toString()
+                current.clear()
+            }
+            if (current.isNotEmpty()) current.append("; ")
+            current.append(item)
+        }
+        if (current.isNotEmpty()) lines += current.toString()
+        return lines
+    }
+
     companion object {
+        /** Header plus a few message bytes; the shortest 5G RRC message is three bytes long */
+        const val SHAPE_BYTES = 16
+        private const val MAX_SHAPES = 64
         const val SAMPLE_BYTES = 6
         private const val MAX_KINDS = 16
     }

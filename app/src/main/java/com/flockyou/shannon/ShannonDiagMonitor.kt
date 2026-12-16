@@ -586,7 +586,9 @@ class ShannonDiagMonitor(
             verdict.anomalies.joinToString("; ") { "${it.severity.displayName} anomaly (${it.type.displayName})" } +
                 ": ${verdict.reason}"
         }
-        signallingLog.addFirst(ShannonSignallingNote(event.wallClockMs, ShannonAnomalyRules.summary(event), outcome))
+        val summary = ShannonAnomalyRules.summary(event)
+        signallingLog.addFirst(ShannonSignallingNote(event.wallClockMs, summary, outcome))
+        Log.i(TAG, "SDM signalling: $summary -> $outcome")
         while (signallingLog.size > MAX_SIGNALLING_NOTES) signallingLog.removeLast()
         verdict.anomalies.forEach(::publishAnomaly)
     }
@@ -663,6 +665,7 @@ class ShannonDiagMonitor(
                 "nrRrcKinds(first two bytes:count)=[${nrRrcSampler.kinds()}] nrRrcFirst=[${nrRrcSampler.samples()}] events=${stats.eventsParsed} anomalies=${stats.anomalyCount} " +
                 "lastNasAgeS=${stats.lastNasPduAtMs?.let { (now - it) / 1000 } ?: "none"} " +
                 "types(group/command:count)=${frameTally.summary()}")
+        nrRrcSampler.shapeLines().forEachIndexed { i, line -> Log.w(TAG, "SDM nrRrc shapes ${i + 1}: $line") }
     }
 }
 

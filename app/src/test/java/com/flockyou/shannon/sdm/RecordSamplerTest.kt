@@ -26,4 +26,23 @@ class RecordSamplerTest {
         assertEquals(16, sampler.kinds().split(" ").size)
         assertEquals(200L, sampler.seen)
     }
+
+    @Test
+    fun `distinct shapes are kept with their count and split into log lines`() {
+        val sampler = RecordSampler()
+        repeat(3) { sampler.note(hex("0101da0100082a000102030405060708090a")) }
+        sampler.note(hex("0101da01000828"))
+        assertEquals(
+            listOf("0101da01000828 of 7 x1; 0101da0100082a000102030405060708 of 18 x3"),
+            sampler.shapeLines()
+        )
+        assertEquals(2, sampler.shapeLines(maxChars = 30).size)
+    }
+
+    @Test
+    fun `the number of shapes kept is bounded`() {
+        val sampler = RecordSampler()
+        repeat(500) { sampler.note(byteArrayOf(1, 1, (it shr 8).toByte(), it.toByte())) }
+        assertEquals(64, sampler.shapeLines(maxChars = 1_000_000).single().split("; ").size)
+    }
 }
