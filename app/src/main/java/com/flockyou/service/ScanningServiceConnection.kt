@@ -173,6 +173,10 @@ class ScanningServiceConnection(private val context: Context) {
     val shannonAnomalies: StateFlow<List<com.flockyou.shannon.ShannonAnomaly>> = _shannonAnomalies.asStateFlow()
 
     /** Shannon SDM decoder counters; null while the monitor is not running. */
+    /** Aircraft receiver snapshot from the service; the default (Off, empty) while not connected. */
+    private val _adsbLive = MutableStateFlow(com.flockyou.adsb.live.AdsbLiveSnapshot())
+    val adsbLive: StateFlow<com.flockyou.adsb.live.AdsbLiveSnapshot> = _adsbLive.asStateFlow()
+
     private val _shannonStatistics = MutableStateFlow<com.flockyou.shannon.ShannonDiagStatistics?>(null)
     val shannonStatistics: StateFlow<com.flockyou.shannon.ShannonDiagStatistics?> = _shannonStatistics.asStateFlow()
 
@@ -359,6 +363,7 @@ class ScanningServiceConnection(private val context: Context) {
         _ultrasonicEvents.value = emptyList()
         _shannonAnomalies.value = emptyList()
         _shannonStatistics.value = null
+        _adsbLive.value = com.flockyou.adsb.live.AdsbLiveSnapshot()
         _gnssMonitorStatus.value = SubsystemStatus.Idle
         _liveScanConfig.value = null
         _learningModeEnabled.value = null
@@ -1244,6 +1249,17 @@ class ScanningServiceConnection(private val context: Context) {
             }
         } catch (e: Exception) {
             Log.e(tag, "Failed to parse ultrasonic data JSON", e)
+        }
+    }
+
+    internal fun updateAdsbData(snapshotJson: String?) {
+        try {
+            val snapshot = snapshotJson?.let {
+                ScanningServiceIpc.gson.fromJson(it, com.flockyou.adsb.live.AdsbLiveSnapshot::class.java)
+            }
+            _adsbLive.value = com.flockyou.adsb.live.AdsbIpc.sanitised(snapshot)
+        } catch (e: Exception) {
+            Log.e(tag, "Failed to parse aircraft data JSON", e)
         }
     }
 

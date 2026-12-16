@@ -43,6 +43,7 @@ internal fun ScanningService.startSettingsCollectors(isRestart: Boolean = false)
 
     // ESP32 USB sniffer boards follow their own settings store (EspSnifferSubsystem.kt)
     startEspSnifferCollector()
+    startAdsbCollector()
 
     // Collect broadcast settings
     broadcastSettingsJob = serviceScope.launch {

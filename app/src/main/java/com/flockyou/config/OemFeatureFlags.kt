@@ -49,6 +49,7 @@ import com.flockyou.BuildConfig
  * - SHANNON_DIAG_ENABLED: Shannon modem diagnostic capture (OEM only)
  * - WIFI_MONITOR_ENABLED: WiFi monitor-mode frame capture (OEM only, needs the image's sniffer daemon)
  * - ESP32_SNIFFER_ENABLED: ESP32 USB sniffer boards (all flavours)
+ * - ADSB_ENABLED: aircraft receiver screens and subsystem (all flavours)
  */
 object OemFeatureFlags {
 
@@ -136,6 +137,13 @@ object OemFeatureFlags {
         get() = BuildConfig.FEATURE_ESP32_SNIFFER_ENABLED
 
     /**
+     * Aircraft receiver (`docs/ADSB_RECEIVER.md`): ADS-B from a USB stick, live on the map.
+     * Receive only. Off in settings by default even when this flag is on.
+     */
+    val ADSB_ENABLED: Boolean
+        get() = BuildConfig.FEATURE_ADSB_ENABLED
+
+    /**
      * Pre-unlock (direct boot) observation capture. OEM builds only, default FALSE.
      *
      * When enabled, the OEM manifest overlay's direct-boot-aware receiver/service
@@ -160,7 +168,8 @@ object OemFeatureFlags {
         "ultrasonic_detection" to { ULTRASONIC_DETECTION_ENABLED },
         "flipper_settings" to { FLIPPER_ZERO_ENABLED },
         "flipper" to { FLIPPER_ZERO_ENABLED },
-        "esp_sniffer" to { ESP32_SNIFFER_ENABLED }
+        "esp_sniffer" to { ESP32_SNIFFER_ENABLED },
+        "adsb" to { ADSB_ENABLED }
     )
 
     /** True unless [route] belongs to a feature this build disables. */
@@ -180,6 +189,7 @@ object OemFeatureFlags {
         if (SHANNON_DIAG_ENABLED) add("Shannon Diagnostics")
         if (WIFI_MONITOR_ENABLED) add("WiFi Monitor Mode")
         if (ESP32_SNIFFER_ENABLED) add("ESP32 USB Sniffer")
+        if (ADSB_ENABLED) add("Aircraft Receiver")
         if (DIRECT_BOOT_SCAN_ENABLED) add("Direct Boot Capture")
     }
 
@@ -197,6 +207,7 @@ object OemFeatureFlags {
         if (!SHANNON_DIAG_ENABLED) add("Shannon Diagnostics")
         if (!WIFI_MONITOR_ENABLED) add("WiFi Monitor Mode")
         if (!ESP32_SNIFFER_ENABLED) add("ESP32 USB Sniffer")
+        if (!ADSB_ENABLED) add("Aircraft Receiver")
         if (!DIRECT_BOOT_SCAN_ENABLED) add("Direct Boot Capture")
     }
 
@@ -220,6 +231,7 @@ object OemFeatureFlags {
         appendLine("  Shannon Diagnostics: $SHANNON_DIAG_ENABLED")
         appendLine("  WiFi Monitor Mode: $WIFI_MONITOR_ENABLED")
         appendLine("  ESP32 USB Sniffer: $ESP32_SNIFFER_ENABLED")
+        appendLine("  Aircraft Receiver: $ADSB_ENABLED")
         appendLine("  Direct Boot Capture: $DIRECT_BOOT_SCAN_ENABLED")
     }
 }

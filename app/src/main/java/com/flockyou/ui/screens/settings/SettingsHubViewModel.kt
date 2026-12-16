@@ -164,12 +164,20 @@ class SettingsHubViewModel @Inject constructor(
         val security: SecuritySettings
     )
 
+    /** Subtitle of the aircraft receiver row, or null while the row is hidden. */
+    private val adsbSummary: Flow<String?> =
+        if (!OemFeatureFlags.ADSB_ENABLED) flowOf(null)
+        else combine(
+            com.flockyou.data.AdsbSettingsRepository(context.applicationContext).settings, serviceConnection.adsbLive
+        ) { settings, live -> com.flockyou.ui.screens.adsbHubSummary(settings, live) }.distinctUntilChanged()
+
     private data class PrivacyPart(
         val nuke: NukeSettings,
         val privacy: PrivacySettings,
         val tor: Boolean,
         val espSniffer: Boolean,
-        val ai: AiSettings
+        val ai: AiSettings,
+        val adsb: String?
     )
 
     private data class DevicePart(
@@ -196,9 +204,12 @@ class SettingsHubViewModel @Inject constructor(
         if (OemFeatureFlags.NUKE_ENABLED) nukeSettingsRepository.settings else flowOf(NukeSettings()),
         privacySettingsRepository.settings,
         if (OemFeatureFlags.TOR_ENABLED) networkSettingsRepository.settings.map { it.useTorProxy } else flowOf(false),
-        if (OemFeatureFlags.ESP32_SNIFFER_ENABLED) espSnifferSettingsRepository.settings.map { it.enabled } else flowOf(false),
+        combine(
+            if (OemFeatureFlags.ESP32_SNIFFER_ENABLED) espSnifferSettingsRepository.settings.map { it.enabled } else flowOf(false),
+            adsbSummary
+        ) { esp, adsb -> esp to adsb },
         if (OemFeatureFlags.AI_ENABLED) aiSettingsRepository.settings else flowOf(AiSettings())
-    ) { nuke, privacy, tor, esp, ai -> PrivacyPart(nuke, privacy, tor, esp, ai) }
+    ) { nuke, privacy, tor, hardware, ai -> PrivacyPart(nuke, privacy, tor, hardware.first, ai, hardware.second) }
 
     private val devicePart: Flow<DevicePart> = combine(
         if (OemFeatureFlags.FLIPPER_ZERO_ENABLED) flipperScannerManager.connectionState
@@ -286,6 +297,7 @@ class SettingsHubViewModel @Inject constructor(
                     d.flipperState == FlipperConnectionState.READY || d.flipperState == FlipperConnectionState.CONNECTED
                 },
                 espSnifferEnabled = p.espSniffer,
+                adsbSummary = p.adsb,
                 aiPreference = LlmEnginePreference.entries.find { it.id == p.ai.preferredEngine }
                     ?: LlmEnginePreference.AUTO,
                 activeAiEngine = d.activeEngine,

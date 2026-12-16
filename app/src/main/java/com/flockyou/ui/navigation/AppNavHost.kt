@@ -486,6 +486,9 @@ private fun AppNavGraph(
                 onNavigateBack = { navController.popBackGuarded() }
             )
         }
+        if (OemFeatureFlags.ADSB_ENABLED) composable<Route.AdsbReceiver> {
+            com.flockyou.ui.screens.settings.AdsbSettingsScreen(onNavigateBack = { navController.popBackGuarded() })
+        }
         composable<Route.AlertCustomization> {
             AlertCustomizationScreen(
                 onNavigateBack = { navController.popBackGuarded() }

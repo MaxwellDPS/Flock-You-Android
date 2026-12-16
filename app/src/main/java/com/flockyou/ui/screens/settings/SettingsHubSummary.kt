@@ -45,6 +45,8 @@ data class SettingsHubInputs(
     /** "USB" / "Bluetooth" while connected, else null. */
     val flipperLink: String? = null,
     val espSnifferEnabled: Boolean = false,
+    /** Subtitle of the aircraft receiver row; null hides the row (no source in this build). */
+    val adsbSummary: String? = null,
     val aiPreference: LlmEnginePreference = LlmEnginePreference.AUTO,
     val activeAiEngine: String? = null,
     val hasAiCore: Boolean = false,
@@ -106,6 +108,7 @@ object SettingsHubRows {
     const val DEVICE_INTEGRITY = "device_integrity"
     const val FLIPPER = "flipper_zero"
     const val ESP_SNIFFER = "esp_sniffer"
+    const val AIRCRAFT_RECEIVER = "aircraft_receiver"
     const val ACTIVE_PROBES = "active_probes"
     const val ON_DEVICE_AI = "on_device_ai"
     const val BUG_SWEEP = "bug_sweep"
@@ -174,6 +177,9 @@ fun buildSettingsHubState(
                 row(SettingsHubRows.FLIPPER, "Flipper Zero", flipperSummary(inputs), Route.FlipperSettings),
                 row(SettingsHubRows.ESP_SNIFFER, "USB sniffer board",
                     "${onOffCap(inputs.espSnifferEnabled)} · ESP32 board on the USB port", Route.EspSniffer),
+                inputs.adsbSummary?.let {
+                    row(SettingsHubRows.AIRCRAFT_RECEIVER, "Aircraft receiver", it, Route.AdsbReceiver)
+                },
                 // Active probes run on the Flipper: a build without Flipper support hides the row
                 // even while Route.isEnabled() has no case for Route.ActiveProbes.
                 if (OemFeatureFlags.FLIPPER_ZERO_ENABLED) {

@@ -106,6 +106,8 @@ fun buildSettingsSearchEntries(
         "flipper", "sub-ghz", "subghz", "rf scanning", "fap", "wips")
     e("esp_sniffer", "USB sniffer board", G_DEVICES, Route.EspSniffer,
         "esp32", "usb sniffer", "zigbee", "802.15.4", "thread", "nrf24", "sniffer", "board")
+    e("aircraft_receiver", "Aircraft receiver", G_DEVICES, Route.AdsbReceiver,
+        "aircraft", "ads-b", "adsb", "plane", "helicopter", "1090", "rtl-sdr", "sdr", "usb receiver")
     e("active_probes", "Active probes", G_DEVICES, Route.ActiveProbes,
         "probe", "probes", "tpms", "wake")
     e("on_device_ai", "On-device AI", G_DEVICES, Route.AiSettings,

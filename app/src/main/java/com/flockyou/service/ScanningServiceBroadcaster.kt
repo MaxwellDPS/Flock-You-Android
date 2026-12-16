@@ -241,6 +241,16 @@ private fun shannonBundle(truncated: Boolean) = Bundle().apply {
         SensorIpcPayloads.shannonStatisticsJson(ScanningServiceState.shannonStatistics.value))
 }
 
+private fun adsbBundle(truncated: Boolean) = Bundle().apply {
+    putString(ScanningServiceIpc.KEY_ADSB_SNAPSHOT_JSON,
+        com.flockyou.adsb.live.AdsbIpc.json(ScanningServiceState.adsbLive.value, truncated) { toJson(it) })
+}
+
+/** Send the aircraft receiver snapshot to all registered IPC clients (at most once a second, by the caller). */
+internal fun ScanningService.broadcastAdsbData() {
+    broadcastBounded(ScanningServiceIpc.MSG_ADSB_DATA, ::adsbBundle)
+}
+
 private fun errorLogBundle(truncated: Boolean) = Bundle().apply {
     putString(ScanningServiceIpc.KEY_ERROR_LOG_JSON,
         boundedListJson(ScanningServiceState.errorLog.value, truncated, IpcPayloadLimits.head()))
@@ -320,6 +330,7 @@ internal fun ScanningService.sendAllDataToClient(client: Messenger, request: Bun
             ScanningServiceIpc.MSG_ULTRASONIC_DATA to ::ultrasonicBundle,
             ScanningServiceIpc.MSG_GNSS_DATA to ::gnssBundle,
             ScanningServiceIpc.MSG_SHANNON_DATA to ::shannonBundle,
+            ScanningServiceIpc.MSG_ADSB_DATA to ::adsbBundle,
             ScanningServiceIpc.MSG_ERROR_LOG to ::errorLogBundle
         )
         for ((what, build) in bounded) {

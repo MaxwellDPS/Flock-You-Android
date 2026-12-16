@@ -135,6 +135,8 @@ private fun createDarkFlockColors(context: Context): FlockColors = with(context)
     mapKnownCamera = res(R.color.map_known_camera),
     mapRemoteIdDrone = res(R.color.map_remote_id_drone),
     mapRemoteIdOperator = res(R.color.map_remote_id_operator),
+    mapAdsbAircraft = res(R.color.map_adsb_aircraft),
+    mapAdsbGround = res(R.color.map_adsb_ground),
     mapMarkerOutline = res(R.color.map_marker_outline)
 ) }
 
