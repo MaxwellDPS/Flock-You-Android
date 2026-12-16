@@ -108,6 +108,7 @@ class ShannonDiagMonitor(
     private val frameParser = SdmFrameParser()
     private val nasParser = NasMessageParser()
     private val rrcParser = LteRrcParser()
+    private val nrRrcSampler = com.flockyou.shannon.sdm.RecordSampler()
     private val anomalyRules = ShannonAnomalyRules()
 
     // Decoded signalling messages with what the rules made of them, newest first
@@ -494,6 +495,12 @@ class ShannonDiagMonitor(
                         frame.group == SdmFrameParser.GROUP_LTE
                     ) {
                         rrcParser.parseAll(frame)
+                    } else if (frame.command == SdmFrameParser.COMMON_NR_RRC_SIGNALING_INFO &&
+                        frame.group == SdmFrameParser.GROUP_COMMON
+                    ) {
+                        // 5G RRC: layout not documented, so only counted and sampled
+                        nrRrcSampler.note(frame.payload)
+                        emptyList()
                     } else {
                         listOfNotNull(nasParser.parse(frame))
                     }
@@ -652,7 +659,8 @@ class ShannonDiagMonitor(
                 "gsmUmts=${stats.gsmUmtsPdus} lteRrc=${stats.lteRrcPdus} lteRrcDlDcch=${stats.lteRrcDlDcchPdus} lteRrcSysInfo=${stats.lteRrcSysInfoPdus} " +
                 "rrcDecoded=${rrcParser.sysInfo.decoded} rrcUndecodable=${rrcParser.sysInfo.undecodable} " +
                 "rrcSchema=${rrcParser.sysInfo.available} rrcKinds(channel/direction:count)=[${stats.lteRrcChannels}] " +
-                "rrcFirst=[${rrcParser.sampleSummary()}] events=${stats.eventsParsed} anomalies=${stats.anomalyCount} " +
+                "rrcFirst=[${rrcParser.sampleSummary()}] nrRrc=${nrRrcSampler.seen} " +
+                "nrRrcKinds(first two bytes:count)=[${nrRrcSampler.kinds()}] nrRrcFirst=[${nrRrcSampler.samples()}] events=${stats.eventsParsed} anomalies=${stats.anomalyCount} " +
                 "lastNasAgeS=${stats.lastNasPduAtMs?.let { (now - it) / 1000 } ?: "none"} " +
                 "types(group/command:count)=${frameTally.summary()}")
     }

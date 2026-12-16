@@ -170,6 +170,7 @@ internal object SdmCommands {
                 COMMON_ITEMS,
                 SdmFrameParser.COMMON_SIGNALING_INFO,
                 SdmFrameParser.COMMON_MULTI_SIGNALING_INFO,
+                SdmFrameParser.COMMON_NR_RRC_SIGNALING_INFO,
                 SdmFrameParser.COMMON_NR_NAS_SIGNALING_INFO
             )
         ),

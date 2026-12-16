@@ -47,6 +47,8 @@ class SdmFrameParser {
         // Common data commands (sdm_common_data)
         const val COMMON_SIGNALING_INFO = 0x03
         const val COMMON_MULTI_SIGNALING_INFO = 0x06
+        /** 5G RRC; SCAT `COMMON_NR_RRC_SIGNALING_INFO`. Layout undocumented: sampled, not decoded ([RecordSampler]). */
+        const val COMMON_NR_RRC_SIGNALING_INFO = 0x08
         const val COMMON_NR_NAS_SIGNALING_INFO = 0x09
 
         // LTE data commands (sdm_lte_data)
@@ -204,6 +206,7 @@ class SdmFrame(
             SdmFrameParser.GROUP_COMMON ->
                 command == SdmFrameParser.COMMON_SIGNALING_INFO ||
                     command == SdmFrameParser.COMMON_MULTI_SIGNALING_INFO ||
+                    command == SdmFrameParser.COMMON_NR_RRC_SIGNALING_INFO ||
                     command == SdmFrameParser.COMMON_NR_NAS_SIGNALING_INFO
             else -> false
         }
