@@ -29,15 +29,25 @@ static int32_t subghz_scanner_worker(void* context) {
             subghz_decoder_check_jamming(scanner);
         }
 
-        // Activity profile: feed the RSSI to the detector. Read under the
-        // mutex so it is never sampled in the middle of a retune.
-        SubGhzActivity* activity = scanner->activity;
-        if (activity && (now - last_activity_sample) >= furi_ms_to_ticks(SUBGHZ_ACTIVITY_SAMPLE_MS)) {
+        // Activity profile: feed the RSSI to the detector. The reading and
+        // the hand-over are one step under the mutex a retune takes (and
+        // under which the sink is attached and detached), so a reading taken
+        // on one frequency can never be counted in the window of the next:
+        // the scheduler closes the window, retunes, then opens the next one.
+        // (Lock order: scanner mutex, then the detector's own. The scheduler
+        // never holds the detector's lock while it calls into the scanner.)
+        if (scanner->activity &&
+            (now - last_activity_sample) >= furi_ms_to_ticks(SUBGHZ_ACTIVITY_SAMPLE_MS)) {
             last_activity_sample = now;
             furi_mutex_acquire(scanner->mutex, FuriWaitForever);
-            int8_t rssi = subghz_scanner_get_rssi(scanner);
+            SubGhzActivity* activity = scanner->activity;
+            if (activity) {
+                // Time of the reading, not of the loop start: the mutex may
+                // have been held for a retune in between
+                subghz_activity_sample(
+                    activity, subghz_scanner_get_rssi(scanner), furi_get_tick());
+            }
             furi_mutex_release(scanner->mutex);
-            subghz_activity_sample(activity, rssi, now);
         }
     }
 

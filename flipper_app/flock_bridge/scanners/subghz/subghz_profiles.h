@@ -26,7 +26,8 @@ typedef enum {
     SubGhzProfileModeActivity = 1,
 } SubGhzProfileMode;
 
-#define SUBGHZ_PROFILE_MAX_FREQUENCIES 32
+// Longest list: the 902-928 MHz sweep (44 slices of 600 kHz)
+#define SUBGHZ_PROFILE_MAX_FREQUENCIES 48
 
 typedef struct {
     uint8_t probe_type;              // FlockSubGhzProbeType
@@ -34,13 +35,18 @@ typedef struct {
     SubGhzProfileMode mode;
     SubGhzPresetType preset;         // Preset loaded while the profile is set
     // Optional CC1101 register table for FuriHalSubGhzPresetCustom (the format
-    // subghz_devices_load_preset() takes). NULL = the stock `preset`. When
-    // set, `preset` is only what the scan status reports.
+    // subghz_devices_load_preset() takes: {register, value} pairs, {0, 0},
+    // 8 PATABLE bytes). NULL = the stock `preset`. When set, `preset` is only
+    // what the scan status reports. Static data: an SDK table
+    // (lib/subghz/devices/cc1101_configs.h) or one of ours; how a decoder's
+    // table is plugged in is described in subghz_profiles.c.
     const uint8_t* preset_data;
     const uint32_t* frequencies;     // Hz
-    uint8_t frequency_count;         // 0 = placeholder: the profile is not implemented yet
+    uint8_t frequency_count;         // 1..SUBGHZ_PROFILE_MAX_FREQUENCIES (0 = cannot be run)
     uint16_t dwell_ms;               // Time per frequency / activity window (0 = scheduler default)
-    int8_t activity_threshold_dbm;   // Activity mode: RSSI above this counts as signal
+    // Activity mode: the lowest RSSI that counts as signal. The detector
+    // raises it relative to the noise floor it measures (subghz_activity.h).
+    int8_t activity_threshold_dbm;
 } SubGhzProfile;
 
 /**
