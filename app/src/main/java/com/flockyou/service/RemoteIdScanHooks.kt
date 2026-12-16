@@ -101,15 +101,21 @@ internal suspend fun ScanningService.processRemoteIdWifi(results: List<android.n
     if (WifiPattern.DRONE_REMOTE_ID !in settings.enabledWifiPatterns) return
 
     val nowMicros = SystemClock.elapsedRealtime() * 1000L
+    var withoutElements = 0
+    var failures = 0
+    var firstFailure: Exception? = null
     for (result in results) {
         try {
             if (nowMicros - result.timestamp > MAX_WIFI_RESULT_AGE_MS * 1000L) continue
             val bssid = result.BSSID ?: continue
-            for (element in result.informationElements) {
+            val elements = beaconElementsOrNull(result)
+            if (elements == null) {
+                withoutElements++
+                continue
+            }
+            for (element in elements) {
                 if (element.id != RemoteIdParser.WIFI_VENDOR_ELEMENT_ID) continue
-                val buffer = element.bytes
-                val body = ByteArray(buffer.remaining())
-                buffer.get(body)
+                val body = elementBodyOrNull(element) ?: continue
                 val frame = RemoteIdParser.parseWifiVendorElement(body) ?: continue
                 val ssid = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     result.wifiSsid?.toString()?.removeSurrounding("\"")
@@ -122,9 +128,66 @@ internal suspend fun ScanningService.processRemoteIdWifi(results: List<android.n
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.w(TAG, "Could not read beacon elements: ${e.message}")
+            failures++
+            if (firstFailure == null) firstFailure = e
         }
     }
+    reportBeaconElementProblems(results.size, withoutElements, failures, firstFailure)
+}
+
+/**
+ * The beacon elements of a scan result, or null when the platform delivered none.
+ *
+ * `ScanResult.getInformationElements()` wraps its backing array without a null check, so a
+ * result whose array was never filled throws NullPointerException instead of returning an
+ * empty list. Seen on a Pixel 9 Pro XL OEM build for every result of every scan: one warning
+ * per result (about 70 per scan) pushed everything else out of the log.
+ */
+@androidx.annotation.RequiresApi(Build.VERSION_CODES.R)
+private fun beaconElementsOrNull(
+    result: android.net.wifi.ScanResult
+): List<android.net.wifi.ScanResult.InformationElement>? = try {
+    result.informationElements
+} catch (e: NullPointerException) {
+    null
+}
+
+/** The body of one element; null when the platform object holds no bytes. */
+@androidx.annotation.RequiresApi(Build.VERSION_CODES.R)
+private fun elementBodyOrNull(element: android.net.wifi.ScanResult.InformationElement): ByteArray? = try {
+    val buffer = element.bytes
+    ByteArray(buffer.remaining()).also { buffer.get(it) }
+} catch (e: NullPointerException) {
+    null
+}
+
+/** At most one line per kind of problem and interval, never one per scan result. */
+private const val BEACON_PROBLEM_LOG_INTERVAL_MS = 10 * 60_000L
+private val lastNoElementsLogMs = java.util.concurrent.atomic.AtomicLong(0L)
+private val lastElementFailureLogMs = java.util.concurrent.atomic.AtomicLong(0L)
+
+private fun reportBeaconElementProblems(total: Int, withoutElements: Int, failures: Int, firstFailure: Exception?) {
+    val now = SystemClock.elapsedRealtime()
+    if (withoutElements > 0 && dueForLog(lastNoElementsLogMs, now)) {
+        Log.w(
+            TAG,
+            "WiFi scan: $withoutElements of $total results carry no beacon elements; " +
+                "Remote ID in WiFi beacons cannot be read from them"
+        )
+    }
+    if (failures > 0 && dueForLog(lastElementFailureLogMs, now)) {
+        Log.w(
+            TAG,
+            "Could not read beacon elements of $failures of $total results: " +
+                "${firstFailure?.javaClass?.simpleName}: ${firstFailure?.message}"
+        )
+    }
+}
+
+private fun dueForLog(last: java.util.concurrent.atomic.AtomicLong, now: Long): Boolean {
+    val previous = last.get()
+    if (previous != 0L && now - previous < BEACON_PROBLEM_LOG_INTERVAL_MS) return false
+    return last.compareAndSet(previous, now)
 }
 
 /** Start or stop the WiFi Aware receiver to match the user's toggle and the WiFi switch. */

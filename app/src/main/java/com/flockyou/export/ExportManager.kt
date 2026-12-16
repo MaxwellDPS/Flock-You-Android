@@ -188,6 +188,19 @@ class ExportManager @Inject constructor(
         stream.use { it.write(bytes) }
     }
 
+    /**
+     * Remove a document the user created with ACTION_CREATE_DOCUMENT when there turned out to
+     * be nothing to write, so no empty file is left behind. Best effort: a provider that
+     * cannot delete leaves the empty file.
+     */
+    suspend fun discard(uri: Uri): Boolean = withContext(Dispatchers.IO) {
+        try {
+            android.provider.DocumentsContract.deleteDocument(context.contentResolver, uri)
+        } catch (e: Exception) {
+            false
+        }
+    }
+
     /** Read a document the user picked with ACTION_OPEN_DOCUMENT, up to [MAX_IMPORT_BYTES]. */
     suspend fun readFrom(uri: Uri): ByteArray = withContext(Dispatchers.IO) {
         val stream = context.contentResolver.openInputStream(uri)
