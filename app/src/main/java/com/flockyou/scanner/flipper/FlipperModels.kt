@@ -361,6 +361,14 @@ sealed class FlipperMessage {
      * This is the only positive confirmation of a probe; a heartbeat says nothing.
      */
     data class ProbeDone(val probeType: Int) : FlipperMessage()
+    /** One activity window of a running Sub-GHz listener profile (0x43). */
+    data class SubGhzActivity(val activity: FlipperSubGhzActivity) : FlipperMessage()
+    /** A device seen by the nRF24 sniffer (0x44). */
+    data class Nrf24Device(val device: FlipperNrf24Device) : FlipperMessage()
+    /** One inductive-loop measurement window (0x45). */
+    data class LoopMeasurement(val measurement: FlipperLoopMeasurement) : FlipperMessage()
+    /** The Flipper's reply to a passive config message (0x46). */
+    data class PassiveStatus(val status: FlipperPassiveStatus) : FlipperMessage()
     data class Error(val code: Int, val message: String) : FlipperMessage()
 }
 

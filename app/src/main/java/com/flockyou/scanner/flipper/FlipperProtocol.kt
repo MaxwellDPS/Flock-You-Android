@@ -53,11 +53,29 @@ object FlipperProtocol {
     const val MSG_SUBGHZ_CONFIG = 0x20        // Configure Sub-GHz listener params
     const val MSG_IR_CONFIG = 0x21            // Configure IR listener
     const val MSG_NRF24_CONFIG = 0x22         // Configure NRF24 scanner
+    const val MSG_GPIO_LOOP_MEASURE = 0x23    // Inductive-loop frequency measurement on/off
+    const val MSG_NFCV_CONFIG = 0x24          // ISO 15693 (NFC-V) UID reporting on/off
 
     // Scanner Status/Metadata Messages
     const val MSG_SUBGHZ_SCAN_STATUS = 0x40   // Sub-GHz scanner status/metadata
     const val MSG_SUBGHZ_DECODED = 0x41       // Decoded Sub-GHz frame: decoder name + decoder text
     const val MSG_PROBE_DONE = 0x42           // Active probe completed: payload = probe message type
+
+    // Passive listener results (Flipper -> phone), see FlipperPassiveModels.kt
+    const val MSG_SUBGHZ_ACTIVITY = 0x43      // Activity window of a Sub-GHz listener profile
+    const val MSG_NRF24_DEVICE = 0x44         // Device seen by the nRF24 sniffer
+    const val MSG_LOOP_MEASUREMENT = 0x45     // Inductive-loop measurement window
+    const val MSG_PASSIVE_STATUS = 0x46       // Reply to every passive config (0x20-0x24)
+    // 0x47 is reserved. Opticom hits arrive as MSG_IR_SCAN_RESULT with protocol name
+    // OPTICOM_PROTOCOL_NAME and the strobe rate (Hz x 10) in the command field.
+
+    /** Protocol name of an Opticom strobe hit in an IR scan result. */
+    const val OPTICOM_PROTOCOL_NAME = "OPTICOM"
+
+    /** Limits of the loop measurement window (firmware FLOCK_LOOP_WINDOW_*). */
+    const val LOOP_WINDOW_MIN_MS = 100
+    const val LOOP_WINDOW_MAX_MS = 2000
+    const val LOOP_WINDOW_DEFAULT_MS = 500
 
     const val MSG_ERROR = 0xFF
 
@@ -308,14 +326,20 @@ object FlipperProtocol {
     // ========================================================================
 
     /**
-     * Configure Sub-GHz scanner for specific probe type.
-     * @param probeType 0=TPMS, 1=P25, 2=LoJack, 3=Pager, 4=PowerGrid, 5=Crane, 6=ESL, 7=Thermal
-     * @param frequencyHz Target frequency (0 for default)
-     * @param modulation 0=ASK, 1=FSK, 2=GFSK
+     * Select a Sub-GHz listener profile on the Flipper, or stop it. The Flipper answers with
+     * a [FlipperMessage.PassiveStatus].
+     * @param probeType one of [SubGhzProbeType]; [SubGhzProbeType.STOP] (0xFF) returns the
+     *   Flipper to its default hopping
+     * @param frequencyHz one frequency to listen on instead of the profile's own list (0 = the
+     *   profile's list). Outside the CC1101 bands the Flipper refuses it.
+     * @param modulation 0=ASK, 1=FSK, 2=GFSK. Carried for compatibility; the profile decides
+     *   the preset.
+     * @throws IllegalArgumentException if [probeType] is not a [SubGhzProbeType] value
      */
     fun createSubGhzConfigRequest(probeType: Int, frequencyHz: Long = 0, modulation: Int = 0): ByteArray {
+        require(SubGhzProbeType.isValid(probeType)) { "Unknown Sub-GHz probe type $probeType" }
         val payload = ByteBuffer.allocate(6).order(ByteOrder.LITTLE_ENDIAN)
-        payload.put(probeType.coerceIn(0, 15).toByte())
+        payload.put(probeType.toByte())
         payload.putInt((frequencyHz and 0xFFFFFFFFL).toInt())
         payload.put(modulation.coerceIn(0, 10).toByte())
         return createHeader(MSG_SUBGHZ_CONFIG, 6) + payload.array()
@@ -339,6 +363,28 @@ object FlipperProtocol {
         val payload = ByteBuffer.allocate(1).order(ByteOrder.LITTLE_ENDIAN)
         payload.put(if (promiscuous) 1.toByte() else 0.toByte())
         return createHeader(MSG_NRF24_CONFIG, 1) + payload.array()
+    }
+
+    /**
+     * Inductive Loop: measure the frequency on the Flipper's loop input pin (passive, input
+     * only). While enabled the Flipper sends one [FlipperMessage.LoopMeasurement] per window.
+     * @param enable false stops the measurement
+     * @param windowMs measurement window, limited to 100-2000 ms
+     */
+    fun createGpioLoopMeasureRequest(enable: Boolean, windowMs: Int = LOOP_WINDOW_DEFAULT_MS): ByteArray {
+        val payload = ByteBuffer.allocate(3).order(ByteOrder.LITTLE_ENDIAN)
+        payload.put(if (enable) 1.toByte() else 0.toByte())
+        payload.putShort(windowMs.coerceIn(LOOP_WINDOW_MIN_MS, LOOP_WINDOW_MAX_MS).toShort())
+        return createHeader(MSG_GPIO_LOOP_MEASURE, 3) + payload.array()
+    }
+
+    /**
+     * Vicinity Tracker: report ISO 15693 (NFC-V) tags with their UID. The NFC scanner polls
+     * NFC-V anyway but reports such tags without a UID unless this is enabled.
+     */
+    fun createNfcVConfigRequest(enable: Boolean): ByteArray {
+        val payload = byteArrayOf(if (enable) 1 else 0)
+        return createHeader(MSG_NFCV_CONFIG, 1) + payload
     }
 
     // ========================================================================
@@ -383,6 +429,10 @@ object FlipperProtocol {
             MSG_PROBE_DONE ->
                 if (payloadLength < 1) FlipperMessage.Error(-13, "Probe result too short")
                 else FlipperMessage.ProbeDone(buffer.get().toInt() and 0xFF)
+            MSG_SUBGHZ_ACTIVITY -> FlipperPassiveParsers.parseSubGhzActivity(buffer, payloadLength)
+            MSG_NRF24_DEVICE -> FlipperPassiveParsers.parseNrf24Device(buffer, payloadLength)
+            MSG_LOOP_MEASUREMENT -> FlipperPassiveParsers.parseLoopMeasurement(buffer, payloadLength)
+            MSG_PASSIVE_STATUS -> FlipperPassiveParsers.parsePassiveStatus(buffer, payloadLength)
             MSG_ERROR -> parseError(buffer)
             else -> FlipperMessage.Error(-2, "Unknown message type: $type")
         }
@@ -838,10 +888,8 @@ object FlipperProtocol {
     /** True for every message type of the protocol (FlockMessageType in flock_protocol.h). */
     fun isKnownMessageType(type: Int): Boolean =
         type in MSG_HEARTBEAT..MSG_NRF24_INJECT_TX ||
-            type in MSG_SUBGHZ_CONFIG..MSG_NRF24_CONFIG ||
-            type == MSG_SUBGHZ_SCAN_STATUS ||
-            type == MSG_SUBGHZ_DECODED ||
-            type == MSG_PROBE_DONE ||
+            type in MSG_SUBGHZ_CONFIG..MSG_NFCV_CONFIG ||
+            type in MSG_SUBGHZ_SCAN_STATUS..MSG_PASSIVE_STATUS ||
             type == MSG_ERROR
 
     fun hasCompleteMessage(data: ByteArray): Boolean {

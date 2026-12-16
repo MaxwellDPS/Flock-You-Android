@@ -55,6 +55,13 @@ class FlipperScannerManager @Inject constructor(
     private val _connectionType = MutableStateFlow(FlipperClient.ConnectionType.NONE)
     val connectionType: StateFlow<FlipperClient.ConnectionType> = _connectionType.asStateFlow()
 
+    /**
+     * Every message from the Flipper, whatever client instance is current. Passive probes
+     * (PassiveProbeEngine) read their results and confirmations from here.
+     */
+    private val _messages = MutableSharedFlow<FlipperMessage>(extraBufferCapacity = 64)
+    val messages: SharedFlow<FlipperMessage> = _messages.asSharedFlow()
+
     private val _flipperStatus = MutableStateFlow<FlipperStatusResponse?>(null)
     val flipperStatus: StateFlow<FlipperStatusResponse?> = _flipperStatus.asStateFlow()
 
@@ -665,6 +672,9 @@ class FlipperScannerManager @Inject constructor(
     private suspend fun handleFlipperMessage(message: FlipperMessage) {
         val timestamp = System.currentTimeMillis()
 
+        // Never suspends this collector: a slow reader loses messages instead of stalling scans
+        _messages.tryEmit(message)
+
         when (message) {
             is FlipperMessage.WifiScanResult -> {
                 if (!acceptsResults(FlipperScanType.WIFI)) return
@@ -739,6 +749,13 @@ class FlipperScannerManager @Inject constructor(
 
             is FlipperMessage.ProbeDone -> {
                 // Consumed by ActiveProbesViewModel, which is waiting for it
+            }
+
+            is FlipperMessage.SubGhzActivity,
+            is FlipperMessage.Nrf24Device,
+            is FlipperMessage.LoopMeasurement,
+            is FlipperMessage.PassiveStatus -> {
+                // Passive listener traffic: consumed by PassiveProbeEngine through [messages]
             }
 
             is FlipperMessage.Error -> {

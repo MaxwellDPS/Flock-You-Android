@@ -61,14 +61,14 @@ class FlipperAuditFixesTest {
         // 0x01 followed by a byte that is no message type: must resync, not wait for 504 bytes
         assertEquals(-1, FlipperProtocol.getExpectedMessageSize(header(1, 0x19, 500)))
         assertEquals(-1, FlipperProtocol.getExpectedMessageSize(header(1, 0x30, 4)))
-        assertEquals(-1, FlipperProtocol.getExpectedMessageSize(header(1, 0x43, 0)))
+        assertEquals(-1, FlipperProtocol.getExpectedMessageSize(header(1, 0x47, 0)))
         assertEquals(-1, FlipperProtocol.getExpectedMessageSize(header(1, 0xFE, 0)))
         assertFalse(FlipperProtocol.hasCompleteMessage(header(1, 0x19, 0)))
     }
 
     @Test
     fun `every protocol message type is still accepted`() {
-        val types = (0x00..0x18) + (0x20..0x22) + listOf(0x40, 0x41, 0x42, 0xFF)
+        val types = (0x00..0x18) + (0x20..0x24) + (0x40..0x46) + listOf(0xFF)
         for (type in types) {
             assertEquals("type $type", 4 + 7, FlipperProtocol.getExpectedMessageSize(header(1, type, 7)))
         }
