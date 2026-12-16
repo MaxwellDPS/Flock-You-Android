@@ -27,7 +27,10 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
 import com.flockyou.shannon.ShannonAnomaly
+import com.flockyou.shannon.ShannonDiagStatistics
+import com.flockyou.shannon.ShannonSignallingNote
 import com.flockyou.ui.components.ExpandableSection
 import com.flockyou.ui.components.KeyValueRow
 import com.flockyou.ui.components.RawFieldsSection
@@ -38,6 +41,9 @@ import com.flockyou.ui.components.sensor.SensorEmptyState
 import com.flockyou.ui.components.sensor.sensorSection
 import com.flockyou.ui.components.sensor.sensorSectionHeader
 import com.flockyou.ui.theme.FlockTheme
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.roundToInt
 
 // Sections of the Cell info page (CellInfoScreen.kt). Every item has a stable key and a content type.
@@ -259,12 +265,53 @@ private fun ShannonStatusCard(shannon: ShannonSectionModel, advanced: Boolean) {
         shannon.status.detail?.let { KeyValueRow(label = "Detail", value = it, mono = false) }
         KeyValueRow(label = "Anomalies", value = shannonAnomalyCountText(shannon.anomalies.size), mono = false)
         if (advanced) {
+            shannon.statistics?.let { stats ->
+                KeyValueRow(label = "Signalling messages", value = shannonPduCountsText(stats))
+                KeyValueRow(label = "Decoded as security-relevant", value = stats.eventsParsed.toString())
+                KeyValueRow(
+                    label = "Last signalling message",
+                    value = shannonLastNasText(stats.lastNasPduAtMs, System.currentTimeMillis()),
+                    mono = false
+                )
+                ShannonSignallingLog(stats)
+            }
             TechnicalDetailsSection(visibleInSimpleMode = false, title = "Diag statistics") { _ ->
                 val stats = shannon.statistics
                 if (stats != null) {
                     RawFieldsSection(obj = stats, title = "All statistics")
                 } else {
                     KeyValueRow(label = "Statistics", value = "Not reported", mono = false)
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Advanced mode: every signalling message the decoder acted on, with the rules' verdict, so it
+ * is visible why something was or was not reported. Message kinds only, no identities.
+ */
+@Composable
+private fun ShannonSignallingLog(stats: ShannonDiagStatistics) {
+    // Null when the statistics came from JSON without the field (Gson does not apply defaults)
+    @Suppress("USELESS_CAST", "USELESS_ELVIS")
+    val notes = (stats.recentSignalling as List<ShannonSignallingNote>?) ?: emptyList()
+    TechnicalDetailsSection(visibleInSimpleMode = false, title = "Signalling log (${notes.size})") { _ ->
+        if (notes.isEmpty()) {
+            KeyValueRow(label = "Log", value = "No security-relevant message decoded yet", mono = false)
+        } else {
+            val timeFormat = remember { SimpleDateFormat("HH:mm:ss", Locale.US) }
+            notes.forEach { note ->
+                Column(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                    Text(
+                        text = "${timeFormat.format(Date(note.timestamp))}  ${note.message}",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Text(
+                        text = note.outcome,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }

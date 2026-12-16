@@ -42,7 +42,10 @@ class NasMessageParser {
         private const val LTE_AUTH_REQUEST: Byte = 0x52
         private const val LTE_IDENTITY_REQUEST: Byte = 0x55
         private const val LTE_SECURITY_MODE_COMMAND: Byte = 0x5D
+        private const val LTE_SECURITY_MODE_COMPLETE: Byte = 0x5E
         private const val LTE_DOWNLINK_NAS_TRANSPORT: Byte = 0x62
+        private const val EPS_PROTOCOL_DISCRIMINATOR = 0x07
+        private const val SHT_PROTECTED_CIPHERED_NEW_CONTEXT = 4
 
         // GSM MM message IDs (3GPP TS 24.008)
         private const val GSM_LOCATION_UPDATING_REJECT: Byte = 0x04
@@ -115,16 +118,44 @@ class NasMessageParser {
 
     /**
      * Parse one signalling message. Every message type handled here is sent by the network,
-     * so uplink messages are ignored.
+     * with one exception: the phone's LTE Security Mode Complete ([parseUplink]).
      */
     fun parse(message: SdmSignalingMessage): NasSignalingEvent? {
-        if (!message.isDownlink) return null
+        if (!message.isDownlink) return parseUplink(message)
         return when (message.layout) {
             NasPduLocator.Layout.EPS_MM -> parseLteEmm(message)
             NasPduLocator.Layout.FIVEG_MM -> parseNrNas(message)
             NasPduLocator.Layout.GSM_MM -> parseGsmMm(message)
             NasPduLocator.Layout.GSM_RR -> parseGsmRr(message)
         }
+    }
+
+    /**
+     * The phone's LTE SECURITY MODE COMPLETE. A phone sends it only after it has checked the
+     * integrity code of the network's security mode command with the key derived from its
+     * SIM (TS 24.301 5.4.3.3), so it shows that the network holds that key.
+     *
+     * Recognised without reading the body: security header type 4 ("integrity protected and
+     * ciphered with new EPS security context") is used for this message and no other
+     * (TS 24.301 9.3.1). A modem that logs the message before ciphering shows it plain, as
+     * message type 0x5E.
+     */
+    private fun parseUplink(message: SdmSignalingMessage): NasSignalingEvent? {
+        if (message.layout != NasPduLocator.Layout.EPS_MM) return null
+        val p = message.pdu
+        if (p.isEmpty() || (p[0].toInt() and 0x0F) != EPS_PROTOCOL_DISCRIMINATOR) return null
+        val complete = when ((p[0].toInt() and 0xFF) ushr 4) {
+            SHT_PROTECTED_CIPHERED_NEW_CONTEXT -> true
+            0 -> p.size >= 2 && p[1] == LTE_SECURITY_MODE_COMPLETE
+            else -> false
+        }
+        if (!complete) return null
+        return NasSignalingEvent.SecurityEstablished(
+            timestamp = message.timestamp,
+            wallClockMs = System.currentTimeMillis(),
+            authType = AuthType.LTE,
+            isDownlink = false
+        )
     }
 
     /**
@@ -603,6 +634,18 @@ sealed class NasSignalingEvent {
         override val wallClockMs: Long,
         val cipherAlgorithm: CipherAlgorithm,
         val integrityAlgorithm: IntegrityAlgorithm?,
+        val authType: AuthType,
+        override val isDownlink: Boolean
+    ) : NasSignalingEvent()
+
+    /**
+     * The phone accepted the network's security mode command (uplink Security Mode
+     * Complete): the network proved it holds the SIM's key. Never an anomaly; it is what
+     * tells an ordinary re-identification from an identity grab.
+     */
+    data class SecurityEstablished(
+        override val timestamp: Long,
+        override val wallClockMs: Long,
         val authType: AuthType,
         override val isDownlink: Boolean
     ) : NasSignalingEvent()

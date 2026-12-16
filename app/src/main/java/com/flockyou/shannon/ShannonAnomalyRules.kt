@@ -8,8 +8,7 @@ import java.util.UUID
 
 /**
  * Turns NAS signalling events from the modem into anomalies. Holds the little state the
- * rules need (when the network last asked for the IMSI), so a message can be judged by what
- * came before it.
+ * rules need, so a message can be judged by what came before and after it.
  *
  * Rules, with the severity and confidence that [com.flockyou.detection.handler.CellularDetectionHandler]
  * multiplies into a score:
@@ -17,26 +16,48 @@ import java.util.UUID
  *  - Null cipher (EEA0 / NEA0 / A5/0) in a security mode command: CRITICAL, 1.0.
  *  - Null integrity (EIA0 / NIA0) with a real cipher: HIGH, 0.9. Without integrity the
  *    network's signalling can be forged, whatever the cipher.
- *  - Identity request for the IMSI: CRITICAL, 0.85 when sent plain, 0.95 when sent with a
- *    NAS security header. A network that has just authenticated the SIM already knows the
- *    IMSI, so asking again after authentication has no ordinary reason (EFF Rayhunter's
- *    `imsi_requested` analyzer rates this case highest too).
+ *  - Identity request for the IMSI sent with a NAS security header: CRITICAL, 0.95. A
+ *    network that has just authenticated the SIM already knows the IMSI, so asking again
+ *    has no ordinary reason (EFF Rayhunter's `imsi_requested` analyzer rates this highest too).
+ *  - Identity request for the IMSI sent plain: CRITICAL, 0.85, except in the one case below.
  *  - Identity request for the IMEI / IMEISV sent plain on LTE or 5G: LOW, 0.9. Real networks
  *    ask for the device identity after security is set up. Some ask before, which is why
  *    this stays low; the platform's own disclosure report rates it the same way
  *    ([com.flockyou.service.telephony.ModemSecurityEvents]). Not reported on GSM, where
  *    there is no security header to tell the two cases apart.
  *  - IMSI requested and, within [IDENTITY_THEN_DROP_WINDOW_MS], the connection refused or
- *    ended (attach / TAU / service / location updating reject, network detach): HIGH, 0.9.
- *    The pattern of a catcher that takes the identity and sends the phone away
- *    (Rayhunter: identity request followed by a disconnect). An attach reject with cause #8
- *    is left out: that is what a SIM without service gets.
+ *    ended (attach / TAU / service / location updating reject, network detach): HIGH, 0.9,
+ *    in addition to the request itself. The pattern of a catcher that takes the identity and
+ *    sends the phone away. An attach reject with cause #8 is left out: that is what a SIM
+ *    without service gets.
  *  - A reject or detach with no IMSI request before it: no anomaly. The same causes reach
  *    the app through `onRegistrationFailed`, where they are rated with the home network and
  *    registration state known ([com.flockyou.service.telephony.TelephonyRejectCauses]).
  *  - Silent SMS: HIGH, 0.85. Malformed RAND / AUTN: MEDIUM, 0.6.
  *
- * A lone IMSI request is rated as before this class existed; nothing here lowers a severity.
+ * ## The one lowered case: plain LTE IMSI request that ends in a secured connection
+ *
+ * LOW, 0.9 instead of CRITICAL, 0.85 (score 40 instead of 80). Lowered on purpose
+ * (maintainer's decision, 2026-12-15) because a real LTE network sends exactly this when it
+ * cannot resolve the phone's temporary identity: after long flight mode, a SIM swap, a
+ * change of network or a core-network fault. Alerting HIGH on each of those teaches the user
+ * to ignore the alert that matters.
+ *
+ * Why this does not hide a catcher: the lower rating needs the phone's own SECURITY MODE
+ * COMPLETE within [OUTCOME_HOLD_MS] of the request. The phone sends that only after checking
+ * the network's integrity code with the key derived from its SIM, which a fake base station
+ * does not have. Nothing the network sends can lower the rating, so a catcher cannot talk
+ * the detector down. Everything else keeps the old rating: no outcome seen in time (a
+ * catcher that takes the IMSI and drops the radio link looks like this, since the app does
+ * not see RRC), a reject or detach, a second request, a null cipher or null integrity, the
+ * session ending. Not lowered on GSM, where the network never proves anything.
+ *
+ * What stays possible and is reported LOW, not hidden: a relay that passes the phone's
+ * authentication through to the real network. No NAS-only observer can tell that case apart
+ * (Rayhunter rates the same sequence informational).
+ *
+ * Cost: the alert for a plain LTE IMSI request is held until its outcome is known, at most
+ * [OUTCOME_HOLD_MS].
  *
  * Pure Kotlin, unit tested in `ShannonAnomalyRulesTest`. Not thread safe: used from the
  * reader coroutine only.
@@ -45,125 +66,196 @@ class ShannonAnomalyRules(
     private val newId: () -> String = { UUID.randomUUID().toString() }
 ) {
 
+    /** What the rules made of one event: the anomalies to report and, in words, why. */
+    class Verdict(val anomalies: List<ShannonAnomaly>, val reason: String)
+
     private var lastImsiRequestMs: Long? = null
     private var lastImsiRequestRat: AuthType? = null
 
-    /** Forget what came before. Call when the diagnostic session restarts. */
-    fun reset() {
+    /** Plain LTE IMSI request whose outcome is not known yet. */
+    private var held: NasSignalingEvent.IdentityRequest? = null
+
+    /**
+     * Forget what came before. Call when the diagnostic session restarts. Returns the held
+     * IMSI request, at its full rating, if its outcome was still open.
+     */
+    fun reset(): ShannonAnomaly? {
+        val pending = releaseHeld("the diagnostic session ended before the outcome was seen")
         lastImsiRequestMs = null
         lastImsiRequestRat = null
+        return pending
     }
 
-    fun evaluate(event: NasSignalingEvent): ShannonAnomaly? = when (event) {
+    /** Call regularly. Returns the held IMSI request, at its full rating, once its outcome is overdue. */
+    fun flush(nowMs: Long): ShannonAnomaly? {
+        val pending = held ?: return null
+        val age = nowMs - pending.wallClockMs
+        if (age in 0..OUTCOME_HOLD_MS) return null
+        return releaseHeld("no secured connection followed within ${OUTCOME_HOLD_MS / 1000} s")
+    }
+
+    fun evaluate(event: NasSignalingEvent): Verdict = when (event) {
         is NasSignalingEvent.SecurityModeCommand -> securityMode(event)
         is NasSignalingEvent.IdentityRequest -> identityRequest(event)
         is NasSignalingEvent.RegistrationReject -> connectionRefused(event)
-        is NasSignalingEvent.SilentSms -> anomaly(
-            event, ShannonAnomalyType.SILENT_SMS, ShannonSeverity.HIGH, 0.85f,
-            "Silent SMS (Type 0) received. This message is invisible to the user " +
-                "and is used by law enforcement to confirm device location."
+        is NasSignalingEvent.SecurityEstablished -> securityEstablished(event)
+        is NasSignalingEvent.SilentSms -> one(
+            anomaly(
+                event, ShannonAnomalyType.SILENT_SMS, ShannonSeverity.HIGH, 0.85f,
+                "Silent SMS (Type 0) received. This message is invisible to the user " +
+                    "and is used by law enforcement to confirm device location."
+            ),
+            "Type 0 SMS is always reported"
         )
-        is NasSignalingEvent.Forced2gRedirect -> anomaly(
-            event, ShannonAnomalyType.FORCED_2G, ShannonSeverity.HIGH, 0.85f,
-            "Forced redirect from ${event.sourceRat} to 2G (GSM). " +
-                "2G has weaker encryption and is easier to intercept.",
-            mapOf("sourceRat" to event.sourceRat)
+        is NasSignalingEvent.Forced2gRedirect -> one(
+            anomaly(
+                event, ShannonAnomalyType.FORCED_2G, ShannonSeverity.HIGH, 0.85f,
+                "Forced redirect from ${event.sourceRat} to 2G (GSM). " +
+                    "2G has weaker encryption and is easier to intercept.",
+                mapOf("sourceRat" to event.sourceRat)
+            ),
+            "redirect to 2G is always reported"
         )
         is NasSignalingEvent.AuthenticationRequest ->
-            if (event.isRandValid && event.isAutnValid) null else anomaly(
-                event, ShannonAnomalyType.AUTH_ANOMALY, ShannonSeverity.MEDIUM, 0.6f,
-                "Authentication request with anomalous parameters via ${event.authType.displayName}. " +
-                    "RAND valid: ${event.isRandValid}, AUTN valid: ${event.isAutnValid}.",
-                mapOf(
-                    "randValid" to event.isRandValid.toString(),
-                    "autnValid" to event.isAutnValid.toString(),
-                    "rat" to event.authType.displayName
-                )
+            if (event.isRandValid && event.isAutnValid) none("RAND and AUTN look normal") else one(
+                anomaly(
+                    event, ShannonAnomalyType.AUTH_ANOMALY, ShannonSeverity.MEDIUM, 0.6f,
+                    "Authentication request with anomalous parameters via ${event.authType.displayName}. " +
+                        "RAND valid: ${event.isRandValid}, AUTN valid: ${event.isAutnValid}.",
+                    mapOf(
+                        "randValid" to event.isRandValid.toString(),
+                        "autnValid" to event.isAutnValid.toString(),
+                        "rat" to event.authType.displayName
+                    )
+                ),
+                "all-zero or repeating RAND / AUTN"
             )
     }
 
-    private fun securityMode(event: NasSignalingEvent.SecurityModeCommand): ShannonAnomaly? {
+    private fun securityMode(event: NasSignalingEvent.SecurityModeCommand): Verdict {
         val details = mapOf(
             "cipher" to event.cipherAlgorithm.displayName,
             "integrity" to (event.integrityAlgorithm?.displayName ?: "N/A"),
             "rat" to event.authType.displayName
         )
-        if (event.cipherAlgorithm.isNullCipher) {
-            return anomaly(
+        val integrity = event.integrityAlgorithm
+        val finding = when {
+            event.cipherAlgorithm.isNullCipher -> anomaly(
                 event, ShannonAnomalyType.NULL_CIPHER, ShannonSeverity.CRITICAL, 1.0f,
                 "Null cipher ${event.cipherAlgorithm.displayName} negotiated via ${event.authType.displayName}. " +
                     "All traffic is unencrypted and can be intercepted.",
                 details
             )
-        }
-        val integrity = event.integrityAlgorithm
-        if (integrity == IntegrityAlgorithm.EIA0 || integrity == IntegrityAlgorithm.NIA0) {
-            return anomaly(
+            integrity == IntegrityAlgorithm.EIA0 || integrity == IntegrityAlgorithm.NIA0 -> anomaly(
                 event, ShannonAnomalyType.NULL_INTEGRITY, ShannonSeverity.HIGH, 0.9f,
                 "No integrity protection (${integrity.displayName}) negotiated via ${event.authType.displayName}, " +
                     "with cipher ${event.cipherAlgorithm.displayName}. Network signalling on this " +
                     "connection can be forged.",
                 details
             )
+            else -> return none("cipher and integrity protection are both on")
         }
-        return null
+        // A connection without protection is no proof of a real network: the held request keeps its rating
+        val pending = releaseHeld("the network then switched protection off")
+        return Verdict(listOfNotNull(pending, finding), "protection switched off by the network")
     }
 
-    private fun identityRequest(event: NasSignalingEvent.IdentityRequest): ShannonAnomaly? {
-        val details = mapOf(
-            "identityType" to event.identityType.displayName,
-            "rat" to event.authType.displayName,
-            "securityHeader" to if (event.securityProtected) "protected" else "plain"
-        )
+    private fun identityRequest(event: NasSignalingEvent.IdentityRequest): Verdict {
         return when (event.identityType) {
-            IdentityType.IMSI -> {
-                lastImsiRequestMs = event.wallClockMs
-                lastImsiRequestRat = event.authType
-                if (event.securityProtected) {
+            IdentityType.IMSI -> imsiRequest(event)
+            IdentityType.IMEI, IdentityType.IMEISV -> when {
+                event.authType == AuthType.GSM -> none("on 2G/3G the device identity is routinely asked before ciphering")
+                event.securityProtected -> none("asked after security was set up, as real networks do")
+                else -> one(
                     anomaly(
-                        event, ShannonAnomalyType.IMSI_PAGING, ShannonSeverity.CRITICAL, 0.95f,
-                        "Network requested IMSI identity via ${event.authType.displayName} after " +
-                            "authentication. A network that has authenticated the SIM already knows " +
-                            "the IMSI. This is a strong IMSI catcher indicator.",
-                        details
-                    )
-                } else {
-                    anomaly(
-                        event, ShannonAnomalyType.IMSI_PAGING, ShannonSeverity.CRITICAL, 0.85f,
-                        "Network requested IMSI identity via ${event.authType.displayName}. " +
-                            "Legitimate networks use TMSI/GUTI. This is a strong IMSI catcher indicator.",
-                        details
-                    )
-                }
-            }
-            IdentityType.IMEI, IdentityType.IMEISV ->
-                if (event.authType == AuthType.GSM || event.securityProtected) null else anomaly(
-                    event, ShannonAnomalyType.DEVICE_IDENTITY_REQUEST, ShannonSeverity.LOW, 0.9f,
-                    "Network requested the device identity (${event.identityType.displayName}) via " +
-                        "${event.authType.displayName} before security was set up, so it was sent in the " +
-                        "clear. Uncommon on real networks, and a way to collect device identities.",
-                    details
+                        event, ShannonAnomalyType.DEVICE_IDENTITY_REQUEST, ShannonSeverity.LOW, 0.9f,
+                        "Network requested the device identity (${event.identityType.displayName}) via " +
+                            "${event.authType.displayName} before security was set up, so it was sent in the " +
+                            "clear. Uncommon on real networks, and a way to collect device identities.",
+                        identityDetails(event)
+                    ),
+                    "device identity asked before security was set up"
                 )
-            else -> null
+            }
+            else -> none("temporary or concealed identity: routine")
         }
     }
 
-    private fun connectionRefused(event: NasSignalingEvent.RegistrationReject): ShannonAnomaly? {
-        val requestedAt = lastImsiRequestMs ?: return null
-        val rat = lastImsiRequestRat
-        val elapsed = event.wallClockMs - requestedAt
-        if (elapsed < 0 || elapsed > IDENTITY_THEN_DROP_WINDOW_MS) {
-            reset()
-            return null
+    private fun imsiRequest(event: NasSignalingEvent.IdentityRequest): Verdict {
+        val earlier = held
+        lastImsiRequestMs = event.wallClockMs
+        lastImsiRequestRat = event.authType
+        if (event.securityProtected) {
+            val pending = releaseHeld("a second IMSI request followed")
+            val finding = anomaly(
+                event, ShannonAnomalyType.IMSI_PAGING, ShannonSeverity.CRITICAL, 0.95f,
+                "Network requested IMSI identity via ${event.authType.displayName} after " +
+                    "authentication. A network that has authenticated the SIM already knows " +
+                    "the IMSI. This is a strong IMSI catcher indicator.",
+                identityDetails(event)
+            )
+            return Verdict(listOfNotNull(pending, finding), "IMSI asked after authentication")
         }
-        // What a SIM without service gets; not a sign of anything (Rayhunter rates it low too).
-        if (event.rejectType == NasSignalingEvent.REJECT_ATTACH && event.causeCode == CAUSE_EPS_AND_NON_EPS_NOT_ALLOWED) {
-            return null
+        if (event.authType == AuthType.LTE && earlier == null) {
+            held = event
+            return none("held up to ${OUTCOME_HOLD_MS / 1000} s to see whether a secured connection follows")
         }
-        reset()
+        // 2G/3G (the network never proves itself), or a repeat while the first is still open
+        val pending = releaseHeld("a second IMSI request followed")
+        val finding = plainImsiAnomaly(event, outcome = null)
+        return Verdict(
+            listOfNotNull(pending, finding),
+            if (pending != null) "repeated IMSI request" else "IMSI asked on 2G/3G"
+        )
+    }
+
+    private fun securityEstablished(event: NasSignalingEvent.SecurityEstablished): Verdict {
+        val pending = held ?: return none("the phone accepted the network's security mode command")
+        val age = event.wallClockMs - pending.wallClockMs
+        if (age !in 0..OUTCOME_HOLD_MS) {
+            return Verdict(
+                listOfNotNull(releaseHeld("no secured connection followed within ${OUTCOME_HOLD_MS / 1000} s")),
+                "secured connection came too late to explain the IMSI request"
+            )
+        }
+        held = null
+        // The network is the real one (or a relay to it): a later reject is its own business
+        lastImsiRequestMs = null
+        lastImsiRequestRat = null
+        val finding = anomaly(
+            pending, ShannonAnomalyType.IMSI_PAGING, ShannonSeverity.LOW, 0.9f,
+            "Network requested IMSI identity via ${pending.authType.displayName}, then set up a " +
+                "secured connection ${age / 1000} s later, which only a network holding this SIM's key can do. " +
+                "This is how a real network re-identifies a phone whose temporary identity it cannot " +
+                "resolve (after flight mode, a SIM swap or a change of network).",
+            identityDetails(pending) + mapOf(
+                "outcome" to "secured connection established",
+                "secondsToSecuredConnection" to (age / 1000).toString()
+            )
+        )
+        return one(finding, "IMSI request explained: the phone verified the network and security was set up")
+    }
+
+    private fun connectionRefused(event: NasSignalingEvent.RegistrationReject): Verdict {
         val what = event.rejectType.replace('_', ' ').lowercase()
         val cause = if (event.causeCode != 0) " (cause #${event.causeCode})" else ""
-        return anomaly(
+        val requestedAt = lastImsiRequestMs ?: return none("no IMSI request before it; rejects are rated from the platform's report")
+        val rat = lastImsiRequestRat
+        val elapsed = event.wallClockMs - requestedAt
+        if (elapsed !in 0..IDENTITY_THEN_DROP_WINDOW_MS) {
+            val pending = releaseHeld("no secured connection followed within ${OUTCOME_HOLD_MS / 1000} s")
+            lastImsiRequestMs = null
+            lastImsiRequestRat = null
+            return Verdict(listOfNotNull(pending), "the IMSI request before it is too old to be tied to it")
+        }
+        val pending = releaseHeld("the connection was then refused: $what$cause")
+        // What a SIM without service gets; not a sign of anything (Rayhunter rates it low too).
+        if (event.rejectType == NasSignalingEvent.REJECT_ATTACH && event.causeCode == CAUSE_EPS_AND_NON_EPS_NOT_ALLOWED) {
+            return Verdict(listOfNotNull(pending), "attach reject #8 is what a SIM without service gets")
+        }
+        lastImsiRequestMs = null
+        lastImsiRequestRat = null
+        val finding = anomaly(
             event, ShannonAnomalyType.IMSI_PAGING, ShannonSeverity.HIGH, 0.9f,
             "Network requested the IMSI and ${elapsed / 1000} s later refused or ended the connection: " +
                 "$what$cause. Taking the identity and then sending the phone away is how an IMSI " +
@@ -176,7 +268,31 @@ class ShannonAnomalyRules(
                 "rat" to (rat?.displayName ?: "unknown")
             )
         )
+        return Verdict(listOfNotNull(pending, finding), "IMSI taken, then the connection refused or ended")
     }
+
+    /** The held request at its full rating, if there is one. */
+    private fun releaseHeld(outcome: String): ShannonAnomaly? {
+        val pending = held ?: return null
+        held = null
+        return plainImsiAnomaly(pending, outcome)
+    }
+
+    private fun plainImsiAnomaly(event: NasSignalingEvent.IdentityRequest, outcome: String?) = anomaly(
+        event, ShannonAnomalyType.IMSI_PAGING, ShannonSeverity.CRITICAL, 0.85f,
+        "Network requested IMSI identity via ${event.authType.displayName}. " +
+            "Legitimate networks use TMSI/GUTI. This is a strong IMSI catcher indicator.",
+        identityDetails(event) + if (outcome != null) mapOf("outcome" to outcome) else emptyMap()
+    )
+
+    private fun identityDetails(event: NasSignalingEvent.IdentityRequest) = mapOf(
+        "identityType" to event.identityType.displayName,
+        "rat" to event.authType.displayName,
+        "securityHeader" to if (event.securityProtected) "protected" else "plain"
+    )
+
+    private fun none(reason: String) = Verdict(emptyList(), reason)
+    private fun one(anomaly: ShannonAnomaly, reason: String) = Verdict(listOf(anomaly), reason)
 
     private fun anomaly(
         event: NasSignalingEvent,
@@ -199,7 +315,34 @@ class ShannonAnomalyRules(
         /** Longest gap between an IMSI request and the reject / detach that is tied to it. */
         const val IDENTITY_THEN_DROP_WINDOW_MS = 30_000L
 
+        /**
+         * How long a plain LTE IMSI request waits for its outcome. Identification,
+         * authentication and security mode normally take under two seconds; the network's
+         * retransmission timers for them (T3470, T3460: 6 s each, TS 24.301 table 10.2.2)
+         * fit inside this.
+         */
+        const val OUTCOME_HOLD_MS = 15_000L
+
         /** EMM cause #8, EPS services and non-EPS services not allowed (TS 24.301 9.9.3.9) */
         const val CAUSE_EPS_AND_NON_EPS_NOT_ALLOWED = 8
+
+        /** One line for the advanced-mode signalling log: what the message was, no identifiers. */
+        fun summary(event: NasSignalingEvent): String = when (event) {
+            is NasSignalingEvent.IdentityRequest ->
+                "Identity request: ${event.identityType.displayName}, " +
+                    "${if (event.securityProtected) "protected" else "plain"}, ${event.authType.displayName}"
+            is NasSignalingEvent.SecurityModeCommand ->
+                "Security mode command: ${event.cipherAlgorithm.displayName}" +
+                    (event.integrityAlgorithm?.let { " / ${it.displayName}" } ?: "") + ", ${event.authType.displayName}"
+            is NasSignalingEvent.SecurityEstablished -> "Security mode complete (phone), ${event.authType.displayName}"
+            is NasSignalingEvent.RegistrationReject ->
+                event.rejectType.replace('_', ' ').lowercase().replaceFirstChar { it.uppercase() } +
+                    (if (event.causeCode != 0) " #${event.causeCode}" else "") +
+                    ", ${if (event.securityProtected) "protected" else "plain"}"
+            is NasSignalingEvent.SilentSms -> "Type 0 (silent) SMS"
+            is NasSignalingEvent.Forced2gRedirect -> "Redirect to 2G from ${event.sourceRat}"
+            is NasSignalingEvent.AuthenticationRequest ->
+                "Authentication request with unusual parameters, ${event.authType.displayName}"
+        }
     }
 }

@@ -500,6 +500,24 @@ internal fun ShannonSeverity.toThreatLevel(): ThreatLevel = when (this) {
 }
 
 /** "1 anomaly" / "3 anomalies" / "No anomalies". */
+/** "LTE 6 · 5G 6 · 2G/3G 0": signalling messages unwrapped from the modem's records, by family. */
+internal fun shannonPduCountsText(stats: com.flockyou.shannon.ShannonDiagStatistics): String =
+    "LTE ${stats.lteNasPdus} · 5G ${stats.nrNasPdus} · 2G/3G ${stats.gsmUmtsPdus}"
+
+/**
+ * Age of the last signalling message. A long gap is normal on an idle, registered phone;
+ * "None yet" after the phone has registered means the modem is not delivering them.
+ */
+internal fun shannonLastNasText(lastNasPduAtMs: Long?, nowMs: Long): String {
+    val last = lastNasPduAtMs ?: return "None yet"
+    val seconds = ((nowMs - last) / 1000).coerceAtLeast(0)
+    return when {
+        seconds < 60 -> "$seconds s ago"
+        seconds < 3600 -> "${seconds / 60} min ago"
+        else -> "${seconds / 3600} h ${(seconds % 3600) / 60} min ago"
+    }
+}
+
 internal fun shannonAnomalyCountText(count: Int): String = when (count) {
     0 -> "No anomalies"
     1 -> "1 anomaly"
