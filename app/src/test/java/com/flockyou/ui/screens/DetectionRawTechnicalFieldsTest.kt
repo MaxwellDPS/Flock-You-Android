@@ -13,6 +13,7 @@ import com.flockyou.ui.components.flattenRawFields
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import com.flockyou.ui.components.viz.entries
 import org.junit.Test
 import java.lang.reflect.Modifier
 
@@ -34,7 +35,7 @@ class DetectionRawTechnicalFieldsTest {
         "Last seen (Unix)",
         "Last seen",
         "Seen count",
-        "Is active",
+        "Active now",
         "Service UUIDs",
         "Matched patterns",
         "Raw coordinates",
@@ -98,7 +99,7 @@ class DetectionRawTechnicalFieldsTest {
         assertEquals("1700000000000", rows["First seen (Unix)"])
         assertEquals("1700000500000", rows["Last seen (Unix)"])
         assertEquals("3", rows["Seen count"])
-        assertEquals("true", rows["Is active"])
+        assertEquals("Yes", rows["Active now"])
         assertEquals("fd44", rows["Service UUIDs"])
         assertEquals("a\nb", rows["Matched patterns"])
         assertEquals("lat=47.123456789, lng=-122.5", rows["Raw coordinates"])
@@ -150,4 +151,52 @@ class DetectionRawTechnicalFieldsTest {
         assertTrue(detectionShowsRawHex(broken))
         assertTrue(detectionRawHexLines(broken).single().isRaw)
     }
+
+    // region Visual panel contract
+
+    @Test
+    fun `visual groups show every raw technical row with the same value`() {
+        val samples = listOf(
+            detection(),
+            detection(mac = "AA:BB:CC:DD:EE:FF", uuids = "fd44,feed", patterns = "[\"a\",\"b\"]", lat = 1.0, lon = 2.0),
+            detection(rssi = 0)
+        )
+        for (d in samples) {
+            val shown = detectionTechGroups(d, ouiVendor = "Apple, Inc.", ownDevice = "No").entries()
+                .groupBy({ it.first }, { it.second })
+            // Matched patterns are drawn by MatchedPatternsBlock next to the groups, not inside them
+            for (row in detectionRawTechnicalFields(d, "Apple, Inc.").filter { it.key != "Matched patterns" }) {
+                val values = shown[row.key]
+                assertTrue("'${row.key}' not drawn", values != null)
+                assertTrue("'${row.key}' drawn as $values, row says '${row.value}'", values!!.contains(row.value))
+            }
+            assertTrue(shown["Own device"]!!.contains("No"))
+        }
+    }
+
+    @Test
+    fun `signal gauge only when there is a measurement`() {
+        val measured = detectionTechGroups(detection(rssi = -55), null, "No").first { it.title == "Signal" }
+        assertTrue(measured.blocks.any { it is com.flockyou.ui.components.viz.TechBlock.Gauge })
+        val none = detectionTechGroups(detection(rssi = 0), null, "No").first { it.title == "Signal" }
+        assertFalse(none.blocks.any { it is com.flockyou.ui.components.viz.TechBlock.Gauge })
+    }
+
+    @Test
+    fun `heuristic deltas parse the signed percentages`() {
+        assertEquals(5, heuristicSignalConfidenceDelta(detection(rssi = -55)))
+        assertEquals(0, heuristicSignalConfidenceDelta(detection(rssi = 0)))
+        assertEquals(-20, heuristicPersistenceDelta(1))
+        assertEquals(20, heuristicPersistenceDelta(12))
+    }
+
+    @Test
+    fun `sighting span text`() {
+        assertEquals("same moment", sightingSpanText(1000, 1000))
+        assertEquals("8m 20s", sightingSpanText(1_700_000_000_000L, 1_700_000_500_000L))
+        assertEquals("2h 05m", sightingSpanText(0, (2 * 3600 + 5 * 60) * 1000L))
+        assertEquals("3d 4h", sightingSpanText(0, (3 * 86400 + 4 * 3600) * 1000L))
+    }
+
+    // endregion
 }

@@ -14,6 +14,7 @@ import com.flockyou.shannon.ShannonAnomalyType
 import com.flockyou.shannon.ShannonSeverity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import com.flockyou.ui.components.viz.entries
 import org.junit.Test
 
 class EnrichedDataAdvancedTest {
@@ -434,4 +435,40 @@ class EnrichedDataAdvancedTest {
         assertTrue(fields.any { it.key == "metadata.customKey" && it.value == "customValue" })
         assertTrue(fields.any { it.key == "signalCharacteristics.rsrp" })
     }
+
+    // region Visual panel contract: every row of enrichedAdvancedRows is drawn by enrichedTechGroups
+
+    private fun allSamples(): List<EnrichedDetectorData> = listOf(
+        cellular(), cellular(fp = 80f, indicators = emptyList()), gnss(), ultrasonic(), wifiFollowing(), satellite(),
+        rf(withHidden = true), rf(withHidden = false), wifiSsid(), ble(), tpms(), shannon()
+    )
+
+    /** A tile shows a missing value as an em dash where the row showed nothing. */
+    private fun normalise(value: String) = if (value == com.flockyou.ui.components.TECH_NOT_AVAILABLE) "" else value
+
+    @Test
+    fun `visual groups show every advanced row with the same value`() {
+        for (data in allSamples()) {
+            val shown = enrichedTechGroups(data).entries().groupBy({ it.first }, { normalise(it.second) })
+            for (row in enrichedAdvancedRows(data)) {
+                val values = shown[row.key]
+                assertTrue("${data::class.simpleName}: '${row.key}' not drawn", values != null)
+                assertTrue(
+                    "${data::class.simpleName}: '${row.key}' drawn as $values, row says '${row.value}'",
+                    values!!.contains(row.value)
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `every visual group has blocks`() {
+        for (data in allSamples()) {
+            val groups = enrichedTechGroups(data)
+            assertTrue(groups.isNotEmpty())
+            groups.forEach { assertTrue("${data::class.simpleName}: empty group ${it.title}", it.blocks.isNotEmpty()) }
+        }
+    }
+
+    // endregion
 }

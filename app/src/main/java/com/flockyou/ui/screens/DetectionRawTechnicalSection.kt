@@ -3,23 +3,21 @@ package com.flockyou.ui.screens
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Memory
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
 import com.flockyou.data.model.Detection
 import com.flockyou.detection.remoteid.RemoteIdSnapshot
 import com.flockyou.ui.components.HexLine
-import com.flockyou.ui.components.KeyValueRow
 import com.flockyou.ui.components.MatchedPatternsBlock
+import com.flockyou.ui.components.ExpandableSection
 import com.flockyou.ui.components.RawDataHexView
+import com.flockyou.ui.components.rawDataByteCount
+import com.flockyou.ui.components.viz.TechGroups
 import com.flockyou.ui.components.RawField
 import com.flockyou.ui.components.RawFieldsSection
-import com.flockyou.ui.components.TechnicalDetailsSection
 import com.flockyou.ui.components.UiTimeFormat
 import com.flockyou.ui.components.detectionIdentityFields
 import com.flockyou.ui.components.formatRawDataHex
@@ -53,7 +51,7 @@ internal fun detectionRawTechnicalFields(detection: Detection, ouiVendor: String
     add(RawField("Last seen (Unix)", detection.lastSeenTimestamp.toString()))
     add(RawField("Last seen", UiTimeFormat.format(detection.lastSeenTimestamp, SHARE_TIME_PATTERN)))
     add(RawField("Seen count", detection.seenCount.toString()))
-    add(RawField("Is active", detection.isActive.toString()))
+    add(RawField("Active now", if (detection.isActive) "Yes" else "No"))
     add(RawField("Service UUIDs", detection.serviceUuids ?: RAW_NULL))
     add(
         RawField(
@@ -89,54 +87,40 @@ internal fun detectionRawHexLines(detection: Detection): List<HexLine> =
     if (detectionShowsRawHex(detection)) formatRawDataHex(detection.rawData.orEmpty()) else emptyList()
 
 /**
- * "Raw technical data" (manifest 3g, 3d OUI vendor, 15a raw data): collapsed by default in both
- * modes. Draws every [detectionRawTechnicalFields] row, the matched-pattern block, the raw data hex frame
- * (skipped for Remote ID) and finally every [Detection] column through [RawFieldsSection], nothing excluded.
+ * Body of the detail screen's "Technical details" (manifest 3e, 3g, 3d OUI vendor, 15a raw data):
+ * - [detectionTechGroups]: score on its level bands with the heuristic adjustments, signal on its protocol's
+ *   dBm bands, the sighting span, classification tiles and identifiers;
+ * - the matched patterns, readable;
+ * - the raw frame as hex + ASCII (skipped for a Remote ID snapshot that decodes, which has its own section);
+ * - every [Detection] column, folded, so nothing is lost.
  */
 @Composable
 internal fun DetectionRawTechnicalSection(
     detection: Detection,
     ouiVendor: String?,
+    ownDevice: String,
     modifier: Modifier = Modifier
 ) {
-    val fields = remember(detection, ouiVendor) { detectionRawTechnicalFields(detection, ouiVendor) }
+    val groups = remember(detection, ouiVendor, ownDevice) { detectionTechGroups(detection, ouiVendor, ownDevice) }
     val showHex = remember(detection.rawData) { detectionShowsRawHex(detection) }
 
-    TechnicalDetailsSection(
-        modifier = modifier,
-        title = "Raw technical data",
-        badge = fields.size.toString(),
-        initiallyExpanded = false
-    ) {
-        fields.forEach { field -> KeyValueRow(label = field.key, value = field.value) }
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.lg)) {
+        TechGroups(groups)
 
-        MatchedPatternsBlock(
-            matchedPatterns = detection.matchedPatterns,
-            modifier = Modifier.padding(top = FlockTheme.spacing.sm)
-        )
+        MatchedPatternsBlock(matchedPatterns = detection.matchedPatterns)
 
         val rawData = detection.rawData
         if (showHex && rawData != null) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = FlockTheme.spacing.sm),
-                verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xxs)
+            ExpandableSection(
+                title = "Raw frame",
+                subtitle = rawDataByteCount(rawData)?.let { "$it bytes, hex and ASCII" } ?: "As received",
+                icon = Icons.Filled.Memory,
+                initiallyExpanded = false
             ) {
-                Text(
-                    text = "Raw data",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.semantics { heading() }
-                )
                 RawDataHexView(rawData = rawData)
             }
         }
 
-        RawFieldsSection(
-            obj = detection,
-            title = "All detection fields",
-            modifier = Modifier.padding(top = FlockTheme.spacing.sm)
-        )
+        RawFieldsSection(obj = detection, title = "All detection fields", initiallyExpanded = false)
     }
 }
