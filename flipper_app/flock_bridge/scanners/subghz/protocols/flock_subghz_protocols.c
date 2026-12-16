@@ -1,11 +1,11 @@
 /**
  * Extra Sub-GHz protocol registry - see flock_subghz_protocols.h.
  *
- * FOUNDATION PLACEHOLDER: the list is empty. Decoder agents add their
- * `&subghz_protocol_xxx` here (before the NULL terminator).
+ * The decoders listed here are documented in flock_subghz_decoders.h.
  */
 
 #include "flock_subghz_protocols.h"
+#include "flock_subghz_decoders.h"
 #include <lib/subghz/subghz_protocol_registry.h>
 #include <furi.h>
 #include <stdlib.h>
@@ -15,6 +15,12 @@
 
 // NULL-terminated (ISO C has no empty array initialiser)
 static const SubGhzProtocol* const flock_subghz_protocol_items[] = {
+    &flock_protocol_pocsag,
+    &flock_protocol_ert_scm,
+    &flock_protocol_acurite_592txr,
+    &flock_protocol_acurite_606tx,
+    &flock_protocol_lacrosse_tx141thbv2,
+    &flock_protocol_honeywell5800,
     NULL,
 };
 

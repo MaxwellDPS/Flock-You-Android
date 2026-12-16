@@ -52,6 +52,15 @@ SOURCES = \
 	scanners/subghz/subghz_activity.c \
 	scanners/subghz/subghz_activity_stats.c \
 	scanners/subghz/protocols/flock_subghz_protocols.c \
+	scanners/subghz/protocols/flock_subghz_presets.c \
+	scanners/subghz/protocols/flock_pocsag.c \
+	scanners/subghz/protocols/pocsag_codec.c \
+	scanners/subghz/protocols/flock_ert_scm.c \
+	scanners/subghz/protocols/ert_scm_codec.c \
+	scanners/subghz/protocols/flock_weather.c \
+	scanners/subghz/protocols/weather_codec.c \
+	scanners/subghz/protocols/flock_honeywell5800.c \
+	scanners/subghz/protocols/honeywell5800_codec.c \
 	scanners/wifi/wifi_scanner.c \
 	scanners/wifi/wifi_deauth_detect.c \
 	scanners/ir/ir_scanner.c \
@@ -80,6 +89,12 @@ HEADERS = \
 	scanners/subghz/subghz_activity.h \
 	scanners/subghz/subghz_activity_stats.h \
 	scanners/subghz/protocols/flock_subghz_protocols.h \
+	scanners/subghz/protocols/flock_subghz_decoders.h \
+	scanners/subghz/protocols/flock_subghz_presets.h \
+	scanners/subghz/protocols/pocsag_codec.h \
+	scanners/subghz/protocols/ert_scm_codec.h \
+	scanners/subghz/protocols/weather_codec.h \
+	scanners/subghz/protocols/honeywell5800_codec.h \
 	scanners/wifi/wifi_scanner.h \
 	scanners/wifi/wifi_scanner_internal.h \
 	scanners/ir/ir_scanner.h \
