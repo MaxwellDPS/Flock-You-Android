@@ -561,6 +561,9 @@ All paths below are under `ui/screens/` unless they start with `ui/`.
 | `scanner/probes/passive/PassiveProbeEngine.kt` | ~330 | Passive (listen-only) probes: start/stop over the Flipper, confirmation by PassiveStatus, per-probe analyzers, hit ring (in memory, UI process) |
 | `scanner/probes/passive/SubGhzPassiveProbes.kt`, `OtherPassiveProbes.kt` | ~130 each | One `PassiveProbeSpec` per passive catalog probe: backend, hardware limitation text, analyzer (analyzers in `passive/analyzers/`) |
 | `scanner/flipper/FlipperPassiveModels.kt` | ~225 | Passive listener wire messages 0x45-0x48: models and parsers |
+| `ui/screens/ActiveProbeAvailability.kt` | ~130 | Probe row model: `probeAvailability` (may it transmit; also the ViewModel's guard) and `probeRowAvailability` / `probeRowEnabled` (passive rows stay clickable and open `PassiveProbeSheet.kt`) |
+| `flipper_app/flock_bridge/handlers/passive/`, `handlers/hw_arbiter.{c,h}` (repo root) | ~230 / ~60 | Flock Bridge passive listeners (configs 0x20-0x22, 0x26, 0x27, one PassiveStatus each); the arbiter keeps a transmitting probe and the listener on the same hardware (PC0, nRF24, IR, Sub-GHz) apart. Lock order in `hw_arbiter.h` |
+| `flipper_app/flock_bridge/scanners/subghz/subghz_profiles.c`, `scanners/subghz/protocols/` (repo root) | ~400 | Sub-GHz listener profiles (frequency lists, presets, decode or activity) and own decoders (POCSAG, ERT SCM, Acurite, LaCrosse, Honeywell 5800, TPMS); host tests in `tests/unit/` |
 | `data/MultiProcessDataStore.kt` | 80 | `multiProcessPreferencesDataStore(name)` delegate; required for every preferences store |
 | `data/repository/DatabaseKeyMigration.kt` | 283 | SQLCipher key migration/verification; quarantines an unreadable DB as `*.unreadable-<ts>` |
 | `ai/PromptSanitizer.kt` | 68 | Strips prompt-injection markers from detection text before it reaches the LLM |
