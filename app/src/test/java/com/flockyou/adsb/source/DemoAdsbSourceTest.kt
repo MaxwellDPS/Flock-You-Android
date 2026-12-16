@@ -88,6 +88,13 @@ class DemoAdsbSourceTest {
             assertNull(quiet.altitudeFt)
             assertTrue(quiet.hasPosition)
             assertEquals("GNSS", by.getValue("000A04").altitudeSource)
+            assertEquals(2_400, by.getValue("000A04").altitudeFt)
+            // One trail point every 5 s plus the current position; the line ends at the marker
+            assertEquals(jet.latitude!!, jet.trail[jet.trail.size - 2], 1e-5)
+            assertEquals(jet.longitude!!, jet.trail.last(), 1e-5)
+            assertTrue("trail ${jet.trail.size}", jet.trail.size in 8..12)
+            val trailM = AdsbText.distanceM(jet.trail[0], jet.trail[1], jet.latitude, jet.longitude)
+            assertTrue("trail covers $trailM m", trailM > 3_000)
             val ground = by.getValue("000A05")
             assertEquals(true, ground.onGround)
             assertTrue(AdsbText.distanceM(centre.lat, centre.lon, ground.latitude!!, ground.longitude!!) < 20_000)

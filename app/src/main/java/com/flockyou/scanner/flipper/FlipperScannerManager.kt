@@ -747,8 +747,10 @@ class FlipperScannerManager @Inject constructor(
                 _flipperStatus.update { message.status }
             }
 
-            is FlipperMessage.ProbeDone -> {
-                // Consumed by ActiveProbesViewModel, which is waiting for it
+            is FlipperMessage.ProbeDone,
+            is FlipperMessage.ProbeResult,
+            is FlipperMessage.ProbeObservation -> {
+                // Consumed by ActiveProbesViewModel; these are not independent detections.
             }
 
             is FlipperMessage.SubGhzActivity,

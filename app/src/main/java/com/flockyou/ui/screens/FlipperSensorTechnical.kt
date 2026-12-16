@@ -22,6 +22,7 @@ import com.flockyou.ui.components.sensor.SensorSectionHeaderRow
 import com.flockyou.ui.components.sensor.diagnosticsTime
 import com.flockyou.ui.components.sensor.sensorSection
 import com.flockyou.ui.components.sensor.sensorSectionHeader
+import com.flockyou.ui.components.viz.TechGroupView
 import com.flockyou.ui.theme.FlockTheme
 
 // Advanced-only raw state of the Flipper section, below the screen's Technical details: every field of the
@@ -70,7 +71,8 @@ internal fun LazyListScope.flipperTechnicalItems(state: FlipperSensorTabState) {
         RawFieldsSection(
             obj = connection,
             title = "Connection state",
-            excludeKeys = FLIPPER_STATE_SECTION_KEYS
+            excludeKeys = FLIPPER_STATE_SECTION_KEYS,
+            initiallyExpanded = false
         )
     }
     sensorSection(key = "flipper-tech-status", contentType = "flipper-tech-raw") {
@@ -83,16 +85,16 @@ internal fun LazyListScope.flipperTechnicalItems(state: FlipperSensorTabState) {
             )
         } else {
             // Raw detection counts and every other field of the device's status response.
-            RawFieldsSection(obj = status, title = "Status response (raw data)")
+            RawFieldsSection(obj = status, title = "Status response (raw data)", initiallyExpanded = false)
         }
     }
     sensorSection(key = "flipper-tech-scheduler", contentType = "flipper-tech-raw") {
-        RawFieldsSection(obj = state.flipper.scanSchedulerStatus, title = "Scan scheduler")
+        RawFieldsSection(obj = state.flipper.scanSchedulerStatus, title = "Scan scheduler", initiallyExpanded = false)
     }
     sensorSection(key = "flipper-tech-reconnect", contentType = "flipper-tech-raw") {
         val reconnect = state.flipper.autoReconnectState
         Column {
-            RawFieldsSection(obj = reconnect, title = "Auto-reconnect")
+            RawFieldsSection(obj = reconnect, title = "Auto-reconnect", initiallyExpanded = false)
             KeyValueRow(label = "Last attempt (time)", value = diagnosticsTime(reconnect.lastAttemptTimestamp))
         }
     }
@@ -105,19 +107,19 @@ internal fun LazyListScope.flipperTechnicalItems(state: FlipperSensorTabState) {
     }
 
     sensorSection(key = "flipper-tech-settings", contentType = "flipper-tech-raw") {
-        RawFieldsSection(obj = state.settings, title = "Flipper settings")
+        RawFieldsSection(obj = state.settings, title = "Flipper settings", initiallyExpanded = false)
     }
     sensorSection(key = "flipper-tech-onboarding", contentType = "flipper-tech-raw") {
-        RawFieldsSection(obj = state.onboardingSettings, title = "Onboarding")
+        RawFieldsSection(obj = state.onboardingSettings, title = "Onboarding", initiallyExpanded = false)
     }
     sensorSection(key = "flipper-tech-ui-settings", contentType = "flipper-tech-raw") {
-        RawFieldsSection(obj = state.uiSettings, title = "Flipper UI settings")
+        RawFieldsSection(obj = state.uiSettings, title = "Flipper UI settings", initiallyExpanded = false)
     }
     sensorSection(key = "flipper-tech-install", contentType = "flipper-tech-raw") {
-        Column {
-            KeyValueRow(label = "FAP installing", value = if (state.isInstalling) "Yes" else "No")
-            KeyValueRow(label = "FAP install progress", value = state.installProgress, mono = false)
-        }
+        val isInstalling = state.isInstalling
+        val progress = state.installProgress
+        val group = remember(isInstalling, progress) { flipperInstallTechGroup(isInstalling, progress) }
+        TechGroupView(group)
     }
 }
 
@@ -135,7 +137,7 @@ private fun FlipperRecentDevicesRaw(state: FlipperSensorTabState) {
         recent.forEach { device ->
             key(device.address) {
                 Column {
-                    RawFieldsSection(obj = device, title = device.name)
+                    RawFieldsSection(obj = device, title = device.name, initiallyExpanded = false)
                     KeyValueRow(label = "Last connected (time)", value = diagnosticsTime(device.lastConnectedTimestamp))
                 }
             }
@@ -166,7 +168,7 @@ private fun FlipperDiscoveredDevicesRaw(state: FlipperSensorTabState) {
         ordered.forEach { device ->
             key(device.address) {
                 Column {
-                    RawFieldsSection(obj = device, title = device.name)
+                    RawFieldsSection(obj = device, title = device.name, initiallyExpanded = false)
                     KeyValueRow(label = "Last seen (time)", value = diagnosticsTime(device.lastSeen))
                 }
             }

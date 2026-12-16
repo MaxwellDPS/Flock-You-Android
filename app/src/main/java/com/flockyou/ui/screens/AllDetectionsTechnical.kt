@@ -48,14 +48,21 @@ import com.flockyou.data.RuleSettingsRepository
 import com.flockyou.data.ScannerType
 import com.flockyou.data.model.DetectionPatterns
 import com.flockyou.ui.components.ConfirmDialog
-import com.flockyou.ui.components.KeyValueRow
 import com.flockyou.ui.components.ProvideAdvancedMode
 import com.flockyou.ui.components.RawFieldsSection
 import com.flockyou.ui.components.SectionHeader
 import com.flockyou.ui.components.StatusChip
 import com.flockyou.ui.components.StatusTone
 import com.flockyou.ui.components.settings.HeuristicRulesUnavailableNotice
-import com.flockyou.ui.components.toTextColor
+import com.flockyou.ui.components.viz.TechBand
+import com.flockyou.ui.components.viz.TechBar
+import com.flockyou.ui.components.viz.TechBlock
+import com.flockyou.ui.components.viz.TechBlockView
+import com.flockyou.ui.components.viz.TechChip
+import com.flockyou.ui.components.viz.TechFlag
+import com.flockyou.ui.components.viz.TechGroup
+import com.flockyou.ui.components.viz.TechStat
+import com.flockyou.ui.components.viz.TechTone
 import com.flockyou.ui.theme.FlockTheme
 import com.flockyou.ui.theme.FlockYouTheme
 import java.text.DateFormat
@@ -90,9 +97,6 @@ internal fun DetectionRulesTechnicalTab(
     var heuristicsExpanded by rememberSaveable { mutableStateOf(true) }
     var rawExpanded by rememberSaveable { mutableStateOf(true) }
     var pendingDelete by remember { mutableStateOf<HeuristicRule?>(null) }
-    // Counted once per settings change, not on every recomposition of the list.
-    val customEnabled = remember(settings.customRules) { settings.customRules.count { it.enabled } }
-    val heuristicEnabled = remember(settings.heuristicRules) { settings.heuristicRules.count { it.enabled } }
 
     LazyColumn(
         contentPadding = PaddingValues(FlockTheme.spacing.lg),
@@ -118,22 +122,11 @@ internal fun DetectionRulesTechnicalTab(
         // ---- Pattern counts ----
         collapsibleHeader("counts", "Pattern counts", null, countsExpanded) { countsExpanded = it }
         if (countsExpanded) {
-            item(key = "counts_body", contentType = "kv_card") {
-                TechnicalCard {
-                    builtInTypeCounts.forEach { (label, count) -> KeyValueRow(label = label, value = count.toString()) }
-                    KeyValueRow(
-                        label = "Custom rules",
-                        value = "$customEnabled enabled of ${settings.customRules.size}"
-                    )
-                    KeyValueRow(
-                        label = "Heuristic rules",
-                        value = "$heuristicEnabled enabled of ${settings.heuristicRules.size}"
-                    )
-                    KeyValueRow(
-                        label = "Total",
-                        value = (builtInPatternCount + settings.customRules.size + settings.heuristicRules.size).toString()
-                    )
+            item(key = "counts_body", contentType = "tech_card") {
+                val group = remember(settings.customRules, settings.heuristicRules) {
+                    ruleCountsTechGroup(builtInTypeCounts, settings)
                 }
+                TechnicalCard { TechBlocks(group) }
             }
         }
 
@@ -179,7 +172,12 @@ internal fun DetectionRulesTechnicalTab(
         if (rawExpanded) {
             item(key = "raw_fields", contentType = "raw_fields") {
                 // Custom rules are rendered field by field (with their own raw fallback) in the Custom rules tab.
-                RawFieldsSection(obj = settings, title = "All fields", excludeKeys = setOf("customRules"))
+                RawFieldsSection(
+                    obj = settings,
+                    title = "All fields",
+                    excludeKeys = setOf("customRules"),
+                    initiallyExpanded = false
+                )
             }
         }
     }
@@ -241,6 +239,9 @@ private fun TechnicalCard(content: @Composable () -> Unit) {
 
 @Composable
 private fun RavenUuidCard(info: DetectionPatterns.RavenServiceInfo) {
+    val group = remember(info) {
+        ravenUuidTechGroup(info, info.uuid in DetectionPatterns.ravenStandardSigServiceUuids)
+    }
     TechnicalCard {
         Text(
             text = info.name,
@@ -248,16 +249,121 @@ private fun RavenUuidCard(info: DetectionPatterns.RavenServiceInfo) {
             fontWeight = FontWeight.Bold,
             modifier = Modifier.headingSemantics()
         )
-        KeyValueRow(label = "UUID", value = info.uuid.toString())
-        KeyValueRow(label = "Description", value = info.description, mono = false)
-        KeyValueRow(label = "Data exposed", value = info.dataExposed, mono = false)
-        KeyValueRow(label = "Firmware versions", value = info.firmwareVersions.joinToString(", "))
-        KeyValueRow(
-            label = "Standard SIG service",
-            value = (info.uuid in DetectionPatterns.ravenStandardSigServiceUuids).toString()
-        )
+        TechBlocks(group)
     }
 }
+
+/** A group's blocks without its title (the card draws its own heading). */
+@Composable
+private fun TechBlocks(group: TechGroup) {
+    Column(
+        modifier = Modifier.padding(vertical = FlockTheme.spacing.sm),
+        verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)
+    ) {
+        group.blocks.forEach { TechBlockView(it) }
+    }
+}
+
+// region Pure groups (tested by DetectionRulesTechnicalModelTest)
+
+/** Rule score bands, the same cuts as [ruleScoreThreatLevel]. */
+private val RULE_SCORE_BANDS = listOf(
+    TechBand(0f, 25f, TechTone.INFO, "INFO"),
+    TechBand(25f, 50f, TechTone.LOW, "LOW"),
+    TechBand(50f, 75f, TechTone.MEDIUM, "MEDIUM"),
+    TechBand(75f, 90f, TechTone.HIGH, "HIGH"),
+    TechBand(90f, 100f, TechTone.CRITICAL, "CRITICAL")
+)
+
+/**
+ * How many rules there are and where they come from: built-in counts per type (the last pair is the built-in
+ * total), custom and heuristic rules with how many are enabled, and the grand total.
+ */
+internal fun ruleCountsTechGroup(
+    builtInCounts: List<Pair<String, Int>>,
+    settings: RuleSettingsRepository.RuleSettings
+): TechGroup {
+    val builtInTotal = builtInCounts.lastOrNull()?.second ?: 0
+    val custom = settings.customRules
+    val heuristic = settings.heuristicRules
+    val customEnabled = custom.count { it.enabled }
+    val heuristicEnabled = heuristic.count { it.enabled }
+    return TechGroup(
+        "Pattern counts",
+        listOf(
+            TechBlock.Distribution(
+                label = "Where the rules come from",
+                bars = listOf(
+                    TechBar("Built-in", builtInTotal.toFloat(), builtInTotal.toString()),
+                    TechBar("Custom", custom.size.toFloat(), custom.size.toString()),
+                    TechBar("Heuristic", heuristic.size.toFloat(), heuristic.size.toString())
+                ),
+                entryText = "built-in $builtInTotal, custom ${custom.size}, heuristic ${heuristic.size}"
+            ),
+            TechBlock.Stats(builtInCounts.map { (label, count) -> TechStat(label, count.toString()) }),
+            TechBlock.Stats(
+                listOf(
+                    TechStat("Custom rules", "$customEnabled enabled of ${custom.size}"),
+                    TechStat("Heuristic rules", "$heuristicEnabled enabled of ${heuristic.size}"),
+                    TechStat("Total", (builtInTotal + custom.size + heuristic.size).toString())
+                )
+            )
+        )
+    )
+}
+
+/** One Raven gunshot-detector service: what it is and exposes, the firmware it was seen in, and its UUID. */
+internal fun ravenUuidTechGroup(info: DetectionPatterns.RavenServiceInfo, standardSigService: Boolean): TechGroup = TechGroup(
+    info.name,
+    listOf(
+        TechBlock.Note("Description", info.description),
+        TechBlock.Note("Data exposed", info.dataExposed, TechTone.MEDIUM),
+        TechBlock.Chips(
+            label = "Firmware versions",
+            items = info.firmwareVersions.map { TechChip(it) },
+            mono = true,
+            entryText = info.firmwareVersions.joinToString(", ")
+        ),
+        TechBlock.Flags(listOf(TechFlag("Standard SIG service", standardSigService, TechTone.INFO))),
+        TechBlock.Fields(listOf("UUID" to info.uuid.toString()))
+    )
+)
+
+/** A stored heuristic rule: its threat score on the rule bands, what it checks and its identifiers. */
+internal fun heuristicRuleTechGroup(rule: HeuristicRule, createdText: String): TechGroup {
+    val level = ruleScoreThreatLevel(rule.threatScore)
+    return TechGroup(
+        rule.name,
+        listOf(
+            TechBlock.Gauge(
+                label = "Threat score",
+                value = rule.threatScore.toFloat(),
+                min = 0f,
+                max = 100f,
+                valueText = "${rule.threatScore}/100 (${level.name})",
+                bands = RULE_SCORE_BANDS
+            ),
+            TechBlock.Stats(
+                listOf(
+                    TechStat("Scanner", rule.scannerType.name),
+                    TechStat("Device type", rule.deviceType.name),
+                    TechStat("Logic", "${rule.conditionLogic.name} (${rule.conditionLogic.displayName})"),
+                    TechStat("Conditions", rule.conditions.size.toString()),
+                    TechStat("Cooldown", "${rule.cooldownMs / 1000}s (${rule.cooldownMs} ms)")
+                )
+            ),
+            TechBlock.Bullets("What each condition checks", rule.conditions.map { it.describe() }),
+            TechBlock.Chips(
+                label = "Field / operator",
+                items = rule.conditions.map { TechChip("${it.field.name} / ${it.operator.name}") },
+                mono = true
+            ),
+            TechBlock.Fields(listOf("Rule id" to rule.id, "Created" to createdText))
+        )
+    )
+}
+
+// endregion
 
 /** Human-readable condition, e.g. "Signal change > 25 dBm" or "RSSI between -60 - -40 dBm". */
 internal fun HeuristicCondition.describe(): String = buildString {
@@ -271,7 +377,6 @@ internal fun HeuristicCondition.describe(): String = buildString {
 
 @Composable
 private fun HeuristicRuleCard(rule: HeuristicRule, onDelete: () -> Unit) {
-    val threatLevel = ruleScoreThreatLevel(rule.threatScore)
     val created = remember(rule.createdAt) {
         DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(rule.createdAt))
     }
@@ -308,25 +413,8 @@ private fun HeuristicRuleCard(rule: HeuristicRule, onDelete: () -> Unit) {
                 modifier = Modifier.padding(top = FlockTheme.spacing.xs)
             )
         }
-        KeyValueRow(label = "Scanner", value = rule.scannerType.name)
-        KeyValueRow(label = "Logic", value = "${rule.conditionLogic.name} (${rule.conditionLogic.displayName})")
-        KeyValueRow(label = "Conditions", value = rule.conditions.size.toString())
-        rule.conditions.forEachIndexed { index, condition ->
-            KeyValueRow(label = "Condition ${index + 1}", value = condition.describe())
-            KeyValueRow(
-                label = "  field / operator",
-                value = "${condition.field.name} / ${condition.operator.name}"
-            )
-        }
-        KeyValueRow(label = "Device type", value = rule.deviceType.name)
-        KeyValueRow(
-            label = "Threat score",
-            value = "${rule.threatScore}/100 (${threatLevel.name})",
-            emphasis = threatLevel.toTextColor()
-        )
-        KeyValueRow(label = "Cooldown", value = "${rule.cooldownMs / 1000}s (${rule.cooldownMs} ms)")
-        KeyValueRow(label = "Rule id", value = rule.id)
-        KeyValueRow(label = "Created", value = created)
+        val group = remember(rule, created) { heuristicRuleTechGroup(rule, created) }
+        TechBlocks(group)
         TextButton(
             onClick = onDelete,
             modifier = Modifier.semantics { contentDescription = "Delete heuristic rule ${rule.name}" },

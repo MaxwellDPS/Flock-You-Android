@@ -42,6 +42,7 @@ import com.flockyou.ui.components.ThreatBadge
 import com.flockyou.ui.components.oneLine
 import com.flockyou.ui.components.presentation
 import com.flockyou.ui.components.sensor.sensorSection
+import com.flockyou.ui.components.viz.TechGroups
 import com.flockyou.ui.theme.FlockTheme
 import java.util.Locale
 
@@ -405,8 +406,6 @@ private fun OverviewTechnicalDetails(
     model: SatelliteOverviewModel,
     onOpenTab: (String) -> Unit
 ) {
-    val state = sat.satelliteState
-    val status = gnss.gnssStatus
     val measurements = gnss.measurements
     val advancedMode = LocalAdvancedMode.current
     TechnicalDetailsSection(
@@ -414,64 +413,14 @@ private fun OverviewTechnicalDetails(
         badge = if (advancedMode) "ADVANCED" else null,
         visibleInSimpleMode = true
     ) { advanced ->
-        KeyValueRow(
-            label = "NTN state",
-            value = if (state == null) {
-                "Not reported"
-            } else {
-                "${state.modemState.name} · ${if (state.isConnected) "connected" else "not connected"}"
-            }
-        )
-        KeyValueRow(
-            label = "Satellite API",
-            value = "Android ${androidVersionName(Build.VERSION.SDK_INT)} SatelliteManager · " +
-                if (state?.satelliteManagerSupported == true) "supported" else "not reported"
-        )
-        val nrarfcn = state?.nrarfcn
-        KeyValueRow(
-            label = "NR-ARFCN",
-            value = if (nrarfcn == null) {
-                "Not reported"
-            } else {
-                val band = SatelliteMonitor.Companion.NTNBands.getNtnBandFromArfcn(nrarfcn)
-                val ntn = SatelliteMonitor.Companion.NTNBands.isValidNtnArfcn(nrarfcn)
-                listOfNotNull(nrarfcn.toString(), band, if (ntn) "NTN" else "terrestrial").joinToString(" · ")
-            }
-        )
-        KeyValueRow(label = "Frequency", value = state?.frequency?.let { "$it MHz" })
-        KeyValueRow(
-            label = "C/N0 spread",
-            value = model.cn0Variance?.let {
-                String.format(
-                    Locale.US,
-                    "variance %.2f (spoofing below %.2f)",
-                    it,
-                    GnssSatelliteMonitor.SUSPICIOUS_CN0_UNIFORMITY_THRESHOLD
-                )
-            }
-        )
-        KeyValueRow(
-            label = "Avg C/N0",
-            value = status?.let { String.format(Locale.US, "%.1f dB-Hz", it.averageCn0DbHz) }
-        )
-        KeyValueRow(label = "Spoofing risk", value = status?.spoofingRiskLevel?.displayName)
-        KeyValueRow(label = "Jamming", value = status?.let { if (it.jammingDetected) "Detected" else "Not detected" })
-        KeyValueRow(
-            label = "Clock drift",
-            value = measurements?.clockDriftNsPerSec?.let { String.format(Locale.US, "%+.1f ns/s", it) }
-        )
-        KeyValueRow(
-            label = "Clock discontinuities",
-            value = measurements?.clockDiscontinuityCount?.toString()
-        )
         if (advanced) {
-            KeyValueRow(label = "HDOP / VDOP / PDOP", value = status?.let { dopText(it) })
-            KeyValueRow(
-                label = "GNSS monitor",
-                value = gnss.monitorStatus.presentation().oneLine()
-            )
-            KeyValueRow(label = "Satellite monitor", value = sat.satelliteStatus.presentation().oneLine())
-            KeyValueRow(label = "Unexpected handoffs (24 h)", value = model.unexpected24h.toString())
+            val groups = remember(sat, gnss, model) { satOverviewTechGroups(sat, gnss, model, Build.VERSION.SDK_INT) }
+            TechGroups(groups)
+        } else {
+            val rows = remember(sat, gnss, model) {
+                satOverviewTechRows(sat, gnss, model, Build.VERSION.SDK_INT, advanced = false)
+            }
+            rows.forEach { (label, value) -> KeyValueRow(label = label, value = value) }
         }
         KeyValueRow(label = "Raw measurements") {
             TextButton(
@@ -503,10 +452,4 @@ private fun OverviewTechnicalDetails(
             }
         }
     }
-}
-
-private fun dopText(status: GnssSatelliteMonitor.GnssEnvironmentStatus): String? {
-    if (status.hdop == null && status.vdop == null && status.pdop == null) return null
-    fun f(v: Float?) = v?.let { String.format(Locale.US, "%.1f", it) } ?: "-"
-    return "${f(status.hdop)} / ${f(status.vdop)} / ${f(status.pdop)}"
 }

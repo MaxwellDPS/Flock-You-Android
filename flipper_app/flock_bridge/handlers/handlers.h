@@ -45,6 +45,10 @@ void flock_bridge_data_received(void* context, uint8_t* data, size_t length);
 void flock_bridge_usb_data_received(void* context, uint8_t* data, size_t length);
 void flock_bridge_bt_data_received(void* context, uint8_t* data, size_t length);
 
+/** Runtime-worker entry point; unlike RX dispatch this may run for the bounded operation duration. */
+void flock_bridge_execute_probe(
+    FlockBridgeApp* app, uint8_t type, const uint8_t* buffer, size_t buffer_len);
+
 // ============================================================================
 // Settings - Persistence and configuration
 // ============================================================================
@@ -52,7 +56,7 @@ void flock_bridge_bt_data_received(void* context, uint8_t* data, size_t length);
 // Settings file path and constants
 #define FLOCK_SETTINGS_PATH APP_DATA_PATH("settings.bin")
 #define FLOCK_SETTINGS_MAGIC 0x464C4F43  // "FLOC"
-#define FLOCK_SETTINGS_VERSION 2  // Bumped to reset saved settings
+#define FLOCK_SETTINGS_VERSION 3  // v2 prefix + appended background_wifi_active_policy (default OFF)
 
 // Settings file structure
 typedef struct __attribute__((packed)) {

@@ -58,6 +58,7 @@ static void settings_sanitize(FlockRadioSettings* loaded, const FlockRadioSettin
     settings_bool_clamp(SETTINGS_FIELD(loaded, enable_wifi));
     settings_bool_clamp(SETTINGS_FIELD(loaded, enable_ir));
     settings_bool_clamp(SETTINGS_FIELD(loaded, enable_nfc));
+    settings_bool_clamp(SETTINGS_FIELD(loaded, background_wifi_active_policy));
 }
 
 bool flock_bridge_load_settings(FlockBridgeApp* app) {
@@ -68,19 +69,23 @@ bool flock_bridge_load_settings(FlockBridgeApp* app) {
     bool success = false;
 
     if (storage_file_open(file, FLOCK_SETTINGS_PATH, FSAM_READ, FSOM_OPEN_EXISTING)) {
-        FlockSettingsFile settings_file;
-        if (storage_file_read(file, &settings_file, sizeof(settings_file)) == sizeof(settings_file)) {
-            if (settings_file.magic == FLOCK_SETTINGS_MAGIC &&
-                settings_file.version == FLOCK_SETTINGS_VERSION) {
-                // The file is raw bytes from the SD card: bring every field
-                // into range (falling back to the current defaults) before use.
-                settings_sanitize(&settings_file.settings, &app->radio_settings);
-                memcpy(&app->radio_settings, &settings_file.settings, sizeof(FlockRadioSettings));
-                success = true;
-                FURI_LOG_I(TAG, "Settings loaded from storage");
-            } else {
-                FURI_LOG_W(TAG, "Settings file version mismatch, using defaults");
-            }
+        FlockSettingsFile settings_file = {0}; // appended fields default OFF for old prefixes
+        size_t bytes_read = storage_file_read(file, &settings_file, sizeof(settings_file));
+        const size_t legacy_size = sizeof(FlockSettingsFile) - sizeof(bool);
+        bool current = settings_file.magic == FLOCK_SETTINGS_MAGIC &&
+                       settings_file.version == FLOCK_SETTINGS_VERSION && bytes_read == sizeof(settings_file);
+        bool legacy_v2 = settings_file.magic == FLOCK_SETTINGS_MAGIC &&
+                         settings_file.version == 2 && bytes_read == legacy_size;
+        if (current || legacy_v2) {
+            // The file is raw bytes from the SD card: bring every field
+            // into range (falling back to the current defaults) before use.
+            if (legacy_v2) settings_file.settings.background_wifi_active_policy = false;
+            settings_sanitize(&settings_file.settings, &app->radio_settings);
+            memcpy(&app->radio_settings, &settings_file.settings, sizeof(FlockRadioSettings));
+            success = true;
+            FURI_LOG_I(TAG, "Settings loaded from storage");
+        } else if (bytes_read > 0) {
+            FURI_LOG_W(TAG, "Settings file version/size mismatch, using defaults");
         }
     } else {
         FURI_LOG_I(TAG, "No settings file found, using defaults");

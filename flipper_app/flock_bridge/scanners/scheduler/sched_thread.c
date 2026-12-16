@@ -6,6 +6,7 @@
 
 #include "sched_internal.h"
 #include "../../helpers/external_radio.h"
+#include "../../helpers/probe_wifi_policy.h"
 #include <string.h>
 
 #define TAG "SchedThread"
@@ -107,6 +108,15 @@ static void sched_eval_sources(DetectionScheduler* scheduler, SchedSources* src)
 
 // Create the WiFi scanner once the ESP32 reports WiFi capability, and start or
 // stop it as the radio comes and goes. Called from the scheduler thread only.
+static WifiScanMode sched_wifi_mode(DetectionScheduler* scheduler) {
+    FlockBridgeApp* app = scheduler->config.callback_context;
+    if (app && flock_probe_background_wifi_active_allowed(
+            app->radio_settings.background_wifi_active_policy, flock_bridge_probes_armed(app))) {
+        return WifiScanModeActive;
+    }
+    return WifiScanModePassive;
+}
+
 static void sched_update_wifi(DetectionScheduler* scheduler, const SchedSources* src) {
     if (!scheduler->config.enable_wifi || !scheduler->external_radio) return;
 
@@ -134,7 +144,7 @@ static void sched_update_wifi(DetectionScheduler* scheduler, const SchedSources*
     bool running = wifi_scanner_is_running(scheduler->wifi);
     if (src->use_wifi && !wifi_paused && !running) {
         WifiScannerConfig wifi_config = {
-            .scan_mode = WifiScanModeActive,
+            .scan_mode = sched_wifi_mode(scheduler),
             .detect_hidden = true,
             .monitor_probes = scheduler->config.wifi_monitor_probes,
             .detect_deauths = scheduler->config.wifi_detect_deauths,
@@ -152,6 +162,8 @@ static void sched_update_wifi(DetectionScheduler* scheduler, const SchedSources*
     } else if (running && (!src->use_wifi || wifi_paused)) {
         FURI_LOG_I(TAG, "External WiFi unavailable or disabled - stopping WiFi scanner");
         wifi_scanner_stop(scheduler->wifi);
+    } else if (running) {
+        wifi_scanner_set_scan_mode(scheduler->wifi, sched_wifi_mode(scheduler));
     }
 
     furi_mutex_release(scheduler->radio_ctl_mutex);

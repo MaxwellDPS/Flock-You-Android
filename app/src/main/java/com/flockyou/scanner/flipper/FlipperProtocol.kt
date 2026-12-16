@@ -57,10 +57,17 @@ object FlipperProtocol {
     const val MSG_GPIO_LOOP_MEASURE = 0x26    // Inductive-loop frequency measurement on/off
     const val MSG_NFCV_CONFIG = 0x27          // ISO 15693 (NFC-V) UID reporting on/off
 
+    // Correlated active-probe envelope (outer VERSION remains 1)
+    const val MSG_PROBE_REQUEST = 0x23
+    const val MSG_PROBE_CHUNK = 0x24
+    const val MSG_PROBE_CANCEL = 0x25
+
     // Scanner Status/Metadata Messages
     const val MSG_SUBGHZ_SCAN_STATUS = 0x40   // Sub-GHz scanner status/metadata
     const val MSG_SUBGHZ_DECODED = 0x41       // Decoded Sub-GHz frame: decoder name + decoder text
     const val MSG_PROBE_DONE = 0x42           // Active probe completed: payload = probe message type
+    const val MSG_PROBE_RESULT = 0x43         // Correlated probe lifecycle/result
+    const val MSG_PROBE_OBSERVATION = 0x44   // Correlated optional observation
 
     // Passive listener results (Flipper -> phone), see FlipperPassiveModels.kt
     // 0x43-0x44 belong to the probe envelope messages
@@ -431,6 +438,8 @@ object FlipperProtocol {
             MSG_PROBE_DONE ->
                 if (payloadLength < 1) FlipperMessage.Error(-13, "Probe result too short")
                 else FlipperMessage.ProbeDone(buffer.get().toInt() and 0xFF)
+            MSG_PROBE_RESULT -> FlipperProbeProtocol.parseResult(buffer)
+            MSG_PROBE_OBSERVATION -> FlipperProbeProtocol.parseObservation(buffer)
             MSG_SUBGHZ_ACTIVITY -> FlipperPassiveParsers.parseSubGhzActivity(buffer, payloadLength)
             MSG_NRF24_DEVICE -> FlipperPassiveParsers.parseNrf24Device(buffer, payloadLength)
             MSG_LOOP_MEASUREMENT -> FlipperPassiveParsers.parseLoopMeasurement(buffer, payloadLength)
@@ -588,23 +597,39 @@ object FlipperProtocol {
     }
 
     private fun parseStatusResponse(buffer: ByteBuffer): FlipperMessage {
+        val length = buffer.remaining()
+        if (length < FlipperProbeProtocol.STATUS_PREFIX_SIZE ||
+            (length > FlipperProbeProtocol.STATUS_PREFIX_SIZE && length < FlipperProbeProtocol.STATUS_WITH_PROBE_TAIL_SIZE)
+        ) return FlipperMessage.Error(-5, "Malformed status response length: $length")
         return try {
+            val protocolVersion = buffer.u8()
+            val wifiBoardConnected = buffer.get() != 0.toByte()
+            val subGhzReady = buffer.get() != 0.toByte()
+            val bleReady = buffer.get() != 0.toByte()
+            val irReady = buffer.get() != 0.toByte()
+            val nfcReady = buffer.get() != 0.toByte()
+            val batteryPercent = buffer.u8()
+            val uptimeSeconds = buffer.u32()
+            val wifiScanCount = buffer.u16()
+            val subGhzDetectionCount = buffer.u16()
+            val bleScanCount = buffer.u16()
+            val irDetectionCount = buffer.u16()
+            val nfcDetectionCount = buffer.u16()
+            val wipsAlertCount = buffer.u16()
+            val hasTail = length >= FlipperProbeProtocol.STATUS_WITH_PROBE_TAIL_SIZE
+            val probeSchemaVersion = if (hasTail) buffer.u8() else 0
+            val implementedProbes = if (hasTail) buffer.long.toULong() else 0u
+            val externalProtocolVersion = if (hasTail) buffer.u8() else 0
+            val externalCapabilities = if (hasTail) buffer.int.toUInt() else 0u
+            val probesArmed = hasTail && buffer.get() != 0.toByte()
+            val armRemainingMs = if (hasTail) buffer.u32() else 0L
             FlipperMessage.StatusResponse(
                 FlipperStatusResponse(
-                    protocolVersion = buffer.get().toInt() and 0xFF,
-                    wifiBoardConnected = buffer.get() != 0.toByte(),
-                    subGhzReady = buffer.get() != 0.toByte(),
-                    bleReady = buffer.get() != 0.toByte(),
-                    irReady = buffer.get() != 0.toByte(),
-                    nfcReady = buffer.get() != 0.toByte(),
-                    batteryPercent = buffer.get().toInt() and 0xFF,
-                    uptimeSeconds = buffer.int.toLong() and 0xFFFFFFFFL,
-                    wifiScanCount = buffer.short.toInt() and 0xFFFF,
-                    subGhzDetectionCount = buffer.short.toInt() and 0xFFFF,
-                    bleScanCount = buffer.short.toInt() and 0xFFFF,
-                    irDetectionCount = buffer.short.toInt() and 0xFFFF,
-                    nfcDetectionCount = buffer.short.toInt() and 0xFFFF,
-                    wipsAlertCount = buffer.short.toInt() and 0xFFFF
+                    protocolVersion, wifiBoardConnected, subGhzReady, bleReady, irReady, nfcReady,
+                    batteryPercent, uptimeSeconds, wifiScanCount, subGhzDetectionCount, bleScanCount,
+                    irDetectionCount, nfcDetectionCount, wipsAlertCount, probeSchemaVersion,
+                    implementedProbes, externalProtocolVersion, externalCapabilities, probesArmed,
+                    armRemainingMs, hasTail
                 )
             )
         } catch (e: Exception) {
@@ -897,7 +922,9 @@ object FlipperProtocol {
      */
     private val OTHER_MESSAGE_TYPES: Set<Int> = setOf(
         MSG_SUBGHZ_CONFIG, MSG_IR_CONFIG, MSG_NRF24_CONFIG, MSG_GPIO_LOOP_MEASURE, MSG_NFCV_CONFIG,
+        MSG_PROBE_REQUEST, MSG_PROBE_CHUNK, MSG_PROBE_CANCEL,
         MSG_SUBGHZ_SCAN_STATUS, MSG_SUBGHZ_DECODED, MSG_PROBE_DONE,
+        MSG_PROBE_RESULT, MSG_PROBE_OBSERVATION,
         MSG_LOOP_MEASUREMENT, MSG_PASSIVE_STATUS, MSG_SUBGHZ_ACTIVITY, MSG_NRF24_DEVICE,
         MSG_ERROR
     )

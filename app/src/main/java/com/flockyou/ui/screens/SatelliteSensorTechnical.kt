@@ -32,10 +32,10 @@ import com.flockyou.ui.components.KeyValueRow
 import com.flockyou.ui.components.RawField
 import com.flockyou.ui.components.RawFieldsSection
 import com.flockyou.ui.components.TechnicalDetailsSection
-import com.flockyou.ui.components.UiTimeFormat
 import com.flockyou.ui.components.oneLine
 import com.flockyou.ui.components.presentation
 import com.flockyou.ui.components.sensor.SensorDiagnosticsSection
+import com.flockyou.ui.components.viz.TechGroups
 import com.flockyou.ui.theme.FlockTheme
 import com.flockyou.ui.theme.tintedContainer
 import kotlinx.coroutines.flow.StateFlow
@@ -50,22 +50,45 @@ private val NtnBands = SatelliteMonitor.Companion.NTNBands
 @Composable
 internal fun SatelliteTechnicalDetails(state: SatelliteConnectionState?, isScanning: Boolean) {
     TechnicalDetailsSection(visibleInSimpleMode = true) { advanced ->
-        if (state == null) {
-            Text(
-                text = "No satellite state reported yet.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+        if (advanced) {
+            val groups = remember(state) { satelliteTechGroups(state, Build.VERSION.SDK_INT) }
+            if (state == null) NoSatelliteState()
+            TechGroups(groups)
+            val rtt = state?.measuredRttMs
+            if (state != null && rtt != null) RttOrbitValidationBanner(rtt, state.estimatedOrbit, state.provider)
+            if (!isScanning) StartScanningHint()
+            if (state != null) {
+                RawFieldsSection(obj = state, title = "All connection fields", initiallyExpanded = false)
+            }
         } else {
-            ConnectionParameters(state)
-            RawApiState(state)
-            CellInfoRows(state.cellInfo)
-        }
-        ApiSupport(state, isScanning)
-        if (advanced && state != null) {
-            RawFieldsSection(obj = state, title = "All connection fields")
+            if (state == null) {
+                NoSatelliteState()
+            } else {
+                ConnectionParameters(state)
+                RawApiState(state)
+                CellInfoRows(state.cellInfo)
+            }
+            ApiSupport(state, isScanning)
         }
     }
+}
+
+@Composable
+private fun NoSatelliteState() {
+    Text(
+        text = "No satellite state reported yet.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+}
+
+@Composable
+private fun StartScanningHint() {
+    Text(
+        text = "Start scanning to collect satellite data.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
 }
 
 @Composable
@@ -99,8 +122,7 @@ private fun ConnectionParameters(state: SatelliteConnectionState) {
         RttOrbitValidationBanner(rtt, state.estimatedOrbit, state.provider)
     } else {
         Text(
-            text = "Android exposes no radio round-trip time for satellite links, so the round-trip time and " +
-                "the orbit are not measured.",
+            text = SAT_RTT_NOT_MEASURED_NOTE,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -109,125 +131,30 @@ private fun ConnectionParameters(state: SatelliteConnectionState) {
 
 @Composable
 private fun RawApiState(state: SatelliteConnectionState) {
-    TechHeading("Raw API: connection state")
-    ApiRow("isConnected", state.isConnected.toString())
-    ApiRow("connectionType", state.connectionType.name)
-    ApiRow("networkName", state.networkName ?: "null")
-    ApiRow("operatorName", state.operatorName ?: "null")
-    ApiRow("radioTechnology", "${state.radioTechnology} (${satRadioTechLabel(state.radioTechnology)})")
-    ApiRow("signalStrength", state.signalStrength?.toString() ?: "null")
-    ApiRow("frequency", state.frequency?.let { "$it MHz" } ?: "null")
-    ApiRow("isNTNBand", state.isNTNBand.toString())
-    ApiRow("lastUpdate", "${UiTimeFormat.format(state.lastUpdate, "HH:mm:ss.SSS")} (${state.lastUpdate} ms)")
-    ApiRow("provider", state.provider.name)
-
-    TechHeading("Raw API: NTN enhanced data")
-    ApiRow("modemState", state.modemState.name)
-    ApiRow("nrarfcn", state.nrarfcn?.toString() ?: "null")
-    ApiRow("measuredRttMs", state.measuredRttMs?.let { "$it ms" } ?: "null")
-    ApiRow("estimatedOrbit", state.estimatedOrbit.name)
-    ApiRow("satelliteManagerSupported", state.satelliteManagerSupported.toString())
-
-    TechHeading("Raw API: NTN signal strength")
-    val signal = state.ntnSignalStrength
-    if (signal == null) {
-        ApiRow("ntnSignalStrength", "null")
-    } else {
-        ApiRow("level", "${signal.level}/4")
-        ApiRow("dbm", signal.dbm?.let { "$it dBm" } ?: "null")
+    val sections = remember(state) { satRawApiSections(state) }
+    sections.forEach { section ->
+        TechHeading(section.title)
+        section.rows.forEach { (label, value) -> ApiRow(label, value) }
     }
-
-    state.nrarfcn?.let { nrarfcn ->
-        TechHeading("Raw API: NR-ARFCN analysis")
-        ApiRow("nrarfcn", nrarfcn.toString())
-        ApiRow("isValidNtnArfcn", NtnBands.isValidNtnArfcn(nrarfcn).toString())
-        ApiRow("ntnBand", NtnBands.getNtnBandFromArfcn(nrarfcn) ?: "null")
-    }
-
-    TechHeading("Raw API: capabilities")
-    val c = state.capabilities
-    ApiRow("supportsSMS", c.supportsSMS.toString())
-    ApiRow("supportsMMS", c.supportsMMS.toString())
-    ApiRow("supportsVoice", c.supportsVoice.toString())
-    ApiRow("supportsData", c.supportsData.toString())
-    ApiRow("supportsEmergency", c.supportsEmergency.toString())
-    ApiRow("supportsLocationSharing", c.supportsLocationSharing.toString())
-    ApiRow("maxMessageLength", c.maxMessageLength?.toString() ?: "null")
 }
 
 @Composable
 private fun CellInfoRows(ci: SatelliteCellInfo?) {
     TechHeading("Satellite cell info")
-    if (ci == null) {
-        ApiRow("cellInfo", "null")
-        return
-    }
-    ApiRow("PLMN", ci.plmn ?: "null")
-    ApiRow("MCC", ci.mcc ?: "null")
-    ApiRow("MNC", ci.mnc ?: "null")
-    ApiRow("NCI", ci.nci?.toString() ?: "null")
-    ApiRow("TAC", ci.tac?.toString() ?: "null")
-    ApiRow("PCI", ci.pci?.toString() ?: "null")
-    ApiRow("NRARFCN", ci.nrarfcn?.toString() ?: "null")
-    ApiRow("Band", ci.bandName ?: "null")
-    ApiRow("NTN band confirmed", ci.isNtnBand.toString())
-    ApiRow("RSRP", ci.rsrp.dbmOrNull())
-    ApiRow("RSRQ", ci.rsrq.dbOrNull())
-    ApiRow("SINR", ci.sinr.dbOrNull())
-    ApiRow("SS-RSRP", ci.ssRsrp.dbmOrNull())
-    ApiRow("SS-RSRQ", ci.ssRsrq.dbOrNull())
-    ApiRow("SS-SINR", ci.ssSinr.dbOrNull())
-    ApiRow("CSI-RSRP", ci.csiRsrp.dbmOrNull())
-    ApiRow("CSI-RSRQ", ci.csiRsrq.dbOrNull())
-    ApiRow("CSI-SINR", ci.csiSinr.dbOrNull())
-    val signal = ci.signalStrength
-    ApiRow("Signal level", signal?.let { "${it.level}/4" } ?: "null")
-    ApiRow("Signal dBm", signal?.dbm?.let { "$it dBm" } ?: "null")
-    ApiRow("Timestamp", "${UiTimeFormat.format(ci.timestamp, "HH:mm:ss.SSS")} (${ci.timestamp} ms)")
+    val rows = remember(ci) { satCellInfoRows(ci) }
+    rows.forEach { (label, value) -> ApiRow(label, value) }
 }
-
-private fun Int?.dbmOrNull(): String = this?.let { "$it dBm" } ?: "null"
-private fun Int?.dbOrNull(): String = this?.let { "$it dB" } ?: "null"
 
 @Composable
 private fun ApiSupport(state: SatelliteConnectionState?, isScanning: Boolean) {
-    val apiLevel = Build.VERSION.SDK_INT
     TechHeading("Android API support")
-    SupportRow("Device API level", "API $apiLevel (Android ${androidVersionName(apiLevel)})", true)
-    SupportRow("SatelliteManager", if (apiLevel >= 31) "Available (API 31+)" else "Requires API 31+", apiLevel >= 31)
-    SupportRow("CellInfoNr (NRARFCN)", if (apiLevel >= 29) "Available (API 29+)" else "Requires API 29+", apiLevel >= 29)
-    SupportRow("TelephonyCallback", if (apiLevel >= 31) "Available (API 31+)" else "Requires API 31+", apiLevel >= 31)
-    if (state != null) {
-        SupportRow(
-            "Satellite modem detected",
-            if (state.satelliteManagerSupported) "Yes" else "No",
-            state.satelliteManagerSupported
-        )
-    }
+    val support = remember(state) { satApiSupportRows(state, Build.VERSION.SDK_INT) }
+    support.forEach { SupportRow(it.label, it.value, it.supported) }
 
     TechHeading("Data collection status")
-    val dataPoints = remember(state) {
-        listOf(
-            "Connection state" to (state != null),
-            "Signal strength" to (state?.signalStrength != null),
-            "Network name" to (state?.networkName != null),
-            "Operator name" to (state?.operatorName != null),
-            "Frequency" to (state?.frequency != null),
-            "NRARFCN" to (state?.nrarfcn != null),
-            "Modem state" to (state != null && state.modemState != SatelliteMonitor.SatelliteModemState.UNKNOWN),
-            "NTN signal" to (state?.ntnSignalStrength != null)
-        )
-    }
-    dataPoints.forEach { (name, available) ->
-        SupportRow(name, if (available) "Available" else "N/A", available)
-    }
-    if (!isScanning) {
-        Text(
-            text = "Start scanning to collect satellite data.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-    }
+    val dataPoints = remember(state) { satDataCollectionRows(state) }
+    dataPoints.forEach { SupportRow(it.label, it.value, it.supported) }
+    if (!isScanning) StartScanningHint()
 }
 
 internal fun androidVersionName(apiLevel: Int): String = when (apiLevel) {

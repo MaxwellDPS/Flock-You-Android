@@ -95,9 +95,12 @@ class FlipperPassiveProtocolTest {
         for (type in listOf(0x20, 0x21, 0x22, 0x26, 0x27, 0x45, 0x46, 0x47, 0x48)) {
             assertTrue("0x${type.toString(16)}", FlipperProtocol.isKnownMessageType(type))
         }
-        // 0x23-0x25 and 0x43-0x44 are the probe envelope's ids: no passive message, and
-        // nothing here may claim them
-        for (type in listOf(0x23, 0x24, 0x25, 0x43, 0x44, 0x28, 0x49, 0x4F)) {
+        // 0x23-0x25 and 0x43-0x44 are the probe envelope's ids, not passive messages
+        assertEquals(listOf(0x23, 0x24, 0x25, 0x43, 0x44), listOf(
+            FlipperProtocol.MSG_PROBE_REQUEST, FlipperProtocol.MSG_PROBE_CHUNK, FlipperProtocol.MSG_PROBE_CANCEL,
+            FlipperProtocol.MSG_PROBE_RESULT, FlipperProtocol.MSG_PROBE_OBSERVATION
+        ))
+        for (type in listOf(0x19, 0x1F, 0x28, 0x3F, 0x49, 0x4F)) {
             assertFalse("0x${type.toString(16)}", FlipperProtocol.isKnownMessageType(type))
         }
         assertEquals(0x26, FlipperProtocol.MSG_GPIO_LOOP_MEASURE)

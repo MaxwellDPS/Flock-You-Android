@@ -45,6 +45,7 @@ import com.flockyou.ui.components.expandableSemantics
 import com.flockyou.ui.components.severityStripe
 import com.flockyou.ui.components.toColor
 import com.flockyou.ui.components.sensor.SensorDiagnosticsSection
+import com.flockyou.ui.components.viz.TechGroups
 import com.flockyou.ui.theme.FlockTheme
 import kotlinx.coroutines.flow.StateFlow
 
@@ -142,7 +143,6 @@ private fun UltrasonicBeaconRowItem(row: UltrasonicBeaconRow) {
 private fun UltrasonicBeaconDetails(row: UltrasonicBeaconRow, advanced: Boolean) {
     val beacon = row.beacon
     val signature = row.signature
-    val anomaly = row.anomaly
     val whereHeard = ultrasonicLocationSummary(beacon.seenAtHomeLocation, beacon.seenAtOtherLocations)
     Column(
         modifier = Modifier.padding(
@@ -159,38 +159,18 @@ private fun UltrasonicBeaconDetails(row: UltrasonicBeaconRow, advanced: Boolean)
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
-        KeyValueRow(label = "Frequency", value = formatHzWithKhz(beacon.frequency))
-        KeyValueRow(label = "Peak amplitude", value = formatDbfs(beacon.peakAmplitudeDb))
-        KeyValueRow(label = "Heard for", value = ultrasonicDuration(beacon.lastDetected - beacon.firstDetected))
-        KeyValueRow(label = "First detected", value = ultrasonicDateTime(beacon.firstDetected))
-        KeyValueRow(label = "Last detected", value = ultrasonicDateTime(beacon.lastDetected))
-        KeyValueRow(label = "Detection count", value = beacon.detectionCount.toString())
-        KeyValueRow(label = "Source", value = beacon.possibleSource, mono = false)
-        KeyValueRow(label = "Location", value = formatLatLon5(beacon.latitude, beacon.longitude))
-        KeyValueRow(label = "Environment", value = beacon.environmentalContext.displayName, mono = false)
-        KeyValueRow(label = "Seen at home", value = yesNo(beacon.seenAtHomeLocation))
-        KeyValueRow(label = "Other locations", value = beacon.seenAtOtherLocations.toString())
-        KeyValueRow(label = "Anomaly reported", value = yesNo(beacon.anomalyReported))
-        KeyValueRow(
-            label = "History samples",
-            value = "amp ${beacon.amplitudeHistory.size} · loc ${beacon.locationHistory.size} · " +
-                "freq ${beacon.frequencyHistory.size}"
-        )
-        if (signature != null) {
-            KeyValueRow(label = "Known signature", value = signature.name, mono = false)
-            KeyValueRow(label = "Manufacturer", value = signature.manufacturer, mono = false)
-            KeyValueRow(label = "Modulation", value = signature.modulationType.displayName, mono = false)
-            KeyValueRow(label = "Signature threat", value = signature.threatLevel.name)
-        }
-        if (anomaly != null) {
-            KeyValueRow(label = "Anomaly", value = anomaly.type.displayName, mono = false)
-            KeyValueRow(label = "Anomaly severity", value = anomaly.severity.name)
-            KeyValueRow(label = "Anomaly confidence", value = anomaly.confidence.displayName, mono = false)
-            KeyValueRow(label = "Anomaly time", value = ultrasonicDateTime(anomaly.timestamp))
+        if (advanced) {
+            val groups = remember(row) { ultrasonicBeaconTechGroups(row) }
+            TechGroups(groups)
+        } else {
+            val rows = remember(row) { ultrasonicBeaconRows(row) }
+            rows.forEach { (label, value) -> KeyValueRow(label = label, value = value, mono = label !in BEACON_PROSE_LABELS) }
         }
         if (advanced) {
-            RawFieldsSection(obj = beacon, title = "Beacon · all fields")
-            if (signature != null) RawFieldsSection(obj = signature, title = "Signature · all fields")
+            RawFieldsSection(obj = beacon, title = "Beacon · all fields", initiallyExpanded = false)
+            if (signature != null) {
+                RawFieldsSection(obj = signature, title = "Signature · all fields", initiallyExpanded = false)
+            }
         }
     }
 }
@@ -213,44 +193,29 @@ internal fun UltrasonicTechnicalSection(
         subtitle = if (advancedMode) null else "Advanced mode shows all",
         badge = if (advancedMode) "ADVANCED" else null
     ) { advanced ->
-        KeyValueRow(label = "Sample rate", value = "44 100 Hz · FFT 4096")
-        KeyValueRow(label = "Noise floor", value = status?.noiseFloorDb?.let { formatDbfs(it) })
-        KeyValueRow(
-            label = "Peak",
-            value = status?.peakFrequency?.let { hz ->
-                "$hz Hz" + (status?.peakAmplitudeDb?.let { " · ${formatDbfs(it)}" } ?: "")
+        if (advanced) {
+            val groups = remember(status, serviceScanning, microphoneRefused, lists, rawCounts) {
+                ultrasonicTechnicalGroups(status, serviceScanning, microphoneRefused, lists, rawCounts)
             }
-        )
-
-        UltrasonicSubheading("Live")
-        KeyValueRow(label = "Monitor", value = ultrasonicMonitorStateText(status, serviceScanning), mono = false)
-        KeyValueRow(label = "Active beacons", value = status?.activeBeaconCount?.toString())
-        KeyValueRow(label = "Peak frequency", value = status?.peakFrequency?.let { formatHzWithKhz(it) })
-        KeyValueRow(label = "Peak amplitude", value = status?.peakAmplitudeDb?.let { formatDbfs(it) })
-        KeyValueRow(label = "Activity detected", value = status?.ultrasonicActivityDetected?.let(::yesNo))
-        KeyValueRow(label = "Detector scanning", value = status?.isScanning?.let(::yesNo))
-        KeyValueRow(label = "Service scanning", value = yesNo(serviceScanning))
-        KeyValueRow(label = "Microphone refused", value = yesNo(microphoneRefused))
-        KeyValueRow(label = "Threat level", value = status?.threatLevel?.name)
-        KeyValueRow(label = "Last scan", value = status?.lastScanTime?.let { ultrasonicDateTime(it) })
-
-        UltrasonicSubheading("Analysis")
-        KeyValueRow(label = "Band", value = "17.5–22 kHz")
-        KeyValueRow(label = "Match tolerance", value = "±${UltrasonicDetector.FREQUENCY_TOLERANCE} Hz")
-
-        UltrasonicSubheading("Counts")
-        KeyValueRow(label = "Anomalies", value = "${rawCounts.anomalies} (${lists.anomalies.size} unique)")
-        KeyValueRow(label = "Beacons", value = "${rawCounts.beacons} (${lists.beacons.size} frequencies)")
-        KeyValueRow(label = "Events", value = "${rawCounts.events} (${lists.events.size} shown)")
-        KeyValueRow(label = "Known signatures matched", value = lists.matchedSignatureCount.toString())
-        KeyValueRow(label = "Heard in last 10 min", value = lists.spectrumHeardHz.size.toString())
+            TechGroups(groups)
+        } else {
+            val sections = remember(status, serviceScanning, microphoneRefused, lists, rawCounts) {
+                ultrasonicTechnicalRows(status, serviceScanning, microphoneRefused, lists, rawCounts)
+            }
+            sections.forEach { (heading, rows) ->
+                if (heading.isNotEmpty()) UltrasonicSubheading(heading)
+                rows.forEach { (label, value) -> KeyValueRow(label = label, value = value, mono = label != "Monitor") }
+            }
+        }
 
         if (advanced) {
-            if (status != null) RawFieldsSection(obj = status, title = "Status · all fields")
+            if (status != null) RawFieldsSection(obj = status, title = "Status · all fields", initiallyExpanded = false)
             val unmatched = remember(lists.unmatchedFrequencies) {
                 lists.unmatchedFrequencies.map { RawField("$it Hz", "no known signature") }
             }
-            if (unmatched.isNotEmpty()) RawFieldsSection(fields = unmatched, title = "Unmatched frequencies")
+            if (unmatched.isNotEmpty()) {
+                RawFieldsSection(fields = unmatched, title = "Unmatched frequencies", initiallyExpanded = false)
+            }
         }
     }
 }
@@ -274,7 +239,10 @@ internal fun UltrasonicDiagnostics(healthFlow: StateFlow<SensorHealthUiState>) {
     )
 }
 
-private fun yesNo(value: Boolean) = if (value) "Yes" else "No"
+/** Beacon detail rows drawn in the body font (prose) rather than mono, as before. */
+private val BEACON_PROSE_LABELS = setOf(
+    "Source", "Environment", "Known signature", "Manufacturer", "Modulation", "Anomaly", "Anomaly confidence"
+)
 
 @Composable
 private fun UltrasonicSubheading(text: String) {

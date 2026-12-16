@@ -160,6 +160,22 @@ size_t flock_protocol_serialize_status(
     return total_size;
 }
 
+size_t flock_protocol_serialize_status_with_probe_tail(
+    const FlockStatusResponse* status,
+    const FlockProbeStatusTail* tail,
+    uint8_t* buffer,
+    size_t buffer_size) {
+    if (!tail || buffer_size < HEADER_SIZE + sizeof(FlockStatusResponse) + sizeof(FlockProbeStatusTail)) {
+        return 0;
+    }
+    size_t prefix = flock_protocol_serialize_status(status, buffer, buffer_size);
+    if (prefix != HEADER_SIZE + sizeof(FlockStatusResponse)) return 0;
+    memcpy(buffer + prefix, tail, sizeof(FlockProbeStatusTail));
+    buffer[2] = (sizeof(FlockStatusResponse) + sizeof(FlockProbeStatusTail)) & 0xff;
+    buffer[3] = (sizeof(FlockStatusResponse) + sizeof(FlockProbeStatusTail)) >> 8;
+    return prefix + sizeof(FlockProbeStatusTail);
+}
+
 // ============================================================================
 // WIPS Alert Serialization
 // ============================================================================

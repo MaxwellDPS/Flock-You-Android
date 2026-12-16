@@ -19,7 +19,10 @@ logger = logging.getLogger(__name__)
 
 FLOCK_PROTOCOL_VERSION = 1
 FLOCK_HEADER_SIZE = 4
-FLOCK_MAX_PAYLOAD_SIZE = 2048
+FLOCK_MAX_PAYLOAD_SIZE = 500
+FLOCK_PROBE_SCHEMA_VERSION = 1
+FLOCK_PROBE_MAX_PARAM_SIZE = 2048
+FLOCK_PROBE_MAX_CHUNKS = 16
 FLOCK_MAX_MESSAGE_SIZE = FLOCK_HEADER_SIZE + FLOCK_MAX_PAYLOAD_SIZE
 
 # ============================================================================
@@ -65,7 +68,11 @@ class FlockMessageType(IntEnum):
     SUBGHZ_CONFIG = 0x20
     IR_CONFIG = 0x21
     NRF24_CONFIG = 0x22
-    # 0x23-0x25 are reserved for the probe envelope messages of another change
+    # Correlated active-probe envelope requests
+    PROBE_REQUEST = 0x23
+    PROBE_CHUNK = 0x24
+    PROBE_CANCEL = 0x25
+    # Passive configs, continued
     GPIO_LOOP_MEASURE = 0x26  # [enable u8][window_ms u16]
     NFCV_CONFIG = 0x27        # [enable u8]
 
@@ -73,9 +80,10 @@ class FlockMessageType(IntEnum):
     SUBGHZ_SCAN_STATUS = 0x40
     SUBGHZ_DECODED = 0x41
     PROBE_DONE = 0x42  # Active probe completed: payload = probe message type
+    PROBE_RESULT = 0x43
+    PROBE_OBSERVATION = 0x44
 
     # Passive listener results (Flipper -> phone)
-    # 0x43-0x44 are reserved for the probe envelope messages of another change
     LOOP_MEASUREMENT = 0x45
     PASSIVE_STATUS = 0x46  # Reply to every passive config (0x20-0x22, 0x26, 0x27)
     SUBGHZ_ACTIVITY = 0x47
@@ -118,6 +126,22 @@ class PassiveStatusCode(IntEnum):
     BUSY = 4
     NOT_IMPLEMENTED = 5
     INVALID_REQUEST = 6
+
+
+class FlockProbeResult(IntEnum):
+    ACCEPTED = 0
+    COMPLETED = 1
+    REFUSED = 2
+    CANCELLED = 3
+    TIMEOUT = 4
+    INTERRUPTED = 5
+
+
+class FlockProbeObservationType(IntEnum):
+    RUN_LOG_TEXT = 0
+    WIFI_MANAGEMENT = 1
+    BLE_SCAN_RESPONSE = 2
+    SUBGHZ_DECODER_TEXT = 3
 
 
 class WifiSecurityType(IntEnum):
@@ -371,8 +395,16 @@ class FlockStatusResponse:
     ir_detection_count: int = 0
     nfc_detection_count: int = 0
     wips_alert_count: int = 0
+    probe_schema_version: int = 0
+    implemented_probes: int = 0
+    external_protocol_version: int = 0
+    external_capabilities: int = 0
+    probes_armed: bool = False
+    arm_remaining_ms: int = 0
+    has_probe_status_tail: bool = False
 
-    SIZE = 1 + 1 + 1 + 1 + 1 + 1 + 1 + 4 + 2*6  # 19 bytes
+    SIZE = 1 + 1 + 1 + 1 + 1 + 1 + 1 + 4 + 2*6  # 23 bytes (legacy prefix)
+    SIZE_WITH_PROBE_TAIL = SIZE + 19
 
     def pack(self) -> bytes:
         return struct.pack(
@@ -395,9 +427,11 @@ class FlockStatusResponse:
 
     @classmethod
     def unpack(cls, data: bytes) -> 'FlockStatusResponse':
-        if len(data) < cls.SIZE:
-            raise ValueError(f"Status response too short: {len(data)} < {cls.SIZE}")
+        if len(data) < cls.SIZE or cls.SIZE < len(data) < cls.SIZE_WITH_PROBE_TAIL:
+            raise ValueError(f"Malformed status response length: {len(data)}")
         values = struct.unpack('<BBBBBBBI6H', data[:cls.SIZE])
+        tail = struct.unpack('<BQBIbI', data[cls.SIZE:cls.SIZE_WITH_PROBE_TAIL]) \
+            if len(data) >= cls.SIZE_WITH_PROBE_TAIL else (0, 0, 0, 0, False, 0)
         return cls(
             protocol_version=values[0],
             wifi_board_connected=bool(values[1]),
@@ -412,8 +446,23 @@ class FlockStatusResponse:
             ble_scan_count=values[10],
             ir_detection_count=values[11],
             nfc_detection_count=values[12],
-            wips_alert_count=values[13]
+            wips_alert_count=values[13],
+            probe_schema_version=tail[0],
+            implemented_probes=tail[1],
+            external_protocol_version=tail[2],
+            external_capabilities=tail[3],
+            probes_armed=bool(tail[4]),
+            arm_remaining_ms=tail[5],
+            has_probe_status_tail=len(data) >= cls.SIZE_WITH_PROBE_TAIL
         )
+
+    def pack_with_probe_tail(self) -> bytes:
+        tail = struct.pack(
+            '<BQBIBI', self.probe_schema_version, self.implemented_probes,
+            self.external_protocol_version, self.external_capabilities,
+            1 if self.probes_armed else 0, self.arm_remaining_ms)
+        assert len(tail) == 19
+        return self.pack() + tail
 
 
 @dataclass
@@ -745,6 +794,74 @@ class FlockProtocol:
     @staticmethod
     def parse_passive_status(payload: bytes) -> FlockPassiveStatus:
         return FlockPassiveStatus.unpack(payload)
+
+    @staticmethod
+    def create_probe_request_frames(op_id: int, inner_type: int, params: bytes) -> List[bytes]:
+        if not 1 <= op_id <= 0xffffffff:
+            raise ValueError("op_id must be nonzero u32")
+        if not 0x0E <= inner_type <= 0x18:
+            raise ValueError("inner_type must be a legacy probe")
+        if len(params) > FLOCK_PROBE_MAX_PARAM_SIZE:
+            raise ValueError("params too large")
+        chunk_count = 1 if len(params) <= 490 else 1 + (len(params) - 490 + 493) // 494
+        if not 1 <= chunk_count <= FLOCK_PROBE_MAX_CHUNKS:
+            raise ValueError("too many chunks")
+        first = params[:490]
+        request = struct.pack('<IBBHH', op_id, FLOCK_PROBE_SCHEMA_VERSION, inner_type,
+                              len(params), chunk_count) + first
+        frames = [FlockProtocol.create_message(FlockMessageType.PROBE_REQUEST, request)]
+        offset = len(first)
+        for index in range(1, chunk_count):
+            fragment = params[offset:offset + 494]
+            if not fragment:
+                raise ValueError("empty non-final fragment")
+            chunk = struct.pack('<IH', op_id, index) + fragment
+            frames.append(FlockProtocol.create_message(FlockMessageType.PROBE_CHUNK, chunk))
+            offset += len(fragment)
+        return frames
+
+    @staticmethod
+    def create_probe_cancel(op_id: int) -> bytes:
+        if not 1 <= op_id <= 0xffffffff:
+            raise ValueError("op_id must be nonzero u32")
+        return FlockProtocol.create_message(FlockMessageType.PROBE_CANCEL, struct.pack('<I', op_id))
+
+    @staticmethod
+    def parse_probe_request(payload: bytes) -> Tuple[int, int, int, int, int, bytes]:
+        if not 10 <= len(payload) <= 500:
+            raise ValueError("Malformed probe request length")
+        op_id, schema, inner_type, total, count = struct.unpack('<IBBHH', payload[:10])
+        fragment = payload[10:]
+        if (op_id == 0 or schema != 1 or not 0x0E <= inner_type <= 0x18 or total > 2048 or
+                not 1 <= count <= 16 or len(fragment) > 490 or len(fragment) > total):
+            raise ValueError("Malformed probe request")
+        if count == 1 and len(fragment) != total:
+            raise ValueError("Single chunk length mismatch")
+        if count > 1 and not 0 < len(fragment) < total:
+            raise ValueError("First fragment length mismatch")
+        return op_id, schema, inner_type, total, count, fragment
+
+    @staticmethod
+    def parse_probe_result(payload: bytes) -> Tuple[int, int, int, FlockProbeResult, int, int, str]:
+        if not 13 <= len(payload) <= 77:
+            raise ValueError("Malformed probe result length")
+        op_id, schema, inner_type, result, error, uptime, detail_len = struct.unpack('<IBBBBIB', payload[:13])
+        if (op_id == 0 or schema != 1 or not 0x0E <= inner_type <= 0x18 or
+                detail_len > 64 or len(payload) != 13 + detail_len):
+            raise ValueError("Malformed probe result")
+        return (op_id, schema, inner_type, FlockProbeResult(result), error, uptime,
+                payload[13:].decode('utf-8', errors='replace'))
+
+    @staticmethod
+    def parse_probe_observation(payload: bytes) -> Tuple[int, int, int, int, int, int, bytes]:
+        if not 14 <= len(payload) <= 270:
+            raise ValueError("Malformed probe observation length")
+        op_id, schema, inner_type, observation_type, flags, uptime, data_len = \
+            struct.unpack('<IBBBBIH', payload[:14])
+        if (op_id == 0 or schema != 1 or not 0x0E <= inner_type <= 0x18 or
+                data_len > 256 or len(payload) != 14 + data_len):
+            raise ValueError("Malformed probe observation")
+        return op_id, schema, inner_type, observation_type, flags, uptime, payload[14:]
 
     @staticmethod
     def create_error(error_code: FlockErrorCode, message: str = "") -> bytes:

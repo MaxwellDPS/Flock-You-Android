@@ -44,6 +44,7 @@ import com.flockyou.ui.components.UiTimeFormat
 import com.flockyou.ui.components.color
 import com.flockyou.ui.components.flattenRawFields
 import com.flockyou.ui.components.sensor.SensorDiagnosticsSection
+import com.flockyou.ui.components.viz.TechGroups
 import com.flockyou.ui.theme.FlockTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -53,9 +54,10 @@ import kotlinx.coroutines.withContext
 
 /*
  * Screen-level technical details of the Wi-Fi sensor screen (Wifi.dc.html "advanced" tweak):
- * - Technical details (simple: one collapsed row; advanced: expanded): design summary rows, scan throttle counters
- *   and device-idle notice, network analysis and channel congestion, Service health link; advanced adds every field
- *   of the rogue-WiFi environment status and of the scan statistics and the debug-export rogue-WiFi summary.
+ * - Technical details (simple: design summary rows, scan throttle counters and device-idle notice, network analysis
+ *   and channel congestion, Service health link; advanced: the same values and the debug-export rogue-WiFi summary
+ *   as visual groups (wifiTechnicalGroups), then every field of the environment status, scan statistics, buckets,
+ *   network history and following sightings, folded).
  * - Wi-Fi sensor diagnostics (advanced only): detector health, threading, errors.
  */
 
@@ -79,11 +81,12 @@ internal fun wifiIdlePolicyLabel(stats: ScanStatistics): String = buildString {
  * The one "Technical details" section of the Wi-Fi screen (Wifi.dc.html): a collapsed row in simple mode ("Advanced
  * mode shows all"), expanded with an ADVANCED badge in advanced mode.
  *
- * Both modes: the summary rows of the design (scan path, scans, idle policy, monitor mode, networks, deauth threats,
- * strongest signal, channels), the scan throttle section (every counter and the device-idle notice), the network
- * analysis rows and channel congestion (top 5; every channel in advanced mode) and a link to Service health.
- * Advanced adds every field of the environment status and of the scan statistics, and the debug-export rogue-WiFi
- * summary.
+ * Simple mode: the summary rows of the design (scan path, scans, idle policy, monitor mode, networks, deauth
+ * threats, strongest signal, channels), the scan throttle section (every counter and the device-idle notice), the
+ * network analysis rows and channel congestion (top 5) and a link to Service health.
+ * Advanced mode: the same values plus the debug-export rogue-WiFi summary as visual groups ([wifiTechnicalGroups],
+ * every channel), the device-idle notice, the Service health link, then every field of the environment status, scan
+ * statistics, buckets, network history and following sightings, folded.
  */
 @Composable
 internal fun WifiTechnicalDetailsSection(
@@ -108,6 +111,16 @@ internal fun WifiTechnicalDetailsSection(
         subtitle = if (advanced) null else "Advanced mode shows all",
         badge = if (advanced) "ADVANCED" else null
     ) { adv ->
+        if (adv) {
+            val groups = remember(model, monitorModeAvailable, monitorModeOn, wifiDetectionsTotal) {
+                wifiTechnicalGroups(model, monitorModeAvailable, monitorModeOn, wifiDetectionsTotal)
+            }
+            TechGroups(groups)
+            WifiIdleNotice(scanStats = stats)
+            ServiceHealthLink(onOpenServiceHealth)
+            WifiAdvancedRawSections(model = model)
+            return@TechnicalDetailsSection
+        }
         KeyValueRow(label = "Scan path", value = wifiScanPathLabel(stats))
         KeyValueRow(
             label = "Scans",
@@ -139,32 +152,33 @@ internal fun WifiTechnicalDetailsSection(
         KeyValueRow(label = "Wi-Fi detections (24 h)", value = wifiDetectionsTotal.toString())
 
         WifiThrottleStatusSection(scanStats = stats)
-        if (env != null) WifiNetworkDetailRows(env = env, channelsByCount = model.channelsByCount, advanced = adv)
-
-        TextButton(
-            onClick = onOpenServiceHealth,
-            modifier = Modifier.heightIn(min = FlockTheme.sizes.touchTarget)
-        ) {
-            Icon(
-                imageVector = Icons.Filled.MonitorHeart,
-                contentDescription = null,
-                modifier = Modifier
-                    .padding(end = FlockTheme.spacing.xs)
-                    .size(FlockTheme.sizes.iconSm)
-            )
-            Text("Service health")
-        }
-
-        if (adv) WifiAdvancedTechnicalRows(model = model)
+        if (env != null) WifiNetworkDetailRows(env = env, channelsByCount = model.channelsByCount)
+        ServiceHealthLink(onOpenServiceHealth)
     }
 }
 
-/** Network analysis rows (incl. strongest signal) and channel congestion. */
+@Composable
+private fun ServiceHealthLink(onOpenServiceHealth: () -> Unit) {
+    TextButton(
+        onClick = onOpenServiceHealth,
+        modifier = Modifier.heightIn(min = FlockTheme.sizes.touchTarget)
+    ) {
+        Icon(
+            imageVector = Icons.Filled.MonitorHeart,
+            contentDescription = null,
+            modifier = Modifier
+                .padding(end = FlockTheme.spacing.xs)
+                .size(FlockTheme.sizes.iconSm)
+        )
+        Text("Service health")
+    }
+}
+
+/** Simple mode: network analysis rows (incl. strongest signal) and channel congestion (top 5 channels). */
 @Composable
 private fun WifiNetworkDetailRows(
     env: RogueWifiMonitor.WifiEnvironmentStatus,
-    channelsByCount: List<Pair<Int, Int>>,
-    advanced: Boolean
+    channelsByCount: List<Pair<Int, Int>>
 ) {
     Text(
         text = "Network analysis",
@@ -200,7 +214,7 @@ private fun WifiNetworkDetailRows(
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurface
     )
-    val shown = if (advanced) channelsByCount else channelsByCount.take(TOP_CHANNELS)
+    val shown = channelsByCount.take(TOP_CHANNELS)
     val maxCount = shown.maxOfOrNull { it.second }?.coerceAtLeast(1) ?: 1
     shown.forEach { (channel, count) -> WifiChannelBar(channel = channel, count = count, maxCount = maxCount) }
 }
@@ -252,49 +266,17 @@ private fun WifiChannelBar(channel: Int, count: Int, maxCount: Int) {
 }
 
 /**
- * Advanced-only rows: every field of the environment status and scan statistics, and the rogue-WiFi summary of the
- * debug export (status, suspicious networks, anomalies, timeline size), and the per-BSSID network history and
- * following sightings of RogueWifiMonitor (manifest 15f).
+ * Advanced-only whole-object dumps, folded under the groups: the environment status, the scan statistics, the 24 h
+ * buckets, and the per-BSSID network history and following sightings of RogueWifiMonitor (manifest 15f).
  */
 @Composable
-private fun WifiAdvancedTechnicalRows(model: WifiScreenModel) {
+private fun WifiAdvancedRawSections(model: WifiScreenModel) {
     val state = model.state
-    val stats = state.scanStats
-    KeyValueRow(label = "Scanning", value = if (state.isScanning) "Yes" else "No")
-    KeyValueRow(label = "Subsystem status", value = state.wifiStatus.toIpcString())
-    KeyValueRow(label = "Successful scans", value = stats.successfulWifiScans.toString())
-    KeyValueRow(label = "Networks seen", value = stats.wifiNetworksSeen.toString())
-    KeyValueRow(
-        label = "Last successful scan",
-        value = stats.lastWifiSuccessTime?.let { UiTimeFormat.format(it, WIFI_DATE_TIME_PATTERN) } ?: "never"
-    )
-    KeyValueRow(
-        label = "Device idle since",
-        value = stats.wifiDeviceIdleSinceMs?.let { UiTimeFormat.format(it, WIFI_DATE_TIME_PATTERN) }
-    )
-    KeyValueRow(label = "Idle scans privileged", value = if (stats.wifiIdlePrivilegedScan) "Yes" else "No")
-    KeyValueRow(
-        label = "Last idle end",
-        value = stats.wifiLastIdleEndMs?.let { UiTimeFormat.format(it, WIFI_DATE_TIME_PATTERN) }
-    )
-    KeyValueRow(label = "Last idle duration", value = "${stats.wifiLastIdleDurationMs / 1000} s")
-    KeyValueRow(label = "Last idle paused scanning", value = if (stats.wifiLastIdlePaused) "Yes" else "No")
-
-    // Debug export: rogue WiFi status / suspicious networks / anomalies
-    KeyValueRow(label = "Threats (shown)", value = state.anomalies.size.toString())
-    KeyValueRow(label = "Suspicious networks (reported)", value = state.suspiciousNetworks.size.toString())
-    KeyValueRow(label = "Suspicious networks (unique BSSID)", value = model.networks.size.toString())
-    KeyValueRow(label = "Timeline events (retained)", value = model.eventsAll.size.toString())
-    KeyValueRow(label = "History buckets", value = state.history24h.size.toString())
-
-    if (state.rogueWifiStatus != null) {
-        RawFieldsSection(obj = state.rogueWifiStatus, title = "Wi-Fi environment · all fields")
-    } else {
-        KeyValueRow(label = "Rogue Wi-Fi status", value = "No rogue WiFi status available", mono = false)
+    state.rogueWifiStatus?.let {
+        RawFieldsSection(obj = it, title = "Wi-Fi environment · all fields", initiallyExpanded = false)
     }
-    RawFieldsSection(obj = stats, title = "Scan statistics · all fields")
-    RawFieldsSection(obj = state.history24h, title = "Last 24 hours · buckets")
-
+    RawFieldsSection(obj = state.scanStats, title = "Scan statistics · all fields", initiallyExpanded = false)
+    RawFieldsSection(obj = state.history24h, title = "Last 24 hours · buckets", initiallyExpanded = false)
     WifiNetworkHistorySections(
         networkHistory = state.networkHistory,
         networkSightings = state.networkSightings
@@ -339,15 +321,14 @@ private fun WifiNetworkHistorySections(
             WifiNetworkHistoryRows(history = history, sightings = sightings)
         }
     }
-    KeyValueRow(label = "Tracked networks (history)", value = networkHistory.size.toString())
-    KeyValueRow(label = "Following candidates (sightings)", value = networkSightings.size.toString())
+    // The two counts are tiles of wifiTechnicalGroups.
     val current = rows
     if (current == null) {
         KeyValueRow(label = "Network history", value = "Loading…", mono = false)
         return
     }
-    RawFieldsSection(fields = current.history, title = "Network history · all fields")
-    RawFieldsSection(fields = current.sightings, title = "Following sightings")
+    RawFieldsSection(fields = current.history, title = "Network history · all fields", initiallyExpanded = false)
+    RawFieldsSection(fields = current.sightings, title = "Following sightings", initiallyExpanded = false)
 }
 
 /** The Wi-Fi slice of the sensor health state, derived off the main thread. */

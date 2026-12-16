@@ -17,11 +17,16 @@
 
 typedef struct {
     bool level;  // current coil drive level
+    bool cancelled;
+    FlockBridgeApp* app;
 } MagSpoofCoil;
 
 // F2F (Aiken biphase): a flux transition at the start of every bit cell, and
 // an extra transition in the middle of the cell for a 1.
 static void magspoof_bit(MagSpoofCoil* coil, uint8_t bit) {
+    if (coil->cancelled) return;
+    coil->cancelled = probe_runtime_cancel_requested(coil->app);
+    if (coil->cancelled) return;
     coil->level = !coil->level;
     furi_hal_gpio_write(&gpio_ext_pc3, coil->level);
     furi_delay_us(MAGSPOOF_HALF_PERIOD_US);
@@ -138,7 +143,7 @@ void handle_magspoof_tx(FlockBridgeApp* app, const uint8_t* buffer, size_t lengt
     // Configure coil driver GPIO
     furi_hal_gpio_init(&gpio_ext_pc3, GpioModeOutputPushPull, GpioPullNo, GpioSpeedVeryHigh);
     furi_hal_gpio_write(&gpio_ext_pc3, false);
-    MagSpoofCoil coil = {.level = false};
+    MagSpoofCoil coil = {.level = false, .cancelled = false, .app = app};
     FURI_LOG_I(TAG, "MagSpoof: starting transmission");
 
     if (t1_len > 0) {

@@ -65,6 +65,11 @@ class AircraftTracker(private val config: Config = Config()) {
         val maxAircraft: Int = 1_000,
         /** Trail points kept per aircraft. */
         val trailLength: Int = 60,
+        /**
+         * Shortest time between two trail points. Aircraft send about two positions a second,
+         * so without this [trailLength] points cover half a minute; 0 keeps every position.
+         */
+        val trailMinIntervalMs: Long = 0,
         /** Messages heard from an address before it counts as a real aircraft. */
         val minMessagesToConfirm: Int = 3,
         /** A step back of the passed-in time larger than this moves all stored times with it. */
@@ -222,11 +227,14 @@ class AircraftTracker(private val config: Config = Config()) {
                 }
             }
         }
-        val point = TrackPoint(decoded, state.altitudeFt, nowMs)
+        val lastTrailAt = state.trail.lastOrNull()?.atMs
+        val addToTrail = lastTrailAt == null || nowMs - lastTrailAt >= config.trailMinIntervalMs
         return state.copy(
             position = decoded,
             positionAtMs = nowMs,
-            trail = (state.trail + point).takeLast(config.trailLength),
+            trail = if (addToTrail) {
+                (state.trail + TrackPoint(decoded, state.altitudeFt, nowMs)).takeLast(config.trailLength)
+            } else state.trail,
         )
     }
 

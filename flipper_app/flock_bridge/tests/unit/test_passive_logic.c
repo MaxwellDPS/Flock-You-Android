@@ -3,6 +3,7 @@
  *   - Opticom strobe-rate detector     (scanners/ir/ir_strobe_detect.c)
  *   - inductive-loop arithmetic        (handlers/passive/loop_measure.c)
  *   - nRF24 ESB frame recovery         (esp32_firmware/flock_nrf24_esb.h)
+ *   - probe / listener hardware arbiter (handlers/hw_arbiter.c)
  *
  * Built and run by tests/unit/test_passive_logic.py, or by hand from
  * flipper_app/flock_bridge:
@@ -16,6 +17,7 @@
 
 #include "scanners/ir/ir_strobe_detect.h"
 #include "handlers/passive/loop_measure.h"
+#include "handlers/hw_arbiter.h"
 #include "flock_nrf24_esb.h"
 
 #include <stdio.h>
@@ -678,6 +680,86 @@ static void test_esb_fingerprint(void) {
     }
 }
 
+// ============================================================================
+// Hardware arbiter: a probe and the listener of the same resource exclude
+// each other, in whichever order they arrive
+// ============================================================================
+
+static void test_arbiter(void) {
+    FlockHwArbiter a;
+    for(int r = 0; r < FlockHwCount; r++) {
+        FlockHwResource res = (FlockHwResource)r;
+        FlockHwResource other = (FlockHwResource)((r + 1) % FlockHwCount);
+        flock_hw_arbiter_init(&a);
+
+        // Listener on -> its probe is refused, another resource's probe is not
+        CHECK(flock_hw_arbiter_listener_begin(&a, res) == FlockHwGranted);
+        // ...and while the config is still being handled, too
+        CHECK(flock_hw_arbiter_probe_begin(&a, res) == FlockHwRefusedChanging);
+        flock_hw_arbiter_listener_end(&a, res, 1);
+        CHECK(flock_hw_arbiter_probe_begin(&a, res) == FlockHwRefusedListenerOn);
+        CHECK(!a.probe_running);
+        CHECK(flock_hw_arbiter_probe_begin(&a, other) == FlockHwGranted);
+        // That probe does not block this listener's stop, but blocks its own listener
+        CHECK(flock_hw_arbiter_listener_begin(&a, other) == FlockHwRefusedProbeRunning);
+        CHECK(!a.listener_changing[other]);
+        CHECK(flock_hw_arbiter_listener_begin(&a, res) == FlockHwGranted);
+        flock_hw_arbiter_listener_end(&a, res, 0);
+        flock_hw_arbiter_probe_end(&a);
+
+        // Listener stopped -> the probe runs; while it runs the listener is refused
+        CHECK(flock_hw_arbiter_probe_begin(&a, res) == FlockHwGranted);
+        CHECK(flock_hw_arbiter_listener_begin(&a, res) == FlockHwRefusedProbeRunning);
+        CHECK(!a.listener_on[res] && !a.listener_changing[res]);
+        flock_hw_arbiter_probe_end(&a);
+        CHECK(flock_hw_arbiter_listener_begin(&a, res) == FlockHwGranted);
+
+        // A failed config (state < 0) leaves the listener as it was: off...
+        flock_hw_arbiter_listener_end(&a, res, -1);
+        CHECK(flock_hw_arbiter_probe_begin(&a, res) == FlockHwGranted);
+        flock_hw_arbiter_probe_end(&a);
+        // ...or on
+        CHECK(flock_hw_arbiter_listener_begin(&a, res) == FlockHwGranted);
+        flock_hw_arbiter_listener_end(&a, res, 1);
+        CHECK(flock_hw_arbiter_listener_begin(&a, res) == FlockHwGranted);
+        flock_hw_arbiter_listener_end(&a, res, -1);
+        CHECK(flock_hw_arbiter_probe_begin(&a, res) == FlockHwRefusedListenerOn);
+    }
+
+    // A probe that shares nothing (LF, MagSpoof, ...) is never refused by a
+    // listener and refuses none, but stop-all waits for it
+    flock_hw_arbiter_init(&a);
+    for(int r = 0; r < FlockHwCount; r++) {
+        CHECK(flock_hw_arbiter_listener_begin(&a, (FlockHwResource)r) == FlockHwGranted);
+        flock_hw_arbiter_listener_end(&a, (FlockHwResource)r, 1);
+    }
+    CHECK(flock_hw_arbiter_probe_begin(&a, FlockHwNone) == FlockHwGranted);
+    for(int r = 0; r < FlockHwCount; r++) {
+        CHECK(flock_hw_arbiter_listener_begin(&a, (FlockHwResource)r) == FlockHwGranted);
+        flock_hw_arbiter_listener_end(&a, (FlockHwResource)r, 1);
+    }
+    CHECK(flock_hw_arbiter_stop_all_begin(&a) == FlockHwRefusedProbeRunning);
+    for(int r = 0; r < FlockHwCount; r++) CHECK(a.listener_on[r] && !a.listener_changing[r]);
+    flock_hw_arbiter_probe_end(&a);
+
+    // Stop-all: no probe may start while it is in progress; afterwards all are off
+    CHECK(flock_hw_arbiter_stop_all_begin(&a) == FlockHwGranted);
+    for(int r = 0; r < FlockHwCount; r++) {
+        CHECK(flock_hw_arbiter_probe_begin(&a, (FlockHwResource)r) == FlockHwRefusedChanging);
+    }
+    flock_hw_arbiter_stop_all_end(&a);
+    for(int r = 0; r < FlockHwCount; r++) {
+        CHECK(flock_hw_arbiter_probe_begin(&a, (FlockHwResource)r) == FlockHwGranted);
+        flock_hw_arbiter_probe_end(&a);
+    }
+
+    // A listener without a shared resource (NFC-V) is never refused
+    CHECK(flock_hw_arbiter_probe_begin(&a, FlockHwSubGhz) == FlockHwGranted);
+    CHECK(flock_hw_arbiter_listener_begin(&a, FlockHwNone) == FlockHwGranted);
+    flock_hw_arbiter_listener_end(&a, FlockHwNone, 1);
+    flock_hw_arbiter_probe_end(&a);
+}
+
 int main(void) {
     test_strobe_rates();
     test_strobe_minimum_train();
@@ -691,6 +773,7 @@ int main(void) {
     test_loop_unstable();
     test_esb_frames();
     test_esb_fingerprint();
+    test_arbiter();
 
     printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;

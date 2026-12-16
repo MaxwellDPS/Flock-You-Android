@@ -62,13 +62,14 @@ class FlipperAuditFixesTest {
         assertEquals(-1, FlipperProtocol.getExpectedMessageSize(header(1, 0x19, 500)))
         assertEquals(-1, FlipperProtocol.getExpectedMessageSize(header(1, 0x30, 4)))
         assertEquals(-1, FlipperProtocol.getExpectedMessageSize(header(1, 0x4F, 0)))
+        assertEquals(4, FlipperProtocol.getExpectedMessageSize(header(1, 0x43, 0)))
         assertEquals(-1, FlipperProtocol.getExpectedMessageSize(header(1, 0xFE, 0)))
         assertFalse(FlipperProtocol.hasCompleteMessage(header(1, 0x19, 0)))
     }
 
     @Test
     fun `every protocol message type is still accepted`() {
-        val types = (0x00..0x18) + (0x20..0x22) + listOf(0x26, 0x27) + (0x40..0x42) + (0x45..0x48) + listOf(0xFF)
+        val types = (0x00..0x18) + (0x20..0x27) + (0x40..0x48) + listOf(0xFF)
         for (type in types) {
             assertEquals("type $type", 4 + 7, FlipperProtocol.getExpectedMessageSize(header(1, type, 7)))
         }

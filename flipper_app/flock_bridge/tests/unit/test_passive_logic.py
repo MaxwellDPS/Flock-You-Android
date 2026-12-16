@@ -20,6 +20,7 @@ SOURCES = [
     "tests/unit/test_passive_logic.c",
     "scanners/ir/ir_strobe_detect.c",
     "handlers/passive/loop_measure.c",
+    "handlers/hw_arbiter.c",
 ]
 
 

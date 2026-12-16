@@ -167,4 +167,40 @@ class GnssSatelliteMonitorSessionTest {
         assertEquals(8.0, GnssSignalLossClassifier.agcDropDb(10.0, 2.0, 1_000)!!, 1e-9)
         assertFalse(GnssSignalLossClassifier.assess(3.0, 0).agcEvidence)
     }
+
+    // ---------- signal uniformity needs enough satellites ----------
+
+    private fun uniformityReports() = monitor.anomalies.value.filter { it.type == GnssAnomalyType.SIGNAL_UNIFORMITY }
+
+    private fun sameStrength(count: Int): List<SatelliteInfo> = List(count) { i ->
+        SatelliteInfo(
+            svid = i + 1,
+            constellation = ConstellationType.GPS,
+            cn0DbHz = 38f,
+            elevationDegrees = 45f,
+            azimuthDegrees = i * 40f,
+            hasEphemeris = true,
+            hasAlmanac = true,
+            usedInFix = false
+        )
+    }
+
+    /**
+     * Seen on a Pixel 9 Pro XL right after the app restarted indoors: the receiver tracked a
+     * single satellite for some seconds. The spread of one value is zero, which was read as
+     * "all signals identical" and alerted as a spoofer.
+     */
+    @Test
+    fun `one or a few tracked satellites during acquisition are not signal uniformity`() {
+        for (count in 0..3) {
+            repeat(30) { monitor.processSatelliteFrame(sameStrength(count), usedInFix = 0) }
+        }
+        assertTrue(uniformityReports().isEmpty())
+    }
+
+    @Test
+    fun `identical strength on enough satellites for a position is still reported`() {
+        repeat(30) { monitor.processSatelliteFrame(sameStrength(6), usedInFix = 0) }
+        assertTrue(uniformityReports().isNotEmpty())
+    }
 }

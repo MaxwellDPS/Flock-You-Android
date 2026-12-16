@@ -26,6 +26,7 @@ SOURCES = \
 	handlers/probes/access/wiegand.c \
 	handlers/probes/access/magspoof.c \
 	handlers/probes/access/ibutton.c \
+	handlers/hw_arbiter.c \
 	handlers/passive/passive.c \
 	handlers/passive/passive_subghz.c \
 	handlers/passive/passive_ir.c \
@@ -33,6 +34,7 @@ SOURCES = \
 	handlers/passive/passive_gpio.c \
 	handlers/passive/loop_measure.c \
 	handlers/passive/passive_nfc.c \
+	handlers/probes/runtime/probe_runtime.c \
 	helpers/usb_cdc.c \
 	helpers/bt_serial.c \
 	helpers/wips_engine.c \
@@ -42,6 +44,7 @@ SOURCES = \
 	protocol/proto_serialize.c \
 	protocol/proto_parse.c \
 	protocol/proto_parse_probes.c \
+	protocol/proto_probe_envelope.c \
 	scanners/scheduler/detection_scheduler.c \
 	scanners/scheduler/sched_callbacks.c \
 	scanners/scheduler/sched_thread.c \

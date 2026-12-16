@@ -161,6 +161,9 @@ void wifi_scanner_configure(
     WifiScanner* scanner,
     const WifiScannerConfig* config);
 
+/** Update only TX policy/mode; a running worker reconfigures within its 100 ms loop. */
+void wifi_scanner_set_scan_mode(WifiScanner* scanner, WifiScanMode mode);
+
 /**
  * Check if ESP32/external radio is available.
  */

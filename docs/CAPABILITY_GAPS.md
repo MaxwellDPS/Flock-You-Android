@@ -172,7 +172,9 @@ Its own shortcomings:
 
 - No WiFi radio of its own.
 - No deauth transmit, with or without an ESP32. The ESP32 firmware refuses the command;
-  the only WiFi it sends is probe requests, as an armed active probe.
+  WiFi probe requests are sent by Honey-Potter while armed. Routine external scans are passive
+  unless **Background WiFi active TX** is explicitly ON **and** probes are armed. Android's
+  native WiFi scan scheduling is unrelated. See [active-probe PR1](ACTIVE_PROBES_PR1.md).
 - Its built-in Bluetooth only measures signal level; it cannot read advertisements. The
   phone already covers BLE.
 - Extra radios (ESP32, CC1101, nRF24L01+) need a wired add-on board.

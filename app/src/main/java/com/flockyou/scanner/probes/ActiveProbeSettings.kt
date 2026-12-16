@@ -7,6 +7,7 @@ import com.flockyou.data.multiProcessPreferencesDataStore
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -56,8 +57,11 @@ data class ActiveProbeSettings(
     // Authorization token hash for verification (SHA-256 of note+timestamp)
     val authorizationTokenHash: String = "",
 
-    // Per-probe consent tracking
-    val consentedProbes: Set<String> = emptySet()
+    // Per-probe consent tracking. configured=false keeps the legacy global-note behavior,
+    // including its historical nonempty-list restriction; true+empty explicitly denies all.
+    val consentedProbes: Set<String> = emptySet(),
+    val probeConsentConfigured: Boolean = false,
+    val authorizationHashBackfilled: Boolean = false
 ) {
     /** Returns true if global consent has been given and is still valid */
     val hasGlobalConsent: Boolean
@@ -75,7 +79,7 @@ data class ActiveProbeSettings(
 
     fun isAuthorizationExpiredAt(nowMs: Long): Boolean =
         authorizationTimestamp > 0 &&
-            (nowMs - authorizationTimestamp > authorizationExpirationMs ||
+            ((nowMs >= authorizationTimestamp && nowMs - authorizationTimestamp > authorizationExpirationMs) ||
                 authorizationTimestamp > nowMs + AUTHORIZATION_CLOCK_SLACK_MS)
 
     /** Returns remaining time until expiration in milliseconds, or 0 if expired */
@@ -91,15 +95,25 @@ data class ActiveProbeSettings(
         get() = authorizationLatMin != null && authorizationLatMax != null &&
                 authorizationLonMin != null && authorizationLonMax != null
 
-    /** Check if a location is within the authorized geofence (if set) */
+    /** True if any part of a geofence is stored; partial data must fail closed. */
+    val hasAnyGeofenceData: Boolean
+        get() = listOf(authorizationLatMin, authorizationLatMax, authorizationLonMin, authorizationLonMax)
+            .any { it != null }
+
+    /** Check if a location is within the authorized geofence (if set), including antimeridian boxes. */
     fun isLocationAuthorized(latitude: Double, longitude: Double): Boolean {
-        // If no geofence is set, location is authorized
-        if (authorizationLatMin == null || authorizationLatMax == null ||
-            authorizationLonMin == null || authorizationLonMax == null) {
-            return true
-        }
-        return latitude in authorizationLatMin..authorizationLatMax &&
-               longitude in authorizationLonMin..authorizationLonMax
+        if (!hasAnyGeofenceData) return true
+        val latMin = authorizationLatMin ?: return false
+        val latMax = authorizationLatMax ?: return false
+        val lonMin = authorizationLonMin ?: return false
+        val lonMax = authorizationLonMax ?: return false
+        if (!latitude.isFinite() || !longitude.isFinite()) return false
+        // Stored bounds use -180 for the dateline; Android fixes may report the same meridian as +180.
+        val normalizedLongitude = if (longitude == 180.0) -180.0 else longitude
+        val inLatitude = latitude in latMin..latMax
+        val inLongitude = if (lonMin <= lonMax) normalizedLongitude in lonMin..lonMax
+        else normalizedLongitude >= lonMin || normalizedLongitude <= lonMax
+        return inLatitude && inLongitude
     }
 }
 
@@ -127,6 +141,8 @@ class ActiveProbeSettingsRepository @Inject constructor(
         val AUTH_LON_MIN = doublePreferencesKey("auth_lon_min")
         val AUTH_LON_MAX = doublePreferencesKey("auth_lon_max")
         val CONSENTED_PROBES = stringSetPreferencesKey("consented_probes")
+        val PROBE_CONSENT_CONFIGURED = booleanPreferencesKey("probe_consent_configured")
+        val AUTHORIZATION_HASH_BACKFILLED = booleanPreferencesKey("authorization_hash_backfilled")
     }
 
     val settings: Flow<ActiveProbeSettings> = context.activeProbeDataStore.data.map { preferences ->
@@ -150,8 +166,25 @@ class ActiveProbeSettingsRepository @Inject constructor(
             authorizationLonMin = preferences[PreferencesKeys.AUTH_LON_MIN],
             authorizationLonMax = preferences[PreferencesKeys.AUTH_LON_MAX],
             authorizationTokenHash = preferences[PreferencesKeys.AUTHORIZATION_TOKEN_HASH] ?: "",
-            consentedProbes = preferences[PreferencesKeys.CONSENTED_PROBES] ?: emptySet()
+            consentedProbes = preferences[PreferencesKeys.CONSENTED_PROBES] ?: emptySet(),
+            probeConsentConfigured = preferences[PreferencesKeys.PROBE_CONSENT_CONFIGURED] ?: false,
+            authorizationHashBackfilled = preferences[PreferencesKeys.AUTHORIZATION_HASH_BACKFILLED] ?: false
         )
+    }.onEach { value ->
+        // Backfill one legacy hash atomically, without re-emitting or rewriting a malformed hash.
+        val backfill = ActiveProbeAuthorization.legacyBackfillHash(value)
+        if (backfill != null) {
+            context.activeProbeDataStore.edit { preferences ->
+                if ((preferences[PreferencesKeys.AUTHORIZATION_TOKEN_HASH] ?: "").isBlank() &&
+                    preferences[PreferencesKeys.AUTHORIZATION_NOTE] == value.authorizationNote &&
+                    preferences[PreferencesKeys.AUTHORIZATION_TIMESTAMP] == value.authorizationTimestamp &&
+                    !(preferences[PreferencesKeys.AUTHORIZATION_HASH_BACKFILLED] ?: false)
+                ) {
+                    preferences[PreferencesKeys.AUTHORIZATION_TOKEN_HASH] = backfill
+                    preferences[PreferencesKeys.AUTHORIZATION_HASH_BACKFILLED] = true
+                }
+            }
+        }
     }
 
     /**
@@ -192,65 +225,34 @@ class ActiveProbeSettingsRepository @Inject constructor(
         settings: ActiveProbeSettings,
         probeId: String,
         currentLatitude: Double? = null,
-        currentLongitude: Double? = null
+        currentLongitude: Double? = null,
+        nowMs: Long = System.currentTimeMillis(),
+        locationTimestampMs: Long? = null
     ): ProbeAllowedResult {
         val probe = ProbeCatalog.getById(probeId)
             ?: return ProbeAllowedResult.Denied("Unknown probe: $probeId")
-
-        // Master toggle check
-        if (!settings.activeProbesEnabled && probe.type != ProbeType.PASSIVE) {
-            return ProbeAllowedResult.Denied("Active probes are disabled. Enable in settings first.")
+        val decision = ActiveProbeAuthorization.evaluate(
+            settings, probe, currentLatitude, currentLongitude, nowMs, locationTimestampMs
+        )
+        val reason = when (decision.denial) {
+            null -> return ProbeAllowedResult.Allowed
+            ActiveProbeAuthorization.Denial.PROBES_OFF -> "Active probes are disabled. Enable in settings first."
+            ActiveProbeAuthorization.Denial.CATEGORY_OFF -> "${probe.category.displayName} probes are disabled."
+            ActiveProbeAuthorization.Denial.NO_AUTHORIZATION ->
+                "Global authorization required. Enable Active Probes to provide consent."
+            ActiveProbeAuthorization.Denial.EXPIRED ->
+                "Authorization has expired. Please re-authorize to continue."
+            ActiveProbeAuthorization.Denial.INTEGRITY ->
+                "Authorization note/timestamp integrity check failed. Re-authorize to continue."
+            ActiveProbeAuthorization.Denial.NO_PROBE_CONSENT -> "No consent recorded for this probe."
+            ActiveProbeAuthorization.Denial.INVALID_FENCE ->
+                "The authorized area is incomplete or invalid. Re-save all four coordinates."
+            ActiveProbeAuthorization.Denial.LOCATION_UNKNOWN ->
+                "A current, valid location is required to verify the authorized geofence."
+            ActiveProbeAuthorization.Denial.OUTSIDE_GEOFENCE ->
+                "Current location is outside the authorized geofence."
         }
-
-        // Global consent check - authorization note serves as consent for all probes
-        if (!settings.hasGlobalConsent && probe.type != ProbeType.PASSIVE) {
-            return ProbeAllowedResult.Denied("Global authorization required. Enable Active Probes to provide consent.")
-        }
-
-        // Check if authorization has expired
-        if (settings.isAuthorizationExpired && probe.type != ProbeType.PASSIVE) {
-            return ProbeAllowedResult.Denied("Authorization has expired. Please re-authorize to continue.")
-        }
-
-        // Geofence check - when a geofence is set, the current location must be known
-        // and inside it. An unknown location fails closed: a geographic restriction
-        // that is skipped whenever there is no fix restricts nothing.
-        if (settings.hasGeofence && probe.type != ProbeType.PASSIVE) {
-            if (currentLatitude == null || currentLongitude == null ||
-                currentLatitude.isNaN() || currentLongitude.isNaN()
-            ) {
-                return ProbeAllowedResult.Denied(
-                    "Current location is unknown; cannot verify the authorized geofence."
-                )
-            }
-            if (!settings.isLocationAuthorized(currentLatitude, currentLongitude)) {
-                return ProbeAllowedResult.Denied("Current location is outside the authorized geofence.")
-            }
-        }
-
-        // Per-probe consent - when a per-probe consent list has been recorded, only the
-        // listed probes may transmit. An empty list means the global consent above applies
-        // to every probe in an enabled category.
-        if (settings.consentedProbes.isNotEmpty() &&
-            probeId !in settings.consentedProbes &&
-            probe.type != ProbeType.PASSIVE
-        ) {
-            return ProbeAllowedResult.Denied("No consent recorded for this probe.")
-        }
-
-        // Category toggle check
-        val categoryEnabled = when (probe.category) {
-            ProbeCategory.PUBLIC_SAFETY -> settings.publicSafetyProbesEnabled
-            ProbeCategory.INFRASTRUCTURE -> settings.infrastructureProbesEnabled
-            ProbeCategory.INDUSTRIAL -> settings.industrialProbesEnabled
-            ProbeCategory.PHYSICAL_ACCESS -> settings.physicalAccessProbesEnabled
-            ProbeCategory.DIGITAL -> settings.digitalProbesEnabled
-        }
-        if (!categoryEnabled && probe.type != ProbeType.PASSIVE) {
-            return ProbeAllowedResult.Denied("${probe.category.displayName} probes are disabled.")
-        }
-
-        return ProbeAllowedResult.Allowed
+        return ProbeAllowedResult.Denied(reason)
     }
 
     /**
@@ -267,28 +269,22 @@ class ActiveProbeSettingsRepository @Inject constructor(
     ) {
         val timestamp = System.currentTimeMillis()
         val expirationMs = expirationHours.toLong() * 60 * 60 * 1000
-
-        // Generate a hash for verification (note + timestamp)
-        val tokenHash = try {
-            val digest = java.security.MessageDigest.getInstance("SHA-256")
-            val hashBytes = digest.digest("$note:$timestamp".toByteArray())
-            hashBytes.joinToString("") { "%02x".format(it) }
-        } catch (e: Exception) {
-            ""
-        }
+        val normalizedFence = geofence?.normalized()
+        val tokenHash = ActiveProbeAuthorization.integrityHash(note, timestamp)
 
         context.activeProbeDataStore.edit { preferences ->
             preferences[PreferencesKeys.AUTHORIZATION_NOTE] = note
             preferences[PreferencesKeys.AUTHORIZATION_TIMESTAMP] = timestamp
             preferences[PreferencesKeys.AUTHORIZATION_EXPIRATION_MS] = expirationMs
             preferences[PreferencesKeys.AUTHORIZATION_TOKEN_HASH] = tokenHash
+            preferences[PreferencesKeys.AUTHORIZATION_HASH_BACKFILLED] = true
 
-            // Set geofence if provided
-            if (geofence != null) {
-                preferences[PreferencesKeys.AUTH_LAT_MIN] = geofence.latMin
-                preferences[PreferencesKeys.AUTH_LAT_MAX] = geofence.latMax
-                preferences[PreferencesKeys.AUTH_LON_MIN] = geofence.lonMin
-                preferences[PreferencesKeys.AUTH_LON_MAX] = geofence.lonMax
+            // Normalize and sort latitude, preserving directed longitude order for antimeridian zones.
+            if (normalizedFence != null) {
+                preferences[PreferencesKeys.AUTH_LAT_MIN] = normalizedFence.latMin
+                preferences[PreferencesKeys.AUTH_LAT_MAX] = normalizedFence.latMax
+                preferences[PreferencesKeys.AUTH_LON_MIN] = normalizedFence.lonMin
+                preferences[PreferencesKeys.AUTH_LON_MAX] = normalizedFence.lonMax
             } else {
                 preferences.remove(PreferencesKeys.AUTH_LAT_MIN)
                 preferences.remove(PreferencesKeys.AUTH_LAT_MAX)
@@ -306,7 +302,19 @@ class ActiveProbeSettingsRepository @Inject constructor(
         val latMax: Double,
         val lonMin: Double,
         val lonMax: Double
-    )
+    ) {
+        fun normalized(): GeofenceBounds {
+            require(latMin.isFinite() && latMax.isFinite() && lonMin.isFinite() && lonMax.isFinite())
+            require(latMin in -90.0..90.0 && latMax in -90.0..90.0)
+            val sortedLatMin = minOf(latMin, latMax)
+            val sortedLatMax = maxOf(latMin, latMax)
+            return GeofenceBounds(
+                sortedLatMin, sortedLatMax,
+                ActiveProbeAuthorization.normalizeLongitude(lonMin),
+                ActiveProbeAuthorization.normalizeLongitude(lonMax)
+            )
+        }
+    }
 
     /**
      * Clear authorization/consent and disable active probes.
@@ -317,6 +325,9 @@ class ActiveProbeSettingsRepository @Inject constructor(
             preferences[PreferencesKeys.AUTHORIZATION_TIMESTAMP] = 0
             preferences[PreferencesKeys.ACTIVE_PROBES_ENABLED] = false
             preferences[PreferencesKeys.CONSENTED_PROBES] = emptySet()
+            preferences[PreferencesKeys.PROBE_CONSENT_CONFIGURED] = false
+            preferences[PreferencesKeys.AUTHORIZATION_HASH_BACKFILLED] = false
+            preferences[PreferencesKeys.AUTHORIZATION_TOKEN_HASH] = ""
         }
     }
 
@@ -327,6 +338,7 @@ class ActiveProbeSettingsRepository @Inject constructor(
         context.activeProbeDataStore.edit { preferences ->
             val current = preferences[PreferencesKeys.CONSENTED_PROBES] ?: emptySet()
             preferences[PreferencesKeys.CONSENTED_PROBES] = current + probeId
+            preferences[PreferencesKeys.PROBE_CONSENT_CONFIGURED] = true
         }
     }
 
@@ -337,6 +349,33 @@ class ActiveProbeSettingsRepository @Inject constructor(
         context.activeProbeDataStore.edit { preferences ->
             val current = preferences[PreferencesKeys.CONSENTED_PROBES] ?: emptySet()
             preferences[PreferencesKeys.CONSENTED_PROBES] = current - probeId
+            preferences[PreferencesKeys.PROBE_CONSENT_CONFIGURED] = true
+        }
+    }
+
+    /** Atomically apply the Select All / Select None choice. */
+    suspend fun setConsentedProbes(probeIds: Set<String>) {
+        context.activeProbeDataStore.edit { preferences ->
+            preferences[PreferencesKeys.CONSENTED_PROBES] = probeIds
+            preferences[PreferencesKeys.PROBE_CONSENT_CONFIGURED] = true
+        }
+    }
+
+    /** Update only the area, preserving the note/timestamp and their integrity checksum. */
+    suspend fun setAuthorizationGeofence(geofence: GeofenceBounds?) {
+        val normalized = geofence?.normalized()
+        context.activeProbeDataStore.edit { preferences ->
+            if (normalized == null) {
+                preferences.remove(PreferencesKeys.AUTH_LAT_MIN)
+                preferences.remove(PreferencesKeys.AUTH_LAT_MAX)
+                preferences.remove(PreferencesKeys.AUTH_LON_MIN)
+                preferences.remove(PreferencesKeys.AUTH_LON_MAX)
+            } else {
+                preferences[PreferencesKeys.AUTH_LAT_MIN] = normalized.latMin
+                preferences[PreferencesKeys.AUTH_LAT_MAX] = normalized.latMax
+                preferences[PreferencesKeys.AUTH_LON_MIN] = normalized.lonMin
+                preferences[PreferencesKeys.AUTH_LON_MAX] = normalized.lonMax
+            }
         }
     }
 

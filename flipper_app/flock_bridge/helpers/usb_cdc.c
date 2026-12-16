@@ -606,9 +606,10 @@ void flock_bridge_link_frame_received(FlockBridgeApp* app, FlockConnectionMode l
 
 // Write one frame to the link the replies currently go to, falling back to the
 // other link. app->mutex is only held to read/update the routing state.
-static bool flock_bridge_send_now(FlockBridgeApp* app, const uint8_t* data, size_t length) {
+static bool flock_bridge_send_now(
+    FlockBridgeApp* app, FlockConnectionMode requested, const uint8_t* data, size_t length) {
     furi_mutex_acquire(app->mutex, FuriWaitForever);
-    FlockConnectionMode primary = app->connection_mode;
+    FlockConnectionMode primary = requested != FlockConnectionNone ? requested : app->connection_mode;
     if (primary == FlockConnectionNone) {
         primary = app->bt_connected ? FlockConnectionBluetooth : FlockConnectionUsb;
     }
@@ -622,7 +623,7 @@ static bool flock_bridge_send_now(FlockBridgeApp* app, const uint8_t* data, size
         result = flock_bridge_send_via(app, other, data, length);
         if (result) {
             furi_mutex_acquire(app->mutex, FuriWaitForever);
-            if (!flock_bridge_link_proven(app, primary)) {
+            if (requested == FlockConnectionNone && !flock_bridge_link_proven(app, primary)) {
                 // The primary was only a guess; stay on the link that works
                 app->connection_mode = other;
             }
@@ -664,8 +665,10 @@ static int32_t flock_bridge_tx_thread(void* context) {
             furi_stream_buffer_reset(app->tx_queue);
             continue;
         }
+        uint8_t source_byte;
+        if (!flock_bridge_tx_read(app, &source_byte, 1)) break;
         if (!flock_bridge_tx_read(app, frame, length)) break;
-        flock_bridge_send_now(app, frame, length);
+        flock_bridge_send_now(app, (FlockConnectionMode)source_byte, frame, length);
     }
 
     free(frame);
@@ -696,23 +699,18 @@ void flock_bridge_tx_stop(FlockBridgeApp* app) {
     if (queue) furi_stream_buffer_free(queue);
 }
 
-bool flock_bridge_send_data(FlockBridgeApp* app, const uint8_t* data, size_t length) {
+bool flock_bridge_send_data_to(
+    FlockBridgeApp* app, FlockConnectionMode source, const uint8_t* data, size_t length) {
     if (!app || !data || length == 0 || length > sizeof(app->tx_buffer)) return false;
 
-    // Mutex is FuriMutexTypeRecursive, so safe to acquire even if caller holds it.
-    // It serialises the writers: the length prefix and the frame go in together.
+    // Queue item is [length:u16 LE][source:u8][frame]. The source was captured at
+    // request receipt, so a later peer cannot steal a correlated terminal result.
     furi_mutex_acquire(app->mutex, FuriWaitForever);
 
     bool result;
     if (!app->tx_queue) {
-        // Before flock_bridge_tx_start() / after flock_bridge_tx_stop()
-        result = flock_bridge_send_now(app, data, length);
-    } else if (furi_stream_buffer_spaces_available(app->tx_queue) < length + 2) {
-        // The link is slower than the detections arrive. Dropping here keeps
-        // the scanner threads and the UART worker running. The caller learns
-        // of the drop from the return value: WiFi networks are marked and
-        // reported again on their next sighting (wifi_deauth_detect.c); BLE
-        // devices are re-reported by the BLE scanner on every sighting.
+        result = flock_bridge_send_now(app, source, data, length);
+    } else if (furi_stream_buffer_spaces_available(app->tx_queue) < length + 3) {
         app->tx_dropped++;
         if ((app->tx_dropped & (app->tx_dropped - 1)) == 0) {
             FURI_LOG_W("FlockTx", "TX queue full, %lu frame(s) dropped so far",
@@ -720,14 +718,19 @@ bool flock_bridge_send_data(FlockBridgeApp* app, const uint8_t* data, size_t len
         }
         result = false;
     } else {
-        uint8_t len_bytes[2] = {(uint8_t)(length & 0xFF), (uint8_t)(length >> 8)};
-        furi_stream_buffer_send(app->tx_queue, len_bytes, 2, 0);
+        uint8_t prefix[3] = {
+            (uint8_t)(length & 0xFF), (uint8_t)(length >> 8), (uint8_t)source};
+        furi_stream_buffer_send(app->tx_queue, prefix, sizeof(prefix), 0);
         furi_stream_buffer_send(app->tx_queue, data, length, 0);
         result = true;
     }
 
     furi_mutex_release(app->mutex);
     return result;
+}
+
+bool flock_bridge_send_data(FlockBridgeApp* app, const uint8_t* data, size_t length) {
+    return flock_bridge_send_data_to(app, FlockConnectionNone, data, length);
 }
 
 const char* flock_bridge_get_connection_status(FlockBridgeApp* app) {

@@ -45,6 +45,7 @@ fun ActiveProbesScreen(
     val scope = rememberCoroutineScope()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val flipperState by viewModel.flipperConnectionState.collectAsStateWithLifecycle()
+    val flipperStatus by viewModel.flipperStatus.collectAsStateWithLifecycle()
     val executionState by viewModel.probeExecutionState.collectAsStateWithLifecycle()
     val showAuthDialog by viewModel.showAuthorizationDialog.collectAsStateWithLifecycle()
     val pendingProbe by viewModel.pendingProbeConfirmation.collectAsStateWithLifecycle()
@@ -122,10 +123,19 @@ fun ActiveProbesScreen(
                 )
             }
 
+            item(key = "active_100", contentType = "active_100") {
+                ActiveProbePolicyCards(
+                    settings = settings,
+                    onConsentChange = { id, granted -> scope.launch { viewModel.setProbeConsent(id, granted) } },
+                    onSelectAll = { ids -> scope.launch { viewModel.setConsentedProbes(ids) } },
+                    onSaveGeofence = { fence -> scope.launch { viewModel.setAuthorizationGeofence(fence) } }
+                )
+            }
+
             // Execution State Indicator
             if (executionState !is ProbeExecutionState.Idle) {
                 item(key = "active_110", contentType = "active_110") {
-                    ExecutionStateCard(state = executionState)
+                    ExecutionStateCard(state = executionState, onCancel = { viewModel.cancelProbeExecution() })
                 }
             }
 
@@ -148,6 +158,9 @@ fun ActiveProbesScreen(
                     onProbeClick = {
                         if (it.type == ProbeType.PASSIVE) passiveProbeId = it.id
                         else viewModel.requestProbeExecution(it.id)
+                    },
+                    availabilityFor = {
+                        probeRowAvailability(it, flipperState == FlipperConnectionState.READY, flipperStatus)
                     }
                 )
             }
@@ -378,16 +391,23 @@ private fun FlipperConnectionWarning(state: FlipperConnectionState) {
 }
 
 @Composable
-private fun ExecutionStateCard(state: ProbeExecutionState) {
+private fun ExecutionStateCard(state: ProbeExecutionState, onCancel: () -> Unit) {
     val (icon, text, color) = when (state) {
         is ProbeExecutionState.Executing -> Triple(
             Icons.Default.Sync,
-            "Executing: ${state.probeName}...",
+            "Executing: ${state.probeName} (completion does not prove an observed effect)",
+            MaterialTheme.colorScheme.tertiary
+        )
+        is ProbeExecutionState.Cancelling -> Triple(
+            Icons.Default.Sync,
+            "Cancelling: ${state.probeName}",
             MaterialTheme.colorScheme.tertiary
         )
         is ProbeExecutionState.Success -> Triple(
             Icons.Default.CheckCircle,
-            "Success: ${state.probeName}",
+            "Completed: ${state.probeName}; ${state.observationCount} observation(s)" +
+                (if (state.observationsDropped) "; some dropped" else "") +
+                ". No physical effect is implied.",
             MaterialTheme.colorScheme.primary
         )
         is ProbeExecutionState.Error -> Triple(
@@ -423,8 +443,12 @@ private fun ExecutionStateCard(state: ProbeExecutionState) {
             Text(
                 text = text,
                 style = MaterialTheme.typography.bodyMedium,
-                color = color
+                color = color,
+                modifier = Modifier.weight(1f)
             )
+            if (state is ProbeExecutionState.Executing && state.cancellable) {
+                TextButton(onClick = onCancel) { Text("Cancel") }
+            }
         }
     }
 }
@@ -436,7 +460,8 @@ private fun CategorySection(
     transmitEnabled: Boolean,
     onToggle: (Boolean) -> Unit,
     probes: List<ProbeDefinition>,
-    onProbeClick: (ProbeDefinition) -> Unit
+    onProbeClick: (ProbeDefinition) -> Unit,
+    availabilityFor: (ProbeDefinition) -> ProbeUiAvailability
 ) {
     var expanded by remember { mutableStateOf(true) }
     val categoryColor = Color(category.colorHex)
@@ -502,6 +527,7 @@ private fun CategorySection(
                             probe = probe,
                             categoryEnabled = enabled,
                             transmitEnabled = transmitEnabled,
+                            availability = availabilityFor(probe),
                             onClick = { onProbeClick(probe) }
                         )
                     }
@@ -516,11 +542,13 @@ private fun ProbeRow(
     probe: ProbeDefinition,
     categoryEnabled: Boolean,
     transmitEnabled: Boolean,
+    availability: ProbeUiAvailability,
     onClick: () -> Unit
 ) {
     val isActive = probe.type != ProbeType.PASSIVE
-    // A passive row opens its listener sheet; a transmitting row also needs the master toggle
-    val rowEnabled = categoryEnabled && (!isActive || transmitEnabled)
+    // A passive row opens its listener sheet and needs only its category; a transmitting
+    // row also needs the master toggle and an available probe
+    val rowEnabled = probeRowEnabled(probe, categoryEnabled, transmitEnabled, availability)
     val typeColor = when (probe.type) {
         ProbeType.PASSIVE -> MaterialTheme.colorScheme.primary
         ProbeType.ACTIVE -> MaterialTheme.colorScheme.error
@@ -559,16 +587,24 @@ private fun ProbeRow(
                 text = probe.name,
                 style = MaterialTheme.typography.bodyMedium,
                 fontWeight = FontWeight.Medium,
-                color = if (categoryEnabled) MaterialTheme.colorScheme.onSurface
+                color = if (rowEnabled) MaterialTheme.colorScheme.onSurface
                 else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
             )
             Text(
                 text = probe.mechanism,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(
-                    alpha = if (categoryEnabled) 1f else 0.5f
+                    alpha = if (rowEnabled) 1f else 0.5f
                 )
             )
+            availability.reason?.let { reason ->
+                Text(
+                    text = reason,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (availability.enabled) MaterialTheme.colorScheme.onSurfaceVariant
+                    else MaterialTheme.colorScheme.error
+                )
+            }
             Row(
                 modifier = Modifier.padding(top = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -592,12 +628,14 @@ private fun ProbeRow(
             }
         }
 
-        if (isActive && rowEnabled) {
-            IconButton(onClick = onClick) {
+        // Execute affordance remains visible (grey with a reason) for every unavailable probe.
+        if (isActive && categoryEnabled) {
+            IconButton(onClick = onClick, enabled = rowEnabled) {
                 Icon(
                     imageVector = Icons.Default.PlayArrow,
                     contentDescription = "Run ${probe.name}",
-                    tint = MaterialTheme.colorScheme.primary
+                    tint = if (rowEnabled) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
                 )
             }
         } else if (!isActive && rowEnabled) {

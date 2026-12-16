@@ -93,8 +93,11 @@ static void flock_bridge_link_lost_check(FlockBridgeApp* app) {
     }
 }
 
-// Main thread. If a message handler is still running (a probe in progress)
-// the event is posted again, so the GUI is not blocked for the whole probe.
+// Main thread. Holding dispatch_mutex keeps listener configs out; it does not
+// keep a probe out (those run on the probe worker), so flock_passive_stop_all
+// refuses while one runs. In both cases the event is posted again instead of
+// waiting here, so the GUI is not blocked: a probe ends within
+// FLOCK_PROBE_EXECUTION_MS.
 static void flock_bridge_handle_link_lost(FlockBridgeApp* app) {
     if (furi_mutex_acquire(app->dispatch_mutex, 100) != FuriStatusOk) {
         view_dispatcher_send_custom_event(app->view_dispatcher, FlockBridgeEventLinkLost);
@@ -103,9 +106,15 @@ static void flock_bridge_handle_link_lost(FlockBridgeApp* app) {
     // A link that came back in the meantime changes nothing: the phone treats
     // every listener as stopped when it loses the Flipper and starts what it
     // wants again.
-    FURI_LOG_I(TAG, "Link lost: stopping passive listeners");
-    flock_passive_stop_all(app);
+    bool stopped = flock_passive_stop_all(app);
     furi_mutex_release(app->dispatch_mutex);
+    if (stopped) {
+        FURI_LOG_I(TAG, "Link lost: passive listeners stopped");
+    } else {
+        // Not a busy loop: give the probe worker time before the next try
+        furi_delay_ms(50);
+        view_dispatcher_send_custom_event(app->view_dispatcher, FlockBridgeEventLinkLost);
+    }
 }
 
 // Called from the BT service thread (or from whoever pauses/resumes BT serial).
@@ -403,6 +412,10 @@ FlockBridgeApp* flock_bridge_app_alloc(void) {
         FURI_LOG_I(TAG, "Bluetooth Serial allocated");
     }
 
+    // Long active probes run here, leaving both RX paths free to receive cancellation.
+    app->probe_runtime = probe_runtime_alloc(app);
+    furi_check(app->probe_runtime);
+
     // Initialize default radio settings
     // BLE source is External-only to allow BT Serial for communication
     app->radio_settings.subghz_source = FlockRadioSourceInternal;
@@ -481,10 +494,19 @@ void flock_bridge_app_free(FlockBridgeApp* app) {
         flock_bt_serial_stop(app->bt_serial);
     }
 
-    // 1b. Stop the passive listeners while the scheduler and the radio board
+    // RX threads are joined, but probe handlers may still own hardware: cancel and join
+    // before stopping/freeing the scheduler and external radio they call back into.
+    if (app->probe_runtime) {
+        probe_runtime_free(app->probe_runtime);
+        app->probe_runtime = NULL;
+    }
+
+    // 1c. Stop the passive listeners while the scheduler and the radio board
     //     are still there to be told: the loop listener owns a thread, LPTIM2,
-    //     PC0 and a sleep inhibit that nothing below would release. No
-    //     handler runs any more, so nothing can start one again.
+    //     PC0 and a sleep inhibit that nothing below would release. After the
+    //     probe worker: a probe that was still running may have held a radio
+    //     a listener shares. No handler and no probe runs any more, so nothing
+    //     can start a listener again.
     flock_passive_stop_all(app);
 
     // 2. Stop the scheduler, then the external radio worker (it dispatches
