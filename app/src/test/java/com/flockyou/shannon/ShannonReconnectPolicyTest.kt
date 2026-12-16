@@ -153,11 +153,34 @@ class ShannonReconnectPolicyTest {
     fun `the progress line carries every counter and the data head is at most 16 bytes`() {
         val line = ShannonHeartbeat.line(61_000L, DiagAccess.READ_WRITE, true, 0L, 0L, 0L, 3L)
         assertEquals(
-            "SDM session open 61s: access=READ_WRITE sessionStarted=true bytes=0 frames=0 corrupt=0 emptyReads=3",
+            "SDM session open 61s: access=READ_WRITE sessionStarted=true bytes=0 frames=0 corrupt=0 emptyReads=3 refreshes=0",
             line
         )
         val head = ShannonHeartbeat.hexHead(ByteArray(64) { 0x7F }, 64)
         assertEquals(16, head.split(" ").size)
         assertEquals("7f 00", ShannonHeartbeat.hexHead(byteArrayOf(0x7F, 0x00, 0x11), 2))
+    }
+
+    @Test
+    fun `a silent started session is refreshed every ten seconds and restarted when refreshes go unanswered`() {
+        val r = ShannonStreamRefresh
+        val t = r.REFRESH_AFTER_MS
+        // Data is flowing, or the last refresh was a moment ago: nothing to do
+        assertEquals(ShannonStreamRefresh.Action.NONE, r.action(silentForMs = t - 1, sinceRefreshMs = 60_000, unanswered = 0))
+        assertEquals(ShannonStreamRefresh.Action.NONE, r.action(silentForMs = 60_000, sinceRefreshMs = t - 1, unanswered = 1))
+        // Silent for the period: write the selections again, also when earlier ones got no answer
+        assertEquals(ShannonStreamRefresh.Action.REFRESH, r.action(t, t, 0))
+        assertEquals(ShannonStreamRefresh.Action.REFRESH, r.action(5 * t, t, r.MAX_UNANSWERED - 1))
+        // Every selection is acknowledged, so a row of unanswered ones means the session is gone
+        assertEquals(ShannonStreamRefresh.Action.RESTART, r.action(6 * t, t, r.MAX_UNANSWERED))
+    }
+
+    @Test
+    fun `refresh writes exactly the item selections of the start sequence`() {
+        val start = com.flockyou.shannon.sdm.SdmCommands.startSequence()
+        val refresh = com.flockyou.shannon.sdm.SdmCommands.refreshSequence()
+        assertEquals(5, refresh.size)
+        assertEquals(15, start.size)
+        refresh.indices.forEach { org.junit.Assert.assertArrayEquals(start[6 + it], refresh[it]) }
     }
 }

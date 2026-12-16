@@ -352,6 +352,10 @@ class ShannonDiagMonitor(
             var lastDataAt = SystemClock.elapsedRealtime()
             var noDataAnnounced = false
             var emptyReads = 0L
+            // Refreshes of the item selections: time of the last one, and how many went unanswered
+            var lastRefreshAt = lastDataAt
+            var unansweredRefreshes = 0
+            var refreshes = 0L
             val sessionOpenedAt = SystemClock.elapsedRealtime()
             var lastHeartbeatAt = sessionOpenedAt
             while (isActive) {
@@ -368,7 +372,8 @@ class ShannonDiagMonitor(
                         bytes = bytesTotal,
                         framesDecoded = frameParser.framesDecoded,
                         framesCorrupt = frameParser.framesCorrupt,
-                        emptyReads = emptyReads
+                        emptyReads = emptyReads,
+                        refreshes = refreshes
                     ))
                     // Counters and frame types on the same cadence: the first stats line is
                     // written after a single read, so it says little about a running session
@@ -416,6 +421,27 @@ class ShannonDiagMonitor(
                         Thread.sleep(EMPTY_READ_PAUSE_MS)
                     }
                     val silentFor = SystemClock.elapsedRealtime() - lastDataAt
+                    if (logging) {
+                        val sinceRefresh = SystemClock.elapsedRealtime() - lastRefreshAt
+                        when (ShannonStreamRefresh.action(silentFor, sinceRefresh, unansweredRefreshes)) {
+                            ShannonStreamRefresh.Action.REFRESH -> {
+                                try {
+                                    for (packet in SdmCommands.refreshSequence()) stream.write(packet)
+                                } catch (e: IOException) {
+                                    return endWithCause(access, bytesTotal, "item selection refresh failed: ${e.message ?: "I/O error"}")
+                                }
+                                lastRefreshAt = SystemClock.elapsedRealtime()
+                                unansweredRefreshes++
+                                refreshes++
+                            }
+                            ShannonStreamRefresh.Action.RESTART -> return endWithCause(
+                                access, bytesTotal,
+                                "the modem stopped answering item selections ($unansweredRefreshes in a row, " +
+                                    "no byte for ${silentFor / 1000}s)"
+                            )
+                            ShannonStreamRefresh.Action.NONE -> Unit
+                        }
+                    }
                     when (ShannonNoDataWatch.action(silentFor, noDataAnnounced || bytesTotal > 0L)) {
                         ShannonNoDataWatch.Action.ANNOUNCE -> {
                             noDataAnnounced = true
@@ -441,6 +467,7 @@ class ShannonDiagMonitor(
                     continue
                 }
                 lastDataAt = SystemClock.elapsedRealtime()
+                unansweredRefreshes = 0
 
                 if (bytesTotal == 0L) {
                     // Frame header bytes only (sync, length, type): enough to check framing

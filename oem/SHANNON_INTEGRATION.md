@@ -277,6 +277,20 @@ The Shannon diagnostic feature is designed to degrade gracefully:
   started; it never gives up. Airplane mode off, a SIM state change or a radio service
   state change asks for an earlier attempt (at most one per minute while reconnecting,
   one per 5 minutes in the access and no-data states)
+- **Stream kept alive by repeating the item selections**: an Exynos Modem 5400 sends
+  what it has logged only in answer to an item selection, then nothing more. Measured on
+  a Pixel 9 Pro XL (ChaOS 2026121520, app 0.1.16, December 2026): a session left alone
+  delivered under 1 MB in the first seconds and then no byte for minutes, across an
+  airplane-mode cycle and a forced loss of service, so NAS events after start-up were
+  never seen. With the five selections written again every 10 to 20 s, each write was
+  answered within about 0.1 s and the NAS messages of the airplane cycle arrived (about
+  35 KB/s on average at 20 s). The app therefore writes the selections again whenever a
+  session it started has been silent for 10 s (`refreshes=` in the progress line). Six
+  refreshes in a row without a single byte end the session ("the modem stopped answering
+  item selections") and it is started again with the usual backoff, so a dead session
+  no longer shows as Active. Not known: whether the modem keeps records over gaps longer
+  than 20 s, whether a dedicated flush command exists, and why the continuous stream
+  measured with app v0.1.1 (below, trace records included) no longer occurs.
 - **Session open but silent**: reported once after 30 seconds; a session that never
   delivered a byte is closed and started again after 10 minutes. Silence after data has
   arrived is treated as an idle radio and left alone

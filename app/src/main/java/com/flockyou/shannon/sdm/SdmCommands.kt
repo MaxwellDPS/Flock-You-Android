@@ -139,6 +139,30 @@ internal object SdmCommands {
         control(SESSION_ENABLE_REQUEST, ByteArray(0)),
         control(CHANGE_UPDATE_PERIOD_REQUEST, byteArrayOf(0x05, 0x00)),
 
+        *itemSelections().toTypedArray(),
+
+        control(TRACE_STOP_REQUEST, byteArrayOf(0x01)),
+        control(TRACE_STOP_REQUEST, byteArrayOf(0x02)),
+        control(ILM_STOP_REQUEST, ByteArray(0)),
+        control(TCPIP_DUMP_REQUEST, ByteArray(4)) // rx/tx MTU 0: dump off
+    )
+
+    /**
+     * The five item selections of [startSequence], to write again on an open session.
+     *
+     * An Exynos Modem 5400 sends what it has logged only in answer to an item selection: after
+     * the burst that follows the start sequence it sends nothing more, whatever happens on the
+     * radio, until a selection is written again. Measured on a Pixel 9 Pro XL in December 2026:
+     * a session left alone delivered no byte for minutes, across an airplane-mode cycle and a
+     * forced loss of service; with the selections repeated every 10 to 20 s each write was
+     * answered within about 0.1 s and the NAS messages of the airplane cycle arrived. Whether
+     * the modem keeps records for longer gaps is not known, so the reader repeats the
+     * selections whenever the stream has been silent for a few seconds
+     * ([com.flockyou.shannon.ShannonStreamRefresh]).
+     */
+    fun refreshSequence(): List<ByteArray> = itemSelections()
+
+    private fun itemSelections(): List<ByteArray> = listOf(
         control(
             COMMON_ITEM_SELECT_REQUEST,
             selectItems(
@@ -151,12 +175,7 @@ internal object SdmCommands {
         control(LTE_ITEM_SELECT_REQUEST, selectItems(LTE_ITEMS, SdmFrameParser.LTE_NAS_EMM_MESSAGE)),
         control(HSPA_ITEM_SELECT_REQUEST, selectItems(HSPA_ITEMS)),
         control(EDGE_ITEM_SELECT_REQUEST, selectItems(EDGE_ITEMS)),
-        control(CDMA_ITEM_SELECT_REQUEST, selectItems(CDMA_ITEMS)),
-
-        control(TRACE_STOP_REQUEST, byteArrayOf(0x01)),
-        control(TRACE_STOP_REQUEST, byteArrayOf(0x02)),
-        control(ILM_STOP_REQUEST, ByteArray(0)),
-        control(TCPIP_DUMP_REQUEST, ByteArray(4)) // rx/tx MTU 0: dump off
+        control(CDMA_ITEM_SELECT_REQUEST, selectItems(CDMA_ITEMS))
     )
 
     /** Packets that end the session. */
