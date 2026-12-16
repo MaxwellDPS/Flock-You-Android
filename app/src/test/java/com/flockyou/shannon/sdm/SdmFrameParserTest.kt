@@ -324,12 +324,12 @@ class SdmFrameParserTest {
         assertEquals(packets.size, frames.size)
         assertTrue(frames.all { it.group == SdmFrameParser.GROUP_CONTROL })
 
-        // COMMON select (0x10): deselect all, then signalling (3), multi signalling (6), NR NAS (9)
+        // COMMON select (0x10): deselect all, then signalling (3), multi signalling (6), NR RRC (8), NR NAS (9)
         fun enabled(payload: ByteArray) =
             (0 until (payload[0].toInt() and 0xFF)).filter { payload[2 + it * 2].toInt() == 1 }
                 .map { payload[1 + it * 2].toInt() and 0xFF }
         val common = frames.single { it.command == 0x10 }.payload
-        assertEquals(listOf(0x03, 0x06, 0x09), enabled(common))
+        assertEquals(listOf(0x03, 0x06, 0x08, 0x09), enabled(common))
 
         // LTE select (0x20): deselect all, then RRC messages (0x52) and EMM messages (0x5A) only
         assertEquals(listOf(0x52, 0x5A), enabled(frames.single { it.command == 0x20 }.payload))
