@@ -11,9 +11,11 @@ package com.flockyou.shannon.sdm
  *    (access stratum). `eea0` means user data and RRC signalling go unencrypted, even when
  *    the NAS security mode command (decoded by [NasMessageParser]) chose a real cipher.
  *
- * Both travel on the downlink dedicated control channel (DL-DCCH). Every other channel and
- * message is dropped without being decoded: paging, system information, measurement and
- * radio configuration are not read.
+ * Both travel on the downlink dedicated control channel (DL-DCCH) and are read here, bit by
+ * bit. System information (BCCH-DL-SCH), the reconfiguration message and the handover out
+ * of LTE need the whole ASN.1 schema and go to [LteRrcSysInfo]. Paging, the master
+ * information block, connection setup and every uplink message are dropped without being
+ * decoded.
  *
  * Record layout, from SCAT (https://github.com/fgsect/scat, sdmlteparser.py
  * `sdm_lte_rrc_ota_packet`): `channel:1 | direction:1 | length:2 LE | RRC PDU`, direction
@@ -54,21 +56,67 @@ class LteRrcParser {
     var dlDcchSeen = 0L
         private set
 
-    /** Parse an SDM frame of type LTE RRC OTA packet. Null when it holds nothing of interest. */
-    fun parse(frame: SdmFrame): NasSignalingEvent? {
-        if (frame.group != SdmFrameParser.GROUP_LTE || frame.command != SdmFrameParser.LTE_RRC_OTA_PACKET) return null
+    /** Downlink BCCH-DL-SCH messages (system information), given to [sysInfo]. */
+    @Volatile
+    var bcchDlSchSeen = 0L
+        private set
+
+    /** System information and the messages that need the full schema. */
+    val sysInfo = LteRrcSysInfo()
+
+    private val channelTally = java.util.concurrent.ConcurrentSkipListMap<String, Long>()
+    private val channelSample = java.util.concurrent.ConcurrentSkipListMap<String, String>()
+
+    /** Parse an SDM frame of type LTE RRC OTA packet: the first event in it, if any. */
+    fun parse(frame: SdmFrame): NasSignalingEvent? = parseAll(frame).firstOrNull()
+
+    /** Parse an SDM frame of type LTE RRC OTA packet. Empty when it holds nothing of interest. */
+    fun parseAll(frame: SdmFrame): List<NasSignalingEvent> {
+        if (frame.group != SdmFrameParser.GROUP_LTE || frame.command != SdmFrameParser.LTE_RRC_OTA_PACKET) return emptyList()
         val p = frame.payload
-        if (p.size <= HEADER_SIZE) return null
+        if (p.size <= HEADER_SIZE) return emptyList()
         fun u(i: Int) = p[i].toInt() and 0xFF
         val length = u(2) or (u(3) shl 8)
-        if (length == 0 || length > p.size - HEADER_SIZE) return null
+        tally(p, length)
+        if (length == 0 || length > p.size - HEADER_SIZE) return emptyList()
         pdusSeen++
-        if (u(1) != DIRECTION_DOWNLINK || u(0) != CHANNEL_DL_DCCH) return null
-        dlDcchSeen++
-        return parseDlDcch(p.copyOfRange(HEADER_SIZE, HEADER_SIZE + length), frame.timestamp)
+        if (u(1) != DIRECTION_DOWNLINK) return emptyList()
+        val pdu = p.copyOfRange(HEADER_SIZE, HEADER_SIZE + length)
+        return when (u(0)) {
+            CHANNEL_DL_DCCH -> {
+                dlDcchSeen++
+                listOfNotNull(parseDlDcch(pdu, frame.timestamp))
+            }
+            CHANNEL_BCCH_DL_SCH -> {
+                bcchDlSchSeen++
+                sysInfo.onBcchDlSch(pdu, frame.timestamp)
+            }
+            else -> emptyList()
+        }
     }
 
-    /** Parse one DL-DCCH-Message. Null for any other message, or one that ends early. */
+    /**
+     * Counts records by their first two bytes and keeps the start of the first record of
+     * each kind: the record header plus one message byte. This is how the assumed layout is
+     * checked on a modem nobody has looked at, from the statistics line alone. One message
+     * byte holds the message type and nothing about a subscriber.
+     */
+    private fun tally(p: ByteArray, length: Int) {
+        val key = "%d/%d".format(p[0].toInt() and 0xFF, p[1].toInt() and 0xFF)
+        if (channelTally.size >= MAX_TALLY && key !in channelTally) return
+        channelTally[key] = (channelTally[key] ?: 0L) + 1
+        if (key !in channelSample) {
+            channelSample[key] = p.take(HEADER_SIZE + 1).joinToString("") { "%02x".format(it) } + " of ${p.size} (length field $length)"
+        }
+    }
+
+    /** "channel/direction:count" for every kind of record seen, e.g. "3/0:12 4/0:9 4/1:7" */
+    fun channelSummary(): String = channelTally.entries.joinToString(" ") { "${it.key}:${it.value}" }
+
+    /** First five bytes of the first record of each kind, e.g. "4/0=0400080028 of 12 (length field 8)" */
+    fun sampleSummary(): String = channelSample.entries.joinToString("; ") { "${it.key}=${it.value}" }
+
+    /** Parse one DL-DCCH-Message. Null for a message that is not read, or one that ends early. */
     fun parseDlDcch(pdu: ByteArray, timestamp: Long): NasSignalingEvent? {
         val bits = BitReader(pdu)
         return try {
@@ -76,6 +124,7 @@ class LteRrcParser {
             when (bits.bits(4)) {
                 MESSAGE_RRC_CONNECTION_RELEASE -> release(bits, timestamp)
                 MESSAGE_SECURITY_MODE_COMMAND -> securityModeCommand(bits, timestamp)
+                MESSAGE_MOBILITY_FROM_EUTRA, MESSAGE_RRC_CONNECTION_RECONFIGURATION -> sysInfo.onDlDcch(pdu, timestamp)
                 else -> null
             }
         } catch (_: IndexOutOfBoundsException) {
@@ -145,9 +194,13 @@ class LteRrcParser {
     companion object {
         private const val HEADER_SIZE = 4
         private const val DIRECTION_DOWNLINK = 0
+        private const val CHANNEL_BCCH_DL_SCH = 3
         private const val CHANNEL_DL_DCCH = 4
+        private const val MAX_TALLY = 24
 
         // DL-DCCH-MessageType c1 alternatives (TS 36.331 6.2.1), counted from 0
+        private const val MESSAGE_MOBILITY_FROM_EUTRA = 3
+        private const val MESSAGE_RRC_CONNECTION_RECONFIGURATION = 4
         private const val MESSAGE_RRC_CONNECTION_RELEASE = 5
         private const val MESSAGE_SECURITY_MODE_COMMAND = 6
 
@@ -165,5 +218,7 @@ enum class SecurityLayer(val displayName: String) {
     /** Core-network signalling (NAS); on 2G the one ciphering mode command */
     NAS("NAS"),
     /** The radio link: RRC signalling and user data (access stratum) */
-    RRC("RRC")
+    RRC("RRC"),
+    /** The radio link after a handover: algorithms named in the handover command */
+    RRC_HANDOVER("RRC handover")
 }

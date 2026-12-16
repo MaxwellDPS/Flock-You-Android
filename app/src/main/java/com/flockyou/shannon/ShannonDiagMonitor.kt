@@ -490,14 +490,14 @@ class ShannonDiagMonitor(
 
                 var gotEvent = false
                 for (frame in frames) {
-                    val event = if (frame.command == SdmFrameParser.LTE_RRC_OTA_PACKET &&
+                    val found = if (frame.command == SdmFrameParser.LTE_RRC_OTA_PACKET &&
                         frame.group == SdmFrameParser.GROUP_LTE
                     ) {
-                        rrcParser.parse(frame)
+                        rrcParser.parseAll(frame)
                     } else {
-                        nasParser.parse(frame)
+                        listOfNotNull(nasParser.parse(frame))
                     }
-                    if (event != null) {
+                    for (event in found) {
                         eventsParsed++
                         gotEvent = true
                         _events.tryEmit(event)
@@ -627,6 +627,8 @@ class ShannonDiagMonitor(
             eventsParsed = eventsParsed,
             lteRrcPdus = rrcParser.pdusSeen,
             lteRrcDlDcchPdus = rrcParser.dlDcchSeen,
+            lteRrcSysInfoPdus = rrcParser.bcchDlSchSeen,
+            lteRrcChannels = rrcParser.channelSummary(),
             lastNasPduAtMs = nasParser.lastPduWallClockMs,
             recentSignalling = signallingLog.toList()
         )
@@ -647,7 +649,10 @@ class ShannonDiagMonitor(
         lastStatsLogMs = now
         Log.w(TAG, "SDM stats: bytes=${stats.bytesProcessed} frames=${stats.framesDecoded} " +
                 "rejected=${stats.framesCorrupt} lteNas=${stats.lteNasPdus} nrNas=${stats.nrNasPdus} " +
-                "gsmUmts=${stats.gsmUmtsPdus} lteRrc=${stats.lteRrcPdus} lteRrcDlDcch=${stats.lteRrcDlDcchPdus} events=${stats.eventsParsed} anomalies=${stats.anomalyCount} " +
+                "gsmUmts=${stats.gsmUmtsPdus} lteRrc=${stats.lteRrcPdus} lteRrcDlDcch=${stats.lteRrcDlDcchPdus} lteRrcSysInfo=${stats.lteRrcSysInfoPdus} " +
+                "rrcDecoded=${rrcParser.sysInfo.decoded} rrcUndecodable=${rrcParser.sysInfo.undecodable} " +
+                "rrcSchema=${rrcParser.sysInfo.available} rrcKinds(channel/direction:count)=[${stats.lteRrcChannels}] " +
+                "rrcFirst=[${rrcParser.sampleSummary()}] events=${stats.eventsParsed} anomalies=${stats.anomalyCount} " +
                 "lastNasAgeS=${stats.lastNasPduAtMs?.let { (now - it) / 1000 } ?: "none"} " +
                 "types(group/command:count)=${frameTally.summary()}")
     }
@@ -677,6 +682,8 @@ enum class ShannonAnomalyType(val displayName: String) {
     NULL_INTEGRITY("No Integrity Protection Negotiated"),
     SILENT_SMS("Silent SMS Received"),
     FORCED_2G("Forced 2G Redirect"),
+    LEGACY_PRIORITY("Cell Ranks 2G/3G Above 4G"),
+    NO_RESELECTION_INFO("Cell Broadcasts No Reselection Settings"),
     AUTH_ANOMALY("Authentication Anomaly")
 }
 
@@ -712,6 +719,10 @@ data class ShannonDiagStatistics(
     /** LTE RRC records received (all channels), and of those the downlink DL-DCCH messages looked into */
     val lteRrcPdus: Long = 0L,
     val lteRrcDlDcchPdus: Long = 0L,
+    /** LTE system information messages (BCCH-DL-SCH) */
+    val lteRrcSysInfoPdus: Long = 0L,
+    /** RRC records by "channel/direction:count": shows whether the assumed record layout holds */
+    val lteRrcChannels: String = "",
     /** PDUs decoded into a security-relevant event (most are not anomalies) */
     val eventsParsed: Long = 0L,
     /**

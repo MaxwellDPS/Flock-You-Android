@@ -596,6 +596,15 @@ ${when (a.type) {
         "${a.details["sourceRat"] ?: "LTE/5G"} to 2G (GSM). 2G has weaker encryption (A5/1, easily " +
         "broken) or no encryption (A5/0). This is a common IMSI catcher tactic to enable " +
         "traffic interception."
+    com.flockyou.shannon.ShannonAnomalyType.LEGACY_PRIORITY ->
+        "DOWNGRADE BY BROADCAST: The 4G cell's system information gives ${a.details["targetRat"] ?: "2G/3G"} " +
+        "reselection priority ${a.details["legacyPriority"] ?: "?"}, not below its own " +
+        "${a.details["servingPriority"] ?: "?"}. Idle phones then move to the older technology on " +
+        "their own. Real networks rank 4G highest; IMSI catchers use this to hand phones to a " +
+        "2G interceptor."
+    com.flockyou.shannon.ShannonAnomalyType.NO_RESELECTION_INFO ->
+        "WEAK INDICATOR: The 4G cell broadcasts no reselection settings (SIB1 schedules no " +
+        "SIB3). Real cells broadcast them. On its own this is not evidence of an IMSI catcher."
     com.flockyou.shannon.ShannonAnomalyType.AUTH_ANOMALY ->
         "AUTHENTICATION ANOMALY: The network sent an Authentication Request with " +
         "suspicious parameters (RAND valid: ${a.details["randValid"]}, AUTN valid: " +

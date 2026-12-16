@@ -237,6 +237,41 @@ class ShannonAnomalyRulesTest {
     }
 
     @Test
+    fun `cell ranking 2G above itself is high, 3G medium, and leaves a held request alone`() {
+        fun ranked(rat: String) = NasSignalingEvent.LegacyReselectionPriority(0L, 11_000L, true, rat, 7, 6)
+        eval(identity(IdentityType.IMSI, at = 10_000L))
+        val to2g = eval(ranked("2G")).single() // broadcast: says nothing about this phone's connection
+        assertEquals(ShannonAnomalyType.LEGACY_PRIORITY, to2g.type)
+        assertEquals(ShannonSeverity.HIGH, to2g.severity)
+        assertEquals("7", to2g.details["legacyPriority"])
+        assertEquals("6", to2g.details["servingPriority"])
+        assertEquals(ShannonSeverity.MEDIUM, eval(ranked("3G")).single().severity)
+        assertTrue(ShannonAnomalyRules.summary(ranked("2G")).contains("2G priority 7"))
+    }
+
+    @Test
+    fun `no reselection settings is a weak finding`() {
+        val anomaly = one(NasSignalingEvent.NoReselectionInfo(0L, 1_000L, true))
+        assertEquals(ShannonAnomalyType.NO_RESELECTION_INFO, anomaly.type)
+        assertEquals(ShannonSeverity.LOW, anomaly.severity)
+    }
+
+    @Test
+    fun `handover to 2G and handover null cipher`() {
+        val handover = NasSignalingEvent.Forced2gRedirect(0L, 1_000L, "LTE/4G", true, "handover")
+        assertEquals(ShannonSeverity.HIGH, one(handover).severity)
+        assertTrue(ShannonAnomalyRules.summary(handover).startsWith("Handover to 2G"))
+        val nullCipher = one(
+            NasSignalingEvent.SecurityModeCommand(
+                0L, 1_000L, CipherAlgorithm.EEA0, IntegrityAlgorithm.EIA2, AuthType.LTE, true,
+                com.flockyou.shannon.sdm.SecurityLayer.RRC_HANDOVER
+            )
+        )
+        assertEquals(ShannonSeverity.CRITICAL, nullCipher.severity)
+        assertTrue(nullCipher.description.contains("after a handover"))
+    }
+
+    @Test
     fun `radio link null cipher is critical and says which layer`() {
         val event = NasSignalingEvent.SecurityModeCommand(
             0L, 1_000L, CipherAlgorithm.EEA0, IntegrityAlgorithm.EIA2, AuthType.LTE, isDownlink = true,

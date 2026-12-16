@@ -192,7 +192,7 @@ object DetectionSettingsGate {
         "NULL_INTEGRITY" -> CellularPattern.SDM_NULL_CIPHER
         "IMSI_PAGING", "DEVICE_IDENTITY_REQUEST" -> CellularPattern.SDM_IMSI_PAGING
         "SILENT_SMS" -> CellularPattern.SDM_SILENT_SMS
-        "FORCED_2G" -> CellularPattern.SDM_FORCED_2G
+        "FORCED_2G", "LEGACY_PRIORITY", "NO_RESELECTION_INFO" -> CellularPattern.SDM_FORCED_2G
         "AUTH_ANOMALY" -> CellularPattern.SDM_AUTH_ANOMALY
         else -> null
     }
