@@ -1,7 +1,17 @@
 package com.flockyou.scanner.probes.passive
 
 import com.flockyou.scanner.flipper.SubGhzProbeType
-import com.flockyou.scanner.probes.passive.analyzers.PendingAnalyzer
+import com.flockyou.scanner.probes.passive.analyzers.BlindSpotterAnalyzer
+import com.flockyou.scanner.probes.passive.analyzers.CraneOperatorAnalyzer
+import com.flockyou.scanner.probes.passive.analyzers.EslAuditAnalyzer
+import com.flockyou.scanner.probes.passive.analyzers.LorawanMapAnalyzer
+import com.flockyou.scanner.probes.passive.analyzers.MicCheckAnalyzer
+import com.flockyou.scanner.probes.passive.analyzers.P25RoarAnalyzer
+import com.flockyou.scanner.probes.passive.analyzers.PagerSnoopsAnalyzer
+import com.flockyou.scanner.probes.passive.analyzers.PowerGridMapAnalyzer
+import com.flockyou.scanner.probes.passive.analyzers.ThermalMapAnalyzer
+import com.flockyou.scanner.probes.passive.analyzers.TpmsListenerAnalyzer
+import com.flockyou.scanner.probes.passive.analyzers.UnavailableProbeAnalyzer
 
 /**
  * Passive probes that listen with the Flipper's CC1101 (and the one that cannot).
@@ -10,9 +20,10 @@ import com.flockyou.scanner.probes.passive.analyzers.PendingAnalyzer
  * GFSK / MSK. It cannot demodulate LoRa, P25 C4FM or wideband FM audio. The limitation texts
  * below say what each probe therefore really does; keep them true when a probe is implemented.
  *
- * To implement a probe: write its analyzer in `analyzers/` (one file per analyzer) and put it
- * in the probe's `analyzerFactory` here in place of [PendingAnalyzer]. Only one Sub-GHz probe
- * listens at a time (the Flipper has one radio); the engine enforces that.
+ * Each probe's analyzer is in `analyzers/` (one file per analyzer); its thresholds are named
+ * constants there. A limitation text that quotes a threshold (40 PSI, 35 °C) must follow the
+ * analyzer's constant. Only one Sub-GHz probe listens at a time (the Flipper has one radio);
+ * the engine enforces that.
  */
 object SubGhzPassiveProbes {
 
@@ -25,8 +36,11 @@ object SubGhzPassiveProbes {
             backend = PassiveProbeBackend.FLIPPER_SUBGHZ,
             subGhzProbeType = SubGhzProbeType.TPMS,
             limitation = "Listens on 315 and 433.92 MHz only, and only for the tyre sensor " +
-                "protocols the Flipper firmware can decode. A sensor is heard from a few metres.",
-            analyzerFactory = { PendingAnalyzer() }
+                "protocols the Flipper firmware can decode; the stock firmware has none, so " +
+                "nothing is heard unless the installed firmware adds them. A sensor is heard " +
+                "from a few metres. \"High pressure\" only means a reading above 40 PSI: it " +
+                "says nothing about what kind of vehicle the tyre is on.",
+            analyzerFactory = { TpmsListenerAnalyzer() }
         ),
         PassiveProbeSpec(
             probeId = "thermal_map",
@@ -34,16 +48,19 @@ object SubGhzPassiveProbes {
             subGhzProbeType = SubGhzProbeType.THERMAL,
             limitation = "Decodes only the weather / temperature sensor protocols the Flipper " +
                 "firmware has a decoder for. It lists sensors and their readings; it does not " +
-                "locate them.",
-            analyzerFactory = { PendingAnalyzer() }
+                "locate them, and it cannot tell a server-room sensor from a garden one. " +
+                "\"Hot spot\" is the app's own mark for a reading of 35 °C or more.",
+            analyzerFactory = { ThermalMapAnalyzer() }
         ),
         PassiveProbeSpec(
             probeId = "pager_snoops",
             backend = PassiveProbeBackend.FLIPPER_SUBGHZ,
             subGhzProbeType = SubGhzProbeType.PAGER,
             limitation = "POCSAG at 512 / 1200 / 2400 baud inside 387-464 MHz only. Paging on " +
-                "929-932 MHz and on VHF is out of the radio's range and cannot be heard.",
-            analyzerFactory = { PendingAnalyzer() }
+                "929-932 MHz and on VHF is out of the radio's range and cannot be heard. " +
+                "Messages are other people's communication: they are shown here only, kept " +
+                "in memory and gone when the app closes.",
+            analyzerFactory = { PagerSnoopsAnalyzer() }
         ),
         PassiveProbeSpec(
             probeId = "power_grid_map",
@@ -51,8 +68,11 @@ object SubGhzPassiveProbes {
             subGhzProbeType = SubGhzProbeType.POWER_GRID,
             limitation = "Best effort: meter (ERT) transmissions in 902-928 MHz are short, fast " +
                 "and hop between channels, and the Flipper listens on one channel at a time, so " +
-                "most are missed. Where a frame cannot be decoded only carrier activity is reported.",
-            analyzerFactory = { PendingAnalyzer() }
+                "most are missed. Where a frame cannot be decoded only carrier activity is " +
+                "reported. Meters on 433 MHz are not covered. Consumption is the meter's raw " +
+                "counter in its own unit; changes are counted from when the meter was first " +
+                "heard in this session.",
+            analyzerFactory = { PowerGridMapAnalyzer() }
         ),
         PassiveProbeSpec(
             probeId = "blind_spotter",
@@ -60,8 +80,11 @@ object SubGhzPassiveProbes {
             subGhzProbeType = SubGhzProbeType.BLIND_SPOTTER,
             limitation = "Counts transmissions of alarm sensors on 315 / 319.5 / 345 / 433.92 MHz " +
                 "while you walk. It shows which sensor reported and when, not where its " +
-                "detection zone ends; sensors that do not transmit on a trip are not seen.",
-            analyzerFactory = { PendingAnalyzer() }
+                "detection zone ends; sensors that do not transmit on a trip are not seen, and " +
+                "a sensor's routine check-in counts like a trip. Only protocols the Flipper " +
+                "can decode are heard, and for those it treats as remote controls it sends no " +
+                "ID, so their senders are counted together per frequency.",
+            analyzerFactory = { BlindSpotterAnalyzer() }
         ),
 
         // ---- activity profiles: signal strength only, nothing is decoded ----
@@ -69,10 +92,11 @@ object SubGhzPassiveProbes {
             probeId = "p25_roar",
             backend = PassiveProbeBackend.FLIPPER_SUBGHZ,
             subGhzProbeType = SubGhzProbeType.P25,
-            limitation = "Energy detection on 851-869 MHz only: a continuous carrier there is " +
-                "probably a trunked control channel. Nothing is decoded (the radio cannot " +
-                "demodulate P25), and 764-776 MHz is out of its range.",
-            analyzerFactory = { PendingAnalyzer() }
+            limitation = "Energy detection on 851-869 MHz only: a carrier that stays up there " +
+                "is consistent with a trunked control channel, but nothing is decoded (the " +
+                "radio cannot demodulate P25), so it may be another transmitter. 764-776 MHz " +
+                "is out of the radio's range.",
+            analyzerFactory = { P25RoarAnalyzer() }
         ),
         PassiveProbeSpec(
             probeId = "lorawan_map",
@@ -80,8 +104,9 @@ object SubGhzPassiveProbes {
             subGhzProbeType = SubGhzProbeType.LORAWAN,
             limitation = "Burst energy on the US915 / EU868 uplink channels only. The radio " +
                 "cannot demodulate LoRa: no Join Requests are decoded, there is signal strength " +
-                "but no SNR, and a burst may be any other device on the channel.",
-            analyzerFactory = { PendingAnalyzer() }
+                "but no SNR, gateways are not identified or located, and a burst may be any " +
+                "other device on the channel.",
+            analyzerFactory = { LorawanMapAnalyzer() }
         ),
         PassiveProbeSpec(
             probeId = "crane_operator",
@@ -90,7 +115,7 @@ object SubGhzPassiveProbes {
             limitation = "Looks for regularly repeating bursts on 433 / 868 / 915 MHz. A regular " +
                 "burst is consistent with an industrial remote's heartbeat but is not decoded " +
                 "or identified; other periodic transmitters look the same.",
-            analyzerFactory = { PendingAnalyzer() }
+            analyzerFactory = { CraneOperatorAnalyzer() }
         ),
         PassiveProbeSpec(
             probeId = "esl_audit",
@@ -98,27 +123,30 @@ object SubGhzPassiveProbes {
             subGhzProbeType = SubGhzProbeType.ESL,
             limitation = "Logs burst times on 433 / 868 MHz only. Most current shelf labels use " +
                 "2.4 GHz or infrared, which this cannot hear, and a burst is not decoded: it " +
-                "may not be a price update.",
-            analyzerFactory = { PendingAnalyzer() }
+                "may not be a price update, and no price is ever read.",
+            analyzerFactory = { EslAuditAnalyzer() }
         ),
         PassiveProbeSpec(
             probeId = "mic_check",
             backend = PassiveProbeBackend.FLIPPER_SUBGHZ,
             subGhzProbeType = SubGhzProbeType.MIC_CHECK,
-            limitation = "Finds continuous narrow carriers in 902-928 MHz (779-928 MHz in " +
-                "general). No audio is demodulated, and 470-698 MHz, where most wireless " +
-                "microphones work, is out of the radio's range.",
-            analyzerFactory = { PendingAnalyzer() }
+            limitation = "Finds carriers that stay up in 902-928 MHz (779-928 MHz in general). " +
+                "No audio is demodulated and the carrier's width is not measured, so it may be " +
+                "any always-on transmitter. 470-698 MHz, where most wireless microphones work, " +
+                "is out of the radio's range.",
+            analyzerFactory = { MicCheckAnalyzer() }
         ),
 
         // ---- not possible on this hardware ----
+        // No Sub-GHz probe type on purpose: SubGhzProbeType.LOJACK (2) exists on the wire, the
+        // firmware refuses it, and with backend NONE the engine never builds a config for it.
         PassiveProbeSpec(
             probeId = "the_chirper",
             backend = PassiveProbeBackend.NONE,
-            subGhzProbeType = SubGhzProbeType.LOJACK,
+            subGhzProbeType = null,
             unavailableReason = "LoJack / SVR transmits on 173.075 MHz, which is outside every " +
                 "band of the Flipper's radio. $CC1101_BANDS",
-            analyzerFactory = { PendingAnalyzer() }
+            analyzerFactory = { UnavailableProbeAnalyzer() }
         )
     )
 }
