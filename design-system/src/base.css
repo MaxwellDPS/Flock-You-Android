@@ -322,3 +322,30 @@ h1, h2, h3, p { margin: 0; }
 @media (prefers-reduced-motion: reduce) {
   .motion-dot, .spinner, .skeleton, .radar::after { animation: none; }
 }
+
+/* technical panel (ui/components/viz/TechViz.kt): banded gauge, flag chips, chain, tiles, diverging bar */
+.tv-group { display: flex; flex-direction: column; gap: var(--fy-space-md); }
+.tv-group + .tv-group { border-top: 1px solid var(--fy-outline-variant); padding-top: var(--fy-space-lg); margin-top: var(--fy-space-lg); }
+.tv-head { display: flex; align-items: baseline; gap: var(--fy-space-xs); }
+.tv-head > span:first-child { flex: 1; color: var(--fy-on-surface-variant); }
+.tv-track { position: relative; display: flex; gap: 2px; height: 8px; margin: var(--fy-space-xs) 0; }
+.tv-band { height: 8px; border-radius: var(--fy-radius-full); background: var(--c); opacity: var(--fy-opacity-tint); }
+.tv-band.on { opacity: 1; }
+.tv-mark { position: absolute; top: -4px; width: 3px; height: 16px; background: var(--fy-on-surface); transform: translateX(-50%); }
+.tv-bands { display: flex; font-size: 11px; line-height: 16px; color: var(--fy-on-surface-variant); text-align: center; }
+.tv-bands > .on { font-weight: 700; color: var(--c); }
+.tv-flags { display: flex; flex-wrap: wrap; gap: var(--fy-space-xs); }
+.tv-flag { display: inline-flex; align-items: center; gap: var(--fy-space-xs); padding: var(--fy-space-xs) var(--fy-space-sm); border-radius: var(--fy-radius-sm); font-size: 12px; line-height: 16px; }
+.tv-flag.on { font-weight: 600; color: var(--c); background: color-mix(in srgb, var(--c) calc(var(--fy-opacity-tint) * 100%), var(--fy-surface)); }
+.tv-flag.off { color: var(--fy-on-surface-variant); border: 1px solid var(--fy-outline-variant); }
+.tv-chain { display: flex; flex-wrap: wrap; align-items: center; gap: var(--fy-space-xs); font-family: var(--fy-font-mono); font-size: 12px; }
+.tv-chain > span { padding: var(--fy-space-xs) var(--fy-space-sm); border-radius: var(--fy-radius-sm); background: var(--fy-surface-variant); }
+.tv-chain > span.last { font-weight: 600; color: var(--c); background: color-mix(in srgb, var(--c) calc(var(--fy-opacity-tint) * 100%), var(--fy-surface)); }
+.tv-chain > i { color: var(--fy-on-surface-variant); font-style: normal; }
+.tv-tiles { display: flex; flex-wrap: wrap; gap: var(--fy-space-sm); }
+.tv-tile { min-width: 96px; padding: var(--fy-space-sm) var(--fy-space-md); border-radius: var(--fy-radius-sm); background: var(--fy-surface-variant); }
+.tv-tile b { display: block; font-family: var(--fy-font-mono); font-size: 16px; line-height: 24px; font-weight: 600; color: var(--c, var(--fy-on-surface)); }
+.tv-tile span { font-size: 11px; line-height: 16px; color: var(--fy-on-surface-variant); }
+.tv-div { position: relative; height: 8px; border-radius: var(--fy-radius-full); background: var(--fy-surface-variant); }
+.tv-div > i { position: absolute; top: 0; height: 8px; background: var(--c); }
+.tv-div::after { content: ""; position: absolute; left: calc(50% - 1px); top: 0; width: 2px; height: 8px; background: var(--fy-outline-variant); }
