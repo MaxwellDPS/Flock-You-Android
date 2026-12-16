@@ -22,8 +22,9 @@ import kotlin.concurrent.thread
 
 /**
  * Monitors the Samsung Shannon modem diagnostic interface (/dev/umts_dm0)
- * for NAS signalling events that indicate IMSI catcher presence (the session asks for NAS
- * items only; no RRC). [ShannonAnomalyRules] decides which events are anomalies.
+ * for signalling events that indicate IMSI catcher presence. The session asks for NAS /
+ * layer-3 messages and LTE RRC messages; of RRC only the connection release and the security
+ * mode command are decoded ([LteRrcParser]). [ShannonAnomalyRules] decides which events are anomalies.
  *
  * This monitor follows the same lifecycle pattern as CellularMonitor:
  * - Constructor takes a Context and optional error callback
@@ -106,6 +107,7 @@ class ShannonDiagMonitor(
     @Volatile private var stopThread: Thread? = null
     private val frameParser = SdmFrameParser()
     private val nasParser = NasMessageParser()
+    private val rrcParser = LteRrcParser()
     private val anomalyRules = ShannonAnomalyRules()
 
     // Decoded signalling messages with what the rules made of them, newest first
@@ -488,7 +490,13 @@ class ShannonDiagMonitor(
 
                 var gotEvent = false
                 for (frame in frames) {
-                    val event = nasParser.parse(frame)
+                    val event = if (frame.command == SdmFrameParser.LTE_RRC_OTA_PACKET &&
+                        frame.group == SdmFrameParser.GROUP_LTE
+                    ) {
+                        rrcParser.parse(frame)
+                    } else {
+                        nasParser.parse(frame)
+                    }
                     if (event != null) {
                         eventsParsed++
                         gotEvent = true
@@ -537,7 +545,7 @@ class ShannonDiagMonitor(
         try {
             for (packet in SdmCommands.startSequence()) stream.write(packet)
             sessionStarted = true
-            Log.w(TAG, "SDM session started (NAS signalling items only)")
+            Log.w(TAG, "SDM session started (NAS and LTE RRC signalling items only)")
         } catch (e: IOException) {
             Log.w(TAG, "Could not send SDM start commands: ${e.message}")
         }
@@ -617,6 +625,8 @@ class ShannonDiagMonitor(
             nrNasPdus = seen[NasPduLocator.Layout.FIVEG_MM] ?: 0L,
             gsmUmtsPdus = (seen[NasPduLocator.Layout.GSM_MM] ?: 0L) + (seen[NasPduLocator.Layout.GSM_RR] ?: 0L),
             eventsParsed = eventsParsed,
+            lteRrcPdus = rrcParser.pdusSeen,
+            lteRrcDlDcchPdus = rrcParser.dlDcchSeen,
             lastNasPduAtMs = nasParser.lastPduWallClockMs,
             recentSignalling = signallingLog.toList()
         )
@@ -637,7 +647,7 @@ class ShannonDiagMonitor(
         lastStatsLogMs = now
         Log.w(TAG, "SDM stats: bytes=${stats.bytesProcessed} frames=${stats.framesDecoded} " +
                 "rejected=${stats.framesCorrupt} lteNas=${stats.lteNasPdus} nrNas=${stats.nrNasPdus} " +
-                "gsmUmts=${stats.gsmUmtsPdus} events=${stats.eventsParsed} anomalies=${stats.anomalyCount} " +
+                "gsmUmts=${stats.gsmUmtsPdus} lteRrc=${stats.lteRrcPdus} lteRrcDlDcch=${stats.lteRrcDlDcchPdus} events=${stats.eventsParsed} anomalies=${stats.anomalyCount} " +
                 "lastNasAgeS=${stats.lastNasPduAtMs?.let { (now - it) / 1000 } ?: "none"} " +
                 "types(group/command:count)=${frameTally.summary()}")
     }
@@ -699,6 +709,9 @@ data class ShannonDiagStatistics(
     val lteNasPdus: Long = 0L,
     val nrNasPdus: Long = 0L,
     val gsmUmtsPdus: Long = 0L,
+    /** LTE RRC records received (all channels), and of those the downlink DL-DCCH messages looked into */
+    val lteRrcPdus: Long = 0L,
+    val lteRrcDlDcchPdus: Long = 0L,
     /** PDUs decoded into a security-relevant event (most are not anomalies) */
     val eventsParsed: Long = 0L,
     /**

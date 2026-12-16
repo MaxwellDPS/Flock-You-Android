@@ -3,7 +3,9 @@ package com.flockyou.shannon
 import com.flockyou.shannon.sdm.AuthType
 import com.flockyou.shannon.sdm.IdentityType
 import com.flockyou.shannon.sdm.IntegrityAlgorithm
+import com.flockyou.shannon.sdm.LteRrcParser
 import com.flockyou.shannon.sdm.NasSignalingEvent
+import com.flockyou.shannon.sdm.SecurityLayer
 import java.util.UUID
 
 /**
@@ -13,7 +15,10 @@ import java.util.UUID
  * Rules, with the severity and confidence that [com.flockyou.detection.handler.CellularDetectionHandler]
  * multiplies into a score:
  *
- *  - Null cipher (EEA0 / NEA0 / A5/0) in a security mode command: CRITICAL, 1.0.
+ *  - Null cipher (EEA0 / NEA0 / A5/0) in a security mode command, NAS or LTE RRC: CRITICAL, 1.0.
+ *  - LTE connection released with a redirect to 2G: HIGH, 0.85; MEDIUM, 0.85 when the release
+ *    cause marks it as fallback for a voice call, which networks without voice over 4G send
+ *    whenever a call starts. The network sets that cause, so it is still reported.
  *  - Null integrity (EIA0 / NIA0) with a real cipher: HIGH, 0.9. Without integrity the
  *    network's signalling can be forged, whatever the cipher.
  *  - Identity request for the IMSI sent with a NAS security header: CRITICAL, 0.95. A
@@ -107,15 +112,7 @@ class ShannonAnomalyRules(
             ),
             "Type 0 SMS is always reported"
         )
-        is NasSignalingEvent.Forced2gRedirect -> one(
-            anomaly(
-                event, ShannonAnomalyType.FORCED_2G, ShannonSeverity.HIGH, 0.85f,
-                "Forced redirect from ${event.sourceRat} to 2G (GSM). " +
-                    "2G has weaker encryption and is easier to intercept.",
-                mapOf("sourceRat" to event.sourceRat)
-            ),
-            "redirect to 2G is always reported"
-        )
+        is NasSignalingEvent.Forced2gRedirect -> redirectTo2g(event)
         is NasSignalingEvent.AuthenticationRequest ->
             if (event.isRandValid && event.isAutnValid) none("RAND and AUTN look normal") else one(
                 anomaly(
@@ -132,23 +129,55 @@ class ShannonAnomalyRules(
             )
     }
 
+    private fun redirectTo2g(event: NasSignalingEvent.Forced2gRedirect): Verdict {
+        // Being sent to 2G is no proof of a real network: a held IMSI request keeps its rating
+        val pending = releaseHeld("the network then redirected the phone to 2G")
+        val callFallback = event.releaseCause == LteRrcParser.RELEASE_CAUSE_CS_FALLBACK
+        val details = mapOf("sourceRat" to event.sourceRat, "releaseCause" to (event.releaseCause ?: "unknown"))
+        val finding = if (callFallback) {
+            anomaly(
+                event, ShannonAnomalyType.FORCED_2G, ShannonSeverity.MEDIUM, 0.85f,
+                "Network released the ${event.sourceRat} connection with a redirect to 2G (GSM), marked as " +
+                    "fallback for a voice call. Networks without voice over 4G do this when a call starts or " +
+                    "comes in. If no call was being set up, treat it as a forced downgrade: 2G has weaker " +
+                    "encryption and is easier to intercept.",
+                details
+            )
+        } else {
+            anomaly(
+                event, ShannonAnomalyType.FORCED_2G, ShannonSeverity.HIGH, 0.85f,
+                "Forced redirect from ${event.sourceRat} to 2G (GSM). " +
+                    "2G has weaker encryption and is easier to intercept.",
+                details
+            )
+        }
+        return Verdict(
+            listOfNotNull(pending, finding),
+            if (callFallback) "redirect to 2G marked as voice-call fallback" else "redirect to 2G with no call fallback"
+        )
+    }
+
     private fun securityMode(event: NasSignalingEvent.SecurityModeCommand): Verdict {
+        val radioLink = event.layer == SecurityLayer.RRC
         val details = mapOf(
             "cipher" to event.cipherAlgorithm.displayName,
             "integrity" to (event.integrityAlgorithm?.displayName ?: "N/A"),
-            "rat" to event.authType.displayName
+            "rat" to event.authType.displayName,
+            "layer" to event.layer.displayName
         )
         val integrity = event.integrityAlgorithm
         val finding = when {
             event.cipherAlgorithm.isNullCipher -> anomaly(
                 event, ShannonAnomalyType.NULL_CIPHER, ShannonSeverity.CRITICAL, 1.0f,
-                "Null cipher ${event.cipherAlgorithm.displayName} negotiated via ${event.authType.displayName}. " +
+                "Null cipher ${event.cipherAlgorithm.displayName} negotiated via ${event.authType.displayName}" +
+                    (if (radioLink) " for the radio link (RRC). " else ". ") +
                     "All traffic is unencrypted and can be intercepted.",
                 details
             )
             integrity == IntegrityAlgorithm.EIA0 || integrity == IntegrityAlgorithm.NIA0 -> anomaly(
                 event, ShannonAnomalyType.NULL_INTEGRITY, ShannonSeverity.HIGH, 0.9f,
-                "No integrity protection (${integrity.displayName}) negotiated via ${event.authType.displayName}, " +
+                "No integrity protection (${integrity.displayName}) negotiated via ${event.authType.displayName}" +
+                    (if (radioLink) " for the radio link (RRC), " else ", ") +
                     "with cipher ${event.cipherAlgorithm.displayName}. Network signalling on this " +
                     "connection can be forged.",
                 details
@@ -332,7 +361,7 @@ class ShannonAnomalyRules(
                 "Identity request: ${event.identityType.displayName}, " +
                     "${if (event.securityProtected) "protected" else "plain"}, ${event.authType.displayName}"
             is NasSignalingEvent.SecurityModeCommand ->
-                "Security mode command: ${event.cipherAlgorithm.displayName}" +
+                "${event.layer.displayName} security mode command: ${event.cipherAlgorithm.displayName}" +
                     (event.integrityAlgorithm?.let { " / ${it.displayName}" } ?: "") + ", ${event.authType.displayName}"
             is NasSignalingEvent.SecurityEstablished -> "Security mode complete (phone), ${event.authType.displayName}"
             is NasSignalingEvent.RegistrationReject ->
@@ -340,7 +369,8 @@ class ShannonAnomalyRules(
                     (if (event.causeCode != 0) " #${event.causeCode}" else "") +
                     ", ${if (event.securityProtected) "protected" else "plain"}"
             is NasSignalingEvent.SilentSms -> "Type 0 (silent) SMS"
-            is NasSignalingEvent.Forced2gRedirect -> "Redirect to 2G from ${event.sourceRat}"
+            is NasSignalingEvent.Forced2gRedirect ->
+                "Release with redirect to 2G from ${event.sourceRat}, cause ${event.releaseCause ?: "unknown"}"
             is NasSignalingEvent.AuthenticationRequest ->
                 "Authentication request with unusual parameters, ${event.authType.displayName}"
         }

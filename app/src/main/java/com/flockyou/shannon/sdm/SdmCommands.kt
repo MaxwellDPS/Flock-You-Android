@@ -26,7 +26,8 @@ import java.io.ByteArrayOutputStream
  * records arrive and decode. Whether an older modem (Exynos 5300) wants the SCAT forms is
  * unknown; neither form has been seen working there.
  *
- * Only the three signalling items this app decodes are selected. Everything else is
+ * Only the signalling items this app decodes are selected: the three NAS / layer-3 ones and
+ * LTE RRC messages (2/52, which the 5400 was seen to deliver when selected). Everything else is
  * deselected, traces and ILM are stopped, and the TCP/IP dump is switched off (MTU 0/0), so
  * no user-plane traffic is ever requested from the modem.
  *
@@ -130,7 +131,7 @@ internal object SdmCommands {
     private fun control(command: Int, payload: ByteArray) =
         packet(SdmFrameParser.GROUP_CONTROL, command, payload)
 
-    /** Packets that start a session limited to NAS / layer-3 signalling, in send order. */
+    /** Packets that start a session limited to NAS / layer-3 and LTE RRC signalling, in send order. */
     fun startSequence(): List<ByteArray> = listOf(
         bareStop(),
         control(OPEN_SESSION_REQUEST, byteArrayOf(0x00)),
@@ -172,7 +173,10 @@ internal object SdmCommands {
                 SdmFrameParser.COMMON_NR_NAS_SIGNALING_INFO
             )
         ),
-        control(LTE_ITEM_SELECT_REQUEST, selectItems(LTE_ITEMS, SdmFrameParser.LTE_NAS_EMM_MESSAGE)),
+        control(
+            LTE_ITEM_SELECT_REQUEST,
+            selectItems(LTE_ITEMS, SdmFrameParser.LTE_NAS_EMM_MESSAGE, SdmFrameParser.LTE_RRC_OTA_PACKET)
+        ),
         control(HSPA_ITEM_SELECT_REQUEST, selectItems(HSPA_ITEMS)),
         control(EDGE_ITEM_SELECT_REQUEST, selectItems(EDGE_ITEMS)),
         control(CDMA_ITEM_SELECT_REQUEST, selectItems(CDMA_ITEMS))

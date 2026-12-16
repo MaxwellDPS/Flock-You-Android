@@ -165,6 +165,6 @@ class CellInfoFormatTest {
     @Test
     fun `shannon signalling counts by family`() {
         val stats = com.flockyou.shannon.ShannonDiagStatistics(lteNasPdus = 6, nrNasPdus = 6, gsmUmtsPdus = 0)
-        assertEquals("LTE 6 · 5G 6 · 2G/3G 0", shannonPduCountsText(stats))
+        assertEquals("LTE 6 · 5G 6 · 2G/3G 0 · LTE RRC 0", shannonPduCountsText(stats))
     }
 }

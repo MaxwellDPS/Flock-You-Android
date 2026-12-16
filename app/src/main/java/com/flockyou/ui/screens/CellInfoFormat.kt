@@ -500,9 +500,9 @@ internal fun ShannonSeverity.toThreatLevel(): ThreatLevel = when (this) {
 }
 
 /** "1 anomaly" / "3 anomalies" / "No anomalies". */
-/** "LTE 6 · 5G 6 · 2G/3G 0": signalling messages unwrapped from the modem's records, by family. */
+/** "LTE 6 · 5G 6 · 2G/3G 0 · LTE RRC 26": signalling messages unwrapped from the modem's records, by family. */
 internal fun shannonPduCountsText(stats: com.flockyou.shannon.ShannonDiagStatistics): String =
-    "LTE ${stats.lteNasPdus} · 5G ${stats.nrNasPdus} · 2G/3G ${stats.gsmUmtsPdus}"
+    "LTE ${stats.lteNasPdus} · 5G ${stats.nrNasPdus} · 2G/3G ${stats.gsmUmtsPdus} · LTE RRC ${stats.lteRrcPdus}"
 
 /**
  * Age of the last signalling message. A long gap is normal on an idle, registered phone;

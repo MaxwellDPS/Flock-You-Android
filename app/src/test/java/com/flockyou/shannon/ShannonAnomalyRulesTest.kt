@@ -211,6 +211,45 @@ class ShannonAnomalyRulesTest {
         assertEquals("Service reject #9, plain", ShannonAnomalyRules.summary(reject(NasSignalingEvent.REJECT_SERVICE, 9, 1L)))
     }
 
+    // ---- LTE RRC
+
+    private fun redirect(cause: String?, at: Long = 1_000L) =
+        NasSignalingEvent.Forced2gRedirect(0L, at, "LTE/4G", isDownlink = true, releaseCause = cause)
+
+    @Test
+    fun `redirect to 2G is high, medium when marked as call fallback`() {
+        val forced = one(redirect("other"))
+        assertEquals(ShannonAnomalyType.FORCED_2G, forced.type)
+        assertEquals(ShannonSeverity.HIGH, forced.severity)
+        assertEquals("other", forced.details["releaseCause"])
+
+        val fallback = one(redirect(com.flockyou.shannon.sdm.LteRrcParser.RELEASE_CAUSE_CS_FALLBACK))
+        assertEquals(ShannonSeverity.MEDIUM, fallback.severity)
+        assertEquals(ShannonSeverity.HIGH, one(redirect(null)).severity)
+    }
+
+    @Test
+    fun `redirect to 2G releases a held IMSI request at its full rating`() {
+        eval(identity(IdentityType.IMSI, at = 10_000L))
+        val found = eval(redirect("other", at = 11_000L))
+        assertEquals(listOf(ShannonAnomalyType.IMSI_PAGING, ShannonAnomalyType.FORCED_2G), found.map { it.type })
+        assertEquals(ShannonSeverity.CRITICAL, found[0].severity)
+    }
+
+    @Test
+    fun `radio link null cipher is critical and says which layer`() {
+        val event = NasSignalingEvent.SecurityModeCommand(
+            0L, 1_000L, CipherAlgorithm.EEA0, IntegrityAlgorithm.EIA2, AuthType.LTE, isDownlink = true,
+            layer = com.flockyou.shannon.sdm.SecurityLayer.RRC
+        )
+        val anomaly = one(event)
+        assertEquals(ShannonAnomalyType.NULL_CIPHER, anomaly.type)
+        assertEquals(ShannonSeverity.CRITICAL, anomaly.severity)
+        assertEquals("RRC", anomaly.details["layer"])
+        assertTrue(anomaly.description.contains("radio link"))
+        assertTrue(ShannonAnomalyRules.summary(event).startsWith("RRC security mode command"))
+    }
+
     @Test
     fun `null cipher stays critical at full confidence`() {
         val anomaly = one(smc(CipherAlgorithm.EEA0, IntegrityAlgorithm.EIA0))
