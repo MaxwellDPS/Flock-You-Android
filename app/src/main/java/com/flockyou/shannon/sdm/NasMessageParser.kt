@@ -703,6 +703,29 @@ sealed class NasSignalingEvent {
         val securityProtected: Boolean = false
     ) : NasSignalingEvent()
 
+    /**
+     * The LTE cell's system information ranks 2G or 3G at or above its own frequency, so
+     * idle phones move to the old technology on their own. See [LteRrcSysInfo].
+     */
+    data class LegacyReselectionPriority(
+        override val timestamp: Long,
+        override val wallClockMs: Long,
+        override val isDownlink: Boolean,
+        /** [LteRrcSysInfo.RAT_2G] or [LteRrcSysInfo.RAT_3G] */
+        val targetRat: String,
+        /** Highest reselection priority the cell gives that technology, 0 to 7 */
+        val legacyPriority: Int,
+        /** The cell's priority for its own frequency, 0 to 7 */
+        val servingPriority: Int
+    ) : NasSignalingEvent()
+
+    /** The LTE cell's SIB1 schedules no SIB3: it broadcasts no reselection settings. */
+    data class NoReselectionInfo(
+        override val timestamp: Long,
+        override val wallClockMs: Long,
+        override val isDownlink: Boolean
+    ) : NasSignalingEvent()
+
     companion object {
         const val REJECT_ATTACH = "ATTACH_REJECT"
         const val REJECT_SERVICE = "SERVICE_REJECT"

@@ -135,6 +135,36 @@ class LteRrcParserTest {
     }
 
     @Test
+    fun `system information and schema-decoded messages are routed by channel`() {
+        val p = LteRrcParser()
+        assertTrue(p.parseAll(record(3, 0, RrcVectors.named("si_sib3_p6"))).isEmpty())
+        val found = p.parseAll(record(3, 0, RrcVectors.named("si_sib7_p7"))).single()
+        assertTrue(found is NasSignalingEvent.LegacyReselectionPriority)
+        assertEquals(2L, p.bcchDlSchSeen)
+        // the same bytes on the dedicated channel are a different message
+        assertTrue(p.parseAll(record(4, 0, RrcVectors.named("si_sib7_p6"))).isEmpty())
+        assertTrue(p.parse(record(4, 0, RrcVectors.named("mob_r8_ho_geran"))) is NasSignalingEvent.Forced2gRedirect)
+        assertTrue(p.parse(record(4, 0, RrcVectors.named("rc_intra_eea0_eia2"))) is NasSignalingEvent.SecurityModeCommand)
+        assertTrue(p.parseAll(record(3, 1, RrcVectors.named("si_sib7_p2"))).isEmpty()) // uplink
+    }
+
+    @Test
+    fun `records are counted by channel and direction with the head of the first`() {
+        val p = LteRrcParser()
+        val release = hex("2c2221f0107e2300")
+        p.parseAll(record(4, 0, release))
+        p.parseAll(record(4, 0, hex("300000")))
+        p.parseAll(record(1, 0, hex("40112233")))
+        p.parseAll(record(4, 1, hex("2a00")))
+        assertEquals("1/0:1 4/0:2 4/1:1", p.channelSummary())
+        // header and one message byte only: nothing of a paging record's identities
+        assertEquals(
+            "1/0=0100040040 of 8 (length field 4); 4/0=040008002c of 12 (length field 8); 4/1=040102002a of 6 (length field 2)",
+            p.sampleSummary()
+        )
+    }
+
+    @Test
     fun `frames of another type are not RRC`() {
         val nas = SdmFrame(SdmFrameParser.GROUP_LTE, SdmFrameParser.LTE_NAS_EMM_MESSAGE, 0, 0L, hex("04000800") + hex("2c2221f0107e2300"))
         assertNull(parser.parse(nas))

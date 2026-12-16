@@ -4,6 +4,7 @@ import com.flockyou.shannon.sdm.AuthType
 import com.flockyou.shannon.sdm.IdentityType
 import com.flockyou.shannon.sdm.IntegrityAlgorithm
 import com.flockyou.shannon.sdm.LteRrcParser
+import com.flockyou.shannon.sdm.LteRrcSysInfo
 import com.flockyou.shannon.sdm.NasSignalingEvent
 import com.flockyou.shannon.sdm.SecurityLayer
 import java.util.UUID
@@ -113,6 +114,16 @@ class ShannonAnomalyRules(
             "Type 0 SMS is always reported"
         )
         is NasSignalingEvent.Forced2gRedirect -> redirectTo2g(event)
+        is NasSignalingEvent.LegacyReselectionPriority -> legacyPriority(event)
+        is NasSignalingEvent.NoReselectionInfo -> one(
+            anomaly(
+                event, ShannonAnomalyType.NO_RESELECTION_INFO, ShannonSeverity.LOW, 0.7f,
+                "The 4G cell's system information schedules no reselection settings (no SIB3). Real cells " +
+                    "broadcast them; a transmitter set up only to attract phones may not. Weak on its own: " +
+                    "look for it together with an identity request or a downgrade."
+            ),
+            "SIB1 schedules no SIB3"
+        )
         is NasSignalingEvent.AuthenticationRequest ->
             if (event.isRandValid && event.isAutnValid) none("RAND and AUTN look normal") else one(
                 anomaly(
@@ -127,6 +138,35 @@ class ShannonAnomalyRules(
                 ),
                 "all-zero or repeating RAND / AUTN"
             )
+    }
+
+    /**
+     * System information is broadcast to everyone, so this says something about the cell and
+     * nothing about what was done to this phone: a held IMSI request is left alone.
+     */
+    private fun legacyPriority(event: NasSignalingEvent.LegacyReselectionPriority): Verdict {
+        val to2g = event.targetRat == LteRrcSysInfo.RAT_2G
+        return one(
+            anomaly(
+                event, ShannonAnomalyType.LEGACY_PRIORITY,
+                if (to2g) ShannonSeverity.HIGH else ShannonSeverity.MEDIUM,
+                if (to2g) 0.85f else 0.8f,
+                "The 4G cell tells idle phones to prefer ${event.targetRat} over itself: reselection priority " +
+                    "${event.legacyPriority} for ${event.targetRat}, ${event.servingPriority} for its own frequency " +
+                    "(higher wins). Real networks rank 4G above older technologies. " +
+                    if (to2g) {
+                        "This moves phones to 2G, which has weak or no encryption, without any message addressed to them."
+                    } else {
+                        "3G still authenticates the network, so this is less serious than a move to 2G, but it is not a normal setting."
+                    },
+                mapOf(
+                    "targetRat" to event.targetRat,
+                    "legacyPriority" to event.legacyPriority.toString(),
+                    "servingPriority" to event.servingPriority.toString()
+                )
+            ),
+            "${event.targetRat} priority ${event.legacyPriority} is not below the cell's own ${event.servingPriority}"
+        )
     }
 
     private fun redirectTo2g(event: NasSignalingEvent.Forced2gRedirect): Verdict {
@@ -158,7 +198,8 @@ class ShannonAnomalyRules(
     }
 
     private fun securityMode(event: NasSignalingEvent.SecurityModeCommand): Verdict {
-        val radioLink = event.layer == SecurityLayer.RRC
+        val radioLink = event.layer != SecurityLayer.NAS
+        val where = if (event.layer == SecurityLayer.RRC_HANDOVER) "for the radio link after a handover (RRC)" else "for the radio link (RRC)"
         val details = mapOf(
             "cipher" to event.cipherAlgorithm.displayName,
             "integrity" to (event.integrityAlgorithm?.displayName ?: "N/A"),
@@ -170,14 +211,14 @@ class ShannonAnomalyRules(
             event.cipherAlgorithm.isNullCipher -> anomaly(
                 event, ShannonAnomalyType.NULL_CIPHER, ShannonSeverity.CRITICAL, 1.0f,
                 "Null cipher ${event.cipherAlgorithm.displayName} negotiated via ${event.authType.displayName}" +
-                    (if (radioLink) " for the radio link (RRC). " else ". ") +
+                    (if (radioLink) " $where. " else ". ") +
                     "All traffic is unencrypted and can be intercepted.",
                 details
             )
             integrity == IntegrityAlgorithm.EIA0 || integrity == IntegrityAlgorithm.NIA0 -> anomaly(
                 event, ShannonAnomalyType.NULL_INTEGRITY, ShannonSeverity.HIGH, 0.9f,
                 "No integrity protection (${integrity.displayName}) negotiated via ${event.authType.displayName}" +
-                    (if (radioLink) " for the radio link (RRC), " else ", ") +
+                    (if (radioLink) " $where, " else ", ") +
                     "with cipher ${event.cipherAlgorithm.displayName}. Network signalling on this " +
                     "connection can be forged.",
                 details
@@ -370,7 +411,13 @@ class ShannonAnomalyRules(
                     ", ${if (event.securityProtected) "protected" else "plain"}"
             is NasSignalingEvent.SilentSms -> "Type 0 (silent) SMS"
             is NasSignalingEvent.Forced2gRedirect ->
-                "Release with redirect to 2G from ${event.sourceRat}, cause ${event.releaseCause ?: "unknown"}"
+                when (event.releaseCause) {
+                    "handover", "cellChangeOrder" -> "Handover to 2G from ${event.sourceRat} (${event.releaseCause})"
+                    else -> "Release with redirect to 2G from ${event.sourceRat}, cause ${event.releaseCause ?: "unknown"}"
+                }
+            is NasSignalingEvent.LegacyReselectionPriority ->
+                "System information: ${event.targetRat} priority ${event.legacyPriority}, own frequency ${event.servingPriority}"
+            is NasSignalingEvent.NoReselectionInfo -> "System information: SIB1 schedules no SIB3"
             is NasSignalingEvent.AuthenticationRequest ->
                 "Authentication request with unusual parameters, ${event.authType.displayName}"
         }

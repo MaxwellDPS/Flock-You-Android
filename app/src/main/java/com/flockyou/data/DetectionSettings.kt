@@ -55,7 +55,7 @@ enum class CellularPattern(val displayName: String, val description: String, val
     SDM_NULL_CIPHER("SDM Null Cipher", "Modem-level: the network switched encryption or integrity protection off", true),
     SDM_IMSI_PAGING("SDM Identity Request", "Modem-level: the network asked for the IMSI, or for the IMEI before encryption", true),
     SDM_SILENT_SMS("SDM Silent SMS", "Modem-level silent SMS (Type 0) detection", true),
-    SDM_FORCED_2G("SDM Forced 2G", "Modem-level: the network released a 4G connection with a redirect to 2G", true),
+    SDM_FORCED_2G("SDM Forced 2G", "Modem-level: the network redirected or handed a 4G connection over to 2G, or the cell ranks 2G/3G above 4G", true),
     SDM_AUTH_ANOMALY("SDM Auth Anomaly", "Modem-level authentication parameter anomaly", true)
 }
 
