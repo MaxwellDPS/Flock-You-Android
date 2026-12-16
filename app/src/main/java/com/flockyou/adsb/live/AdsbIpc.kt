@@ -11,14 +11,18 @@ object AdsbIpc {
     const val MAX_JSON_CHARS = 128_000
     /** Aircraft kept when a payload was still refused as too large. */
     const val TRUNCATED_AIRCRAFT = 10
+    /** Trail points kept per aircraft when the full trails do not fit. */
+    const val SHORT_TRAIL_POINTS = 8
 
     fun json(snapshot: AdsbLiveSnapshot, truncated: Boolean, toJson: (Any) -> String): String {
         var current = if (truncated) {
             snapshot.copy(aircraft = snapshot.aircraft.take(TRUNCATED_AIRCRAFT).map { it.copy(trail = emptyList()) })
         } else snapshot
         var json = toJson(current)
-        if (json.length > MAX_JSON_CHARS) {
-            current = current.copy(aircraft = current.aircraft.map { it.copy(trail = emptyList()) })
+        // Too large: shorten the trails (the newest points are kept), then drop them
+        for (points in intArrayOf(SHORT_TRAIL_POINTS, 0)) {
+            if (json.length <= MAX_JSON_CHARS) break
+            current = current.copy(aircraft = current.aircraft.map { it.copy(trail = it.trail.takeLast(points * 2)) })
             json = toJson(current)
         }
         while (json.length > MAX_JSON_CHARS && current.aircraft.isNotEmpty()) {

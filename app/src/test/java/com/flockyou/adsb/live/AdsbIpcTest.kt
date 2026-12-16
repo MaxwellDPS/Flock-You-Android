@@ -31,8 +31,10 @@ class AdsbIpcTest {
         val json = AdsbIpc.json(snapshot, truncated = false, toJson = gson::toJson)
         assertTrue(json.length <= AdsbIpc.MAX_JSON_CHARS)
         val back = AdsbIpc.sanitised(gson.fromJson(json, AdsbLiveSnapshot::class.java))
-        assertTrue(back.aircraft.isNotEmpty())
-        assertTrue(back.aircraft.all { it.trail.isEmpty() })
+        // Trails are shortened before any aircraft is dropped
+        assertEquals(300, back.aircraft.size)
+        assertTrue(back.aircraft.all { it.trail.size == AdsbIpc.SHORT_TRAIL_POINTS * 2 })
+        assertEquals(snapshot.aircraft[0].trail.takeLast(AdsbIpc.SHORT_TRAIL_POINTS * 2), back.aircraft[0].trail)
         assertEquals(300, back.heard)
     }
 

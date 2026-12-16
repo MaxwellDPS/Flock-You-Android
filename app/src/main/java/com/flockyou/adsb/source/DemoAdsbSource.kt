@@ -118,9 +118,12 @@ class DemoAdsbSource(
             val inbound = (Math.toDegrees(Math.atan2(-f.east, -f.north)) + 360.0) % 360.0
             f.trackDeg = inbound
         }
-        f.altitudeFt = f.altitudeFt?.let { altitude ->
-            val next = altitude + (f.verticalRateFpm * dtS / 60.0).toInt()
-            if (next < 3_000) 12_500 else next
+        // A descending flight starts again from the top; level flights keep their altitude
+        if (f.verticalRateFpm != 0) {
+            f.altitudeFt = f.altitudeFt?.let { altitude ->
+                val next = altitude + (f.verticalRateFpm * dtS / 60.0).toInt()
+                if (next < 3_000) 12_500 else next
+            }
         }
     }
 
