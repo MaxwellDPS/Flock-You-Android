@@ -31,5 +31,7 @@
     <color name="map_known_camera">#546E7A</color>
     <color name="map_remote_id_drone">#6A1B9A</color>
     <color name="map_remote_id_operator">#00838F</color>
+    <color name="map_adsb_aircraft">#1565C0</color>
+    <color name="map_adsb_ground">#6D4C41</color>
     <color name="map_marker_outline">#FFFFFF</color>
 </resources>

@@ -174,6 +174,8 @@ Update its preview card in the same change, then run `python3 scripts/design_tok
 | `DetectionDetailScreen`, `DetectionDetailHeader`, `DetectionDetailBottomBar` | `pattern-detection-detail.html` |
 | `NearbyDevicesScreen`, `NearbyDeviceRow` | `pattern-nearby.html` |
 | `DronesScreen`, `DronesPanels`, `DroneReplayPanel` | `pattern-drones-map.html` |
+| Aircraft map layer and sheet (planned `AdsbLiveMapLayer`, `MapAdsbLayer`; the cards are the design target) | `pattern-aircraft-map.html`, `pattern-aircraft-sheet.html` |
+| Aircraft receiver settings page and status (planned) | `pattern-aircraft-receiver.html` |
 | `FindingCard` | `component-finding-card.html` |
 | `StatusChip` / `StatusTone`, `SubsystemIndicator`, `StatusCard`, `SignalIndicator`, `SubsystemStatus.presentation()` | `component-status-indicators.html` |
 | `KeyValueRow` | `component-key-value-row.html` |

@@ -1,0 +1,135 @@
+<!-- card
+group: Patterns
+title: Screen pattern: aircraft receiver
+description: Design target, not built yet (docs/ADSB_RECEIVER.md, phase 2). The Settings page of the USB aircraft receiver (planned data/AdsbSettings.kt and a page under ui/screens/settings/) and the receiver status card with every state the subsystem reports. Built from SettingsGroup, SwitchRow, SliderRow and StatusChip.
+height: 3940
+-->
+<p class="ds-label">Settings &gt; Aircraft receiver - switched on and receiving</p>
+<div class="phone">
+  <div class="appbar nav"><span class="icon-btn" role="img" aria-label="Back">{{icon:arrow_back}}</span><span class="grow">Aircraft receiver</span></div>
+  <div class="screen" style="gap:var(--fy-space-md)">
+    <div class="card pad stack">
+      <div class="row wrap" style="gap:var(--fy-space-sm)"><span class="row" style="color:var(--fy-primary)">{{icon:usb}}</span><span class="t-title-small grow">USB receiver</span><span class="chip tone-active"><span class="chip-dot"></span>Receiving</span></div>
+      <div>
+        <div class="kv t-body-small"><span>Aircraft heard</span><span class="t-data-medium">7</span></div>
+        <div class="kv t-body-small"><span>On the map</span><span class="t-data-medium">5</span></div>
+        <div class="kv t-body-small"><span>Sent no position</span><span class="t-data-medium">2</span></div>
+        <div class="kv t-body-small"><span>Messages received</span><span class="t-data-medium">1,284</span></div>
+        <div class="kv t-body-small"><span>Last message</span><span class="t-data-medium">1 s ago</span></div>
+      </div>
+    </div>
+    <div>
+      <div class="section-header">Receiver</div>
+      <div class="settings-group">
+        <div class="settings-row" role="switch" aria-checked="true">{{icon:flight}}<div class="grow"><div class="title">Receive aircraft</div><div class="subtitle">Listens for aircraft broadcasts (ADS-B on 1090 MHz) with an RTL-SDR stick on the USB-C port. Off unless you turn it on; no protection level changes it.</div></div><span class="switch on"></span></div>
+        <div class="settings-divider"></div>
+        <div class="settings-row"><span class="muted row">{{icon:info_outline}}</span><div class="grow"><div class="subtitle">The stick draws about 300 mA from the phone while it runs. Expect the battery to drain noticeably faster.</div></div></div>
+        <div class="settings-divider"></div>
+        <div style="padding:var(--fy-space-md) var(--fy-space-lg)">
+          <div class="row between wrap"><span class="t-title-small">Receiver gain</span><span class="t-data-small muted">Highest (default)</span></div>
+          <div class="slider" role="slider" aria-label="Receiver gain" aria-valuetext="Highest, default"><div class="track"><div class="fill" style="width:100%"></div><div class="thumb" style="left:100%"></div></div></div>
+          <div class="slider-labels t-body-small"><span>Lower</span><span>Highest</span></div>
+          <div class="t-body-small muted" style="margin-top:var(--fy-space-xs)">Highest hears the most. Lower it only if aircraft close to you stop showing up.</div>
+        </div>
+      </div>
+    </div>
+    <div>
+      <div class="section-header">Map</div>
+      <div class="settings-group">
+        <div class="settings-row" role="switch" aria-checked="true">{{icon:map}}<div class="grow"><div class="title">Show aircraft on map</div><div class="subtitle">Draws every aircraft heard on the Map tab. Aircraft are not saved to your detections unless one is flagged.</div></div><span class="switch on"></span></div>
+        <div class="settings-divider"></div>
+        <div class="settings-row" role="switch" aria-checked="true">{{icon:location}}<div class="grow"><div class="title">Limit range</div><div class="subtitle">Only show aircraft within 50 km of you</div></div><span class="switch on"></span></div>
+        <div style="padding:0 var(--fy-space-lg) var(--fy-space-md)">
+          <div class="slider" role="slider" aria-label="Range limit" aria-valuetext="50 kilometres"><div class="track"><div class="fill" style="width:20%"></div><div class="thumb" style="left:20%"></div></div></div>
+          <div class="slider-labels t-body-small"><span>10 km</span><span>400 km</span></div>
+          <div class="t-body-small muted" style="margin-top:var(--fy-space-xs)">Uses your location on this phone only; it is never stored with an aircraft. Aircraft that sent no position stay in the list. Without a location fix, every aircraft is shown.</div>
+        </div>
+      </div>
+    </div>
+    <div class="card pad stack">
+      <div class="t-title-small">What this can and cannot see</div>
+      <div class="t-body-medium">Shows only aircraft that broadcast ADS-B on 1090 MHz. An empty map does not mean an empty sky.</div>
+      <div class="t-body-small muted">Aircraft without ADS-B, and those on the 978 MHz system used by many light aircraft and helicopters in the US, are not heard at all.</div>
+      <div class="t-body-small muted">Receive only: the phone never transmits for this, and no aircraft data leaves the device. Nothing is looked up online.</div>
+    </div>
+    <div class="card"><div class="row" style="gap:var(--fy-space-md);min-height:var(--fy-size-touch-target);padding:var(--fy-space-sm) var(--fy-space-lg)"><span class="muted row">{{icon:tune}}</span><div class="grow t-title-small">Technical details</div><span class="t-label-small muted" style="background:var(--fy-surface-variant);border-radius:var(--fy-radius-xs);padding:var(--fy-space-xxs) var(--fy-space-xs)">ADVANCED</span><span class="muted row">{{icon:expand_more}}</span></div></div>
+  </div>
+</div>
+<p class="ds-label">Receiver status card - every state, a word plus a tone, and what to do next</p>
+<div class="stack">
+  <div class="card pad stack">
+    <div class="row wrap" style="gap:var(--fy-space-sm)"><span class="muted row">{{icon:usb}}</span><span class="t-title-small grow">USB receiver</span><span class="chip tone-inactive"><span class="chip-dot"></span>Off</span></div>
+    <div class="t-body-small muted">The aircraft receiver is switched off. Nothing is read from USB.</div>
+  </div>
+  <div class="card pad stack">
+    <div class="row wrap" style="gap:var(--fy-space-sm)"><span class="muted row">{{icon:usb}}</span><span class="t-title-small grow">USB receiver</span><span class="chip tone-warning"><span class="chip-dot"></span>No receiver attached</span></div>
+    <div class="t-body-small muted">Plug an RTL-SDR stick into the USB-C port. Receiving starts by itself.</div>
+  </div>
+  <div class="card pad stack">
+    <div class="row wrap" style="gap:var(--fy-space-sm)"><span class="muted row">{{icon:usb}}</span><span class="t-title-small grow">USB receiver</span><span class="chip tone-warning"><span class="chip-dot"></span>USB permission needed</span></div>
+    <div class="t-body-small muted">Android asks before an app may use a USB device. Flock You only reads from the stick.</div>
+    <div><span class="btn filled" style="min-height:var(--fy-size-touch-target)">Allow USB access</span></div>
+  </div>
+  <div class="card pad stack">
+    <div class="row wrap" style="gap:var(--fy-space-sm)"><span class="row" style="color:var(--fy-primary)">{{icon:usb}}</span><span class="t-title-small grow">USB receiver</span><span class="chip tone-active"><span class="chip-dot"></span>Receiving</span></div>
+    <div>
+      <div class="kv t-body-small"><span>Aircraft heard</span><span class="t-data-medium">7</span></div>
+      <div class="kv t-body-small"><span>On the map</span><span class="t-data-medium">5</span></div>
+      <div class="kv t-body-small"><span>Sent no position</span><span class="t-data-medium">2</span></div>
+      <div class="kv t-body-small"><span>Heard once or twice, held back</span><span class="t-data-medium">2</span></div>
+      <div class="kv t-body-small"><span>Messages received</span><span class="t-data-medium">1,284</span></div>
+      <div class="kv t-body-small"><span>Last message</span><span class="t-data-medium">1 s ago</span></div>
+      <div class="kv t-body-small"><span>Receiving for</span><span class="t-data-medium">12 min</span></div>
+    </div>
+  </div>
+  <div class="card pad stack">
+    <div class="row wrap" style="gap:var(--fy-space-sm)"><span class="row" style="color:var(--fy-primary)">{{icon:usb}}</span><span class="t-title-small grow">USB receiver</span><span class="chip tone-active"><span class="chip-dot"></span>Receiving</span></div>
+    <div class="t-body-medium">No aircraft heard yet.</div>
+    <div class="t-body-small muted">That can mean none in range that broadcast ADS-B, or poor reception. Try near a window or outside, with the antenna upright.</div>
+    <div>
+      <div class="kv t-body-small"><span>Messages received</span><span class="t-data-medium">0</span></div>
+      <div class="kv t-body-small"><span>Receiving for</span><span class="t-data-medium">2 min</span></div>
+    </div>
+  </div>
+  <div class="card pad stack">
+    <div class="row wrap" style="gap:var(--fy-space-sm)"><span class="row tone-error c">{{icon:usb}}</span><span class="t-title-small grow">USB receiver</span><span class="chip tone-error"><span class="chip-dot"></span>Receiver error</span></div>
+    <div class="t-body-small muted">The stick stopped answering. Unplug it, plug it in again, then try again.</div>
+    <div><span class="btn outlined" style="min-height:var(--fy-size-touch-target)">{{icon:refresh}}Try again</span></div>
+    <div class="t-body-small muted">Advanced mode adds the error text as reported, for example:</div>
+    <div class="inset" style="margin-top:0">USB read failed (example text)</div>
+  </div>
+</div>
+<p class="ds-label">The same words elsewhere - the Settings hub row and the map's title pill</p>
+<div class="stack">
+  <div class="settings-group">
+    <div class="settings-row">{{icon:flight}}<div class="grow"><div class="title">Aircraft receiver</div><div class="subtitle">Receiving &middot; 7 aircraft heard</div></div><span class="trail">{{icon:chevron_right}}</span></div>
+    <div class="settings-divider"></div>
+    <div class="settings-row">{{icon:flight}}<div class="grow"><div class="title">Aircraft receiver</div><div class="subtitle">On &middot; USB permission needed</div></div><span class="trail">{{icon:chevron_right}}</span></div>
+    <div class="settings-divider"></div>
+    <div class="settings-row">{{icon:flight}}<div class="grow"><div class="title">Aircraft receiver</div><div class="subtitle">Off</div></div><span class="trail">{{icon:chevron_right}}</span></div>
+  </div>
+  <div class="row wrap" style="gap:var(--fy-space-sm)">
+    <span class="map-chrome row t-title-medium" style="gap:var(--fy-space-sm);padding:var(--fy-space-xs) var(--fy-space-lg)">Map <span class="chip tone-warning"><span class="chip-dot"></span>No receiver attached</span></span>
+    <span class="map-chrome row t-title-medium" style="gap:var(--fy-space-sm);padding:var(--fy-space-xs) var(--fy-space-lg)">Map <span class="chip tone-error"><span class="chip-dot"></span>Receiver error</span></span>
+  </div>
+</div>
+<h3 class="ds-sub">States</h3>
+<table class="tok compact"><thead><tr><th>State</th><th>Tone</th><th>Text</th><th>Action</th></tr></thead><tbody>
+  <tr><td>Off</td><td><code>INACTIVE</code></td><td>switched off, nothing read from USB</td><td>none (the switch is on the same page)</td></tr>
+  <tr><td>No receiver attached</td><td><code>WARNING</code></td><td>plug in a stick; starts by itself</td><td>none</td></tr>
+  <tr><td>USB permission needed</td><td><code>WARNING</code></td><td>why Android asks, and that the app only reads</td><td>"Allow USB access" opens the normal Android USB dialog; never asked at composition time</td></tr>
+  <tr><td>Receiving</td><td><code>ACTIVE</code></td><td>counters; "No aircraft heard yet" with a reception hint while the count is 0</td><td>none</td></tr>
+  <tr><td>Receiver error</td><td><code>ERROR</code></td><td>what happened in plain words, what to try</td><td>"Try again"; advanced mode adds the raw error</td></tr>
+</tbody></table>
+<h3 class="ds-sub">Rules</h3>
+<table class="tok compact"><tbody>
+  <tr><td>Page</td><td>a Settings page from the hub (<code>SettingsNavRow</code>, subtitle = state and count), with a <code>SettingsSearchEntry</code>. Row and page are absent when <code>OEM_FEATURE_ADSB_ENABLED</code> is off</td></tr>
+  <tr><td>Rows</td><td>the shared set only: <code>SettingsGroup</code>, <code>SwitchRow</code>, <code>SliderRow</code>. Switches move at once; sliders keep local state and save on release</td></tr>
+  <tr><td>Default</td><td>off, and in no preset. Turning it on does not ask for confirmation; the battery cost is stated on the page before the switch is used</td></tr>
+  <tr><td>Gain</td><td>default is the highest step (the demodulator expects gain near maximum, AGC off). Simple mode shows "Highest" / "Lower"; advanced mode adds the value the tuner reports</td></tr>
+  <tr><td>Range limit</td><td>optional, off by default; filters what is drawn and listed, not what is received, and never hides an aircraft that is a detection</td></tr>
+  <tr><td>Counters</td><td>"Aircraft heard" = on the map + sent no position. Aircraft heard only once or twice are counted apart as held back</td></tr>
+  <tr><td>Status words</td><td>the chip always carries the word; the same words appear in the hub subtitle and the map's title pill</td></tr>
+  <tr><td>Technical details</td><td>advanced only, collapsed: tuner, sample rate (2.0 Msps), centre frequency (1090 MHz), gain value, message counts by kind, then <code>RawFieldsSection</code> of the subsystem status</td></tr>
+  <tr><td>Privacy</td><td>receive only, no network, no online lookup; the phone's location is a reference and is never stored with an aircraft</td></tr>
+</tbody></table>

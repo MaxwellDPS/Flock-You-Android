@@ -84,6 +84,8 @@ object DesignTokens {
         const val mapKnownCamera: Long = 0xFF546E7A
         const val mapRemoteIdDrone: Long = 0xFF6A1B9A
         const val mapRemoteIdOperator: Long = 0xFF00838F
+        const val mapAdsbAircraft: Long = 0xFF1565C0
+        const val mapAdsbGround: Long = 0xFF6D4C41
         const val mapMarkerOutline: Long = 0xFFFFFFFF
     }
 
@@ -162,6 +164,8 @@ object DesignTokens {
         const val mapKnownCamera: Long = 0xFF546E7A
         const val mapRemoteIdDrone: Long = 0xFF6A1B9A
         const val mapRemoteIdOperator: Long = 0xFF00838F
+        const val mapAdsbAircraft: Long = 0xFF1565C0
+        const val mapAdsbGround: Long = 0xFF6D4C41
         const val mapMarkerOutline: Long = 0xFFFFFFFF
     }
 
