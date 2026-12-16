@@ -500,17 +500,71 @@ The displayed score for these types is derived from the severity: CRITICAL 95, H
 
 ### 2.10 Shannon Modem Diagnostics (OEM Only)
 
-`shannon/ShannonDiagMonitor.kt` reads the Samsung Shannon modem diagnostic interface (`/dev/umts_dm0`, SDM framing) on devices where `ShannonCapabilityDetector` finds it accessible (Shannon modems in Tensor Pixels and Exynos devices; needs root or an OEM SELinux policy). It starts an SDM session limited to NAS / layer-3 signalling and converts security-relevant events into detections with `DetectionSource.SHANNON_SDM`. It does not run when cellular monitoring is disabled or when the `SHANNON_DIAG_ENABLED` feature flag is off.
+`shannon/ShannonDiagMonitor.kt` reads the Samsung Shannon modem diagnostic interface (`/dev/umts_dm0`, SDM framing) on devices where `ShannonCapabilityDetector` finds it accessible (Shannon modems in Tensor Pixels and Exynos devices; needs root or an OEM SELinux policy). It starts an SDM session limited to signalling records and converts security-relevant messages into detections with `DetectionSource.SHANNON_SDM`. It does not run when cellular monitoring is disabled or when the `SHANNON_DIAG_ENABLED` feature flag is off. Everything is decoded on the device; nothing is sent anywhere.
+
+This is the only source in the app that sees the signalling messages themselves. The other methods in this chapter infer an attack from what Android reports about the serving cell.
+
+#### What is read
+
+| SDM record | Content | Decoder | Used for |
+|---|---|---|---|
+| Common `0x03`, `0x06` | 2G/3G layer-3 signalling | `NasMessageParser` | Identity requests, cipher mode, rejects, silent SMS |
+| LTE `0x5A` | 4G NAS messages | `NasMessageParser` | Security mode command, identity request, authentication request, rejects, detach, the phone's own security mode complete |
+| Common `0x09` | 5G NAS messages | `NasMessageParser` | Same as 4G NAS, for 5G standalone |
+| LTE `0x52` | 4G RRC messages | `LteRrcParser`, `LteRrcSysInfo`, `UperDecoder` | Release with redirect, radio-link security mode, handover security, handover to 2G, broadcast reselection priorities |
+| Common `0x08` | 5G RRC messages | `RecordSampler` (counted and sampled only) | Not decoded yet, see Limits below |
+
+The 4G RRC record is `channel (1 byte) | direction (1 byte, 0 = downlink) | length (2 bytes, little endian) | PDU`, with channel 0 CCCH, 1 PCCH, 2 BCCH-BCH, 3 BCCH-DL-SCH, 4 DCCH. The layout comes from the SCAT project's Shannon parser and was confirmed on a Pixel 9 Pro XL (Exynos 5400) on a live network in December 2026: every channel carried messages of the expected kind and size, and all system information and DCCH messages that the decoder was given decoded.
+
+RRC messages are ASN.1 unaligned PER. `UperDecoder` is a small schema-driven decoder; its schema (`lte_rrc_schema.json`) is generated from the 3GPP TS 36.331 definitions by `tools/rrc_schema/gen_rrc_schema.py`, which also writes test vectors encoded by an independent encoder (pycrate). The decoder reads only the messages and fields the rules use and skips the rest.
+
+#### Rules
+
+`shannon/ShannonAnomalyRules.kt` judges each message by what came before and after it. Severity and confidence are fixed per rule:
+
+| What the modem saw | Shannon anomaly | Severity, confidence |
+|---|---|---|
+| Null cipher (EEA0 / NEA0 / A5/0) in a security mode command: NAS, 4G radio link (RRC), or the security configuration of a 4G handover | `NULL_CIPHER` | CRITICAL, 1.0 |
+| Null integrity (EIA0 / NIA0) with a real cipher, same three places | `NULL_INTEGRITY` | HIGH, 0.9 |
+| IMSI requested in a message with a NAS security header (after authentication) | `IMSI_PAGING` | CRITICAL, 0.95 |
+| IMSI requested in a plain message on 2G/3G, or on 4G with no secured connection following within 15 s, or followed by a second request, a null cipher, a reject or a redirect to 2G | `IMSI_PAGING` | CRITICAL, 0.85 |
+| IMSI requested in a plain message on 4G, and the phone's own security mode complete follows within 15 s | `IMSI_PAGING` | LOW, 0.9 |
+| IMSI requested and, within 30 s, the connection refused or ended (attach / TAU / service / location updating reject, network detach). Reported in addition to the request. Attach reject cause #8 is left out: that is what a SIM without service gets | `IMSI_PAGING` | HIGH, 0.9 |
+| IMEI / IMEISV requested on 4G or 5G before security was set up | `DEVICE_IDENTITY_REQUEST` | LOW, 0.9 |
+| 4G connection released with a redirect to 2G, or 4G handover / cell change order to 2G | `FORCED_2G` | HIGH, 0.85; MEDIUM, 0.85 when the network marks it as fallback for a voice call |
+| 4G cell broadcasts a reselection priority for 2G that is not below its own (SIB3 against SIB7) | `LEGACY_PRIORITY` | HIGH, 0.85 |
+| Same for 3G (SIB3 against SIB6) | `LEGACY_PRIORITY` | MEDIUM, 0.8 |
+| 4G cell's SIB1 schedules no SIB3 at all | `NO_RESELECTION_INFO` | LOW, 0.7 |
+| Silent SMS (type 0) | `SILENT_SMS` | HIGH, 0.85 |
+| Authentication request with an all-zero or repeating RAND / AUTN | `AUTH_ANOMALY` | MEDIUM, 0.6 |
+
+A reject or detach with no IMSI request before it is not an anomaly here; the same causes reach the app through `onRegistrationFailed` and are rated there (section 2.9).
+
+**The one lowered case.** A plain IMSI request on 4G is what a real network sends when it cannot resolve the phone's temporary identity: after long flight mode, a SIM swap, a change of network. It is rated LOW instead of CRITICAL only when the phone's own SECURITY MODE COMPLETE follows within 15 seconds. The phone sends that message only after it has checked the network's integrity code with the key derived from its SIM, which a fake base station does not have. Nothing the network sends can lower the rating. The alert is held until the outcome is known, at most 15 seconds. What stays possible, and is reported LOW rather than hidden, is a relay that passes the phone's authentication through to the real network; no observer of signalling alone can tell that apart.
+
+**Broadcast rules.** Reselection priorities (TS 36.304, 5.2.4.1) tell idle phones which technology to prefer, higher wins. Real networks rank 4G above 2G and 3G. A cell that does not is moving phones down without sending any message addressed to them, which the downgrade checks that watch for a redirect do not see. System information is broadcast to everyone, so these two rules say something about the cell and not about what was done to this phone; they are reported once per cell and technology.
+
+#### Mapping to detections
 
 | Shannon anomaly | Detection method | Settings pattern |
 |---|---|---|
-| `NULL_CIPHER` | `SDM_NULL_CIPHER_DETECTED` | `SDM_NULL_CIPHER` |
-| `IMSI_PAGING` | `SDM_IMSI_PAGING_DETECTED` | `SDM_IMSI_PAGING` |
+| `NULL_CIPHER`, `NULL_INTEGRITY` | `SDM_NULL_CIPHER_DETECTED` | `SDM_NULL_CIPHER` |
+| `IMSI_PAGING`, `DEVICE_IDENTITY_REQUEST` | `SDM_IMSI_PAGING_DETECTED` | `SDM_IMSI_PAGING` |
 | `SILENT_SMS` | `SDM_SILENT_SMS_DETECTED` | `SDM_SILENT_SMS` |
-| `FORCED_2G` | `SDM_FORCED_2G_DETECTED` | `SDM_FORCED_2G` |
+| `FORCED_2G`, `LEGACY_PRIORITY`, `NO_RESELECTION_INFO` | `SDM_FORCED_2G_DETECTED` | `SDM_FORCED_2G` |
 | `AUTH_ANOMALY` | `SDM_AUTHENTICATION_ANOMALY` | `SDM_AUTH_ANOMALY` |
 
 The threat score is the anomaly's confidence multiplied by 95 (CRITICAL), 85 (HIGH), 65 (MEDIUM) or 45 (LOW).
+
+In advanced mode the cellular screen lists the last decoded signalling messages with the rules' verdict on each, including the ones that were not an anomaly and why.
+
+#### Limits
+
+- **5G radio link (RRC) is not decoded.** The modem delivers the records (common item `0x08`), but their layout is not documented; the app counts and samples them so a decoder can be written. A reader for the 5G RRC security mode command exists (`NrRrcParser`) and is not connected yet. 5G NAS is decoded.
+- **Messages are timed by arrival.** The modem buffers records and the session is polled, so a message can reach the rules up to about 10 seconds after it was sent. The 15 s and 30 s windows above are measured on arrival times.
+- **Radio-link drops are not seen as such.** A catcher that takes the IMSI and simply stops transmitting produces no further message; the held IMSI request is then reported at its full rating when the 15 seconds run out.
+- **No SIB3** is weak evidence on its own and has only been checked against one real network (no false alert). Read it together with an identity request or a downgrade.
+- **Confirmed on a real network so far:** 5G standalone and 4G attach with normal ciphers (no alert), 4G RRC record layout, system-information decoding. The attack-side rules are covered by unit tests with encoded messages, not by a real catcher.
 
 ---
 
@@ -1179,6 +1233,7 @@ flowchart TB
 | **Legal intercept via carrier** | Wiretaps implemented at the carrier network level |
 | **IMSI catchers using valid credentials** | Devices with access to legitimate network keys |
 | **SS7 attacks** | Attacks on the telecom backbone, not local radio |
+| **Signalling content without a Shannon modem** | Identity requests, null ciphers and broadcast priorities are only visible through the modem diagnostic interface (section 2.10, OEM builds on Shannon modems). Other devices rely on the indirect methods |
 
 ### 7.2 False Positive Scenarios
 
@@ -1558,7 +1613,8 @@ If you believe you're being surveilled:
 | 1.5.0 | Update | Added quick return and oscillation pattern detection |
 | 1.6.0 | Update | Added comprehensive AI analysis prompt generation |
 | 1.7.0 | Update | Added enhanced IMSI score with LAC/TAC/CellID pattern analysis |
-| 1.8.0 | Current | Added Mermaid diagrams and visual documentation |
+| 1.8.0 | Update | Added Mermaid diagrams and visual documentation |
+| 1.9.0 | Current (app v0.1.19) | Shannon modem diagnostics: rules table, 4G RRC decoding (redirect and handover to 2G, radio-link and handover security, broadcast reselection priorities), plain-IMSI-request outcome rule |
 
 ### Detection Method Implementation Timeline
 
@@ -1572,6 +1628,7 @@ If you believe you're being surveilled:
 - **Unknown Cell in Familiar Area**: Initial release
 - **5G Grace Period Handling**: v1.3.0
 - **Pattern-based False Positive Reduction**: v1.5.0
+- **Shannon modem signalling rules (NAS, 4G RRC)**: v1.9.0
 
 ---
 
