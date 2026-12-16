@@ -6,6 +6,7 @@
  */
 
 #include "handlers.h"
+#include "passive/passive.h"
 #include <furi.h>
 #include <furi_hal_power.h>
 
@@ -51,6 +52,8 @@ static bool is_valid_message_type(uint8_t type) {
     case FlockMsgTypeSubGhzConfig:
     case FlockMsgTypeIrConfig:
     case FlockMsgTypeNrf24Config:
+    case FlockMsgTypeGpioLoopMeasure:
+    case FlockMsgTypeNfcVConfig:
     case FlockMsgTypeError:
         return true;
     default:
@@ -267,22 +270,14 @@ static void dispatch_message(FlockBridgeApp* app, FlockMessageHeader* header,
         flock_bridge_dispatch_probe(app, header->type, buffer, buffer_len);
         break;
 
-    // Passive Scan Configuration
-    case FlockMsgTypeSubGhzConfig: {
-        FlockSubGhzConfigPayload config_payload;
-        if (flock_protocol_parse_subghz_config(buffer, buffer_len, &config_payload)) {
-            FURI_LOG_I(TAG, "SubGHz Config: type=%u, freq=%lu, mod=%u",
-                config_payload.probe_type, config_payload.frequency, config_payload.modulation);
-        }
-        break;
-    }
-
+    // Passive listener configuration: always answered with PassiveStatus.
+    // Dispatched without app->mutex (see flock_bridge_process_rx).
+    case FlockMsgTypeSubGhzConfig:
     case FlockMsgTypeIrConfig:
-        FURI_LOG_I(TAG, "IR Config requested");
-        break;
-
     case FlockMsgTypeNrf24Config:
-        FURI_LOG_I(TAG, "NRF24 Config requested");
+    case FlockMsgTypeGpioLoopMeasure:
+    case FlockMsgTypeNfcVConfig:
+        flock_passive_handle_config(app, header->type, buffer, buffer_len);
         break;
 
     default:
@@ -449,7 +444,10 @@ static void flock_bridge_process_rx(
         // (and detections from now on) to it.
         flock_bridge_link_frame_received(app, source);
 
-        if (is_probe_message(header.type)) {
+        // Passive configs take the scheduler's radio control lock, which must
+        // never be waited for while holding app->mutex (a scanner worker that
+        // is being joined under that lock may be blocked on app->mutex).
+        if (is_probe_message(header.type) || flock_passive_is_config_message(header.type)) {
             furi_mutex_release(app->mutex);
             dispatch_message(app, &header, app->dispatch_frame, msg_size);
             furi_mutex_acquire(app->mutex, FuriWaitForever);

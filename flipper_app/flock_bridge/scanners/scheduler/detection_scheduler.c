@@ -62,6 +62,8 @@ void detection_scheduler_free(DetectionScheduler* scheduler) {
     if (scheduler->ir) ir_scanner_free(scheduler->ir);
     if (scheduler->nfc) flock_nfc_scanner_free(scheduler->nfc);
     if (scheduler->wifi) wifi_scanner_free(scheduler->wifi);
+    // After the Sub-GHz scanner: its worker held a pointer to the detector
+    if (scheduler->subghz_activity) subghz_activity_free(scheduler->subghz_activity);
     if (scheduler->mutex) furi_mutex_free(scheduler->mutex);
     if (scheduler->radio_ctl_mutex) furi_mutex_free(scheduler->radio_ctl_mutex);
 
@@ -289,7 +291,7 @@ uint32_t detection_scheduler_get_current_frequency(DetectionScheduler* scheduler
         return subghz_scanner_get_frequency(scheduler->subghz_internal);
     }
 
-    return SUBGHZ_FREQUENCIES[scheduler->subghz_frequency_index];
+    return sched_subghz_freq_at(scheduler, scheduler->subghz_frequency_index);
 }
 
 void detection_scheduler_set_frequency(
@@ -364,8 +366,10 @@ void detection_scheduler_pause_subghz(DetectionScheduler* scheduler, bool pause)
 
         if (scheduler->subghz_stopped_by_pause && !user_disabled && scheduler->subghz_internal &&
             !subghz_scanner_is_running(scheduler->subghz_internal)) {
-            uint32_t freq = SUBGHZ_FREQUENCIES[scheduler->subghz_frequency_index];
+            uint32_t freq = sched_subghz_freq_at(scheduler, scheduler->subghz_frequency_index);
             subghz_scanner_start(scheduler->subghz_internal, freq);
+            // A listener profile reopens its activity window on the scheduler thread
+            if (scheduler->subghz_profile) scheduler->subghz_profile_dirty = true;
         }
         scheduler->subghz_stopped_by_pause = false;
 
@@ -374,7 +378,7 @@ void detection_scheduler_pause_subghz(DetectionScheduler* scheduler, bool pause)
         // within a second anyway; doing it here avoids the gap.
         if (scheduler->ext_subghz_selected && !user_disabled && !scheduler->ext_subghz_rx_active &&
             scheduler->external_radio && external_radio_is_connected(scheduler->external_radio)) {
-            uint32_t freq = SUBGHZ_FREQUENCIES[scheduler->subghz_frequency_index];
+            uint32_t freq = sched_subghz_freq_at(scheduler, scheduler->subghz_frequency_index);
             uint8_t freq_cmd[4] = {
                 (freq >> 24) & 0xFF, (freq >> 16) & 0xFF, (freq >> 8) & 0xFF, freq & 0xFF};
             external_radio_send_command(
@@ -479,6 +483,108 @@ void detection_scheduler_set_user_enabled(
     furi_mutex_release(scheduler->radio_ctl_mutex);
 
     FURI_LOG_I(TAG, "User enables applied: subghz=%d ble=%d wifi=%d ir=%d", subghz, ble, wifi, ir);
+}
+
+// ============================================================================
+// Sub-GHz Listener Profile
+// ============================================================================
+// Only the request is recorded here (under radio_ctl_mutex); the scheduler
+// thread applies it (sched_apply_subghz_profile in sched_thread.c), so every
+// radio operation stays on that thread.
+
+SubGhzProfileSetResult detection_scheduler_set_subghz_profile(
+    DetectionScheduler* scheduler,
+    const SubGhzProfile* profile,
+    uint32_t frequency_override) {
+
+    if (!scheduler || !profile) return SubGhzProfileSetNotReady;
+
+    // A placeholder profile has no frequencies; an override supplies one
+    if (frequency_override == 0 && !subghz_profile_is_ready(profile)) {
+        return SubGhzProfileSetNotReady;
+    }
+    if (profile->mode == SubGhzProfileModeActivity && !subghz_activity_is_implemented()) {
+        return SubGhzProfileSetNotReady;
+    }
+
+    furi_mutex_acquire(scheduler->mutex, FuriWaitForever);
+    bool user_disabled = scheduler->user_disabled_subghz;
+    bool internal_selected = scheduler->config.radio_sources.subghz_source != RadioSourceExternal;
+    furi_mutex_release(scheduler->mutex);
+
+    SubGhzScanner* scanner = scheduler->subghz_internal;
+    if (!scheduler->running || !scheduler->config.enable_subghz || user_disabled ||
+        !internal_selected || !scanner) {
+        return SubGhzProfileSetNoRadio;
+    }
+
+    // At least one frequency must be tunable
+    bool tunable = false;
+    if (frequency_override != 0) {
+        tunable = subghz_profile_frequency_supported(frequency_override) &&
+                  subghz_scanner_frequency_allowed(scanner, frequency_override);
+    } else {
+        for (uint8_t i = 0; i < profile->frequency_count && !tunable; i++) {
+            tunable = subghz_profile_frequency_supported(profile->frequencies[i]) &&
+                      subghz_scanner_frequency_allowed(scanner, profile->frequencies[i]);
+        }
+    }
+    if (!tunable) return SubGhzProfileSetBadFrequency;
+
+    furi_mutex_acquire(scheduler->radio_ctl_mutex, FuriWaitForever);
+
+    if (profile->mode == SubGhzProfileModeActivity && !scheduler->subghz_activity) {
+        scheduler->subghz_activity = subghz_activity_alloc();
+        if (!scheduler->subghz_activity) {
+            furi_mutex_release(scheduler->radio_ctl_mutex);
+            FURI_LOG_E(TAG, "No memory for the Sub-GHz activity detector");
+            return SubGhzProfileSetNoRadio;
+        }
+    }
+
+    if (frequency_override != 0) {
+        // Own copy with a single-frequency list
+        scheduler->subghz_profile_storage = *profile;
+        scheduler->subghz_profile_override_freq = frequency_override;
+        scheduler->subghz_profile_storage.frequencies = &scheduler->subghz_profile_override_freq;
+        scheduler->subghz_profile_storage.frequency_count = 1;
+        scheduler->subghz_profile = &scheduler->subghz_profile_storage;
+    } else {
+        scheduler->subghz_profile = profile;
+    }
+    scheduler->subghz_frequency_index = 0;
+    scheduler->subghz_profile_dirty = true;
+
+    furi_mutex_release(scheduler->radio_ctl_mutex);
+
+    FURI_LOG_I(TAG, "Sub-GHz profile set: %s (type %u, %s, override %lu Hz)",
+        profile->name ? profile->name : "?", profile->probe_type,
+        profile->mode == SubGhzProfileModeActivity ? "activity" : "decode",
+        frequency_override);
+    return SubGhzProfileSetOk;
+}
+
+void detection_scheduler_clear_subghz_profile(DetectionScheduler* scheduler) {
+    if (!scheduler) return;
+
+    furi_mutex_acquire(scheduler->radio_ctl_mutex, FuriWaitForever);
+    if (scheduler->subghz_profile) {
+        scheduler->subghz_profile = NULL;
+        scheduler->subghz_frequency_index = 0;
+        scheduler->subghz_profile_dirty = true;
+        FURI_LOG_I(TAG, "Sub-GHz profile cleared: default hopping");
+    }
+    furi_mutex_release(scheduler->radio_ctl_mutex);
+}
+
+uint8_t detection_scheduler_get_subghz_profile_type(DetectionScheduler* scheduler) {
+    if (!scheduler) return FlockSubGhzProbeStop;
+
+    furi_mutex_acquire(scheduler->radio_ctl_mutex, FuriWaitForever);
+    uint8_t type = scheduler->subghz_profile ?
+        scheduler->subghz_profile->probe_type : (uint8_t)FlockSubGhzProbeStop;
+    furi_mutex_release(scheduler->radio_ctl_mutex);
+    return type;
 }
 
 // ============================================================================

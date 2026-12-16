@@ -26,6 +26,12 @@ SOURCES = \
 	handlers/probes/access/wiegand.c \
 	handlers/probes/access/magspoof.c \
 	handlers/probes/access/ibutton.c \
+	handlers/passive/passive.c \
+	handlers/passive/passive_subghz.c \
+	handlers/passive/passive_ir.c \
+	handlers/passive/passive_nrf24.c \
+	handlers/passive/passive_gpio.c \
+	handlers/passive/passive_nfc.c \
 	helpers/usb_cdc.c \
 	helpers/bt_serial.c \
 	helpers/wips_engine.c \
@@ -42,6 +48,9 @@ SOURCES = \
 	scanners/ble/ble_tracker_detect.c \
 	scanners/subghz/subghz_scanner.c \
 	scanners/subghz/subghz_decoder.c \
+	scanners/subghz/subghz_profiles.c \
+	scanners/subghz/subghz_activity.c \
+	scanners/subghz/protocols/flock_subghz_protocols.c \
 	scanners/wifi/wifi_scanner.c \
 	scanners/wifi/wifi_deauth_detect.c \
 	scanners/ir/ir_scanner.c \
@@ -51,6 +60,7 @@ HEADERS = \
 	flock_bridge_app.h \
 	handlers/handlers.h \
 	handlers/probes/probes.h \
+	handlers/passive/passive.h \
 	helpers/usb_cdc.h \
 	helpers/bt_serial.h \
 	helpers/wips_engine.h \
@@ -65,6 +75,9 @@ HEADERS = \
 	scanners/ble/ble_scanner_internal.h \
 	scanners/subghz/subghz_scanner.h \
 	scanners/subghz/subghz_internal.h \
+	scanners/subghz/subghz_profiles.h \
+	scanners/subghz/subghz_activity.h \
+	scanners/subghz/protocols/flock_subghz_protocols.h \
 	scanners/wifi/wifi_scanner.h \
 	scanners/wifi/wifi_scanner_internal.h \
 	scanners/ir/ir_scanner.h \

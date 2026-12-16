@@ -183,7 +183,13 @@ void subghz_decoder_check_jamming(SubGhzScanner* scanner) {
     }
 
     // --- Jamming ---
-    if (scanner->config.detect_jamming) {
+    // Not while an activity profile is measuring: a continuous strong carrier
+    // is what such a profile looks for, and it must not hold the hop either.
+    if (scanner->activity) {
+        scanner->high_rssi_start = 0;
+        scanner->high_rssi_first = 0;
+        scanner->jamming_detected = false;
+    } else if (scanner->config.detect_jamming) {
         if (rssi > SUBGHZ_JAM_RSSI_DBM) {
             if (scanner->high_rssi_first == 0) {
                 scanner->high_rssi_first = now ? now : 1;

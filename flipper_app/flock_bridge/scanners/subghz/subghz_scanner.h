@@ -140,6 +140,18 @@ void subghz_scanner_stop(SubGhzScanner* scanner);
 bool subghz_scanner_set_frequency(SubGhzScanner* scanner, uint32_t frequency);
 
 /**
+ * Retune now, without waiting for a frame in progress (listener profiles:
+ * profile switch, fixed-length activity windows). Returns false if the scanner
+ * is not running or the frequency is not allowed.
+ */
+bool subghz_scanner_retune(SubGhzScanner* scanner, uint32_t frequency);
+
+/**
+ * True if the radio can tune to `frequency` (no region or TX check).
+ */
+bool subghz_scanner_frequency_allowed(SubGhzScanner* scanner, uint32_t frequency);
+
+/**
  * Get current frequency.
  */
 uint32_t subghz_scanner_get_frequency(SubGhzScanner* scanner);
@@ -189,6 +201,20 @@ void subghz_scanner_recreate_receiver(SubGhzScanner* scanner);
 bool subghz_scanner_set_preset(SubGhzScanner* scanner, SubGhzPresetType preset);
 
 /**
+ * Set the preset of a listener profile.
+ * @param preset       stock preset, or the one reported when preset_data is set
+ * @param preset_data  CC1101 register table for FuriHalSubGhzPresetCustom, or
+ *                     NULL for the stock preset. Must stay valid (static data).
+ * @param force        true: switch even while a frame is being received
+ * Returns false if the change was deferred (only when !force).
+ */
+bool subghz_scanner_set_preset_ex(
+    SubGhzScanner* scanner,
+    SubGhzPresetType preset,
+    const uint8_t* preset_data,
+    bool force);
+
+/**
  * Get current preset.
  */
 SubGhzPresetType subghz_scanner_get_preset(SubGhzScanner* scanner);
@@ -221,3 +247,17 @@ bool subghz_scanner_hop_hold_requested(SubGhzScanner* scanner);
  * True if jamming is currently detected at the tuned frequency.
  */
 bool subghz_scanner_is_jamming(SubGhzScanner* scanner);
+
+// ============================================================================
+// Activity Measurement (listener profiles)
+// ============================================================================
+
+struct SubGhzActivity;
+
+/**
+ * Attach (or with NULL detach) the RSSI sink of an activity profile. While one
+ * is attached the worker feeds it a sample every SUBGHZ_ACTIVITY_SAMPLE_MS and
+ * jamming detection is off (a continuous carrier is what such a profile
+ * measures). The sink must outlive the scanner.
+ */
+void subghz_scanner_set_activity(SubGhzScanner* scanner, struct SubGhzActivity* activity);
