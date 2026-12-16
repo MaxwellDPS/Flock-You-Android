@@ -544,6 +544,7 @@ All paths below are under `ui/screens/` unless they start with `ui/`.
 | `security/AppLockManager.kt` | 931 | App lock: PIN, biometrics, duress PIN detection |
 | `security/NukeManager.kt` | 629 | Executes the emergency wipe (database, settings, cache, optional multi-pass overwrite) |
 | `shannon/ShannonDiagMonitor.kt` | 665 | Reads Samsung Shannon modem diagnostics from `/dev/umts_dm0` (OEM flavor only) |
+| `shannon/ShannonAnomalyRules.kt` | ~210 | Which NAS events from the modem are anomalies, and their severity / confidence (pure, unit tested) |
 | `shannon/ShannonStatusReport.kt` | ~100 | Shannon monitor state as sent to the UI over IPC (`KEY_SHANNON_STATUS`) and shown on the Service Health screen |
 | `shannon/ShannonSwitchPolicy.kt` | ~85 | Pure decision whether the Shannon monitor runs (build flag x capability x user switch `DetectionSettings.enableShannonDiagnostics` x cellular switch) and whether the settings switch is shown |
 | `service/ShannonServiceSwitch.kt` | ~60 | `:scanning` side of the user's modem diagnostics switch: `applyShannonUserSwitch` (called by the detection settings collector), subsystem status per decision |

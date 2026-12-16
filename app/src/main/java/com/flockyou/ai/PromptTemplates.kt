@@ -576,6 +576,16 @@ ${when (a.type) {
         "the device's IMSI. Legitimate networks assign a TMSI (temporary ID) after initial " +
         "registration and use that for paging. Requesting the permanent IMSI over the air " +
         "is characteristic of IMSI catchers harvesting subscriber identities."
+    com.flockyou.shannon.ShannonAnomalyType.DEVICE_IDENTITY_REQUEST ->
+        "WEAK INDICATOR: The network asked for the device identity (IMEI) before security " +
+        "was set up, so it was sent unencrypted. Real networks normally ask after encryption " +
+        "starts, but some do ask before. On its own this is not evidence of an IMSI catcher."
+    com.flockyou.shannon.ShannonAnomalyType.NULL_INTEGRITY ->
+        "STRONG INDICATOR: The network selected no integrity protection " +
+        "(${a.details["integrity"] ?: "unknown"}) on a connection with cipher " +
+        "${a.details["cipher"] ?: "unknown"}. Without integrity protection the network's " +
+        "signalling can be forged. Legitimate networks allow this only for emergency calls " +
+        "without a SIM."
     com.flockyou.shannon.ShannonAnomalyType.SILENT_SMS ->
         "LOCATION TRACKING INDICATOR: A Type 0 (silent) SMS was received. This SMS is " +
         "invisible to the user -- no notification, no inbox entry. It forces the device to " +
