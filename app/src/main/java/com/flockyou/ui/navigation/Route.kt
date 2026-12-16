@@ -102,6 +102,9 @@ sealed interface Route {
     /** ESP32 USB sniffer settings page; gated by [OemFeatureFlags.ESP32_SNIFFER_ENABLED]. */
     @Serializable data object EspSniffer : Route
 
+    /** Aircraft receiver settings page; gated by [OemFeatureFlags.ADSB_ENABLED]. */
+    @Serializable data object AdsbReceiver : Route
+
     /** Alert customization settings page (sounds, vibration, per-threat-level alerts). */
     @Serializable data object AlertCustomization : Route
 
@@ -187,7 +190,7 @@ sealed interface Route {
             FlipperSettings, ActiveProbes, BugSweep, TestMode,
             Home, Detections, Cellular, Flipper,
             Bluetooth, Gnss, CellInfo, CellTimeline,
-            Protection, Automation, BackgroundScanning, Developer, EspSniffer,
+            Protection, Automation, BackgroundScanning, Developer, EspSniffer, AdsbReceiver,
             AlertCustomization, Drones
         )
 
@@ -291,6 +294,7 @@ val Route.legacyName: String
         Route.BackgroundScanning -> "background_scanning"
         Route.Developer -> "developer"
         Route.EspSniffer -> "esp_sniffer"
+        Route.AdsbReceiver -> "aircraft_receiver"
         Route.AlertCustomization -> "alert_customization"
         Route.Drones -> "drones"
         is Route.ProtectionSensor ->
@@ -316,6 +320,7 @@ fun Route.isEnabled(): Boolean = when (this) {
     Route.UltrasonicDetection -> OemFeatureFlags.ULTRASONIC_DETECTION_ENABLED
     Route.FlipperSettings, Route.Flipper -> OemFeatureFlags.FLIPPER_ZERO_ENABLED
     Route.EspSniffer -> OemFeatureFlags.ESP32_SNIFFER_ENABLED
+    Route.AdsbReceiver -> OemFeatureFlags.ADSB_ENABLED
     is Route.ProtectionSensor -> when {
         !Route.isValidProtectionSensor(sensor) -> false
         sensor == ProtectionSensors.ULTRASONIC -> OemFeatureFlags.ULTRASONIC_DETECTION_ENABLED

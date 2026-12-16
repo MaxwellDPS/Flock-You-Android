@@ -106,6 +106,13 @@ sealed interface MapSheetContent {
     @Immutable
     data class Camera(val camera: KnownCamera) : MapSheetContent
 
+    /** The "Aircraft heard" list of the aircraft layer (MapAdsbLayer.kt). */
+    data object AircraftList : MapSheetContent
+
+    /** One aircraft of the aircraft layer, by its address (MapAdsbSheet.kt). */
+    @Immutable
+    data class Aircraft(val icaoHex: String) : MapSheetContent
+
     /** The map filters. */
     data object Filters : MapSheetContent
 }
@@ -192,7 +199,9 @@ internal fun MapSheetHost(
     onDismiss: () -> Unit,
     onOpenDetection: (String) -> Unit,
     onOpenDetectionSheet: (com.flockyou.data.model.Detection) -> Unit = {},
-    onZoomToCluster: (MapSheetContent.Cluster) -> Unit = {}
+    onZoomToCluster: (MapSheetContent.Cluster) -> Unit = {},
+    aircraft: AdsbMapState? = null,
+    onOpenAircraft: (com.flockyou.adsb.live.LiveAircraft) -> Unit = {}
 ) {
     val current = content ?: return
     // M3 1.3 pads sheet content with safeDrawing bottom (nav bar + IME): no manual inset here.
@@ -217,6 +226,8 @@ internal fun MapSheetHost(
                 onDismiss = onDismiss
             )
             is MapSheetContent.Camera -> KnownCameraDetails(current.camera)
+            MapSheetContent.AircraftList -> aircraft?.let { AdsbListSheetContent(it, onOpen = onOpenAircraft) }
+            is MapSheetContent.Aircraft -> aircraft?.let { AdsbAircraftSheetContent(it, current.icaoHex, onDismiss) }
             MapSheetContent.Filters -> {
                 // The only place that needs the full filter state
                 val uiState by viewModel.uiState.collectAsStateWithLifecycle()

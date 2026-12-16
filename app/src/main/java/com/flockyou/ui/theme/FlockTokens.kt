@@ -84,6 +84,9 @@ data class FlockColors(
     val mapKnownCamera: Color,
     val mapRemoteIdDrone: Color,
     val mapRemoteIdOperator: Color,
+    /** Aircraft heard by the USB receiver: in the air / on the ground (ADS-B map layer). */
+    val mapAdsbAircraft: Color,
+    val mapAdsbGround: Color,
     val mapMarkerOutline: Color
 ) {
     fun threat(level: ThreatLevel): ThreatColorSet = when (level) {
@@ -148,6 +151,8 @@ internal val DarkFlockColors: FlockColors = DesignTokens.DarkColors.run {
         mapKnownCamera = Color(mapKnownCamera),
         mapRemoteIdDrone = Color(mapRemoteIdDrone),
         mapRemoteIdOperator = Color(mapRemoteIdOperator),
+        mapAdsbAircraft = Color(mapAdsbAircraft),
+        mapAdsbGround = Color(mapAdsbGround),
         mapMarkerOutline = Color(mapMarkerOutline)
     )
 }
@@ -186,6 +191,8 @@ internal val LightFlockColors: FlockColors = DesignTokens.LightColors.run {
         mapKnownCamera = Color(mapKnownCamera),
         mapRemoteIdDrone = Color(mapRemoteIdDrone),
         mapRemoteIdOperator = Color(mapRemoteIdOperator),
+        mapAdsbAircraft = Color(mapAdsbAircraft),
+        mapAdsbGround = Color(mapAdsbGround),
         mapMarkerOutline = Color(mapMarkerOutline)
     )
 }

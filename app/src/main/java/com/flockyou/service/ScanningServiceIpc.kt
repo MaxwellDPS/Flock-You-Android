@@ -196,6 +196,9 @@ object ScanningServiceIpc {
     const val MSG_SHANNON_DATA = 139
     const val KEY_SHANNON_ANOMALIES_JSON = "shannon_anomalies_json"
     const val KEY_SHANNON_STATISTICS_JSON = "shannon_statistics_json"
+    // Service -> client: aircraft receiver snapshot (state, counters, bounded aircraft list)
+    const val MSG_ADSB_DATA = 140
+    const val KEY_ADSB_SNAPSHOT_JSON = "adsb_snapshot_json"
 
     // Sensor streams added for the sensor pages (advanced-data manifest 15f-15i). Each list is
     // bounded (IpcPayloadLimits) and newest first; carried in the existing per-sensor messages.
@@ -432,6 +435,9 @@ object ScanningServiceIpc {
                             anomaliesJson = bundle?.getString(KEY_SHANNON_ANOMALIES_JSON),
                             statisticsJson = bundle?.getString(KEY_SHANNON_STATISTICS_JSON)
                         )
+                    }
+                    MSG_ADSB_DATA -> {
+                        connection.updateAdsbData(msg.data?.getString(KEY_ADSB_SNAPSHOT_JSON))
                     }
                     MSG_SERVICE_FLAGS -> {
                         // Decoded here on the handler thread, like the other messages

@@ -1,8 +1,12 @@
 # ADS-B receiver over USB (design)
 
-Status: phase 1 (decoder core) is written and unit tested: pure Kotlin in
-`app/src/main/java/com/flockyou/adsb/`, not wired into the app yet. Decisions below were
-agreed with the maintainer in issue #78. Later phases are designs, not code.
+Status: phase 1 (decoder core) and phase 3 (live map layer, aircraft sheet, settings page,
+data path from the scanning service to the UI) are written and unit tested. Phase 2, the USB
+driver, is not: nothing reads a stick yet. Until it does, the only source is "Aircraft demo
+traffic" on the Developer page, which feeds made-up aircraft through the real tracker and is
+labelled as demo on every screen; without it the aircraft pages are hidden
+(`AdsbSources.USB_DRIVER_AVAILABLE`). Phase 4 is a design, not code. Decisions below were
+agreed with the maintainer in issue #78.
 
 Flock-You receives aircraft broadcasts (Mode S / ADS-B on 1090 MHz) from an RTL-SDR stick
 plugged into the phone's USB-C port, shows every aircraft it hears on the map in real time,
@@ -140,8 +144,20 @@ Rules that follow from the existing constraints:
 |-------|---------|----------------|
 | 1 (done) | Decoder core: CRC-24, frame parsing, DF17/18 messages, CPR, aircraft tracker, demodulator fed from 8-bit I/Q. JVM unit tests with cited test vectors and synthetic I/Q built from them; a recorded I/Q fixture from a real stick follows with phase 2. Pure Kotlin, no Android types, not wired into the app yet. | No |
 | 2 | `librtlsdr` + libusb from pinned source through the NDK (CI builds it for every flavor, stripped when the flag is off), notices in `NOTICE.md` and `assets/licenses/`, USB permission dialog and attach/detach, `AdsbSubsystem`, settings switch, service status. Device checks (wipe trigger, Device Integrity) before merge. | Yes |
-| 3 | Live map layer, aircraft sheet, design tokens. | Yes |
+| 3 (done, on demo traffic) | Live map layer, aircraft sheet, "Aircraft heard" list, settings page, hub row, design tokens; data path `AdsbPipeline` → `ScanningServiceState.adsbLive` → IPC (`MSG_ADSB_DATA`, one bounded snapshot a second) → `AdsbViewModel`. Gated by `OEM_FEATURE_ADSB_ENABLED`. Not checked against real traffic: that needs phase 2. | Yes, to verify |
 | 4 | Surveillance aircraft detections, watch-list import, orbit analysis, wipe paths. | Yes, plus real-world tuning |
+
+## What phase 3 leaves for phase 2 and 4
+
+- `service/AdsbSubsystem.kt` reports "No receiver attached" when the switch is on without demo
+  traffic. Phase 2 adds the `AdsbMessageSource` that reads the stick, the USB permission
+  request behind "Allow USB access" (state `PERMISSION_NEEDED` is never reported today), the
+  gain setting (stored, shown only with a driver, not applied) and sets
+  `AdsbSources.USB_DRIVER_AVAILABLE`.
+- Aircraft that are also detections (badge on the label and the sheet, detections first in
+  the list) arrive with phase 4.
+- The demo source (`adsb/source/DemoAdsbSource.kt`) centres on the phone's position inside the
+  service and builds messages with `CprEncoder`; nothing of it is stored or sent anywhere.
 
 ## Known gaps of the decoder core (audit, December 2026)
 

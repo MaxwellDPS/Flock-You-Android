@@ -205,6 +205,10 @@ fun DeveloperSettingsScreen(
                 }
             }
 
+            if (com.flockyou.config.OemFeatureFlags.ADSB_ENABLED) {
+                item(key = "aircraft_demo", contentType = CONTENT_TYPE_GROUP) { AdsbDemoGroup() }
+            }
+
             item(key = "debug_export", contentType = CONTENT_TYPE_GROUP) {
                 DebugExportGroup(
                     exporting = exporting,

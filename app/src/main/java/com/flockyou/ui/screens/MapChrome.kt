@@ -85,6 +85,8 @@ internal fun MapFloatingTopBar(
     filterCount: Int,
     liveDrones: LiveDroneMapState,
     knownCameraLayer: KnownCameraMapViewModel,
+    aircraft: AdsbMapState,
+    onAircraft: () -> Unit,
     onBack: (() -> Unit)?,
     onSelectTimeRange: (TimeRange) -> Unit,
     onCustomRange: () -> Unit,
@@ -176,6 +178,7 @@ internal fun MapFloatingTopBar(
             }
         }
         LiveDronePill(liveDrones)
+        AdsbMapPill(aircraft, onClick = onAircraft)
         MapFilterButton(filterCount = filterCount, onClick = onFilters)
     }
 }

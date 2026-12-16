@@ -91,6 +91,9 @@ object ScanningServiceState {
     val ultrasonicEvents = MutableStateFlow<List<UltrasonicDetector.UltrasonicEvent>>(emptyList())
     val ultrasonicBeacons = MutableStateFlow<List<UltrasonicDetector.BeaconDetection>>(emptyList())
 
+    /** Aircraft receiver: state, counters and the aircraft heard (AdsbSubsystem.kt). Memory only. */
+    val adsbLive = MutableStateFlow(com.flockyou.adsb.live.AdsbLiveSnapshot())
+
     // Shannon SDM diagnostic data (OEM only)
     val shannonDiagStatus = MutableStateFlow<SubsystemStatus>(SubsystemStatus.Idle)
     /** The same, in the form sent to the UI (KEY_SHANNON_STATUS); says "not on this build" when the flag is off. */

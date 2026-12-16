@@ -579,6 +579,7 @@ One row per feature; each package has small, single-purpose files (none over ~60
 |---------|-------|------|
 | Vendor signatures | `data/model/VendorBleSignatures.kt`, `DetectionPatternsVendorOuis.kt`, `DeviceTypeInfoVendorEntries.kt`, `detection/handler/BleVendorSignatureChecks.kt` | Bluetooth SIG company-ID / member-UUID signatures (camera glasses, Sidewalk endpoint frame, Verkada/Hikvision/Axis, Motorola Solutions) and IEEE OUIs for camera and ALPR makers; BLE check runs as priority 5b |
 | Drone Remote ID | `detection/remoteid/` (parser, tracker, snapshot, factory), `service/RemoteIdScanHooks.kt`, `scanner/remoteid/RemoteIdNanScanner.kt`, `ui/components/RemoteId*.kt` | ASTM F3411 over BLE 4/5 (UUID 0xFFFA), WiFi beacon IE (API 30+), opt-in WiFi Aware; one row per drone; drone and operator position in `rawData` |
+| Aircraft receiver (ADS-B) | `adsb/` (decode, demod, track; `live/` snapshot, wording and IPC bounds; `source/` message sources), `service/AdsbSubsystem.kt`, `data/AdsbSettings.kt`, `ui/components/AdsbLiveMapLayer.kt`, `ui/screens/MapAdsbLayer.kt` + `MapAdsbSheet.kt`, `ui/screens/settings/AdsbSettingsScreen.kt` | Live aircraft on the map, not detection rows: tracker snapshot once a second over IPC (`MSG_ADSB_DATA`). The USB driver does not exist yet (`AdsbSources.USB_DRIVER_AVAILABLE`); the only source is the developer demo traffic, and the pages are hidden without it. See `docs/ADSB_RECEIVER.md` |
 | UWB awareness | `detection/uwb/UwbCapability.kt` | Phone UWB hardware check and which tracker models carry UWB; the app never ranges |
 | Tracker locate | `locate/`, `ui/screens/TrackerLocateScreen.kt` | UI-process low-latency scan, RSSI gauge, address-rotation follower, non-owner play-sound (DULT, AirTag) |
 | Device Integrity | `integrity/`, `ui/screens/DeviceIntegrityScreen.kt` | Monitoring-app (stalkerware) audit (`StalkerwareAuditor`, `StalkerwareScorer`), mic/camera in-use monitor, USB findings, 2G exposure; findings are not detections |
@@ -639,6 +640,7 @@ Compile-time flags set in `gradle.properties`; they apply to the `oem` flavor on
 | `OEM_FEATURE_AI_ENABLED` | On-device LLM analysis |
 | `OEM_FEATURE_TOR_ENABLED` | Tor network routing |
 | `OEM_FEATURE_MAP_ENABLED` | Map display and geolocation |
+| `OEM_FEATURE_ADSB_ENABLED` | Aircraft receiver pages and subsystem |
 | `OEM_FEATURE_SHANNON_DIAG_ENABLED` | Shannon modem diagnostic capture (OEM flavor only; always off in sideload and system builds) |
 | `OEM_FEATURE_WIFI_MONITOR_ENABLED` | WiFi monitor-mode frame capture and the WiFi presence check (OEM flavor only; needs the image's sniffer daemon) |
 | `OEM_FEATURE_ESP32_SNIFFER_ENABLED` | ESP32 USB sniffer boards (always on in sideload and system builds) |

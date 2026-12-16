@@ -16,6 +16,7 @@ class RouteSettingsTest {
         Route.BackgroundScanning to "background_scanning",
         Route.Developer to "developer",
         Route.EspSniffer to "esp_sniffer",
+        Route.AdsbReceiver to "aircraft_receiver",
         Route.AlertCustomization to "alert_customization"
     )
 

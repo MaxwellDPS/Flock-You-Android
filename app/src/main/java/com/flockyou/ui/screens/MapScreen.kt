@@ -67,6 +67,11 @@ fun MapScreen(
     val knownCameraLayer: KnownCameraMapViewModel = hiltViewModel()
     val knownCamerasVisible by knownCameraLayer.layerVisible.collectAsStateWithLifecycle()
     val liveDrones = rememberLiveDroneMapState() // drone-map wiring (MapLiveDroneLayer.kt)
+    val aircraft = rememberAdsbMapState() // aircraft-map wiring (MapAdsbLayer.kt)
+    val openAircraft: (com.flockyou.adsb.live.LiveAircraft) -> Unit = {
+        aircraft.select(it.icaoHex)
+        sheet = MapSheetContent.Aircraft(it.icaoHex)
+    }
 
     // Location permission launcher for requesting location permissions
     // Background location must be requested on its own, after foreground location is granted:
@@ -196,6 +201,7 @@ fun MapScreen(
         onCameraClick = { camera -> sheet = MapSheetContent.Camera(camera) }
     )
     LiveDroneMapSection(mapView = mapView, state = liveDrones) // drone-map wiring
+    AdsbMapSection(mapView = mapView, state = aircraft, onAircraftClick = openAircraft) // aircraft-map wiring
 
     // Fit everything: detections with a position and, while shown, the live drones
     val fitAll: () -> Unit = {
@@ -204,7 +210,9 @@ fun MapScreen(
                 .filter { it.latitude != null && it.longitude != null }
                 .map { GeoPoint(it.latitude!!, it.longitude!!) } +
                 // drone-map wiring: drones in the air are part of "everything"
-                (if (liveDrones.layerVisible) liveDroneMapPoints(liveDrones.drones) else emptyList())
+                (if (liveDrones.layerVisible) liveDroneMapPoints(liveDrones.drones) else emptyList()) +
+                // aircraft-map wiring: so are the aircraft being received
+                (if (aircraft.layerVisible) com.flockyou.ui.components.adsbMapPoints(aircraft.ui.onMap) else emptyList())
             if (points.isNotEmpty()) {
                 zoomToFitPoints(map, points)
             } else {
@@ -223,9 +231,9 @@ fun MapScreen(
 
         // The known-camera layer needs the map even when there is no detection to show
         val noLocationState = !hasLocationData && !filteredEmpty && !knownCamerasVisible &&
-            !liveDrones.layerVisible // drone-map wiring
+            !liveDrones.layerVisible && !aircraft.layerVisible // drone-map and aircraft-map wiring
         val noDetectionsState = filteredEmpty && !filtersHideEverything && !knownCamerasVisible &&
-            !liveDrones.layerVisible // drone-map wiring
+            !liveDrones.layerVisible && !aircraft.layerVisible // drone-map and aircraft-map wiring
         val showEmptyState = noLocationState || noDetectionsState
 
         // The map is composed the first time there is something to show and then stays in
@@ -321,6 +329,8 @@ fun MapScreen(
                 timeRange = timeRange,
                 filterCount = activeFilterCount,
                 liveDrones = liveDrones, // drone-map wiring
+                aircraft = aircraft, // aircraft-map wiring
+                onAircraft = { sheet = MapSheetContent.AircraftList },
                 knownCameraLayer = knownCameraLayer,
                 onBack = onNavigateBack,
                 onSelectTimeRange = viewModel::setTimeRange,
@@ -383,7 +393,12 @@ fun MapScreen(
     MapSheetHost(
         content = sheet,
         viewModel = viewModel,
-        onDismiss = { sheet = null },
+        onDismiss = {
+            if (sheet is MapSheetContent.Aircraft) aircraft.select(null) // aircraft-map wiring
+            sheet = null
+        },
+        aircraft = aircraft, // aircraft-map wiring
+        onOpenAircraft = openAircraft,
         onOpenDetection = onOpenDetection,
         onOpenDetectionSheet = { sheet = MapSheetContent.Detection(it) },
         onZoomToCluster = { cluster ->
