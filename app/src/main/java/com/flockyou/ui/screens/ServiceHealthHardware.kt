@@ -18,18 +18,26 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
 import com.flockyou.scanner.esp.EspBoardStatus
 import com.flockyou.scanner.esp.EspSnifferStatus
 import com.flockyou.service.SubsystemStatus
-import com.flockyou.ui.components.KeyValueRow
 import com.flockyou.ui.components.LocalAdvancedMode
 import com.flockyou.ui.components.ProvideAdvancedMode
 import com.flockyou.ui.components.StatusChip
 import com.flockyou.ui.components.StatusTone
 import com.flockyou.ui.components.color
+import com.flockyou.ui.components.percentOf
+import com.flockyou.ui.components.viz.TechBand
+import com.flockyou.ui.components.viz.TechBlock
+import com.flockyou.ui.components.viz.TechFlag
+import com.flockyou.ui.components.viz.TechGroup
+import com.flockyou.ui.components.viz.TechGroupView
+import com.flockyou.ui.components.viz.TechStat
+import com.flockyou.ui.components.viz.TechTone
 import com.flockyou.ui.theme.FlockTheme
 import com.flockyou.ui.theme.FlockYouTheme
 
@@ -187,6 +195,56 @@ internal fun espBoardRows(status: EspSnifferStatus): List<EspBoardRow> {
     }
 }
 
+/** Advanced summary of the sniffer manager: running, permission wait, boards capturing, Zigbee / Thread counts. */
+internal fun snifferSummaryTechGroup(status: EspSnifferStatus, boardCount: Int): TechGroup {
+    val capturing = status.boards.count { it.capturing }
+    return TechGroup(
+        "Sniffer manager",
+        listOf(
+            TechBlock.Flags(listOf(TechFlag("Waiting for USB permission", status.waitingForPermission, TechTone.MEDIUM))),
+            TechBlock.Gauge(
+                label = "Boards capturing",
+                value = percentOf(capturing, boardCount),
+                min = 0f,
+                max = 100f,
+                valueText = "$capturing of $boardCount",
+                bands = BOARDS_CAPTURING_BANDS
+            ),
+            TechBlock.Stats(
+                listOf(
+                    TechStat("Sniffer manager", if (status.running) "Running" else "Stopped", if (status.running) TechTone.GOOD else TechTone.NEUTRAL),
+                    TechStat("Zigbee / Thread devices", status.zigbeeThreadDevices.toString()),
+                    TechStat("Zigbee / Thread keys", status.zigbeeThreadDeviceKeys.size.toString())
+                )
+            )
+        )
+    )
+}
+
+/** Share of plugged-in boards that capture: none is worth a look, all is the goal. */
+private val BOARDS_CAPTURING_BANDS = listOf(
+    TechBand(0f, 1f, TechTone.MEDIUM, "None"),
+    TechBand(1f, 100f, TechTone.INFO, "Some"),
+    TechBand(100f, 100f, TechTone.GOOD, "All")
+)
+
+/**
+ * Advanced figures of one sniffer board: record counts as tiles (dropped records stand out), port and firmware as
+ * identifiers. Shared by the Service health board cards and the sensor screens' Hardware card.
+ */
+internal fun espBoardTechGroup(port: String, firmware: String, received: Long, dropped: Long): TechGroup = TechGroup(
+    "Board details",
+    listOf(
+        TechBlock.Stats(
+            listOf(
+                TechStat("Records received", received.toString()),
+                TechStat("Records dropped", dropped.toString(), if (dropped > 0) TechTone.MEDIUM else TechTone.NEUTRAL)
+            )
+        ),
+        TechBlock.Fields(listOf("Port" to port, "Firmware" to firmware))
+    )
+)
+
 /**
  * The "USB sniffer boards" section as lazy items: title, a summary card (no board / waiting for permission; advanced
  * mode adds manager state and the Zigbee / Thread counts) and one item per board (key = port). Callers add it only
@@ -232,11 +290,8 @@ private fun SnifferSummaryCard(status: EspSnifferStatus, boardCount: Int) {
                 )
             }
             if (advanced) {
-                KeyValueRow(label = "Sniffer manager", value = if (status.running) "Running" else "Stopped")
-                KeyValueRow(label = "Waiting for USB permission", value = if (status.waitingForPermission) "Yes" else "No")
-                KeyValueRow(label = "Boards capturing", value = "${status.boards.count { it.capturing }} of $boardCount")
-                KeyValueRow(label = "Zigbee / Thread devices", value = status.zigbeeThreadDevices.toString())
-                KeyValueRow(label = "Zigbee / Thread keys", value = status.zigbeeThreadDeviceKeys.size.toString())
+                val group = remember(status, boardCount) { snifferSummaryTechGroup(status, boardCount) }
+                TechGroupView(group)
             }
         }
     }
@@ -290,14 +345,10 @@ internal fun EspBoardCard(board: EspBoardRow) {
                 }
             }
             if (advanced) {
-                KeyValueRow(label = "Port", value = board.port)
-                KeyValueRow(label = "Firmware", value = board.firmware)
-                KeyValueRow(label = "Records received", value = board.recordsReceived.toString())
-                KeyValueRow(
-                    label = "Records dropped",
-                    value = board.recordsDropped.toString(),
-                    emphasis = if (board.recordsDropped > 0) StatusTone.WARNING.color() else null
-                )
+                val group = remember(board) {
+                    espBoardTechGroup(board.port, board.firmware, board.recordsReceived, board.recordsDropped)
+                }
+                TechGroupView(group)
             }
         }
     }

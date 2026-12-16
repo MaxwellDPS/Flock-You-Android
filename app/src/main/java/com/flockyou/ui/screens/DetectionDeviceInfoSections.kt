@@ -52,6 +52,7 @@ import com.flockyou.ui.components.UiTimeFormat
 import com.flockyou.ui.components.detectionIdentityFields
 import com.flockyou.ui.components.detectionSourceLabel
 import com.flockyou.ui.components.signalReading
+import com.flockyou.ui.components.viz.TechGroups
 import com.flockyou.ui.theme.FlockTheme
 
 /** Persist key for a collapsible section; advanced mode keeps its own saved state so it starts expanded. */
@@ -236,7 +237,8 @@ internal fun DetectionReliabilityNote(note: String?, modifier: Modifier = Modifi
 /**
  * Drone Remote ID (manifest 3b): identity, drone position / altitude / speed and operator position. In advanced
  * mode a "Technical details" section adds every snapshot field, including the ones the bespoke section does not
- * draw (addresses, first seen, protocol version; manifest 15a). The drone / operator map overlay is drawn by
+ * draw (addresses, first seen, protocol version; manifest 15a), as visual groups ([remoteIdTechGroups]) then the raw
+ * objects, folded. The drone / operator map overlay is drawn by
  * [DetectionLocationSection].
  */
 @Composable
@@ -249,33 +251,13 @@ internal fun DetectionRemoteIdSection(snapshot: RemoteIdSnapshot, modifier: Modi
             initiallyExpanded = false,
             modifier = Modifier.padding(top = FlockTheme.spacing.sm)
         ) {
-            KeyValueRow(label = "Addresses", value = snapshot.addresses.joinToString("\n").ifEmpty { "[]" })
-            KeyValueRow(label = "Protocol version", value = snapshot.protocolVersion?.toString())
-            KeyValueRow(label = "First seen (Unix)", value = snapshot.firstSeenAt.toString())
-            KeyValueRow(label = "Updated (Unix)", value = snapshot.updatedAt.toString())
-            KeyValueRow(label = "Flight status", value = snapshot.flightStatus?.let { name ->
-                snapshot.flightStatusEnum?.let { "$name (${it.displayText})" } ?: name
-            })
-            KeyValueRow(label = "Flight pattern", value = snapshot.flightPattern?.let { name ->
-                snapshot.flightPatternEnum?.let { "$name (${it.headline})" } ?: name
-            })
-            KeyValueRow(label = "Flight detail", value = snapshot.flightDetail)
-            val track = remember(snapshot.track) { snapshot.trackPoints() }
-            KeyValueRow(label = "Track points", value = track.size.toString())
-            if (track.isNotEmpty()) {
-                KeyValueRow(
-                    label = "Track (time, lat, lon, alt, height, speed, dir)",
-                    value = remember(track) {
-                        track.joinToString("\n") { p ->
-                            listOf(p.timeMs, p.latitude, p.longitude, p.altitudeM, p.heightM, p.speedMps, p.directionDeg)
-                                .joinToString(", ") { it?.toString() ?: "-" }
-                        }
-                    }
-                )
-                RawFieldsSection(obj = track.last(), title = "Latest track point (all fields)")
+            val groups = remember(snapshot) { remoteIdTechGroups(snapshot) }
+            TechGroups(groups)
+            val latest = remember(snapshot.track) { snapshot.trackPoints().lastOrNull() }
+            if (latest != null) {
+                RawFieldsSection(obj = latest, title = "Latest track point (all fields)", initiallyExpanded = false)
             }
-            KeyValueRow(label = "Track (encoded)", value = snapshot.track)
-            RawFieldsSection(obj = snapshot, title = "All Remote ID fields")
+            RawFieldsSection(obj = snapshot, title = "All Remote ID fields", initiallyExpanded = false)
         }
     }
 }

@@ -43,7 +43,6 @@ import com.flockyou.data.model.Detection
 import com.flockyou.data.model.ThreatLevel
 import com.flockyou.ui.components.CollapsibleSection
 import com.flockyou.ui.components.InsightTone
-import com.flockyou.ui.components.KeyValueRow
 import com.flockyou.ui.components.LocalAdvancedMode
 import com.flockyou.ui.components.MarkdownLiteText
 import com.flockyou.ui.components.RawFieldsSection
@@ -51,6 +50,7 @@ import com.flockyou.ui.components.TechnicalDetailsSection
 import com.flockyou.ui.components.UiTimeFormat
 import com.flockyou.ui.components.generateDetectionInsight
 import com.flockyou.ui.components.icon
+import com.flockyou.ui.components.viz.TechGroups
 import com.flockyou.ui.theme.FlockTheme
 
 /** Verdict band of a false-positive score. */
@@ -80,11 +80,11 @@ internal fun fpCategoryText(category: String): String =
  *   "AI analysis not run yet" chip, and when [aiResult] is present its banner, plain explanation, analysis,
  *   recommendations and threat assessment. Nothing is drawn when the detection was never analysed and there
  *   is no [aiResult].
- * - Advanced mode adds a "Technical details" section: enrichment state, FP %, analysedAt, the
- *   Analyzing / Queued state, Analyze and Prioritize actions (when the callbacks are given and the user has not
- *   given a verdict), the on-device AI model status ([aiModelStatus]: class plus download percent / error message,
- *   collected by the route from `DetectionAnalyzer.modelStatus`), every [aiResult] field and finally all of them
- *   again through [RawFieldsSection].
+ * - Advanced mode adds a "Technical details" section of visual groups ([analysisTechGroups]): enrichment state,
+ *   FP % on its bands, analysedAt, the Analyzing / Queued state, the on-device AI model status ([aiModelStatus]:
+ *   class plus download percent / error message, collected by the route from `DetectionAnalyzer.modelStatus`), the
+ *   Analyze and Prioritize actions (when the callbacks are given and the user has not given a verdict), every
+ *   [aiResult] field and finally all of them again through a folded [RawFieldsSection].
  */
 @Composable
 internal fun DetectionAnalysisSection(
@@ -383,33 +383,12 @@ private fun AnalysisTechnicalRows(
     aiResult: AiAnalysisResult?,
     aiModelStatus: AiModelStatus?
 ) {
-    val state = EnrichmentStatus.stateOf(detection.analyzedAt, detection.llmAnalyzed)
-    KeyValueRow(label = "Enrichment", value = EnrichmentStatus.label(state))
-    KeyValueRow(
-        label = "Activity",
-        value = when {
-            isAnalyzing -> "Analyzing…"
-            isEnrichmentQueued -> "Queued"
-            else -> "Idle"
-        }
-    )
-    KeyValueRow(label = "FP %", value = detection.fpScore?.let { "${(it.coerceIn(0f, 1f) * 100).toInt()}%" } ?: "not analysed")
-    KeyValueRow(label = "fpScore", value = detection.fpScore?.toString() ?: "null")
-    KeyValueRow(label = "fpReason", value = detection.fpReason ?: "null")
-    KeyValueRow(label = "fpCategory", value = detection.fpCategory ?: "null")
-    KeyValueRow(label = "llmAnalyzed", value = detection.llmAnalyzed.toString())
-    KeyValueRow(label = "Analyzed at (Unix)", value = detection.analyzedAt?.toString() ?: "null")
-    detection.analyzedAt?.let { analyzedAt ->
-        val text = remember(analyzedAt) { UiTimeFormat.format(analyzedAt, SHARE_TIME_PATTERN) }
-        KeyValueRow(label = "Analyzed at", value = text)
+    val groups = remember(detection, isAnalyzing, isEnrichmentQueued, userVerdict, aiResult, aiModelStatus) {
+        analysisTechGroups(detection, isAnalyzing, isEnrichmentQueued, userVerdict, aiResult, aiModelStatus)
     }
-    KeyValueRow(label = "User verdict", value = if (userVerdict) "yes" else "no")
-    // Engine / model state (manifest 15a): class plus payload (download percent, error message)
-    KeyValueRow(
-        label = "AI model status",
-        value = aiModelStatus?.let { aiModelStatusText(it) } ?: "not reported",
-        mono = aiModelStatus !is AiModelStatus.Error
-    )
+    // Enrichment and false-positive groups first, the actions right under them, then the AI result groups
+    val (state, result) = groups.partition { it.title in ANALYSIS_STATE_GROUPS }
+    TechGroups(state)
 
     if (!userVerdict && (onAnalyze != null || onPrioritize != null)) {
         Row(
@@ -437,36 +416,14 @@ private fun AnalysisTechnicalRows(
         }
     }
 
-    if (aiResult != null) {
-        KeyValueRow(label = "success", value = aiResult.success.toString())
-        KeyValueRow(label = "modelUsed", value = aiResult.modelUsed)
-        KeyValueRow(label = "processingTimeMs", value = "${aiResult.processingTimeMs} ms")
-        KeyValueRow(label = "wasOnDevice", value = aiResult.wasOnDevice.toString())
-        KeyValueRow(label = "confidence", value = aiResult.confidence.toString())
-        KeyValueRow(label = "error", value = aiResult.error ?: "null")
-        KeyValueRow(label = "wasCancelled", value = aiResult.wasCancelled.toString())
-        KeyValueRow(label = "simpleExplanation", value = aiResult.simpleExplanation ?: "null", mono = false)
-        KeyValueRow(label = "threatAssessment", value = aiResult.threatAssessment ?: "null", mono = false)
-        KeyValueRow(
-            label = "recommendations",
-            value = aiResult.recommendations.joinToString("\n").ifEmpty { "[]" },
-            mono = false
-        )
-        KeyValueRow(label = "isFalsePositive", value = aiResult.isFalsePositive.toString())
-        KeyValueRow(label = "falsePositiveConfidence", value = aiResult.falsePositiveConfidence.toString())
-        KeyValueRow(label = "falsePositiveBanner", value = aiResult.falsePositiveBanner ?: "null", mono = false)
-        KeyValueRow(
-            label = "falsePositiveReasons",
-            value = aiResult.falsePositiveReasons.joinToString("\n").ifEmpty { "[]" },
-            mono = false
-        )
-        KeyValueRow(label = "isFalsePositiveLikely", value = aiResult.isFalsePositiveLikely.toString())
-        KeyValueRow(label = "falsePositiveLikelihoodPercent", value = "${aiResult.falsePositiveLikelihoodPercent}%")
-        KeyValueRow(label = "technicalDetails", value = aiResult.technicalDetails ?: "null")
-        // Everything, including structuredData (StructuredAnalysis) and the full analysis text
-        RawFieldsSection(obj = aiResult, title = "All AI fields")
+    if (result.isNotEmpty()) {
+        TechGroups(result, modifier = Modifier.padding(top = FlockTheme.spacing.sm))
     }
+    // Everything, including structuredData (StructuredAnalysis) and the full analysis text
+    if (aiResult != null) RawFieldsSection(obj = aiResult, title = "All AI fields", initiallyExpanded = false)
 }
+
+private val ANALYSIS_STATE_GROUPS = setOf("How far did the analysis get?", "Is it a false positive?")
 
 /**
  * Rule-based "Analysis & tips" insight (manifest 15a): headline, summary, what to do and the stored FP reason in

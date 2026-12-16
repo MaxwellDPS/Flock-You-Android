@@ -24,12 +24,18 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import com.flockyou.ui.components.ExpandableSection
-import com.flockyou.ui.components.KeyValueRow
 import com.flockyou.ui.components.LocalAdvancedMode
 import com.flockyou.ui.components.RawFieldsSection
 import com.flockyou.ui.components.TechnicalDetailsSection
 import com.flockyou.ui.screens.OnboardingStep
 import com.flockyou.ui.screens.onboardingPermissions
+import com.flockyou.ui.components.viz.TechBlock
+import com.flockyou.ui.components.viz.TechChip
+import com.flockyou.ui.components.viz.TechFlag
+import com.flockyou.ui.components.viz.TechGroup
+import com.flockyou.ui.components.viz.TechGroups
+import com.flockyou.ui.components.viz.TechStat
+import com.flockyou.ui.components.viz.TechTone
 import com.flockyou.ui.theme.FlockTheme
 
 /** Grant state of one Android permission, read on resume and after every request. */
@@ -148,10 +154,10 @@ private fun MethodText(icon: ImageVector, title: String, content: String) {
 }
 
 /**
- * Advanced-only technical details of the permission requests for [steps]: every Android permission string
- * with granted / denied and shouldShowRationale, each step's minSdk and essential / optional, then the
- * wizard values (SDK, plan position, privilege mode, ultrasonic). Ends with a [RawFieldsSection] of the same
- * map so nothing is filtered.
+ * Advanced-only technical details of the permission requests for [steps]: per step, every Android permission string
+ * with granted / denied and shouldShowRationale, minSdk and essential / optional; then the wizard values (SDK, plan
+ * as a chain, privilege mode, ultrasonic) as visual groups ([onboardingTechGroups]). Ends with a folded
+ * [RawFieldsSection] of the same map so nothing is filtered.
  */
 @Composable
 internal fun OnboardingTechnicalDetails(
@@ -164,48 +170,11 @@ internal fun OnboardingTechnicalDetails(
         val fields = remember(steps, permissionStates, diagnostics) {
             onboardingTechnicalFields(steps, permissionStates, diagnostics)
         }
-        steps.forEach { step ->
-            Text(
-                text = step.name,
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier
-                    .padding(top = FlockTheme.spacing.sm)
-                    .semantics { heading() }
-            )
-            val permissions = onboardingPermissions(step, diagnostics.sdkInt)
-            if (permissions.isEmpty()) {
-                KeyValueRow(label = "Permissions", value = "none on API ${diagnostics.sdkInt}")
-            }
-            permissions.forEach { permission ->
-                val state = permissionStates[permission]
-                KeyValueRow(label = permission, value = grantLabel(state?.granted))
-                KeyValueRow(
-                    label = "shouldShowRationale (${permission.substringAfterLast('.')})",
-                    value = state?.shouldShowRationale?.toString()
-                )
-            }
-            KeyValueRow(label = "minSdk", value = step.minSdk.toString())
-            KeyValueRow(label = "Required", value = if (step.essential) "essential" else "optional")
-            KeyValueRow(
-                label = "Looks permanently denied",
-                value = (step in diagnostics.permanentlyDenied).toString()
-            )
+        val groups = remember(steps, permissionStates, diagnostics) {
+            onboardingTechGroups(steps, permissionStates, diagnostics)
         }
-        HorizontalDivider(
-            color = MaterialTheme.colorScheme.outlineVariant,
-            modifier = Modifier.padding(vertical = FlockTheme.spacing.sm)
-        )
-        KeyValueRow(label = "Current SDK", value = diagnostics.sdkInt.toString())
-        KeyValueRow(label = "Plan position", value = diagnostics.planPosition)
-        KeyValueRow(
-            label = "Plan",
-            value = diagnostics.plan.joinToString(", ") { it.name }.ifEmpty { "empty" }
-        )
-        KeyValueRow(label = "Privilege mode", value = diagnostics.privilegeMode)
-        KeyValueRow(label = "Ultrasonic compiled in", value = diagnostics.ultrasonicFeatureEnabled.toString())
-        KeyValueRow(label = "Ultrasonic enabled", value = diagnostics.ultrasonicEnabled.toString())
-        RawFieldsSection(map = fields)
+        TechGroups(groups)
+        RawFieldsSection(map = fields, initiallyExpanded = false)
     }
 }
 
@@ -213,6 +182,82 @@ private fun grantLabel(granted: Boolean?): String? = when (granted) {
     true -> "granted"
     false -> "denied"
     null -> null
+}
+
+/**
+ * One group per step (is each permission granted, would Android still show the prompt, minSdk, essential) and one
+ * for the wizard. Pure.
+ */
+internal fun onboardingTechGroups(
+    steps: List<OnboardingStep>,
+    permissionStates: Map<String, OnboardingPermissionState>,
+    diagnostics: OnboardingDiagnostics
+): List<TechGroup> {
+    val stepGroups = steps.map { step ->
+        val permissions = onboardingPermissions(step, diagnostics.sdkInt)
+        TechGroup(
+            step.name,
+            buildList {
+                add(
+                    TechBlock.Stats(
+                        listOfNotNull(
+                            if (permissions.isEmpty()) TechStat("Permissions", "none on API ${diagnostics.sdkInt}") else null,
+                            TechStat("minSdk", step.minSdk.toString()),
+                            TechStat("Required", if (step.essential) "essential" else "optional", if (step.essential) TechTone.MEDIUM else TechTone.NEUTRAL)
+                        )
+                    )
+                )
+                permissions.forEach { permission ->
+                    val granted = permissionStates[permission]?.granted
+                    add(
+                        TechBlock.Chips(
+                            label = permission,
+                            items = listOf(
+                                when (granted) {
+                                    true -> TechChip("granted", TechTone.GOOD)
+                                    false -> TechChip("denied", TechTone.HIGH)
+                                    null -> TechChip("not checked yet")
+                                }
+                            ),
+                            entryText = grantLabel(granted).orEmpty()
+                        )
+                    )
+                }
+                val rationale = permissions.map { permission ->
+                    "shouldShowRationale (${permission.substringAfterLast('.')})" to permissionStates[permission]?.shouldShowRationale
+                }
+                val known = rationale.filter { it.second != null }
+                val unknown = rationale.filter { it.second == null }
+                add(
+                    TechBlock.Flags(
+                        known.map { (label, on) -> TechFlag(label, on == true, TechTone.INFO) } +
+                            TechFlag("Looks permanently denied", step in diagnostics.permanentlyDenied, TechTone.HIGH)
+                    )
+                )
+                if (unknown.isNotEmpty()) add(TechBlock.Fields(unknown.map { (label, _) -> label to null }))
+            }
+        )
+    }
+    val wizard = TechGroup(
+        "Wizard",
+        listOf(
+            TechBlock.Chain("Plan", diagnostics.plan.map { it.name }, TechTone.INFO),
+            TechBlock.Stats(
+                listOf(
+                    TechStat("Plan position", diagnostics.planPosition),
+                    TechStat("Current SDK", diagnostics.sdkInt.toString()),
+                    TechStat("Privilege mode", diagnostics.privilegeMode)
+                )
+            ),
+            TechBlock.Flags(
+                listOf(
+                    TechFlag("Ultrasonic compiled in", diagnostics.ultrasonicFeatureEnabled, TechTone.GOOD),
+                    TechFlag("Ultrasonic enabled", diagnostics.ultrasonicEnabled, TechTone.GOOD)
+                )
+            )
+        )
+    )
+    return stepGroups + wizard
 }
 
 /** Flat key/value map of everything the technical details show (input of the raw-fields fallback). */
