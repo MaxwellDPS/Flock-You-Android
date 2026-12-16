@@ -63,6 +63,7 @@ class ShannonDiagMonitor(
         /** Longest a new run waits for the previous run's stop commands (a node write can block) */
         private const val STOP_JOIN_TIMEOUT_MS = 5_000L
         private const val MAX_ANOMALIES_RETAINED = 200
+        private const val MAX_SIGNALLING_NOTES = 40
         private const val STATS_LOG_INTERVAL_MS = 15 * 60 * 1000L
         private const val STATS_PUBLISH_INTERVAL_MS = 1_000L
         private const val DETECTOR_NAME = "Shannon Diagnostics"
@@ -106,6 +107,9 @@ class ShannonDiagMonitor(
     private val frameParser = SdmFrameParser()
     private val nasParser = NasMessageParser()
     private val anomalyRules = ShannonAnomalyRules()
+
+    // Decoded signalling messages with what the rules made of them, newest first
+    private val signallingLog = java.util.concurrent.ConcurrentLinkedDeque<ShannonSignallingNote>()
     private val reconnect = ShannonReconnectTracker(DIAG_DEVICE_PATH)
 
     // Open diagnostic stream, kept so stopMonitoring() can close it and unblock read()
@@ -170,7 +174,7 @@ class ShannonDiagMonitor(
         _statusDetail.value = null
         frameParser.reset()
         nasParser.reset()
-        anomalyRules.reset()
+        publishOverdue(anomalyRules.reset())
         registerRadioEventReceiver()
         startReadLoop()
     }
@@ -288,7 +292,7 @@ class ShannonDiagMonitor(
                 publish(decision)
                 frameParser.reset()
                 nasParser.reset()
-                anomalyRules.reset()
+                publishOverdue(anomalyRules.reset())
 
                 // Wait out the delay, or less when a radio event asks for an attempt
                 waitingHealth = decision.health
@@ -401,6 +405,9 @@ class ShannonDiagMonitor(
                         return endWithCause(access, bytesTotal, "read failed: ${e.message ?: "I/O error"}")
                     }
                 } else 0
+
+                // A held IMSI request whose outcome is overdue is reported at its full rating
+                publishOverdue(anomalyRules.flush(System.currentTimeMillis()))
 
                 if (bytesRead <= 0) {
                     // Readable but empty (for example another reader took the frame): no spin
@@ -530,8 +537,34 @@ class ShannonDiagMonitor(
     // ==================== Event Processing ====================
 
     private fun processEvent(event: NasSignalingEvent) {
-        val anomaly = anomalyRules.evaluate(event) ?: return
+        val verdict = anomalyRules.evaluate(event)
+        val outcome = if (verdict.anomalies.isEmpty()) {
+            "Not an anomaly: ${verdict.reason}"
+        } else {
+            verdict.anomalies.joinToString("; ") { "${it.severity.displayName} anomaly (${it.type.displayName})" } +
+                ": ${verdict.reason}"
+        }
+        signallingLog.addFirst(ShannonSignallingNote(event.wallClockMs, ShannonAnomalyRules.summary(event), outcome))
+        while (signallingLog.size > MAX_SIGNALLING_NOTES) signallingLog.removeLast()
+        verdict.anomalies.forEach(::publishAnomaly)
+    }
 
+    /** A held IMSI request whose outcome never came, or whose session ended: reported at its full rating. */
+    private fun publishOverdue(anomaly: ShannonAnomaly?) {
+        anomaly ?: return
+        signallingLog.addFirst(
+            ShannonSignallingNote(
+                System.currentTimeMillis(),
+                "Outcome of the IMSI request",
+                "${anomaly.severity.displayName} anomaly (${anomaly.type.displayName}): ${anomaly.details["outcome"] ?: "no outcome seen"}"
+            )
+        )
+        while (signallingLog.size > MAX_SIGNALLING_NOTES) signallingLog.removeLast()
+        publishAnomaly(anomaly)
+        updateStatistics()
+    }
+
+    private fun publishAnomaly(anomaly: ShannonAnomaly) {
         val current = _anomalies.value.toMutableList()
         current.add(0, anomaly)
 
@@ -557,7 +590,8 @@ class ShannonDiagMonitor(
             nrNasPdus = seen[NasPduLocator.Layout.FIVEG_MM] ?: 0L,
             gsmUmtsPdus = (seen[NasPduLocator.Layout.GSM_MM] ?: 0L) + (seen[NasPduLocator.Layout.GSM_RR] ?: 0L),
             eventsParsed = eventsParsed,
-            lastNasPduAtMs = nasParser.lastPduWallClockMs
+            lastNasPduAtMs = nasParser.lastPduWallClockMs,
+            recentSignalling = signallingLog.toList()
         )
         _statistics.value = stats
         logStatistics(stats)
@@ -646,5 +680,19 @@ data class ShannonDiagStatistics(
      * periodic update timer runs for close to an hour); none at all after the phone
      * registered means the signalling records are not being delivered.
      */
-    val lastNasPduAtMs: Long? = null
+    val lastNasPduAtMs: Long? = null,
+    /**
+     * The last decoded signalling messages with the rules' verdict on each, newest first.
+     * Message kinds and algorithm names only: no identity, no payload.
+     */
+    val recentSignalling: List<ShannonSignallingNote> = emptyList()
+)
+
+/** One decoded signalling message and what [ShannonAnomalyRules] made of it. */
+data class ShannonSignallingNote(
+    val timestamp: Long,
+    /** What the message was, e.g. "Identity request: IMSI, plain, LTE/4G" */
+    val message: String,
+    /** "Not an anomaly: <why>" or "<severity> anomaly (<type>): <why>" */
+    val outcome: String
 )

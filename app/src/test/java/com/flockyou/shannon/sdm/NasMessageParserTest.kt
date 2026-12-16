@@ -385,6 +385,34 @@ class NasMessageParserTest {
         assertTrue(nrEvent.securityProtected)
     }
 
+    // ==================== Phone's Security Mode Complete ====================
+
+    @Test
+    fun `uplink LTE message with security header type 4 is the security mode complete`() {
+        val ciphered = byteArrayOf(0x47, 1, 2, 3, 4, 0x00, 0x5A, 0x11, 0x22)
+        val event = parser.parse(SdmSignalingMessage(NasPduLocator.Layout.EPS_MM, isDownlink = false, timestamp = 1L, pdu = ciphered))
+        assertTrue(event is NasSignalingEvent.SecurityEstablished)
+        assertFalse(event!!.isDownlink)
+
+        val plain = byteArrayOf(0x07, 0x5E)
+        assertTrue(
+            parser.parse(SdmSignalingMessage(NasPduLocator.Layout.EPS_MM, isDownlink = false, timestamp = 1L, pdu = plain))
+                is NasSignalingEvent.SecurityEstablished
+        )
+    }
+
+    @Test
+    fun `other uplink messages are ignored`() {
+        fun up(layout: NasPduLocator.Layout, vararg b: Int) =
+            parser.parse(SdmSignalingMessage(layout, isDownlink = false, timestamp = 1L, pdu = b.map { it.toByte() }.toByteArray()))
+        assertNull(up(NasPduLocator.Layout.EPS_MM, 0x27, 1, 2, 3, 4, 0, 0x11))        // ciphered, existing context
+        assertNull(up(NasPduLocator.Layout.EPS_MM, 0x17, 1, 2, 3, 4, 0, 0x07, 0x48))  // integrity protected TAU request
+        assertNull(up(NasPduLocator.Layout.EPS_MM, 0x07, 0x41))                       // attach request
+        assertNull(up(NasPduLocator.Layout.EPS_MM, 0x07, 0x56))                       // identity response
+        assertNull(up(NasPduLocator.Layout.FIVEG_MM, 0x7E, 0x04, 1, 2, 3, 4, 0))      // 5G is not judged this way
+        assertNull(up(NasPduLocator.Layout.EPS_MM))
+    }
+
     // ==================== Null/Edge Cases ====================
 
     @Test
