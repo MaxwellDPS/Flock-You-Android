@@ -371,13 +371,15 @@ class RogueWifiMonitorTest {
     fun `per-household ISP default names are private networks, not shared names`() {
         for (name in listOf(
             "Verizon_7XKQ9P", "CenturyLink1234", "ATT3xK9", "Frontier1234", "HOME-1A2B",
-            "MySpectrumWiFi7c-5G", "xfinity-2G-4471", "Spectrum5G-88", "Orbi_Garage", "Ringwood Family"
+            "MySpectrumWiFi7c-5G", "xfinity-2G-4471", "Spectrum5G-88", "Orbi_Garage", "Ringwood Family",
+            // a name somebody chose is that household's network, however popular the joke
+            "Pretty Fly for a WiFi"
         )) {
             assertTrue(name, !monitor.isSharedByDesignSsid(name))
         }
         for (name in listOf(
             "attwifi", "ATT WiFi", "XFINITY", "SpectrumWiFi", "Starbucks WiFi", "Marriott_Bonvoy",
-            "McDonalds Free WiFi", "eduroam", "Guest", "linksys", "Pretty Fly for a WiFi"
+            "McDonalds Free WiFi", "eduroam", "Guest", "linksys"
         )) {
             assertTrue(name, monitor.isSharedByDesignSsid(name))
         }
