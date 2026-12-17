@@ -618,9 +618,14 @@ class ScanningService : Service() {
                         lastDetection.value = null
                         // Sent when the history is cleared: its sightings go with it
                         sightingLog.clear()
-                        // The stored WiFi place rows were deleted with the detections by the
-                        // sender (DetectionRepository.deleteAllDetections); drop the memory copy
-                        clearWifiPlaceSightings(rows = false)
+                        // The sender deleted the stored WiFi place rows with the detections
+                        // (DetectionRepository.deleteAllDetections), but a place sync of this
+                        // process may have written pre-clear places back in between. Delete
+                        // again here, under the place store's lock, after dropping the memory
+                        // copy: nothing observed before this point can be written afterwards.
+                        clearWifiPlaceSightings(rows = true)
+                        // Fleet-router positions and the rate limit of the WiFi signature handler
+                        wifiDetectionHandler.clearHistory()
                         SubGhzIdentityMemory.ledger.clear() // places of sub-GHz transmitters
                         com.flockyou.surface.SurfaceUpdater.onHistoryCleared(applicationContext)
                         broadcastLastDetection()

@@ -66,6 +66,84 @@ class WifiAnomalyStorePolicyTest {
     }
 
     @Test
+    fun `anomaly with neither BSSID nor name finds the earlier row that has neither`() {
+        // Disconnect storm without location permission: no address, no name
+        val stored = row(DetectionMethod.WIFI_FORCED_DISCONNECT, macAddress = null, ssid = null)
+        val named = row(DetectionMethod.WIFI_FORCED_DISCONNECT, macAddress = null)
+        val incoming = row(DetectionMethod.WIFI_FORCED_DISCONNECT, macAddress = null, ssid = null, at = t0 + 60_000)
+        assertSame(stored, WifiAnomalyStorePolicy.matchingRow(listOf(named, stored), incoming, false))
+        assertNull(WifiAnomalyStorePolicy.matchingRow(listOf(named), incoming, false))
+    }
+
+    @Test
+    fun `anomaly types that share a stored method get rows of their own`() {
+        io.mockk.mockkStatic(android.util.Log::class)
+        io.mockk.every { android.util.Log.d(any(), any()) } returns 0
+        io.mockk.every { android.util.Log.i(any(), any()) } returns 0
+        io.mockk.every { android.util.Log.w(any(), any<String>()) } returns 0
+        io.mockk.every { android.util.Log.e(any(), any()) } returns 0
+        io.mockk.every { android.util.Log.e(any(), any(), any()) } returns 0
+        try {
+            sharedMethodTypes()
+        } finally {
+            io.mockk.unmockkStatic(android.util.Log::class)
+        }
+    }
+
+    private fun sharedMethodTypes() {
+        val context = io.mockk.mockk<android.content.Context>(relaxed = true)
+        io.mockk.every { context.applicationContext } returns context
+        io.mockk.every { context.getSystemService(android.content.Context.WIFI_SERVICE) } returns
+            io.mockk.mockk<android.net.wifi.WifiManager>(relaxed = true)
+        val monitor = RogueWifiMonitor(context)
+        fun anomaly(type: RogueWifiMonitor.WifiAnomalyType, at: Long) = RogueWifiMonitor.WifiAnomaly(
+            type = type, severity = ThreatLevel.MEDIUM, confidence = RogueWifiMonitor.AnomalyConfidence.MEDIUM,
+            description = "d", technicalDetails = "t", ssid = "Hollis742", bssid = mac, rssi = -60,
+            latitude = null, longitude = null, contributingFactors = listOf("f"), timestamp = at
+        )
+        for ((first, second) in listOf(
+            RogueWifiMonitor.WifiAnomalyType.FORCED_DISCONNECTS to RogueWifiMonitor.WifiAnomalyType.FORCED_RECONNECT,
+            RogueWifiMonitor.WifiAnomalyType.SUSPICIOUS_OPEN_NETWORK to RogueWifiMonitor.WifiAnomalyType.ACCESS_POINT_CHANGE
+        )) {
+            val stored = monitor.anomalyToDetection(anomaly(first, t0))
+            val incoming = monitor.anomalyToDetection(anomaly(second, t0 + 60_000))
+            assertEquals(stored.detectionMethod, incoming.detectionMethod)
+            assertNull(WifiAnomalyStorePolicy.matchingRow(listOf(stored), incoming, false))
+            assertNull(WifiAnomalyStorePolicy.matchingRow(listOf(stored), incoming, true))
+            // The same type still finds its row
+            val again = monitor.anomalyToDetection(anomaly(first, t0 + 60_000))
+            assertSame(stored, WifiAnomalyStorePolicy.matchingRow(listOf(stored), again, false))
+        }
+    }
+
+    @Test
+    fun `camera evidence from the information elements joins the signature row of the access point`() {
+        val signature = row(DetectionMethod.SSID_PATTERN, level = ThreatLevel.LOW, score = 35)
+            .copy(deviceType = DeviceType.HIDDEN_CAMERA, deviceName = "Camera", matchedPatterns = "[\"Hidden camera SSID\"]")
+        val otherAp = signature.copy(id = "other", macAddress = "C4:55:66:77:88:10")
+        val unrelated = row(DetectionMethod.SSID_PATTERN)
+        val ie = row(DetectionMethod.WIFI_HIDDEN_CAMERA, level = ThreatLevel.MEDIUM, score = 60, at = t0 + 60_000)
+            .copy(deviceType = DeviceType.HIDDEN_CAMERA, deviceName = "Hidden Camera")
+
+        assertNull(WifiAnomalyStorePolicy.matchingRow(listOf(signature, otherAp, unrelated), ie, false))
+        assertSame(signature, WifiAnomalyStorePolicy.signatureCameraRow(listOf(signature, otherAp, unrelated), ie))
+        // Not for other finding types
+        assertNull(WifiAnomalyStorePolicy.signatureCameraRow(listOf(signature), ie.copy(deviceType = DeviceType.ROGUE_AP)))
+
+        val merged = WifiAnomalyStorePolicy.withCameraEvidence(signature, ie, listOf("Identifies itself as a camera"))
+        assertEquals(signature.id, merged.id)
+        assertEquals(DetectionMethod.SSID_PATTERN, merged.detectionMethod)
+        assertEquals("Camera", merged.deviceName)
+        assertEquals(ThreatLevel.MEDIUM, merged.threatLevel)
+        assertEquals(60, merged.threatScore)
+        assertEquals("[\"Hidden camera SSID\",\"Identifies itself as a camera\"]", merged.matchedPatterns)
+        // Reported again: nothing repeated, the level does not drop
+        val again = WifiAnomalyStorePolicy.withCameraEvidence(merged, ie.copy(threatLevel = ThreatLevel.LOW), listOf("Identifies itself as a camera"))
+        assertEquals(merged.matchedPatterns, again.matchedPatterns)
+        assertEquals(ThreatLevel.MEDIUM, again.threatLevel)
+    }
+
+    @Test
     fun `replayed capture rows and live rows never merge`() {
         val replayed = row(DetectionMethod.WIFI_EVIL_TWIN, patterns = "[TEST_MODE] factor")
         val live = row(DetectionMethod.WIFI_EVIL_TWIN, at = t0 + 60_000)

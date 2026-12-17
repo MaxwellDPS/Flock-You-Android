@@ -232,6 +232,17 @@ internal class WifiPlaceMemory(
     @Synchronized
     fun placeCount(bssid: String): Int = places[bssid]?.size ?: 0
 
+    /**
+     * When [bssid] was first heard within [PLACE_RADIUS_M] of the given position, over every
+     * remembered visit (stored places included once loaded); null when never heard there.
+     * The evil-twin check uses it as arrival-order evidence across visits.
+     */
+    @Synchronized
+    fun firstSeenNear(bssid: String, latitude: Double, longitude: Double): Long? =
+        places[bssid]
+            ?.filter { distance(it, latitude, longitude) <= PLACE_RADIUS_M }
+            ?.minOfOrNull { it.firstSeen }
+
     /** Positions of the places of [bssid]. */
     @Synchronized
     fun positions(bssid: String): List<Pair<Double, Double>> =

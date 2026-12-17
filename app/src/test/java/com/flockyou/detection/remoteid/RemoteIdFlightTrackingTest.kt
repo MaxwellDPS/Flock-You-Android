@@ -342,8 +342,8 @@ class RemoteIdFlightTrackingTest {
             val raised = RemoteIdDetectionFactory.withFlightPattern(baseDetection(), DroneFlightFinding(pattern, "x"), true)
             // Never folded into another drone's row by the fuzzy fallback
             assertFalse(DetectionUpsertPolicy.canFuzzyMerge(baseDetection(), raised))
-            // Not dropped by the device-type pattern gate (the Drone WiFi toggle is something else)
-            val noDroneWifi = DetectionSettings().let { it.copy(enabledWifiPatterns = it.enabledWifiPatterns - WifiPattern.DRONE_WIFI) }
+            // Not dropped by the device-type pattern gate, whatever WiFi toggles are off
+            val noDroneWifi = DetectionSettings().copy(enabledWifiPatterns = emptySet())
             assertTrue(DetectionSettingsGate.allows(raised.copy(protocol = com.flockyou.data.model.DetectionProtocol.WIFI), noDroneWifi))
             // Behavioural: cannot be silenced as "my device" or as a likely false positive
             assertTrue(OwnDeviceMatcher.isBehavioural(raised))

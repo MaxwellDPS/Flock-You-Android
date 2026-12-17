@@ -412,7 +412,6 @@ object FeasibilityData {
             WifiPattern.POLICE_HOTSPOT,
             WifiPattern.SURVEILLANCE_VAN,
             WifiPattern.BODY_CAM_WIFI,
-            WifiPattern.DRONE_WIFI,
             WifiPattern.JOINED_NETWORK_MITM,
             WifiPattern.DRONE_REMOTE_ID,
             WifiPattern.DRONE_APPROACH,

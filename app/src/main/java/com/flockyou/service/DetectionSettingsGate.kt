@@ -48,8 +48,8 @@ object DetectionSettingsGate {
     fun patternFor(detection: Detection): Enum<*>? = when (detection.protocol) {
         DetectionProtocol.BLUETOOTH_LE -> blePattern(detection.deviceType)
         // A drone maker's network found by the RF analyser is a WiFi row with an RF method:
-        // it follows the RF "Drone WiFi" toggle that switches that check, not the WiFi
-        // handler's drone toggle (which it used to follow, so its own toggle did nothing).
+        // it follows the RF "Drone WiFi" toggle that switches that check. (A WiFi "Drone
+        // WiFi" toggle used to exist as well; nothing on the WiFi side produced drone rows.)
         DetectionProtocol.WIFI ->
             if (detection.detectionMethod == DetectionMethod.RF_DRONE) RfPattern.DRONE else wifiPattern(detection)
         DetectionProtocol.GNSS -> gnssPatternForMethod(detection.detectionMethod)
@@ -123,7 +123,8 @@ object DetectionSettingsGate {
             DeviceType.SURVEILLANCE_VAN -> WifiPattern.SURVEILLANCE_VAN
             DeviceType.STINGRAY_IMSI -> WifiPattern.STINGRAY_WIFI
             DeviceType.BODY_CAMERA, DeviceType.AXON_POLICE_TECH -> WifiPattern.BODY_CAM_WIFI
-            DeviceType.DRONE -> WifiPattern.DRONE_WIFI
+            // DeviceType.DRONE: WiFi drone rows come from the RF analyser (RfPattern.DRONE,
+            // above) and Remote ID (gated per transport); no WiFi toggle of their own
             // No toggle for the remaining signature types: unmapped (passes)
             else -> null
         }

@@ -292,16 +292,17 @@ class RogueWifiMonitor(
         // Examples where multiple BSSIDs with same SSID is NORMAL:
         // - "xfinitywifi" from every Comcast customer's router
         // - "NETGEAR" / "linksys" from people who never changed default
-        // - "HOME-XXXX" pattern from ISP-provided routers
         // - Popular names people choose: "FBI Van", "Pretty Fly for a WiFi", etc.
         // - Mesh network names from different households: "Eero", "Google Wifi"
         internal val NEIGHBORHOOD_COMMON_SSID_PATTERNS = listOf(
-            // === ISP default patterns ===
-            // ISP routers often use default SSIDs - every customer has the same one
+            // === ISP community hotspots ===
+            // Broadcast under one fixed name by every subscriber's router
             Regex("(?i)^xfinitywifi$"),                      // Comcast/Xfinity community hotspot
             Regex("(?i)^attwifi$"),                          // AT&T community hotspot
-            Regex("(?i)^(home|myhome|mynetwork)[-_]?[0-9a-f]{4,8}$"),  // ISP default format
-            Regex("(?i)^(att|xfinity|spectrum|cox|verizon)[-_]?[0-9a-z]+$"),  // ISP branded
+            // Per-household ISP defaults ("Verizon_7XKQ9P", "ATT3xK9", "CenturyLink1234",
+            // "HOME-1A2B") are NOT here: the suffix is unique to one router, so two access
+            // points with such a name are one private network, and an equal-security copy of
+            // it must be evaluated like any other name.
 
             // === Router manufacturer defaults ===
             // Many people never change from factory default
@@ -313,18 +314,12 @@ class RogueWifiMonitor(
             Regex("(?i)^belkin[-_]?[0-9]*$"),
             Regex("(?i)^arris[-_]?[0-9]*$"),
             Regex("(?i)^motorola[-_]?[0-9]*$"),
-            Regex("(?i)^ubnt[-_]?.*"),                       // Ubiquiti
-            Regex("(?i)^unifi[-_]?.*"),                      // Ubiquiti UniFi
+            // Bare product names only: "UniFi-Smith" or "Orbi_Garage" is one household's name
+            Regex("(?i)^(ubnt|unifi)$"),                     // Ubiquiti
 
             // === Mesh network defaults ===
             // Mesh systems from different homes with default names
-            Regex("(?i)^eero[-_]?.*"),
-            Regex("(?i)^google[-_]?wifi.*"),
-            Regex("(?i)^nest[-_]?wifi.*"),
-            Regex("(?i)^orbi[-_]?.*"),
-            Regex("(?i)^velop[-_]?.*"),
-            Regex("(?i)^amplifi[-_]?.*"),
-            Regex("(?i)^deco[-_]?.*"),                       // TP-Link Deco
+            Regex("(?i)^(eero|google[-_ ]?wifi|nest[-_ ]?wifi|orbi|velop|amplifi|deco)$"),
 
             // === Common home network names ===
             // Popular names people choose - multiple unrelated homes may use same name
@@ -349,13 +344,8 @@ class RogueWifiMonitor(
 
             // === Smart home / IoT defaults ===
             // Same device type in multiple homes
-            Regex("(?i)^ring[-_]?.*"),
-            Regex("(?i)^nest[-_]?.*"),
-            Regex("(?i)^wyze[-_]?.*"),
-            Regex("(?i)^blink[-_]?.*"),
-            Regex("(?i)^arlo[-_]?.*"),
-            Regex("(?i)^eufy[-_]?.*"),
-            Regex("(?i)^simplisafe[-_]?.*")
+            // Bare brand names only (the old prefix patterns also took "Ringwood" or "Nesterov")
+            Regex("(?i)^(ring|nest|wyze|blink|arlo|eufy|simplisafe)$")
         )
     }
 
@@ -404,6 +394,21 @@ class RogueWifiMonitor(
      * file follows that store's ephemeral / purge rules. Null until that monitor exists.
      */
     @Volatile internal var joinedBssidLookup: ((String, Long) -> Boolean)? = null
+
+    /**
+     * `(ssid, bssid, beforeMs) -> the phone joined network [ssid] through an access point of
+     * [bssid]'s vendor prefix before that time` (JoinedNetworkStore's per-network entries, only
+     * learned while the joined-network check is on). Lets the evil-twin check tell the user's
+     * own other-vendor extender from a newcomer. Set by [JoinedNetworkMonitor]; null until then.
+     */
+    @Volatile internal var joinedVendorLookup: ((String, String, Long) -> Boolean)? = null
+
+    /** See [joinedVendorLookup]; false when nothing is known. */
+    internal fun joinedVendorBefore(ssid: String, bssid: String, beforeMs: Long): Boolean = try {
+        joinedVendorLookup?.invoke(ssid, bssid, beforeMs) == true
+    } catch (e: Exception) {
+        false
+    }
 
     /** This phone has been connected to [bssid], now or on an earlier run. */
     internal fun isJoinedBssid(bssid: String): Boolean = bssid in joinedBssids || lookupJoined(bssid, Long.MAX_VALUE)
@@ -1112,8 +1117,10 @@ class RogueWifiMonitor(
         followingAnalysis: FollowingNetworkAnalysis? = null,
         // The cooldown is per anomaly type AND per source: one network's report must not
         // silence a different network of the same type. Evil twins are keyed on the SSID
-        // (the suspect BSSID can change between scans); the rest on the BSSID.
-        cooldownKey: String? = if (type == WifiAnomalyType.EVIL_TWIN) ssid ?: bssid else bssid ?: ssid,
+        // (the suspect BSSID can change between scans), with the rating, so that a LOW "seen
+        // together" report does not hold back a HIGH one on the same name for the cooldown
+        // (as the disconnect reports do); the rest on the BSSID.
+        cooldownKey: String? = if (type == WifiAnomalyType.EVIL_TWIN) "${ssid ?: bssid}|${confidence.name}" else bssid ?: ssid,
         threatScore: Int? = null
     ): Boolean {
         val now = System.currentTimeMillis()
