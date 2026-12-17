@@ -13,7 +13,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import com.flockyou.monitoring.SatelliteMonitor
 import com.flockyou.monitoring.SatelliteMonitor.SatelliteProvider
 import com.flockyou.ui.components.ExpandableSection
 import com.flockyou.ui.components.KeyValueRow
@@ -29,10 +28,10 @@ internal fun SatelliteExplainer(title: String = "What this sensor watches") {
             "and GPS spoofing or jamming that fakes or hides your position.",
         bullets = listOf(
             Icons.Filled.SatelliteAlt to "Detects unexpected satellite connections",
-            Icons.Filled.SwapHoriz to "Monitors for forced satellite handoffs",
-            Icons.Filled.Public to "Identifies unknown NTN networks",
+            Icons.Filled.SwapHoriz to "Flags repeated switching to satellite",
+            Icons.Filled.Public to "Flags satellite network names it cannot match to a known provider",
             Icons.Filled.SignalCellularAlt to "Alerts on satellite use where the mobile network is good",
-            Icons.Filled.Tune to "Checks for NTN parameter anomalies"
+            Icons.Filled.Tune to "Flags a satellite network name on a terrestrial 5G frequency"
         )
     )
 }
@@ -47,9 +46,9 @@ internal fun SatelliteDeviceSupportSection(deviceSupported: Boolean, advanced: B
         title = "Device support",
         initiallyExpanded = advanced,
         icon = Icons.Filled.PhoneAndroid,
-        subtitle = if (deviceSupported) "This phone reports a satellite modem" else "No satellite modem reported"
+        subtitle = if (deviceSupported) "This phone declares satellite support" else "This phone declares no satellite support"
     ) {
-        KeyValueRow(label = "This phone", value = if (deviceSupported) "Satellite-capable" else "Not detected", mono = false)
+        KeyValueRow(label = "This phone", value = if (deviceSupported) "Declares satellite support" else "No satellite support declared", mono = false)
         DEVICE_SUPPORT.forEach { (service, devices) ->
             Column(modifier = Modifier.padding(top = FlockTheme.spacing.sm)) {
                 Text(
@@ -94,40 +93,5 @@ internal fun satProviderInfoRows(provider: SatelliteProvider): List<Pair<String,
         "Coverage" to "Emergency SOS",
         "Partner" to "Apple iPhone"
     )
-    else -> listOf("Status" to "Monitoring")
-}
-
-/**
- * Typical, not measured, values for the provider: the orbit the provider is known to use, the round-trip
- * range the monitor expects for that orbit ([SatelliteMonitor.OrbitType.expectedRttRangeMs]), the orbit
- * altitude, and generic 3GPP Rel-17 NTN messaging figures. Advanced mode only, always labelled "typical".
- */
-internal fun satTypicalProviderRows(provider: SatelliteProvider): List<Pair<String, String>> {
-    val orbit = satExpectedOrbit(provider)
-    val altitude = when (provider) {
-        SatelliteProvider.STARLINK -> "~540 km"
-        SatelliteProvider.IRIDIUM -> "~780 km"
-        SatelliteProvider.GLOBALSTAR -> "~1,414 km"
-        SatelliteProvider.INMARSAT -> "~35,786 km (geostationary)"
-        else -> null
-    }
-    return buildList {
-        add("Orbit" to orbit.displayName)
-        if (orbit != SatelliteMonitor.OrbitType.UNKNOWN) {
-            val range = orbit.expectedRttRangeMs
-            add("Round-trip latency" to "${range.first}-${range.last} ms")
-        }
-        altitude?.let { add("Orbit altitude" to it) }
-        add("HARQ processes" to "32")
-        add("Message send time" to "~10-60 s")
-    }
-}
-
-/** The orbit a provider is expected to use; also drives the RTT / orbit validation banner. */
-internal fun satExpectedOrbit(provider: SatelliteProvider): SatelliteMonitor.OrbitType = when (provider) {
-    SatelliteProvider.STARLINK, SatelliteProvider.SKYLO,
-    SatelliteProvider.GLOBALSTAR, SatelliteProvider.AST_SPACEMOBILE,
-    SatelliteProvider.LYNK, SatelliteProvider.IRIDIUM -> SatelliteMonitor.OrbitType.LEO
-    SatelliteProvider.INMARSAT -> SatelliteMonitor.OrbitType.GEO
-    SatelliteProvider.UNKNOWN -> SatelliteMonitor.OrbitType.UNKNOWN
+    else -> emptyList()
 }

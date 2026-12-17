@@ -248,15 +248,11 @@ private val SATELLITE_GROUPS = patternGroups(
     "Unexpected satellite use" to listOf(
         SatellitePattern.UNEXPECTED_SATELLITE,
         SatellitePattern.SATELLITE_IN_COVERAGE,
-        SatellitePattern.DOWNGRADE_TO_SATELLITE,
-        SatellitePattern.FORCED_HANDOFF,
         SatellitePattern.RAPID_SATELLITE_SWITCHING
     ),
-    "Network parameters" to listOf(
-        SatellitePattern.SUSPICIOUS_NTN_PARAMS,
+    "Network identity" to listOf(
         SatellitePattern.UNKNOWN_SATELLITE_NETWORK,
-        SatellitePattern.NTN_BAND_MISMATCH,
-        SatellitePattern.TIMING_ANOMALY
+        SatellitePattern.NTN_BAND_MISMATCH
     )
 )
 
@@ -282,7 +278,6 @@ internal fun SatelliteSettingsContent(
     onTogglePattern: (SatellitePattern, Boolean) -> Unit,
     onToggleGlobal: (Boolean) -> Unit,
     onUpdateUnexpectedThreshold: (Long) -> Unit,
-    onUpdateRapidHandoffThreshold: (Long) -> Unit,
     onUpdateMinTerrestrialSignal: (Int) -> Unit,
     onUpdateRapidSwitchWindow: (Long) -> Unit,
     onUpdateRapidSwitchCount: (Int) -> Unit,
@@ -312,7 +307,6 @@ internal fun SatelliteSettingsContent(
         SatelliteThresholdsContent(
             thresholds = settings.satelliteThresholds,
             onUpdateUnexpectedThreshold = onUpdateUnexpectedThreshold,
-            onUpdateRapidHandoffThreshold = onUpdateRapidHandoffThreshold,
             onUpdateMinTerrestrialSignal = onUpdateMinTerrestrialSignal,
             onUpdateRapidSwitchWindow = onUpdateRapidSwitchWindow,
             onUpdateRapidSwitchCount = onUpdateRapidSwitchCount
@@ -324,13 +318,11 @@ internal fun SatelliteSettingsContent(
 private fun SatelliteThresholdsContent(
     thresholds: SatelliteThresholds,
     onUpdateUnexpectedThreshold: (Long) -> Unit,
-    onUpdateRapidHandoffThreshold: (Long) -> Unit,
     onUpdateMinTerrestrialSignal: (Int) -> Unit,
     onUpdateRapidSwitchWindow: (Long) -> Unit,
     onUpdateRapidSwitchCount: (Int) -> Unit
 ) {
     var unexpectedThreshold by remember(thresholds.unexpectedSatelliteThresholdMs) { mutableStateOf(thresholds.unexpectedSatelliteThresholdMs.toFloat() / 1000f) }
-    var rapidHandoff by remember(thresholds.rapidHandoffThresholdMs) { mutableStateOf(thresholds.rapidHandoffThresholdMs.toFloat() / 1000f) }
     var minTerrestrialSignal by remember(thresholds.minSignalForTerrestrial) { mutableStateOf(thresholds.minSignalForTerrestrial.toFloat()) }
     var rapidSwitchWindow by remember(thresholds.rapidSwitchingWindowMs) { mutableStateOf(thresholds.rapidSwitchingWindowMs.toFloat() / 1000f) }
     var rapidSwitchCount by remember(thresholds.rapidSwitchingCount) { mutableStateOf(thresholds.rapidSwitchingCount.toFloat()) }
@@ -340,21 +332,10 @@ private fun SatelliteThresholdsContent(
         value = unexpectedThreshold,
         valueRange = 1f..30f,
         unit = "sec",
-        description = "Time window to detect unexpected satellite",
+        description = "How recently a usable terrestrial signal must have been seen for a switch to satellite to count as unexpected",
         onValueChange = { unexpectedThreshold = it },
         onValueChangeFinished = { onUpdateUnexpectedThreshold((unexpectedThreshold * 1000).toLong()) },
         defaultValue = SATELLITE_DEFAULTS.unexpectedSatelliteThresholdMs / 1000f
-    )
-
-    ThresholdSlider(
-        label = "Rapid Handoff Threshold",
-        value = rapidHandoff,
-        valueRange = 0.5f..10f,
-        unit = "sec",
-        description = "Time for rapid handoff detection",
-        onValueChange = { rapidHandoff = it },
-        onValueChangeFinished = { onUpdateRapidHandoffThreshold((rapidHandoff * 1000).toLong()) },
-        defaultValue = SATELLITE_DEFAULTS.rapidHandoffThresholdMs / 1000f
     )
 
     ThresholdSlider(
@@ -362,7 +343,7 @@ private fun SatelliteThresholdsContent(
         value = minTerrestrialSignal,
         valueRange = -120f..-70f,
         unit = "dBm",
-        description = "Minimum signal for good terrestrial coverage",
+        description = "Terrestrial signal above this counts as usable; 10 dB above it counts as strong coverage",
         onValueChange = { minTerrestrialSignal = it },
         onValueChangeFinished = { onUpdateMinTerrestrialSignal(minTerrestrialSignal.toInt()) },
         defaultValue = SATELLITE_DEFAULTS.minSignalForTerrestrial.toFloat()
@@ -427,7 +408,6 @@ private fun SatelliteSettingsContentPreview() {
                 onTogglePattern = { _, _ -> },
                 onToggleGlobal = {},
                 onUpdateUnexpectedThreshold = {},
-                onUpdateRapidHandoffThreshold = {},
                 onUpdateMinTerrestrialSignal = {},
                 onUpdateRapidSwitchWindow = {},
                 onUpdateRapidSwitchCount = {}

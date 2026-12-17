@@ -480,13 +480,9 @@ Detector Type: ${data.detectorType}
 Timestamp: ${formatTimestamp(data.timestamp)}
 Provider: ${data.metadata["provider"] ?: "Unknown"}
 Anomaly: ${data.metadata["anomalyType"] ?: "Unknown"} (${data.metadata["anomalySeverity"] ?: "Unknown"})
-${data.metadata["satelliteId"]?.let { "Satellite ID: $it" } ?: ""}
 ${data.signalCharacteristics.entries.joinToString("\n") { "${it.key}: ${it.value}" }}
-${data.metadata["hasTerrestrialCoverage"]?.let { "Terrestrial Coverage: $it" } ?: ""}
-${data.metadata["isUrbanArea"]?.let { "Urban Area: $it" } ?: ""}
-${data.metadata["recentHandoffCount"]?.let { "Recent Handoffs: $it" } ?: ""}
-${if (data.riskIndicators.isNotEmpty()) "WARNING: RISK INDICATORS: ${data.riskIndicators.joinToString(", ")}" else ""}
-NOTE: T-Mobile Starlink and Skylo are legitimate NTN services
+${if (data.riskIndicators.isNotEmpty()) "INDICATORS: ${data.riskIndicators.joinToString("; ")}" else ""}
+NOTE: T-Mobile Starlink and Skylo are legitimate NTN services. Link timing, orbit and encryption are not measured.
 ${data.metadata.entries.joinToString("\n") { "${it.key}: ${it.value}" }}"""
             }
             is EnrichedDetectorData.RfEnvironment -> {

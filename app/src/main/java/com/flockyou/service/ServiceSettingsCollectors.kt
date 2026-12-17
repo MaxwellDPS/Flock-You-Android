@@ -213,6 +213,13 @@ internal fun ScanningService.startSettingsCollectors(isRestart: Boolean = false)
                 stopRfSignalAnalysis()
                 if (settings.enableRfDetection) startRfSignalAnalysis()
             }
+            // Satellite: thresholds first (the monitor is their only reader), then the master
+            // switch, which starts / stops the monitor itself.
+            satelliteMonitor?.applyThresholds(settings.satelliteThresholds)
+            if (isFirstEmission || previous.enableSatelliteDetection != settings.enableSatelliteDetection) {
+                stopSatelliteMonitoring()
+                startSatelliteMonitoring() // sets Disabled status itself when off
+            }
             if (isFirstEmission || previous.enableGnssDetection != settings.enableGnssDetection) {
                 stopGnssMonitoring()
                 startGnssMonitoring() // sets Disabled status itself when off

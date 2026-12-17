@@ -249,7 +249,6 @@ private fun SensorContent(
             onTogglePattern = viewModel::toggleSatellitePattern,
             onToggleGlobal = onSetEnabled,
             onUpdateUnexpectedThreshold = viewModel::updateSatelliteUnexpectedThreshold,
-            onUpdateRapidHandoffThreshold = viewModel::updateSatelliteRapidHandoffThreshold,
             onUpdateMinTerrestrialSignal = viewModel::updateSatelliteMinTerrestrialSignal,
             onUpdateRapidSwitchWindow = viewModel::updateSatelliteRapidSwitchWindow,
             onUpdateRapidSwitchCount = viewModel::updateSatelliteRapidSwitchCount,

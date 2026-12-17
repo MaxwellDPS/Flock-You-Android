@@ -385,8 +385,9 @@ internal fun ScanningService.isDetectorEnabled(detectorName: String): Boolean {
         DetectorHealthStatus.DETECTOR_CELLULAR -> currentSettings.value.enableCellular
         DetectorHealthStatus.DETECTOR_BLE -> currentSettings.value.enableBle
         DetectorHealthStatus.DETECTOR_WIFI -> currentSettings.value.enableWifi
+        DetectorHealthStatus.DETECTOR_SATELLITE -> currentDetectionSettings.enableSatelliteDetection
         // Started unconditionally while scanning
-        DetectorHealthStatus.DETECTOR_ROGUE_WIFI, DetectorHealthStatus.DETECTOR_SATELLITE -> true
+        DetectorHealthStatus.DETECTOR_ROGUE_WIFI -> true
         else -> false
     }
 }

@@ -113,6 +113,8 @@ internal fun satelliteOverviewModel(
         add(
             "Network" to when {
                 connected && state != null -> state.networkName ?: satConnectionTypeLabel(state.connectionType)
+                // No operator name or PLMN could be read (no service, or no phone permission): unknown, not terrestrial
+                state?.observation?.let { it.evaluated && !it.operatorInfoReadable } == true -> "Not readable"
                 else -> "Terrestrial"
             }
         )
@@ -199,6 +201,9 @@ internal fun LazyListScope.satelliteOverviewItems(
         sensorSection(key = "sat-ov-not-scanning", contentType = "sat-note") {
             SatelliteNote("Start scanning to monitor satellite connections and your GNSS position.")
         }
+    }
+    satObservationLimit(sat.satelliteState)?.let { limit ->
+        sensorSection(key = "sat-ov-limit", contentType = "sat-note") { SatelliteNote(limit) }
     }
     sensorSection(key = "sat-ov-link", contentType = "sat-ov-link") {
         OverviewSection(title = "Satellite link", severity = model.linkSeverity) {

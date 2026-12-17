@@ -4,6 +4,7 @@ import com.flockyou.data.BleThresholds
 import com.flockyou.data.CellularThresholds
 import com.flockyou.data.GnssThresholds
 import com.flockyou.data.RfThresholds
+import com.flockyou.data.SatelliteThresholds
 import com.flockyou.data.UltrasonicThresholds
 import com.flockyou.data.WifiThresholds
 import com.flockyou.service.CellularMonitor
@@ -243,6 +244,44 @@ object ThresholdMapping {
             .mapNotNull { it.trim().toDoubleOrNull()?.takeIf { v -> v.isFinite() }?.toInt() }
             .filter { it in 1..999 }
             .distinct()
+
+    // ==================== Satellite ====================
+
+    data class SatelliteEffective(
+        /** How old the last usable terrestrial sample may be for a switch to count as unexpected. */
+        val unexpectedWindowMs: Long,
+        /** A terrestrial sample must be stronger than this (dBm) to count as usable. */
+        val minTerrestrialDbm: Int,
+        val rapidSwitchWindowMs: Long,
+        /** Satellite connections inside the window that count as rapid switching. */
+        val rapidSwitchCount: Int
+    )
+
+    const val SATELLITE_BUILTIN_UNEXPECTED_WINDOW_MS = 5_000L
+    const val SATELLITE_BUILTIN_MIN_TERRESTRIAL_DBM = -100
+    const val SATELLITE_BUILTIN_RAPID_SWITCH_WINDOW_MS = 60_000L
+    const val SATELLITE_BUILTIN_RAPID_SWITCH_COUNT = 3
+
+    /** Applied by SatelliteMonitor.applyThresholds; the monitor is the only reader. */
+    fun satellite(t: SatelliteThresholds): SatelliteEffective {
+        val d = SatelliteThresholds()
+        return SatelliteEffective(
+            unexpectedWindowMs = scaled(
+                SATELLITE_BUILTIN_UNEXPECTED_WINDOW_MS, t.unexpectedSatelliteThresholdMs,
+                d.unexpectedSatelliteThresholdMs, 500L, 120_000L
+            ),
+            minTerrestrialDbm = shifted(
+                SATELLITE_BUILTIN_MIN_TERRESTRIAL_DBM, t.minSignalForTerrestrial, d.minSignalForTerrestrial, -130, -50
+            ),
+            rapidSwitchWindowMs = scaled(
+                SATELLITE_BUILTIN_RAPID_SWITCH_WINDOW_MS, t.rapidSwitchingWindowMs,
+                d.rapidSwitchingWindowMs, 5_000L, 900_000L
+            ),
+            rapidSwitchCount = scaled(
+                SATELLITE_BUILTIN_RAPID_SWITCH_COUNT, t.rapidSwitchingCount, d.rapidSwitchingCount, 2, 20
+            )
+        )
+    }
 
     // ==================== Ultrasonic ====================
 

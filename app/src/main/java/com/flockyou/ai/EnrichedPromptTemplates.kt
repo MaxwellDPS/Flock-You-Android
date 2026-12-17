@@ -419,49 +419,35 @@ Format as:
     /**
      * Build a prompt for satellite/NTN detection analysis with enriched data.
      *
-     * The enriched data covers all 9 SatellitePattern types:
-     * - UNEXPECTED_SATELLITE: hasTerrestrialCoverage, isUrbanArea, lastTerrestrialSignalDbm
-     * - FORCED_HANDOFF: recentHandoffCount, timeSinceGoodTerrestrialMs
-     * - SUSPICIOUS_NTN_PARAMS: orbitalType, expectedRtt, measuredRtt, ntnBand, harqProcessCount
-     * - UNKNOWN_SATELLITE_NETWORK: provider identification
-     * - SATELLITE_IN_COVERAGE: hasTerrestrialCoverage, lastTerrestrialSignalDbm
-     * - RAPID_SATELLITE_SWITCHING: recentHandoffCount
-     * - NTN_BAND_MISMATCH: isValidNtnBand, frequency, ntnBand
-     * - TIMING_ANOMALY: measuredRtt, expectedRtt, orbitalType
-     * - DOWNGRADE_TO_SATELLITE: detectionMethod, hasTerrestrialCoverage
+     * The enriched data (SatelliteDetectionHandler.buildEnrichedData) holds only what the
+     * monitor observed: provider / network name, whether Android confirmed the satellite
+     * registration, the terrestrial signal before the switch, the number of satellite
+     * connections in the window, and the NR-ARFCN of the registered 5G cell. There is no
+     * round-trip time, orbit, Doppler or cipher information, and the prompt says so.
      */
     fun buildSatelliteEnrichedPrompt(
         detection: Detection,
         enrichedData: EnrichedDetectorData.Satellite
     ): String {
-        // Extract key context fields for targeted analysis guidance
         val provider = enrichedData.metadata["provider"] ?: "Unknown"
         val anomalyType = enrichedData.metadata["anomalyType"] ?: "Unknown"
-        val hasTerrestrial = enrichedData.metadata["hasTerrestrialCoverage"] == "true"
-        val isUrban = enrichedData.metadata["isUrbanArea"] == "true"
-        val isValidBand = enrichedData.metadata["isValidNtnBand"] != "false"
-        val measuredRtt = enrichedData.signalCharacteristics["measuredRtt"]
-        val orbitalType = enrichedData.signalCharacteristics["orbitalType"]
 
-        // Build context-specific analysis guidance based on the anomaly type
         val contextGuidance = when {
-            anomalyType.contains("TIMING") || anomalyType.contains("RTT") ->
-                "Focus on timing analysis: compare measured RTT against expected range for the claimed orbit type. RTT <15ms is physically impossible from space."
             anomalyType.contains("BAND") || anomalyType.contains("NRARFCN") ->
-                "Focus on frequency analysis: verify whether the reported frequency/ARFCN falls within valid 3GPP NTN bands (L-band n253-n255: 1525-1660MHz, S-band n256: 1980-2200MHz)."
-            anomalyType.contains("FORCED") || anomalyType.contains("HANDOFF") || anomalyType.contains("DOWNGRADE") ->
-                "Focus on handoff analysis: assess whether the satellite transition was justified given terrestrial coverage availability."
+                "The network is named as a satellite service but its 5G cell is on a terrestrial frequency. Direct-to-cell services in carrier spectrum are excluded before this is reported. Consider a mislabelled network first, a transmitter imitating a satellite service second."
+            anomalyType.contains("COVERED") ->
+                "The phone moved to satellite although terrestrial coverage had been steady and strong. Consider a user-started satellite session, a network outage, and jamming of terrestrial bands."
+            anomalyType.contains("UNEXPECTED") ->
+                "The phone moved to satellite shortly after a usable terrestrial signal. Consider coverage edges and outages before interference."
             anomalyType.contains("UNKNOWN") ->
-                "Focus on provider identification: unknown satellite networks are high-priority since legitimate providers are well-documented."
+                "The satellite claim rests on the network name and no known provider matches. Consider an unlisted carrier satellite partner before a spoofed network name."
             anomalyType.contains("SWITCHING") || anomalyType.contains("RAPID") ->
-                "Focus on switching pattern: frequent handoffs may indicate interference, jamming, or cell site simulator activity."
-            hasTerrestrial && isUrban ->
-                "Focus on coverage context: satellite in urban area with terrestrial coverage is unusual and warrants investigation."
+                "The phone connected to satellite repeatedly in a short time. This is typical at the edge of coverage; intermittent interference is the less likely cause."
             else ->
-                "Provide a balanced analysis considering both legitimate NTN usage and potential surveillance indicators."
+                "Weigh ordinary satellite use against the listed indicators."
         }
 
-        val content = """Analyze this satellite/NTN (Non-Terrestrial Network) detection for potential surveillance.
+        val content = """Analyze this satellite/NTN (Non-Terrestrial Network) detection.
 
 === DETECTION INFO ===
 Device Type: ${detection.deviceType.displayName}
@@ -470,45 +456,34 @@ Threat Score: ${detection.threatScore}
 First Detected: ${formatTimestamp(detection.timestamp)}
 ${if (detection.latitude != null && detection.longitude != null) "Location: ${String.format("%.4f", detection.latitude)}, ${String.format("%.4f", detection.longitude)}" else "Location: Unknown"}
 
-=== SATELLITE/NTN CHARACTERISTICS ===
-Detector Type: ${enrichedData.detectorType}
+=== OBSERVED ===
+Provider: $provider
+${enrichedData.metadata.entries.joinToString("\n") { "${it.key}: ${it.value}" }}
 ${enrichedData.signalCharacteristics.entries.joinToString("\n") { "${it.key}: ${it.value}" }}
 
-=== NTN CONTEXT ===
-Provider: $provider
-${if (orbitalType != null && orbitalType != "unknown") "Orbital Type: $orbitalType" else ""}
-${if (measuredRtt != null && measuredRtt != "unknown") "Measured RTT: ${measuredRtt}ms" else ""}
-Terrestrial Coverage Available: $hasTerrestrial
-Urban Area: $isUrban
-Valid NTN Band: $isValidBand
-
-=== METADATA ===
-${enrichedData.metadata.entries.joinToString("\n") { "${it.key}: ${it.value}" }}
-
-=== RISK INDICATORS ===
+=== INDICATORS ===
 ${enrichedData.riskIndicators.joinToString("\n") { "- $it" }.ifEmpty { "- None identified" }}
+
+=== LIMITS OF THE DATA ===
+Only the items above were observed. The phone cannot measure satellite link timing, orbit, Doppler shift or encryption, so do not infer or mention them.
 
 === ANALYSIS GUIDANCE ===
 $contextGuidance
 
-IMPORTANT CONTEXT: T-Mobile Starlink and Skylo NTN are legitimate commercial satellite services. A satellite connection from a known provider is NOT inherently suspicious. Focus on WHY the satellite connection occurred (forced handoff? good terrestrial coverage available? timing anomalies?) rather than the mere presence of satellite connectivity.
+T-Mobile Starlink and Skylo are legitimate commercial satellite services; a satellite connection from a known provider is not suspicious in itself.
 
-Based on this enriched satellite/NTN data, provide:
-1. Assessment of whether this indicates unauthorized satellite tracking or interception
-2. The likely origin and purpose of this satellite signal
-3. Whether this is consistent with legitimate NTN usage or anomalous behavior
-4. Risk level for the user
-5. Recommended actions
+Provide:
+1. What most likely happened
+2. Whether it is consistent with ordinary satellite use
+3. Risk level for the user
+4. Recommended actions
 
 Format as:
 ## Assessment
-[Is this satellite signal indicative of surveillance?]
-
-## Signal Analysis
-[Technical analysis of the satellite characteristics]
+[What most likely happened]
 
 ## Legitimate vs Anomalous
-[Is this consistent with normal satellite connectivity, or are there anomalies?]
+[Is this consistent with normal satellite connectivity?]
 
 ## Risk Level
 [Overall risk assessment]
