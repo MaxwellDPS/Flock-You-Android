@@ -340,7 +340,7 @@ class DetectionBatcher @Inject constructor() {
             DeviceType.SCREEN_CRAB, DeviceType.GENERIC_HACKING_TOOL -> "HACKING_TOOL"
 
             // Audio/Ultrasonic
-            DeviceType.ULTRASONIC_BEACON, DeviceType.RAVEN_GUNSHOT_DETECTOR,
+            DeviceType.ULTRASONIC_BEACON, DeviceType.ULTRASONIC_JAMMER, DeviceType.RAVEN_GUNSHOT_DETECTOR,
             DeviceType.SHOTSPOTTER -> "AUDIO_SURVEILLANCE"
 
             // Drones
@@ -418,7 +418,8 @@ class DetectionBatcher @Inject constructor() {
             // Ultrasonic Methods
             DetectionMethod.ULTRASONIC_TRACKING_BEACON, DetectionMethod.ULTRASONIC_AD_BEACON,
             DetectionMethod.ULTRASONIC_RETAIL_BEACON, DetectionMethod.ULTRASONIC_CONTINUOUS,
-            DetectionMethod.ULTRASONIC_CROSS_DEVICE, DetectionMethod.ULTRASONIC_UNKNOWN -> "ULTRASONIC"
+            DetectionMethod.ULTRASONIC_CROSS_DEVICE, DetectionMethod.ULTRASONIC_UNKNOWN,
+            DetectionMethod.ULTRASONIC_MIC_JAMMER -> "ULTRASONIC"
 
             // Tracker Methods
             DetectionMethod.AIRTAG_DETECTED, DetectionMethod.TILE_DETECTED,

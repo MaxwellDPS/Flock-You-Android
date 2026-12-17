@@ -293,7 +293,8 @@ class UltrasonicRegistryHandler @Inject constructor(
     override val protocol: DetectionProtocol = DetectionProtocol.AUDIO
 
     override val supportedDeviceTypes: Set<DeviceType> = setOf(
-        DeviceType.ULTRASONIC_BEACON
+        DeviceType.ULTRASONIC_BEACON,
+        DeviceType.ULTRASONIC_JAMMER
     )
 
     override val supportedMethods: Set<DetectionMethod> = setOf(
@@ -302,7 +303,8 @@ class UltrasonicRegistryHandler @Inject constructor(
         DetectionMethod.ULTRASONIC_RETAIL_BEACON,
         DetectionMethod.ULTRASONIC_CONTINUOUS,
         DetectionMethod.ULTRASONIC_CROSS_DEVICE,
-        DetectionMethod.ULTRASONIC_UNKNOWN
+        DetectionMethod.ULTRASONIC_UNKNOWN,
+        DetectionMethod.ULTRASONIC_MIC_JAMMER
     )
 
     override val displayName: String = "Ultrasonic Detection Handler"

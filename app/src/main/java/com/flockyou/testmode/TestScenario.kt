@@ -50,11 +50,11 @@ sealed class TestScenario(
         protocols = setOf(DetectionProtocol.WIFI, DetectionProtocol.BLUETOOTH_LE)
     )
 
-    /** Ultrasonic beacon tracking scenario */
+    /** Near-ultrasonic carriers: a short burst, a coded signal and a repeating carrier */
     data object UltrasonicBeacon : TestScenario(
         id = "ultrasonic_beacon",
-        name = "Ultrasonic Tracking Beacon",
-        description = "Simulates cross-device tracking via ultrasonic beacons",
+        name = "Ultrasonic Carriers",
+        description = "Mock near-ultrasonic carriers: a short burst at 18.0 kHz, a coded signal at 19.5 kHz and a repeating carrier at 20.0 kHz",
         threatLevel = ThreatLevel.MEDIUM,
         protocols = setOf(DetectionProtocol.AUDIO)
     )
@@ -275,7 +275,13 @@ data class MockSatellite(
 }
 
 /**
- * Mock audio beacon for ultrasonic scenarios.
+ * Mock near-ultrasonic carrier for the ultrasonic scenarios.
+ *
+ * [beaconType] is the measured shape the mock stands for, mirroring what the real detector
+ * reports: [TYPE_AD_TRACKING] a short burst, [TYPE_RETAIL_ANALYTICS] a pulsed or repeating
+ * carrier, [TYPE_CROSS_DEVICE] a carrier heard at several places, [TYPE_TV_ATTRIBUTION] a
+ * coded (multi-tone) signal. The constant names are kept because stored test rows carry
+ * them; none of them identifies a product or a purpose.
  */
 data class MockAudioBeacon(
     val frequencyHz: Int,

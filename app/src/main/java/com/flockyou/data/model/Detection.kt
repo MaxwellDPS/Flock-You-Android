@@ -173,6 +173,7 @@ enum class DetectionMethod(val displayName: String, val description: String) {
     ULTRASONIC_CONTINUOUS("Continuous Ultrasonic", "Steady inaudible tone present for five minutes or more"),
     ULTRASONIC_CROSS_DEVICE("Ultrasonic Source Following", "Same inaudible carrier heard at several separate places"),
     ULTRASONIC_UNKNOWN("Near-Ultrasonic Carrier", "Inaudible tone above the noise floor, source not identified"),
+    ULTRASONIC_MIC_JAMMER("Possible Microphone Jammer", "Strong energy filling the top of the microphone's range in several scans, the pattern of an ultrasonic recording blocker"),
     // GNSS satellite detection methods
     GNSS_SPOOFING("GNSS Spoofing", "Fake satellite signals detected - position may be manipulated"),
     GNSS_JAMMING("GNSS Jamming", "Satellite signals being blocked or degraded"),
@@ -260,6 +261,7 @@ enum class DeviceType(val displayName: String, val emoji: String) {
     VEHICLE_TPMS("Vehicle Tyre Sensor (TPMS)", "🚗"),
     // Audio device types
     ULTRASONIC_BEACON("Ultrasonic Beacon", "🔊"),
+    ULTRASONIC_JAMMER("Ultrasonic Microphone Jammer", "🔇"),
     // Satellite device types
     SATELLITE_NTN("Satellite NTN Device", "🛰️"),
     // GNSS device types

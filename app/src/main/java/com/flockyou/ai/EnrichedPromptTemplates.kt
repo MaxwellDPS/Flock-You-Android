@@ -277,6 +277,9 @@ Frequency: ${analysis.frequencyHz} Hz
 Tones: ${analysis.toneFrequenciesHz.joinToString(", ").ifEmpty { analysis.frequencyHz.toString() }} Hz
 Frequency Stable: ${if (analysis.isFrequencyStable) "YES" else "No"} (spread ${String.format("%.1f", analysis.frequencyStabilityHz)} Hz)
 Modulation seen across frames: ${analysis.modulationPatternType ?: "None"}
+Signal fingerprint (a hash of tone set, symbol duration and repeating sequence; NOT a decoded ID): ${analysis.fingerprintId ?: "none"}
+Symbol duration: ${analysis.symbolMs?.let { "$it ms" } ?: "not resolved"}
+Repeating symbol sequence seen: ${if (analysis.repeatingUnitHz.isNotEmpty()) "${analysis.repeatingUnitHz.size} symbols" else "No"}
 ${analysis.sweepRateHzPerSec?.let { "Sweep rate: ${String.format("%.0f", it)} Hz/s" } ?: ""}
 
 === LEVEL ===
@@ -298,6 +301,7 @@ First To Last Heard: ${analysis.detectionDurationMs / 1000} s
 === PLACES ===
 Separate Places Heard At: ${analysis.locationsDetected}
 Heard At Several Places: ${if (analysis.followingUser) "YES" else "No"}
+Places Linked By Fingerprint Across Separate Sightings: ${if (analysis.placesByFingerprint) "YES (same emitter, same broadcast or same kind of installed system)" else "No"}
 $fpSection
 
 === APP'S READING ===

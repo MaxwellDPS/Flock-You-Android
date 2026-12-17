@@ -37,6 +37,15 @@ object UltrasonicRecurrencePolicy {
         }
     }
 
+    /**
+     * True when [incoming] may take over a row that was stored under its frequency alone,
+     * before ultrasonic rows had keys: a plain carrier, or a report without a key. A
+     * fingerprinted signal and the jammer finding never do: on the same frequency they are
+     * something else than the plain carrier that row stands for.
+     */
+    fun mayAdoptFrequencyRow(incoming: Detection): Boolean =
+        incoming.macAddress == null || UltrasonicBeaconLogic.isBucketRowKey(incoming.macAddress)
+
     private fun escalates(existing: Detection, incoming: Detection): Boolean {
         if (incoming.threatLevel.severity > existing.threatLevel.severity) return true
         // Heard at several places: a finding in its own right, whatever the stored level

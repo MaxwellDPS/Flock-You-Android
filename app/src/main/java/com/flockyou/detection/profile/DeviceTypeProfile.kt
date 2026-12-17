@@ -155,6 +155,29 @@ object DeviceTypeProfileRegistry {
             ),
 
             // ==================== Ultrasonic ====================
+            DeviceType.ULTRASONIC_JAMMER to DeviceTypeProfile(
+                deviceType = DeviceType.ULTRASONIC_JAMMER,
+                description = "Possible ultrasonic microphone jammer: strong energy filling the very top of the microphone's range (22-24 kHz at 48 kHz capture) in several scans, well above the band below it. A recording blocker leaves this pattern when part of its output falls inside what the phone captures; steady added noise in the audible range at the same time corroborates it. The source is not identified: any strong emitter filling that band reads the same, and an emitter wholly above 24 kHz is not seen at all.",
+                category = "Audio Interference",
+                surveillanceType = "Recording Denial",
+                typicalOperator = "Not identified",
+                legalFramework = null,
+                // A jammer collects nothing; what it does is listed under recommendations
+                dataCollected = emptyList(),
+                privacyImpact = PrivacyImpact.LOW,
+                recommendations = listOf(
+                    Recommendation(1, "If you rely on a recording or a call here, check that it is intelligible", RecommendationUrgency.MEDIUM),
+                    Recommendation(2, "Move away from the source: the effect falls off quickly with distance", RecommendationUrgency.LOW),
+                    Recommendation(3, "Check the technical details: the band levels are measured; the source is not identified", RecommendationUrgency.INFORMATIONAL)
+                ),
+                aiPromptTemplate = "Analyze this possible ultrasonic microphone jammer finding. Use only the measured band levels and their persistence. The source is not identified: say that other strong ultrasonic emitters give the same reading, and do not name a product.",
+                threatScoreBase = 45,
+                threatModifiers = listOf(
+                    ThreatModifier("Steady audible noise at the same time", 10, "By-products of a jammer in the microphone")
+                ),
+                simpleDescription = "Something nearby may be emitting strong ultrasound that spoils recordings",
+                simplePrivacyImpact = "Recordings and calls made here may come out noisy"
+            ),
             DeviceType.ULTRASONIC_BEACON to DeviceTypeProfile(
                 deviceType = DeviceType.ULTRASONIC_BEACON,
                 description = "Near-ultrasonic carrier detected: an inaudible tone (about 17.5-22 kHz) above the noise floor. Such tones are used as audio beacons that apps with microphone access can pick up, and they are also produced by ordinary electronics. The detector measures frequency, level above the noise floor, on-time, duty cycle and on/off timing, whether several tones alternate, sweep or sound together, and whether the same carrier is heard at several separate places. It does not decode the signal and cannot identify who emits it.",

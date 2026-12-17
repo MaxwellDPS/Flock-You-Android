@@ -662,7 +662,12 @@ internal fun ScanningService.startUltrasonicDetection() {
             for (anomaly in anomalies) {
                 // Handle each anomaly once (the StateFlow re-emits the whole list)
                 if (!processedUltrasonicAnomalyIds.add(anomaly.id)) continue
-                if (!anomalyAllowed(DetectionSettingsGate.ultrasonicAnomalyPattern(anomaly.type.name))) continue
+                if (!anomalyAllowed(DetectionSettingsGate.ultrasonicAnomalyPattern(anomaly.type.name))) {
+                    // Dropped by its toggle is processed for good too. Left unmarked it could
+                    // never be trimmed, and such reports filled the detector's bounded list.
+                    ultrasonicDetector?.markAnomalyHandled(anomaly.id)
+                    continue
+                }
 
                 // Send broadcast for automation apps
                 sendUltrasonicAnomalyBroadcast(anomaly)
@@ -673,8 +678,14 @@ internal fun ScanningService.startUltrasonicDetection() {
                     if (raw.ssid == null && raw.macAddress == null) raw.copy(macAddress = anomaly.id) else raw
                 }
                 detection?.let { det ->
-                    // Use frequency (or anomaly ID) as unique identifier
-                    val existing = findStoredDetection(det.macAddress, det.ssid)
+                    // The row key (fingerprint, bucket or jammer finding; else the anomaly ID)
+                    // identifies the stored row. Only a plain carrier falls back to a row
+                    // stored by frequency before row keys existed (such a row has no key).
+                    val existing = det.macAddress?.let { findStoredDetection(it, null) }
+                        ?: det.ssid
+                            ?.takeIf { UltrasonicRecurrencePolicy.mayAdoptFrequencyRow(det) }
+                            ?.let { findStoredDetection(null, it) }
+                            ?.takeIf { it.macAddress == null }
                     val recurrence = UltrasonicRecurrencePolicy.decide(existing, det)
                     if (existing == null) {
                         try {

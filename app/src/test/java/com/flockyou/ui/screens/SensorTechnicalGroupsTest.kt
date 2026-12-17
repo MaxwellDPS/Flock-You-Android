@@ -384,14 +384,17 @@ class SensorTechnicalGroupsTest {
             analysedHighHz = 22_000,
             framesAnalysed = 0,
             framesSilent = 58,
-            nearUltrasoundDeclared = true
+            nearUltrasoundDeclared = true,
+            micResponseLearnedFrames = 140,
+            micResponseRangeDb = 7.2,
+            jammerCheck = "No signature in the last scan"
         )
         val lists = UltrasonicLists(spectrumHeardHz = listOf(18_500, 19_000))
         val counts = UltrasonicRawCounts(anomalies = 3, beacons = 2, events = 5)
         for (s in listOf(status, null)) {
             for (refused in listOf(true, false)) {
                 val rows = ultrasonicTechnicalRows(s, true, refused, lists, counts).flatMap { it.second }
-                assertEquals(24, rows.size)
+                assertEquals(26, rows.size)
                 assertShown(rows, ultrasonicTechnicalGroups(s, true, refused, lists, counts))
             }
         }
@@ -403,6 +406,12 @@ class SensorTechnicalGroupsTest {
         assertEquals("No", rows["Capture working"])
         assertEquals("The microphone is delivering silence.", rows["Capture issue"])
         assertEquals("0 analysed · 0 clipped · 58 silent", rows["Frames (last scan)"])
+        assertEquals("Learnt from 140 frames · bucket floors span 7.2 dB", rows["Microphone response"])
+        assertEquals("No signature in the last scan", rows["Jammer check"])
+        assertEquals(
+            "Not learnt yet (one floor for the whole band)",
+            ultrasonicMicResponseText(status.copy(micResponseLearnedFrames = 0, micResponseRangeDb = null))
+        )
     }
 
     // endregion

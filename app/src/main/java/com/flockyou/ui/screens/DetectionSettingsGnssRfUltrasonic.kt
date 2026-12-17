@@ -300,6 +300,9 @@ private val ULTRASONIC_GROUPS = patternGroups(
     "Repeating and continuous carriers" to listOf(
         UltrasonicPattern.RETAIL_ANALYTICS,
         UltrasonicPattern.CONTINUOUS_MONITORING
+    ),
+    "Interference with the microphone" to listOf(
+        UltrasonicPattern.MIC_JAMMER
     )
 )
 

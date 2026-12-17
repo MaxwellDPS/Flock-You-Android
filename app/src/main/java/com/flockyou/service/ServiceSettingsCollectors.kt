@@ -278,6 +278,9 @@ internal fun ScanningService.startSettingsCollectors(isRestart: Boolean = false)
             gnssSatelliteMonitor?.applyThresholds(settings.gnssThresholds)
             rfSignalAnalyzer?.applyThresholds(settings.rfThresholds)
             ultrasonicDetector?.applyThresholds(settings.ultrasonicThresholds)
+            // The microphone-jammer check adds a spectrum pass per frame: it runs only while its toggle is on
+            ultrasonicDetector?.jammerCheckEnabled =
+                com.flockyou.data.UltrasonicPattern.MIC_JAMMER in settings.enabledUltrasonicPatterns
             Log.d(TAG, "Detection settings updated - min tracking distance: ${settings.wifiThresholds.minTrackingDistanceMeters}m")
         }
     }

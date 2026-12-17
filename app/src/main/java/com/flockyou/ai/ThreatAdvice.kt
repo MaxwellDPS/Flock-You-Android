@@ -149,6 +149,8 @@ internal object ThreatAdvice {
         // A vehicle near the user, not a device on the user: "search your belongings" does
         // not apply, so it gets the threat-level wording (its own steps are in DeviceTypeInfo)
         DeviceType.VEHICLE_TPMS,
+        // Degrades recordings; it neither tracks nor intercepts, and the radio-denial wording does not apply
+        DeviceType.ULTRASONIC_JAMMER,
         DeviceType.UNKNOWN_SURVEILLANCE -> Category.UNCLASSIFIED
     }
 

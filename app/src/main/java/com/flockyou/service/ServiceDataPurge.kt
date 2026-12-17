@@ -45,6 +45,8 @@ internal fun ScanningService.clearWifiRfAnomalies() {
     clearTrackerSightingHistory()
     // Where WiFi networks were heard (following detection): memory and stored rows
     clearWifiPlaceSightings()
+    // Ultrasonic carriers and the places a signal fingerprint was heard at (memory only)
+    ultrasonicDetector?.clearHistory()
 }
 
 /**

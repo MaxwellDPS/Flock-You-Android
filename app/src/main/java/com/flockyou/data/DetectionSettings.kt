@@ -186,7 +186,9 @@ enum class UltrasonicPattern(val displayName: String, val description: String, v
     AD_TRACKING("Short Ultrasonic Bursts", "A burst of a few seconds that starts and stops by itself, the form of beacons embedded in adverts and broadcasts", true),
     RETAIL_ANALYTICS("Repeating Ultrasonic Beacons", "A carrier that pulses on and off or keeps returning, the form of fixed beacons that mark a place", true),
     CROSS_DEVICE_LINKING("Ultrasonic Source Following You", "The same carrier heard at three or more separate places", true),
-    CONTINUOUS_MONITORING("Continuous Ultrasonic Carriers", "A steady tone present for five minutes or more (also produced by ordinary electronics)", false)
+    CONTINUOUS_MONITORING("Continuous Ultrasonic Carriers", "A steady tone present for five minutes or more (also produced by ordinary electronics)", false),
+    // Needs 48 kHz capture: the band it looks at (22-24 kHz) does not exist at 44.1 kHz
+    MIC_JAMMER("Microphone Jammer Signature", "Strong energy filling the very top of the microphone's range in several scans, as an ultrasonic recording blocker leaves it. Seen only on devices that capture at 48 kHz; an emitter wholly above 24 kHz is not seen", true)
 }
 
 /**

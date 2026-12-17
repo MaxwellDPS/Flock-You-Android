@@ -176,7 +176,8 @@ internal fun orderUltrasonicLists(
     noiseFloorDb: Double? = null
 ): UltrasonicLists {
     val orderedBeacons = beacons
-        .distinctBy { it.frequency }
+        // By track id: two emitters with different fingerprints can share a frequency
+        .distinctBy { it.trackId.ifEmpty { it.frequency.toString() } }
         .sortedWith(compareBy({ it.firstDetected }, { it.frequency }))
     val orderedAnomalies = anomalies.distinctBy { it.id }.sortedByDescending { it.timestamp }
     val orderedEvents = events
@@ -184,10 +185,15 @@ internal fun orderUltrasonicLists(
         .filter { allEvents || it.timestamp >= now - DAY_MS }
         .sortedByDescending { it.timestamp }
     val beaconRows = orderedBeacons.map { beacon ->
-        val anomaly = orderedAnomalies.firstOrNull { a ->
-            val f = a.frequency
-            f != null && kotlin.math.abs(f - beacon.frequency) <= UltrasonicDetector.FREQUENCY_TOLERANCE
-        }
+        // An anomaly belongs to the carrier it was reported for (same row key); one without
+        // a key is matched by frequency
+        val rowKey = com.flockyou.service.UltrasonicBeaconLogic.rowKey(beacon)
+        val anomaly = orderedAnomalies.firstOrNull { it.rowKey == rowKey }
+            ?: orderedAnomalies.firstOrNull { a ->
+                val f = a.frequency
+                a.rowKey == null && f != null &&
+                    kotlin.math.abs(f - beacon.frequency) <= UltrasonicDetector.FREQUENCY_TOLERANCE
+            }
         UltrasonicBeaconRow(
             beacon = beacon,
             title = anomaly?.type?.displayName ?: beacon.possibleSource,

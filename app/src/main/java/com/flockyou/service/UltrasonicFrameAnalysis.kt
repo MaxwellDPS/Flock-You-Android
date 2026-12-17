@@ -71,7 +71,13 @@ object UltrasonicFrameAnalysis {
         val modulation: Modulation,
         /** Median sweep rate when [modulation] is SWEPT (Hz/s, signed); else null. */
         val sweepRateHzPerSec: Double?,
-        val frameMs: Double
+        val frameMs: Double,
+        /**
+         * Measured coding (tone set, symbol duration, repeating sequence) when the signal is
+         * a set of alternating or simultaneous tones heard for long enough; else null.
+         * See [UltrasonicFingerprint] for what this does and does not identify.
+         */
+        val coding: UltrasonicFingerprint.Coding? = null
     ) {
         val activeMs: Long get() = (activeFrames * frameMs).toLong()
         val dutyCycle: Float get() = if (totalFrames > 0) activeFrames.toFloat() / totalFrames else 0f
@@ -121,13 +127,22 @@ object UltrasonicFrameAnalysis {
     private const val MEMBER_SHARE_MIN_FRAMES = 4
 
     /**
-     * The peaks of one frame that stand more than [thresholdDb] above [noiseFloorDb], with
-     * single-tone leakage removed.
+     * The peaks of one frame that stand more than [thresholdDb] above the noise floor of
+     * their own bucket, with single-tone leakage removed.
+     *
+     * @param noiseFloorDb floor of the analysed band (its median level)
+     * @param bucketOffsetDb how far a bucket's own floor lies from [noiseFloorDb] on this
+     *   device (see [UltrasonicMicResponse]); zero everywhere when nothing has been learnt
      */
-    internal fun framePeaks(spectrum: UltrasonicSpectrum.Result, noiseFloorDb: Double, thresholdDb: Double): List<FramePeak> =
+    internal fun framePeaks(
+        spectrum: UltrasonicSpectrum.Result,
+        noiseFloorDb: Double,
+        thresholdDb: Double,
+        bucketOffsetDb: (Int) -> Double = { 0.0 }
+    ): List<FramePeak> =
         suppressLeakage(
             spectrum.peaks
-                .filter { (it.amplitudeDb - noiseFloorDb) > thresholdDb }
+                .filter { (it.amplitudeDb - (noiseFloorDb + bucketOffsetDb(it.bucketHz))) > thresholdDb }
                 .map {
                     FramePeak(
                         bucketHz = it.bucketHz,
@@ -381,6 +396,24 @@ object UltrasonicFrameAnalysis {
             }
         }
 
+        // Which tone was strongest in each frame, for the coding measurement
+        val toneOfBucket = HashMap<Int, Int>()
+        members.forEachIndexed { memberIndex, bucket ->
+            val median = medianOf(memberFrequencies[memberIndex])?.toInt() ?: return@forEachIndexed
+            var nearest = -1
+            var nearestGap = Int.MAX_VALUE
+            tones.forEachIndexed { toneIndex, hz ->
+                val gap = abs(hz - median)
+                if (gap < nearestGap) {
+                    nearestGap = gap
+                    nearest = toneIndex
+                }
+            }
+            if (nearest >= 0) toneOfBucket[bucket] = nearest
+        }
+        val toneTrack = IntArray(n) { i -> dominant[i]?.let { toneOfBucket[it.bucketHz] } ?: -1 }
+        val coding = UltrasonicFingerprint.measure(tones, toneTrack, frameMs, modulation, tonalFraction)
+
         return Signal(
             keyBucketHz = members.minOrNull() ?: 0,
             memberBucketsHz = members.sorted(),
@@ -399,7 +432,8 @@ object UltrasonicFrameAnalysis {
             tonalFraction = tonalFraction,
             modulation = modulation,
             sweepRateHzPerSec = sweepRate,
-            frameMs = frameMs
+            frameMs = frameMs,
+            coding = coding
         )
     }
 

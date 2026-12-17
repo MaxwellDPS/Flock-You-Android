@@ -516,6 +516,28 @@ internal object DeviceTypeInfoEntries {
                     "🔌 Electronics such as power supplies and sensors also emit such tones"
                 )
             )
+            DeviceType.ULTRASONIC_JAMMER -> DetectionPatterns.DeviceTypeInfo(
+                name = "Ultrasonic Microphone Jammer",
+                shortDescription = "Possible Recording Blocker",
+                fullDescription = "Strong energy was measured filling the very top of the microphone's range in several " +
+                    "scans. An ultrasonic microphone jammer (recording blocker) leaves this pattern when part of its " +
+                    "output falls inside what the phone captures. The app measures the pattern; it cannot identify the " +
+                    "source, and any other strong emitter filling that band reads the same.",
+                capabilities = listOf(
+                    "Degrades audio recorded by nearby microphones",
+                    "Can make calls and voice notes unintelligible at close range"
+                ),
+                privacyConcerns = listOf(
+                    "Someone nearby may be preventing recordings",
+                    "Recordings you rely on here may be unusable",
+                    "Collects no data itself"
+                ),
+                recommendations = listOf(
+                    "🎙️ Check that a recording or call made here is intelligible",
+                    "🚶 The effect falls off quickly with distance from the source",
+                    "ℹ️ Seen only on devices that capture at 48 kHz; an emitter wholly above 24 kHz is not seen"
+                )
+            )
             DeviceType.POLICE_VEHICLE -> DetectionPatterns.DeviceTypeInfo(
                 name = "Police/Emergency Vehicle",
                 shortDescription = "Emergency Vehicle Detected",

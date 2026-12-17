@@ -32,6 +32,11 @@ import java.util.UUID
  * product behind a carrier. Systems that only listen (audio content recognition) emit
  * nothing and cannot be detected this way.
  *
+ * Also: a fingerprint of coded signals (tone set, symbol duration, repeating sequence; see
+ * [UltrasonicFingerprint]) used as the identity of a carrier, a per-bucket noise floor
+ * learnt for this device's microphone ([UltrasonicMicResponse]), and a check for the
+ * signature of an ultrasonic microphone jammer ([UltrasonicJammerLogic]).
+ *
  * Pipeline: AudioRecord -> [UltrasonicSpectrum] per frame -> [UltrasonicFrameAnalysis] per
  * scan -> carrier tracking and reporting (UltrasonicDetectorScanProcessing.kt) -> analysis
  * (UltrasonicDetectorAnalysis.kt) -> wording (UltrasonicDetectorDescriptions.kt).
@@ -110,7 +115,13 @@ class UltrasonicDetector(
     // Detection state. Values are immutable snapshots: the capture thread replaces an entry,
     // it never mutates one, so the IPC broadcaster can serialise what it holds at any time.
     private val lastAnomalyTimes = java.util.concurrent.ConcurrentHashMap<String, Long>()
-    internal val activeBeacons = java.util.concurrent.ConcurrentHashMap<Int, BeaconDetection>() // key bucket -> carrier
+    // BeaconDetection.trackId -> carrier. Not keyed by frequency: two emitters with different
+    // fingerprints can share a bucket.
+    internal val activeBeacons = java.util.concurrent.ConcurrentHashMap<String, BeaconDetection>()
+    // Places a fingerprinted signal was heard at, kept after it went quiet. Memory only;
+    // wiped by clearHistory(). Keyed by fingerprint.
+    internal val fingerprintMemory =
+        java.util.concurrent.ConcurrentHashMap<String, UltrasonicBeaconLogic.Remembered>()
     // Noise floor in dBFS, estimated from the median level of the analysed band.
     // Starts at a placeholder and is seeded from the first analysed frame.
     @Volatile internal var noiseFloorDb = -60.0
@@ -118,6 +129,21 @@ class UltrasonicDetector(
 
     // Capture configuration that worked last (null: probe again)
     @Volatile private var captureConfig: UltrasonicCapture.Config? = null
+
+    // Per-bucket floor of this device's microphone. Memory only, no audio.
+    internal val micResponse = UltrasonicMicResponse()
+    // Capture configuration the learnt response and the jammer baselines belong to
+    private var learntFor: UltrasonicCapture.Config? = null
+
+    /**
+     * Whether the microphone-jammer check runs. Follows its pattern toggle (set by the
+     * service's settings collector): the check costs an extra spectrum pass per frame, so
+     * it is not run for reports that would be dropped anyway.
+     */
+    @Volatile var jammerCheckEnabled: Boolean = true
+    @Volatile internal var jammerState = UltrasonicJammerLogic.State()
+    /** One line on the jammer check after the last scan, for the status. */
+    @Volatile internal var jammerCheckText: String? = null
 
     // State flows
     private val _anomalies = MutableStateFlow<List<UltrasonicAnomaly>>(emptyList())
@@ -197,7 +223,20 @@ class UltrasonicDetector(
         /** Distinct tones of the signal (Hz). One entry for a plain carrier. */
         val toneFrequenciesHz: List<Int> = emptyList(),
         /** Buckets that belong to the signal (Hz). */
-        val memberFrequencies: List<Int> = emptyList()
+        val memberFrequencies: List<Int> = emptyList(),
+        /**
+         * Measured coding of a multi-tone signal (tone set, symbol duration, repeating
+         * sequence); null for a plain carrier. A signal shape, not a decoded identity.
+         */
+        val coding: UltrasonicFingerprint.Coding? = null,
+        /** Fingerprint this carrier is identified by in reports and stored rows; null: by its bucket. */
+        val emitterId: String? = null,
+        /** [emitterId] no longer follows [coding]: it was reported, or recalled from an earlier sighting. */
+        val emitterIdFixed: Boolean = false,
+        /** [locationHistory] includes places recalled from earlier sightings of the same fingerprint. */
+        val recalledPlaces: Boolean = false,
+        /** Key of this carrier among the tracked carriers; set when tracking starts. */
+        val trackId: String = ""
     )
 
     data class LocationEntry(
@@ -271,6 +310,19 @@ class UltrasonicDetector(
         val sweepRateHzPerSec: Double? = null,
         val confirmedInScan: Boolean = false,
 
+        // Coding (UltrasonicFingerprint): a signal shape, not a decoded identity
+        /** Fingerprint the carrier is identified by; null for a plain carrier. */
+        val fingerprintId: String? = null,
+        /** Measured symbol duration (ms); null when not resolved or not coded. */
+        val symbolMs: Long? = null,
+        /** Tones of the symbol sequence seen to repeat (Hz); empty when none was seen. */
+        val repeatingUnitHz: List<Int> = emptyList(),
+        /**
+         * The separate places were linked by fingerprint across sightings (within a day),
+         * not by hearing the carrier without a break while moving.
+         */
+        val placesByFingerprint: Boolean = false,
+
         // Wording
         val probableSourceDescription: String = "",
         val whatItDoes: String = "",
@@ -291,7 +343,13 @@ class UltrasonicDetector(
         val longitude: Double?,
         val contributingFactors: List<String> = emptyList(),
         // Full analysis for the detail view and LLM prompts
-        val analysis: BeaconAnalysis? = null
+        val analysis: BeaconAnalysis? = null,
+        /**
+         * Identity of what was reported, used as the stored row's key: the fingerprint of a
+         * coded signal, else the carrier's bucket, or the jammer finding. Null: none (then
+         * the frequency alone identifies it, as before row keys existed).
+         */
+        val rowKey: String? = null
     )
 
     enum class AnomalyConfidence(val displayName: String) {
@@ -319,6 +377,8 @@ class UltrasonicDetector(
      *  - CONTINUOUS_ULTRASONIC: a steady carrier present for five minutes or more
      *  - CROSS_DEVICE_TRACKING: the same carrier heard at three or more separate places
      *  - UNKNOWN_ULTRASONIC: a confirmed carrier with none of the above
+     *  - MICROPHONE_JAMMER: not a carrier. Energy filling the top of the capture band in
+     *    several scans (UltrasonicJammerLogic); produced by processJammerScan only
      */
     enum class UltrasonicAnomalyType(
         val displayName: String,
@@ -330,7 +390,8 @@ class UltrasonicDetector(
         RETAIL_BEACON("Repeating Ultrasonic Beacon", 65, "🏪"),
         CONTINUOUS_ULTRASONIC("Continuous Ultrasonic Carrier", 60, "🔊"),
         CROSS_DEVICE_TRACKING("Ultrasonic Carrier Following You", 85, "📲"),
-        UNKNOWN_ULTRASONIC("Near-Ultrasonic Carrier", 60, "❓")
+        UNKNOWN_ULTRASONIC("Near-Ultrasonic Carrier", 60, "❓"),
+        MICROPHONE_JAMMER("Possible Microphone Jammer", 45, "🔇")
     }
 
     enum class UltrasonicEventType(val displayName: String, val emoji: String) {
@@ -380,7 +441,13 @@ class UltrasonicDetector(
         val framesClipped: Int = 0,
         val framesSilent: Int = 0,
         /** The device declares near-ultrasound microphone support (AudioManager property); null: unknown. */
-        val nearUltrasoundDeclared: Boolean? = null
+        val nearUltrasoundDeclared: Boolean? = null,
+        /** Frames the per-bucket microphone response has been learnt from since it was last reset. */
+        val micResponseLearnedFrames: Int = 0,
+        /** Spread between the lowest and highest learnt bucket floor (dB); null before anything is learnt. */
+        val micResponseRangeDb: Double? = null,
+        /** State of the microphone-jammer check after the last scan, including why it cannot run. */
+        val jammerCheck: String? = null
     )
 
     fun startMonitoring() {
@@ -512,8 +579,10 @@ class UltrasonicDetector(
     private fun useBand(effective: com.flockyou.detection.config.ThresholdMapping.UltrasonicEffective) {
         if (effective == analysisBand) return
         analysisBand = effective
-        // The noise floor is the median of the analysed band, so it must be re-learned.
+        // The noise floor is the median of the analysed band, so it must be re-learned,
+        // and with it the per-bucket offsets, which are relative to that median.
         noiseFloorSeeded = false
+        micResponse.reset()
         Log.d(TAG, "Ultrasonic band: ${effective.lowHz}-${effective.highHz} Hz, " +
             "${effective.detectionThresholdDb} dB above floor")
     }
@@ -623,8 +692,17 @@ class UltrasonicDetector(
                 // Device Integrity's microphone monitor must not report our own recording
                 com.flockyou.integrity.OwnAudioSessions.add(recorder.audioSessionId)
 
+                if (config != learntFor) {
+                    // Learnt with another audio source or sample rate: not valid for this one
+                    micResponse.reset()
+                    jammerState = UltrasonicJammerLogic.State()
+                    learntFor = config
+                }
                 useBand(effectiveBand(config.sampleRate))
                 val band = analysisBand
+                // Null: switched off, or the band above 22 kHz does not exist at this sample rate
+                val jammerBands = if (jammerCheckEnabled) UltrasonicJammerLogic.bands(config.sampleRate) else null
+                val jammerFrames = ArrayList<UltrasonicJammerLogic.Frame>()
 
                 recorder.startRecording()
                 if (recorder.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
@@ -679,6 +757,15 @@ class UltrasonicDetector(
                         highHz = band.highHz,
                         bucketHz = DetectionConstants.Ultrasonic.BUCKET_HZ
                     )
+                    if (jammerBands != null) {
+                        // Three band medians per frame (top, reference, audible); no audio is kept
+                        UltrasonicJammerLogic.frame(
+                            UltrasonicSpectrum.bandMedians(
+                                frame, FFT_SIZE, config.sampleRate, jammerBands.asList(),
+                                DetectionConstants.Ultrasonic.JAMMER_BINS_PER_BAND
+                            )
+                        )?.let { jammerFrames.add(it) }
+                    }
                     SecureMemory.clear(frame)
 
                     // Scan capture tap: throttled spectrum peaks (no audio), only while recording
@@ -694,7 +781,14 @@ class UltrasonicDetector(
                     noiseFloorDb = UltrasonicCapture.updatedNoiseFloor(floorBefore, noiseFloorSeeded, spectrum.medianDb)
                     if (spectrum.medianDb != null) noiseFloorSeeded = true
 
-                    frames.add(UltrasonicFrameAnalysis.framePeaks(spectrum, noiseFloorDb, band.detectionThresholdDb))
+                    // Each bucket is judged against its own floor on this device
+                    micResponse.learn(spectrum)
+                    val bucketOffsets = micResponse.snapshot()
+                    frames.add(
+                        UltrasonicFrameAnalysis.framePeaks(spectrum, noiseFloorDb, band.detectionThresholdDb) {
+                            bucketOffsets[it] ?: 0.0
+                        }
+                    )
                 }
 
                 SecureMemory.clear(frame)
@@ -729,6 +823,7 @@ class UltrasonicDetector(
 
                 val analysis = UltrasonicFrameAnalysis.analyze(frames, frameMs)
                 processScan(analysis)
+                processJammerScan(jammerFrames, config.sampleRate)
                 publishStatus(analysis = analysis, health = health, captureHealthy = true, captureIssue = issue)
 
                 addTimelineEvent(
@@ -790,7 +885,10 @@ class UltrasonicDetector(
             framesAnalysed = health?.analysedFrames ?: 0,
             framesClipped = health?.clippedFrames ?: 0,
             framesSilent = health?.silentFrames ?: 0,
-            nearUltrasoundDeclared = audioProperty(AudioManager.PROPERTY_SUPPORT_MIC_NEAR_ULTRASOUND)
+            nearUltrasoundDeclared = audioProperty(AudioManager.PROPERTY_SUPPORT_MIC_NEAR_ULTRASOUND),
+            micResponseLearnedFrames = micResponse.learnedFrames,
+            micResponseRangeDb = micResponse.range()?.let { it.second - it.first },
+            jammerCheck = jammerCheckText
         )
     }
 
@@ -806,11 +904,13 @@ class UltrasonicDetector(
         amplitudeDb: Double?,
         confidence: AnomalyConfidence,
         contributingFactors: List<String>,
-        analysis: BeaconAnalysis? = null
+        analysis: BeaconAnalysis? = null,
+        rowKey: String? = null
     ): Boolean {
         val now = System.currentTimeMillis()
-        // Per kind and carrier: a report for one carrier never holds back another carrier
-        val cooldownKey = "${type.name}:${frequency ?: -1}"
+        // Per kind and emitter: a report for one never holds back another, also not another
+        // emitter on the same frequency
+        val cooldownKey = "${type.name}:${rowKey ?: frequency ?: -1}"
         val lastTime = lastAnomalyTimes[cooldownKey] ?: 0
 
         if (now - lastTime < DetectionConstants.Ultrasonic.ANOMALY_COOLDOWN_MS) {
@@ -834,7 +934,8 @@ class UltrasonicDetector(
             latitude = currentLatitude,
             longitude = currentLongitude,
             contributingFactors = contributingFactors,
-            analysis = analysis
+            analysis = analysis,
+            rowKey = rowKey
         )
 
         addDetectedAnomaly(anomaly)
@@ -946,6 +1047,11 @@ class UltrasonicDetector(
 
     fun clearHistory() {
         activeBeacons.clear()
+        // Remembered places of fingerprinted signals, and everything learnt (no audio in any of it)
+        fingerprintMemory.clear()
+        micResponse.reset()
+        jammerState = UltrasonicJammerLogic.State()
+        jammerCheckText = null
         synchronized(eventHistory) { eventHistory.clear() }
         _events.value = emptyList()
         _activeBeacons.value = emptyList()
@@ -965,8 +1071,11 @@ class UltrasonicDetector(
     }
 
     /**
-     * Convert ultrasonic anomaly to Detection for storage. The carrier's bucket frequency
-     * ("18000Hz") is the stored identity, so the same carrier heard again finds its row.
+     * Convert ultrasonic anomaly to Detection for storage. The stored identity is the
+     * anomaly's row key (in the `macAddress` column, which holds row keys for sources
+     * without a device address): the fingerprint of a coded signal, else the carrier's
+     * bucket. The bucket frequency stays in `ssid` ("18000Hz") for display and for rows
+     * stored before row keys existed.
      */
     fun anomalyToDetection(anomaly: UltrasonicAnomaly): Detection {
         val detectionMethod = when (anomaly.type) {
@@ -976,14 +1085,20 @@ class UltrasonicDetector(
             UltrasonicAnomalyType.CONTINUOUS_ULTRASONIC -> DetectionMethod.ULTRASONIC_CONTINUOUS
             UltrasonicAnomalyType.CROSS_DEVICE_TRACKING -> DetectionMethod.ULTRASONIC_CROSS_DEVICE
             UltrasonicAnomalyType.UNKNOWN_ULTRASONIC -> DetectionMethod.ULTRASONIC_UNKNOWN
+            UltrasonicAnomalyType.MICROPHONE_JAMMER -> DetectionMethod.ULTRASONIC_MIC_JAMMER
+        }
+        val deviceType = if (anomaly.type == UltrasonicAnomalyType.MICROPHONE_JAMMER) {
+            DeviceType.ULTRASONIC_JAMMER
+        } else {
+            DeviceType.ULTRASONIC_BEACON
         }
 
         return Detection(
-            deviceType = DeviceType.ULTRASONIC_BEACON,
+            deviceType = deviceType,
             protocol = DetectionProtocol.AUDIO,
             detectionMethod = detectionMethod,
             deviceName = "${anomaly.type.emoji} ${anomaly.type.displayName}",
-            macAddress = null,
+            macAddress = anomaly.rowKey,
             ssid = anomaly.frequency?.let { "${it}Hz" },
             // Level in dBFS (relative to microphone full scale), not dBm
             rssi = anomaly.amplitudeDb?.toInt() ?: -50,

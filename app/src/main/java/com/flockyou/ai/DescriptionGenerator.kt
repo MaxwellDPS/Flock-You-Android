@@ -241,6 +241,11 @@ object DescriptionGenerator {
                 purpose = "Inaudible tones around 18-22 kHz are used as audio beacons that listening apps can pick up; ordinary electronics also produce them",
                 dataCollection = "A beacon lets a listening app learn that the device was near the emitter; this app cannot tell whether any app listened"
             )
+            DeviceType.ULTRASONIC_JAMMER -> DeviceInfoForDescription(
+                summary = "Possible ultrasonic microphone jammer (source not identified)",
+                purpose = "Recording blockers emit strong ultrasound that microphones turn into noise, so nearby recordings and calls are degraded",
+                dataCollection = "Collects nothing; it interferes with microphones nearby, including this phone's"
+            )
             DeviceType.RING_DOORBELL -> DeviceInfoForDescription(
                 summary = "Amazon Ring smart doorbell/camera",
                 purpose = "Consumer video doorbell that records visitors and can share footage with law enforcement",

@@ -43,6 +43,7 @@ import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.NetworkCell
 import androidx.compose.material.icons.filled.NoEncryption
 import androidx.compose.material.icons.filled.PhonelinkRing
@@ -209,6 +210,7 @@ fun UltrasonicDetector.UltrasonicAnomalyType.icon(): ImageVector = when (this) {
     UltrasonicDetector.UltrasonicAnomalyType.CONTINUOUS_ULTRASONIC -> Icons.Filled.GraphicEq
     UltrasonicDetector.UltrasonicAnomalyType.CROSS_DEVICE_TRACKING -> Icons.Filled.PhonelinkRing
     UltrasonicDetector.UltrasonicAnomalyType.UNKNOWN_ULTRASONIC -> Icons.Filled.QuestionMark
+    UltrasonicDetector.UltrasonicAnomalyType.MICROPHONE_JAMMER -> Icons.Filled.MicOff
 }
 
 fun UltrasonicDetector.UltrasonicEventType.icon(): ImageVector = when (this) {
