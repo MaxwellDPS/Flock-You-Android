@@ -18,6 +18,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import com.flockyou.ui.components.MarkdownLiteText
 import com.flockyou.ui.components.LocalAdvancedMode
 import com.flockyou.ui.components.headingSemantics
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -635,10 +636,7 @@ private fun TestAnalysisCard(
                                 }
                             }
                             Spacer(modifier = Modifier.height(FlockTheme.spacing.xs))
-                            Text(
-                                text = testResult ?: "",
-                                style = MaterialTheme.typography.bodySmall
-                            )
+                            MarkdownLiteText(text = testResult ?: "")
                         }
                     }
                 }

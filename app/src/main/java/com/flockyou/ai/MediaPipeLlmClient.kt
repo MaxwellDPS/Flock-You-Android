@@ -620,14 +620,26 @@ class MediaPipeLlmClient @Inject constructor(
 
             if (response != null) {
                 Log.d(TAG, "LLM generated response: ${response.take(100)}...")
-                AiAnalysisResult(
-                    success = true,
-                    analysis = formatResponse(response, detection),
-                    confidence = 0.85f,
-                    processingTimeMs = System.currentTimeMillis() - startTime,
-                    modelUsed = model.id,
-                    wasOnDevice = true
-                )
+                val analysis = formatResponse(response, detection, enrichedData)
+                if (analysis != null) {
+                    AiAnalysisResult(
+                        success = true,
+                        analysis = analysis,
+                        confidence = 0.85f,
+                        processingTimeMs = System.currentTimeMillis() - startTime,
+                        modelUsed = model.id,
+                        wasOnDevice = true
+                    )
+                } else {
+                    // Braces and key names with nothing readable in them: let the next engine answer
+                    Log.w(TAG, "LLM response held no usable analysis")
+                    AiAnalysisResult(
+                        success = false,
+                        error = "The model's answer could not be read",
+                        processingTimeMs = System.currentTimeMillis() - startTime,
+                        modelUsed = model.id
+                    )
+                }
             } else {
                 Log.w(TAG, "LLM returned null response")
                 AiAnalysisResult(
@@ -668,24 +680,17 @@ class MediaPipeLlmClient @Inject constructor(
     }
 
     /**
-     * Format and clean up the LLM response.
+     * The model's JSON reply as card text; null when nothing in it can be shown.
      */
-    private fun formatResponse(response: String, detection: Detection): String {
-        // Clean up the response - remove any model control tokens
-        var cleaned = response
-            .replace("<end_of_turn>", "")
-            .replace("<start_of_turn>model", "")
-            .replace("<start_of_turn>user", "")
-            .replace("<eos>", "")
-            .trim()
-
-        // Add a header if the response doesn't have one
-        if (!cleaned.startsWith("#") && !cleaned.startsWith("##")) {
-            cleaned = "## ${detection.deviceType.displayName} Analysis\n\n$cleaned"
-        }
-
-        return cleaned
-    }
+    private fun formatResponse(
+        response: String,
+        detection: Detection,
+        enrichedData: EnrichedDetectorData?
+    ): String? = AnalysisResponseFormatter.format(
+        response,
+        detection,
+        DescriptionGenerator.estimateFalsePositiveLikelihood(detection, enrichedData)
+    )
 
     /**
      * Check if the LLM is ready for inference.

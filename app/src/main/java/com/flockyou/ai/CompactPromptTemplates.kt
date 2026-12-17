@@ -3,6 +3,7 @@ package com.flockyou.ai
 import com.flockyou.data.FeasibilityData
 import com.flockyou.data.model.Detection
 import com.flockyou.data.model.ThreatLevel
+import com.flockyou.detection.profile.DeviceTypeProfileRegistry
 import com.flockyou.monitoring.GnssSatelliteMonitor.GnssAnomalyAnalysis
 import com.flockyou.privilege.PrivilegeMode
 import com.flockyou.service.CellularMonitor.CellularAnomalyAnalysis
@@ -57,56 +58,94 @@ $content
 
     // ==================== COMPACT ANALYSIS PROMPT ====================
 
+    private const val DEVICE_DETAIL_MAX_LENGTH = 220
+    private const val LIKELY_FALSE_ALARM_PERCENT = 50
+
     /**
      * Compact analysis prompt - ~400 tokens (target: <500)
      *
-     * Returns structured output for easy parsing.
+     * The reply is a small JSON object that [AnalysisResponseFormatter] turns into the card text.
+     *
+     * Written for 1-4 GB models (Gemma 2B, Gemma 3n, Gemma 4 E2B) and checked against Gemma 4 E2B:
+     * - field names are spelled out; with the abbreviation legend the model skipped the evidence
+     * - the device is described from [DeviceTypeProfileRegistry], because a small model does not
+     *   know what most of this equipment is and otherwise guesses
+     * - the keys are described as a list, not as a JSON example: placeholder values in an
+     *   example ("what to do or null", "calm tone") came back copied
+     * - the model is not asked for a threat level, a false-alarm figure or advice. It echoed the
+     *   first two and invented the third; the app shows its own
+     * - rules that depend on the detection are only included when they apply
      */
     fun compactAnalysisPrompt(
         detection: Detection,
         enrichedData: EnrichedDetectorData? = null,
         privilegeMode: PrivilegeMode? = null
     ): String {
-        val enrichedSection = enrichedData?.let { buildCompactEnrichedSection(it) } ?: ""
+        val enrichedLine = enrichedData?.let { "evidence=${buildCompactEnrichedSection(it)}" }
         val fpLikelihood = estimateFalsePositiveLikelihood(detection, enrichedData)
-        val privilegeSection = privilegeMode?.let { "\n${FeasibilityData.getCompactLlmPrivilegeModeContext(it)}" } ?: ""
+        val likelyFalseAlarm = fpLikelihood > LIKELY_FALSE_ALARM_PERCENT
+        val calm = likelyFalseAlarm ||
+            detection.threatLevel.severity <= ThreatLevel.LOW.severity
+        val profile = DeviceTypeProfileRegistry.getProfile(detection.deviceType)
 
-        val content = """$ABBREVIATION_LEGEND
+        val detectionLines = listOfNotNull(
+            "type=${detection.deviceType.displayName}",
+            "radio=${detection.protocol.displayName}",
+            "found_by=${detection.detectionMethod.displayName}",
+            "signal=${SignalLabels.compactDescribe(detection)}",
+            "threat=${detection.threatLevel.displayName}(${detection.threatScore}/100)",
+            "times_seen=${detection.seenCount}",
+            sanitize(detection.manufacturer).takeIf { it.isNotEmpty() }?.let { "maker=$it" },
+            sanitize(detection.deviceName).takeIf { it.isNotEmpty() }?.let { "name=$it" },
+            enrichedLine,
+            "false_alarm_estimate=$fpLikelihood%",
+            privilegeMode?.let { FeasibilityData.getCompactLlmPrivilegeModeContext(it) }
+        ).joinToString("\n")
 
-Analyze det, respond JSON only:
-{
-"headline":"5-10 words",
-"thr_level":"${detection.threatLevel.displayName}",
-"what":"dev purpose in 1 sentence",
-"data":["data type 1","data type 2"],
-"fp_pct":0-100,
-"fp_likely":true/false,
-"action":"what to do or null",
-"urgency":"IMMEDIATE|SOON|NONE",
-"simple":"non-tech explanation"
-}
+        val deviceLines = listOfNotNull(
+            profile.simpleDescription?.takeIf { it.isNotBlank() }?.let { "is=$it" },
+            "detail=${firstSentence(profile.description)}"
+        ).joinToString("\n")
 
-DET:
-type=${detection.deviceType.displayName}
-proto=${detection.protocol.displayName}
-method=${detection.detectionMethod.displayName}
-sig=${SignalLabels.compactDescribe(detection)}
-thr=${detection.threatLevel.displayName}(${detection.threatScore}/100)
-seen=${detection.seenCount}
-${sanitize(detection.manufacturer)?.takeIf { it.isNotEmpty() }?.let { "mfr=$it" } ?: ""}
-${sanitize(detection.deviceName)?.takeIf { it.isNotEmpty() }?.let { "name=$it" } ?: ""}
-$enrichedSection
-est_fp=$fpLikelihood%
-$privilegeSection
+        val headlineRule = (if (likelyFalseAlarm) "starts with \"Possible\", " else "") +
+            "names the device and says it is nearby"
+        val rules = listOfNotNull(
+            "-threat is set by the app; do not restate or change it",
+            "-write in your own words; never copy the key descriptions above",
+            "-false_alarm_estimate is over $LIKELY_FALSE_ALARM_PERCENT: this is probably a false alarm; simple must say so and must not state that the device is present"
+                .takeIf { likelyFalseAlarm },
+            "-calm wording, no alarm words".takeIf { calm }
+        ).joinToString("\n")
+
+        val content = """You explain a surveillance-equipment detection to the phone's owner. The phone picked up the device below nearby. Use only the facts given; invent nothing; give no advice.
+
+DETECTION:
+$detectionLines
+
+DEVICE:
+$deviceLines
+
+Reply with one JSON object and nothing else: no markdown, no code fence. Keys, in this order:
+headline: string, 5-10 words, $headlineRule
+what: string, 1 sentence, what the device is and does
+why: string, 1 sentence, how the phone found it (found_by) and the strongest evidence
+simple: string, 1-2 sentences for a non-technical reader, what this means for them
 
 RULES:
--fp_pct>50:fp_likely=true,calm tone
--LOW/INFO thr:no alarm words
--CRITICAL only:urgency=IMMEDIATE
+$rules
 
 JSON:"""
 
         return wrapGemmaPrompt(content)
+    }
+
+    /**
+     * The first sentence of a profile description. The later ones often describe how the app
+     * analyses the device, and the model then reports that as evidence it has.
+     */
+    private fun firstSentence(description: String): String {
+        val end = Regex("""[.!?](\s|$)""").find(description)?.range?.first ?: description.lastIndex
+        return description.substring(0, end + 1).take(DEVICE_DETAIL_MAX_LENGTH)
     }
 
     // ==================== COMPACT FALSE POSITIVE PROMPT ====================
