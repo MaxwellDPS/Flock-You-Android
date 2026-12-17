@@ -1,7 +1,7 @@
 package com.flockyou.ai
 
 /**
- * Cleans a prompt for the MediaPipe (Gemma) engine without destroying its turn structure.
+ * Cleans a prompt for the local-model engine without destroying its turn structure.
  *
  * The prompt builders produce one user turn in Gemma's chat format:
  *
@@ -61,6 +61,24 @@ internal object GemmaPromptFraming {
             body = truncatePreservingFooter(body, bodyLimit)
         }
         return prefix + body + suffix
+    }
+
+    /**
+     * The cleaned prompt body WITHOUT the turn frame, for a runtime that applies the model's
+     * chat template itself (LiteRT-LM). Sending such a runtime the framed prompt would nest
+     * one user turn inside another.
+     *
+     * @param maxLength upper bound for the returned text
+     */
+    fun sanitizeUnframed(prompt: String, maxLength: Int): String {
+        val opening = LEADING_USER_TURN.find(prompt)
+        val afterOpening = if (opening != null) prompt.substring(opening.range.last + 1) else prompt
+        val closing = TRAILING_MODEL_TURN.find(afterOpening)
+        val rawBody = if (closing != null) afterOpening.substring(0, closing.range.first) else afterOpening
+
+        val body = cleanBody(rawBody)
+        val limit = maxLength.coerceAtLeast(0)
+        return if (body.length > limit) truncatePreservingFooter(body, limit) else body
     }
 
     /** Text between the turn markers: printable ASCII, no control tokens, whitespace collapsed. */

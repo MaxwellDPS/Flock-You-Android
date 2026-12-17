@@ -170,6 +170,10 @@ android {
         // AI Model Download URLs (Hugging Face)
         buildConfigField("String", "URL_AI_MODEL_GEMMA3_1B",
             "\"${project.findProperty("URL_AI_MODEL_GEMMA3_1B") ?: "https://huggingface.co/litert-community/Gemma3-1B-IT/resolve/main/gemma3-1b-it-int4.task"}\"")
+        buildConfigField("String", "URL_AI_MODEL_GEMMA3_1B_LITERTLM",
+            "\"${project.findProperty("URL_AI_MODEL_GEMMA3_1B_LITERTLM") ?: "https://huggingface.co/litert-community/Gemma3-1B-IT/resolve/main/gemma3-1b-it-int4.litertlm"}\"")
+        buildConfigField("String", "URL_AI_MODEL_GEMMA3N_E2B_LITERTLM",
+            "\"${project.findProperty("URL_AI_MODEL_GEMMA3N_E2B_LITERTLM") ?: "https://huggingface.co/google/gemma-3n-E2B-it-litert-lm/resolve/main/gemma-3n-E2B-it-int4.litertlm"}\"")
         buildConfigField("String", "URL_AI_MODEL_GEMMA_2B_CPU",
             "\"${project.findProperty("URL_AI_MODEL_GEMMA_2B_CPU") ?: "https://huggingface.co/t-ghosh/gemma-tflite/resolve/main/gemma-1.1-2b-it-cpu-int4.bin"}\"")
         buildConfigField("String", "URL_AI_MODEL_GEMMA_2B_GPU",
@@ -529,6 +533,10 @@ dependencies {
     // MediaPipe LLM Inference for GGUF models on-device
     // 0.10.24 has fixes for DetokenizerCalculator native crash (RET_CHECK id >= 0)
     implementation("com.google.mediapipe:tasks-genai:0.10.24")
+
+    // LiteRT-LM runtime for .litertlm models, behind a Java bridge (runtime-only for :app;
+    // see litertlm-bridge/build.gradle.kts for why)
+    implementation(project(":litertlm-bridge"))
 
     // ML Kit GenAI Prompt API for Gemini Nano on-device inference (Alpha)
     // This provides access to the on-device Gemini Nano model via AICore

@@ -41,6 +41,14 @@ object NetworkConfig {
     val AI_MODEL_GEMMA3_1B_URL: String
         get() = BuildConfig.URL_AI_MODEL_GEMMA3_1B
 
+    /** Gemma 3 1B in LiteRT-LM format (litert-community, INT4). Same repository as the .task file. */
+    val AI_MODEL_GEMMA3_1B_LITERTLM_URL: String
+        get() = BuildConfig.URL_AI_MODEL_GEMMA3_1B_LITERTLM
+
+    /** Gemma 3n E2B in LiteRT-LM format (google, INT4). */
+    val AI_MODEL_GEMMA3N_E2B_LITERTLM_URL: String
+        get() = BuildConfig.URL_AI_MODEL_GEMMA3N_E2B_LITERTLM
+
     /**
      * Gemma 2B CPU model (t-ghosh repository, INT4).
      * Public repository, no authentication required.

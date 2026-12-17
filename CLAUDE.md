@@ -139,6 +139,7 @@ Every route in `ui/navigation/Route.kt`, with its `legacyName`:
 - No Material 2: only `material3` plus `material-icons-extended` (`androidx.compose.material.icons.*` is the only `androidx.compose.material.` import allowed)
 - SQLCipher 4.12.0 for encrypted DB
 - MediaPipe tasks-genai 0.10.24 + LiteRT 1.0.1 for on-device LLM; ML Kit GenAI Prompt 1.0.0-alpha1 for Gemini Nano
+- LiteRT-LM 0.16.1 (`.litertlm` models) through the Java module `:litertlm-bridge`. It is Java and a separate module on purpose: the library's Kotlin metadata (2.3) is newer than Kotlin 2.1.0 can read, so no Kotlin source may reference `com.google.ai.edge.litertlm` and the dependency must stay off `:app`'s compile classpath. 0.17+ needs a newer Kotlin, 0.20+ a newer AGP (Java 25 class files). The build needs JDK 21
 - OSMDroid 6.1.18 for maps (no API key needed)
 - USB Serial (usb-serial-for-android) 3.7.0 for Flipper Zero and ESP32 sniffer boards
 - DataStore Preferences 1.1.7, OkHttp 4.12.0, WorkManager 2.9.0
@@ -227,7 +228,8 @@ All paths relative to `app/src/main/java/com/flockyou/`.
 | `ai/LlmOutputParser.kt` | 920 | LLM response parsing: structured extraction, JSON fallback, confidence calibration |
 | `ai/GeminiNanoClient.kt` | 1,054 | Gemini Nano integration: ML Kit AICore, session management, response streaming |
 | `ai/LlmEngineManager.kt` | 1,015 | Engine selection and fallback: AUTO mode, capability detection, engine lifecycle |
-| `ai/MediaPipeLlmClient.kt` | 752 | MediaPipe Gemma integration: .task/.bin model loading, CPU/GPU inference |
+| `ai/MediaPipeLlmClient.kt` | ~770 | Local-model client (engine `LlmEngine.MEDIAPIPE`): crash tracking, GPU fallback, timeouts. The runtime is chosen by file extension |
+| `ai/LocalLlmRuntime.kt` | ~140 | The two runtimes behind that client: MediaPipe (`.task`/`.bin`) and LiteRT-LM (`.litertlm`, via `LiteRtLmBridge`) |
 | `ai/FalsePositiveAnalyzer.kt` | 1,297 | Multi-layer FP detection: location patterns, time-of-day, LLM-enhanced compact prompts |
 | `ai/correlation/CrossDomainAnalyzer.kt` | 1,054 | Cross-protocol correlation: IMSI combo, following, coordinated surveillance, tracker network, broadband jamming (`BroadbandJammingRule.kt`) |
 
@@ -611,7 +613,7 @@ All paths below are under `ui/screens/` unless they start with `ui/`.
 | `data/MultiProcessDataStore.kt` | 80 | `multiProcessPreferencesDataStore(name)` delegate; required for every preferences store |
 | `data/repository/DatabaseKeyMigration.kt` | 283 | SQLCipher key migration/verification; quarantines an unreadable DB as `*.unreadable-<ts>` |
 | `ai/PromptSanitizer.kt` | 91 | Strips prompt-injection markers from detection text before it reaches the LLM |
-| `ai/GemmaPromptFraming.kt` | ~100 | MediaPipe prompt cleaning that keeps the template's own Gemma turn markers and strips control tokens from the body only |
+| `ai/GemmaPromptFraming.kt` | ~120 | Prompt cleaning that keeps the template's own Gemma turn markers and strips control tokens from the body only; `sanitizeUnframed` gives the body alone for LiteRT-LM, which applies the chat template itself |
 | `ai/FpVerdictParser.kt` | ~25 | Reads `FALSE_POSITIVE: YES/NO` from an LLM reply; an echoed "YES or NO" format line is not a verdict |
 | `service/ServiceRunFlags.kt` | ~160 | Service-enabled / start-at-boot flags in a multi-process DataStore (both processes write them); one-time migration from `flockyou_prefs`. `BootReceiver`'s companion delegates here |
 | `monitoring/SatelliteNameMatcher.kt` | 79 | Token-based satellite-operator name matching (avoids "INDOSAT"/"COMCAST" substring false matches) |
@@ -851,14 +853,15 @@ Sightings before a cell tower is trusted (`trustedCellThreshold`) are floored at
 
 ### LLM Assessment System (`ai/`)
 
-**Engine fallback chain** (`LlmEngineManager`): User selection → AUTO mode → Gemini Nano → MediaPipe → Rule-based.
+**Engine fallback chain** (`LlmEngineManager`): User selection → AUTO mode → Gemini Nano → local model (MediaPipe or LiteRT-LM) → Rule-based.
 
-**Phones without AICore** (e.g. GrapheneOS / ChaOS without Google Play services) have no Gemini Nano: the Gemma model (MediaPipe) or the rule-based engine is the backend. The UI never calls AICore or Gemini Nano missing or broken and never asks for a Play services update there: Gemini Nano is not offered or listed without AICore, and the wording comes from `ai/AiBackendPresentation.kt` (`aiBackendLabel`, e.g. "Automatic: Gemma (on-device, MediaPipe)"; `geminiNanoUnavailableMessage` suggests updating Play services only when Play services is installed).
+**Phones without AICore** (e.g. GrapheneOS / ChaOS without Google Play services) have no Gemini Nano: the Gemma model (MediaPipe) or the rule-based engine is the backend. The UI never calls AICore or Gemini Nano missing or broken and never asks for a Play services update there: Gemini Nano is not offered or listed without AICore, and the wording comes from `ai/AiBackendPresentation.kt` (`aiBackendLabel`, e.g. "Automatic: Gemma (on-device)"; `geminiNanoUnavailableMessage` suggests updating Play services only when Play services is installed).
 
 | Engine | Requirements | Format | Speed |
 |--------|-------------|--------|-------|
 | Gemini Nano | Pixel 8+, Android 14+, AICore | ML Kit managed | Best quality, NPU |
 | MediaPipe (Gemma 1B/2B) | Most devices | `.task` or `.bin` (NOT raw GGUF) | Good, CPU/GPU |
+| LiteRT-LM (Gemma 3 1B, Gemma 3n E2B) | 64-bit devices, no Play services needed | `.litertlm` (AI Edge Gallery format) | Same engine slot as MediaPipe; the file extension picks the runtime |
 | Rule-Based | Always available | DeviceTypeProfileRegistry | <10ms, no model |
 
 **Analysis flow** (`DetectionAnalyzer.analyzeProgressively()` - split across `DetectionAnalyzer.kt`, `PatternAnalyzer.kt`, `AnalysisHelpers.kt`):
@@ -1143,5 +1146,5 @@ Common: `(?i)^device[_-]?name.*` (prefix match), `(?i)^(variant1|variant2)[_-]?.
 
 ## Project Setup
 
-- Android Studio Ladybug (2024.2.1)+, JDK 17, Android SDK 34
+- Android Studio Ladybug (2024.2.1)+, JDK 21, Android SDK 34
 - CI: GitHub Actions (`.github/workflows/android-ci.yml`: build and unit tests per flavor, lint, manual release; `release-on-tag.yml`; `design-tokens.yml`; `esp32-sniffer-tests.yml`; `flipper-fap-ci.yml`). `SKIP_FLIPPER_BUILD=true` is the workflow default in `android-ci.yml` and `release-on-tag.yml`; their release build steps and the `bundle-fap` job install `ufbt` and set it to `false`, so release APKs carry a Flipper app built from the same commit (`scripts/ci-check-bundled-fap.sh` fails the job otherwise)

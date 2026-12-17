@@ -31,7 +31,7 @@ private val Context.aiSettingsDataStore: DataStore<Preferences> by multiProcessP
 enum class LlmEnginePreference(val id: String, val displayName: String, val description: String) {
     AUTO("auto", "Auto (Recommended)", "Automatically selects the best available engine"),
     GEMINI_NANO("gemini-nano", "Gemini Nano", "Google's on-device AI via ML Kit GenAI (Pixel 8+, Alpha API)"),
-    MEDIAPIPE("mediapipe", "MediaPipe LLM", "MediaPipe with Gemma models (works on most devices)"),
+    MEDIAPIPE("mediapipe", "MediaPipe LLM", "A downloaded or imported model, run by MediaPipe or LiteRT-LM (works on most devices)"),
     RULE_BASED("rule-based", "Rule-Based Only", "No LLM, use built-in rules only")
 }
 
@@ -75,7 +75,7 @@ enum class ModelFormat {
     NONE,     // No model file needed (rule-based)
     AICORE,   // Google AICore (Gemini Nano via legacy SDK)
     MLKIT_GENAI, // ML Kit GenAI Prompt API (Gemini Nano, alpha)
-    TASK      // MediaPipe .task format (Gemma models)
+    TASK      // A model file in the app's model folder: MediaPipe .task / .bin, or LiteRT-LM .litertlm
 }
 
 /**
@@ -91,8 +91,8 @@ enum class ApiStability {
  * Available on-device LLM models for analysis.
  * All models run entirely on-device - no cloud connectivity required.
  *
- * Note: MediaPipe LLM Inference requires models in .task or .bin format,
- * NOT raw GGUF files. The models listed here use MediaPipe-compatible formats.
+ * Note: a model file is a MediaPipe .task / .bin file or a LiteRT-LM .litertlm file,
+ * NOT a raw GGUF file.
  */
 enum class AiModel(
     val id: String,
@@ -175,10 +175,76 @@ enum class AiModel(
         quantization = "INT8",
         modelFormat = ModelFormat.TASK,
         apiStability = ApiStability.STABLE
+    ),
+    // LiteRT-LM (.litertlm) models: the format Google AI Edge Gallery uses. Run by the bundled
+    // LiteRT-LM runtime, no Play services needed.
+    // File names and sizes: Gallery model allowlist 1_0_24.json
+    // (https://github.com/google-ai-edge/gallery, model_allowlists/1_0_24.json).
+    GEMMA3_1B_LITERTLM(
+        id = "gemma3-1b-litertlm",
+        displayName = "Gemma 3 1B (LiteRT-LM)",
+        description = "Gemma 3 1B as a .litertlm file, run by LiteRT-LM. ~557MB. Same Hugging Face repository as Gemma 3 1B: accept the licence there and add your access token in AI settings, or import the file. Needs a 64-bit phone.",
+        sizeMb = 557,
+        capabilities = listOf("Text generation", "Reasoning", "Summarization"),
+        minAndroidVersion = 26,
+        downloadUrl = null, // Use getDownloadUrl() instead
+        quantization = "INT4",
+        modelFormat = ModelFormat.TASK,
+        apiStability = ApiStability.BETA
+    ),
+    GEMMA3N_E2B_LITERTLM(
+        id = "gemma3n-e2b-litertlm",
+        displayName = "Gemma 3n E2B (LiteRT-LM)",
+        description = "Gemma 3n E2B as a .litertlm file, run by LiteRT-LM. Higher quality, ~3.5GB, for phones with 8 GB of memory or more. If the download is refused, accept the licence on Hugging Face and add your access token in AI settings, or import the file. Needs a 64-bit phone.",
+        sizeMb = 3487,
+        capabilities = listOf("Text generation", "Reasoning", "Summarization", "Higher accuracy"),
+        minAndroidVersion = 26,
+        downloadUrl = null, // Use getDownloadUrl() instead
+        quantization = "INT4",
+        modelFormat = ModelFormat.TASK,
+        apiStability = ApiStability.BETA
     );
 
     companion object {
         private const val TAG = "AiModel"
+
+        /** Extension of a LiteRT-LM model file. */
+        const val LITERTLM_EXTENSION = ".litertlm"
+
+        /** Every extension a model file in the app's model folder can have. */
+        val LOCAL_MODEL_EXTENSIONS: List<String> = listOf(".task", ".bin", LITERTLM_EXTENSION)
+
+        /** File-based models, smallest and fastest first: the order they are tried in. */
+        val LOCAL_MODELS_BY_PREFERENCE: List<AiModel>
+            get() = listOf(GEMMA3_1B, GEMMA3_1B_LITERTLM, GEMMA_2B_CPU, GEMMA_2B_GPU, GEMMA3N_E2B_LITERTLM)
+
+        /**
+         * The file a file-based model is stored in, or null when it is not present.
+         *
+         * A MediaPipe model may sit under `.task` or `.bin` whichever its download URL says
+         * (an import keeps the model's own extension), so both are looked at. A LiteRT-LM
+         * model is only ever a `.litertlm` file: the two formats are not interchangeable.
+         *
+         * @param minBytes smaller files are leftovers of a failed download and are ignored
+         */
+        fun findLocalFile(modelDir: java.io.File, model: AiModel, minBytes: Long): java.io.File? {
+            if (model.modelFormat != ModelFormat.TASK) return null
+            val primary = getFileExtension(model)
+            val candidates = if (primary == LITERTLM_EXTENSION) {
+                listOf(primary)
+            } else {
+                listOf(primary) + listOf(".task", ".bin").filter { it != primary }
+            }
+            return candidates
+                .map { java.io.File(modelDir, "${model.id}$it") }
+                .firstOrNull { it.exists() && it.length() > minBytes }
+        }
+
+        /** Any model file in [modelDir], whatever its name; used when no known model is present. */
+        fun findAnyLocalFile(modelDir: java.io.File, minBytes: Long): java.io.File? =
+            modelDir.listFiles()?.firstOrNull { file ->
+                LOCAL_MODEL_EXTENSIONS.any { file.name.endsWith(it) } && file.length() > minBytes
+            }
 
         fun fromId(id: String): AiModel {
             val model = entries.find { it.id == id }
@@ -197,6 +263,8 @@ enum class AiModel(
                 GEMMA3_1B -> NetworkConfig.AI_MODEL_GEMMA3_1B_URL
                 GEMMA_2B_CPU -> NetworkConfig.AI_MODEL_GEMMA_2B_CPU_URL
                 GEMMA_2B_GPU -> NetworkConfig.AI_MODEL_GEMMA_2B_GPU_URL
+                GEMMA3_1B_LITERTLM -> NetworkConfig.AI_MODEL_GEMMA3_1B_LITERTLM_URL
+                GEMMA3N_E2B_LITERTLM -> NetworkConfig.AI_MODEL_GEMMA3N_E2B_LITERTLM_URL
                 else -> model.downloadUrl // Return static URL for other models (if any)
             }
         }
@@ -230,6 +298,7 @@ enum class AiModel(
                 return when {
                     url.endsWith(".task") -> ".task"
                     url.endsWith(".bin") -> ".bin"
+                    url.endsWith(LITERTLM_EXTENSION) -> LITERTLM_EXTENSION
                     else -> ".task" // Default for TASK format
                 }
             }
@@ -247,7 +316,13 @@ enum class AiModel(
          */
         fun getDownloadInstructions(model: AiModel): String {
             return when (model.modelFormat) {
-                ModelFormat.TASK -> """
+                ModelFormat.TASK -> if (getFileExtension(model) == LITERTLM_EXTENSION) """
+                    To use this model:
+                    1. Open its repository on huggingface.co/litert-community (or huggingface.co/google)
+                    2. Accept the license agreement
+                    3. Download the .litertlm file
+                    4. Import it in AI settings
+                """.trimIndent() else """
                     To use this model:
                     1. Visit https://www.kaggle.com/models/google/gemma
                     2. Accept the license agreement

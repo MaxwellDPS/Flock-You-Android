@@ -521,7 +521,7 @@ internal fun ModelSelectorDialog(
                         Spacer(modifier = Modifier.height(FlockTheme.spacing.sm))
                         EngineCategoryHeader(
                             title = "Downloadable Models",
-                            subtitle = "MediaPipe format • Runs on any device",
+                            subtitle = "MediaPipe or LiteRT-LM model file • Runs on the phone",
                             icon = Icons.Default.Download
                         )
                     }

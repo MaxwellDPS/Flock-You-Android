@@ -429,29 +429,10 @@ class DetectionAnalyzer @Inject constructor(
         }
 
         val modelDir = context.getDir("ai_models", Context.MODE_PRIVATE)
-        val allFiles = modelDir.listFiles() ?: emptyArray()
 
-        // Find available MediaPipe-compatible models (prefer smaller ones)
-        val mediaPipeModels = listOf(
-            AiModel.GEMMA3_1B,    // Smallest, fastest - preferred for FP
-            AiModel.GEMMA_2B_CPU, // Fallback - CPU version
-            AiModel.GEMMA_2B_GPU  // Fallback - GPU version
-        )
-
-        for (model in mediaPipeModels) {
-            val fileExtension = AiModel.getFileExtension(model)
-            val modelFile = File(modelDir, "${model.id}$fileExtension")
-            val alternateFile = if (fileExtension == ".task") {
-                File(modelDir, "${model.id}.bin")
-            } else {
-                File(modelDir, "${model.id}.task")
-            }
-
-            val actualFile = when {
-                modelFile.exists() && modelFile.length() > 1000 -> modelFile
-                alternateFile.exists() && alternateFile.length() > 1000 -> alternateFile
-                else -> null
-            }
+        // Find available local models (prefer smaller ones)
+        for (model in AiModel.LOCAL_MODELS_BY_PREFERENCE) {
+            val actualFile = AiModel.findLocalFile(modelDir, model, minBytes = 1000)
 
             if (actualFile != null) {
                 Log.i(TAG, "Found MediaPipe model for FP analysis: ${actualFile.name}")
@@ -468,10 +449,8 @@ class DetectionAnalyzer @Inject constructor(
             }
         }
 
-        // Check if any .task or .bin file exists that we could try
-        val anyModelFile = allFiles.firstOrNull {
-            (it.name.endsWith(".task") || it.name.endsWith(".bin")) && it.length() > 1000
-        }
+        // Check if any model file exists that we could try
+        val anyModelFile = AiModel.findAnyLocalFile(modelDir, minBytes = 1000)
 
         if (anyModelFile != null) {
             Log.i(TAG, "Found generic model file for FP analysis: ${anyModelFile.name}")
@@ -1217,27 +1196,16 @@ class DetectionAnalyzer @Inject constructor(
             return@withLock initializeModelLocked()
         }
 
-        // Check if model file exists (check both .task and .bin extensions)
+        // Check if model file exists
         val modelDir = context.getDir("ai_models", Context.MODE_PRIVATE)
-        val fileExtension = AiModel.getFileExtension(model)
-        val modelFile = File(modelDir, "${model.id}$fileExtension")
-
-        // Also check alternate extension
-        val alternateExtension = if (fileExtension == ".task") ".bin" else ".task"
-        val alternateFile = File(modelDir, "${model.id}$alternateExtension")
-
-        val actualFile = when {
-            modelFile.exists() && modelFile.length() > 1000 -> modelFile
-            alternateFile.exists() && alternateFile.length() > 1000 -> alternateFile
-            else -> null
-        }
+        val actualFile = AiModel.findLocalFile(modelDir, model, minBytes = 1000)
 
         return@withLock if (actualFile != null) {
             currentModel = model
             aiSettingsRepository.setSelectedModel(modelId)
             initializeModelLocked()
         } else {
-            Log.d(TAG, "Model file not found: ${modelFile.absolutePath} or ${alternateFile.absolutePath}")
+            Log.d(TAG, "Model file not found for ${model.id} in ${modelDir.absolutePath}")
             false // Need to download first
         }
     }

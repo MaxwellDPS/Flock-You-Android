@@ -8,13 +8,14 @@ import com.flockyou.data.AiModel
 import com.flockyou.data.InferenceConfig
 import com.flockyou.data.ModelFormat
 import com.flockyou.data.model.Detection
-import com.google.mediapipe.tasks.genai.llminference.LlmInference
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -25,11 +26,14 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * Client for running on-device LLM inference using MediaPipe LLM Inference API.
+ * Client for running a downloaded or imported model on-device.
  * All processing happens entirely on-device with no cloud connectivity.
  *
- * Supports models in MediaPipe .task and .bin formats (e.g., Gemma models).
- * Note: Raw GGUF files are NOT supported - models must be converted to .task/.bin format.
+ * Two runtimes sit behind it, chosen by the model file's extension ([LocalLlmRuntimeKind]):
+ * MediaPipe LLM Inference for `.task` / `.bin`, and LiteRT-LM for `.litertlm`. The class keeps
+ * its name because every analysis path already holds it; the engine it backs is still
+ * `LlmEngine.MEDIAPIPE`.
+ * Note: Raw GGUF files are NOT supported.
  */
 @Singleton
 class MediaPipeLlmClient @Inject constructor(
@@ -50,6 +54,9 @@ class MediaPipeLlmClient @Inject constructor(
         private const val MAX_CRASH_COUNT = 5 // Disable after 5 crashes (raised from 2; native crashes are sometimes transient)
         private const val MAX_CONSECUTIVE_ERRORS = 3 // Recreate session after this many errors
         private const val MAX_PROMPT_LENGTH = 1024 // Reduced from 2048 to avoid tokenizer/detokenizer crashes
+        // A runtime that can stop a generation is told to, this long before the request's
+        // time limit, so the limit ends the work instead of only discarding a late answer.
+        private const val CANCEL_BEFORE_TIMEOUT_MS = 2_000L
 
         // Check if OpenCL is available on this device
         // GPU backend requires OpenCL which may not be available on all devices
@@ -92,9 +99,9 @@ class MediaPipeLlmClient @Inject constructor(
         }
     }
 
-    private var llmInference: LlmInference? = null
+    private var llmInference: LocalLlmRuntime? = null
     private var currentModelPath: String? = null
-    private var currentBackend: LlmInference.Backend? = null
+    private var currentBackend: LocalLlmBackend? = null
     private var currentConfig: InferenceConfig? = null
     @Volatile private var isInitialized = false
     private var initializationError: String? = null
@@ -227,9 +234,12 @@ class MediaPipeLlmClient @Inject constructor(
      */
     fun getActiveBackend(): String = currentBackend?.name ?: "NONE"
 
+    /** Name of the runtime the loaded model runs on ("MediaPipe" or "LiteRT-LM"), or null. */
+    fun getActiveRuntimeName(): String? = llmInference?.kind?.displayName
+
     /**
      * Initialize the LLM with a specific model file.
-     * The model file must be in MediaPipe .task or .bin format.
+     * The model file must be a MediaPipe .task / .bin file or a LiteRT-LM .litertlm file.
      */
     suspend fun initialize(modelFile: File, config: InferenceConfig = InferenceConfig(
         maxTokens = MAX_TOKENS,
@@ -268,11 +278,11 @@ class MediaPipeLlmClient @Inject constructor(
                         return@withContext false
                     }
 
-                    // Verify file has supported extension (.task or .bin)
-                    val validExtensions = listOf(".task", ".bin")
-                    if (!validExtensions.any { modelFile.name.endsWith(it) }) {
-                        initializationError = "Invalid model format. Expected .task or .bin file, got: ${modelFile.name}. " +
-                            "MediaPipe requires models in .task or .bin format."
+                    // The extension names the runtime (.task / .bin: MediaPipe, .litertlm: LiteRT-LM)
+                    val runtimeKind = LocalLlmRuntimeKind.forFileName(modelFile.name)
+                    if (runtimeKind == null) {
+                        initializationError = "Invalid model format. Expected a .task, .bin or .litertlm file, " +
+                            "got: ${modelFile.name}."
                         Log.e(TAG, initializationError!!)
                         return@withContext false
                     }
@@ -286,7 +296,7 @@ class MediaPipeLlmClient @Inject constructor(
                         return@withContext false
                     }
 
-                    Log.d(TAG, "Initializing MediaPipe LLM with model: ${modelFile.name} (${modelFile.length() / 1024 / 1024} MB)")
+                    Log.d(TAG, "Initializing ${runtimeKind.displayName} with model: ${modelFile.name} (${modelFile.length() / 1024 / 1024} MB)")
 
                     // Determine which backends to try
                     // GPU is ~8x faster for prefill but can crash on some devices
@@ -296,19 +306,19 @@ class MediaPipeLlmClient @Inject constructor(
                     val backendsToTry = when {
                         !config.useGpuAcceleration -> {
                             Log.d(TAG, "GPU disabled in config, using CPU only")
-                            listOf(LlmInference.Backend.CPU)
+                            listOf(LocalLlmBackend.CPU)
                         }
                         !gpuSupported -> {
                             Log.d(TAG, "GPU not supported on this device, using CPU only")
-                            listOf(LlmInference.Backend.CPU)
+                            listOf(LocalLlmBackend.CPU)
                         }
                         gpuPreviouslyFailed -> {
                             Log.d(TAG, "GPU previously failed on this device, using CPU only")
-                            listOf(LlmInference.Backend.CPU)
+                            listOf(LocalLlmBackend.CPU)
                         }
                         else -> {
                             Log.d(TAG, "Will try GPU first, then fall back to CPU if needed")
-                            listOf(LlmInference.Backend.GPU, LlmInference.Backend.CPU)
+                            listOf(LocalLlmBackend.GPU, LocalLlmBackend.CPU)
                         }
                     }
 
@@ -319,20 +329,14 @@ class MediaPipeLlmClient @Inject constructor(
 
                             // Before GPU init, set a flag synchronously so we can detect native crashes.
                             // If the GPU driver segfaults, this flag stays set and we'll skip GPU on next launch.
-                            if (backend == LlmInference.Backend.GPU) {
+                            if (backend == LocalLlmBackend.GPU) {
                                 prefs.edit().putBoolean(KEY_GPU_INIT_IN_PROGRESS, true).commit()
                             }
 
-                            val options = LlmInference.LlmInferenceOptions.builder()
-                                .setModelPath(modelFile.absolutePath)
-                                .setMaxTokens(config.maxTokens)
-                                .setPreferredBackend(backend)
-                                .build()
-
-                            llmInference = LlmInference.createFromOptions(context, options)
+                            llmInference = LocalLlmRuntimes.open(context, modelFile, backend, config)
 
                             // GPU init survived - clear the flag
-                            if (backend == LlmInference.Backend.GPU) {
+                            if (backend == LocalLlmBackend.GPU) {
                                 prefs.edit().putBoolean(KEY_GPU_INIT_IN_PROGRESS, false).apply()
                             }
 
@@ -343,14 +347,14 @@ class MediaPipeLlmClient @Inject constructor(
                             needsSessionRecreation = false
                             isInitialized = true
 
-                            Log.i(TAG, "MediaPipe LLM initialized successfully with $backend backend: ${modelFile.name}")
+                            Log.i(TAG, "${runtimeKind.displayName} initialized successfully with $backend backend: ${modelFile.name}")
                             return@withContext true
                         } catch (e: Exception) {
                             Log.w(TAG, "Failed to initialize with $backend backend: ${e.message}")
                             lastException = e
 
                             // If GPU failed, mark it so we don't try again
-                            if (backend == LlmInference.Backend.GPU) {
+                            if (backend == LocalLlmBackend.GPU) {
                                 prefs.edit().putBoolean(KEY_GPU_INIT_IN_PROGRESS, false).apply()
                                 markGpuFailed()
                             }
@@ -421,8 +425,9 @@ class MediaPipeLlmClient @Inject constructor(
             return null
         }
 
-        // Sanitize prompt to reduce tokenizer issues
-        val sanitizedPrompt = sanitizePrompt(prompt)
+        // Sanitize prompt to reduce tokenizer issues. A runtime that applies the chat template
+        // itself gets the prompt body without the Gemma turn markers.
+        val sanitizedPrompt = sanitizePrompt(prompt, framed = !inference.appliesChatTemplate)
 
         return try {
             withTimeout(INFERENCE_TIMEOUT_MS) {
@@ -434,7 +439,17 @@ class MediaPipeLlmClient @Inject constructor(
                     // If app crashes here, we'll detect it on next startup
                     markInferenceStarted()
 
-                    val response = inference.generateResponse(sanitizedPrompt)
+                    // No effect on MediaPipe, whose native call cannot be interrupted
+                    val canceller = launch {
+                        delay(INFERENCE_TIMEOUT_MS - CANCEL_BEFORE_TIMEOUT_MS)
+                        Log.w(TAG, "Inference near its time limit - asking the runtime to stop")
+                        inference.cancel()
+                    }
+                    val response = try {
+                        inference.generate(sanitizedPrompt)
+                    } finally {
+                        canceller.cancel()
+                    }
 
                     // Only clear the crash flag after native call returns successfully.
                     // If the process crashes during generateResponse(), this line never
@@ -488,12 +503,13 @@ class MediaPipeLlmClient @Inject constructor(
      * tokens inside the body, where detection-derived text lives, are removed. See
      * [GemmaPromptFraming].
      */
-    private fun sanitizePrompt(prompt: String): String {
+    private fun sanitizePrompt(prompt: String, framed: Boolean): String {
         // Allow longer prompts when the session was created with a larger token budget
         // (about half the budget for input, at a conservative 3 characters per token).
         val configuredTokens = currentConfig?.maxTokens ?: MAX_TOKENS
         val limit = maxOf(MAX_PROMPT_LENGTH, configuredTokens / 2 * 3)
-        return GemmaPromptFraming.sanitize(prompt, limit)
+        return if (framed) GemmaPromptFraming.sanitize(prompt, limit)
+        else GemmaPromptFraming.sanitizeUnframed(prompt, limit)
     }
 
     /**
@@ -530,7 +546,7 @@ class MediaPipeLlmClient @Inject constructor(
         val config = currentConfig
         // Always use CPU when recreating after errors - GPU errors during inference
         // suggest the GPU backend is unstable for this model/device combination
-        val safeBackend = LlmInference.Backend.CPU
+        val safeBackend = LocalLlmBackend.CPU
 
         if (modelPath == null) {
             Log.e(TAG, "Cannot recreate session - no model path saved")
@@ -550,13 +566,13 @@ class MediaPipeLlmClient @Inject constructor(
         try {
             Log.d(TAG, "Recreating session with backend: $safeBackend (was: $currentBackend)")
 
-            val options = LlmInference.LlmInferenceOptions.builder()
-                .setModelPath(modelPath)
-                .setMaxTokens(config?.maxTokens ?: MAX_TOKENS)
-                .setPreferredBackend(safeBackend)
-                .build()
-
-            val newInference = LlmInference.createFromOptions(context, options)
+            val recreateConfig = config ?: InferenceConfig(
+                maxTokens = MAX_TOKENS,
+                temperature = 0.7f,
+                useGpuAcceleration = false,
+                useNpuAcceleration = false
+            )
+            val newInference = LocalLlmRuntimes.open(context, File(modelPath), safeBackend, recreateConfig)
             // Only update state after successful creation to avoid race conditions
             llmInference = newInference
             currentBackend = safeBackend

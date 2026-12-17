@@ -62,7 +62,7 @@ on:
         default: ''
 
 env:
-  JAVA_VERSION: '17'
+  JAVA_VERSION: '21'  # the LiteRT-LM bridge module reads Java 21 class files
   JAVA_DISTRIBUTION: 'temurin'
   SKIP_FLIPPER_BUILD: 'true'  # ufbt not installed in CI
   # Read by app/build.gradle.kts: versionName (and a derived versionCode) of a release run.
