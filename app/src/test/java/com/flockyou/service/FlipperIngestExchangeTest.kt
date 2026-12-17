@@ -97,7 +97,7 @@ class FlipperIngestExchangeTest {
     }
 
     @Test
-    fun `no answer at all: the sender stores it and the late request is never processed`() = runTest {
+    fun `no answer at all, the sender stores it and the late request is never processed`() = runTest {
         val (exchange, service) = setUp { arrivalMs = 20_000 }
         val reply = exchange.exchange(service::send)
         assertNull(reply)
