@@ -297,7 +297,11 @@ class SensorTechnicalGroupsTest {
         }
         val model = satelliteOverviewModel(sat, gnss, advanced = true, nowMs = now)
         val rows = satOverviewTechRows(sat, gnss, model, 34, advanced = true).toMap()
-        assertEquals("Android 14 SatelliteManager · supported", rows["Satellite API"])
+        assertEquals("Android 14 · satellite support declared", rows["Satellite API"])
+        assertEquals(
+            "Android 14 · no satellite support declared",
+            satOverviewTechRows(SatelliteUiState(), GnssUiState(), model, 34, advanced = true).toMap()["Satellite API"]
+        )
         assertEquals("-3.2 ns/s", rows["Clock drift"])
         assertEquals("0.9 / 1.4 / 1.7", rows["HDOP / VDOP / PDOP"])
     }
