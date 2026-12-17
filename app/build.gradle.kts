@@ -114,6 +114,16 @@ val releaseSigningEnv: Map<String, String>? = listOf(
 android {
     namespace = "com.flockyou"
     compileSdk = 34
+    // NDK for the aircraft receiver's USB driver (libusb + librtlsdr from pinned source in
+    // src/main/cpp/third_party, docs/ADSB_RECEIVER.md). Pinned so CI and local builds compile
+    // the same thing; CI installs this exact version (.github/workflows/android-ci.yml).
+    ndkVersion = "27.2.12479018"
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
+        }
+    }
 
     signingConfigs {
         if (releaseSigningEnv != null) {
@@ -410,6 +420,23 @@ android {
 
 ksp {
     arg("room.schemaLocation", "$projectDir/schemas")
+}
+
+// ================================================================
+// Aircraft receiver native library (ADS-B, docs/ADSB_RECEIVER.md)
+// ================================================================
+// libflockyou_rtlsdr.so (libusb + librtlsdr, GPL-2.0+/LGPL-2.1+) is compiled for every flavor.
+// An OEM build with -POEM_FEATURE_ADSB_ENABLED=false must not ship it: the library is
+// excluded from that variant's APK here (packaging exclude on the variant, applied when the
+// native libraries are merged), and BuildConfig.FEATURE_ADSB_ENABLED=false keeps the code from
+// loading it. Sideload and system always enable the feature.
+val adsbNativeLibraryPattern = "**/libflockyou_rtlsdr.so"
+androidComponents {
+    onVariants(selector().withFlavor("installMode" to "oem")) { variant ->
+        if (!oemFeatureAdsbEnabled) {
+            variant.packaging.jniLibs.excludes.add(adsbNativeLibraryPattern)
+        }
+    }
 }
 
 // ================================================================

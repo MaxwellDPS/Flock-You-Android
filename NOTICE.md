@@ -63,6 +63,35 @@ distributed under Google's terms. Anyone redistributing a build should check tho
 `-POEM_FEATURE_AI_ENABLED=false` switches the AI feature off in the OEM flavor only; the
 libraries stay declared as dependencies of every flavor in `app/build.gradle.kts`.
 
+## Native libraries for the aircraft receiver
+
+The aircraft receiver's USB driver links two C libraries, built from source pinned in this
+repository (`app/src/main/cpp/third_party/`, with versions, upstream addresses, tarball
+SHA-256 sums and the exact files taken in its `README.md`) into
+`libflockyou_rtlsdr.so`. No prebuilt binary is used, and no file of either library is
+modified.
+
+- **librtlsdr** 2.0.3 (Osmocom rtl-sdr, https://gitea.osmocom.org/sdr/rtl-sdr). Copyright (C)
+  2012-2014 Steve Markgraf, Dimitri Stolnikov, Hoernchen, Kyle Keen, and the other copyright
+  holders named in its source files (among them Hans-Frieder Vogt and Mauro Carvalho
+  Chehab). Licensed under the GNU General Public
+  License version 2 or (at your option) any later version; the full text is in
+  [`app/src/main/assets/licenses/librtlsdr-COPYING.txt`](app/src/main/assets/licenses/librtlsdr-COPYING.txt).
+- **libusb** 1.0.29 (https://libusb.info). Copyright (C) 2001 Johannes Erdfelt, 2007-2009
+  Daniel Drake, 2010-2012 Peter Stuge, 2008-2016 Nathan Hjelm, 2009-2013 Pete Batard,
+  2009-2013 Ludovic Rousseau, 2010-2012 Michael Plante, 2011-2013 Hans de Goede, 2012-2013
+  Martin Pieuchot, 2012-2013 Toby Gray, 2013-2018 Chris Dickens and the other authors listed
+  in its `AUTHORS` file. Licensed under the GNU Lesser General Public License version 2.1 or
+  (at your option) any later version; the full text is in
+  [`app/src/main/assets/licenses/libusb-COPYING.txt`](app/src/main/assets/licenses/libusb-COPYING.txt).
+  libusb is linked statically; its complete source, and that of the rest of the app, is in
+  this repository, so the library can be changed and the app rebuilt with the changed
+  version.
+
+Both licences allow combining these libraries with a program under version 3 of the GNU
+General Public License, which then covers the combined work. An OEM build made with
+`-POEM_FEATURE_ADSB_ENABLED=false` does not contain the library.
+
 ## Bundled fonts
 
 The app's interface uses IBM Plex Sans and IBM Plex Mono, which ship inside the APK. The app
