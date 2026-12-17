@@ -22,7 +22,7 @@ class FlipperStoreQueueTest {
         (1..5).forEach { i -> queue.enqueue { done += i } }
         assertTrue(done.isEmpty())
         gate.complete(Unit)
-        testScheduler.advanceUntilIdle()
+        testScheduler.runCurrent() // advanceUntilIdle skips backgroundScope work (coroutines-test 1.7)
         assertEquals((0..5).toList(), done)
         assertTrue(logs.isEmpty())
     }
@@ -44,7 +44,7 @@ class FlipperStoreQueueTest {
         assertTrue(logs.single().contains("queue full"))
         gate.complete(Unit)
         reader.join()
-        testScheduler.advanceUntilIdle()
+        testScheduler.runCurrent() // advanceUntilIdle skips backgroundScope work (coroutines-test 1.7)
         assertTrue(readerPassed)
         assertEquals(listOf(0, 1, 2, 3), done)
     }
@@ -56,7 +56,7 @@ class FlipperStoreQueueTest {
         val done = mutableListOf<Int>()
         queue.enqueue { error("database closed") }
         queue.enqueue { done += 1 }
-        testScheduler.advanceUntilIdle()
+        testScheduler.runCurrent() // advanceUntilIdle skips backgroundScope work (coroutines-test 1.7)
         assertEquals(listOf(1), done)
         assertTrue(logs.single().contains("database closed"))
     }
