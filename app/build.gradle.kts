@@ -184,6 +184,13 @@ android {
             "\"${project.findProperty("URL_AI_MODEL_GEMMA3_1B_LITERTLM") ?: "https://huggingface.co/litert-community/Gemma3-1B-IT/resolve/main/gemma3-1b-it-int4.litertlm"}\"")
         buildConfigField("String", "URL_AI_MODEL_GEMMA3N_E2B_LITERTLM",
             "\"${project.findProperty("URL_AI_MODEL_GEMMA3N_E2B_LITERTLM") ?: "https://huggingface.co/google/gemma-3n-E2B-it-litert-lm/resolve/main/gemma-3n-E2B-it-int4.litertlm"}\"")
+        // Gemma 4: pinned to a repository revision, because the files are updated in place and a
+        // newer revision can need a newer LiteRT-LM runtime than the one bundled
+        // (litertlm-bridge/build.gradle.kts). Raise the revision together with the runtime.
+        buildConfigField("String", "URL_AI_MODEL_GEMMA4_E2B_LITERTLM",
+            "\"${project.findProperty("URL_AI_MODEL_GEMMA4_E2B_LITERTLM") ?: "https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/ee5aff3ceb300961612fa38b314dd4ff8dfabea0/gemma-4-E2B-it.litertlm"}\"")
+        buildConfigField("String", "URL_AI_MODEL_GEMMA4_E4B_LITERTLM",
+            "\"${project.findProperty("URL_AI_MODEL_GEMMA4_E4B_LITERTLM") ?: "https://huggingface.co/litert-community/gemma-4-E4B-it-litert-lm/resolve/80a37bb066c198b9464c839124b8541c33d5463f/gemma-4-E4B-it.litertlm"}\"")
         buildConfigField("String", "URL_AI_MODEL_GEMMA_2B_CPU",
             "\"${project.findProperty("URL_AI_MODEL_GEMMA_2B_CPU") ?: "https://huggingface.co/t-ghosh/gemma-tflite/resolve/main/gemma-1.1-2b-it-cpu-int4.bin"}\"")
         buildConfigField("String", "URL_AI_MODEL_GEMMA_2B_GPU",
@@ -348,9 +355,6 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions {
-        jvmTarget = "17"
-    }
     buildFeatures {
         compose = true
         buildConfig = true  // Enable BuildConfig for debug checks
@@ -470,6 +474,19 @@ composeCompiler {
     }
 }
 
+// Hilt's processors read Kotlin metadata with the kotlin-metadata-jvm library, and the one Hilt
+// 2.58 brings stops at metadata 2.3. kotlin-stdlib 2.4.0 (pulled in by LiteRT-LM, see
+// litertlm-bridge/build.gradle.kts) carries 2.4, which fails hiltJavaCompile*. Use the reader
+// that matches. Drop this when Hilt itself ships a new enough one (Hilt 2.59.1+ needs AGP 9).
+configurations.configureEach {
+    resolutionStrategy.eachDependency {
+        if (requested.group == "org.jetbrains.kotlin" && requested.name == "kotlin-metadata-jvm") {
+            useVersion("2.4.21")
+            because("reads the Kotlin 2.4 metadata of kotlin-stdlib 2.4.0")
+        }
+    }
+}
+
 dependencies {
     // Core Android
     implementation("androidx.core:core-ktx:1.12.0")
@@ -495,15 +512,15 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     
     // Hilt
-    implementation("com.google.dagger:hilt-android:2.54")
-    ksp("com.google.dagger:hilt-android-compiler:2.54")
+    implementation("com.google.dagger:hilt-android:2.58")
+    ksp("com.google.dagger:hilt-android-compiler:2.58")
     implementation("androidx.hilt:hilt-navigation-compose:1.2.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
     
     // Room with SQLCipher encryption
-    implementation("androidx.room:room-runtime:2.6.1")
-    implementation("androidx.room:room-ktx:2.6.1")
-    ksp("androidx.room:room-compiler:2.6.1")
+    implementation("androidx.room:room-runtime:2.7.2")
+    implementation("androidx.room:room-ktx:2.7.2")
+    ksp("androidx.room:room-compiler:2.7.2")
     implementation("net.zetetic:sqlcipher-android:4.12.0@aar")
     implementation("androidx.sqlite:sqlite-ktx:2.4.0")
     
@@ -581,7 +598,7 @@ dependencies {
     testImplementation("io.mockk:mockk:1.13.8")
     
     // Testing - Instrumented Tests
-    androidTestImplementation("androidx.room:room-testing:2.6.1")
+    androidTestImplementation("androidx.room:room-testing:2.7.2")
     androidTestImplementation("androidx.test.ext:junit:1.1.5")
     androidTestImplementation("androidx.test.espresso:espresso-core:3.5.1")
     androidTestImplementation(platform("androidx.compose:compose-bom:2024.12.01"))
@@ -593,8 +610,8 @@ dependencies {
     androidTestImplementation("app.cash.turbine:turbine:1.0.0")
 
     // Hilt Testing
-    androidTestImplementation("com.google.dagger:hilt-android-testing:2.54")
-    kspAndroidTest("com.google.dagger:hilt-android-compiler:2.54")
+    androidTestImplementation("com.google.dagger:hilt-android-testing:2.58")
+    kspAndroidTest("com.google.dagger:hilt-android-compiler:2.58")
     
     // Debug implementations
     debugImplementation("androidx.compose.ui:ui-tooling")
@@ -1234,4 +1251,10 @@ echo "  See docs/WIFI_MONITOR_DAEMON.md."
 // Hook OEM file generation into OEM release builds
 tasks.matching { it.name == "assembleOemRelease" }.configureEach {
     dependsOn("generateOemSystemFiles")
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+    }
 }

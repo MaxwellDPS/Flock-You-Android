@@ -21,8 +21,20 @@ internal enum class LocalLlmRuntimeKind(val displayName: String, val extensions:
     LITERT_LM("LiteRT-LM", listOf(".litertlm"));
 
     companion object {
+        // Every .litertlm file starts with these eight ASCII bytes.
+        private val LITERTLM_SIGNATURE = "LITERTLM".toByteArray(Charsets.US_ASCII)
+
         fun forFileName(fileName: String): LocalLlmRuntimeKind? =
             entries.firstOrNull { kind -> kind.extensions.any { fileName.endsWith(it, ignoreCase = true) } }
+
+        /**
+         * True when [header], the first bytes of a file, starts a LiteRT-LM model file. An
+         * imported file is stored under the name of the model it was imported for, so its
+         * content is the only thing that says which runtime can load it.
+         */
+        fun isLiteRtLmHeader(header: ByteArray): Boolean =
+            header.size >= LITERTLM_SIGNATURE.size &&
+                LITERTLM_SIGNATURE.indices.all { header[it] == LITERTLM_SIGNATURE[it] }
     }
 }
 

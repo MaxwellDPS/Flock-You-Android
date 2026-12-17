@@ -49,6 +49,14 @@ object NetworkConfig {
     val AI_MODEL_GEMMA3N_E2B_LITERTLM_URL: String
         get() = BuildConfig.URL_AI_MODEL_GEMMA3N_E2B_LITERTLM
 
+    /** Gemma 4 E2B in LiteRT-LM format (litert-community, Apache-2.0, not gated). */
+    val AI_MODEL_GEMMA4_E2B_LITERTLM_URL: String
+        get() = BuildConfig.URL_AI_MODEL_GEMMA4_E2B_LITERTLM
+
+    /** Gemma 4 E4B in LiteRT-LM format (litert-community, Apache-2.0, not gated). */
+    val AI_MODEL_GEMMA4_E4B_LITERTLM_URL: String
+        get() = BuildConfig.URL_AI_MODEL_GEMMA4_E4B_LITERTLM
+
     /**
      * Gemma 2B CPU model (t-ghosh repository, INT4).
      * Public repository, no authentication required.

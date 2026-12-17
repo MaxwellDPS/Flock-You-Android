@@ -30,9 +30,6 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions {
-        jvmTarget = "17"
-    }
 
     defaultConfig {
         // Macrobenchmark / BaselineProfileRule need API 28+
@@ -57,6 +54,8 @@ baselineProfile {
 
 dependencies {
     implementation("androidx.test.ext:junit:1.1.5")
+    // androidx.test.filters.LargeTest, used directly by the tests here
+    implementation("androidx.test:runner:1.5.2")
     implementation("androidx.test.uiautomator:uiautomator:2.3.0")
     implementation("androidx.benchmark:benchmark-macro-junit4:1.3.3")
 }
@@ -71,5 +70,11 @@ androidComponents {
             "targetAppId",
             v.testedApks.map { artifactsLoader.load(it)?.applicationId ?: "com.flockyou" }
         )
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
     }
 }

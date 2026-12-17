@@ -63,7 +63,7 @@ This guide is intended for:
 **Prerequisites:**
 - JDK 21 (the LiteRT-LM bridge module reads Java 21 class files)
 - Android SDK with API 34
-- Gradle 8.10.2 (via the wrapper, `./gradlew`)
+- Gradle 8.14.9 (via the wrapper, `./gradlew`)
 
 **Build Commands:**
 

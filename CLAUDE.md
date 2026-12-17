@@ -134,12 +134,12 @@ Every route in `ui/navigation/Route.kt`, with its `legacyName`:
 
 ### Key Dependencies
 
-- AGP 8.7.3, Gradle 8.10.2 (newest Gradle that Kotlin plugin 2.1.0 supports)
-- Kotlin 2.1.0, Compose BOM 2024.12.01 (Material 3 1.3), navigation-compose 2.8 with typed routes, Hilt 2.54, Room 2.6.1 (KSP)
+- AGP 8.13.2, Gradle 8.14.9
+- Kotlin 2.3.21, KSP 2.3.16, Compose BOM 2024.12.01 (Material 3 1.3), navigation-compose 2.8 with typed routes, Hilt 2.58 (2.59.1+ needs AGP 9), Room 2.7.2 (KSP)
 - No Material 2: only `material3` plus `material-icons-extended` (`androidx.compose.material.icons.*` is the only `androidx.compose.material.` import allowed)
 - SQLCipher 4.12.0 for encrypted DB
 - MediaPipe tasks-genai 0.10.24 + LiteRT 1.0.1 for on-device LLM; ML Kit GenAI Prompt 1.0.0-alpha1 for Gemini Nano
-- LiteRT-LM 0.16.1 (`.litertlm` models) through the Java module `:litertlm-bridge`. It is Java and a separate module on purpose: the library's Kotlin metadata (2.3) is newer than Kotlin 2.1.0 can read, so no Kotlin source may reference `com.google.ai.edge.litertlm` and the dependency must stay off `:app`'s compile classpath. 0.17+ needs a newer Kotlin, 0.20+ a newer AGP (Java 25 class files). The build needs JDK 21
+- LiteRT-LM 0.19.1 (`.litertlm` models) through the Java module `:litertlm-bridge`. 0.19.1 is the oldest release that loads the Gemma 4 files and the newest that builds: its kotlin-stdlib 2.4.0 needs the Kotlin 2.3 compiler, and 0.20+ has Java 25 class files, which need a newer AGP. The bridge stays Java and a separate module so the library's Kotlin metadata never has to be readable by the project's compiler: keep `com.google.ai.edge.litertlm` out of Kotlin sources and off `:app`'s compile classpath. The Gemma 4 download URLs are pinned to a Hugging Face revision; re-pin them when the runtime changes. The build needs JDK 21
 - OSMDroid 6.1.18 for maps (no API key needed)
 - USB Serial (usb-serial-for-android) 3.7.0 for Flipper Zero and ESP32 sniffer boards
 - NDK 27.2.12479018 + CMake 3.22.1 (pinned in `app/build.gradle.kts`, installed in CI) for the aircraft receiver's RTL-SDR driver: libusb 1.0.29 and librtlsdr 2.0.3 built from the unmodified sources in `app/src/main/cpp/third_party/` (see its README) into `libflockyou_rtlsdr.so`. With `-POEM_FEATURE_ADSB_ENABLED=false` the library is left out of the OEM APK. Never add prebuilt `.so` files
@@ -864,7 +864,7 @@ Sightings before a cell tower is trusted (`trustedCellThreshold`) are floored at
 |--------|-------------|--------|-------|
 | Gemini Nano | Pixel 8+, Android 14+, AICore | ML Kit managed | Best quality, NPU |
 | MediaPipe (Gemma 1B/2B) | Most devices | `.task` or `.bin` (NOT raw GGUF) | Good, CPU/GPU |
-| LiteRT-LM (Gemma 3 1B, Gemma 3n E2B) | 64-bit devices, no Play services needed | `.litertlm` (AI Edge Gallery format) | Same engine slot as MediaPipe; the file extension picks the runtime |
+| LiteRT-LM (Gemma 3 1B, Gemma 3n E2B, Gemma 4 E2B/E4B) | 64-bit devices, no Play services needed | `.litertlm` (AI Edge Gallery format) | Same engine slot as MediaPipe; the file extension picks the runtime |
 | Rule-Based | Always available | DeviceTypeProfileRegistry | <10ms, no model |
 
 **Analysis flow** (`DetectionAnalyzer.analyzeProgressively()` - split across `DetectionAnalyzer.kt`, `PatternAnalyzer.kt`, `AnalysisHelpers.kt`):
@@ -1149,5 +1149,5 @@ Common: `(?i)^device[_-]?name.*` (prefix match), `(?i)^(variant1|variant2)[_-]?.
 
 ## Project Setup
 
-- Android Studio Ladybug (2024.2.1)+, JDK 21, Android SDK 34
+- Android Studio Narwhal 3 Feature Drop (2025.1.3)+, JDK 21, Android SDK 34
 - CI: GitHub Actions (`.github/workflows/android-ci.yml`: build and unit tests per flavor, lint, manual release; `release-on-tag.yml`; `design-tokens.yml`; `esp32-sniffer-tests.yml`; `flipper-fap-ci.yml`). `SKIP_FLIPPER_BUILD=true` is the workflow default in `android-ci.yml` and `release-on-tag.yml`; their release build steps and the `bundle-fap` job install `ufbt` and set it to `false`, so release APKs carry a Flipper app built from the same commit (`scripts/ci-check-bundled-fap.sh` fails the job otherwise)
