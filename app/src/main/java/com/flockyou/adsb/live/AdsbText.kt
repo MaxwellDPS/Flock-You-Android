@@ -26,8 +26,8 @@ object AdsbText {
     const val NOT_AUTHENTICATED =
         "ADS-B is not authenticated and can be faked. Treat what you see here as an indication, not proof."
     const val PRIVACY =
-        "Everything here comes from the aircraft's own broadcast. Nothing is looked up online, and your " +
-            "position is not stored with it."
+        "Everything here comes from the aircraft's own broadcast, and a registrant from the law-enforcement list " +
+            "built into the app. Nothing is looked up online, and your position is not stored with it."
     const val NO_POSITION_ROW = "No position sent. Not on the map."
     const val NO_POSITION_NOTE =
         "This aircraft has not broadcast a position. Flock You does not guess one from signal strength."

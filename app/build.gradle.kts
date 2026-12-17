@@ -700,6 +700,81 @@ tasks.register("updateOuiDatabase") {
 }
 
 // ================================================================
+// Law-enforcement aircraft list (ADS-B)
+// ================================================================
+
+/**
+ * Rebuilds src/main/assets/le_aircraft.csv, the built-in list of aircraft registered to US
+ * law-enforcement agencies (docs/ADSB_RECEIVER.md, "Law-enforcement registry").
+ *
+ * Run explicitly: ./gradlew updateLeAircraftDatabase  (or: make update-le-aircraft), then
+ * review the match counts it prints and commit the changed asset. Like updateOuiDatabase it is
+ * not part of any build; the app itself never downloads anything.
+ *
+ * Downloads the FAA Releasable Aircraft Database (public domain, about 70 MB) to build/tmp and
+ * runs scripts/le_aircraft.py (Python 3, standard library) over it, which writes the asset
+ * with the source URL, the download date and the zip's SHA-256 in its header. The FAA's CDN
+ * refused requests without a User-Agent or with a browser-like one (403) and accepted a plain
+ * tool name (December 2026). On any failure the existing asset is left untouched.
+ */
+tasks.register("updateLeAircraftDatabase") {
+    group = "assets"
+    description = "Rebuilds the bundled law-enforcement aircraft list from the FAA registry (explicit task)"
+
+    val faaUrl = "https://registry.faa.gov/database/ReleasableAircraft.zip"
+    val script = file("${rootDir}/scripts/le_aircraft.py")
+    val assetFile = file("src/main/assets/le_aircraft.csv")
+    val tmpDir = file("${layout.buildDirectory.get()}/tmp/le-aircraft")
+    val zipFile = File(tmpDir, "ReleasableAircraft.zip")
+    val tmpAsset = File(tmpDir, "le_aircraft.csv")
+    // The December 2026 file is about 70 MB; this floor only rejects error pages and truncation
+    val minBytes = 20_000_000L
+
+    doLast {
+        tmpDir.mkdirs()
+        zipFile.delete()
+        tmpAsset.delete()
+        println("Downloading the FAA aircraft registry from $faaUrl ...")
+        try {
+            val connection = uri(faaUrl).toURL().openConnection() as javax.net.ssl.HttpsURLConnection
+            connection.requestMethod = "GET"
+            connection.setRequestProperty("User-Agent", "dataset-download/1.0")
+            connection.connectTimeout = 30000
+            connection.readTimeout = 120000
+            try {
+                if (connection.responseCode != 200) throw GradleException("HTTP ${connection.responseCode}")
+                connection.inputStream.use { input -> zipFile.outputStream().use { input.copyTo(it) } }
+            } finally {
+                connection.disconnect()
+            }
+            val size = zipFile.length()
+            if (size < minBytes) throw GradleException("download too small ($size bytes, expected >= $minBytes)")
+            val magic = zipFile.inputStream().use { it.readNBytes(2) }
+            if (!(magic.size == 2 && magic[0] == 'P'.code.toByte() && magic[1] == 'K'.code.toByte())) {
+                throw GradleException("download is not a zip file")
+            }
+
+            val process = ProcessBuilder(
+                "python3", "-I", script.absolutePath,
+                "--zip", zipFile.absolutePath, "--out", tmpAsset.absolutePath, "--stats"
+            ).redirectErrorStream(true).start()
+            process.inputStream.bufferedReader().forEachLine { println(it) }
+            if (process.waitFor() != 0) throw GradleException("le_aircraft.py failed (exit ${process.exitValue()})")
+
+            tmpAsset.copyTo(assetFile, overwrite = true)
+            println("Updated ${assetFile.path} (${assetFile.length() / 1024} KB). Review the counts above and commit it.")
+        } catch (e: Exception) {
+            throw GradleException(
+                "Law-enforcement aircraft update failed (${e.message}); existing ${assetFile.path} left unchanged", e
+            )
+        } finally {
+            zipFile.delete()
+            tmpAsset.delete()
+        }
+    }
+}
+
+// ================================================================
 // Flipper Zero FAP Build Tasks
 // ================================================================
 

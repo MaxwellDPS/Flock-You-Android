@@ -172,8 +172,13 @@ object DetectionSettingsGate {
         DetectionMethod.RF_SUBGHZ_FOLLOWING -> RfPattern.SUBGHZ_FOLLOWING
         // ADS-B: a list match plus an orbit needs both toggles; the rules only combine them
         // when both are on, so either one maps here (the list is the stronger claim)
-        DetectionMethod.ADSB_WATCH_LIST, DetectionMethod.ADSB_WATCH_LIST_ORBIT -> RfPattern.AIRCRAFT_WATCH_LIST
+        DetectionMethod.ADSB_WATCH_LIST, DetectionMethod.ADSB_WATCH_LIST_ORBIT,
+        DetectionMethod.ADSB_WATCH_LIST_SPEED_ENFORCEMENT -> RfPattern.AIRCRAFT_WATCH_LIST
+        // Same for the built-in law-enforcement list: the combined methods need both toggles
+        DetectionMethod.ADSB_LE_REGISTRY, DetectionMethod.ADSB_LE_REGISTRY_ORBIT,
+        DetectionMethod.ADSB_LE_REGISTRY_SPEED_ENFORCEMENT -> RfPattern.AIRCRAFT_LE_REGISTRY
         DetectionMethod.ADSB_ORBIT -> RfPattern.AIRCRAFT_ORBIT
+        DetectionMethod.ADSB_SPEED_ENFORCEMENT -> RfPattern.AIRCRAFT_SPEED_ENFORCEMENT
         DetectionMethod.ADSB_EMERGENCY_SQUAWK -> RfPattern.AIRCRAFT_EMERGENCY_SQUAWK
         else -> null
     }

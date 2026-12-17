@@ -618,6 +618,8 @@ All paths below are under `ui/screens/` unless they start with `ui/`.
 | `ai/FpVerdictParser.kt` | ~25 | Reads `FALSE_POSITIVE: YES/NO` from an LLM reply; an echoed "YES or NO" format line is not a verdict |
 | `service/ServiceRunFlags.kt` | ~160 | Service-enabled / start-at-boot flags in a multi-process DataStore (both processes write them); one-time migration from `flockyou_prefs`. `BootReceiver`'s companion delegates here |
 | `monitoring/SatelliteNameMatcher.kt` | 79 | Token-based satellite-operator name matching (avoids "INDOSAT"/"COMCAST" substring false matches) |
+| `adsb/detect/LeAircraftRegistry.kt` | 145 | Built-in list of aircraft registered to US law-enforcement agencies (`assets/le_aircraft.csv`, from the FAA registry by `scripts/le_aircraft.py` / `./gradlew updateLeAircraftDatabase`) |
+| `adsb/detect/AircraftSpeedEnforcementAnalyzer.kt` | 294 | ADS-B speed-enforcement pattern: low, slow passes back and forth along a line near the phone |
 | `security/DuressUnlockPolicy.kt` | ~100 | Duress PIN never unlocks: the app stays covered by a neutral surface until the wipe replaces the process (`AppLockManager.duressHold`); `PinMatcher` makes duress, real and wrong PIN cost the same PBKDF2 work |
 | `worker/DeadManSwitchClock.kt` | ~150 | Dead man's switch time rule: monotonic time within a boot, wall clock only across reboots and only after a confirming later check |
 | `data/QuickWipe.kt` | ~100 | Step list of the in-app "Wipe all data now"; documents what is cleared and what is deliberately kept |

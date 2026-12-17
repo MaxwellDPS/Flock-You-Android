@@ -109,4 +109,22 @@ class AdsbUiTest {
         // Nothing is ever shown as 0 or a dash in place of a missing value
         assertTrue(empty.filter { it.value == null }.all { it.missing.isNotBlank() && it.missing != "0" && it.missing != "-" })
     }
+
+    @Test
+    fun `an aircraft on the built-in law-enforcement list shows its registrant on the sheet`() {
+        val listed = aircraftFields(near.copy(leRegistrant = "NEW YORK STATE POLICE", leRegistration = "N1SP"), null, 0)
+        val row = listed.first { it.label == "Registered to" }
+        assertEquals("NEW YORK STATE POLICE", row.value)
+        assertEquals("N1SP · $LE_REGISTRY_SOURCE", row.second)
+        assertEquals(listed.size - 1, aircraftFields(near, null, 0).size)
+        assertTrue(aircraftFields(near, null, 0).none { it.label == "Registered to" })
+    }
+
+    @Test
+    fun `the built-in list card says source, date, size and limits`() {
+        val info = com.flockyou.adsb.detect.LeRegistryInfo("https://registry.faa.gov/database/ReleasableAircraft.zip", "2026-12-17", null, 1383)
+        assertEquals("1,383 aircraft · FAA registry, 2026-12-17", com.flockyou.ui.screens.settings.leRegistryCountText(info))
+        assertTrue(com.flockyou.ui.screens.settings.LE_REGISTRY_LIMITS.contains("US registrations only"))
+        assertTrue(com.flockyou.ui.screens.settings.LE_REGISTRY_LIMITS.contains("front company"))
+    }
 }

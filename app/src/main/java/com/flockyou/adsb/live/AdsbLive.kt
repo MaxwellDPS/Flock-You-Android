@@ -57,6 +57,13 @@ data class LiveAircraft(
     val detectionLevel: String? = null,
     /** What it was flagged for ("Circling over you"); null when not flagged. */
     val detectionHeadline: String? = null,
+    /**
+     * Registrant when the address is on the built-in law-enforcement list (bundled FAA
+     * registry data, LeAircraftRegistry); null otherwise. Looked up on the phone, never online.
+     */
+    val leRegistrant: String? = null,
+    /** US registration mark of that entry ("N123AB"). */
+    val leRegistration: String? = null,
 ) {
     val hasPosition: Boolean get() = latitude != null && longitude != null
 

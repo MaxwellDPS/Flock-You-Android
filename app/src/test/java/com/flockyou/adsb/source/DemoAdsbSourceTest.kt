@@ -9,6 +9,10 @@ import com.flockyou.adsb.live.AdsbPipeline
 import com.flockyou.adsb.live.AdsbReceiverState
 import com.flockyou.adsb.live.AdsbSourceKind
 import com.flockyou.adsb.live.AdsbText
+import com.flockyou.adsb.detect.AircraftWatchList
+import com.flockyou.adsb.detect.PhoneFix
+import com.flockyou.adsb.detect.SurveillanceAircraftRules
+import com.flockyou.data.model.DetectionMethod
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
@@ -65,9 +69,13 @@ class DemoAdsbSourceTest {
         for (centre in centres) {
             val s = runDemo(centre, 20_000)
             val by = s.aircraft.associateBy { it.icaoHex }
-            assertEquals("at $centre", setOf("000A01", "000A02", "000A03", "000A04", "000A05", "000A06", "000A07"), by.keys)
-            assertEquals(7, s.heard)
-            assertEquals(5, s.withPosition)
+            assertEquals(
+                "at $centre",
+                setOf("000A01", "000A02", "000A03", "000A04", "000A05", "000A06", "000A07", "000A0A", "000A0B"),
+                by.keys
+            )
+            assertEquals(9, s.heard)
+            assertEquals(7, s.withPosition)
             assertEquals(2, s.noPosition)
             assertTrue(s.heldBack in 1..2)
             assertTrue(s.isDemo)
@@ -127,5 +135,42 @@ class DemoAdsbSourceTest {
         assertEquals(0, s.heard)
         assertEquals(0L, s.messagesReceived)
         assertNull(s.lastMessageAgeS)
+    }
+
+    /**
+     * Demo traffic end to end through the real tracker and the surveillance-aircraft rules, on
+     * simulated time: 000A0A ends up with an orbit verdict and 000A0B with a speed-enforcement
+     * verdict; no other demo aircraft is flagged. The phone stays at the centre.
+     */
+    @Test
+    fun `demo traffic raises the orbit and the speed-enforcement detections`() {
+        for (centre in centres.take(3)) {
+            val methods = HashMap<String, MutableSet<DetectionMethod>>()
+            runTest {
+                val pipeline = AdsbPipeline()
+                pipeline.setReceiverPosition(centre)
+                val rules = SurveillanceAircraftRules()
+                val job = backgroundScope.launch {
+                    DemoAdsbSource({ centre }).run { message, repaired ->
+                        pipeline.onMessage(message, repaired, testScheduler.currentTime)
+                    }
+                }
+                val wall0 = 1_700_000_000_000L
+                repeat(12 * 60) {
+                    advanceTimeBy(1_000)
+                    val now = testScheduler.currentTime
+                    val snapshot = pipeline.snapshot(AdsbReceiverState.RECEIVING, AdsbSourceKind.DEMO, now, wall0 + now, wall0)
+                    val out = rules.evaluate(
+                        snapshot, PhoneFix(centre.lat, centre.lon, wall0 + now), AircraftWatchList.EMPTY,
+                        SurveillanceAircraftRules.Toggles.ALL, storeLocation = true
+                    )
+                    for (e in out) methods.getOrPut(e.icaoHex) { HashSet() } += e.detection.detectionMethod
+                }
+                job.cancel()
+            }
+            assertEquals("at $centre: $methods", setOf("000A0A", "000A0B"), methods.keys)
+            assertTrue("at $centre: $methods", DetectionMethod.ADSB_ORBIT in methods.getValue("000A0A"))
+            assertEquals("at $centre: $methods", setOf(DetectionMethod.ADSB_SPEED_ENFORCEMENT), methods.getValue("000A0B"))
+        }
     }
 }

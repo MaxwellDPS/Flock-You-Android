@@ -170,4 +170,54 @@ class SurveillanceAircraftRulesTest {
             SurveillanceAircraftRules.Toggles.ALL, true)
         assertEquals(0, rules.trackedAircraft)
     }
+
+    private val leRegistry = LeAircraftRegistry.parse(
+        "# downloaded: 2026-12-17\nicao,n_number,registrant,make_model,aircraft_type,rule\nABC123,N1SP,NEW YORK STATE POLICE,BELL 407,Rotorcraft,STATE_POLICE\n"
+            .reader().buffered()
+    )
+
+    @Test
+    fun `an aircraft on the built-in law-enforcement list is MEDIUM at once, HIGH when it circles`() {
+        val rules = SurveillanceAircraftRules()
+        val out = OrbitTestData.orbit(300.0, 0.0, 1000.0, durationS = 360).flatMap { s ->
+            rules.evaluate(snapshot(s.timeMs, aircraft(s)), phone.copy(wallMs = s.timeMs), AircraftWatchList.EMPTY,
+                SurveillanceAircraftRules.Toggles.ALL, true, leRegistry)
+        }
+        assertEquals(DetectionMethod.ADSB_LE_REGISTRY, out.first().detection.detectionMethod)
+        assertEquals(ThreatLevel.MEDIUM, out.first().detection.threatLevel)
+        val raised = out.first { it.detection.detectionMethod == DetectionMethod.ADSB_LE_REGISTRY_ORBIT }.detection
+        assertEquals(ThreatLevel.HIGH, raised.threatLevel)
+        assertEquals("NEW YORK STATE POLICE", AircraftSnapshot.fromRawData(raised.rawData)!!.leRegistrant)
+        // Its toggle off: only the orbit
+        val off = SurveillanceAircraftRules.Toggles.ALL.copy(leRegistry = false)
+        val other = SurveillanceAircraftRules()
+        val plain = OrbitTestData.orbit(300.0, 0.0, 1000.0, durationS = 360).flatMap { s ->
+            other.evaluate(snapshot(s.timeMs, aircraft(s)), phone.copy(wallMs = s.timeMs),
+                AircraftWatchList.EMPTY, off, true, leRegistry)
+        }
+        assertTrue(plain.isNotEmpty())
+        assertTrue(plain.all { it.detection.detectionMethod == DetectionMethod.ADSB_ORBIT })
+    }
+
+    @Test
+    fun `speed passes next to the phone become a MEDIUM speed-enforcement row`() {
+        val rules = SurveillanceAircraftRules()
+        val track = SpeedTestData.racetrack(durationS = 900)
+        val out = track.flatMap { s ->
+            val a = aircraft(s).copy(altitudeFt = s.altitudeFt, groundSpeedKt = s.groundSpeedKt)
+            rules.evaluate(snapshot(s.timeMs, a), phone.copy(wallMs = s.timeMs), AircraftWatchList.EMPTY,
+                SurveillanceAircraftRules.Toggles.ALL, true)
+        }
+        val first = out.first().detection
+        assertEquals(DetectionMethod.ADSB_SPEED_ENFORCEMENT, first.detectionMethod)
+        assertEquals(ThreatLevel.MEDIUM, first.threatLevel)
+        assertTrue(MatchedPatterns.parse(first.matchedPatterns).any { it.startsWith(SurveillanceAircraftScoring.SPEED_ENFORCEMENT_HEADLINE) })
+        val off = SurveillanceAircraftRules.Toggles.ALL.copy(speedEnforcement = false)
+        val second = SurveillanceAircraftRules()
+        val none = track.flatMap { s ->
+            val a = aircraft(s).copy(altitudeFt = s.altitudeFt, groundSpeedKt = s.groundSpeedKt)
+            second.evaluate(snapshot(s.timeMs, a), phone.copy(wallMs = s.timeMs), AircraftWatchList.EMPTY, off, true)
+        }
+        assertTrue(none.isEmpty())
+    }
 }

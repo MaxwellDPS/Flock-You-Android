@@ -1,14 +1,23 @@
 <!-- card
 group: Patterns
 title: Screen pattern: aircraft watch lists
-description: Built (ui/screens/settings/AdsbWatchListScreen.kt; docs/ADSB_RECEIVER.md, phase 4). Settings &gt; Aircraft receiver &gt; Watch lists. A watch list is a signature pack whose entries are aircraft addresses (icao_address, docs/SIGNATURE_PACKS.md), imported from a file and verified against the trusted publisher keys like every pack. Built from SettingsGroup, StatusChip, EmptyStateView and ConfirmDialog. All names, addresses and fingerprints here are made up.
-height: 4300
+description: Built (ui/screens/settings/AdsbWatchListScreen.kt; docs/ADSB_RECEIVER.md, phase 4). Settings &gt; Aircraft receiver &gt; Watch lists. A watch list is a signature pack whose entries are aircraft addresses (icao_address, docs/SIGNATURE_PACKS.md), imported from a file and verified against the trusted publisher keys like every pack. Above the imported lists, the built-in law-enforcement list (ui/screens/settings/AdsbLeRegistryCard.kt): its source, date and size, read from the header of assets/le_aircraft.csv, and what it misses. Built from SettingsGroup, StatusChip, EmptyStateView and ConfirmDialog. All names, addresses and fingerprints here are made up.
+height: 4700
 -->
 <p class="ds-label">Settings &gt; Aircraft receiver &gt; Watch lists - two lists imported</p>
 <div class="phone">
   <div class="appbar nav"><span class="icon-btn" role="img" aria-label="Back">{{icon:arrow_back}}</span><span class="grow">Watch lists</span></div>
   <div class="screen" style="gap:var(--fy-space-md)">
     <div class="t-body-medium muted">An aircraft whose address is on a list you imported is flagged when the receiver hears it. Lists are files you choose; nothing is downloaded or looked up online.</div>
+    <div class="card pad stack">
+      <div class="row" style="align-items:center;gap:var(--fy-space-md)">
+        <span class="row" style="color:var(--fy-primary)">{{icon:shield}}</span>
+        <div class="grow t-title-small">Law-enforcement aircraft (built in)</div>
+      </div>
+      <div class="row wrap" style="gap:var(--fy-space-xs)"><span class="chip tone-active">Built in</span><span class="chip tone-inactive">US only</span><span class="chip tone-info">1,383 aircraft &middot; FAA registry, 2026-12-17</span></div>
+      <div class="t-body-small">Aircraft registered to US police, sheriff, state patrol and federal law-enforcement agencies, picked out of the public FAA aircraft registry by the registrant's name. Built into the app: nothing is downloaded or looked up online. A match is rated Medium, High when the aircraft also circles over you or flies a speed-enforcement pattern.</div>
+      <div class="t-body-small muted">US registrations only. Aircraft registered to a city or state in general, or to a front company, are not on it, and the broadcast address can be faked. Its switch is with the other aircraft detections in the RF detection settings.</div>
+    </div>
     <div class="row between wrap"><div class="section-header" style="margin:0">Imported lists</div><span class="btn filled">{{icon:add}}Import watch list</span></div>
     <div class="card pad stack">
       <div class="row" style="align-items:flex-start;gap:var(--fy-space-md)">
@@ -17,7 +26,7 @@ height: 4300
         <span class="switch on" role="switch" aria-checked="true" aria-label="Use Example surveillance aircraft"></span>
       </div>
       <div class="row wrap" style="gap:var(--fy-space-xs)"><span class="chip tone-warning">{{icon:warning}}Surveillance list</span><span class="chip tone-active">{{icon:shield}}Verified &middot; Example key</span><span class="chip tone-info">412 aircraft</span></div>
-      <div class="t-body-small muted">A match is rated High. Circling over you as well stays High.</div>
+      <div class="t-body-small muted">A match is rated High. Circling over you or a speed-enforcement pattern as well stays High.</div>
       <div class="row" style="gap:var(--fy-space-sm)"><span class="btn text">View aircraft</span><span class="btn text danger">{{icon:delete}}Remove</span></div>
     </div>
     <div class="card pad stack">
@@ -27,7 +36,7 @@ height: 4300
         <span class="switch on" role="switch" aria-checked="true" aria-label="Use Club aircraft"></span>
       </div>
       <div class="row wrap" style="gap:var(--fy-space-xs)"><span class="chip tone-inactive">Other list</span><span class="chip tone-warning">{{icon:warning}}Unverified</span><span class="chip tone-info">12 aircraft</span></div>
-      <div class="t-body-small muted">A match is rated Medium, High when the aircraft also circles over you.</div>
+      <div class="t-body-small muted">A match is rated Medium, High when the aircraft also circles over you or flies a speed-enforcement pattern.</div>
       <div class="row" style="gap:var(--fy-space-sm)"><span class="btn text">View aircraft</span><span class="btn text danger">{{icon:delete}}Remove</span></div>
     </div>
     <div class="row" style="align-items:flex-start;gap:var(--fy-space-sm)"><span class="muted row">{{icon:info_outline sm}}</span><div class="t-body-small muted grow">ADS-B is not authenticated. Any transmitter can send an address that is on your list, so a match is an indication, not proof.</div></div>
@@ -37,7 +46,7 @@ height: 4300
   </div>
 </div>
 <p class="ds-label">No list imported yet - the page says what still works without one</p>
-<div class="card"><div class="state">{{icon:flight}}<div class="title">No watch lists</div><div class="message">Aircraft are flagged only when they circle over you. Import a list of aircraft addresses to also flag the aircraft on it.</div><span class="btn filled">{{icon:add}}Import watch list</span></div></div>
+<div class="card"><div class="state">{{icon:flight}}<div class="title">No watch lists</div><div class="message">Without a list, aircraft are flagged by the built-in law-enforcement list and by how they fly (circling over you, speed-enforcement passes). Import a list of aircraft addresses to also flag the aircraft on it.</div><span class="btn filled">{{icon:add}}Import watch list</span></div></div>
 <p class="ds-label">Import - verified surveillance list (one tap)</p>
 <div class="scrim"><div class="dialog has-icon">{{icon:shield}}<div class="title">Import watch list?</div><div class="message">
   <div class="t-title-small" style="color:var(--fy-on-surface)">Example surveillance aircraft</div>

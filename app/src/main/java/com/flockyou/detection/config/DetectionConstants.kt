@@ -699,6 +699,28 @@ object DetectionConstants {
         /** Emergency squawk on its own: INFO. Information only, never an alert by itself. */
         const val SCORE_EMERGENCY_SQUAWK = 20
 
+        /**
+         * Registered to a law-enforcement agency (built-in FAA list, LeAircraftRegistry) on its
+         * own: MEDIUM. Who owns an aircraft says nothing about what it is doing right now
+         * (transport, training, search and rescue), and the address can be faked.
+         */
+        const val SCORE_LE_REGISTRY = 60
+
+        /** Law-enforcement registration and circling over the phone: HIGH, never CRITICAL (same broadcast). */
+        const val SCORE_LE_REGISTRY_AND_ORBIT = 80
+
+        /** Law-enforcement registration and the speed-enforcement pattern: HIGH, never CRITICAL. */
+        const val SCORE_LE_REGISTRY_AND_SPEED_ENFORCEMENT = 80
+
+        /**
+         * Speed-enforcement pattern on its own: MEDIUM. Pipeline and power-line patrols, survey
+         * flights and banner towers also fly back and forth along a line.
+         */
+        const val SCORE_SPEED_ENFORCEMENT = 64
+
+        /** On a watch list and flying the speed-enforcement pattern: HIGH, like list and orbit. */
+        const val SCORE_WATCH_LIST_AND_SPEED_ENFORCEMENT = 85
+
         // --- Orbit analysis (AircraftOrbitAnalyzer) ---
 
         /** Track kept per aircraft for the orbit analysis. */
@@ -748,6 +770,86 @@ object DetectionConstants {
 
         /** The aircraft itself must have moved around the circle (not the phone around the aircraft). */
         const val ORBIT_MIN_EXTENT_FRACTION = 0.5
+
+        // --- Speed-enforcement pattern (AircraftSpeedEnforcementAnalyzer) ---
+        // First estimates, not tuned on real traffic. Some US state patrols time vehicles from
+        // the air between marks on the road, flying back and forth along the highway.
+
+        /** Track looked at: at 100 kt a 3 km pass and its turn take about 1.5 minutes, so this holds ~10 passes. */
+        const val SPEED_WINDOW_MS = 15 * 60_000L
+
+        /** Steps shorter than this carry no usable course (position noise is tens of metres). */
+        const val SPEED_MIN_STEP_M = 30.0
+
+        /**
+         * A pass is a straight leg: every step's course within this of the leg's first step. A
+         * circle of 1.9 km radius or less never has a 30° stretch as long as [SPEED_MIN_LEG_M],
+         * so an orbit gives no legs.
+         */
+        const val SPEED_LEG_COURSE_TOLERANCE_DEG = 15.0
+
+        /** A pass covers most of the stretch: at least this long (a timed stretch is ¼ to 1 mile plus the run-up). */
+        const val SPEED_MIN_LEG_M = 1_000.0
+
+        /** Back and forth: consecutive passes whose courses differ by 180° give or take this. */
+        const val SPEED_REVERSAL_TOLERANCE_DEG = 30.0
+
+        /**
+         * Longest turn between two passes. A light aircraft turning at 3 to 9°/s needs 20 to 60
+         * s for 180°; twice that allows a wider teardrop turn. A longer gap is not the same pattern.
+         */
+        const val SPEED_MAX_TURN_MS = 120_000L
+
+        /**
+         * Two passes are over the same line when the second is within this of the first's line.
+         * A turn radius is v²/(g·tan bank): 100 kt at 30° bank is about 470 m, so a racetrack
+         * flown in steady turns is up to about 1 km wide. Parallel survey lines further apart
+         * than this do not count.
+         */
+        const val SPEED_MAX_LEG_SPACING_M = 1_500.0
+
+        /** Consecutive passes overlap along the line by at least this share of the shorter one. */
+        const val SPEED_MIN_LEG_OVERLAP_FRACTION = 0.5
+
+        /**
+         * Passes needed: there, back, there, back (three reversals). One turn-around is any
+         * aircraft that changed its mind; two can be a single out-and-back with a detour.
+         */
+        const val SPEED_MIN_PASSES = 4
+
+        /** The stretch flown: "a few km". Shorter is a hover or a tight orbit, longer a transit. */
+        const val SPEED_MIN_SEGMENT_M = 1_500.0
+        const val SPEED_MAX_SEGMENT_M = 15_000.0
+
+        /**
+         * Low: median height at most this. Above the phone when the phone has an altitude
+         * (Location altitude, metres above the WGS84 ellipsoid; within about 100 ft of sea level
+         * height in the US), else barometric altitude above sea level, which misses aircraft over
+         * high ground. Low enough to watch individual vehicles.
+         */
+        const val SPEED_MAX_HEIGHT_FT = 3_000
+
+        /**
+         * Holds its altitude: highest and lowest altitude over the passes at most this far apart.
+         * Circuits with touch-and-goes along a runway go from the ground to circuit height
+         * (about 1,000 ft) every lap.
+         */
+        const val SPEED_MAX_ALTITUDE_SPREAD_FT = 600
+
+        /** Slow: median ground speed at most this (light single and twin aircraft; not jets). */
+        const val SPEED_MAX_GROUND_SPEED_KT = 160.0
+
+        /** The phone is near the stretch: its current fix within this of the line flown. */
+        const val SPEED_MAX_PHONE_DISTANCE_M = 3_000.0
+
+        /** The phone's direction of travel is taken over this long. */
+        const val SPEED_PHONE_MOTION_WINDOW_MS = 2 * 60_000L
+
+        /** The phone counts as moving when it covered at least this in that time (beyond GPS noise and walking). */
+        const val SPEED_PHONE_MOVING_MIN_M = 200.0
+
+        /** A moving phone must travel along the line flown: course within this of it (a road bends). */
+        const val SPEED_MAX_ROAD_ANGLE_DEG = 30.0
 
         // --- Detections ---
 

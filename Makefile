@@ -4,7 +4,7 @@
 .PHONY: help build build-debug build-release clean test lint \
         sideload sideload-release install uninstall \
         system-debug system-release oem-debug oem-release \
-        logcat devices update-oui flipper-fap design-tokens design-check design-artifact \
+        logcat devices update-oui update-le-aircraft flipper-fap design-tokens design-check design-artifact \
         baseline-profile benchmark compose-reports
 
 # Default target
@@ -69,6 +69,7 @@ help:
 	@echo ""
 	@echo "Utilities:"
 	@echo "  make update-oui       Update IEEE OUI database"
+	@echo "  make update-le-aircraft  Rebuild the law-enforcement aircraft list (FAA registry)"
 	@echo "  make flipper-fap      Build Flipper Zero FAP"
 	@echo ""
 
@@ -200,6 +201,9 @@ logcat-all:
 
 update-oui:
 	$(GRADLE) updateOuiDatabase
+
+update-le-aircraft:
+	$(GRADLE) updateLeAircraftDatabase
 
 flipper-fap:
 	$(GRADLE) prepareFlipperFap

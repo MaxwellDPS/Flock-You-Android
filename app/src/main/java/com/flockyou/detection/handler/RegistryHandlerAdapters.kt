@@ -402,7 +402,12 @@ class RfRegistryHandler @Inject constructor(
         DetectionMethod.ADSB_WATCH_LIST,
         DetectionMethod.ADSB_ORBIT,
         DetectionMethod.ADSB_WATCH_LIST_ORBIT,
-        DetectionMethod.ADSB_EMERGENCY_SQUAWK
+        DetectionMethod.ADSB_EMERGENCY_SQUAWK,
+        DetectionMethod.ADSB_LE_REGISTRY,
+        DetectionMethod.ADSB_LE_REGISTRY_ORBIT,
+        DetectionMethod.ADSB_SPEED_ENFORCEMENT,
+        DetectionMethod.ADSB_LE_REGISTRY_SPEED_ENFORCEMENT,
+        DetectionMethod.ADSB_WATCH_LIST_SPEED_ENFORCEMENT
     )
 
     override val displayName: String = "RF Detection Handler"

@@ -2,6 +2,7 @@ package com.flockyou.service
 
 import android.util.Log
 import com.flockyou.adsb.detect.AircraftWatchList
+import com.flockyou.adsb.detect.LeAircraftRegistry
 import com.flockyou.adsb.detect.PhoneFix
 import com.flockyou.adsb.detect.SurveillanceAircraftRules
 import com.flockyou.adsb.live.AdsbLiveSnapshot
@@ -16,8 +17,9 @@ import com.flockyou.data.sigpack.InstalledPack
  * (adsb/detect/) and the detection pipeline (handleDetection).
  *
  * Everything here is in memory. The watch list follows the signature pack store (built in
- * ServiceRuleHooks.kt's pack collector); the rule state is dropped when the receiver stops and
- * by every purge path (ServiceDataPurge.clearWifiRfAnomalies).
+ * ServiceRuleHooks.kt's pack collector); the built-in law-enforcement list is read from the APK's
+ * assets the first time the receiver publishes; the rule state is dropped when the receiver
+ * stops and by every purge path (ServiceDataPurge.clearWifiRfAnomalies).
  */
 private const val AIRCRAFT_TAG = "AdsbDetections"
 /** Test-mode marker (DetectionUpsertPolicy.isTestMode): stored and shown, never alerted. */
@@ -45,6 +47,28 @@ internal object AircraftDetectionState {
 
     fun <T> withRules(block: (SurveillanceAircraftRules) -> T): T = synchronized(lock) { block(rules) }
 
+    @Volatile
+    private var leRegistry: LeAircraftRegistry? = null
+
+    /**
+     * The built-in law-enforcement list (assets/le_aircraft.csv), read once per process on
+     * first use: only the `:scanning` process with the receiver running ever loads it. Public
+     * FAA data bundled with the app; nothing is fetched. A missing or broken asset gives an
+     * empty list, never a crash.
+     */
+    fun leRegistry(context: android.content.Context): LeAircraftRegistry {
+        leRegistry?.let { return it }
+        return synchronized(this) {
+            leRegistry ?: try {
+                context.assets.open(LeAircraftRegistry.ASSET).bufferedReader().use { LeAircraftRegistry.parse(it) }
+                    .also { Log.i(AIRCRAFT_TAG, "Law-enforcement aircraft list: ${it.size} aircraft (${it.info.sourceText})") }
+            } catch (e: Exception) {
+                Log.e(AIRCRAFT_TAG, "Law-enforcement aircraft list could not be read; not used", e)
+                LeAircraftRegistry.EMPTY
+            }.also { leRegistry = it }
+        }
+    }
+
     fun clear() = withRules { it.clear() }
 }
 
@@ -55,22 +79,26 @@ internal fun ScanningService.aircraftToggles(): SurveillanceAircraftRules.Toggle
         watchList = RfPattern.AIRCRAFT_WATCH_LIST in enabled,
         orbit = RfPattern.AIRCRAFT_ORBIT in enabled,
         emergencySquawk = RfPattern.AIRCRAFT_EMERGENCY_SQUAWK in enabled,
+        leRegistry = RfPattern.AIRCRAFT_LE_REGISTRY in enabled,
+        speedEnforcement = RfPattern.AIRCRAFT_SPEED_ENFORCEMENT in enabled,
     )
 }
 
 /**
  * Runs the rules over [snapshot], hands the detections that are due to [handleDetection], and
- * returns [snapshot] with the flagged aircraft marked for the map badge.
+ * returns [snapshot] with the flagged aircraft marked for the map badge and the registrant of
+ * aircraft on the built-in law-enforcement list filled in for the map sheet.
  *
  * Demo traffic is made up: its detections are stored as test data (shown, never alerted).
  */
 internal suspend fun ScanningService.evaluateSurveillanceAircraft(snapshot: AdsbLiveSnapshot): AdsbLiveSnapshot {
     val location = currentLocation
-    val phone = location?.let { PhoneFix(it.latitude, it.longitude, it.time) }
+    val phone = location?.let { PhoneFix(it.latitude, it.longitude, it.time, it.altitude.takeIf { _ -> it.hasAltitude() }) }
     val storeLocation = currentPrivacySettings.storeLocationWithDetections
+    val leRegistry = AircraftDetectionState.leRegistry(applicationContext)
     val emissions = try {
         AircraftDetectionState.withRules {
-            it.evaluate(snapshot, phone, AircraftDetectionState.watchList, aircraftToggles(), storeLocation)
+            it.evaluate(snapshot, phone, AircraftDetectionState.watchList, aircraftToggles(), storeLocation, leRegistry)
         }
     } catch (e: Exception) {
         Log.e(AIRCRAFT_TAG, "Aircraft rules failed: ${e.javaClass.simpleName}")
@@ -103,5 +131,5 @@ internal suspend fun ScanningService.evaluateSurveillanceAircraft(snapshot: Adsb
             }
         }
     }
-    return AircraftDetectionState.withRules { it.mark(snapshot) }
+    return leRegistry.annotate(AircraftDetectionState.withRules { it.mark(snapshot) })
 }
