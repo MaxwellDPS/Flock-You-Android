@@ -11,7 +11,7 @@ import com.flockyou.data.repository.CellularDao
 import com.flockyou.data.repository.FlockYouDatabase
 import com.flockyou.detection.handler.CellularDetectionHandler
 import com.flockyou.detection.handler.CellularReportRateLimiter
-import com.flockyou.scanner.CellularAnomalyType
+import com.flockyou.testmode.CellularAnomalyType
 import com.flockyou.testmode.MockCellularState
 import io.mockk.every
 import io.mockk.mockk
