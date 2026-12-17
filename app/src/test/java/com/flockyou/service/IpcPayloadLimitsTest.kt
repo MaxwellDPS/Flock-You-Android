@@ -44,7 +44,34 @@ class IpcPayloadLimitsTest {
     }
 
     @Test
-    fun `oversized payload is halved until it fits`() {
+    fun `oversized payload keeps the largest number of entries that fits`() {
+        // Each entry is 8 characters with its separator: "1000001," ; 100 chars hold 12
+        val list = (1..100).map { 1_000_000 + it }
+        val out = IpcPayloadLimits.boundedJson(list, 100, IpcPayloadLimits.tail(), maxChars = 100) { json(it) }
+        assertEquals(json((89..100).map { 1_000_000 + it }), out)
+        assertTrue(out.length <= 100)
+        // One more entry would not fit
+        assertTrue(json((88..100).map { 1_000_000 + it }).length > 100)
+    }
+
+    @Test
+    fun `fitting a long list serialises it a logarithmic number of times`() {
+        var calls = 0
+        val list = (1..250).toList()
+        IpcPayloadLimits.boundedJson(list, 250, IpcPayloadLimits.head(), maxChars = 200) { calls++; json(it) }
+        assertTrue("calls=$calls", calls <= 10)
+    }
+
+    @Test
+    fun `one list stays under the size the platform reports as too large`() {
+        // A Parcel stores two bytes per character; a failed one-way call over 200 KB is
+        // TransactionTooLargeException, and one-way calls share a ~500 KB buffer.
+        assertTrue(IpcPayloadLimits.MAX_JSON_CHARS * 2 < 200 * 1024)
+        assertEquals(IpcPayloadLimits.MAX_JSON_CHARS, com.flockyou.adsb.live.AdsbIpc.MAX_JSON_CHARS)
+    }
+
+    @Test
+    fun `oversized payload still holds the newest entries`() {
         val list = (1..100).map { 1_000_000 + it }
         val out = IpcPayloadLimits.boundedJson(list, 100, IpcPayloadLimits.tail(), maxChars = 100) { json(it) }
         assertTrue(out.length <= 100)
