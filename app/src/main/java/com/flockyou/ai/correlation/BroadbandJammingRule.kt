@@ -23,7 +23,8 @@ import com.flockyou.data.model.ThreatLevel
  *
  * Bands (direct jamming evidence of one receiver):
  *  - SUB_GHZ: a Flipper Zero jamming report (raised noise floor on several frequencies, or a
- *    held carrier) or the USB sniffer board's held sub-GHz carrier;
+ *    held carrier once it is HIGH: [isFlipperSubGhzBand]) or the USB sniffer board's held
+ *    sub-GHz carrier;
  *  - WIFI: a jamming report from the WiFi side (nearby networks knocked out together, the
  *    board's 2.4 GHz energy sweep), or a WiFi channel held by RTS/CTS reservations at flood
  *    rate (the HIGH "WiFi channel jamming" row);
@@ -84,7 +85,8 @@ internal object BroadbandJammingRule {
         DetectionMethod.GNSS_JAMMING ->
             if (detection.protocol == DetectionProtocol.GNSS) Band.GNSS else null
         DetectionMethod.RF_JAMMER -> when {
-            detection.detectionSource == DetectionSource.FLIPPER_SUBGHZ -> Band.SUB_GHZ
+            detection.detectionSource == DetectionSource.FLIPPER_SUBGHZ ->
+                if (isFlipperSubGhzBand(detection)) Band.SUB_GHZ else null
             // The sniffer board's held sub-GHz carrier (row "esp-rf-<frequency in Hz>"); its
             // 2.4 GHz sweep row is "esp-rf-2400" (EspSnifferSubsystem.reportEspRfInterference)
             isBoardSubGhzRow(detection.macAddress) -> Band.SUB_GHZ
@@ -94,6 +96,24 @@ internal object BroadbandJammingRule {
             if (detection.threatLevel.severity >= ThreatLevel.HIGH.severity) Band.WIFI else null
         else -> null
     }
+
+    /**
+     * A Flipper jamming row is band evidence when it is broadband by itself: the raised noise
+     * floor (three or more hop frequencies, MEDIUM from 20 s on), or a held carrier that has
+     * become HIGH (held on three or more frequencies, or kept up for a minute:
+     * scanner/flipper/SubGhzHeldCarrier.kt). Detection-lowering for the correlation, on
+     * purpose: one carrier on one frequency (MEDIUM) is what a nearby handheld radio or wireless
+     * headset produces, and counting it as a jammed band let it make a HIGH cross-radio finding
+     * with any WiFi or GNSS hiccup. A real jammer reaches HIGH within a rotation of the hop list
+     * (broadband) or a minute (narrowband) and counts from then on. The start-up floor report
+     * (LOW, no baseline yet) does not count either.
+     */
+    private fun isFlipperSubGhzBand(detection: Detection): Boolean =
+        if (com.flockyou.scanner.flipper.SubGhzFloorJamming.isFloorRow(detection.macAddress)) {
+            detection.threatLevel.severity >= ThreatLevel.MEDIUM.severity
+        } else {
+            detection.threatLevel.severity >= ThreatLevel.HIGH.severity
+        }
 
     /** What [detection] supports, or null. Never set for a detection that is a band. */
     fun supportOf(detection: Detection): Support? = when (detection.detectionMethod) {

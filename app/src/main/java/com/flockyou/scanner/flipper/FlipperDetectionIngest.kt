@@ -70,15 +70,12 @@ class FlipperDetectionIngest @Inject constructor(
 
     private companion object {
         const val TAG = "FlipperIngest"
-        // The service answers after its own storage and false-positive pre-check; well under
-        // a second normally. A late answer after this is ignored and the detection is stored
-        // here as well (the upsert merges it into the same row).
-        const val SERVICE_REPLY_TIMEOUT_MS = 5_000L
     }
 
     override suspend fun submit(detection: Detection): FlipperIngestResult {
         val reply = try {
-            serviceConnection.ingestFlipperDetection(ScanningServiceIpc.gson.toJson(detection), SERVICE_REPLY_TIMEOUT_MS)
+            // Timing and the at-most-once handover: FlipperIngestExchange
+            serviceConnection.ingestFlipperDetection(ScanningServiceIpc.gson.toJson(detection))
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -89,7 +86,11 @@ class FlipperDetectionIngest @Inject constructor(
             FlipperIngestRoute.SERVICE_STORED ->
                 FlipperIngestResult(reply?.storedId?.let { detection.copy(id = it) }, reply?.isNew == true)
             FlipperIngestRoute.SUPPRESSED -> FlipperIngestResult(null, false)
-            FlipperIngestRoute.LOCAL -> storeLocally(detection)
+            FlipperIngestRoute.LOCAL -> {
+                // Not silent: the service was not reached, refused it as expired, or never answered
+                Log.i(TAG, "Storing Flipper detection here (service reply status ${reply?.status})")
+                storeLocally(detection)
+            }
         }
     }
 

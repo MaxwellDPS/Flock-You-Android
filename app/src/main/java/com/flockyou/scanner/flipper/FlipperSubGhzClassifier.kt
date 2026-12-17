@@ -46,6 +46,9 @@ internal object FlipperSubGhzClassifier {
     /** protocol_name of a jamming report (subghz_decoder.c); firmware before the type tail sends only this. */
     const val JAMMING_PROTOCOL_NAME = "JAMMING"
 
+    /** Row address of a held-carrier report without an episode (older stored rows). */
+    const val JAMMING_ROW_PREFIX = "subghz_jam_"
+
     /** An unidentified signal stronger than this, in a short-range-device band, is rated HIGH. */
     private const val STRONG_UNIDENTIFIED_RSSI_DBM = -50
 
@@ -67,7 +70,12 @@ internal object FlipperSubGhzClassifier {
         d.protocolId != SubGhzProtocols.UNKNOWN ||
             (d.protocolName.isNotBlank() && !d.protocolName.equals("Unknown", ignoreCase = true))
 
-    fun assess(d: FlipperSubGhzDetection): SubGhzAssessment {
+    /**
+     * @param heldCarrier the episode a jamming report belongs to ([HeldCarrierEpisodeTracker]):
+     *   its row and its level ([HeldCarrierLadder]). Without one (a caller with no episode
+     *   state) the report is rated as the first of an episode and keyed by its frequency.
+     */
+    fun assess(d: FlipperSubGhzDetection, heldCarrier: HeldCarrierEpisode? = null): SubGhzAssessment {
         val freq = SubGhzFrequencies.formatFrequency(d.frequency)
         val protocol = d.protocolName.takeIf { isDecoded(d) && it.isNotBlank() } ?: SubGhzProtocols.getName(d.protocolId)
         return when (kindOf(d)) {
@@ -75,15 +83,19 @@ internal object FlipperSubGhzClassifier {
                 kind = SubGhzKind.JAMMING,
                 method = DetectionMethod.RF_JAMMER,
                 deviceType = DeviceType.RF_JAMMER,
-                threatLevel = ThreatLevel.HIGH,
-                deviceName = "Held sub-GHz carrier @ $freq",
+                // The ladder of HeldCarrierLadder: MEDIUM for one carrier on one frequency,
+                // HIGH when it holds across hop frequencies or keeps coming back for a minute
+                threatLevel = heldCarrier?.let { HeldCarrierLadder.level(it) } ?: ThreatLevel.MEDIUM,
+                deviceName = if (heldCarrier != null && heldCarrier.frequencies.size > 1)
+                    "Held sub-GHz carrier on ${heldCarrier.frequencies.size} frequencies"
+                else "Held sub-GHz carrier @ $freq",
                 // Its own row: a jamming report must never merge into (or be throttled by)
-                // the row of an ordinary signal on the same frequency.
-                rowKey = "subghz_jam_${d.frequency}",
-                reasons = listOfNotNull(
-                    "Strong carrier held with no decodable frame",
-                    d.durationMs.takeIf { it > 0 }?.let { "Held for at least $it ms" }
-                )
+                // the row of an ordinary signal on the same frequency. One row per episode:
+                // re-sightings within it update the row, a later episode is a new row and alert.
+                rowKey = heldCarrier?.rowKey ?: "$JAMMING_ROW_PREFIX${d.frequency}",
+                reasons = (heldCarrier?.let { HeldCarrierLadder.reasons(it) }
+                    ?: listOf("Strong carrier held with no decodable frame")) +
+                    listOfNotNull(d.durationMs.takeIf { it > 0 }?.let { "Held for at least $it ms" })
             )
             SubGhzKind.EXTERNAL_RAW -> SubGhzAssessment(
                 kind = SubGhzKind.EXTERNAL_RAW,
@@ -97,7 +109,7 @@ internal object FlipperSubGhzClassifier {
                 reasons = listOf("Carrier sensed by the external radio, not decoded")
             )
             SubGhzKind.REPLAY -> {
-                val rolling = d.protocolId in SubGhzProtocols.ROLLING_CODE
+                val rolling = isRollingCode(d)
                 SubGhzAssessment(
                     kind = SubGhzKind.REPLAY,
                     method = DetectionMethod.RF_SUBGHZ_REPLAY,
@@ -149,6 +161,15 @@ internal object FlipperSubGhzClassifier {
             }
         }
     }
+
+    /**
+     * Rolling-code frame: the firmware's flag (it knows every dynamic decoder, numbered or
+     * not: StarLine, Somfy, ...), or failing that (older firmware) the app's table of numbered
+     * rolling-code protocols. Either one is enough: a replay rated as a fixed-code repeat is
+     * the miss that matters.
+     */
+    fun isRollingCode(d: FlipperSubGhzDetection): Boolean =
+        d.firmwareRollingCode || d.identity?.isRollingCode == true || d.protocolId in SubGhzProtocols.ROLLING_CODE
 
     /** Tyre sensor frames: their IDs are tracked by the TPMS monitor (detection/tpms), not here. */
     fun isTpms(d: FlipperSubGhzDetection): Boolean =

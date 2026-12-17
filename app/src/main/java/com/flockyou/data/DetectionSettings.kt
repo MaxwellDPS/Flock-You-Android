@@ -163,7 +163,7 @@ enum class GnssPattern(val displayName: String, val description: String, val def
  * RF analysis detection pattern identifiers
  */
 enum class RfPattern(val displayName: String, val description: String, val defaultEnabled: Boolean = true) {
-    JAMMER("Jamming Indicators", "A held sub-GHz carrier (Flipper Zero), jamming reported by a sniffer board, or nearby WiFi networks weakening together", true),
+    JAMMER("Jamming Indicators", "A strong sub-GHz carrier held with nothing decodable, or the sub-GHz noise floor raised on several frequencies at once (Flipper Zero); jamming reported by a sniffer board; or strong, steady WiFi networks lost together", true),
     DRONE("Drone WiFi", "Flags WiFi networks whose name or hardware address matches a drone maker", true),
     SURVEILLANCE_AREA("Camera WiFi Cluster", "Flags several WiFi networks with surveillance-camera maker addresses in one scan", true),
     // SPECTRUM_ANOMALY was removed: nothing ever measured a spectrum. Flipper sub-GHz signals,
@@ -175,7 +175,10 @@ enum class RfPattern(val displayName: String, val description: String, val defau
     TPMS_FOLLOWING("Vehicle Following (TPMS)", "Flags a vehicle whose tyre pressure sensor ID keeps reappearing along your route (needs Flipper Zero)", true),
     INTERFERENCE("WiFi Environment Change", "Flags a sudden change in the number or strength of nearby WiFi networks", false),
     SUBGHZ_SIGNAL("Sub-GHz Signals (Flipper)", "Stores sub-GHz transmissions decoded by a Flipper Zero: remotes, sensors, repeated codes and undecoded carriers", true),
-    SUBGHZ_FOLLOWING("Sub-GHz Transmitter Following (Flipper)", "Flags a decoded remote or sensor that a Flipper Zero received at three or more of your places. A transmitter you carry yourself gives the same pattern", true)
+    SUBGHZ_FOLLOWING("Sub-GHz Transmitter Following (Flipper)", "Flags a decoded remote or sensor that a Flipper Zero received at three or more of your places. A transmitter you carry yourself gives the same pattern", true),
+    // Its own switch, so turning off routine decoded-signal storage (SUBGHZ_SIGNAL, which the
+    // Essential preset leaves out) does not also drop replay-attack evidence
+    SUBGHZ_REPLAY("Repeated Sub-GHz Codes (Flipper)", "Flags the same decoded remote code received in three or more separate transmissions within a minute. For a rolling-code remote this is not normal use (a captured code being replayed); for a fixed-code remote it is only noted", true)
 }
 
 /**
@@ -251,8 +254,9 @@ data class GnssThresholds(
  */
 data class RfThresholds(
     val hiddenNetworkThreshold: Int = 5,             // Number of hidden networks to trigger alert
-    val jammerDetectionThreshold: Int = 30,           // Slider value; the default 30 maps onto the detector's built-in 25 dB drop (ThresholdMapping.rf)
-    val subGhzFrequencies: String = "315,433,868,915" // Sub-GHz frequencies to monitor (MHz)
+    val jammerDetectionThreshold: Int = 30            // Slider value; the default 30 maps onto the detector's built-in 25 dB drop (ThresholdMapping.rf)
+    // subGhzFrequencies was removed: nothing read it (the Flipper firmware has its own hop
+    // list). A stored "rf_sub_ghz_frequencies" value is left in place and ignored.
 )
 
 /**
@@ -310,7 +314,8 @@ data class DetectionSettings(
     val enableGnssDetection: Boolean = false,          // Disabled by default - high false positive rate
     val enableRfDetection: Boolean = false,           // Disabled by default - requires Flipper Zero or system privileges
     val enableUltrasonicDetection: Boolean = false,   // Disabled by default - privacy consent required
-    val enableHiddenNetworkRfAnomaly: Boolean = false,  // Disabled by default - high false positive rate
+    // enableHiddenNetworkRfAnomaly was removed: nothing read it. The hidden-network check is
+    // switched by the HIDDEN_NETWORK pattern toggle; a stored value is ignored.
 
     // UI settings
     /** The single app-wide Advanced mode switch (see [resolveAdvancedMode]). */
@@ -362,7 +367,6 @@ data class DetectionSettings(
             ultrasonicThresholds = preset.getUltrasonicThresholds(),
             enableGnssDetection = preset.getEnableGnssDetection(),
             enableRfDetection = preset.getEnableRfDetection(),
-            enableHiddenNetworkRfAnomaly = preset.getEnableHiddenNetworkRfAnomaly(),
             currentPreset = preset
         )
     }
@@ -401,7 +405,6 @@ class DetectionSettingsRepository @Inject constructor(
         val SATELLITE_SERVICE_EXPECTED = booleanPreferencesKey("satellite_service_expected")
         val ENABLE_BLE = booleanPreferencesKey("detection_ble_enabled")
         val ENABLE_WIFI = booleanPreferencesKey("detection_wifi_enabled")
-        val ENABLE_HIDDEN_NETWORK_RF_ANOMALY = booleanPreferencesKey("detection_hidden_network_rf_anomaly_enabled")
         val ENABLE_WIFI_MONITOR_MODE = booleanPreferencesKey("detection_wifi_monitor_mode_enabled")
         val ENABLE_SHANNON_DIAGNOSTICS = booleanPreferencesKey("detection_shannon_diagnostics_enabled")
         val QUIET_AIRTAGS = booleanPreferencesKey("detection_quiet_airtags")
@@ -483,7 +486,6 @@ class DetectionSettingsRepository @Inject constructor(
         // RF thresholds
         val RF_HIDDEN_NETWORK = intPreferencesKey("rf_hidden_network_threshold")
         val RF_JAMMER_DETECTION = intPreferencesKey("rf_jammer_detection_threshold")
-        val RF_SUB_GHZ_FREQUENCIES = stringPreferencesKey("rf_sub_ghz_frequencies")
 
         // Ultrasonic thresholds
         val ULTRASONIC_MIN_AMPLITUDE = doublePreferencesKey("ultrasonic_min_amplitude")
@@ -864,12 +866,6 @@ class DetectionSettingsRepository @Inject constructor(
         }
     }
 
-    suspend fun updateRfSubGhzFrequencies(value: String) {
-        context.detectionDataStore.edit { prefs ->
-            prefs[Keys.RF_SUB_GHZ_FREQUENCIES] = value
-        }
-    }
-
     // Individual Ultrasonic threshold updates
     suspend fun updateUltrasonicMinAmplitude(value: Double) {
         context.detectionDataStore.edit { prefs ->
@@ -889,12 +885,6 @@ class DetectionSettingsRepository @Inject constructor(
         }
     }
 
-    // Toggle hidden network RF anomaly detection
-    suspend fun setHiddenNetworkRfAnomalyEnabled(enabled: Boolean) {
-        context.detectionDataStore.edit { prefs ->
-            prefs[Keys.ENABLE_HIDDEN_NETWORK_RF_ANOMALY] = enabled
-        }
-    }
     
     /** Raw WiFi frame capture (monitor mode); runs while WiFi is not connected, until the user turns WiFi on. */
     suspend fun setWifiMonitorModeEnabled(enabled: Boolean) {
@@ -1068,7 +1058,6 @@ class DetectionSettingsRepository @Inject constructor(
                 enableGnssDetection = prefs[Keys.ENABLE_GNSS] ?: false,
                 enableRfDetection = prefs[Keys.ENABLE_RF] ?: false,
                 enableUltrasonicDetection = prefs[Keys.ENABLE_ULTRASONIC] ?: false,
-                enableHiddenNetworkRfAnomaly = prefs[Keys.ENABLE_HIDDEN_NETWORK_RF_ANOMALY] ?: false,
                 enableWifiMonitorMode = prefs[Keys.ENABLE_WIFI_MONITOR_MODE] ?: false,
                 enableShannonDiagnostics = prefs[Keys.ENABLE_SHANNON_DIAGNOSTICS] ?: true,
                 satelliteServiceExpected = prefs[Keys.SATELLITE_SERVICE_EXPECTED],
@@ -1125,8 +1114,7 @@ class DetectionSettingsRepository @Inject constructor(
 
                 rfThresholds = RfThresholds(
                     hiddenNetworkThreshold = prefs[Keys.RF_HIDDEN_NETWORK] ?: 5,
-                    jammerDetectionThreshold = prefs[Keys.RF_JAMMER_DETECTION] ?: 30,
-                    subGhzFrequencies = prefs[Keys.RF_SUB_GHZ_FREQUENCIES] ?: "315,433,868,915"
+                    jammerDetectionThreshold = prefs[Keys.RF_JAMMER_DETECTION] ?: 30
                 ),
 
                 ultrasonicThresholds = UltrasonicThresholds(
@@ -1164,8 +1152,7 @@ class DetectionSettingsRepository @Inject constructor(
                 ProtocolReset.GNSS -> gnssSpec to listOf<Preferences.Key<*>>(
                     Keys.GNSS_CN0_DEVIATION, Keys.GNSS_CLOCK_DRIFT, Keys.GNSS_MIN_SATELLITES, Keys.GNSS_POSITION_JUMP)
                 ProtocolReset.RF -> rfSpec to listOf<Preferences.Key<*>>(
-                    Keys.RF_HIDDEN_NETWORK, Keys.RF_JAMMER_DETECTION, Keys.RF_SUB_GHZ_FREQUENCIES,
-                    Keys.ENABLE_HIDDEN_NETWORK_RF_ANOMALY)
+                    Keys.RF_HIDDEN_NETWORK, Keys.RF_JAMMER_DETECTION)
                 ProtocolReset.ULTRASONIC -> ultrasonicSpec to listOf<Preferences.Key<*>>(
                     Keys.ULTRASONIC_MIN_AMPLITUDE, Keys.ULTRASONIC_FREQ_START, Keys.ULTRASONIC_FREQ_END)
             }
@@ -1236,7 +1223,6 @@ class DetectionSettingsRepository @Inject constructor(
             val rfThresholds = preset.getRfThresholds()
             prefs[Keys.RF_HIDDEN_NETWORK] = rfThresholds.hiddenNetworkThreshold
             prefs[Keys.RF_JAMMER_DETECTION] = rfThresholds.jammerDetectionThreshold
-            prefs[Keys.RF_SUB_GHZ_FREQUENCIES] = rfThresholds.subGhzFrequencies
 
             prefs[Keys.ENABLE_RF] = preset.getEnableRfDetection()
 
@@ -1247,9 +1233,6 @@ class DetectionSettingsRepository @Inject constructor(
             prefs[Keys.ULTRASONIC_MIN_AMPLITUDE] = ultrasonicThresholds.minAmplitude
             prefs[Keys.ULTRASONIC_FREQ_START] = ultrasonicThresholds.frequencyRangeStart
             prefs[Keys.ULTRASONIC_FREQ_END] = ultrasonicThresholds.frequencyRangeEnd
-
-            // Apply hidden network RF anomaly setting
-            prefs[Keys.ENABLE_HIDDEN_NETWORK_RF_ANOMALY] = preset.getEnableHiddenNetworkRfAnomaly()
         }
     }
 

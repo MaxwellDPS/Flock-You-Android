@@ -90,6 +90,8 @@ class RfSignalAnalyzer(
         internal const val HIDDEN_NETWORK_SUSPICIOUS_RATIO = 0.4f // 40% hidden is suspicious
         internal const val MIN_SURVEILLANCE_CAMERAS = 8 // Camera count for surveillance alert
         internal const val JAMMER_NETWORK_DROP_RATIO = 0.33f // Networks must drop to 1/3 (was 1/2)
+        /** Row address of a WiFi-inferred jamming episode: prefix + the time of its first report. */
+        internal const val JAMMER_EPISODE_ROW_PREFIX = "rf_jammer_episode_"
 
         // Drone WiFi patterns - tightened to reduce false positives
         // Only match patterns that are highly specific to drones
@@ -208,6 +210,8 @@ class RfSignalAnalyzer(
     private var sustainedLowReadings = 0
     // True from the scan that raised a jammer alert until the environment recovers
     private var jammerAlertActive = false
+    // Row of the current jamming episode: set by its first report, cleared when it ends
+    private var jammerEpisodeRowKey: String? = null
     internal var consecutiveInterferenceReadings = 0
     internal val pendingDroneSightings = mutableMapOf<String, Int>() // BSSID -> sighting count
     private val pendingDroneLastSeen = mutableMapOf<String, Long>() // BSSID -> last sighting time
@@ -318,7 +322,13 @@ class RfSignalAnalyzer(
         val technicalDetails: String,
         val latitude: Double?,
         val longitude: Double?,
-        val contributingFactors: List<String> = emptyList()
+        val contributingFactors: List<String> = emptyList(),
+        /**
+         * Address of the stored row this report belongs to, or null for its own row (keyed by
+         * [id]). The two reports of one jamming episode (suspected, then confirmed) share it,
+         * so the second raises the first one's row instead of adding a row.
+         */
+        val rowKey: String? = null
     ) {
         /**
          * Returns true if this anomaly should only be shown to advanced users.
@@ -696,6 +706,7 @@ class RfSignalAnalyzer(
                 consecutiveJammerReadings = 0
                 sustainedLowReadings = 0
                 jammerAlertActive = false
+                jammerEpisodeRowKey = null
                 return
             }
         } else {
@@ -706,6 +717,7 @@ class RfSignalAnalyzer(
             consecutiveJammerReadings = 0
             sustainedLowReadings = 0
             jammerAlertActive = false
+            jammerEpisodeRowKey = null
 
             // Rolling baseline from normal readings only, so it follows the user from town
             // to suburb instead of staying frozen at the first ten scans.
@@ -732,6 +744,8 @@ class RfSignalAnalyzer(
             .average()
             .toInt()
         val confirmed = step == JammerEpisode.Step.CONFIRMED
+        // Unique per episode (a timestamp could repeat for two episodes in one millisecond)
+        val episodeRow = jammerEpisodeRowKey ?: (JAMMER_EPISODE_ROW_PREFIX + UUID.randomUUID())
         val reported = reportAnomaly(
             type = RfAnomalyType.POSSIBLE_JAMMER,
             description = if (confirmed) "Nearby WiFi networks stayed lost - jamming indicator persists"
@@ -748,9 +762,13 @@ class RfSignalAnalyzer(
             ),
             // The confirmation is the same episode getting more serious, not a repeat: the
             // per-type cooldown (which the first report just started) must not swallow it.
-            bypassCooldown = confirmed
+            bypassCooldown = confirmed,
+            rowKey = episodeRow
         )
-        if (reported) jammerAlertActive = true
+        if (reported) {
+            jammerAlertActive = true
+            jammerEpisodeRowKey = episodeRow
+        }
     }
 
     private fun checkForDrones(results: List<ScanResult>) {
@@ -1008,7 +1026,8 @@ class RfSignalAnalyzer(
         technicalDetails: String,
         confidence: AnomalyConfidence,
         contributingFactors: List<String>,
-        bypassCooldown: Boolean = false
+        bypassCooldown: Boolean = false,
+        rowKey: String? = null
     ): Boolean {
         val now = System.currentTimeMillis()
         val lastTime = lastAnomalyTimes[type] ?: 0
@@ -1033,7 +1052,8 @@ class RfSignalAnalyzer(
             technicalDetails = technicalDetails,
             latitude = currentLatitude,
             longitude = currentLongitude,
-            contributingFactors = contributingFactors
+            contributingFactors = contributingFactors,
+            rowKey = rowKey
         )
 
         detectedAnomalies.add(anomaly)
@@ -1146,6 +1166,7 @@ class RfSignalAnalyzer(
             baselineSignalStrength = null
             consecutiveJammerReadings = 0
             jammerEpisode.reset()
+            jammerEpisodeRowKey = null
             consecutiveInterferenceReadings = 0
         }
     }

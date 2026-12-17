@@ -210,9 +210,7 @@ object ThresholdMapping {
         /** Hidden networks needed (with a high hidden ratio) for the hidden-network anomaly. */
         val hiddenNetworkMinCount: Int,
         /** Hidden networks appearing at once that count as a simultaneous appearance. */
-        val hiddenNetworkBurstCount: Int,
-        /** Sub-GHz frequencies (MHz) the user wants monitored. */
-        val subGhzFrequenciesMhz: List<Int>
+        val hiddenNetworkBurstCount: Int
     )
 
     const val RF_BUILTIN_JAMMER_SIGNAL_DROP_DB = 25
@@ -230,21 +228,9 @@ object ThresholdMapping {
             ),
             hiddenNetworkBurstCount = scaled(
                 RF_BUILTIN_HIDDEN_BURST_COUNT, t.hiddenNetworkThreshold, d.hiddenNetworkThreshold, 2, 50
-            ),
-            subGhzFrequenciesMhz = parseSubGhzFrequencies(t.subGhzFrequencies)
-                .ifEmpty { parseSubGhzFrequencies(d.subGhzFrequencies) }
+            )
         )
     }
-
-    /**
-     * Parse "315,433,868,915" into whole-MHz band values ("433.92" is the 433 band); junk and
-     * out-of-band entries are dropped.
-     */
-    fun parseSubGhzFrequencies(csv: String): List<Int> =
-        csv.split(',', ';', ' ')
-            .mapNotNull { it.trim().toDoubleOrNull()?.takeIf { v -> v.isFinite() }?.toInt() }
-            .filter { it in 1..999 }
-            .distinct()
 
     // ==================== Satellite ====================
 

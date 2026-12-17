@@ -32,14 +32,20 @@
 #define SUBGHZ_IDENTITY_FLAG_SERIAL  0x02 // from a serial number / ID field
 #define SUBGHZ_IDENTITY_FLAG_FIX     0x04 // from the fixed part of a rolling code
 #define SUBGHZ_IDENTITY_FLAG_KEY     0x08 // the whole key of a static-code protocol
-// The field was printed with fewer than SUBGHZ_IDENTITY_STRONG_DIGITS digits
-// (e.g. the 8-bit ID of a weather sensor): many transmitters share the value,
-// so it tells devices apart at one place but not across places.
+// The value has fewer than SUBGHZ_IDENTITY_STRONG_BITS significant bits (e.g.
+// the 8-bit ID of a weather sensor, however many zeros it is printed with):
+// many transmitters share the value, so it tells devices apart at one place
+// but not across places.
 #define SUBGHZ_IDENTITY_FLAG_WEAK    0x10
 #define SUBGHZ_IDENTITY_FLAG_ROLLING 0x20 // rolling-code protocol
 
 #define SUBGHZ_IDENTITY_MIN_KEY_BITS  24
-#define SUBGHZ_IDENTITY_STRONG_DIGITS 5
+// A value below 0x10000 (what fewer than five significant hex digits hold) is
+// weak. Judged from the value, not the printed width: a zero-padded short ID
+// must not count as strong. A wide field whose value happens to be small is
+// marked weak too (1 in 32768 for a random 32-bit ID); weak still identifies
+// the transmitter at one place.
+#define SUBGHZ_IDENTITY_STRONG_BITS 17
 
 typedef enum {
     SubGhzIdentityCodeUnknown = 0, // neither known static nor known rolling

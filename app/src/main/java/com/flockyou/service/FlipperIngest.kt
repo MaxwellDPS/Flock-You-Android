@@ -32,6 +32,12 @@ object FlipperIngestWire {
     const val KEY_STATUS = "flipper_ingest_status"
     const val KEY_STORED_ID = "flipper_ingest_stored_id"
     const val KEY_IS_NEW = "flipper_ingest_is_new"
+    /**
+     * SystemClock.elapsedRealtime() (the same clock in every process) after which the service
+     * must not start processing the request: the sender stores it itself after this. Absent
+     * from older senders: no limit.
+     */
+    const val KEY_DEADLINE_ELAPSED = "flipper_ingest_deadline_elapsed"
 
     /** Processed (new row or a re-sighting); KEY_STORED_ID is the row's id when one is found under its address. */
     const val STATUS_STORED = 1
@@ -41,7 +47,68 @@ object FlipperIngestWire {
     const val STATUS_NOT_SCANNING = 3
     /** The request could not be read or processing threw: the sender decides. */
     const val STATUS_FAILED = 4
+    /**
+     * Not a result: the service took the request (sent at once, before processing). From here
+     * on the service owns it and the sender must not store it as well.
+     */
+    const val STATUS_ACCEPTED = 5
+    /** Arrived after its deadline: not processed, the sender stores it. */
+    const val STATUS_EXPIRED = 6
 }
+
+/**
+ * The service's record of ingest requests by id, so a request is processed at most once: a
+ * repeat (the sender asking again after a lost answer) gets the stored answer, or "accepted"
+ * while it is still being processed, and a request past its deadline is refused because the
+ * sender has stored it itself. Bounded: the oldest finished entries go first. Pure, for tests.
+ */
+internal class FlipperIngestLedger(private val capacity: Int = DEFAULT_CAPACITY) {
+    sealed class Admission {
+        /** First time: process it. */
+        object New : Admission()
+        /** Being processed: answer "accepted" again. */
+        object InProgress : Admission()
+        /** Processed before: answer with [reply] again. */
+        data class Done(val reply: FlipperIngestReply) : Admission()
+        /** Past its deadline and never seen: refuse. */
+        object Expired : Admission()
+    }
+
+    // Insertion order; a null value is a request still being processed
+    private val entries = LinkedHashMap<String, FlipperIngestReply?>()
+
+    @Synchronized
+    fun admit(requestId: String, deadlineElapsed: Long?, nowElapsed: Long): Admission {
+        if (entries.containsKey(requestId)) {
+            return entries[requestId]?.let { Admission.Done(it) } ?: Admission.InProgress
+        }
+        if (deadlineElapsed != null && nowElapsed > deadlineElapsed) return Admission.Expired
+        entries[requestId] = null
+        trim()
+        return Admission.New
+    }
+
+    @Synchronized
+    fun complete(requestId: String, reply: FlipperIngestReply) {
+        if (entries.containsKey(requestId)) entries[requestId] = reply
+    }
+
+    private fun trim() {
+        if (entries.size <= capacity) return
+        val iterator = entries.entries.iterator()
+        while (entries.size > capacity && iterator.hasNext()) {
+            // Finished entries only: one being processed must still be found by a repeat
+            if (iterator.next().value != null) iterator.remove()
+        }
+    }
+
+    companion object {
+        const val DEFAULT_CAPACITY = 512
+    }
+}
+
+/** One per service process: the requests of every client. */
+internal val flipperIngestLedger = FlipperIngestLedger()
 
 /** The reply to one ingest request, read out of the IPC bundle. */
 data class FlipperIngestReply(val status: Int, val storedId: String?, val isNew: Boolean)
@@ -82,6 +149,20 @@ internal fun ScanningService.handleFlipperIngestMessage(msg: Message) {
     val client: Messenger? = msg.replyTo
     val requestId = msg.data?.getString(FlipperIngestWire.KEY_REQUEST_ID)
     val json = msg.data?.getString(ScanningServiceIpc.KEY_DETECTION_JSON)
+    val deadline = msg.data?.takeIf { it.containsKey(FlipperIngestWire.KEY_DEADLINE_ELAPSED) }
+        ?.getLong(FlipperIngestWire.KEY_DEADLINE_ELAPSED)
+    if (requestId != null) {
+        // At most once per request id; answered on this (the IPC) thread, before any processing
+        val admission = flipperIngestLedger.admit(requestId, deadline, android.os.SystemClock.elapsedRealtime())
+        val early = when (admission) {
+            FlipperIngestLedger.Admission.New -> FlipperIngestReply(FlipperIngestWire.STATUS_ACCEPTED, null, false)
+            FlipperIngestLedger.Admission.InProgress -> FlipperIngestReply(FlipperIngestWire.STATUS_ACCEPTED, null, false)
+            is FlipperIngestLedger.Admission.Done -> admission.reply
+            FlipperIngestLedger.Admission.Expired -> FlipperIngestReply(FlipperIngestWire.STATUS_EXPIRED, null, false)
+        }
+        client?.let { sendFlipperIngestReply(it, requestId, early) }
+        if (admission != FlipperIngestLedger.Admission.New) return
+    }
     val detection = try {
         json?.let { ScanningServiceIpc.gson.fromJson(it, Detection::class.java) }
     } catch (e: Exception) {
@@ -101,6 +182,7 @@ internal fun ScanningService.handleFlipperIngestMessage(msg: Message) {
                 FlipperIngestReply(FlipperIngestWire.STATUS_FAILED, null, false)
             }
         }
+        if (requestId != null) flipperIngestLedger.complete(requestId, reply)
         if (client != null && requestId != null) sendFlipperIngestReply(client, requestId, reply)
     }
 }

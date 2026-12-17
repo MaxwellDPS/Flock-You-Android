@@ -9,29 +9,42 @@ import com.flockyou.data.model.ThreatLevel
 import com.flockyou.data.model.rssiToSignalStrength
 
 /**
- * Thresholds of [SubGhzFloorJammingDetector]. Chosen from how the receiver behaves on paper
- * (a quiet CC1101 channel reads far below -70 dBm; the firmware visits each of its ten hop
- * frequencies for about a second and each frequency / preset pair about every 40 s). They have
- * not been checked against a real jammer and need on-device verification.
+ * Thresholds of [SubGhzFloorJammingDetector]. The time windows follow the firmware's hop
+ * cadence ([SubGhzHopTiming]): a visit lasts 1 s (up to 4 s with deferrals), a rotation of the
+ * ten hop frequencies 10 s (40 s worst case), and a frequency / preset pair comes back every
+ * four rotations (40 s, 160 s worst case). The levels (10 dB rise, -70 dBm) have not been
+ * checked against a real jammer and need on-device verification.
  */
 internal data class SubGhzFloorConfig(
     /** A floor this far above the channel's own recent level counts as raised. */
     val riseDb: Int = 10,
     /** Readings from fewer RSSI samples than this are ignored (a visit cut short). */
     val minSamples: Int = 5,
-    /** While a channel has no baseline yet, a floor at or above this counts as raised. */
-    val coldStartFloorDbm: Int = -70,
+    /**
+     * Only for channels with no baseline yet (the first minutes of a link): a floor at or above
+     * this counts towards the start-up report ([SubGhzFloorVerdict.Step.UNLEARNT]), never
+     * towards the rise-based steps.
+     */
+    val unlearntFloorDbm: Int = -70,
+    /** Hop frequencies that must be above [unlearntFloorDbm] for the start-up report: most of them. */
+    val minUnlearntFrequencies: Int = 6,
     /** Readings kept per channel for the baseline (their median). */
     val baselineSize: Int = 12,
     val minBaselineReadings: Int = 3,
-    /** A frequency's last reading counts for this long (several rotations of the hop list). */
-    val freshMs: Long = 90_000L,
+    /**
+     * A frequency's last reading counts for this long: two worst-case rotations plus a margin
+     * (2 x 40 s + 10 s = 90 s), so every frequency is re-read at least once within it however
+     * long the visits are; with 1 s visits that is nine rotations.
+     */
+    val freshMs: Long = 2 * SubGhzHopTiming.WORST_ROTATION_MS + 10_000L,
     /**
      * Frequencies that must be raised together. The hop list's entries are megahertz apart
      * (300 ... 925 MHz), so one transmitter, however strong, raises one of them.
      */
     val minRaisedFrequencies: Int = 3,
+    /** Two rotations at nominal cadence: each raised frequency has been read twice. */
     val suspectAfterMs: Long = 20_000L,
+    /** Six nominal rotations, at least 1.5 worst-case ones. */
     val confirmAfterMs: Long = 60_000L,
     /** A run survives this long without the condition (one frequency dipping under the line). */
     val graceMs: Long = 15_000L,
@@ -43,14 +56,16 @@ internal data class SubGhzFloorConfig(
      * comparison would stay blind to any further rise. A new rise above the absorbed level,
      * or the floor dropping and rising again, starts a new run and is reported again.
      */
-    val absorbAfterMs: Long = 30 * 60_000L
+    val absorbAfterMs: Long = 30 * 60_000L,
+    /** Runs less than this apart are one episode: one stored row ([SubGhzHopTiming.EPISODE_GAP_MS]). */
+    val episodeGapMs: Long = SubGhzHopTiming.EPISODE_GAP_MS
 )
 
 /** One frequency whose floor is raised. */
 internal data class RaisedFloor(
     val frequency: Long,
     val floorDbm: Int,
-    /** The channel's baseline, or null while it had none (cold start: absolute threshold). */
+    /** The channel's baseline, or null while it had none (start-up report: absolute level). */
     val baselineDbm: Int?
 )
 
@@ -59,9 +74,20 @@ internal data class SubGhzFloorVerdict(
     val raised: List<RaisedFloor>,
     /** Frequencies with a current reading (raised or not). */
     val observedFrequencies: Int,
-    val sustainedMs: Long
+    val sustainedMs: Long,
+    /** Start of the episode this run belongs to: the row address ([SubGhzFloorJamming.rowKey]). */
+    val episodeStartMs: Long = 0L
 ) {
-    enum class Step { SUSPECTED, CONFIRMED }
+    /** In rising order: a run reports a step only when it is above the one it already reported. */
+    enum class Step {
+        /**
+         * The link started with the floor already high on most hop frequencies, before any
+         * quiet reading existed to compare with. LOW: a jammed area and a noisy spot look alike.
+         */
+        UNLEARNT,
+        SUSPECTED,
+        CONFIRMED
+    }
 }
 
 /**
@@ -76,6 +102,19 @@ internal data class SubGhzFloorVerdict(
  * The condition has to last: it is reported once after [SubGhzFloorConfig.suspectAfterMs] and
  * once more after [SubGhzFloorConfig.confirmAfterMs].
  *
+ * No report from an absolute level while baselines are being learnt: a Flipper lying next to
+ * the phone, a charger or a laptop can read -70 dBm on its own, and the old rule made that
+ * MEDIUM then HIGH at every link start. A link that starts inside a jammed area must still be
+ * reported, though: its baselines are learnt at the jammed level, so no rise would ever be seen.
+ * That case is the start-up step ([SubGhzFloorVerdict.Step.UNLEARNT], LOW): the floor at or
+ * above [SubGhzFloorConfig.unlearntFloorDbm] on [SubGhzFloorConfig.minUnlearntFrequencies] or
+ * more hop frequencies with no baseline, for [SubGhzFloorConfig.confirmAfterMs]. Baselines need
+ * three readings of each frequency / preset pair, so they take about 12 rotations (2 minutes at
+ * nominal cadence) and the start-up step is reachable in that time. When the jammer later stops
+ * and starts again, the baselines have followed the quiet readings down and the rise is reported
+ * as usual. Detection-lowering, listed in the report: the start-up case went from MEDIUM/HIGH
+ * to LOW.
+ *
  * What it cannot tell: a jammer from another broadband noise source next to the Flipper. A
  * single strong transmitter on one frequency never satisfies it. A narrow jammer on one
  * frequency does not either; that is what the firmware's held-carrier report is for.
@@ -85,7 +124,14 @@ internal data class SubGhzFloorVerdict(
  */
 internal class SubGhzFloorJammingDetector(private val config: SubGhzFloorConfig = SubGhzFloorConfig()) {
 
-    private class Latest(val at: Long, val floorDbm: Int, val baselineDbm: Int?, val raised: Boolean)
+    private class Latest(
+        val at: Long,
+        val floorDbm: Int,
+        val baselineDbm: Int?,
+        val raised: Boolean,
+        /** No baseline yet and above the start-up level, nothing decoded. */
+        val unlearntHigh: Boolean
+    )
 
     private val baselines = HashMap<Long, ArrayDeque<Int>>()
     private val latest = HashMap<Long, Latest>()
@@ -93,6 +139,9 @@ internal class SubGhzFloorJammingDetector(private val config: SubGhzFloorConfig 
     private var runStart: Long? = null
     private var lastLikeAt = 0L
     private var reported: SubGhzFloorVerdict.Step? = null
+    // Episodes outlive runs and resets: runs close together are one row
+    private var episodeStart: Long? = null
+    private var episodeLastAt = 0L
 
     /** @return a verdict when this reading makes the run reach a step it has not reported yet */
     fun onReading(reading: SubGhzFloorReading, nowMs: Long): SubGhzFloorVerdict? {
@@ -107,46 +156,54 @@ internal class SubGhzFloorJammingDetector(private val config: SubGhzFloorConfig 
         val key = reading.frequency * 16 + (reading.preset and 0x0F)
         val history = baselines.getOrPut(key) { ArrayDeque() }
         val baseline = if (history.size >= config.minBaselineReadings) median(history) else null
-        val high = if (baseline != null) reading.floorDbm >= baseline + config.riseDb
-        else reading.floorDbm >= config.coldStartFloorDbm
+        val high = baseline != null && reading.floorDbm >= baseline + config.riseDb
         // Frames decoded during the visit: a working transmitter, not a blocked channel
         val raised = high && reading.decodes == 0
+        val unlearntHigh = baseline == null && reading.floorDbm >= config.unlearntFloorDbm && reading.decodes == 0
 
-        // The baseline only learns quiet readings, until a raised floor has lasted so long
-        // that it is the environment
+        // The baseline learns quiet readings, every reading while it has none yet (it has to
+        // start somewhere: see the class comment for a link that starts in a jammed area), and
+        // a raised floor that has lasted so long that it is the environment
         val absorbing = runStart?.let { nowMs - it >= config.absorbAfterMs } ?: false
         if (!high || absorbing) {
             history.addLast(reading.floorDbm)
             while (history.size > config.baselineSize) history.removeFirst()
         }
 
-        latest[reading.frequency] = Latest(nowMs, reading.floorDbm, baseline, raised)
+        latest[reading.frequency] = Latest(nowMs, reading.floorDbm, baseline, raised, unlearntHigh)
         latest.entries.removeAll { nowMs - it.value.at > config.freshMs }
 
         val raisedNow = latest.filterValues { it.raised }
-        if (raisedNow.size >= config.minRaisedFrequencies) {
-            if (runStart == null) runStart = nowMs
+        val unlearntNow = latest.filterValues { it.unlearntHigh }
+        val rising = raisedNow.size >= config.minRaisedFrequencies
+        val unlearnt = unlearntNow.size >= config.minUnlearntFrequencies
+        if (rising || unlearnt) {
+            if (runStart == null) startRun(nowMs)
             lastLikeAt = nowMs
+            episodeLastAt = nowMs
         } else if (runStart != null && nowMs - lastLikeAt > config.graceMs) {
             endRun()
         }
 
         val start = runStart ?: return null
-        if (raisedNow.size < config.minRaisedFrequencies) return null
+        if (!rising && !unlearnt) return null
         val sustained = nowMs - start
-        val step = when {
-            sustained >= config.confirmAfterMs && reported != SubGhzFloorVerdict.Step.CONFIRMED ->
-                SubGhzFloorVerdict.Step.CONFIRMED
-            sustained >= config.suspectAfterMs && reported == null -> SubGhzFloorVerdict.Step.SUSPECTED
+        val reached = when {
+            rising && sustained >= config.confirmAfterMs -> SubGhzFloorVerdict.Step.CONFIRMED
+            rising && sustained >= config.suspectAfterMs -> SubGhzFloorVerdict.Step.SUSPECTED
+            unlearnt && sustained >= config.confirmAfterMs -> SubGhzFloorVerdict.Step.UNLEARNT
             else -> return null
         }
-        reported = step
+        if (reported != null && reached.ordinal <= reported!!.ordinal) return null
+        reported = reached
+        val shown = if (rising) raisedNow else unlearntNow
         return SubGhzFloorVerdict(
-            step = step,
-            raised = raisedNow.map { (frequency, l) -> RaisedFloor(frequency, l.floorDbm, l.baselineDbm) }
+            step = reached,
+            raised = shown.map { (frequency, l) -> RaisedFloor(frequency, l.floorDbm, l.baselineDbm) }
                 .sortedBy { it.frequency },
             observedFrequencies = latest.size,
-            sustainedMs = sustained
+            sustainedMs = sustained,
+            episodeStartMs = episodeStart ?: start
         )
     }
 
@@ -155,6 +212,12 @@ internal class SubGhzFloorJammingDetector(private val config: SubGhzFloorConfig 
         latest.clear()
         lastReadingAt = 0L
         endRun()
+    }
+
+    private fun startRun(nowMs: Long) {
+        runStart = nowMs
+        val continues = episodeStart != null && nowMs >= episodeLastAt && nowMs - episodeLastAt <= config.episodeGapMs
+        if (!continues) episodeStart = nowMs
     }
 
     private fun endRun() {
@@ -171,19 +234,30 @@ internal class SubGhzFloorJammingDetector(private val config: SubGhzFloorConfig 
 
 /** The detection of a floor verdict. Pure. */
 internal object SubGhzFloorJamming {
-    /** One row for the condition, apart from the held-carrier rows (`subghz_jam_<frequency>`). */
-    const val ROW_KEY = "subghz_floor_jam"
+    /**
+     * Row address of a floor-jamming episode: this prefix and the episode's start. Older rows
+     * have the bare prefix ("subghz_floor_jam"); [isFloorRow] matches both.
+     */
+    const val ROW_KEY_PREFIX = "subghz_floor_jam_"
+
+    fun rowKey(episodeStartMs: Long): String = "$ROW_KEY_PREFIX$episodeStartMs"
+
+    fun isFloorRow(address: String?): Boolean =
+        address != null && address.startsWith(ROW_KEY_PREFIX.trimEnd('_'), ignoreCase = true)
 
     fun toDetection(verdict: SubGhzFloorVerdict, timestamp: Long, config: SubGhzFloorConfig = SubGhzFloorConfig()): Detection {
-        val confirmed = verdict.step == SubGhzFloorVerdict.Step.CONFIRMED
         val strongest = verdict.raised.maxOf { it.floorDbm }
         val frequencies = verdict.raised.joinToString(", ") { SubGhzFrequencies.formatFrequency(it.frequency) }
-        val coldStart = verdict.raised.any { it.baselineDbm == null }
-        val reasons = listOfNotNull(
+        val unlearnt = verdict.step == SubGhzFloorVerdict.Step.UNLEARNT
+        val reasons = if (unlearnt) listOf(
+            "Noise floor at or above ${config.unlearntFloorDbm} dBm on ${verdict.raised.size} of ${verdict.observedFrequencies} " +
+                "sub-GHz frequencies since the link started: $frequencies",
+            "Sustained for ${verdict.sustainedMs / 1000} s with no frame decoded on them",
+            "No quiet reading to compare with yet: a jammed area and a noisy spot (the Flipper next to a charger or laptop) look the same"
+        ) else listOf(
             "Noise floor raised on ${verdict.raised.size} of ${verdict.observedFrequencies} sub-GHz frequencies at once: $frequencies",
             "Sustained for ${verdict.sustainedMs / 1000} s with no frame decoded on them",
-            if (coldStart) "Some compared with a fixed level (${config.coldStartFloorDbm} dBm): no quiet reading of them yet"
-            else "Each at least ${config.riseDb} dB above its own level of the last minutes",
+            "Each at least ${config.riseDb} dB above its own level of the last minutes",
             "A broadband noise source close to the Flipper gives the same reading"
         )
         return Detection(
@@ -191,12 +265,17 @@ internal object SubGhzFloorJamming {
             protocol = DetectionProtocol.RF,
             detectionMethod = DetectionMethod.RF_JAMMER,
             deviceType = DeviceType.RF_JAMMER,
-            deviceName = "Sub-GHz noise floor raised on ${verdict.raised.size} frequencies",
-            macAddress = ROW_KEY,
+            deviceName = if (unlearnt) "Sub-GHz noise floor high on ${verdict.raised.size} frequencies"
+            else "Sub-GHz noise floor raised on ${verdict.raised.size} frequencies",
+            macAddress = rowKey(verdict.episodeStartMs),
             rssi = strongest,
             signalStrength = rssiToSignalStrength(strongest),
-            // First report MEDIUM; HIGH (as the held-carrier report) once it has lasted
-            threatLevel = if (confirmed) ThreatLevel.HIGH else ThreatLevel.MEDIUM,
+            // Start-up LOW, first report MEDIUM, HIGH once it has lasted a minute
+            threatLevel = when (verdict.step) {
+                SubGhzFloorVerdict.Step.UNLEARNT -> ThreatLevel.LOW
+                SubGhzFloorVerdict.Step.SUSPECTED -> ThreatLevel.MEDIUM
+                SubGhzFloorVerdict.Step.CONFIRMED -> ThreatLevel.HIGH
+            },
             matchedPatterns = reasons.joinToString("; "),
             rawData = "kind:FLOOR_JAMMING,step:${verdict.step.name}" +
                 ",frequencies:${verdict.raised.joinToString("|") { it.frequency.toString() }}" +

@@ -45,10 +45,8 @@ private val Context.detectionConfigDataStore: DataStore<Preferences> by multiPro
 //   enableCellularDetection     -> CellularProtocolConfig.enabled
 //   enableSatelliteDetection    -> SatelliteProtocolConfig.enabled
 //   enableGnssDetection         -> GnssProtocolConfig.enabled
-//   enableRfDetection           -> RfProtocolConfig.enabled
 //   enableUltrasonicDetection   -> UltrasonicProtocolConfig.enabled
 //   advancedMode                -> GlobalDetectionSettings.advancedMode
-//   enableHiddenNetworkRfAnomaly -> RfProtocolConfig.enableHiddenNetworkAnomaly
 //
 // === BLE Thresholds ===
 //   BleThresholds.minRssiForAlert         -> BleProtocolConfig.minRssi
@@ -82,10 +80,10 @@ private val Context.detectionConfigDataStore: DataStore<Preferences> by multiPro
 //   GnssThresholds.minSatellites          -> GnssProtocolConfig.minSatellites
 //   GnssThresholds.positionJumpThreshold  -> GnssProtocolConfig.positionJumpThreshold
 //
-// === RF Thresholds ===
-//   RfThresholds.hiddenNetworkThreshold    -> RfProtocolConfig.hiddenNetworkThreshold
-//   RfThresholds.jammerDetectionThreshold  -> RfProtocolConfig.jammerDetectionThreshold
-//   RfThresholds.subGhzFrequencies         -> RfProtocolConfig.subGhzFrequencies
+// === RF ===
+//   No RF protocol config: RfProtocolConfig was never read and was removed. RF settings live
+//   in DetectionSettings only. ProtocolConfigType.RF stays so that older saved or exported
+//   configs that carry an RF entry still load; that entry is dropped (ProtocolConfigGson).
 //
 // === Ultrasonic Thresholds ===
 //   UltrasonicThresholds.minAmplitude        -> UltrasonicProtocolConfig.minAmplitude
@@ -98,7 +96,6 @@ private val Context.detectionConfigDataStore: DataStore<Preferences> by multiPro
 //   enabledBlePatterns       -> BleProtocolConfig.enabledPatterns
 //   enabledWifiPatterns      -> WifiProtocolConfig.enabledPatterns
 //   enabledGnssPatterns      -> (GnssProtocolConfig has no enabledPatterns field)
-//   enabledRfPatterns        -> (RfProtocolConfig has no enabledPatterns field)
 //   enabledUltrasonicPatterns -> UltrasonicProtocolConfig.enabledSources
 //
 // FIELDS ONLY IN DetectionConfig (NOT in DetectionSettings):
@@ -128,9 +125,6 @@ private val Context.detectionConfigDataStore: DataStore<Preferences> by multiPro
 //   UltrasonicProtocolConfig.fftWindowSize
 //   UltrasonicProtocolConfig.enableContinuousMonitoring
 //   UltrasonicProtocolConfig.sampleRate
-//   RfProtocolConfig.enableSpectrumAnalysis
-//   RfProtocolConfig.enableSubGhzScanning
-//   RfProtocolConfig.enableDroneDetection
 //   DeviceTypeOverride (per-device-type notification/scoring overrides)
 //
 // SYNC RISK: Changes made in the UI (via DetectionSettingsRepository) do NOT
@@ -212,14 +206,6 @@ data class DetectionConfig(
     }
 
     /**
-     * Get RF protocol config with type safety
-     */
-    fun getRfConfig(): RfProtocolConfig {
-        return (protocolConfigs[DetectionProtocol.RF.name]?.config as? RfProtocolConfig)
-            ?: RfProtocolConfig()
-    }
-
-    /**
      * Check if a specific protocol is enabled
      */
     fun isProtocolEnabled(protocol: DetectionProtocol): Boolean {
@@ -259,10 +245,6 @@ data class DetectionConfig(
             DetectionProtocol.GNSS.name to ProtocolConfigWrapper(
                 type = ProtocolConfigType.GNSS,
                 config = GnssProtocolConfig()
-            ),
-            DetectionProtocol.RF.name to ProtocolConfigWrapper(
-                type = ProtocolConfigType.RF,
-                config = RfProtocolConfig()
             )
         )
     }
@@ -323,7 +305,9 @@ data class ProtocolConfigWrapper(
 
 // Data class for Gson serialization
 enum class ProtocolConfigType {
-    BLE, WIFI, CELLULAR, SATELLITE, ULTRASONIC, GNSS, RF
+    BLE, WIFI, CELLULAR, SATELLITE, ULTRASONIC, GNSS,
+    /** Retired (RfProtocolConfig was never read); kept so older files with an RF entry load. */
+    RF
 }
 
 /**
@@ -547,34 +531,6 @@ data class GnssProtocolConfig(
     // configs that still carry them import fine (Gson ignores unknown fields).
 ) : ProtocolConfig()
 
-/**
- * RF analysis protocol configuration
- */
-// Data class for Gson serialization
-data class RfProtocolConfig(
-    override val enabled: Boolean = false, // Disabled by default - requires Flipper or system privileges
-
-    /** Hidden network threshold for anomaly detection */
-    val hiddenNetworkThreshold: Int = 5,
-
-    /** Enable hidden network anomaly detection */
-    val enableHiddenNetworkAnomaly: Boolean = false,
-
-    /** Enable spectrum analysis (requires hardware) */
-    val enableSpectrumAnalysis: Boolean = false,
-
-    /** Jammer detection threshold (signal drop in dB) */
-    val jammerDetectionThreshold: Int = 30,
-
-    /** Enable sub-GHz scanning (requires Flipper) */
-    val enableSubGhzScanning: Boolean = false,
-
-    /** Sub-GHz frequency ranges to scan (comma-separated MHz values) */
-    val subGhzFrequencies: String = "315,433,868,915",
-
-    /** Enable drone detection via WiFi patterns */
-    val enableDroneDetection: Boolean = true
-) : ProtocolConfig()
 
 // ============================================================================
 // Device Type Override
@@ -699,7 +655,7 @@ class DetectionConfigRepositoryImpl @Inject constructor(
         val configJson = prefs[Keys.CONFIG_JSON]
         if (configJson != null) {
             try {
-                gson.fromJson(configJson, DetectionConfig::class.java)
+                gson.fromJson(configJson, DetectionConfig::class.java).withoutRetiredProtocols()
             } catch (e: Exception) {
                 DetectionConfig()
             }
@@ -726,7 +682,6 @@ class DetectionConfigRepositoryImpl @Inject constructor(
                 is SatelliteProtocolConfig -> ProtocolConfigType.SATELLITE
                 is UltrasonicProtocolConfig -> ProtocolConfigType.ULTRASONIC
                 is GnssProtocolConfig -> ProtocolConfigType.GNSS
-                is RfProtocolConfig -> ProtocolConfigType.RF
             }
             val updatedConfigs = currentConfig.protocolConfigs.toMutableMap()
             updatedConfigs[protocol.name] = ProtocolConfigWrapper(type, config)
@@ -843,16 +798,6 @@ class DetectionConfigRepositoryImpl @Inject constructor(
                             minSatellites = legacySettings.gnssThresholds.minSatellites,
                             positionJumpThreshold = legacySettings.gnssThresholds.positionJumpThreshold
                         )
-                    ),
-                    DetectionProtocol.RF.name to ProtocolConfigWrapper(
-                        type = ProtocolConfigType.RF,
-                        config = RfProtocolConfig(
-                            enabled = legacySettings.enableRfDetection,
-                            hiddenNetworkThreshold = legacySettings.rfThresholds.hiddenNetworkThreshold,
-                            enableHiddenNetworkAnomaly = legacySettings.enableHiddenNetworkRfAnomaly,
-                            jammerDetectionThreshold = legacySettings.rfThresholds.jammerDetectionThreshold,
-                            subGhzFrequencies = legacySettings.rfThresholds.subGhzFrequencies
-                        )
                     )
                 ),
                 deviceTypeOverrides = emptyMap()
@@ -875,7 +820,7 @@ class DetectionConfigRepositoryImpl @Inject constructor(
 
     override suspend fun importConfig(jsonString: String): Boolean {
         return try {
-            val importedConfig = gson.fromJson(jsonString, DetectionConfig::class.java)
+            val importedConfig = gson.fromJson(jsonString, DetectionConfig::class.java).withoutRetiredProtocols()
             context.detectionConfigDataStore.edit { prefs ->
                 prefs[Keys.CONFIG_JSON] = gson.toJson(importedConfig)
             }
@@ -889,7 +834,7 @@ class DetectionConfigRepositoryImpl @Inject constructor(
         val configJson = prefs[Keys.CONFIG_JSON]
         return if (configJson != null) {
             try {
-                gson.fromJson(configJson, DetectionConfig::class.java)
+                gson.fromJson(configJson, DetectionConfig::class.java).withoutRetiredProtocols()
             } catch (e: Exception) {
                 DetectionConfig()
             }

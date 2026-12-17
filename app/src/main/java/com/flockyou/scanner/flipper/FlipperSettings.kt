@@ -74,7 +74,6 @@ data class FlipperSettings(
 
     // Timing settings
     val wifiScanIntervalSeconds: Int = DEFAULT_WIFI_SCAN_INTERVAL_SECONDS,
-    val subGhzScanIntervalSeconds: Int = DEFAULT_SUBGHZ_SCAN_INTERVAL_SECONDS,
     val bleScanIntervalSeconds: Int = DEFAULT_BLE_SCAN_INTERVAL_SECONDS,
     val heartbeatIntervalSeconds: Int = DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
 
@@ -109,7 +108,9 @@ data class FlipperSettings(
         // class used to carry different numbers (30/15/20) that were only ever visible
         // before the stored settings had loaded.
         const val DEFAULT_WIFI_SCAN_INTERVAL_SECONDS = 20
-        const val DEFAULT_SUBGHZ_SCAN_INTERVAL_SECONDS = 10
+        // No sub-GHz interval: the firmware hops continuously over its frequency list on its
+        // own (1 s per frequency) and ignores the phone's scan request, so a stored interval
+        // ("flipper_subghz_interval") is no longer read and changes nothing.
         const val DEFAULT_BLE_SCAN_INTERVAL_SECONDS = 15
         const val DEFAULT_HEARTBEAT_INTERVAL_SECONDS = 5
     }
@@ -219,7 +220,6 @@ class FlipperSettingsRepository @Inject constructor(
 
         // Timing
         val WIFI_SCAN_INTERVAL = intPreferencesKey("flipper_wifi_interval")
-        val SUBGHZ_SCAN_INTERVAL = intPreferencesKey("flipper_subghz_interval")
         val BLE_SCAN_INTERVAL = intPreferencesKey("flipper_ble_interval")
         val HEARTBEAT_INTERVAL = intPreferencesKey("flipper_heartbeat_interval")
 
@@ -268,7 +268,6 @@ class FlipperSettingsRepository @Inject constructor(
             wipsRogueApDetection = preferences[PreferencesKeys.WIPS_ROGUE_AP] ?: true,
 
             wifiScanIntervalSeconds = preferences[PreferencesKeys.WIFI_SCAN_INTERVAL] ?: FlipperSettings.DEFAULT_WIFI_SCAN_INTERVAL_SECONDS,
-            subGhzScanIntervalSeconds = preferences[PreferencesKeys.SUBGHZ_SCAN_INTERVAL] ?: FlipperSettings.DEFAULT_SUBGHZ_SCAN_INTERVAL_SECONDS,
             bleScanIntervalSeconds = preferences[PreferencesKeys.BLE_SCAN_INTERVAL] ?: FlipperSettings.DEFAULT_BLE_SCAN_INTERVAL_SECONDS,
             heartbeatIntervalSeconds = preferences[PreferencesKeys.HEARTBEAT_INTERVAL] ?: FlipperSettings.DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
 
@@ -374,12 +373,6 @@ class FlipperSettingsRepository @Inject constructor(
     suspend fun setWifiScanInterval(seconds: Int) {
         context.flipperDataStore.edit {
             it[PreferencesKeys.WIFI_SCAN_INTERVAL] = seconds.coerceIn(10, 120)
-        }
-    }
-
-    suspend fun setSubGhzScanInterval(seconds: Int) {
-        context.flipperDataStore.edit {
-            it[PreferencesKeys.SUBGHZ_SCAN_INTERVAL] = seconds.coerceIn(5, 60)
         }
     }
 

@@ -19,7 +19,10 @@ typedef enum {
 typedef struct {
     bool found;
     char digits[IDENTITY_MAX_DIGITS + 1]; // upper case, leading zeros removed
-    uint8_t printed_digits;               // as printed, before removing zeros
+    // Bits of the value itself (position of its highest set bit + 1). Not the
+    // printed width: a decoder that zero-pads a short field ("Id:0000003F")
+    // would otherwise make an 8-bit ID look as wide as a 32-bit one.
+    uint8_t significant_bits;
 } IdentityValue;
 
 static bool is_alpha(char c) {
@@ -63,6 +66,11 @@ static IdentityField classify_label(const char* label, size_t len) {
 
 // Reads the hex value that follows a label's colon. Returns false when there
 // is none, when it is all zeros (decoder noise, not a device) or too long.
+static uint8_t hex_value(char c) {
+    if (is_digit(c)) return (uint8_t)(c - '0');
+    return (uint8_t)(to_upper(c) - 'A' + 10);
+}
+
 static bool read_value(const char* p, IdentityValue* value) {
     while (*p == ' ' || *p == '\t') p++;
     if (p[0] == '0' && (p[1] == 'x' || p[1] == 'X') && is_hex(p[2])) p += 2;
@@ -85,7 +93,15 @@ static bool read_value(const char* p, IdentityValue* value) {
     if (printed == 0 || kept == 0) return false;
 
     value->digits[kept] = '\0';
-    value->printed_digits = printed;
+    // kept >= 1 and digits[0] is not '0': 4 bits per further digit plus the
+    // bits of the first one
+    uint8_t first = hex_value(value->digits[0]);
+    uint8_t first_bits = 0;
+    while (first) {
+        first_bits++;
+        first >>= 1;
+    }
+    value->significant_bits = (uint8_t)((kept - 1) * 4 + first_bits);
     value->found = true;
     return true;
 }
@@ -180,7 +196,7 @@ bool subghz_identity_compute(
     }
     if (!chosen) return false;
 
-    if (chosen->printed_digits < SUBGHZ_IDENTITY_STRONG_DIGITS) flags |= SUBGHZ_IDENTITY_FLAG_WEAK;
+    if (chosen->significant_bits < SUBGHZ_IDENTITY_STRONG_BITS) flags |= SUBGHZ_IDENTITY_FLAG_WEAK;
     if (kind == SubGhzIdentityCodeRolling) flags |= SUBGHZ_IDENTITY_FLAG_ROLLING;
 
     // FNV-1a 64 over: protocol name, 0, class tag, value digits

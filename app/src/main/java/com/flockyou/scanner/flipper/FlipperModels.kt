@@ -72,7 +72,13 @@ data class FlipperSubGhzDetection(
      * Stable identity of the decoded transmitter, computed on the Flipper. Null when nothing
      * was decoded, the frame has no stable part, or the firmware predates the identity tail.
      */
-    val identity: SubGhzIdentity? = null
+    val identity: SubGhzIdentity? = null,
+    /**
+     * The firmware's rolling-code flag (SUBGHZ_IDENTITY_FLAG_ROLLING of the identity tail),
+     * sent also for a rolling-code frame that has no stable part to hash. False when the tail
+     * is absent (older firmware, or a code the firmware does not know to roll).
+     */
+    val firmwareRollingCode: Boolean = false
 )
 
 /**
@@ -85,7 +91,7 @@ data class SubGhzIdentity(val hash: Long, val flags: Int) {
     /** 16 lower-case hex digits. */
     val hex: String get() = "%016x".format(hash)
 
-    /** From a field of fewer than five digits (e.g. an 8-bit weather sensor ID): shared by many devices. */
+    /** From a value under 0x10000, however it was printed (e.g. an 8-bit weather sensor ID): shared by many devices. */
     val isWeak: Boolean get() = flags and FLAG_WEAK != 0
     val isRollingCode: Boolean get() = flags and FLAG_ROLLING != 0
 
@@ -553,8 +559,11 @@ object SubGhzProtocols {
     /**
      * Rolling-code remote protocols: every transmission carries a new counter, so the same
      * decoded frame arriving in separate transmissions is not what the remote itself sends.
+     * The numbered ones of the firmware's list (identity_code_kind in subghz_decoder.c,
+     * checked by SubGhzFirmwareParityTest). Unnumbered dynamic decoders (StarLine, Somfy, ...)
+     * are known to roll only from the firmware's flag ([FlipperSubGhzDetection.firmwareRollingCode]).
      */
-    val ROLLING_CODE: Set<Int> = setOf(KEELOQ, NICE_FLOR_S, FAAC_SLH, SECURITY_PLUS)
+    val ROLLING_CODE: Set<Int> = setOf(KEELOQ, NICE_FLOR_S, FAAC_SLH, SECURITY_PLUS, CAME_TWEE)
 
     /** Display name, as in the firmware's PROTOCOL_NAMES table (subghz_decoder.c). */
     fun getName(protocolId: Int): String = when (protocolId) {

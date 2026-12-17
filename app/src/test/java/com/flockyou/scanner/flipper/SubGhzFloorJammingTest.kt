@@ -6,6 +6,7 @@ import com.flockyou.data.model.DetectionSource
 import com.flockyou.data.model.DeviceType
 import com.flockyou.data.model.ThreatLevel
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -19,22 +20,28 @@ import java.nio.ByteOrder
  */
 class SubGhzFloorJammingTest {
 
-    // The firmware's hop list (detection_scheduler.h): one visit per second
+    // The firmware's hop list (detection_scheduler.h): one visit per second nominal
+    // (SubGhzHopTiming; SubGhzFirmwareParityTest checks it against the firmware)
     private val hopList = listOf(
         315_000_000L, 433_920_000L, 868_350_000L, 915_000_000L, 300_000_000L,
         390_000_000L, 418_000_000L, 426_000_000L, 445_000_000L, 925_000_000L
     )
 
-    private class Feed(val detector: SubGhzFloorJammingDetector, private val hopList: List<Long>) {
+    private class Feed(
+        val detector: SubGhzFloorJammingDetector,
+        private val hopList: List<Long>,
+        /** Visit length: nominal dwell, or longer as under jamming / deferral. */
+        private val visitMs: Long = SubGhzHopTiming.DWELL_MS
+    ) {
         var now = 1_000_000L
         val verdicts = mutableListOf<SubGhzFloorVerdict>()
         private var rotation = 0
 
         /** One rotation of the hop list; [floors] gives the floor of the listed frequencies. */
         fun rotate(quiet: Int = -98, decodesOn: Set<Long> = emptySet(), floors: Map<Long, Int> = emptyMap()) {
-            val preset = rotation % 4
+            val preset = rotation % SubGhzHopTiming.PRESET_COUNT
             for (frequency in hopList) {
-                now += 1_000L
+                now += visitMs
                 val reading = SubGhzFloorReading(
                     frequency, floors[frequency] ?: quiet, samples = 19,
                     decodes = if (frequency in decodesOn) 2 else 0, preset = preset
@@ -45,7 +52,7 @@ class SubGhzFloorJammingTest {
         }
     }
 
-    private fun feed() = Feed(SubGhzFloorJammingDetector(), hopList)
+    private fun feed(visitMs: Long = SubGhzHopTiming.DWELL_MS) = Feed(SubGhzFloorJammingDetector(), hopList, visitMs)
 
     private fun raisedOn(vararg frequencies: Long, floor: Int = -60) = frequencies.associateWith { floor }
 
@@ -119,17 +126,58 @@ class SubGhzFloorJammingTest {
         repeat(10) { f.rotate() } // gone
         repeat(12) { f.rotate(floors = jammed) }
         assertEquals(4, f.verdicts.size)
+        // The second run came within the episode gap: same episode, same row
+        assertEquals(f.verdicts[0].episodeStartMs, f.verdicts[2].episodeStartMs)
+        assertEquals(
+            SubGhzFloorJamming.toDetection(f.verdicts[0], 1L).macAddress,
+            SubGhzFloorJamming.toDetection(f.verdicts[3], 2L).macAddress
+        )
     }
 
     @Test
-    fun `without a baseline only a floor above the fixed level counts`() {
-        // Started inside the interference: no quiet reading exists
-        val strong = feed()
-        repeat(12) { strong.rotate(floors = raisedOn(315_000_000L, 433_920_000L, 868_350_000L, floor = -55)) }
-        assertEquals(SubGhzFloorVerdict.Step.CONFIRMED, strong.verdicts.last().step)
-        assertTrue(strong.verdicts.first().raised.all { it.baselineDbm == null })
+    fun `real hop cadence reports jamming too`() {
+        // Under jamming a visit lasts about 1.5 s; the deferral cap allows 4 s. The windows are
+        // derived from the worst case, so both still suspect and then confirm.
+        for (visit in listOf(1_500L, SubGhzHopTiming.WORST_VISIT_MS)) {
+            val f = feed(visitMs = visit)
+            repeat(16) { f.rotate() }
+            val jammed = raisedOn(315_000_000L, 433_920_000L, 418_000_000L, 445_000_000L)
+            repeat(12) { f.rotate(floors = jammed) }
+            assertEquals(
+                "visit $visit ms",
+                listOf(SubGhzFloorVerdict.Step.SUSPECTED, SubGhzFloorVerdict.Step.CONFIRMED),
+                f.verdicts.map { it.step }
+            )
+            // Every frequency stayed current between its visits
+            assertEquals("visit $visit ms", 10, f.verdicts.last().observedFrequencies)
 
-        // A merely noisy start (-80 dBm everywhere) is taken as the baseline instead
+            val quiet = feed(visitMs = visit)
+            repeat(40) { quiet.rotate(quiet = -98 + it % 3) }
+            assertTrue(quiet.verdicts.isEmpty())
+        }
+    }
+
+    @Test
+    fun `before a baseline exists a high floor is only the LOW start-up report`() {
+        // Started inside the interference on most frequencies: no quiet reading exists
+        val jammedArea = feed()
+        val most = hopList.take(7)
+        repeat(12) { jammedArea.rotate(floors = raisedOn(*most.toLongArray(), floor = -55)) }
+        assertEquals(listOf(SubGhzFloorVerdict.Step.UNLEARNT), jammedArea.verdicts.map { it.step })
+        val startUp = jammedArea.verdicts.single()
+        assertTrue(startUp.raised.all { it.baselineDbm == null })
+        assertTrue(startUp.sustainedMs >= SubGhzFloorConfig().confirmAfterMs)
+        val d = SubGhzFloorJamming.toDetection(startUp, 1L)
+        assertEquals(ThreatLevel.LOW, d.threatLevel)
+        assertTrue(d.matchedPatterns!!.contains("No quiet reading to compare with yet"))
+
+        // A Flipper next to a charger (three frequencies high at start-up): nothing at all,
+        // where the old absolute rule reported MEDIUM then HIGH
+        val nearCharger = feed()
+        repeat(30) { nearCharger.rotate(floors = raisedOn(315_000_000L, 433_920_000L, 868_350_000L, floor = -55)) }
+        assertTrue(nearCharger.verdicts.isEmpty())
+
+        // A merely noisy start (-80 dBm everywhere) is taken as the baseline
         val noisy = feed()
         repeat(30) { noisy.rotate(quiet = -80) }
         assertTrue(noisy.verdicts.isEmpty())
@@ -169,6 +217,8 @@ class SubGhzFloorJammingTest {
             listOf(SubGhzFloorVerdict.Step.SUSPECTED, SubGhzFloorVerdict.Step.SUSPECTED),
             f.verdicts.map { it.step }
         )
+        // More than the episode gap apart: a new episode with its own row (and alert)
+        assertNotEquals(f.verdicts[0].episodeStartMs, f.verdicts[1].episodeStartMs)
     }
 
     @Test
@@ -176,7 +226,7 @@ class SubGhzFloorJammingTest {
         val verdict = SubGhzFloorVerdict(
             SubGhzFloorVerdict.Step.SUSPECTED,
             listOf(RaisedFloor(315_000_000L, -62, -97), RaisedFloor(433_920_000L, -58, -99), RaisedFloor(868_350_000L, -64, -98)),
-            observedFrequencies = 10, sustainedMs = 21_000L
+            observedFrequencies = 10, sustainedMs = 21_000L, episodeStartMs = 7_000L
         )
         val d = SubGhzFloorJamming.toDetection(verdict, 42L)
         assertEquals(DetectionProtocol.RF, d.protocol)
@@ -184,7 +234,9 @@ class SubGhzFloorJammingTest {
         assertEquals(DeviceType.RF_JAMMER, d.deviceType)
         assertEquals(DetectionSource.FLIPPER_SUBGHZ, d.detectionSource)
         assertEquals(ThreatLevel.MEDIUM, d.threatLevel)
-        assertEquals(SubGhzFloorJamming.ROW_KEY, d.macAddress)
+        assertEquals("subghz_floor_jam_7000", d.macAddress)
+        assertTrue(SubGhzFloorJamming.isFloorRow(d.macAddress))
+        assertTrue(SubGhzFloorJamming.isFloorRow("subghz_floor_jam")) // rows stored before episodes
         assertEquals(-58, d.rssi)
         assertTrue(d.matchedPatterns!!.contains("3 of 10"))
         assertTrue(d.matchedPatterns!!.contains("21 s"))

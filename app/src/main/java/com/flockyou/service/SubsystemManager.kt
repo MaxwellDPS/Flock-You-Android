@@ -545,12 +545,10 @@ internal fun ScanningService.startRfSignalAnalysis() {
                 // time under the anomaly id, with no address or signal.
                 if (anomaly.type == RfSignalAnalyzer.RfAnomalyType.DRONE_DETECTED) continue
 
-                val detection = rfSignalAnalyzer?.anomalyToDetection(anomaly)?.let { raw ->
-                    // RF detections carry no MAC/SSID, so the old lookup (SSID == device name)
-                    // never matched and every emission inserted every anomaly again. Key the
-                    // detection on the anomaly ID, like cellular and GNSS anomalies.
-                    if (raw.macAddress == null) raw.copy(macAddress = anomaly.id) else raw
-                }
+                // RF detections carry no MAC/SSID, so the old lookup (SSID == device name)
+                // never matched and every emission inserted every anomaly again. Keyed on the
+                // anomaly's row (one per jamming episode) or its ID (RfAnomalyRows.kt).
+                val detection = rfSignalAnalyzer?.anomalyToDetection(anomaly)?.let { rfAnomalyRow(anomaly, it) }
                 detection?.let { det ->
                     val existing = findStoredDetection(det.macAddress, null)
                     if (existing == null) {
@@ -576,6 +574,9 @@ internal fun ScanningService.startRfSignalAnalysis() {
                         } catch (e: Exception) {
                             Log.e(TAG, "Error saving RF detection: ${e.message}", e)
                         }
+                    } else if (existing.threatLevel.severity < det.threatLevel.severity) {
+                        // The same episode confirmed: raise its row and alert (RfAnomalyRows.kt)
+                        raiseRfAnomalyRow(existing, det)
                     } else {
                         recordSubsystemResighting(existing, det)
                     }

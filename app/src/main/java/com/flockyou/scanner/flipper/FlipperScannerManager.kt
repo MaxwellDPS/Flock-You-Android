@@ -44,10 +44,15 @@ class FlipperScannerManager @Inject constructor(
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    // Stores run off the message reader, in order (FlipperStoreQueue.kt)
+    private val storeQueue = FlipperStoreQueue(scope)
     private var flipperClient: FlipperClient? = null
     private val detectionAdapter = FlipperDetectionAdapter()
     // Fed from the single message collector only
     private val floorJammingDetector = SubGhzFloorJammingDetector()
+    // Both read and written only by the coroutine that collects the Flipper's messages
+    private val heldCarrierEpisodes = HeldCarrierEpisodeTracker()
 
     // State flows
     private val _isRunning = MutableStateFlow(false)
@@ -617,21 +622,10 @@ class FlipperScannerManager @Inject constructor(
             }
         }
 
-        // Sub-GHz scan loop
-        if (currentSettings.enableSubGhzScanning) {
-            subGhzScanJob = scope.launch {
-                while (_isRunning.value && !_isPaused.value) {
-                    _isSubGhzScanning.value = true
-                    updateScanSchedulerStatus()
-                    flipperClient?.requestSubGhzScan()
-                    _lastSubGhzScanTime.value = System.currentTimeMillis()
-                    delay(500) // Brief scanning animation
-                    _isSubGhzScanning.value = false
-                    updateScanSchedulerStatus()
-                    delay(((currentSettings.subGhzScanIntervalSeconds * 1000L) - 500).coerceAtLeast(500L))
-                }
-            }
-        }
+        // No Sub-GHz loop: the firmware hops over its frequency list continuously while its
+        // Sub-GHz scanner is on and does nothing with a scan request, so a periodic request
+        // only made the screen claim scans that did not happen. The last-activity time comes
+        // from the scan status the Flipper sends at each hop (handleFlipperMessage).
 
         // BLE scan loop
         if (currentSettings.enableBleScanning) {
@@ -728,35 +722,46 @@ class FlipperScannerManager @Inject constructor(
                     val detection = detectionAdapter.wifiNetworkToDetection(
                         network, timestamp, noLatitude, noLongitude, surveillancePatterns
                     )
-                    detection?.let { saveDetection(it) }
+                    detection?.let { storeQueue.enqueue { saveDetection(it) } }
                 }
             }
 
             is FlipperMessage.SubGhzScanResult -> {
                 if (!acceptsResults(FlipperScanType.SUB_GHZ)) return
                 message.result.detections.forEach { subGhzDetection ->
+                    // A jamming report belongs to an episode: one row per episode, its level
+                    // rising with repetition and spread (SubGhzHeldCarrier.kt)
+                    val episode = if (FlipperSubGhzClassifier.kindOf(subGhzDetection) == SubGhzKind.JAMMING) {
+                        heldCarrierEpisodes.onReport(subGhzDetection.frequency, timestamp)
+                    } else null
                     val detection = detectionAdapter.subGhzDetectionToDetection(
-                        subGhzDetection, timestamp, noLatitude, noLongitude
+                        subGhzDetection, timestamp, noLatitude, noLongitude, episode
                     )
-                    saveDetection(detection)
+                    storeQueue.enqueue { saveDetection(detection) }
                 }
             }
 
             is FlipperMessage.SubGhzScanStatus -> {
                 // Update live Sub-GHz scan status (frequency, RSSI, hop count, etc.)
                 _subGhzScanStatus.update { message.status }
+                // Sent at every hop: the time the Flipper's continuous scan was last seen working
+                _lastSubGhzScanTime.value = timestamp
                 // Noise floor of the visit that just ended: jamming when it is raised on
                 // several frequencies for a sustained time (SubGhzFloorJamming.kt)
                 val floor = message.status.floor
                 if (floor != null && acceptsResults(FlipperScanType.SUB_GHZ)) {
                     floorJammingDetector.onReading(floor, timestamp)?.let { verdict ->
-                        saveDetection(SubGhzFloorJamming.toDetection(verdict, timestamp))
+                        val detection = SubGhzFloorJamming.toDetection(verdict, timestamp)
+                        storeQueue.enqueue { saveDetection(detection) }
                     }
                 }
             }
 
             is FlipperMessage.SubGhzDecoded -> {
-                fanOutDecodedFrame(message.frame, timestamp)
+                // TPMS storage waits for the service; a probe run's frames (below) stay inline
+                // so their evidence keeps its order with the run's raw messages
+                val frame = message.frame
+                storeQueue.enqueue { fanOutDecodedFrame(frame, timestamp) }
             }
 
             is FlipperMessage.BleScanResult -> {
@@ -765,7 +770,7 @@ class FlipperScannerManager @Inject constructor(
                     val detection = detectionAdapter.bleDeviceToDetection(
                         bleDevice, timestamp, noLatitude, noLongitude
                     )
-                    detection?.let { saveDetection(it) }
+                    detection?.let { storeQueue.enqueue { saveDetection(it) } }
                 }
             }
 
@@ -775,7 +780,7 @@ class FlipperScannerManager @Inject constructor(
                     val detection = detectionAdapter.irDetectionToDetection(
                         irDetection, timestamp, noLatitude, noLongitude
                     )
-                    saveDetection(detection)
+                    storeQueue.enqueue { saveDetection(detection) }
                 }
             }
 
@@ -784,7 +789,7 @@ class FlipperScannerManager @Inject constructor(
                     val detection = detectionAdapter.nfcDetectionToDetection(
                         nfcDetection, timestamp, noLatitude, noLongitude
                     )
-                    detection?.let { saveDetection(it) }
+                    detection?.let { storeQueue.enqueue { saveDetection(it) } }
                 }
             }
 
@@ -922,7 +927,7 @@ class FlipperScannerManager @Inject constructor(
         val detection = detectionAdapter.wipsEventToDetection(
             event, noLatitude, noLongitude
         )
-        saveDetection(detection)
+        storeQueue.enqueue { saveDetection(detection) }
 
         // Type only: the description carries the SSID / BSSID involved
         Log.w(TAG, "WIPS Alert: ${event.type.name}")
@@ -957,8 +962,8 @@ class FlipperScannerManager @Inject constructor(
             ScanSchedulerStatus(
                 wifiScanActive = wifiScanJob?.isActive == true && !_isPaused.value,
                 wifiScanIntervalSeconds = currentSettings.wifiScanIntervalSeconds,
-                subGhzScanActive = subGhzScanJob?.isActive == true && !_isPaused.value,
-                subGhzScanIntervalSeconds = currentSettings.subGhzScanIntervalSeconds,
+                // Continuous on the Flipper while its scanner is on and results are taken
+                subGhzScanActive = _isRunning.value && currentSettings.enableSubGhzScanning && !_isPaused.value,
                 bleScanActive = bleScanJob?.isActive == true && !_isPaused.value,
                 bleScanIntervalSeconds = currentSettings.bleScanIntervalSeconds,
                 heartbeatActive = heartbeatJob?.isActive == true,
@@ -1407,7 +1412,6 @@ data class ScanSchedulerStatus(
     val wifiScanActive: Boolean = false,
     val wifiScanIntervalSeconds: Int = FlipperSettings.DEFAULT_WIFI_SCAN_INTERVAL_SECONDS,
     val subGhzScanActive: Boolean = false,
-    val subGhzScanIntervalSeconds: Int = FlipperSettings.DEFAULT_SUBGHZ_SCAN_INTERVAL_SECONDS,
     val bleScanActive: Boolean = false,
     val bleScanIntervalSeconds: Int = FlipperSettings.DEFAULT_BLE_SCAN_INTERVAL_SECONDS,
     val heartbeatActive: Boolean = false,
