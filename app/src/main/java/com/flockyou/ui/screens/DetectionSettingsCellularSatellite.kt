@@ -9,6 +9,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.tooling.preview.Preview
 import com.flockyou.config.OemFeatureFlags
 import com.flockyou.data.CellularPattern
@@ -18,6 +19,7 @@ import com.flockyou.data.FeasibilityData
 import com.flockyou.data.SatellitePattern
 import com.flockyou.data.SatelliteThresholds
 import com.flockyou.data.model.DetectionProtocol
+import com.flockyou.monitoring.SatelliteMonitor
 import com.flockyou.privilege.PrivilegeMode
 import com.flockyou.shannon.ShannonCapabilityDetector
 import com.flockyou.shannon.ShannonSwitchPolicy
@@ -247,7 +249,8 @@ private val SATELLITE_GROUPS = patternGroups(
     "Unexpected satellite use" to listOf(
         SatellitePattern.UNEXPECTED_SATELLITE,
         SatellitePattern.SATELLITE_IN_COVERAGE,
-        SatellitePattern.RAPID_SATELLITE_SWITCHING
+        SatellitePattern.RAPID_SATELLITE_SWITCHING,
+        SatellitePattern.FORCED_TO_SATELLITE
     ),
     "Network identity" to listOf(
         SatellitePattern.UNKNOWN_SATELLITE_NETWORK,
@@ -280,7 +283,10 @@ internal fun SatelliteSettingsContent(
     onUpdateMinTerrestrialSignal: (Int) -> Unit,
     onUpdateRapidSwitchWindow: (Long) -> Unit,
     onUpdateRapidSwitchCount: (Int) -> Unit,
-    showMasterSwitch: Boolean = true
+    showMasterSwitch: Boolean = true,
+    onSetServiceExpected: (Boolean) -> Unit = {},
+    /** The phone declares the satellite telephony feature: pre-fills the switch until the user chooses. */
+    deviceDeclaresSatellite: Boolean = rememberDeviceDeclaresSatellite()
 ) {
     val feasibility = remember(privilegeMode) {
         FeasibilityData.getProtocolFeasibility(DetectionProtocol.SATELLITE, privilegeMode)
@@ -301,7 +307,15 @@ internal fun SatelliteSettingsContent(
         text = SATELLITE_TEXT,
         patternFeasibility = SATELLITE_FEASIBILITY,
         onTogglePattern = onTogglePattern,
-        thresholds = settings.satelliteThresholds
+        thresholds = settings.satelliteThresholds,
+        extraGroup = {
+            SatelliteServiceExpectedGroup(
+                userChoice = settings.satelliteServiceExpected,
+                deviceDeclaresSatellite = deviceDeclaresSatellite,
+                satelliteOn = settings.enableSatelliteDetection,
+                onSet = onSetServiceExpected
+            )
+        }
     ) {
         SatelliteThresholdsContent(
             thresholds = settings.satelliteThresholds,
@@ -309,6 +323,60 @@ internal fun SatelliteSettingsContent(
             onUpdateMinTerrestrialSignal = onUpdateMinTerrestrialSignal,
             onUpdateRapidSwitchWindow = onUpdateRapidSwitchWindow,
             onUpdateRapidSwitchCount = onUpdateRapidSwitchCount
+        )
+    }
+}
+
+/** Whether the phone has the satellite telephony system feature; false in previews and on a plain JVM. */
+@Composable
+private fun rememberDeviceDeclaresSatellite(): Boolean {
+    val context = LocalContext.current
+    return remember(context) {
+        try {
+            context.packageManager.hasSystemFeature(SatelliteMonitor.FEATURE_TELEPHONY_SATELLITE)
+        } catch (e: Throwable) {
+            false
+        }
+    }
+}
+
+internal const val SATELLITE_EXPECTED_TITLE = "My carrier or phone has satellite service"
+internal const val SATELLITE_EXPECTED_SUBTITLE =
+    "A satellite connection that Android confirms, or that is on your own carrier, is then shown as expected: " +
+        "a switch to it right after a usable mobile signal is reported at a low level, and your carrier's " +
+        "satellite network name is not reported as unconfirmed. Unknown networks, satellite use out of strong " +
+        "coverage, rapid switching and forced-to-satellite findings are reported as before."
+
+/** Subtitle of the switch: what it does, and where its current value comes from. */
+internal fun satelliteExpectedSubtitle(userChoice: Boolean?, deviceDeclaresSatellite: Boolean, satelliteOn: Boolean): String {
+    val source = when {
+        userChoice != null -> "Set by you. Reset to defaults returns it to automatic."
+        deviceDeclaresSatellite -> "Pre-filled: this phone reports satellite support."
+        else -> "Off: this phone reports no satellite support."
+    }
+    val prefix = if (satelliteOn) "" else "Needs satellite detection, which is off. "
+    return "$prefix$SATELLITE_EXPECTED_SUBTITLE $source"
+}
+
+/**
+ * The expected-service switch (SatelliteExpectation). Shows the effective value: the user's
+ * choice, or the phone's declared satellite feature until the user has chosen.
+ */
+@Composable
+private fun SatelliteServiceExpectedGroup(
+    userChoice: Boolean?,
+    deviceDeclaresSatellite: Boolean,
+    satelliteOn: Boolean,
+    onSet: (Boolean) -> Unit
+) {
+    SettingsGroup(title = "Expected service") {
+        SwitchRow(
+            title = SATELLITE_EXPECTED_TITLE,
+            subtitle = satelliteExpectedSubtitle(userChoice, deviceDeclaresSatellite, satelliteOn),
+            icon = Icons.Default.SatelliteAlt,
+            checked = userChoice ?: deviceDeclaresSatellite,
+            onCheckedChange = onSet,
+            enabled = satelliteOn
         )
     }
 }

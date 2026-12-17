@@ -70,15 +70,17 @@ enum class CellularPattern(val displayName: String, val description: String, val
  * SUSPICIOUS_NTN_PARAMS, TIMING_ANOMALY, DOWNGRADE_TO_SATELLITE. Android exposes no handoff
  * cause, NTN radio parameters or link timing to an app, so these toggles switched nothing.
  * What can be observed of a forced move to satellite is covered by UNEXPECTED_SATELLITE and
- * SATELLITE_IN_COVERAGE. Stored lists that still name them are read without error
- * (PatternStateCodec ignores unknown names).
+ * SATELLITE_IN_COVERAGE (the phone's own signal record) and by FORCED_TO_SATELLITE (what the
+ * cellular, GNSS and RF detectors reported around the switch). Stored lists that still name
+ * the removed ones are read without error (PatternStateCodec ignores unknown names).
  */
 enum class SatellitePattern(val displayName: String, val description: String, val defaultEnabled: Boolean = true) {
     UNEXPECTED_SATELLITE("Unexpected Satellite", "Switched to satellite shortly after a usable terrestrial signal", true),
     UNKNOWN_SATELLITE_NETWORK("Unknown Satellite Network", "Satellite-looking network name with no known provider, not confirmed by Android", true),
     SATELLITE_IN_COVERAGE("Satellite in Coverage Area", "Switched to satellite out of steady, strong terrestrial coverage", true),
     RAPID_SATELLITE_SWITCHING("Rapid Satellite Switching", "Repeated switches to satellite in a short time", true),
-    NTN_BAND_MISMATCH("NTN Band Mismatch", "Network named as satellite while its 5G cell is on a terrestrial frequency", true)
+    NTN_BAND_MISMATCH("NTN Band Mismatch", "Network named as satellite while its 5G cell is on a terrestrial frequency", true),
+    FORCED_TO_SATELLITE("Forced to Satellite", "Switched to satellite right after a cellular anomaly or reported jamming, or at a place where trusted mobile cells are known", true)
 }
 
 /**
@@ -263,6 +265,12 @@ data class DetectionSettings(
     // Satellite patterns
     val enabledSatellitePatterns: Set<SatellitePattern> = SatellitePattern.values().filter { it.defaultEnabled }.toSet(),
     val satelliteThresholds: SatelliteThresholds = SatelliteThresholds(),
+    /**
+     * "My carrier or phone has satellite service". null = not chosen: the phone's declared
+     * satellite feature decides (SatelliteExpectation.serviceExpected). In no preset. What it
+     * lowers, and what it never touches, is documented on SatelliteExpectation.
+     */
+    val satelliteServiceExpected: Boolean? = null,
 
     // BLE patterns
     val enabledBlePatterns: Set<BlePattern> = BlePattern.values().filter { it.defaultEnabled }.toSet(),
@@ -380,6 +388,7 @@ class DetectionSettingsRepository @Inject constructor(
         // Global toggles
         val ENABLE_CELLULAR = booleanPreferencesKey("detection_cellular_enabled")
         val ENABLE_SATELLITE = booleanPreferencesKey("detection_satellite_enabled")
+        val SATELLITE_SERVICE_EXPECTED = booleanPreferencesKey("satellite_service_expected")
         val ENABLE_BLE = booleanPreferencesKey("detection_ble_enabled")
         val ENABLE_WIFI = booleanPreferencesKey("detection_wifi_enabled")
         val ENABLE_HIDDEN_NETWORK_RF_ANOMALY = booleanPreferencesKey("detection_hidden_network_rf_anomaly_enabled")
@@ -884,6 +893,16 @@ class DetectionSettingsRepository @Inject constructor(
         }
     }
 
+    /**
+     * "My carrier or phone has satellite service" (SatelliteExpectation). The scanning service
+     * reads it from this store and applies it to the satellite monitor at once.
+     */
+    suspend fun setSatelliteServiceExpected(expected: Boolean) {
+        context.detectionDataStore.edit { prefs ->
+            prefs[Keys.SATELLITE_SERVICE_EXPECTED] = expected
+        }
+    }
+
     /** Modem diagnostics (Shannon): the scanning service starts / stops the diag session at once. */
     suspend fun setShannonDiagnosticsEnabled(enabled: Boolean) {
         context.detectionDataStore.edit { prefs ->
@@ -1042,6 +1061,7 @@ class DetectionSettingsRepository @Inject constructor(
                 enableHiddenNetworkRfAnomaly = prefs[Keys.ENABLE_HIDDEN_NETWORK_RF_ANOMALY] ?: false,
                 enableWifiMonitorMode = prefs[Keys.ENABLE_WIFI_MONITOR_MODE] ?: false,
                 enableShannonDiagnostics = prefs[Keys.ENABLE_SHANNON_DIAGNOSTICS] ?: true,
+                satelliteServiceExpected = prefs[Keys.SATELLITE_SERVICE_EXPECTED],
                 quietAirTags = prefs[Keys.QUIET_AIRTAGS] ?: false,
                 quietTiles = prefs[Keys.QUIET_TILES] ?: false,
                 quietSmartTags = prefs[Keys.QUIET_SMARTTAGS] ?: false,
@@ -1125,7 +1145,7 @@ class DetectionSettingsRepository @Inject constructor(
                     Keys.CELL_TRUSTED_THRESHOLD, Keys.CELL_ANOMALY_INTERVAL, Keys.ENABLE_SHANNON_DIAGNOSTICS)
                 ProtocolReset.SATELLITE -> satelliteSpec to listOf<Preferences.Key<*>>(
                     Keys.SAT_UNEXPECTED_THRESHOLD, Keys.SAT_RAPID_HANDOFF_THRESHOLD, Keys.SAT_MIN_TERRESTRIAL_SIGNAL,
-                    Keys.SAT_RAPID_SWITCH_WINDOW, Keys.SAT_RAPID_SWITCH_COUNT)
+                    Keys.SAT_RAPID_SWITCH_WINDOW, Keys.SAT_RAPID_SWITCH_COUNT, Keys.SATELLITE_SERVICE_EXPECTED)
                 ProtocolReset.BLE -> bleSpec to listOf<Preferences.Key<*>>(
                     Keys.BLE_MIN_RSSI, Keys.BLE_PROXIMITY_RSSI, Keys.BLE_TRACKING_DURATION, Keys.BLE_TRACKING_COUNT)
                 ProtocolReset.WIFI -> wifiSpec to listOf<Preferences.Key<*>>(

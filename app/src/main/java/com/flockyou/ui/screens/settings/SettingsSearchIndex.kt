@@ -132,6 +132,10 @@ fun buildSettingsSearchEntries(
     e("drones_remote_id", "Drones and Remote ID", G_PROTECTION + SEP + sensorDisplayName(ProtectionSensors.BLE),
         Route.ProtectionSensor(ProtectionSensors.BLE),
         "drone", "drones", "remote id", "uas", "dji", "opendroneid")
+    e("satellite_service_expected", "My carrier or phone has satellite service",
+        G_PROTECTION + SEP + sensorDisplayName(ProtectionSensors.SATELLITE),
+        Route.ProtectionSensor(ProtectionSensors.SATELLITE),
+        "satellite", "expected", "allowlist", "direct to cell", "sos", "starlink", "skylo", "carrier")
     if (shannonSwitchVisible) {
         e("shannon_diagnostics", "Modem diagnostics (Shannon)",
             G_PROTECTION + SEP + sensorDisplayName(ProtectionSensors.CELLULAR),

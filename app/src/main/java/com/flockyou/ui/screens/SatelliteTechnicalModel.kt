@@ -39,9 +39,39 @@ internal const val SAT_LINK_LIMITS_NOTE = "Android gives an app no timing, orbit
 internal fun satFrequencyText(nrarfcn: Int?): String? =
     nrarfcn?.let { com.flockyou.monitoring.SatelliteClassification.nrArfcnToMHz(it) }?.let { "${it.toInt()} MHz" }
 
-/** How the link was recognised as satellite. */
-internal fun satIdentifiedByText(state: SatelliteConnectionState): String =
-    if (state.platformConfirmed) "Android (registration flag or modem state)" else "Network name only"
+/** How the link was recognised as satellite: every source that says so, in the monitor's own terms. */
+internal fun satIdentifiedByText(state: SatelliteConnectionState): String {
+    val sources = state.evidence.map {
+        when (it) {
+            SatelliteMonitor.SatelliteEvidence.NETWORK_NAME -> "network name"
+            SatelliteMonitor.SatelliteEvidence.REGISTRATION_FLAG -> "Android registration flag"
+            SatelliteMonitor.SatelliteEvidence.MODEM_STATE -> "satellite modem state"
+            SatelliteMonitor.SatelliteEvidence.NETWORK_TRANSPORT -> "Android satellite network"
+            SatelliteMonitor.SatelliteEvidence.SESSION_ENABLED -> "satellite radio switched on"
+        }
+    }
+    return when {
+        sources == listOf("network name") -> "Network name only"
+        sources.isNotEmpty() -> sources.joinToString(" + ").replaceFirstChar { it.uppercase() }
+        state.platformConfirmed -> "Android (registration flag or modem state)"
+        else -> "Network name only"
+    }
+}
+
+/** Whether the link is the user's own expected satellite service (SatelliteExpectation), in words. */
+internal fun satExpectedServiceText(state: SatelliteConnectionState): String =
+    if (state.expectedService) "Yes: the satellite service you said you have" else "Not marked as expected"
+
+/**
+ * The registered 5G cell is on a terrestrial frequency where that is worth a warning: the same condition as the
+ * band-mismatch anomaly. A direct-to-cell or platform-confirmed link is normally outside the NTN ranges.
+ */
+internal fun satArfcnIsSuspect(state: SatelliteConnectionState): Boolean {
+    val nrarfcn = state.nrarfcn ?: return false
+    return com.flockyou.monitoring.SatelliteClassification.shouldReportTerrestrialBand(
+        nrarfcn, state.provider, state.connectionType, state.platformConfirmed
+    )
+}
 
 /** A raw API section: heading and label/value rows, values as the API gives them ("true", "false", "null"). */
 internal data class SatApiSection(val title: String, val rows: List<Pair<String, String>>)
@@ -70,6 +100,7 @@ internal fun satConnectionParameterRows(state: SatelliteConnectionState): List<P
     add("Network name" to (state.networkName ?: "Unknown"))
     add("Operator" to (state.operatorName ?: "Unknown"))
     add("Identified by" to satIdentifiedByText(state))
+    add("Expected service" to satExpectedServiceText(state))
     val nrarfcn = state.nrarfcn
     add("Frequency" to satFrequencyText(nrarfcn))
     add("NR-ARFCN" to nrarfcn?.toString())
@@ -82,10 +113,13 @@ internal fun satConnectionParameterRows(state: SatelliteConnectionState): List<P
 private fun connectionGroups(state: SatelliteConnectionState): List<TechGroup> {
     val rows = satConnectionParameterRows(state).toMap()
     val nrarfcn = state.nrarfcn
+    // Outside the NTN ranges is a warning only where the band-mismatch check would report it:
+    // direct-to-cell links are in carrier spectrum by design
     val arfcnTone = when {
         nrarfcn == null -> TechTone.NEUTRAL
         NtnBands.isValidNtnArfcn(nrarfcn) -> TechTone.GOOD
-        else -> TechTone.MEDIUM
+        satArfcnIsSuspect(state) -> TechTone.MEDIUM
+        else -> TechTone.NEUTRAL
     }
     return listOf(
         TechGroup(
@@ -100,6 +134,11 @@ private fun connectionGroups(state: SatelliteConnectionState): List<TechGroup> {
                             "Identified by",
                             rows["Identified by"].orEmpty(),
                             if (state.platformConfirmed) TechTone.GOOD else TechTone.MEDIUM
+                        ),
+                        TechStat(
+                            "Expected service",
+                            rows["Expected service"].orEmpty(),
+                            if (state.expectedService) TechTone.GOOD else TechTone.NEUTRAL
                         ),
                         TechStat("Modem state", rows["Modem state"].orEmpty())
                     )
@@ -141,6 +180,8 @@ internal fun satRawApiSections(state: SatelliteConnectionState): List<SatApiSect
                 "radioTechnology" to "${state.radioTechnology} (${satRadioTechLabel(state.radioTechnology)})",
                 "signalStrength" to (state.signalStrength?.toString() ?: "null"),
                 "platformConfirmed" to state.platformConfirmed.toString(),
+                "evidence" to state.evidence.joinToString(", ") { it.name }.ifEmpty { "none" },
+                "expectedService" to state.expectedService.toString(),
                 "subscriptionId" to (state.subscriptionId?.toString() ?: "null"),
                 "lastUpdate" to "${UiTimeFormat.format(state.lastUpdate, "HH:mm:ss.SSS")} (${state.lastUpdate} ms)",
                 "provider" to state.provider.name
@@ -286,6 +327,20 @@ internal fun satApiSupportRows(state: SatelliteConnectionState?, apiLevel: Int):
             apiLevel >= 34
         )
     )
+    add(
+        SatSupportRow(
+            "Satellite network transport",
+            if (apiLevel >= 35) "Reported by Android (15+)" else "Requires Android 15",
+            apiLevel >= 35
+        )
+    )
+    add(
+        SatSupportRow(
+            "Satellite radio on / off",
+            if (apiLevel >= 36) "Reported by Android (16+)" else "Requires Android 16",
+            apiLevel >= 36
+        )
+    )
     add(SatSupportRow("CellInfoNr (NRARFCN)", if (apiLevel >= 29) "Available (API 29+)" else "Requires API 29+", apiLevel >= 29))
     add(SatSupportRow("TelephonyCallback", if (apiLevel >= 31) "Available (API 31+)" else "Polling only below API 31", apiLevel >= 31))
     if (state != null) {
@@ -322,6 +377,16 @@ internal fun satObservationRows(state: SatelliteConnectionState?): List<SatSuppo
             "Satellite modem callbacks",
             if (o.modemCallbacks) "Registered" else "Not available on this install",
             o.modemCallbacks
+        ),
+        SatSupportRow(
+            "Satellite network callback",
+            if (o.transportCallback) "Registered: a satellite data network is seen" else "Not available (needs Android 15)",
+            o.transportCallback
+        ),
+        SatSupportRow(
+            "Satellite radio listener",
+            if (o.sessionListener) "Registered: satellite mode being switched on is seen" else "Not available (needs Android 16)",
+            o.sessionListener
         ),
         SatSupportRow("SIMs monitored", o.subscriptionsMonitored.toString(), o.subscriptionsMonitored > 0)
     )

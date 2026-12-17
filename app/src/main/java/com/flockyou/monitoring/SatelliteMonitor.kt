@@ -46,6 +46,10 @@ import kotlinx.coroutines.withTimeoutOrNull
  *  - The registered NR cell (NR-ARFCN, signal) and the terrestrial signal strength.
  *  - SatelliteManager modem state, only where SATELLITE_COMMUNICATION is granted (system /
  *    OEM installs); see [SatelliteManagerBridge].
+ *  - Networks carrying NetworkCapabilities.TRANSPORT_SATELLITE (Android 15+, any install);
+ *    see [SatelliteTransportWatcher]. Listening only.
+ *  - The public satellite enabled-state listener (Android 16+, any install): the satellite
+ *    radio was switched on, i.e. the phone entered a satellite session.
  *
  * == What is reported ==
  *  - SATELLITE_SWITCHOVER (INFO): every new satellite connection. Not stored as a detection.
@@ -56,6 +60,9 @@ import kotlinx.coroutines.withTimeoutOrNull
  *  - RAPID_SATELLITE_SWITCHING: repeated satellite connections inside a window.
  *  - NRARFCN_NTN_BAND_INVALID: a name-only satellite link whose NR cell is on a terrestrial
  *    frequency.
+ *  - FORCED_TO_SATELLITE: a satellite connection that coincides with other detectors'
+ *    evidence of disrupted terrestrial service ([ForcedSatelliteCorrelation]).
+ * A link that is the user's own declared service is marked expected ([SatelliteExpectation]).
  * The rules are in [SatelliteAnomalyRules], the state machine in [SatelliteDetermination],
  * the name / flag classification in [SatelliteClassification].
  *
@@ -146,6 +153,9 @@ class SatelliteMonitor(
 
         internal const val MAX_HISTORY_SIZE = 100
 
+        /** Longest wait for the other detectors' evidence (a small local database read). */
+        private const val FORCED_EVIDENCE_TIMEOUT_MS = 3000L
+
         const val FEATURE_TELEPHONY_SATELLITE = "android.hardware.telephony.satellite"
     }
 
@@ -227,6 +237,30 @@ class SatelliteMonitor(
     @Volatile
     private var lastReportedInvalidNrarfcn: Int? = null
 
+    /** The phone has the satellite telephony system feature (pre-fills the expectation). */
+    @Volatile
+    internal var satelliteFeatureDeclared = false
+
+    /** The user's "my carrier or phone has satellite service" choice; null = not chosen. */
+    @Volatile
+    private var serviceExpectedByUser: Boolean? = null
+
+    /** Satellite network transport callback (Android 15+); null while stopped. */
+    private var transportWatcher: SatelliteTransportWatcher? = null
+
+    /**
+     * Supplies what the other detectors know around a satellite attach (recent cellular and
+     * jamming detections, trusted cells near the place) for [ForcedSatelliteCorrelation].
+     * Set by the scanning service; without it the correlation does not run.
+     */
+    @Volatile
+    internal var forcedEvidenceProvider: (suspend (attachWallMs: Long) -> ForcedSatelliteCorrelation.Evidence)? = null
+
+    /** The current connection's attach time and the forced-to-satellite signs already reported. */
+    private class ForcedCheck(val attachWallMs: Long, var reportedSigns: Int = 0)
+
+    private var forcedCheck: ForcedCheck? = null
+
     data class SatelliteConnectionState(
         val isConnected: Boolean = false,
         val connectionType: SatelliteConnectionType = SatelliteConnectionType.NONE,
@@ -244,6 +278,14 @@ class SatelliteMonitor(
          * as opposed to an operator name alone.
          */
         val platformConfirmed: Boolean = false,
+        /** Every source that currently says "satellite"; empty while not connected. */
+        val evidence: Set<SatelliteEvidence> = emptySet(),
+        /**
+         * The link is the user's own, expected satellite service: the user (or the phone's
+         * declared satellite feature) says there is such a service and the link is
+         * platform-confirmed or on the SIM's own carrier. See [SatelliteExpectation].
+         */
+        val expectedService: Boolean = false,
         /** Subscription that is on satellite; null for a modem-only session. */
         val subscriptionId: Int? = null,
         val modemState: SatelliteModemState = SatelliteModemState.UNKNOWN,
@@ -255,6 +297,24 @@ class SatelliteMonitor(
         val cellInfo: SatelliteCellInfo? = null,
         val observation: SatelliteObservation = SatelliteObservation()
     )
+
+    /** An independent source saying the phone is on a satellite link. */
+    enum class SatelliteEvidence {
+        /** Operator / SIM operator name. The only source that is not a platform confirmation. */
+        NETWORK_NAME,
+
+        /** NetworkRegistrationInfo non-terrestrial flag. */
+        REGISTRATION_FLAG,
+
+        /** SatelliteManager modem state (system / OEM installs). */
+        MODEM_STATE,
+
+        /** A network with NetworkCapabilities.TRANSPORT_SATELLITE (Android 15+). */
+        NETWORK_TRANSPORT,
+
+        /** Satellite radio switched on, from the public enabled-state listener (Android 16+). */
+        SESSION_ENABLED
+    }
 
     /** Where the registration's "non-terrestrial" answer comes from on this device. */
     enum class RegistrationFlagSource {
@@ -279,11 +339,16 @@ class SatelliteMonitor(
         val terrestrialSignalReadable: Boolean = false,
         /** SatelliteManager modem callbacks are registered (system / OEM installs). */
         val modemCallbacks: Boolean = false,
-        val subscriptionsMonitored: Int = 0
+        val subscriptionsMonitored: Int = 0,
+        /** The satellite network transport callback is registered (Android 15+). */
+        val transportCallback: Boolean = false,
+        /** The public satellite enabled-state listener is registered (Android 16+). */
+        val sessionListener: Boolean = false
     ) {
         /** Nothing identifies a satellite link here except the network name. */
         val nameOnly: Boolean
-            get() = registrationFlag == RegistrationFlagSource.UNAVAILABLE && !modemCallbacks
+            get() = registrationFlag == RegistrationFlagSource.UNAVAILABLE && !modemCallbacks &&
+                !transportCallback && !sessionListener
     }
 
     enum class SatelliteConnectionType {
@@ -354,7 +419,7 @@ class SatelliteMonitor(
         val recommendations: List<String> = emptyList()
     )
 
-    /** Every value has a producer in [SatelliteAnomalyRules]. */
+    /** Every value has a producer in [SatelliteAnomalyRules] or [ForcedSatelliteCorrelation]. */
     enum class SatelliteAnomalyType {
         /** Informational: a new satellite connection. */
         SATELLITE_SWITCHOVER,
@@ -372,7 +437,10 @@ class SatelliteMonitor(
         RAPID_SATELLITE_SWITCHING,
 
         /** Name-only satellite link whose NR cell is outside the NTN bands. */
-        NRARFCN_NTN_BAND_INVALID
+        NRARFCN_NTN_BAND_INVALID,
+
+        /** Satellite connection together with evidence of disrupted terrestrial service. */
+        FORCED_TO_SATELLITE
     }
 
     enum class AnomalySeverity {
@@ -403,6 +471,7 @@ class SatelliteMonitor(
         try {
             checkDeviceSatelliteSupport()
             registerTelephonyCallback()
+            startTransportWatcher()
             startEvaluationLoop()
             errorCallback?.onDetectorStarted(com.flockyou.service.DetectorHealthStatus.DETECTOR_SATELLITE)
         } catch (e: Exception) {
@@ -426,6 +495,27 @@ class SatelliteMonitor(
         thresholds = ThresholdMapping.satellite(settings)
     }
 
+    /**
+     * The user's "my carrier or phone has satellite service" setting (null = not chosen, the
+     * phone's declared satellite feature decides). Takes effect at the next evaluation.
+     */
+    fun setServiceExpected(userChoice: Boolean?) {
+        if (serviceExpectedByUser == userChoice) return
+        serviceExpectedByUser = userChoice
+        requestEvaluation()
+    }
+
+    /**
+     * Android 15+: observe networks that carry the satellite transport. A network appearing
+     * wakes the loop; the last one going away also forces the cleared state through.
+     */
+    private fun startTransportWatcher() {
+        transportWatcher?.stop()
+        val watcher = SatelliteTransportWatcher(context) { active -> requestEvaluation(force = !active) }
+        transportWatcher = watcher
+        watcher.start()
+    }
+
     fun stopMonitoring() {
         Log.i(TAG, "Stopping Satellite Monitor")
 
@@ -447,6 +537,11 @@ class SatelliteMonitor(
         satelliteManagerBridge = null
         modemReportsSatelliteLink = null
         modemStateFromPlatform = false
+        // A stale "enabled" would read as a satellite session after a restart
+        satelliteEnabled = null
+
+        transportWatcher?.stop()
+        transportWatcher = null
 
         // Cancel and recreate the scope for a later restart
         coroutineScope.cancel()
@@ -457,6 +552,7 @@ class SatelliteMonitor(
             SatelliteConnectionState(satelliteManagerSupported = cur.satelliteManagerSupported)
         }
         lastReportedInvalidNrarfcn = null
+        forcedCheck = null
         forceNextEvaluation = false
         baselines.clear()
         _connectionHistory.value = emptyList()
@@ -534,12 +630,17 @@ class SatelliteMonitor(
 
         val snapshots = readSubscriptions(hasPhoneState)
         val modemLink = modemReportsSatelliteLink == true
+        val transportActive = transportWatcher?.active == true
+        // Android 16 public listener: the satellite radio is switched on. Used only where no
+        // modem-state callback gives the precise link state (then that decides).
+        val sessionEnabled = satelliteEnabled == true && !modemStateFromPlatform
+        val platformSession = modemLink || transportActive || sessionEnabled
         val current = _satelliteState.value
 
         // Refresh the terrestrial baseline of every subscription that is not on satellite.
         // (It used to be refreshed only by change-driven callbacks, so the last sample was
         // usually older than the window and "unexpected satellite" almost never fired.)
-        if (!modemLink) {
+        if (!platformSession) {
             snapshots.forEach { snap ->
                 val dbm = snap.signalDbm
                 if (snap.connectionType == SatelliteConnectionType.NONE && dbm != null) {
@@ -550,7 +651,7 @@ class SatelliteMonitor(
 
         val chosen = chooseSnapshot(snapshots, current.subscriptionId)
         val onSatellite = chosen != null && chosen.connectionType != SatelliteConnectionType.NONE
-        val cellInfo = if (onSatellite || modemLink) extractSatelliteCellInfo(chosen?.telephony ?: telephonyManager) else null
+        val cellInfo = if (onSatellite || platformSession) extractSatelliteCellInfo(chosen?.telephony ?: telephonyManager) else null
 
         val input = SatelliteDetermination.Input(
             connectionType = chosen?.connectionType ?: SatelliteConnectionType.NONE,
@@ -561,6 +662,13 @@ class SatelliteMonitor(
             radioTechnology = chosen?.radioTechnology?.takeIf { onSatellite },
             modemLinkActive = modemLink,
             modemSessionType = modemSessionConnectionType(),
+            satelliteTransportActive = transportActive,
+            sessionEnabled = sessionEnabled,
+            serviceExpected = SatelliteExpectation.serviceExpected(serviceExpectedByUser, satelliteFeatureDeclared),
+            homeCarrier = chosen != null && onSatellite && SatelliteClassification.isHomeCarrier(
+                chosen.operatorName, chosen.plmn, chosen.simPlmn, chosen.simOperatorName
+            ),
+            legacyRadio = chosen?.legacyRadio == true && onSatellite,
             subscriptionId = chosen?.subscriptionId?.takeIf { onSatellite },
             cellInfo = cellInfo,
             force = force,
@@ -577,7 +685,9 @@ class SatelliteMonitor(
             },
             terrestrialSignalReadable = snapshots.any { it.signalReadable },
             modemCallbacks = (satelliteManagerBridge?.privilegedRegistrations ?: 0) > 0,
-            subscriptionsMonitored = snapshots.size
+            subscriptionsMonitored = snapshots.size,
+            transportCallback = transportWatcher?.registered == true,
+            sessionListener = (satelliteManagerBridge?.publicRegistrations ?: 0) > 0
         )
 
         var result: SatelliteDetermination.Result? = null
@@ -597,9 +707,12 @@ class SatelliteMonitor(
             SatelliteDetermination.Transition.CONNECTED -> onConnected(state, chosen, nowWall, nowElapsed)
             SatelliteDetermination.Transition.DISCONNECTED -> {
                 lastReportedInvalidNrarfcn = null
+                forcedCheck = null
                 closeLastHistoryEvent(nowWall)
             }
-            SatelliteDetermination.Transition.UPDATED, SatelliteDetermination.Transition.UNCHANGED -> {}
+            // Jamming may be reported a little after the switch: look again for a while
+            SatelliteDetermination.Transition.UPDATED, SatelliteDetermination.Transition.UNCHANGED ->
+                if (state.isConnected) checkForcedToSatellite(state, nowWall)
         }
 
         // Band check: once per NR-ARFCN per connection
@@ -665,6 +778,37 @@ class SatelliteMonitor(
         )
         SatelliteAnomalyRules.onConnection(state, assessment, verdict, recent, effective, nowWall)
             .forEach { _anomalies.emit(it) }
+
+        forcedCheck = ForcedCheck(nowWall)
+        checkForcedToSatellite(state, nowWall)
+    }
+
+    /**
+     * Forced-to-satellite correlation for the current connection: at the attach, and again on
+     * later evaluations until the grace period for late jamming reports is over. Raised when
+     * the number of agreeing signs grows, so a connection reports each level once.
+     */
+    private suspend fun checkForcedToSatellite(state: SatelliteConnectionState, nowWall: Long) {
+        val check = forcedCheck ?: return
+        if (nowWall - check.attachWallMs > ForcedSatelliteCorrelation.JAMMING_GRACE_MS + periodicCheckIntervalMs) {
+            forcedCheck = null
+            return
+        }
+        val provider = forcedEvidenceProvider ?: return
+        val evidence = (
+            try {
+                withTimeoutOrNull(FORCED_EVIDENCE_TIMEOUT_MS) { provider(check.attachWallMs) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Forced-to-satellite evidence unavailable: ${e.message}")
+                null
+            }
+            ) ?: return
+        val finding = ForcedSatelliteCorrelation.assess(check.attachWallMs, evidence) ?: return
+        if (finding.agreeing <= check.reportedSigns) return
+        check.reportedSigns = finding.agreeing
+        _anomalies.emit(ForcedSatelliteCorrelation.anomaly(state, finding, check.attachWallMs, nowWall))
     }
 
     private fun closeLastHistoryEvent(nowWall: Long) {
@@ -717,15 +861,21 @@ class SatelliteMonitor(
         }
 
         override fun onEnabledChanged(enabled: Boolean) {
+            val was = satelliteEnabled
             satelliteEnabled = enabled
             publishModemState()
+            // Session signal: the satellite radio was switched on or off. On: evaluate now.
+            // Off after on: the session ended, force the cleared state through even with no
+            // service. (Where modem-state callbacks exist they decide; see evaluate().)
+            if (was != enabled && (enabled || was == true)) requestEvaluation(force = !enabled)
         }
     }
 
     /**
      * Connection type to report when only the platform modem state says "on satellite" (no
-     * operator name or registration flag identifies the provider). The SatelliteManager
-     * session on Pixel is Skylo; elsewhere the provider is not knowable from this signal.
+     * operator name or registration flag identifies the provider); also used for the enabled-
+     * state session signal. The SatelliteManager session on Pixel is Skylo; elsewhere the
+     * provider is not knowable from this signal.
      */
     internal fun modemSessionConnectionType(): SatelliteConnectionType =
         if (Build.MANUFACTURER.equals("Google", ignoreCase = true)) {

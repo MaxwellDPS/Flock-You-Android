@@ -146,10 +146,7 @@ private fun SatelliteProviderCard(state: SatelliteConnectionState, advanced: Boo
     SatelliteCard(title = "Provider") {
         KeyValueRow(label = "Provider", value = satProviderLabel(state.provider), mono = false)
         KeyValueRow(label = "Identified by", value = satIdentifiedByText(state), mono = false)
-        // Reference facts about the provider, not measurements of this link
-        satProviderInfoRows(state.provider).forEach { (label, value) ->
-            KeyValueRow(label = label, value = value, mono = false)
-        }
+        KeyValueRow(label = "Expected service", value = satExpectedServiceText(state), mono = false)
     }
 }
 

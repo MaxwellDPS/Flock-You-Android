@@ -12,6 +12,7 @@ import com.flockyou.monitoring.SatelliteMonitor.SatelliteCellInfo
 import com.flockyou.monitoring.SatelliteMonitor.SatelliteConnectionEvent
 import com.flockyou.monitoring.SatelliteMonitor.SatelliteConnectionState
 import com.flockyou.monitoring.SatelliteMonitor.SatelliteConnectionType
+import com.flockyou.monitoring.SatelliteMonitor.SatelliteEvidence
 import com.flockyou.monitoring.SatelliteMonitor.SatelliteModemState
 import com.flockyou.monitoring.SatelliteMonitor.SatelliteProvider
 import org.junit.Assert.assertEquals
@@ -95,6 +96,111 @@ class SatelliteDeterminationTest {
         assertEquals(SatelliteConnectionType.SKYLO_NTN, byModem.state.connectionType)
         assertEquals(SatelliteProvider.SKYLO, byModem.state.provider)
         assertTrue(byModem.state.platformConfirmed)
+        assertEquals(setOf(SatelliteEvidence.REGISTRATION_FLAG), byFlag.state.evidence)
+        assertEquals(setOf(SatelliteEvidence.MODEM_STATE), byModem.state.evidence)
+    }
+
+    // ---------- Platform transport and the session signal ----------
+
+    @Test
+    fun `a satellite network transport alone connects and confirms`() {
+        // Ordinary carrier name, no flag: only the network transport says satellite
+        val input = Input(
+            SatelliteConnectionType.NONE, networkName = "Verizon", plmn = "311480", ntnFlag = null,
+            satelliteTransportActive = true, nowMs = now
+        )
+        val r = SatelliteDetermination.reduce(idle, input)
+        assertEquals(Transition.CONNECTED, r.transition)
+        assertEquals(SatelliteConnectionType.GENERIC_NTN, r.state.connectionType)
+        assertTrue(r.state.platformConfirmed)
+        assertEquals(setOf(SatelliteEvidence.NETWORK_TRANSPORT), r.state.evidence)
+
+        // It is not cleared by terrestrial-looking names while the transport is there
+        val still = SatelliteDetermination.reduce(r.state, input.copy(ntnFlag = false, nowMs = now + 5_000))
+        assertEquals(Transition.UPDATED, still.transition)
+        // The transport going away with a terrestrial registration ends it
+        val gone = SatelliteDetermination.reduce(
+            still.state, input.copy(satelliteTransportActive = false, ntnFlag = false, force = true, nowMs = now + 9_000)
+        )
+        assertEquals(Transition.DISCONNECTED, gone.transition)
+        assertTrue(gone.state.evidence.isEmpty())
+    }
+
+    @Test
+    fun `the transport adds to a name-only link as independent confirmation`() {
+        val nameOnly = SatelliteDetermination.reduce(idle, starlink())
+        assertEquals(setOf(SatelliteEvidence.NETWORK_NAME), nameOnly.state.evidence)
+        assertFalse(nameOnly.state.platformConfirmed)
+
+        val confirmed = SatelliteDetermination.reduce(
+            nameOnly.state, starlink(now + 5_000).copy(satelliteTransportActive = true)
+        )
+        assertEquals(Transition.UPDATED, confirmed.transition)
+        assertEquals(SatelliteConnectionType.T_MOBILE_STARLINK, confirmed.state.connectionType)
+        assertTrue(confirmed.state.platformConfirmed)
+        assertEquals(
+            setOf(SatelliteEvidence.NETWORK_NAME, SatelliteEvidence.NETWORK_TRANSPORT), confirmed.state.evidence
+        )
+    }
+
+    @Test
+    fun `the satellite radio being switched on is a session, and switching it off ends it`() {
+        val on = Input(
+            SatelliteConnectionType.NONE, sessionEnabled = true,
+            modemSessionType = SatelliteConnectionType.SKYLO_NTN, nowMs = now
+        )
+        val r = SatelliteDetermination.reduce(idle, on)
+        assertEquals(Transition.CONNECTED, r.transition)
+        assertEquals(SatelliteConnectionType.SKYLO_NTN, r.state.connectionType)
+        assertTrue(r.state.platformConfirmed)
+        assertEquals(setOf(SatelliteEvidence.SESSION_ENABLED), r.state.evidence)
+        assertNull("no subscription carries a session-only link", r.state.subscriptionId)
+
+        // No service while the session is on does not clear it
+        assertEquals(Transition.UPDATED, SatelliteDetermination.reduce(r.state, on.copy(nowMs = now + 5_000)).transition)
+        val off = SatelliteDetermination.reduce(r.state, noService(now + 9_000, force = true))
+        assertEquals(Transition.DISCONNECTED, off.transition)
+    }
+
+    // ---------- Expected service ----------
+
+    @Test
+    fun `service is expected on the user's word, pre-filled from the phone until chosen`() {
+        assertTrue(SatelliteExpectation.serviceExpected(userChoice = null, deviceDeclaresSatellite = true))
+        assertFalse(SatelliteExpectation.serviceExpected(userChoice = null, deviceDeclaresSatellite = false))
+        assertFalse("the user's off wins over the phone", SatelliteExpectation.serviceExpected(false, true))
+        assertTrue(SatelliteExpectation.serviceExpected(true, false))
+    }
+
+    @Test
+    fun `a link is expected only when confirmed or on the home carrier, never on 2G or without the setting`() {
+        fun expected(service: Boolean, confirmed: Boolean, home: Boolean, legacy: Boolean = false) =
+            SatelliteExpectation.linkExpected(service, confirmed, home, legacy)
+        assertTrue(expected(service = true, confirmed = true, home = false))
+        assertTrue(expected(service = true, confirmed = false, home = true))
+        assertFalse("unknown non-home network", expected(service = true, confirmed = false, home = false))
+        assertFalse("setting off", expected(service = false, confirmed = true, home = true))
+        assertFalse("2G names are not authenticated", expected(true, confirmed = true, home = true, legacy = true))
+
+        // Through the state machine
+        val home = SatelliteDetermination.reduce(idle, starlink().copy(serviceExpected = true, homeCarrier = true))
+        assertTrue(home.state.expectedService)
+        val foreign = SatelliteDetermination.reduce(
+            idle,
+            Input(SatelliteConnectionType.GENERIC_NTN, networkName = "Acme SAT", plmn = "99999", serviceExpected = true, nowMs = now)
+        )
+        assertFalse("an unknown non-home network stays reportable", foreign.state.expectedService)
+        val off = SatelliteDetermination.reduce(idle, starlink().copy(serviceExpected = false, homeCarrier = true))
+        assertFalse(off.state.expectedService)
+        assertFalse(SatelliteDetermination.reduce(home.state, terrestrial(now + 1)).state.expectedService)
+    }
+
+    @Test
+    fun `home carrier is the SIM's PLMN or brand`() {
+        assertTrue(SatelliteClassification.isHomeCarrier("T-Mobile SpaceX", "310260", "310260", "T-Mobile"))
+        assertTrue(SatelliteClassification.isHomeCarrier("Rogers Satellite", "302720", "302721", "Rogers"))
+        assertFalse(SatelliteClassification.isHomeCarrier("Acme SAT", "99999", "310260", "T-Mobile"))
+        assertFalse(SatelliteClassification.isHomeCarrier("Acme SAT", "", "", ""))
     }
 
     @Test
@@ -364,6 +470,35 @@ class SatelliteDeterminationTest {
             .single { it.type == SatelliteAnomalyType.UNKNOWN_SATELLITE_NETWORK }
         assertEquals(AnomalySeverity.MEDIUM, home.severity)
         assertEquals(true, home.technicalDetails[SatelliteAnomalyKeys.HOME_CARRIER])
+    }
+
+    @Test
+    fun `expected service lowers only the unexpected switch and the unconfirmed home-carrier name`() {
+        val expectedLink = unknownLink.copy(expectedService = true)
+        val strong = baseline(-80, -80, -80, -80).assess(now + 16_000, defaults.minTerrestrialDbm, defaults.unexpectedWindowMs)
+        val three = listOf(event(now - 20_000), event(now - 10_000), event(now))
+        fun on(state: SatelliteConnectionState, verdict: UnknownNetworkVerdict) =
+            SatelliteAnomalyRules.onConnection(state, strong, verdict, three, defaults, now).associateBy { it.type }
+
+        val plain = on(unknownLink, UnknownNetworkVerdict.UNVERIFIED_HOME_CARRIER)
+        val expected = on(expectedLink, UnknownNetworkVerdict.UNVERIFIED_HOME_CARRIER)
+
+        // Lowered
+        assertEquals(AnomalySeverity.MEDIUM, plain.getValue(SatelliteAnomalyType.UNEXPECTED_SATELLITE_CONNECTION).severity)
+        assertEquals(AnomalySeverity.LOW, expected.getValue(SatelliteAnomalyType.UNEXPECTED_SATELLITE_CONNECTION).severity)
+        assertEquals(AnomalySeverity.MEDIUM, plain.getValue(SatelliteAnomalyType.UNKNOWN_SATELLITE_NETWORK).severity)
+        assertFalse(SatelliteAnomalyType.UNKNOWN_SATELLITE_NETWORK in expected)
+
+        // Untouched: what a forced fallback looks like, and a network nobody vouches for
+        for (type in listOf(SatelliteAnomalyType.SATELLITE_IN_COVERED_AREA, SatelliteAnomalyType.RAPID_SATELLITE_SWITCHING)) {
+            assertEquals(type.name, plain.getValue(type).severity, expected.getValue(type).severity)
+            assertEquals(type.name, AnomalySeverity.MEDIUM, expected.getValue(type).severity)
+        }
+        assertEquals(
+            AnomalySeverity.HIGH,
+            on(expectedLink, UnknownNetworkVerdict.UNKNOWN).getValue(SatelliteAnomalyType.UNKNOWN_SATELLITE_NETWORK).severity
+        )
+        assertEquals(true, expected.getValue(SatelliteAnomalyType.SATELLITE_SWITCHOVER).technicalDetails[SatelliteAnomalyKeys.EXPECTED_SERVICE])
     }
 
     @Test
