@@ -16,7 +16,10 @@ package com.flockyou.detection.remoteid
  *                  13..14: baro altitude   15..16: geodetic altitude   17..18: height
  *                  19: vertAcc<<4 | horizAcc   20: baroAcc<<4 | speedAcc
  *                  21..22: timestamp (0.1 s since the hour)   23: timestamp accuracy
- * Authentication (2)  1: (auth type << 4) | page number   (payload not interpreted)
+ * Authentication (2)  1: (auth type << 4) | page number
+ *                  page 0 only: 2: last page index   3: data length
+ *                  4..7: timestamp (seconds since 2019-01-01T00:00:00Z)   8..24: data
+ *                  other pages: 2..24: data   (the data itself is not interpreted)
  * Self ID (3)      1: description type   2..24: text (23 bytes)
  * System (4)       1: classificationType<<2 | operatorLocationType
  *                  2..5: operator latitude   6..9: operator longitude
@@ -79,6 +82,9 @@ object RemoteIdParser {
 
     private const val ID_SIZE = 20
     private const val STR_SIZE = 23
+    private const val MAX_AUTH_PAGES = 16
+    private const val AUTH_PAGE_ZERO_DATA = 17
+    private const val AUTH_PAGE_NONZERO_DATA = 23
 
     /** 2019-01-01T00:00:00Z as Unix seconds: epoch of the System message timestamp. */
     private const val SYSTEM_TIMESTAMP_EPOCH = 1546300800L
@@ -149,9 +155,7 @@ object RemoteIdParser {
         return when (header shr 4) {
             TYPE_BASIC_ID -> parseBasicId(data, offset, version)
             TYPE_LOCATION -> parseLocation(data, offset, version)
-            TYPE_AUTH -> RemoteIdMessage.Authentication(
-                version, authType = u8(data, offset + 1) shr 4, pageNumber = u8(data, offset + 1) and 0x0F
-            )
+            TYPE_AUTH -> parseAuthentication(data, offset, version)
             TYPE_SELF_ID -> RemoteIdMessage.SelfId(
                 version, descriptionType = u8(data, offset + 1), description = ascii(data, offset + 2, STR_SIZE)
             )
@@ -161,6 +165,25 @@ object RemoteIdParser {
             )
             else -> null
         }
+    }
+
+    private fun parseAuthentication(d: ByteArray, o: Int, version: Int): RemoteIdMessage.Authentication {
+        val authType = u8(d, o + 1) shr 4
+        val page = u8(d, o + 1) and 0x0F
+        if (page != 0) return RemoteIdMessage.Authentication(version, authType, page)
+        val lastPage = u8(d, o + 2)
+        val length = u8(d, o + 3)
+        val rawTimestamp = i32(d, o + 4).toLong() and 0xFFFFFFFFL
+        // ODID_AUTH_MAX_PAGES = 16; 17 bytes on page 0 and 23 on each further page
+        val valid = lastPage < MAX_AUTH_PAGES && length <= AUTH_PAGE_ZERO_DATA + AUTH_PAGE_NONZERO_DATA * lastPage
+        return RemoteIdMessage.Authentication(
+            protocolVersion = version,
+            authType = authType,
+            pageNumber = 0,
+            lastPageIndex = lastPage.takeIf { valid },
+            lengthBytes = length.takeIf { valid },
+            timestampEpochSeconds = if (rawTimestamp == 0L) null else SYSTEM_TIMESTAMP_EPOCH + rawTimestamp
+        )
     }
 
     private fun parseBasicId(d: ByteArray, o: Int, version: Int): RemoteIdMessage.BasicId {
@@ -202,6 +225,9 @@ object RemoteIdParser {
             heightM = altitude(u16(d, o + 17)),
             horizontalAccuracyCode = u8(d, o + 19) and 0x0F,
             verticalAccuracyCode = u8(d, o + 19) shr 4,
+            baroAccuracyCode = u8(d, o + 20) shr 4,
+            speedAccuracyCode = u8(d, o + 20) and 0x0F,
+            timestampAccuracyTenths = (u8(d, o + 23) and 0x0F).takeIf { it != 0 },
             timestampTenths = timestamp.takeIf { it != 0xFFFF && it <= 36000 }
         )
     }

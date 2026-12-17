@@ -69,6 +69,11 @@ class RemoteIdTracker @Inject constructor() {
         var uasId: String? = null
         var idType: RemoteIdIdType = RemoteIdIdType.NONE
         val knownIds = LinkedHashSet<String>()
+        /** ID to its type, in the order first heard. */
+        val idTypes = LinkedHashMap<String, RemoteIdIdType>()
+        var operatorIdType: Int? = null
+        var selfIdType: Int? = null
+        var auth: RemoteIdMessage.Authentication? = null
         var uaType: RemoteIdUaType? = null
         var location: RemoteIdMessage.Location? = null
         var lastPosition: RemoteIdMessage.Location? = null
@@ -192,6 +197,7 @@ class RemoteIdTracker @Inject constructor() {
             is RemoteIdMessage.BasicId -> {
                 if (m.uasId.isBlank() || m.idType == RemoteIdIdType.NONE) return
                 d.knownIds.add(m.uasId)
+                d.idTypes[m.uasId] = m.idType
                 // A drone may send two Basic IDs (e.g. serial number + session ID): keep
                 // the most durable one as the displayed identity
                 if (d.uasId == null || m.idType.identityRank > d.idType.identityRank) {
@@ -229,9 +235,16 @@ class RemoteIdTracker @Inject constructor() {
                         distance(phoneLat, phoneLon, m.operatorLatitude, m.operatorLongitude) ?: d.distanceToOperatorM
                 }
             }
-            is RemoteIdMessage.OperatorId -> if (m.operatorId.isNotBlank()) d.operatorId = m.operatorId
-            is RemoteIdMessage.SelfId -> if (m.description.isNotBlank()) d.selfId = m.description
-            is RemoteIdMessage.Authentication -> Unit
+            is RemoteIdMessage.OperatorId -> if (m.operatorId.isNotBlank()) {
+                d.operatorId = m.operatorId
+                d.operatorIdType = m.operatorIdType
+            }
+            is RemoteIdMessage.SelfId -> if (m.description.isNotBlank()) {
+                d.selfId = m.description
+                d.selfIdType = m.descriptionType
+            }
+            // Page 0 carries the header (pages, length, time); later pages only data
+            is RemoteIdMessage.Authentication -> if (m.pageNumber == 0 || d.auth == null) d.auth = m
         }
     }
 
@@ -246,6 +259,10 @@ class RemoteIdTracker @Inject constructor() {
             into.idType = from.idType
         }
         into.knownIds.addAll(from.knownIds)
+        for ((id, type) in from.idTypes) into.idTypes.putIfAbsent(id, type)
+        from.operatorIdType?.let { into.operatorIdType = it }
+        from.selfIdType?.let { into.selfIdType = it }
+        from.auth?.let { into.auth = it }
         if (into.uaType == null || into.uaType == RemoteIdUaType.NONE) into.uaType = from.uaType
         // The frame that triggered the merge is the newest data: prefer it where present
         from.location?.let { into.location = it }
@@ -316,6 +333,27 @@ class RemoteIdTracker @Inject constructor() {
             firstSeenAt = d.firstSeenAt,
             updatedAt = now,
             track = RemoteIdTrackCodec.encode(d.track.points()),
+            allIds = d.idTypes.map { (id, type) -> "${type.name}:$id" },
+            horizontalAccuracyCode = (position ?: latest)?.horizontalAccuracyCode,
+            verticalAccuracyCode = (latest ?: position)?.verticalAccuracyCode,
+            baroAccuracyCode = (latest ?: position)?.baroAccuracyCode,
+            speedAccuracyCode = latest?.speedAccuracyCode,
+            droneTimestampTenths = (position ?: latest)?.timestampTenths,
+            droneTimestampAccuracyTenths = (position ?: latest)?.timestampAccuracyTenths,
+            systemTimestampEpochSeconds = d.system?.timestampEpochSeconds,
+            classificationType = d.system?.classificationType,
+            categoryEu = d.system?.categoryEu,
+            classEu = d.system?.classEu,
+            areaCount = d.system?.areaCount,
+            areaRadiusM = d.system?.areaRadiusM,
+            areaCeilingM = d.system?.areaCeilingM,
+            areaFloorM = d.system?.areaFloorM,
+            operatorIdType = d.operatorIdType.takeIf { d.operatorId != null },
+            selfIdType = d.selfIdType.takeIf { d.selfId != null },
+            authType = d.auth?.authType,
+            authPageCount = d.auth?.lastPageIndex?.let { it + 1 },
+            authLengthBytes = d.auth?.lengthBytes,
+            authTimestampEpochSeconds = d.auth?.timestampEpochSeconds,
             flightStatus = d.flight?.status?.name,
             flightPattern = d.flight?.primary?.pattern?.name,
             flightDetail = d.flight?.primary?.detail

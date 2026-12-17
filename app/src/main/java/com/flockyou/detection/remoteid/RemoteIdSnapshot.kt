@@ -62,6 +62,36 @@ data class RemoteIdSnapshot(
      * only, never the phone's). Read it with [trackPoints].
      */
     val track: String? = null,
+    // ---- Further broadcast fields (all optional; absent in rows stored by older versions) ----
+    /** Every ID the drone sent, as "[RemoteIdIdType] name:ID", the displayed one included. */
+    val allIds: List<String> = emptyList(),
+    /** ODID accuracy codes of the latest position ([RemoteIdCodes]); 0 or null = not stated. */
+    val horizontalAccuracyCode: Int? = null,
+    val verticalAccuracyCode: Int? = null,
+    val baroAccuracyCode: Int? = null,
+    val speedAccuracyCode: Int? = null,
+    /** The drone's own clock at its latest position: tenths of a second since the full UTC hour. */
+    val droneTimestampTenths: Int? = null,
+    val droneTimestampAccuracyTenths: Int? = null,
+    /** Unix seconds of the latest System message, by the drone's clock. */
+    val systemTimestampEpochSeconds: Long? = null,
+    /** Classification region (1 = EU) and, for the EU, category and class codes. */
+    val classificationType: Int? = null,
+    val categoryEu: Int? = null,
+    val classEu: Int? = null,
+    /** Aircraft in the operating area (a swarm when over 1), its radius, ceiling and floor. */
+    val areaCount: Int? = null,
+    val areaRadiusM: Int? = null,
+    val areaCeilingM: Double? = null,
+    val areaFloorM: Double? = null,
+    val operatorIdType: Int? = null,
+    /** What [selfId] is: 0 free text, 1 emergency, 2 extended status. */
+    val selfIdType: Int? = null,
+    /** Authentication the drone sends: type code, pages, data length, signing time. Not verified. */
+    val authType: Int? = null,
+    val authPageCount: Int? = null,
+    val authLengthBytes: Int? = null,
+    val authTimestampEpochSeconds: Long? = null,
     /** [DroneFlightAssessment.Status] name of the latest flight-pattern analysis; null when none was made. */
     val flightStatus: String? = null,
     /** [DroneFlightPattern] name of the pattern the drone is flying now, if any. */
@@ -86,6 +116,36 @@ data class RemoteIdSnapshot(
         }
 
     val hasDronePosition: Boolean get() = droneLatitude != null && droneLongitude != null
+
+    /** IDs other than the displayed one, as (type, ID). */
+    val otherIds: List<Pair<RemoteIdIdType?, String>>
+        get() = allIds.mapNotNull { entry ->
+            val at = entry.indexOf(':')
+            if (at <= 0) return@mapNotNull null
+            val id = entry.substring(at + 1)
+            if (id == uasId) null else RemoteIdIdType.values().firstOrNull { it.name == entry.substring(0, at) } to id
+        }
+
+    /** "Open, class C1" for a drone that declares an EU classification; null otherwise. */
+    val euClassification: String?
+        get() {
+            if (classificationType != RemoteIdCodes.CLASSIFICATION_EU) return null
+            val parts = listOfNotNull(
+                RemoteIdCodes.euCategory(categoryEu), RemoteIdCodes.euClass(classEu)?.let { "class $it" }
+            )
+            return parts.joinToString(", ").ifEmpty { null }
+        }
+
+    /** "Message set signature, 3 pages, 63 bytes"; null when the drone sends no authentication. */
+    val authSummary: String?
+        get() {
+            val type = RemoteIdCodes.authType(authType) ?: return null
+            return listOfNotNull(
+                type,
+                authPageCount?.let { if (it == 1) "1 page" else "$it pages" },
+                authLengthBytes?.let { "$it bytes" }
+            ).joinToString(", ")
+        }
     val hasOperatorPosition: Boolean get() = operatorLatitude != null && operatorLongitude != null
 
     val idTypeEnum: RemoteIdIdType? get() = idType?.let { n -> RemoteIdIdType.values().firstOrNull { it.name == n } }
@@ -123,6 +183,10 @@ data class RemoteIdSnapshot(
         distanceToOperatorM?.let { add("Distance to operator: ${formatDistance(it)}") }
         operatorId?.takeIf { it.isNotBlank() }?.let { add("Operator ID: ${clean(it)}") }
         selfId?.takeIf { it.isNotBlank() }?.let { add("Operator's description: ${clean(it)}") }
+        RemoteIdCodes.horizontalAccuracy(horizontalAccuracyCode)?.let { add("Stated position accuracy: $it") }
+        euClassification?.let { add("EU classification: $it") }
+        if ((areaCount ?: 0) > 1) add("Operating area: $areaCount aircraft" + (areaRadiusM?.takeIf { it > 0 }?.let { " within $it m" } ?: ""))
+        authSummary?.let { add("Authentication message: $it (not verified)") }
         if (transports.isNotEmpty()) add("Received via: ${transportEnums.joinToString { it.displayName }}")
         flightPatternEnum?.let { add("Flight pattern relative to the user: ${it.headline}" + (flightDetail?.let { d -> " ($d)" } ?: "")) }
     }
@@ -138,7 +202,13 @@ data class RemoteIdSnapshot(
             if (rawData == null || !rawData.startsWith(RAW_DATA_PREFIX)) return null
             return try {
                 gson.fromJson(rawData.substring(RAW_DATA_PREFIX.length), RemoteIdSnapshot::class.java)
-                    ?.let { it.copy(transports = nullToEmpty(it.transports), addresses = nullToEmpty(it.addresses)) }
+                    ?.let {
+                        it.copy(
+                            transports = nullToEmpty(it.transports),
+                            addresses = nullToEmpty(it.addresses),
+                            allIds = nullToEmpty(it.allIds)
+                        )
+                    }
             } catch (e: Exception) {
                 null
             }

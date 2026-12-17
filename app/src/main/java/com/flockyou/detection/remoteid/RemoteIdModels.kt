@@ -122,6 +122,12 @@ sealed class RemoteIdMessage {
         val heightM: Double?,
         val horizontalAccuracyCode: Int,
         val verticalAccuracyCode: Int,
+        /** ODID_Vertical_accuracy code of the barometric altitude. */
+        val baroAccuracyCode: Int = 0,
+        /** ODID_Speed_accuracy code. */
+        val speedAccuracyCode: Int = 0,
+        /** Accuracy of [timestampTenths] in tenths of a second (1..15), or null when unknown. */
+        val timestampAccuracyTenths: Int? = null,
         /** Tenths of a second since the last full UTC hour. */
         val timestampTenths: Int?
     ) : RemoteIdMessage() {
@@ -159,11 +165,20 @@ sealed class RemoteIdMessage {
         val operatorId: String
     ) : RemoteIdMessage()
 
-    /** Authentication pages are recognised but their payload is not interpreted. */
+    /**
+     * One page of authentication data. The header of page 0 is read; the signature bytes are
+     * not kept and nothing is verified (the app holds no keys to check them against).
+     */
     data class Authentication(
         override val protocolVersion: Int,
         val authType: Int,
-        val pageNumber: Int
+        val pageNumber: Int,
+        /** Page 0 only: index of the last page, 0..15. */
+        val lastPageIndex: Int? = null,
+        /** Page 0 only: total length of the authentication data in bytes. */
+        val lengthBytes: Int? = null,
+        /** Page 0 only: Unix seconds the data was signed at, or null when not sent. */
+        val timestampEpochSeconds: Long? = null
     ) : RemoteIdMessage()
 }
 
