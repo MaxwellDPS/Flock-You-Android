@@ -30,7 +30,7 @@ import com.flockyou.ui.theme.FlockYouTheme
 
 /**
  * Engine picker. Gemini Nano is offered only when the phone has AICore ([hasAiCore]); without it
- * the choices are Automatic, Gemma (MediaPipe) and rule-based, and nothing is shown as missing.
+ * the choices are Automatic, Gemma (on-device) and rule-based, and nothing is shown as missing.
  * The Automatic choice names the engine actually in use ([aiBackendLabel]).
  */
 @OptIn(ExperimentalMaterial3Api::class)

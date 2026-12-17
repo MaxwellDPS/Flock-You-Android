@@ -79,8 +79,8 @@ class AiBackendPresentationTest {
 
     @Test
     fun `AUTO names the engine in use`() {
-        assertEquals("Automatic: Gemma (on-device, MediaPipe)", aiBackendLabel(LlmEnginePreference.AUTO, mediaPipe, false))
-        assertEquals("Automatic: Gemma (on-device, MediaPipe)", aiBackendLabel(LlmEnginePreference.AUTO, mediaPipe, true))
+        assertEquals("Automatic: Gemma (on-device)", aiBackendLabel(LlmEnginePreference.AUTO, mediaPipe, false))
+        assertEquals("Automatic: Gemma (on-device)", aiBackendLabel(LlmEnginePreference.AUTO, mediaPipe, true))
         assertEquals("Automatic: Gemini Nano", aiBackendLabel(LlmEnginePreference.AUTO, nano, true))
         assertEquals("Automatic: rule-based", aiBackendLabel(LlmEnginePreference.AUTO, rules, true))
         assertEquals("Automatic: rule-based", aiBackendLabel(LlmEnginePreference.AUTO, rules, false))
@@ -116,16 +116,16 @@ class AiBackendPresentationTest {
     @Test
     fun `explicit preferences have fixed labels`() {
         assertEquals("Gemini Nano", aiBackendLabel(LlmEnginePreference.GEMINI_NANO, nano, true))
-        assertEquals("Gemma (on-device, MediaPipe)", aiBackendLabel(LlmEnginePreference.MEDIAPIPE, mediaPipe, false))
-        assertEquals("Gemma (on-device, MediaPipe)", aiBackendLabel(LlmEnginePreference.MEDIAPIPE, null, true))
+        assertEquals("Gemma (on-device)", aiBackendLabel(LlmEnginePreference.MEDIAPIPE, mediaPipe, false))
+        assertEquals("Gemma (on-device)", aiBackendLabel(LlmEnginePreference.MEDIAPIPE, null, true))
         assertEquals("Rule-based", aiBackendLabel(LlmEnginePreference.RULE_BASED, rules, false))
     }
 
     @Test
     fun `Gemini Nano preference without AICore names the engine actually used`() {
-        assertEquals("Gemma (on-device, MediaPipe)", aiBackendLabel(LlmEnginePreference.GEMINI_NANO, mediaPipe, false))
+        assertEquals("Gemma (on-device)", aiBackendLabel(LlmEnginePreference.GEMINI_NANO, mediaPipe, false))
         assertEquals("Rule-based", aiBackendLabel(LlmEnginePreference.GEMINI_NANO, rules, false))
-        assertEquals("Gemma (on-device, MediaPipe)", aiBackendLabel(LlmEnginePreference.GEMINI_NANO, null, false))
+        assertEquals("Gemma (on-device)", aiBackendLabel(LlmEnginePreference.GEMINI_NANO, null, false))
     }
 
     // ---- engine picker helpers ----

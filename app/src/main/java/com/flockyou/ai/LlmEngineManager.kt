@@ -417,33 +417,13 @@ class LlmEngineManager @Inject constructor(
     /**
      * Get list of MediaPipe models ordered by preference (smaller/faster first).
      */
-    private fun getMediaPipeModelsByPreference(): List<AiModel> = listOf(
-        AiModel.GEMMA3_1B,    // Smallest, fastest
-        AiModel.GEMMA_2B_CPU, // CPU optimized
-        AiModel.GEMMA_2B_GPU  // Larger, better quality
-    )
+    private fun getMediaPipeModelsByPreference(): List<AiModel> = AiModel.LOCAL_MODELS_BY_PREFERENCE
 
     /**
      * Find the model file for a given model.
      */
-    private fun findModelFile(modelDir: File, model: AiModel): File? {
-        val extension = AiModel.getFileExtension(model)
-        val primaryFile = File(modelDir, "${model.id}$extension")
-
-        if (primaryFile.exists() && primaryFile.length() > 10_000_000) { // > 10MB
-            return primaryFile
-        }
-
-        // Try alternate extension
-        val alternateExtension = if (extension == ".task") ".bin" else ".task"
-        val alternateFile = File(modelDir, "${model.id}$alternateExtension")
-
-        if (alternateFile.exists() && alternateFile.length() > 10_000_000) {
-            return alternateFile
-        }
-
-        return null
-    }
+    private fun findModelFile(modelDir: File, model: AiModel): File? =
+        AiModel.findLocalFile(modelDir, model, minBytes = 10_000_000) // > 10MB
 
     /**
      * Sync the active engine to the best available one.

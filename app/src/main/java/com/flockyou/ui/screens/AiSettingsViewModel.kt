@@ -130,7 +130,7 @@ class AiSettingsViewModel @Inject constructor(
     /** Google Play services installed. Only then may the UI suggest updating it. */
     val playServicesInstalled: StateFlow<Boolean> = _playServicesInstalled.asStateFlow()
 
-    /** Honest label of the AI backend in use, e.g. "Automatic: Gemma (on-device, MediaPipe)". */
+    /** Honest label of the AI backend in use, e.g. "Automatic: Gemma (on-device)". */
     val backendLabel: StateFlow<String> = combine(aiSettings, activeEngine, hasAiCore) { settings, engine, aiCore ->
         val preference = LlmEnginePreference.entries.find { it.id == settings.preferredEngine }
             ?: LlmEnginePreference.AUTO

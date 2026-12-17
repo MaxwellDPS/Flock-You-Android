@@ -19,7 +19,7 @@ import com.flockyou.data.LlmEnginePreference
 const val PLAY_SERVICES_PACKAGE = "com.google.android.gms"
 
 /** Label of the MediaPipe backend: it runs the downloaded Gemma model. */
-const val BACKEND_LABEL_GEMMA = "Gemma (on-device, MediaPipe)"
+const val BACKEND_LABEL_GEMMA = "Gemma (on-device)"
 const val BACKEND_LABEL_GEMINI_NANO = "Gemini Nano"
 const val BACKEND_LABEL_RULE_BASED = "rule-based"
 const val BACKEND_LABEL_AUTOMATIC = "Automatic"
@@ -73,7 +73,7 @@ internal fun engineFromName(activeEngineName: String?): LlmEngine? {
 /**
  * Short label of the AI backend for settings rows.
  *
- * AUTO names the engine actually in use ("Automatic: Gemma (on-device, MediaPipe)",
+ * AUTO names the engine actually in use ("Automatic: Gemma (on-device)",
  * "Automatic: Gemini Nano", "Automatic: rule-based"), or just "Automatic" while it is unknown.
  * Gemini Nano is never named when [hasAiCore] is false.
  */
@@ -120,5 +120,5 @@ fun offeredEnginePreferences(hasAiCore: Boolean): List<LlmEnginePreference> =
 
 /** Order the AUTO engine tries engines in, as shown to the user. */
 fun autoEngineOrderText(hasAiCore: Boolean): String =
-    if (hasAiCore) "Will try: Gemini Nano, then Gemma (MediaPipe), then rule-based"
-    else "Will try: Gemma (MediaPipe), then rule-based"
+    if (hasAiCore) "Will try: Gemini Nano, then Gemma (on-device), then rule-based"
+    else "Will try: Gemma (on-device), then rule-based"

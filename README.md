@@ -52,7 +52,7 @@ Per-protocol details: [docs/detections](docs/detections/README.md).
 - **Quiet trackers**: optionally silence ordinary nearby AirTags/Tiles/SmartTags; ones that follow you or rate HIGH still alert
 - **Tracker locate**: signal gauge, play-sound on supported tags
 - **Drone Remote ID**: decodes ASTM F3411 broadcasts, live drone map, flight replay, approach/circling/following alerts
-- **On-device AI analysis** (optional): Gemini Nano or a downloaded Gemma model via MediaPipe; rule-based analysis when neither is available
+- **On-device AI analysis** (optional): Gemini Nano, or a downloaded Gemma model run by MediaPipe (`.task`) or LiteRT-LM (`.litertlm`, the AI Edge Gallery format); rule-based analysis when neither is available
 - **Place baselines**: learns what is normal at a place and silences it (never for critical, cellular or behavioural detections)
 - **Device integrity**: stalkerware audit, mic/camera in-use monitor, USB findings, 2G exposure
 - **Bug sweep**: magnetometer sweep and camera IR-LED spotter
@@ -99,7 +99,7 @@ apksigner verify --print-certs FlockYou-sideload-v<version>.apk   # compare with
 gh attestation verify FlockYou-sideload-v<version>.apk --owner MaxwellDPS
 ```
 
-**From source** (JDK 17, Android SDK 34):
+**From source** (JDK 21, Android SDK 34):
 
 ```bash
 git clone https://github.com/MaxwellDPS/Flock-You-Android.git

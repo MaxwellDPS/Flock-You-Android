@@ -349,7 +349,7 @@ private fun ImportModelDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)) {
                 Text(
-                    text = "Download a .task or .bin model file, then select it here to import.",
+                    text = "Download a .task, .bin or .litertlm model file, then select the matching model here to import it.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

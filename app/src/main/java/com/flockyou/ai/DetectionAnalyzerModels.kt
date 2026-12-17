@@ -551,10 +551,7 @@ suspend fun DetectionAnalyzer.getDownloadedModelIds(): Set<String> = withContext
     // Check for downloaded MediaPipe models
     val modelDir = context.getDir("ai_models", Context.MODE_PRIVATE)
     AiModel.entries.filter { it.modelFormat == ModelFormat.TASK }.forEach { model ->
-        val taskFile = File(modelDir, "${model.id}.task")
-        val binFile = File(modelDir, "${model.id}.bin")
-        if ((taskFile.exists() && taskFile.length() > MIN_MODEL_FILE_BYTES) ||
-            (binFile.exists() && binFile.length() > MIN_MODEL_FILE_BYTES)) {
+        if (AiModel.findLocalFile(modelDir, model, MIN_MODEL_FILE_BYTES) != null) {
             downloadedModels.add(model.id)
         }
     }
@@ -576,14 +573,7 @@ fun DetectionAnalyzer.getModelStorageInfo(modelId: String): String? {
         }
         ModelFormat.TASK -> {
             val modelDir = context.getDir("ai_models", Context.MODE_PRIVATE)
-            val taskFile = File(modelDir, "${model.id}.task")
-            val binFile = File(modelDir, "${model.id}.bin")
-
-            val file = when {
-                taskFile.exists() -> taskFile
-                binFile.exists() -> binFile
-                else -> return null
-            }
+            val file = AiModel.findLocalFile(modelDir, model, minBytes = -1) ?: return null
 
             val sizeMb = file.length() / (1024 * 1024)
             return "$sizeMb MB"
@@ -601,6 +591,8 @@ suspend fun DetectionAnalyzer.deleteModel(): Boolean = withContext(Dispatchers.I
 
         val modelDir = context.getDir("ai_models", Context.MODE_PRIVATE)
         modelDir.listFiles()?.forEach { it.delete() }
+        // Compiled-model cache of the LiteRT-LM runtime (LocalLlmRuntimes); model data only
+        File(context.cacheDir, "litertlm_cache").deleteRecursively()
 
         aiSettingsRepository.setModelDownloaded(false, 0)
         aiSettingsRepository.setSelectedModel("rule-based")
