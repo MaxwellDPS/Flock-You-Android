@@ -53,5 +53,8 @@ data class CellularDetectionContext(
     val cellSeenCount: Int? = null,
 
     // Recent radio generations, oldest first (e.g. 4G, 2G)
-    val generationChain: List<String>? = null
+    val generationChain: List<String>? = null,
+
+    // Downgrades to 2G: state of / way to the system "Allow 2G" setting (TwoGGuidance)
+    val twoGGuidance: String? = null
 )

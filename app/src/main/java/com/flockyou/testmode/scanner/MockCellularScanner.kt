@@ -55,6 +55,10 @@ class MockCellularScanner(
     private val _anomalies = MutableSharedFlow<List<CellularAnomaly>>(replay = 1, extraBufferCapacity = 10)
     override val anomalies: Flow<List<CellularAnomaly>> = _anomalies.asSharedFlow()
 
+    /** The scenario's cell, once per emission, for [CellularTestFeed] (signal jittered when variation is on). */
+    private val _states = MutableSharedFlow<MockCellularState>(replay = 0, extraBufferCapacity = 10)
+    val states: Flow<MockCellularState> = _states.asSharedFlow()
+
     // Mock state
     private var mockState: MockCellularState? = null
     private val detectedAnomalies = mutableListOf<CellularAnomaly>()
@@ -197,6 +201,9 @@ class MockCellularScanner(
 
         // Emit current anomalies
         _anomalies.emit(synchronized(detectedAnomalies) { detectedAnomalies.toList() })
+
+        // The cell itself, for the replay into the production monitor (CellularTestFeed)
+        _states.emit(state.copy(signalStrength = variation.cellularDbm(state.signalStrength)))
     }
 
     private fun analyzeMockCellForAnomalies(state: MockCellularState) {

@@ -55,6 +55,8 @@ enum class CellularPattern(val displayName: String, val description: String, val
     UNKNOWN_CELL_TOWER("Unknown Cell Tower", "Untrusted cell: unknown where the area is known, reached without moving, or faster than you could have travelled", true),
     NEIGHBOUR_LIST_COLLAPSE("Neighbour Cells Disappeared", "Phone normally sees nearby cells but now reports none while its cell is strong. Weak hint; can be normal next to a tower or indoors", true),
     TIMING_ADVANCE_NEAR_ZERO("Cell Unusually Close", "Strong 4G cell this phone does not know reports a distance near zero. Weak hint; can be normal indoors or with a small cell nearby", true),
+    CELL_NEIGHBOURHOOD_ANOMALY("Cell Does Not Fit This Place", "At a place this phone has learned: a serving cell that is not in its record of the place, a known radio identity with a different cell ID, or only 2G where 4G/5G was normal. Learned in memory, needs location", true),
+    TIMING_ADVANCE_MISMATCH("Cell Distance Changed", "A cell reports a distance (timing advance) far from its own earlier readings at the same spot. Weak hint; needs location and an active connection", true),
     // Shannon SDM modem-level patterns (OEM only, requires /dev/umts_dm0 access)
     SDM_NULL_CIPHER("SDM Null Cipher", "Modem-level: the network switched encryption or integrity protection off", true),
     SDM_IMSI_PAGING("SDM Identity Request", "Modem-level: the network asked for the IMSI, or for the IMEI before encryption", true),
@@ -195,8 +197,9 @@ data class CellularThresholds(
     val rapidSwitchCountStationary: Int = 3,      // Max switches/min while stationary
     val rapidSwitchCountMoving: Int = 8,          // Max switches/min while moving
     val trustedCellThreshold: Int = 5,            // Times seen before cell is trusted
-    val minAnomalyIntervalMs: Long = 60000L,      // Min time between same anomaly
-    val movementSpeedThreshold: Float = 0.0005f   // Movement detection threshold
+    val minAnomalyIntervalMs: Long = 60000L       // Min time between same anomaly
+    // movementSpeedThreshold was removed: it was never stored, shown or read. Movement is
+    // decided from the speed between location fixes (CellularMonitor.MovementType).
 )
 
 /**

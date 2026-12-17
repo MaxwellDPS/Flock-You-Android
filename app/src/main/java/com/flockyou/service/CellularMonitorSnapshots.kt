@@ -40,10 +40,11 @@ internal fun CellularMonitor.extractCellSnapshot(cellInfoList: List<CellInfo>): 
     val registeredCells = cellInfoList.filter { it.isRegistered }
     if (registeredCells.isEmpty()) return null
 
-    // On dual-SIM devices allCellInfo lists the serving cell of every SIM. Stick to the
-    // cells of the default subscription's operator, otherwise the "serving cell" flips
-    // between SIMs and produces phantom cell and operator changes.
-    val defaultPlmn = try { telephonyManager.networkOperator } catch (e: Exception) { null }
+    // Each SIM has its own watcher (CellularMonitorSubscriptions.kt) and its own list. A
+    // combined list (getAllCellInfo, or a device that delivers it to every callback) holds
+    // the serving cell of every SIM: keep to the cells of this SIM's operator, otherwise the
+    // "serving cell" flips between SIMs and produces phantom cell and operator changes.
+    val defaultPlmn = try { simTelephony.networkOperator } catch (e: Exception) { null }
     val candidates = if (!defaultPlmn.isNullOrEmpty()) {
         registeredCells.filter { cellPlmn(it) == defaultPlmn }.ifEmpty { registeredCells }
     } else registeredCells
@@ -159,7 +160,9 @@ internal fun CellularMonitor.extractCellSnapshot(cellInfoList: List<CellInfo>): 
         timingAdvance = radio.timingAdvance,
         cellInfoAgeMs = radio.infoAgeMs,
         pci = servingRadio?.let { it.pci ?: it.psc },
-        arfcn = servingRadio?.arfcn
+        arfcn = servingRadio?.arfcn,
+        neighbours = radio.neighbours,
+        timingAdvanceDistance = radio.timingAdvanceDistance
     )
 }
 
@@ -238,14 +241,14 @@ internal fun CellularMonitor.updateCellStatus(snapshot: CellSnapshot) {
         tac = snapshot.tac,
         mcc = snapshot.mcc,
         mnc = snapshot.mnc,
-        operator = telephonyManager.networkOperatorName,
+        operator = simTelephony.networkOperatorName,
         networkType = getNetworkTypeName(effectiveNetworkType),
         networkGeneration = genName,
         signalStrength = snapshot.signalStrength,
         signalBars = signalBars,
         isTrustedCell = trustScore >= CellTrust.TRUSTED_SCORE,
         trustScore = trustScore,
-        isRoaming = telephonyManager.isNetworkRoaming,
+        isRoaming = simTelephony.isNetworkRoaming,
         latitude = snapshot.latitude,
         longitude = snapshot.longitude,
         pci = radio?.pci ?: radio?.psc,
@@ -333,7 +336,7 @@ internal fun CellularMonitor.updateSeenCellTower(snapshot: CellSnapshot) {
         addTimelineEvent(
             type = CellularEventType.NEW_CELL_DISCOVERED,
             title = "New Cell Tower",
-            description = "Cell $cellId (${getNetworkTypeName(effectiveNetworkType)}) - ${telephonyManager.networkOperatorName ?: "Unknown operator"}",
+            description = "Cell $cellId (${getNetworkTypeName(effectiveNetworkType)}) - ${simTelephony.networkOperatorName ?: "Unknown operator"}",
             cellId = cellId,
             networkType = getNetworkTypeName(effectiveNetworkType),
             signalStrength = snapshot.signalStrength
@@ -345,7 +348,7 @@ internal fun CellularMonitor.updateSeenCellTower(snapshot: CellSnapshot) {
             tac = snapshot.tac,
             mcc = snapshot.mcc,
             mnc = snapshot.mnc,
-            operator = telephonyManager.networkOperatorName,
+            operator = simTelephony.networkOperatorName,
             networkType = getNetworkTypeName(effectiveNetworkType),
             networkGeneration = genName,
             firstSeen = System.currentTimeMillis(),

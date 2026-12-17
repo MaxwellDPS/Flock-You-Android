@@ -130,7 +130,7 @@ internal fun CellularMonitor.countTrustSighting(snapshot: CellSnapshot, previous
         trusted.lastCountedAt = elapsedNow
     }
     trusted.lastSeen = wallNow
-    trusted.operator = telephonyManager.networkOperatorName
+    trusted.operator = simTelephony.networkOperatorName
     trusted.networkType = getNetworkTypeName(snapshot.networkType)
     snapshot.latitude?.let { lat ->
         snapshot.longitude?.let { lon ->
