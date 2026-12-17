@@ -153,7 +153,8 @@ private fun getCriticalSummary(detection: Detection): String {
         DeviceType.STINGRAY_IMSI -> "Cell site simulator detected - can intercept calls and track phones."
         DeviceType.SHOTSPOTTER -> "ShotSpotter acoustic sensor - monitors audio for gunfire detection."
         DeviceType.FACIAL_RECOGNITION -> "Facial recognition system - capturing and analyzing faces."
-        else -> "Active surveillance system capable of capturing audio, video, or communications."
+        // Generic wording: the type is a rating from signals, not an identified device
+        else -> "Strong signs of ${detection.deviceType.displayName}. The reasons are listed below; they are evidence, not proof."
     }
 }
 
@@ -168,7 +169,7 @@ private fun getHighThreatSummary(detection: Detection): String {
         DeviceType.SURVEILLANCE_AIRCRAFT -> "Aircraft on your watch list" +
             (if (detection.detectionMethod == DetectionMethod.ADSB_WATCH_LIST_ORBIT) " and circling over you" else "") +
             ". ADS-B can be faked: an indication, not proof."
-        else -> "${detection.deviceType.displayName} confirmed. Recording or monitoring likely active."
+        else -> "${detection.deviceType.displayName} likely, not confirmed. The reasons are listed below."
     }
 }
 
@@ -184,7 +185,7 @@ private fun getMediumThreatSummary(detection: Detection): String {
         DetectionMethod.WIFI_FOLLOWING -> "This network has appeared at multiple locations you've visited."
         DetectionMethod.TRACKER_FOLLOWING -> "Bluetooth tracker detected multiple times - may be following you."
         DetectionMethod.CELL_ENCRYPTION_DOWNGRADE -> "Your phone dropped to 2G (cipher unknown) - 2G calls and SMS can be intercepted."
-        else -> "${detection.deviceType.displayName} - monitoring capabilities unconfirmed."
+        else -> "${detection.deviceType.displayName} possible. The evidence is limited."
     }
 }
 

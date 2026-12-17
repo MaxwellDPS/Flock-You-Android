@@ -57,7 +57,8 @@ import com.flockyou.ui.theme.FlockTheme
 internal enum class FpVerdict(val text: String) {
     LIKELY_FP("Likely false positive"),
     POSSIBLY_FP("Possibly false positive"),
-    LIKELY_GENUINE("Likely genuine threat")
+    // "No sign" and not "genuine": a low score only means no benign explanation was found
+    LIKELY_GENUINE("No sign of a false positive")
 }
 
 internal fun fpVerdict(fpScore: Float): FpVerdict {

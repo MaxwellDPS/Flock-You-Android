@@ -180,8 +180,8 @@ class DetectionRowModelTest {
 
     @Test
     fun `subtitle severity sentences`() {
-        assertEquals("Active surveillance detected nearby", detectionRowSubtitle(detection(level = ThreatLevel.CRITICAL)))
-        assertEquals("Surveillance device confirmed", detectionRowSubtitle(detection(level = ThreatLevel.HIGH)))
+        assertEquals("Very strong signs of surveillance or tracking", detectionRowSubtitle(detection(level = ThreatLevel.CRITICAL)))
+        assertEquals("Strong signs of surveillance or tracking", detectionRowSubtitle(detection(level = ThreatLevel.HIGH)))
         assertEquals("Possible surveillance equipment", detectionRowSubtitle(detection(level = ThreatLevel.MEDIUM)))
     }
 

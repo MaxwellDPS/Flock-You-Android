@@ -662,7 +662,7 @@ class FalsePositiveAnalyzer @Inject constructor(
                 isFalsePositive = false,
                 confidence = 0f,
                 confidenceLevel = FpConfidenceLevel.NONE,
-                primaryReason = "Known surveillance device - always shown",
+                primaryReason = "Not checked for false positives: this device type or threat level is always shown",
                 allReasons = emptyList(),
                 bannerMessage = null,
                 analysisMethod = FpAnalysisMethod.RULE_BASED
@@ -736,7 +736,7 @@ class FalsePositiveAnalyzer @Inject constructor(
                 confidence >= LOW_CONFIDENCE_FP_THRESHOLD -> FpConfidenceLevel.LOW
                 else -> FpConfidenceLevel.NONE
             },
-            primaryReason = reasons.maxByOrNull { it.weight }?.description ?: "No false positive indicators",
+            primaryReason = reasons.maxByOrNull { it.weight }?.description ?: "No benign explanation found",
             allReasons = reasons,
             bannerMessage = if (isFp) buildBannerMessage(reasons, detection) else null,
             analysisMethod = FpAnalysisMethod.RULE_BASED

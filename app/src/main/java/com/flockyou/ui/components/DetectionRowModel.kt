@@ -215,8 +215,8 @@ fun detectionRowSubtitle(detection: Detection): String {
         // Aircraft: which signal, never "confirmed" (ADS-B is unauthenticated)
         com.flockyou.adsb.detect.AircraftDetectionText.rowSubtitle(detection) != null ->
             com.flockyou.adsb.detect.AircraftDetectionText.rowSubtitle(detection)!!
-        severity == ThreatLevel.CRITICAL.severity -> "Active surveillance detected nearby"
-        severity == ThreatLevel.HIGH.severity -> "Surveillance device confirmed"
+        severity == ThreatLevel.CRITICAL.severity -> "Very strong signs of surveillance or tracking"
+        severity == ThreatLevel.HIGH.severity -> "Strong signs of surveillance or tracking"
         severity == ThreatLevel.MEDIUM.severity -> "Possible surveillance equipment"
         detection.isActive -> "Currently active nearby"
         detection.seenCount > 3 -> "Seen ${detection.seenCount} times in this area"
