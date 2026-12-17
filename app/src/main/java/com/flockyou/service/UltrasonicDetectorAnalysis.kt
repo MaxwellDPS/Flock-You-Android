@@ -256,6 +256,10 @@ internal object UltrasonicBeaconLogic {
             risk.add("${beacon.modulation.label}: ${beacon.toneFrequenciesHz.joinToString(", ")} Hz")
         }
         score = score.coerceAtMost(79f)
+        // Toneless energy stays below the reporting threshold however often it recurs
+        // (a fan, a hiss): persistence is evidence of a beacon only for a tone. Being
+        // heard at several places still counts, below.
+        if (wideband) score = score.coerceAtMost(TRACKING_LIKELIHOOD_LOW - 1f)
         if (following) {
             score += 35f
             risk.add("Same carrier heard at $locations separate places")

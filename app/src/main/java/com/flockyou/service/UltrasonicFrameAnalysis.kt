@@ -105,6 +105,10 @@ object UltrasonicFrameAnalysis {
     private const val SWEEP_MIN_STEPS = 3
     private const val SWEEP_MIN_SHARE = 0.7
     private const val SWEEP_MIN_RANGE_HZ = 200
+    // A sweep is one moving peak: the buckets on in a frame lie next to each other. Noise
+    // lights buckets across the band at once, and its strongest bin hops at random, which
+    // by chance moves "mostly one way" in a short burst about one time in seven.
+    private const val SWEEP_MAX_FRAME_SPAN_HZ = 500
     // Wideband: mostly non-tonal with several buckets on together
     private const val WIDEBAND_MAX_TONAL_FRACTION = 0.5f
     private const val WIDEBAND_MIN_CONCURRENT = 3.0
@@ -303,18 +307,25 @@ object UltrasonicFrameAnalysis {
         val dominant = arrayOfNulls<FramePeak>(n)
         var coActiveFrames = 0
         var concurrentSum = 0
+        // Distance between the lowest and highest bucket on in each active frame (Hz)
+        val frameSpans = ArrayList<Int>()
         for (i in 0 until n) {
             var best: FramePeak? = null
             var on = 0
+            var lowest = Int.MAX_VALUE
+            var highest = Int.MIN_VALUE
             for (track in memberTracks) {
                 val peak = track[i] ?: continue
                 on++
+                if (peak.bucketHz < lowest) lowest = peak.bucketHz
+                if (peak.bucketHz > highest) highest = peak.bucketHz
                 val currentBest = best
                 if (currentBest == null || peak.amplitudeDb > currentBest.amplitudeDb) best = peak
             }
             dominant[i] = best
             if (on >= 2) coActiveFrames++
             concurrentSum += on
+            if (on > 0) frameSpans.add(highest - lowest)
         }
         val activeIndices = (0 until n).filter { dominant[it] != null }
         val activePeaks = activeIndices.mapNotNull { dominant[it] }
@@ -349,7 +360,8 @@ object UltrasonicFrameAnalysis {
         var modulation = Modulation.NONE
         var sweepRate: Double? = null
         if (tones.size >= 2) {
-            val sweep = measureSweepRate(activeIndices, activePeaks, frameMs)
+            val narrowPerFrame = (medianOf(frameSpans) ?: 0.0) <= SWEEP_MAX_FRAME_SPAN_HZ
+            val sweep = if (narrowPerFrame) measureSweepRate(activeIndices, activePeaks, frameMs) else null
             val averageConcurrent = concurrentSum.toDouble() / activeFrames
             var switches = 0
             for (k in 0 until activeIndices.size - 1) {

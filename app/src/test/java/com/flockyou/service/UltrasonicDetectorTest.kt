@@ -193,11 +193,16 @@ class UltrasonicDetectorTest {
         for (i in 2 * 48_000 until 4 * 48_000) {
             audio[i] = (random.nextGaussian() * 2_500.0).toInt().coerceIn(-32768, 32767).toShort()
         }
-        val beacon = merged(heard(scan(audio)).single())
-        val analysis = analysisOf(beacon)
-        assertTrue(analysis.isLikelyAmbientNoise)
-        assertFalse(analysis.isFrequencyStable)
-        val decision = UltrasonicBeaconLogic.decide(beacon, analysis)
+        val noise = heard(scan(audio)).single()
+        assertEquals(Modulation.WIDEBAND, noise.modulation)
+        var beacon = merged(noise)
+        assertTrue(analysisOf(beacon).isLikelyAmbientNoise)
+        assertFalse(analysisOf(beacon).isFrequencyStable)
+        assertTrue(UltrasonicBeaconLogic.decide(beacon, analysisOf(beacon)).reports.isEmpty())
+        // However often it comes back, toneless energy is never reported
+        repeat(6) { i -> beacon = merged(noise, beacon, t0 + (i + 1) * 20_000L) }
+        assertTrue(beacon.confirmed)
+        val decision = UltrasonicBeaconLogic.decide(beacon, analysisOf(beacon))
         assertTrue(decision.reports.isEmpty())
         assertEquals(Hold.LOW_LIKELIHOOD, decision.hold)
     }
