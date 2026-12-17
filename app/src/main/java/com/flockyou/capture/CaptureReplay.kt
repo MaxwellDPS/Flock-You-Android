@@ -153,7 +153,9 @@ object CaptureContexts {
         timestamp = timestamp,
         latitude = latitude,
         longitude = longitude,
-        fastPairServiceData = event.fastPairServiceData
+        fastPairServiceData = event.fastPairServiceData,
+        // Only an unredacted capture holds the payload the service data is read from
+        serviceData16 = com.flockyou.detection.handler.BleDetectionHandler.serviceData16FromRawHex(event.rawHex)
     )
 
     fun wifiContext(

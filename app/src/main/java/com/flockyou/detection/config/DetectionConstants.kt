@@ -57,7 +57,7 @@ object DetectionConstants {
          * (bitbucket.org/bluetooth-SIG/public: assigned_numbers/company_identifiers/
          * company_identifiers.yaml, checked 2026-12-09). The value used before, 0x00C7, is
          * assigned to Quuppa Oy (indoor positioning tags), not Tile. Tile's member service
-         * UUIDs in the same registry are 0xFEED, 0xFEEC, 0xFD84 and 0xFD83.
+         * UUIDs in the same registry are 0xFEED, 0xFEEC and 0xFD84 (0xFD83 is another company's).
          */
         const val MANUFACTURER_ID_TILE = 0x067C
 

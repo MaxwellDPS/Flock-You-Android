@@ -376,7 +376,10 @@ class DetectionBatcher @Inject constructor() {
         return when (method) {
             // BLE Methods
             DetectionMethod.BLE_DEVICE_NAME, DetectionMethod.BLE_SERVICE_UUID,
-            DetectionMethod.RAVEN_SERVICE_UUID -> "BLE"
+            DetectionMethod.RAVEN_SERVICE_UUID,
+            // The Axon rate burst (stored as BLE_SERVICE_UUID before it had its own method)
+            // and beacon frames are read from Bluetooth adverts like the three above
+            DetectionMethod.AXON_SIGNAL_ACTIVATION, DetectionMethod.RETAIL_BEACON_DETECTED -> "BLE"
 
             // WiFi Methods
             DetectionMethod.SSID_PATTERN, DetectionMethod.BEACON_FRAME,
