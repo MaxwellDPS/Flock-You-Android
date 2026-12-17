@@ -674,7 +674,7 @@ h1, h2, h3, p { margin: 0; }
 <header class="ds-head">
 <p class="ds-group">Patterns</p>
 <h1>Screen pattern: aircraft watch lists</h1>
-<p class="ds-desc">Built (ui/screens/settings/AdsbWatchListScreen.kt; docs/ADSB_RECEIVER.md, phase 4). Settings &amp;gt; Aircraft receiver &amp;gt; Watch lists. A watch list is a signature pack whose entries are aircraft addresses (icao_address, docs/SIGNATURE_PACKS.md), imported from a file and verified against the trusted publisher keys like every pack. Built from SettingsGroup, StatusChip, EmptyStateView and ConfirmDialog. All names, addresses and fingerprints here are made up.</p>
+<p class="ds-desc">Built (ui/screens/settings/AdsbWatchListScreen.kt; docs/ADSB_RECEIVER.md, phase 4). Settings &amp;gt; Aircraft receiver &amp;gt; Watch lists. A watch list is a signature pack whose entries are aircraft addresses (icao_address, docs/SIGNATURE_PACKS.md), imported from a file and verified against the trusted publisher keys like every pack. Above the imported lists, the built-in law-enforcement list (ui/screens/settings/AdsbLeRegistryCard.kt): its source, date and size, read from the header of assets/le_aircraft.csv, and what it misses. Built from SettingsGroup, StatusChip, EmptyStateView and ConfirmDialog. All names, addresses and fingerprints here are made up.</p>
 </header>
 <main class="ds-pair">
 <section class="ds-panel theme-dark" aria-label="Dark theme">
@@ -684,6 +684,15 @@ h1, h2, h3, p { margin: 0; }
   <div class="appbar nav"><span class="icon-btn" role="img" aria-label="Back"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M20 11H7.830l5.590-5.590L12 4l-8 8 8 8 1.410-1.410L7.830 13H20v-2z"/></svg></span><span class="grow">Watch lists</span></div>
   <div class="screen" style="gap:var(--fy-space-md)">
     <div class="t-body-medium muted">An aircraft whose address is on a list you imported is flagged when the receiver hears it. Lists are files you choose; nothing is downloaded or looked up online.</div>
+    <div class="card pad stack">
+      <div class="row" style="align-items:center;gap:var(--fy-space-md)">
+        <span class="row" style="color:var(--fy-primary)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 1 3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4z"/></svg></span>
+        <div class="grow t-title-small">Law-enforcement aircraft (built in)</div>
+      </div>
+      <div class="row wrap" style="gap:var(--fy-space-xs)"><span class="chip tone-active">Built in</span><span class="chip tone-inactive">US only</span><span class="chip tone-info">1,383 aircraft &middot; FAA registry, 2026-12-17</span></div>
+      <div class="t-body-small">Aircraft registered to US police, sheriff, state patrol and federal law-enforcement agencies, picked out of the public FAA aircraft registry by the registrant's name. Built into the app: nothing is downloaded or looked up online. A match is rated Medium, High when the aircraft also circles over you or flies a speed-enforcement pattern.</div>
+      <div class="t-body-small muted">US registrations only. Aircraft registered to a city or state in general, or to a front company, are not on it, and the broadcast address can be faked. Its switch is with the other aircraft detections in the RF detection settings.</div>
+    </div>
     <div class="row between wrap"><div class="section-header" style="margin:0">Imported lists</div><span class="btn filled"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg>Import watch list</span></div>
     <div class="card pad stack">
       <div class="row" style="align-items:flex-start;gap:var(--fy-space-md)">
@@ -692,7 +701,7 @@ h1, h2, h3, p { margin: 0; }
         <span class="switch on" role="switch" aria-checked="true" aria-label="Use Example surveillance aircraft"></span>
       </div>
       <div class="row wrap" style="gap:var(--fy-space-xs)"><span class="chip tone-warning"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z"/></svg>Surveillance list</span><span class="chip tone-active"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 1 3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4z"/></svg>Verified &middot; Example key</span><span class="chip tone-info">412 aircraft</span></div>
-      <div class="t-body-small muted">A match is rated High. Circling over you as well stays High.</div>
+      <div class="t-body-small muted">A match is rated High. Circling over you or a speed-enforcement pattern as well stays High.</div>
       <div class="row" style="gap:var(--fy-space-sm)"><span class="btn text">View aircraft</span><span class="btn text danger"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 19c0 1.100.9 2 2 2h8c1.100 0 2-.9 2-2V7H6v12zM19 4h-3.500l-1-1h-5l-1 1H5v2h14V4z"/></svg>Remove</span></div>
     </div>
     <div class="card pad stack">
@@ -702,7 +711,7 @@ h1, h2, h3, p { margin: 0; }
         <span class="switch on" role="switch" aria-checked="true" aria-label="Use Club aircraft"></span>
       </div>
       <div class="row wrap" style="gap:var(--fy-space-xs)"><span class="chip tone-inactive">Other list</span><span class="chip tone-warning"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z"/></svg>Unverified</span><span class="chip tone-info">12 aircraft</span></div>
-      <div class="t-body-small muted">A match is rated Medium, High when the aircraft also circles over you.</div>
+      <div class="t-body-small muted">A match is rated Medium, High when the aircraft also circles over you or flies a speed-enforcement pattern.</div>
       <div class="row" style="gap:var(--fy-space-sm)"><span class="btn text">View aircraft</span><span class="btn text danger"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 19c0 1.100.9 2 2 2h8c1.100 0 2-.9 2-2V7H6v12zM19 4h-3.500l-1-1h-5l-1 1H5v2h14V4z"/></svg>Remove</span></div>
     </div>
     <div class="row" style="align-items:flex-start;gap:var(--fy-space-sm)"><span class="muted row"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M11 7h2v2h-2zm0 4h2v6h-2zm1-9C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z"/></svg></span><div class="t-body-small muted grow">ADS-B is not authenticated. Any transmitter can send an address that is on your list, so a match is an indication, not proof.</div></div>
@@ -712,7 +721,7 @@ h1, h2, h3, p { margin: 0; }
   </div>
 </div>
 <p class="ds-label">No list imported yet - the page says what still works without one</p>
-<div class="card"><div class="state"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M21 16v-2l-8-5V3.5c0-.83-.67-1.5-1.5-1.5S10 2.67 10 3.5V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5l8 2.5z"/></svg><div class="title">No watch lists</div><div class="message">Aircraft are flagged only when they circle over you. Import a list of aircraft addresses to also flag the aircraft on it.</div><span class="btn filled"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg>Import watch list</span></div></div>
+<div class="card"><div class="state"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M21 16v-2l-8-5V3.5c0-.83-.67-1.5-1.5-1.5S10 2.67 10 3.5V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5l8 2.5z"/></svg><div class="title">No watch lists</div><div class="message">Without a list, aircraft are flagged by the built-in law-enforcement list and by how they fly (circling over you, speed-enforcement passes). Import a list of aircraft addresses to also flag the aircraft on it.</div><span class="btn filled"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg>Import watch list</span></div></div>
 <p class="ds-label">Import - verified surveillance list (one tap)</p>
 <div class="scrim"><div class="dialog has-icon"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 1 3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4z"/></svg><div class="title">Import watch list?</div><div class="message">
   <div class="t-title-small" style="color:var(--fy-on-surface)">Example surveillance aircraft</div>
@@ -771,6 +780,15 @@ h1, h2, h3, p { margin: 0; }
   <div class="appbar nav"><span class="icon-btn" role="img" aria-label="Back"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M20 11H7.830l5.590-5.590L12 4l-8 8 8 8 1.410-1.410L7.830 13H20v-2z"/></svg></span><span class="grow">Watch lists</span></div>
   <div class="screen" style="gap:var(--fy-space-md)">
     <div class="t-body-medium muted">An aircraft whose address is on a list you imported is flagged when the receiver hears it. Lists are files you choose; nothing is downloaded or looked up online.</div>
+    <div class="card pad stack">
+      <div class="row" style="align-items:center;gap:var(--fy-space-md)">
+        <span class="row" style="color:var(--fy-primary)"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 1 3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4z"/></svg></span>
+        <div class="grow t-title-small">Law-enforcement aircraft (built in)</div>
+      </div>
+      <div class="row wrap" style="gap:var(--fy-space-xs)"><span class="chip tone-active">Built in</span><span class="chip tone-inactive">US only</span><span class="chip tone-info">1,383 aircraft &middot; FAA registry, 2026-12-17</span></div>
+      <div class="t-body-small">Aircraft registered to US police, sheriff, state patrol and federal law-enforcement agencies, picked out of the public FAA aircraft registry by the registrant's name. Built into the app: nothing is downloaded or looked up online. A match is rated Medium, High when the aircraft also circles over you or flies a speed-enforcement pattern.</div>
+      <div class="t-body-small muted">US registrations only. Aircraft registered to a city or state in general, or to a front company, are not on it, and the broadcast address can be faked. Its switch is with the other aircraft detections in the RF detection settings.</div>
+    </div>
     <div class="row between wrap"><div class="section-header" style="margin:0">Imported lists</div><span class="btn filled"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg>Import watch list</span></div>
     <div class="card pad stack">
       <div class="row" style="align-items:flex-start;gap:var(--fy-space-md)">
@@ -779,7 +797,7 @@ h1, h2, h3, p { margin: 0; }
         <span class="switch on" role="switch" aria-checked="true" aria-label="Use Example surveillance aircraft"></span>
       </div>
       <div class="row wrap" style="gap:var(--fy-space-xs)"><span class="chip tone-warning"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z"/></svg>Surveillance list</span><span class="chip tone-active"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 1 3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4z"/></svg>Verified &middot; Example key</span><span class="chip tone-info">412 aircraft</span></div>
-      <div class="t-body-small muted">A match is rated High. Circling over you as well stays High.</div>
+      <div class="t-body-small muted">A match is rated High. Circling over you or a speed-enforcement pattern as well stays High.</div>
       <div class="row" style="gap:var(--fy-space-sm)"><span class="btn text">View aircraft</span><span class="btn text danger"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 19c0 1.100.9 2 2 2h8c1.100 0 2-.9 2-2V7H6v12zM19 4h-3.500l-1-1h-5l-1 1H5v2h14V4z"/></svg>Remove</span></div>
     </div>
     <div class="card pad stack">
@@ -789,7 +807,7 @@ h1, h2, h3, p { margin: 0; }
         <span class="switch on" role="switch" aria-checked="true" aria-label="Use Club aircraft"></span>
       </div>
       <div class="row wrap" style="gap:var(--fy-space-xs)"><span class="chip tone-inactive">Other list</span><span class="chip tone-warning"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z"/></svg>Unverified</span><span class="chip tone-info">12 aircraft</span></div>
-      <div class="t-body-small muted">A match is rated Medium, High when the aircraft also circles over you.</div>
+      <div class="t-body-small muted">A match is rated Medium, High when the aircraft also circles over you or flies a speed-enforcement pattern.</div>
       <div class="row" style="gap:var(--fy-space-sm)"><span class="btn text">View aircraft</span><span class="btn text danger"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 19c0 1.100.9 2 2 2h8c1.100 0 2-.9 2-2V7H6v12zM19 4h-3.500l-1-1h-5l-1 1H5v2h14V4z"/></svg>Remove</span></div>
     </div>
     <div class="row" style="align-items:flex-start;gap:var(--fy-space-sm)"><span class="muted row"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M11 7h2v2h-2zm0 4h2v6h-2zm1-9C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z"/></svg></span><div class="t-body-small muted grow">ADS-B is not authenticated. Any transmitter can send an address that is on your list, so a match is an indication, not proof.</div></div>
@@ -799,7 +817,7 @@ h1, h2, h3, p { margin: 0; }
   </div>
 </div>
 <p class="ds-label">No list imported yet - the page says what still works without one</p>
-<div class="card"><div class="state"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M21 16v-2l-8-5V3.5c0-.83-.67-1.5-1.5-1.5S10 2.67 10 3.5V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5l8 2.5z"/></svg><div class="title">No watch lists</div><div class="message">Aircraft are flagged only when they circle over you. Import a list of aircraft addresses to also flag the aircraft on it.</div><span class="btn filled"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg>Import watch list</span></div></div>
+<div class="card"><div class="state"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M21 16v-2l-8-5V3.5c0-.83-.67-1.5-1.5-1.5S10 2.67 10 3.5V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5l8 2.5z"/></svg><div class="title">No watch lists</div><div class="message">Without a list, aircraft are flagged by the built-in law-enforcement list and by how they fly (circling over you, speed-enforcement passes). Import a list of aircraft addresses to also flag the aircraft on it.</div><span class="btn filled"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg>Import watch list</span></div></div>
 <p class="ds-label">Import - verified surveillance list (one tap)</p>
 <div class="scrim"><div class="dialog has-icon"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 1 3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4z"/></svg><div class="title">Import watch list?</div><div class="message">
   <div class="t-title-small" style="color:var(--fy-on-surface)">Example surveillance aircraft</div>

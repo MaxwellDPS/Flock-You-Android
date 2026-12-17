@@ -124,9 +124,10 @@ pack; Settings > Aircraft receiver > Watch lists shows the packs that hold aircr
 
 - An `icao_address` entry has no `threatScore` or `threatLevel` (both are refused): the level
   comes from the pack's `surveillance` mark. On a list marked `"surveillance": true` a heard
-  aircraft is rated High; on any other list Medium; on any list and circling over the user
-  High. Never Critical: ADS-B is unauthenticated, so any transmitter can send a listed address.
-  An unverified list is capped below Critical like every unverified pack.
+  aircraft is rated High; on any other list Medium; on any list and circling over the user, or
+  flying the speed-enforcement pattern near the user, High. Never Critical: ADS-B is
+  unauthenticated, so any transmitter can send a listed address. An unverified list is capped
+  below Critical like every unverified pack.
 - `deviceType` may be left out; when given it must be `SURVEILLANCE_AIRCRAFT`. That device
   type is refused on every other entry type.
 - Addresses are matched case-insensitively and stored upper-case. The scanner's WiFi /
@@ -134,6 +135,11 @@ pack; Settings > Aircraft receiver > Watch lists shows the packs that hold aircr
   are used (verified lists first).
 - Keep entries short (`{"type":"icao_address","pattern":"ABC123"}`) for a large list: the
   512 KiB file limit applies to the base64 envelope.
+- Separate from these lists, the app carries a built-in list of aircraft registered to US
+  law-enforcement agencies (`assets/le_aircraft.csv`, generated from the FAA registry; see
+  docs/ADSB_RECEIVER.md, "Law-enforcement registry"). It is not a pack, has its own switch
+  (`AIRCRAFT_LE_REGISTRY`), and a watch-list match and a registry match are rated separately
+  (the higher one names the detection).
 
 ### Validation
 

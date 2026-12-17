@@ -674,7 +674,7 @@ h1, h2, h3, p { margin: 0; }
 <header class="ds-head">
 <p class="ds-group">Patterns</p>
 <h1>Screen pattern: aircraft sheet</h1>
-<p class="ds-desc">Built (ui/screens/MapAdsbSheet.kt; docs/ADSB_RECEIVER.md, phase 3; the detection badge and banner in phase 4). The sheet a tap on an aircraft marker or an &quot;Aircraft heard&quot; row opens: every field the tracker holds (adsb/track/AircraftState.kt), each with a plain empty state. Built from KeyValueRow, StatusChip and ThreatBadge; nothing is looked up online. All identifiers here are made up.</p>
+<p class="ds-desc">Built (ui/screens/MapAdsbSheet.kt; docs/ADSB_RECEIVER.md, phase 3; the detection badge and banner in phase 4). The sheet a tap on an aircraft marker or an &quot;Aircraft heard&quot; row opens: every field the tracker holds (adsb/track/AircraftState.kt), each with a plain empty state. An address on the built-in law-enforcement list (bundled FAA registry data, adsb/detect/LeAircraftRegistry.kt) adds a &quot;Registered to&quot; row. Built from KeyValueRow, StatusChip and ThreatBadge; nothing is looked up online. All identifiers here are made up.</p>
 </header>
 <main class="ds-pair">
 <section class="ds-panel theme-dark" aria-label="Dark theme">
@@ -707,7 +707,7 @@ h1, h2, h3, p { margin: 0; }
         <div class="kv t-body-small"><span>Messages received</span><span class="t-data-medium">412</span></div>
       </div>
       <div class="row" style="align-items:flex-start;gap:var(--fy-space-sm)"><span class="muted row"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M11 7h2v2h-2zm0 4h2v6h-2zm1-9C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z"/></svg></span><div class="t-body-small muted grow">ADS-B is not authenticated and can be faked. Treat what you see here as an indication, not proof.</div></div>
-      <div class="row" style="align-items:flex-start;gap:var(--fy-space-sm)"><span class="muted row"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M18 8h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6v2H6c-1.1 0-2 .9-2 2v10c0 1.100.9 2 2 2h12c1.100 0 2-.9 2-2V10c0-1.100-.9-2-2-2zm-6 9c-1.100 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zm3.100-9H8.900V6c0-1.710 1.390-3.100 3.100-3.100s3.100 1.390 3.100 3.100v2z"/></svg></span><div class="t-body-small muted grow">Everything here comes from the aircraft's own broadcast. Nothing is looked up online, and your position is not stored with it.</div></div>
+      <div class="row" style="align-items:flex-start;gap:var(--fy-space-sm)"><span class="muted row"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M18 8h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6v2H6c-1.1 0-2 .9-2 2v10c0 1.100.9 2 2 2h12c1.100 0 2-.9 2-2V10c0-1.100-.9-2-2-2zm-6 9c-1.100 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zm3.100-9H8.900V6c0-1.710 1.390-3.100 3.100-3.100s3.100 1.390 3.100 3.100v2z"/></svg></span><div class="t-body-small muted grow">Everything here comes from the aircraft's own broadcast, and a registrant from the law-enforcement list built into the app. Nothing is looked up online, and your position is not stored with it.</div></div>
       <div class="card variant"><div class="row" style="gap:var(--fy-space-md);min-height:var(--fy-size-touch-target);padding:var(--fy-space-sm) var(--fy-space-lg)"><span class="muted row"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 17v2h6v-2H3zM3 5v2h10V5H3zm10 16v-2h8v-2h-8v-2h-2v6h2zM7 9v2H3v2h4v2h2V9H7zm14 4v-2H11v2h10zm-6-4h2V7h4V5h-4V3h-2v6z"/></svg></span><div class="grow t-title-small">Technical details</div><span class="t-label-small muted" style="background:var(--fy-surface);border-radius:var(--fy-radius-xs);padding:var(--fy-space-xxs) var(--fy-space-xs)">ADVANCED</span><span class="muted row"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M16.590 8.590 12 13.170 7.410 8.590 6 10l6 6 6-6z"/></svg></span></div></div>
     </div>
   </div>
@@ -763,6 +763,12 @@ h1, h2, h3, p { margin: 0; }
       </div>
     </div>
   </div>
+</div>
+<p class="ds-label">On the built-in law-enforcement list - one row more, after the address; only for an address on the list</p>
+<div class="card pad stack">
+  <div class="kv t-body-small"><span>Aircraft address (ICAO)</span><span class="t-data-medium">000A0B</span></div>
+  <div class="kv t-body-small"><span>Registered to</span><span class="t-data-medium">EXAMPLE STATE HIGHWAY PATROL<br>N000XX &middot; law-enforcement list, FAA registry</span></div>
+  <div class="t-body-small muted">The registrant name is public FAA registry data bundled with the app; the address can still be faked by any transmitter.</div>
 </div>
 <p class="ds-label">Position going stale, altitude not decoded, on the ground - the header chips and the rows that change</p>
 <div class="stack">
@@ -842,7 +848,7 @@ h1, h2, h3, p { margin: 0; }
         <div class="kv t-body-small"><span>Messages received</span><span class="t-data-medium">412</span></div>
       </div>
       <div class="row" style="align-items:flex-start;gap:var(--fy-space-sm)"><span class="muted row"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M11 7h2v2h-2zm0 4h2v6h-2zm1-9C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z"/></svg></span><div class="t-body-small muted grow">ADS-B is not authenticated and can be faked. Treat what you see here as an indication, not proof.</div></div>
-      <div class="row" style="align-items:flex-start;gap:var(--fy-space-sm)"><span class="muted row"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M18 8h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6v2H6c-1.1 0-2 .9-2 2v10c0 1.100.9 2 2 2h12c1.100 0 2-.9 2-2V10c0-1.100-.9-2-2-2zm-6 9c-1.100 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zm3.100-9H8.900V6c0-1.710 1.390-3.100 3.100-3.100s3.100 1.390 3.100 3.100v2z"/></svg></span><div class="t-body-small muted grow">Everything here comes from the aircraft's own broadcast. Nothing is looked up online, and your position is not stored with it.</div></div>
+      <div class="row" style="align-items:flex-start;gap:var(--fy-space-sm)"><span class="muted row"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M18 8h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6v2H6c-1.1 0-2 .9-2 2v10c0 1.100.9 2 2 2h12c1.100 0 2-.9 2-2V10c0-1.100-.9-2-2-2zm-6 9c-1.100 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zm3.100-9H8.900V6c0-1.710 1.390-3.100 3.100-3.100s3.100 1.390 3.100 3.100v2z"/></svg></span><div class="t-body-small muted grow">Everything here comes from the aircraft's own broadcast, and a registrant from the law-enforcement list built into the app. Nothing is looked up online, and your position is not stored with it.</div></div>
       <div class="card variant"><div class="row" style="gap:var(--fy-space-md);min-height:var(--fy-size-touch-target);padding:var(--fy-space-sm) var(--fy-space-lg)"><span class="muted row"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 17v2h6v-2H3zM3 5v2h10V5H3zm10 16v-2h8v-2h-8v-2h-2v6h2zM7 9v2H3v2h4v2h2V9H7zm14 4v-2H11v2h10zm-6-4h2V7h4V5h-4V3h-2v6z"/></svg></span><div class="grow t-title-small">Technical details</div><span class="t-label-small muted" style="background:var(--fy-surface);border-radius:var(--fy-radius-xs);padding:var(--fy-space-xxs) var(--fy-space-xs)">ADVANCED</span><span class="muted row"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M16.590 8.590 12 13.170 7.410 8.590 6 10l6 6 6-6z"/></svg></span></div></div>
     </div>
   </div>
@@ -898,6 +904,12 @@ h1, h2, h3, p { margin: 0; }
       </div>
     </div>
   </div>
+</div>
+<p class="ds-label">On the built-in law-enforcement list - one row more, after the address; only for an address on the list</p>
+<div class="card pad stack">
+  <div class="kv t-body-small"><span>Aircraft address (ICAO)</span><span class="t-data-medium">000A0B</span></div>
+  <div class="kv t-body-small"><span>Registered to</span><span class="t-data-medium">EXAMPLE STATE HIGHWAY PATROL<br>N000XX &middot; law-enforcement list, FAA registry</span></div>
+  <div class="t-body-small muted">The registrant name is public FAA registry data bundled with the app; the address can still be faked by any transmitter.</div>
 </div>
 <p class="ds-label">Position going stale, altitude not decoded, on the ground - the header chips and the rows that change</p>
 <div class="stack">

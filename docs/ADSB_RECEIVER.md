@@ -117,11 +117,15 @@ The signals, each with its own justification and tests:
 | Orbiting over the user | Repeated circles whose centre is within a set distance of the phone's fix, judged on the aircraft track relative to the phone (same geometry approach as `DroneFlightPatternAnalyzer`; never guessed without a phone fix) | MEDIUM |
 | Watch list match and orbiting | both of the above | HIGH. Not CRITICAL: both signals come from the same unauthenticated broadcast, so a transmitter that fakes one can fake both |
 | Emergency squawk 7500 / 7600 / 7700 | squawk field | INFO, never an alert by itself |
+| Registered to a law-enforcement agency | ICAO address on the built-in list taken from the FAA registry (`assets/le_aircraft.csv`, see "Law-enforcement registry" below; no network) | MEDIUM; HIGH with an orbit or the speed-enforcement pattern |
+| Speed-enforcement pattern | Repeated low, slow passes back and forth along the same line over a few km near the phone, along the phone's direction of travel when it moves (`AircraftSpeedEnforcementAnalyzer`; never judged without a phone fix) | MEDIUM; HIGH with any watch list or the law-enforcement registry |
 
 Rules that follow from the existing constraints:
 
 - One weak indicator is not a high score: an orbit alone (survey flights, training, news
-  helicopters) stays MEDIUM.
+  helicopters), a speed-enforcement pattern alone (pipeline and power-line patrols, survey
+  lines) and a law-enforcement registration alone (transport, training, search and rescue)
+  stay MEDIUM.
 - Aircraft that broadcast no position (no ADS-B, or Mode S only) are listed by address with
   "no position"; the app never estimates a position from signal strength.
 - A new `DeviceType` (e.g. `SURVEILLANCE_AIRCRAFT`) needs its `DeviceTypeProfile`, impact
@@ -136,21 +140,33 @@ Rules that follow from the existing constraints:
 #### As built (phase 4)
 
 - Code: `adsb/detect/` (pure, JVM-tested): `AircraftWatchList` (the `icao_address` entries of
-  the active signature packs, strongest list wins), `AircraftOrbitAnalyzer`,
+  the active signature packs, strongest list wins), `LeAircraftRegistry` (the built-in
+  law-enforcement list), `AircraftOrbitAnalyzer`, `AircraftSpeedEnforcementAnalyzer`,
   `SurveillanceAircraftScoring`, `SurveillanceAircraftRules` (per-aircraft state, one
   detection per aircraft, rate limit), `AircraftSnapshot` (stored in `rawData` with the prefix
   `AIRCRAFT:`), `AircraftDetectionText` (row and detail wording). Service glue:
   `service/AdsbDetections.kt`, called from the publisher loop of `AdsbSubsystem.runAdsb`.
 - Row: `DeviceType.SURVEILLANCE_AIRCRAFT`, protocol RF, source `ADSB_RECEIVER`, row key
   `aircraft:<ICAO>` (`DetectionAddress.AIRCRAFT_ROW_PREFIX`), no signal strength. Methods
-  `ADSB_WATCH_LIST`, `ADSB_ORBIT`, `ADSB_WATCH_LIST_ORBIT`, `ADSB_EMERGENCY_SQUAWK`. Scores
-  78 / 58 (surveillance / other list), 62 (orbit), 85 (list and orbit), 20 (squawk). The
-  usual escalation rule raises a row and never lowers it. No schema change.
+  `ADSB_WATCH_LIST`, `ADSB_ORBIT`, `ADSB_WATCH_LIST_ORBIT`, `ADSB_EMERGENCY_SQUAWK`,
+  `ADSB_LE_REGISTRY`, `ADSB_LE_REGISTRY_ORBIT`, `ADSB_SPEED_ENFORCEMENT`,
+  `ADSB_LE_REGISTRY_SPEED_ENFORCEMENT`, `ADSB_WATCH_LIST_SPEED_ENFORCEMENT`. Scores 78 / 58
+  (surveillance / other list), 62 (orbit), 85 (list and orbit), 20 (squawk), 60
+  (law-enforcement registry), 64 (speed pattern), 80 (registry and orbit, registry and speed
+  pattern), 85 (list and speed pattern). When several combinations apply the highest score
+  names the row (a combination resting on an unverified list is capped first); every signal
+  found is listed in `matchedPatterns`. A flight that is both an orbit and a speed pattern is
+  named by the speed pattern. The usual escalation rule raises a row and never lowers it. No
+  schema change (methods are stored by name; the new fields of `AircraftSnapshot` live in the
+  `rawData` JSON).
 - Impact factor 1.4, the same as `DRONE`: an aircraft can watch and follow from the air like a
   drone; nothing here shows interception (2.0).
 - Toggles: RF patterns `AIRCRAFT_WATCH_LIST` (on; in every preset including Essential, as the
-  user imported the list on purpose), `AIRCRAFT_ORBIT` (on; Balanced, Paranoid),
-  `AIRCRAFT_EMERGENCY_SQUAWK` (off; Paranoid only). The receiver itself stays off by default
+  user imported the list on purpose), `AIRCRAFT_LE_REGISTRY` (on; Essential, Balanced,
+  Paranoid), `AIRCRAFT_ORBIT` (on; Balanced, Paranoid), `AIRCRAFT_SPEED_ENFORCEMENT` (on;
+  Balanced, Paranoid), `AIRCRAFT_EMERGENCY_SQUAWK` (off; Paranoid only). A combined method
+  needs both toggles (the rules only combine signals that are switched on); the settings gate
+  maps it to the identity toggle (list or registry). The receiver itself stays off by default
   and in every preset.
 - Orbit: samples every 5 s of the aircraft's position relative to the phone's fix at the same
   moment (a fix older than 2 minutes counts as none). An orbit needs at least 12 samples over
@@ -163,21 +179,90 @@ Rules that follow from the existing constraints:
 - Privacy: with location storage off, the row carries neither the aircraft's position nor the
   orbit's radius and centre distance (they would place the phone); exports without exact
   locations round or drop the aircraft position and drop the orbit distances.
-- Demo traffic: its detections are stored as test data (`[TEST_MODE]`, shown, never alerted).
-  No demo aircraft orbits over the phone (the demo source is phase 2's file and was left
-  alone), so the orbit rule is exercised only by the unit tests until real traffic exists.
+- Speed-enforcement pattern (`AircraftSpeedEnforcementAnalyzer`, thresholds `SPEED_*` in
+  `DetectionConstants.Adsb`, each with its reasoning; first estimates): the same 5 s samples,
+  taken on the ground (metres from the phone's current fix) rather than relative to the phone,
+  because the road stays put while the phone drives along it. A pass is a straight leg of at
+  least 1 km (every step within 15° of its first). The newest passes must reverse one another
+  (180° ± 30°), each within 2 minutes of the last, over the same line (within 1.5 km) and the
+  same stretch (overlapping by half), at least 4 of them, over 1.5 to 15 km, within the last
+  15 minutes, the last one at most 4 minutes ago. Low and slow: median height at most 3,000 ft
+  (above the phone when its fix has an altitude, else above sea level), altitude held within
+  600 ft (circuits with touch-and-goes fail), median ground speed at most 160 kt. Near: the
+  phone's current fix within 3 km of the line flown. When the phone moved 200 m or more in the
+  last 2 minutes, its course must be within 30° of the line (the road under the passes);
+  standing still it is not checked. A circle has no 1 km straight legs, so an orbit is never a
+  speed pattern; the orbit analyser rejects the racetrack (its circle fit is too poor). Both are
+  tested against each other's synthetic tracks. The stored line ("4 passes over a 3.2 km
+  stretch, along your direction of travel") holds no distance from the phone, so it is kept as
+  is when locations are not stored.
+- Demo traffic: its detections are stored as test data (`[TEST_MODE]` prepended in
+  `service/AdsbDetections.kt`; `DetectionProcessor` stores and shows them but never alerts,
+  never feeds the correlation history). Two demo aircraft fly the patterns: `000A0A` (TEST987)
+  circles 1.2 km round a point 300 m from the phone at 1,500 ft (an orbit detection after about
+  4 minutes) and `000A0B` (TEST246) flies 4 km passes north and south 400 m east of the phone at
+  1,200 ft and 95 kt (a speed-enforcement detection after about 5.5 minutes).
+  `DemoAdsbSourceTest` runs the demo through the tracker and the rules on simulated time and
+  checks that exactly those two are flagged. No demo aircraft is on the law-enforcement list
+  (demo addresses are made up); the registry is covered by unit tests. The test-mode scenarios
+  (`testmode/TestScenario.kt`) have no aircraft scenario: they feed mock WiFi / BLE / cell /
+  GNSS scanners, while the demo switch already runs made-up aircraft through the real receiver
+  path in the scanning service.
 - Wipe paths: the nuke wipes `files/sigpacks` (all of `filesDir`). Quick wipe and the
   screen-lock purge keep watch lists, like custom rules and other packs (configuration), and
   clear the in-memory rule state (`ServiceDataPurge.clearWifiRfAnomalies`); aircraft rows go
   with the other detections. The maintainer may want quick wipe to remove watch lists too.
 - Not verified: real-world orbit geometry (racetracks, wide fixed-wing loiters, helicopters
-  hovering), false orbit rates near airports and training areas, and the 2 km default.
+  hovering), false orbit rates near airports and training areas, and the 2 km default. For the
+  speed pattern: real enforcement flights (leg lengths, turn shapes, heights), false rates from
+  pipeline / power-line patrols, survey lines and circuit training, and heights over high
+  ground when the phone's fix has no altitude.
+
+#### Law-enforcement registry
+
+- Asset `app/src/main/assets/le_aircraft.csv` (about 130 KB, about 22 KB compressed; 1,383
+  aircraft from the file downloaded 2026-12-17). Header: source URL, download date, the
+  zip's SHA-256, entry count. Rows: ICAO address, N-number, registrant, make and model,
+  aircraft type, which rule matched.
+- Source: the FAA Releasable Aircraft Database (public domain US government data),
+  `https://registry.faa.gov/database/ReleasableAircraft.zip`: `MASTER.txt` (registrations:
+  `NAME`, `TYPE REGISTRANT`, `OTHER NAMES(1-5)`, `MODE S CODE HEX`, ...) and `ACFTREF.txt`
+  (make and model by `MFR MDL CODE`). Field codes from the FAA's description of the files,
+  `https://registry.faa.gov/database/ardata.pdf`.
+- Generator: `scripts/le_aircraft.py` (Python 3, standard library). Its `RULES` table
+  (word-boundary, case-insensitive registrant-name rules such as STATE POLICE, HIGHWAY / STATE
+  PATROL, PUBLIC SAFETY, SHERIFF with the misspellings found in the file, POLICE / POLICIA,
+  LAW ENFORCEMENT, CUSTOMS AND BORDER, DEPARTMENT OF HOMELAND SECURITY, US MARSHALS,
+  DEPARTMENT OF JUSTICE, AIR SUPPORT and PD for government registrants only) and `EXCLUSIONS`
+  (POLICE JURY, fire marshals, athletic / benevolent clubs, fire / rescue / EMS units) carry
+  an example from the real file each. Non-government registrants whose name has a company or
+  club word (INC, LLC, ASSOC, CLUB, ...) are dropped, and person-type registrants need an agency
+  word (a "SHERIFF CHRISTOPHER J" is a surname). The other names of government registrants are
+  used: states and cities often register as "STATE OF ARIZONA" with the agency as an other name.
+  Rule tests: `python3 -m unittest scripts/test_le_aircraft.py`; `LeAircraftRegistryTest`
+  checks the bundled asset.
+- Regenerate: `./gradlew updateLeAircraftDatabase` (or `make update-le-aircraft`): downloads
+  the zip to `build/tmp`, runs the generator, prints the count per rule and what the
+  exclusions dropped, and replaces the asset only on success. Review the counts and commit the
+  asset. The FAA's CDN answered 403 to requests without a User-Agent or with a browser-like one
+  and accepted a plain tool name (December 2026).
+- App: loaded once, lazily, in the `:scanning` process the first time the receiver publishes a
+  snapshot (`AircraftDetectionState.leRegistry`); a missing or broken asset gives an empty
+  list. The registrant is filled into the live snapshot for the aircraft sheet ("Registered
+  to") and stored in the detection's `AircraftSnapshot`. The watch-list page shows the list's
+  source, date and size from the asset header (`AdsbLeRegistryCard.kt`).
+- Limits (also shown to the user): US registrations only; matched on the registrant's name, so
+  aircraft registered to a city, county or state in general ("CITY OF HOUSTON") or to a front
+  company are not on it (no FBI or DEA registrant matched in the 2026-12-16 file); a
+  registration says who owns the aircraft, not what it is doing; the broadcast address can be
+  faked. Callsigns are not used: no citable public source for law-enforcement callsign
+  patterns was found, so none were written.
 
 ## Constraints checklist
 
 - Receive only. No transmission of any kind; nothing a preset switches on.
 - No network: no online aircraft or registration lookups. Anything beyond what the aircraft
-  broadcasts comes from user-imported files.
+  broadcasts comes from user-imported files or the law-enforcement list built into the APK.
 - Exports that include aircraft detections go through `ExportRedaction`.
 - Foreground service type `connectedDevice` already exists in the manifest.
 - Doze: USB bulk reads keep running while the service holds its wake lock; confirm on device.

@@ -674,7 +674,7 @@ h1, h2, h3, p { margin: 0; }
 <header class="ds-head">
 <p class="ds-group">Patterns</p>
 <h1>Screen pattern: surveillance aircraft detection</h1>
-<p class="ds-desc">Built (docs/ADSB_RECEIVER.md, phase 4). How a SURVEILLANCE_AIRCRAFT detection reads in the Detections list and on the detail screen (DetectionDetailScreen with DetectionAircraftSection, ui/screens/DetectionAircraftSection.kt). One row per aircraft. Every aircraft detection says that ADS-B can be faked, and an orbit says it was judged against your position. All identifiers here are made up.</p>
+<p class="ds-desc">Built (docs/ADSB_RECEIVER.md, phase 4). How a SURVEILLANCE_AIRCRAFT detection reads in the Detections list and on the detail screen (DetectionDetailScreen with DetectionAircraftSection, ui/screens/DetectionAircraftSection.kt). One row per aircraft. Every aircraft detection says that ADS-B can be faked, and an orbit or a speed-enforcement pattern says it was judged against your position. Signals: your watch lists, the built-in law-enforcement list (FAA registry), circling over you, the speed-enforcement pattern, emergency codes. All identifiers here are made up; the registrant shown is an example of the FAA data&#x27;s form.</p>
 </header>
 <main class="ds-pair">
 <section class="ds-panel theme-dark" aria-label="Dark theme">
@@ -690,6 +690,28 @@ h1, h2, h3, p { margin: 0; }
         <div class="t-body-small muted ellipsis">Aircraft (ADS-B) &middot; seen 14 times</div>
       </div>
       <div class="side" style="display:flex;flex-direction:column;align-items:flex-end;gap:var(--fy-space-xs)"><span class="badge compact sev-high"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z"/></svg>HIGH</span><span class="t-label-small muted">1m ago</span></div>
+    </div>
+  </div></div>
+  <div class="card finding sev-high"><div class="stripe"></div><div class="body">
+    <div class="row" style="align-items:flex-start;gap:var(--fy-space-md)">
+      <div class="proto-rf c" style="width:40px;height:40px;border-radius:var(--fy-radius-sm);background:var(--fy-surface-variant);display:grid;place-items:center;flex:none"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M21 16v-2l-8-5V3.5c0-.83-.67-1.5-1.5-1.5S10 2.67 10 3.5V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5l8 2.5z"/></svg></div>
+      <div class="grow" style="min-width:0">
+        <div class="t-title-medium ellipsis">Surveillance aircraft</div>
+        <div class="t-body-small muted ellipsis">Law-enforcement aircraft flying a speed-enforcement pattern</div>
+        <div class="t-body-small muted ellipsis">Aircraft (ADS-B) &middot; seen 6 times</div>
+      </div>
+      <div class="side" style="display:flex;flex-direction:column;align-items:flex-end;gap:var(--fy-space-xs)"><span class="badge compact sev-high"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z"/></svg>HIGH</span><span class="t-label-small muted">3m ago</span></div>
+    </div>
+  </div></div>
+  <div class="card finding sev-medium"><div class="stripe"></div><div class="body">
+    <div class="row" style="align-items:flex-start;gap:var(--fy-space-md)">
+      <div class="proto-rf c" style="width:40px;height:40px;border-radius:var(--fy-radius-sm);background:var(--fy-surface-variant);display:grid;place-items:center;flex:none"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M21 16v-2l-8-5V3.5c0-.83-.67-1.5-1.5-1.5S10 2.67 10 3.5V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5l8 2.5z"/></svg></div>
+      <div class="grow" style="min-width:0">
+        <div class="t-title-medium ellipsis">Surveillance aircraft</div>
+        <div class="t-body-small muted ellipsis">Registered to a law-enforcement agency</div>
+        <div class="t-body-small muted ellipsis">Aircraft (ADS-B) &middot; Law-Enforcement Aircraft</div>
+      </div>
+      <div class="side" style="display:flex;flex-direction:column;align-items:flex-end;gap:var(--fy-space-xs)"><span class="badge compact sev-medium"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-2h2v2zm0-4h-2V7h2v6z"/></svg>MEDIUM</span><span class="t-label-small muted">5m ago</span></div>
     </div>
   </div></div>
   <div class="card finding sev-medium"><div class="stripe"></div><div class="body">
@@ -739,7 +761,7 @@ h1, h2, h3, p { margin: 0; }
       <div class="kv t-body-small"><span>Transponder code (squawk)</span><span class="t-body-small muted" style="font-family:var(--fy-font-default)">not sent</span></div>
       <div class="kv t-body-small"><span>Altitude when last heard</span><span class="t-data-medium">2,400 ft</span></div>
       <div class="row" style="align-items:flex-start;gap:var(--fy-space-sm);margin-top:var(--fy-space-sm)"><span class="muted row"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M11 7h2v2h-2zm0 4h2v6h-2zm1-9C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z"/></svg></span><div class="t-body-small muted grow">ADS-B is not authenticated and can be faked. Any transmitter can send this address and these positions, so this is an indication, not proof.</div></div>
-      <div class="row" style="align-items:flex-start;gap:var(--fy-space-sm);margin-top:var(--fy-space-sm)"><span class="muted row"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.750 7-13c0-3.87-3.13-7-7-7zm0 9.5a2.5 2.5 0 0 1 0-5 2.5 2.5 0 0 1 0 5z"/></svg></span><div class="t-body-small muted grow">The orbit was judged against your position: where the aircraft flew relative to where this phone was at the same time. It is never judged without a location fix.</div></div>
+      <div class="row" style="align-items:flex-start;gap:var(--fy-space-sm);margin-top:var(--fy-space-sm)"><span class="muted row"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.750 7-13c0-3.87-3.13-7-7-7zm0 9.5a2.5 2.5 0 0 1 0-5 2.5 2.5 0 0 1 0 5z"/></svg></span><div class="t-body-small muted grow">The flight pattern was judged against your position: where the aircraft flew relative to where this phone was at the same time. It is never judged without a location fix.</div></div>
     </div>
     <div><div class="section-header">What you can do</div>
       <ol class="t-body-medium" style="margin:0;padding-left:var(--fy-space-xl)"><li>Note the time and where you are. An aircraft overhead is legal in most places; what matters is whether it keeps coming back.</li><li>Check whether it is still circling on the map while the receiver is on.</li><li>Treat a single sighting as an indication only. Several days with the same aircraft over you are worth recording.</li></ol>
@@ -747,8 +769,48 @@ h1, h2, h3, p { margin: 0; }
   </div>
   <div class="actionbar"><span class="btn safe"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 1 3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4z"/></svg>Safe</span><span class="btn threat"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z"/></svg>Threat</span></div>
 </div>
+<p class="ds-label">Detail - law-enforcement aircraft flying a speed-enforcement pattern</p>
+<div class="phone">
+  <div class="appbar nav"><span class="icon-btn" role="img" aria-label="Back"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M20 11H7.830l5.590-5.590L12 4l-8 8 8 8 1.410-1.410L7.830 13H20v-2z"/></svg></span><span class="proto-rf" style="width:var(--fy-size-icon-xs);height:var(--fy-size-icon-xs);border-radius:var(--fy-radius-xs);background:var(--c);flex:none;margin-right:var(--fy-space-sm)"></span><span class="grow ellipsis">Aircraft detection</span><span class="icon-btn" role="img" aria-label="More actions"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 8c1.100 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm0 2c-1.100 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm0 6c-1.100 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z"/></svg></span></div>
+  <div class="screen" style="gap:var(--fy-space-xl)">
+    <div class="card finding sev-high"><div class="stripe"></div><div class="body stack">
+      <div class="row between"><span class="badge sev-high"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z"/></svg>HIGH</span><div style="text-align:right"><span class="t-label-small muted">Threat score</span><div><span class="t-headline-medium sev-high sev-text">80</span><span class="t-body-small muted"> / 100</span></div></div></div>
+      <div class="t-title-large">Surveillance aircraft</div>
+      <div class="t-body-medium muted">An aircraft registered to a law-enforcement agency flew a speed-enforcement pattern over the road near you. It broadcasts the callsign TEST246.</div>
+    </div></div>
+    <div><div class="section-header">Why it was flagged</div>
+      <ul class="t-body-medium" style="margin:0;padding-left:var(--fy-space-xl)">
+        <li>Registered to a law-enforcement agency: EXAMPLE STATE HIGHWAY PATROL (N000XX, FAA registry, 2026-12-17)</li>
+        <li>Flying a speed-enforcement pattern over the road: 5 passes over a 4.3 km stretch, along your direction of travel</li>
+      </ul>
+    </div>
+    <div><div class="section-header">Aircraft</div>
+      <div class="kv t-body-small"><span>Callsign</span><span class="t-data-medium">TEST246</span></div>
+      <div class="kv t-body-small"><span>Aircraft address (ICAO)</span><span class="t-data-medium">000A0B</span></div>
+      <div class="kv t-body-small"><span>Watch list</span><span class="t-body-small muted" style="font-family:var(--fy-font-default)">not on a list you imported</span></div>
+      <div class="kv t-body-small"><span>Registered to</span><span class="t-data-medium">EXAMPLE STATE HIGHWAY PATROL<br>N000XX &middot; CESSNA 182T &middot; FAA registry, 2026-12-17</span></div>
+      <div class="kv t-body-small"><span>Circling over you</span><span class="t-body-small muted" style="font-family:var(--fy-font-default)">no orbit over you seen</span></div>
+      <div class="kv t-body-small"><span>Speed-enforcement pattern</span><span class="t-data-medium">5 passes over 4.3 km<br>along your direction of travel</span></div>
+      <div class="kv t-body-small"><span>Transponder code (squawk)</span><span class="t-body-small muted" style="font-family:var(--fy-font-default)">not sent</span></div>
+      <div class="kv t-body-small"><span>Altitude when last heard</span><span class="t-data-medium">1,200 ft</span></div>
+      <div class="row" style="align-items:flex-start;gap:var(--fy-space-sm);margin-top:var(--fy-space-sm)"><span class="muted row"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M11 7h2v2h-2zm0 4h2v6h-2zm1-9C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z"/></svg></span><div class="t-body-small muted grow">Flying a speed-enforcement pattern over the road: low, slow passes back and forth along a line near you. Some state patrols time vehicles from the air this way, between marks painted on the road, and radio a patrol car ahead. It is an indication: pipeline and power-line patrols and survey flights fly lines too.</div></div>
+      <div class="row" style="align-items:flex-start;gap:var(--fy-space-sm);margin-top:var(--fy-space-sm)"><span class="muted row"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M11 7h2v2h-2zm0 4h2v6h-2zm1-9C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z"/></svg></span><div class="t-body-small muted grow">From the FAA aircraft registry, built into the app (US registrations only). Aircraft registered to a city or state in general, or to a front company, are not on it; owned by a police agency says nothing about what the aircraft is doing now (transport, training, search and rescue).</div></div>
+      <div class="row" style="align-items:flex-start;gap:var(--fy-space-sm);margin-top:var(--fy-space-sm)"><span class="muted row"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M11 7h2v2h-2zm0 4h2v6h-2zm1-9C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z"/></svg></span><div class="t-body-small muted grow">ADS-B is not authenticated and can be faked. Any transmitter can send this address and these positions, so this is an indication, not proof.</div></div>
+      <div class="row" style="align-items:flex-start;gap:var(--fy-space-sm);margin-top:var(--fy-space-sm)"><span class="muted row"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.750 7-13c0-3.87-3.13-7-7-7zm0 9.5a2.5 2.5 0 0 1 0-5 2.5 2.5 0 0 1 0 5z"/></svg></span><div class="t-body-small muted grow">The flight pattern was judged against your position: where the aircraft flew relative to where this phone was at the same time. It is never judged without a location fix.</div></div>
+    </div>
+  </div>
+</div>
 <p class="ds-label">Aircraft section variants - what changes, everything else as above</p>
 <div class="stack">
+  <div class="card pad stack">
+    <div class="row wrap" style="gap:var(--fy-space-xs)"><span class="badge compact sev-medium"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-2h2v2zm0-4h-2V7h2v6z"/></svg>MEDIUM</span><span class="t-title-small">Speed-enforcement pattern, on no list, phone not moving</span></div>
+    <div class="kv t-body-small"><span>Speed-enforcement pattern</span><span class="t-data-medium">4 passes over 3.2 km<br>you were not moving</span></div>
+    <div class="t-body-small muted">Not on any list: the pattern alone stays Medium.</div>
+  </div>
+  <div class="card pad stack">
+    <div class="row wrap" style="gap:var(--fy-space-xs)"><span class="badge compact sev-medium"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-2h2v2zm0-4h-2V7h2v6z"/></svg>MEDIUM</span><span class="t-title-small">Law-enforcement registration only</span></div>
+    <div class="kv t-body-small"><span>Registered to</span><span class="t-data-medium">EXAMPLE COUNTY SHERIFFS OFFICE<br>N000XY &middot; BELL 407 &middot; FAA registry, 2026-12-17</span></div>
+  </div>
   <div class="card pad stack">
     <div class="row wrap" style="gap:var(--fy-space-xs)"><span class="badge compact sev-medium"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-2h2v2zm0-4h-2V7h2v6z"/></svg>MEDIUM</span><span class="t-title-small">Circling over you, on no list</span></div>
     <div class="kv t-body-small"><span>Watch list</span><span class="t-body-small muted" style="font-family:var(--fy-font-default)">not on a list you imported</span></div>
@@ -774,15 +836,21 @@ h1, h2, h3, p { margin: 0; }
   <tr><td>On another list</td><td>Medium</td><td>Aircraft Watch List</td></tr>
   <tr><td>Circling over you (needs your location)</td><td>Medium</td><td>Aircraft Circling Overhead</td></tr>
   <tr><td>On any list and circling</td><td>High; never Critical: both signals come from an unauthenticated broadcast</td><td>Aircraft Watch List and Circling</td></tr>
+  <tr><td>Registered to a law-enforcement agency (built-in FAA list)</td><td>Medium</td><td>Law-Enforcement Aircraft</td></tr>
+  <tr><td>Registered to a law-enforcement agency and circling</td><td>High; never Critical</td><td>Law-Enforcement Aircraft Circling</td></tr>
+  <tr><td>Speed-enforcement pattern (needs your location)</td><td>Medium</td><td>Aircraft Speed-Enforcement Pattern</td></tr>
+  <tr><td>Registered to a law-enforcement agency and the speed-enforcement pattern</td><td>High; never Critical</td><td>Law-Enforcement Aircraft Speed Pattern</td></tr>
+  <tr><td>On any list and the speed-enforcement pattern</td><td>High; never Critical</td><td>Aircraft Watch List and Speed Pattern</td></tr>
   <tr><td>Emergency code 7500 / 7600 / 7700</td><td>Info; never an alert by itself, adds nothing to the other signals</td><td>Aircraft Emergency Code</td></tr>
 </tbody></table>
 <h3 class="ds-sub">Rules</h3>
 <table class="tok compact"><tbody>
   <tr><td>One row per aircraft</td><td>first seen, last seen and seen count are updated; the level only ever goes up (the usual escalation rule)</td></tr>
   <tr><td>Location</td><td>the row's location is where you were, as for every detection; the aircraft's last position is stored only when location storage is on, and exports round or drop it with the other coordinates</td></tr>
-  <tr><td>Honesty lines</td><td>"can be faked" on every aircraft detection; "judged against your position" whenever an orbit is part of it</td></tr>
+  <tr><td>Honesty lines</td><td>"can be faked" on every aircraft detection; "judged against your position" whenever an orbit or a speed-enforcement pattern is part of it; what the speed pattern means whenever it is part of it; the list's limits whenever the law-enforcement list is part of it</td></tr>
+  <tr><td>Several signals</td><td>the highest-rated combination names the row; every signal found is listed under "Why it was flagged". A flight that is both an orbit and a speed pattern is named by the speed pattern</td></tr>
   <tr><td>Map</td><td>while the aircraft is heard, its label and sheet on the Map tab carry the same badge (card "aircraft on the map")</td></tr>
-  <tr><td>Not shown</td><td>registration, owner, operator or type by lookup. Only what the aircraft broadcast and what your list says</td></tr>
+  <tr><td>Not shown</td><td>registration, owner, operator or type by online lookup. Only what the aircraft broadcast, what your list says, and the registrant on the built-in law-enforcement list (public FAA data bundled with the app)</td></tr>
 </tbody></table>
 
 </section>
@@ -801,6 +869,28 @@ h1, h2, h3, p { margin: 0; }
       <div class="side" style="display:flex;flex-direction:column;align-items:flex-end;gap:var(--fy-space-xs)"><span class="badge compact sev-high"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z"/></svg>HIGH</span><span class="t-label-small muted">1m ago</span></div>
     </div>
   </div></div>
+  <div class="card finding sev-high"><div class="stripe"></div><div class="body">
+    <div class="row" style="align-items:flex-start;gap:var(--fy-space-md)">
+      <div class="proto-rf c" style="width:40px;height:40px;border-radius:var(--fy-radius-sm);background:var(--fy-surface-variant);display:grid;place-items:center;flex:none"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M21 16v-2l-8-5V3.5c0-.83-.67-1.5-1.5-1.5S10 2.67 10 3.5V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5l8 2.5z"/></svg></div>
+      <div class="grow" style="min-width:0">
+        <div class="t-title-medium ellipsis">Surveillance aircraft</div>
+        <div class="t-body-small muted ellipsis">Law-enforcement aircraft flying a speed-enforcement pattern</div>
+        <div class="t-body-small muted ellipsis">Aircraft (ADS-B) &middot; seen 6 times</div>
+      </div>
+      <div class="side" style="display:flex;flex-direction:column;align-items:flex-end;gap:var(--fy-space-xs)"><span class="badge compact sev-high"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z"/></svg>HIGH</span><span class="t-label-small muted">3m ago</span></div>
+    </div>
+  </div></div>
+  <div class="card finding sev-medium"><div class="stripe"></div><div class="body">
+    <div class="row" style="align-items:flex-start;gap:var(--fy-space-md)">
+      <div class="proto-rf c" style="width:40px;height:40px;border-radius:var(--fy-radius-sm);background:var(--fy-surface-variant);display:grid;place-items:center;flex:none"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M21 16v-2l-8-5V3.5c0-.83-.67-1.5-1.5-1.5S10 2.67 10 3.5V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5l8 2.5z"/></svg></div>
+      <div class="grow" style="min-width:0">
+        <div class="t-title-medium ellipsis">Surveillance aircraft</div>
+        <div class="t-body-small muted ellipsis">Registered to a law-enforcement agency</div>
+        <div class="t-body-small muted ellipsis">Aircraft (ADS-B) &middot; Law-Enforcement Aircraft</div>
+      </div>
+      <div class="side" style="display:flex;flex-direction:column;align-items:flex-end;gap:var(--fy-space-xs)"><span class="badge compact sev-medium"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-2h2v2zm0-4h-2V7h2v6z"/></svg>MEDIUM</span><span class="t-label-small muted">5m ago</span></div>
+    </div>
+  </div></div>
   <div class="card finding sev-medium"><div class="stripe"></div><div class="body">
     <div class="row" style="align-items:flex-start;gap:var(--fy-space-md)">
       <div class="proto-rf c" style="width:40px;height:40px;border-radius:var(--fy-radius-sm);background:var(--fy-surface-variant);display:grid;place-items:center;flex:none"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M21 16v-2l-8-5V3.5c0-.83-.67-1.5-1.5-1.5S10 2.67 10 3.5V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5l8 2.5z"/></svg></div>
@@ -848,7 +938,7 @@ h1, h2, h3, p { margin: 0; }
       <div class="kv t-body-small"><span>Transponder code (squawk)</span><span class="t-body-small muted" style="font-family:var(--fy-font-default)">not sent</span></div>
       <div class="kv t-body-small"><span>Altitude when last heard</span><span class="t-data-medium">2,400 ft</span></div>
       <div class="row" style="align-items:flex-start;gap:var(--fy-space-sm);margin-top:var(--fy-space-sm)"><span class="muted row"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M11 7h2v2h-2zm0 4h2v6h-2zm1-9C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z"/></svg></span><div class="t-body-small muted grow">ADS-B is not authenticated and can be faked. Any transmitter can send this address and these positions, so this is an indication, not proof.</div></div>
-      <div class="row" style="align-items:flex-start;gap:var(--fy-space-sm);margin-top:var(--fy-space-sm)"><span class="muted row"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.750 7-13c0-3.87-3.13-7-7-7zm0 9.5a2.5 2.5 0 0 1 0-5 2.5 2.5 0 0 1 0 5z"/></svg></span><div class="t-body-small muted grow">The orbit was judged against your position: where the aircraft flew relative to where this phone was at the same time. It is never judged without a location fix.</div></div>
+      <div class="row" style="align-items:flex-start;gap:var(--fy-space-sm);margin-top:var(--fy-space-sm)"><span class="muted row"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.750 7-13c0-3.87-3.13-7-7-7zm0 9.5a2.5 2.5 0 0 1 0-5 2.5 2.5 0 0 1 0 5z"/></svg></span><div class="t-body-small muted grow">The flight pattern was judged against your position: where the aircraft flew relative to where this phone was at the same time. It is never judged without a location fix.</div></div>
     </div>
     <div><div class="section-header">What you can do</div>
       <ol class="t-body-medium" style="margin:0;padding-left:var(--fy-space-xl)"><li>Note the time and where you are. An aircraft overhead is legal in most places; what matters is whether it keeps coming back.</li><li>Check whether it is still circling on the map while the receiver is on.</li><li>Treat a single sighting as an indication only. Several days with the same aircraft over you are worth recording.</li></ol>
@@ -856,8 +946,48 @@ h1, h2, h3, p { margin: 0; }
   </div>
   <div class="actionbar"><span class="btn safe"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 1 3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4z"/></svg>Safe</span><span class="btn threat"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z"/></svg>Threat</span></div>
 </div>
+<p class="ds-label">Detail - law-enforcement aircraft flying a speed-enforcement pattern</p>
+<div class="phone">
+  <div class="appbar nav"><span class="icon-btn" role="img" aria-label="Back"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M20 11H7.830l5.590-5.590L12 4l-8 8 8 8 1.410-1.410L7.830 13H20v-2z"/></svg></span><span class="proto-rf" style="width:var(--fy-size-icon-xs);height:var(--fy-size-icon-xs);border-radius:var(--fy-radius-xs);background:var(--c);flex:none;margin-right:var(--fy-space-sm)"></span><span class="grow ellipsis">Aircraft detection</span><span class="icon-btn" role="img" aria-label="More actions"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 8c1.100 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm0 2c-1.100 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm0 6c-1.100 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z"/></svg></span></div>
+  <div class="screen" style="gap:var(--fy-space-xl)">
+    <div class="card finding sev-high"><div class="stripe"></div><div class="body stack">
+      <div class="row between"><span class="badge sev-high"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z"/></svg>HIGH</span><div style="text-align:right"><span class="t-label-small muted">Threat score</span><div><span class="t-headline-medium sev-high sev-text">80</span><span class="t-body-small muted"> / 100</span></div></div></div>
+      <div class="t-title-large">Surveillance aircraft</div>
+      <div class="t-body-medium muted">An aircraft registered to a law-enforcement agency flew a speed-enforcement pattern over the road near you. It broadcasts the callsign TEST246.</div>
+    </div></div>
+    <div><div class="section-header">Why it was flagged</div>
+      <ul class="t-body-medium" style="margin:0;padding-left:var(--fy-space-xl)">
+        <li>Registered to a law-enforcement agency: EXAMPLE STATE HIGHWAY PATROL (N000XX, FAA registry, 2026-12-17)</li>
+        <li>Flying a speed-enforcement pattern over the road: 5 passes over a 4.3 km stretch, along your direction of travel</li>
+      </ul>
+    </div>
+    <div><div class="section-header">Aircraft</div>
+      <div class="kv t-body-small"><span>Callsign</span><span class="t-data-medium">TEST246</span></div>
+      <div class="kv t-body-small"><span>Aircraft address (ICAO)</span><span class="t-data-medium">000A0B</span></div>
+      <div class="kv t-body-small"><span>Watch list</span><span class="t-body-small muted" style="font-family:var(--fy-font-default)">not on a list you imported</span></div>
+      <div class="kv t-body-small"><span>Registered to</span><span class="t-data-medium">EXAMPLE STATE HIGHWAY PATROL<br>N000XX &middot; CESSNA 182T &middot; FAA registry, 2026-12-17</span></div>
+      <div class="kv t-body-small"><span>Circling over you</span><span class="t-body-small muted" style="font-family:var(--fy-font-default)">no orbit over you seen</span></div>
+      <div class="kv t-body-small"><span>Speed-enforcement pattern</span><span class="t-data-medium">5 passes over 4.3 km<br>along your direction of travel</span></div>
+      <div class="kv t-body-small"><span>Transponder code (squawk)</span><span class="t-body-small muted" style="font-family:var(--fy-font-default)">not sent</span></div>
+      <div class="kv t-body-small"><span>Altitude when last heard</span><span class="t-data-medium">1,200 ft</span></div>
+      <div class="row" style="align-items:flex-start;gap:var(--fy-space-sm);margin-top:var(--fy-space-sm)"><span class="muted row"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M11 7h2v2h-2zm0 4h2v6h-2zm1-9C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z"/></svg></span><div class="t-body-small muted grow">Flying a speed-enforcement pattern over the road: low, slow passes back and forth along a line near you. Some state patrols time vehicles from the air this way, between marks painted on the road, and radio a patrol car ahead. It is an indication: pipeline and power-line patrols and survey flights fly lines too.</div></div>
+      <div class="row" style="align-items:flex-start;gap:var(--fy-space-sm);margin-top:var(--fy-space-sm)"><span class="muted row"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M11 7h2v2h-2zm0 4h2v6h-2zm1-9C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z"/></svg></span><div class="t-body-small muted grow">From the FAA aircraft registry, built into the app (US registrations only). Aircraft registered to a city or state in general, or to a front company, are not on it; owned by a police agency says nothing about what the aircraft is doing now (transport, training, search and rescue).</div></div>
+      <div class="row" style="align-items:flex-start;gap:var(--fy-space-sm);margin-top:var(--fy-space-sm)"><span class="muted row"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M11 7h2v2h-2zm0 4h2v6h-2zm1-9C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm0 18c-4.41 0-8-3.59-8-8s3.59-8 8-8 8 3.59 8 8-3.59 8-8 8z"/></svg></span><div class="t-body-small muted grow">ADS-B is not authenticated and can be faked. Any transmitter can send this address and these positions, so this is an indication, not proof.</div></div>
+      <div class="row" style="align-items:flex-start;gap:var(--fy-space-sm);margin-top:var(--fy-space-sm)"><span class="muted row"><svg class="ic sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 2C8.13 2 5 5.13 5 9c0 5.25 7 13 7 13s7-7.750 7-13c0-3.87-3.13-7-7-7zm0 9.5a2.5 2.5 0 0 1 0-5 2.5 2.5 0 0 1 0 5z"/></svg></span><div class="t-body-small muted grow">The flight pattern was judged against your position: where the aircraft flew relative to where this phone was at the same time. It is never judged without a location fix.</div></div>
+    </div>
+  </div>
+</div>
 <p class="ds-label">Aircraft section variants - what changes, everything else as above</p>
 <div class="stack">
+  <div class="card pad stack">
+    <div class="row wrap" style="gap:var(--fy-space-xs)"><span class="badge compact sev-medium"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-2h2v2zm0-4h-2V7h2v6z"/></svg>MEDIUM</span><span class="t-title-small">Speed-enforcement pattern, on no list, phone not moving</span></div>
+    <div class="kv t-body-small"><span>Speed-enforcement pattern</span><span class="t-data-medium">4 passes over 3.2 km<br>you were not moving</span></div>
+    <div class="t-body-small muted">Not on any list: the pattern alone stays Medium.</div>
+  </div>
+  <div class="card pad stack">
+    <div class="row wrap" style="gap:var(--fy-space-xs)"><span class="badge compact sev-medium"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-2h2v2zm0-4h-2V7h2v6z"/></svg>MEDIUM</span><span class="t-title-small">Law-enforcement registration only</span></div>
+    <div class="kv t-body-small"><span>Registered to</span><span class="t-data-medium">EXAMPLE COUNTY SHERIFFS OFFICE<br>N000XY &middot; BELL 407 &middot; FAA registry, 2026-12-17</span></div>
+  </div>
   <div class="card pad stack">
     <div class="row wrap" style="gap:var(--fy-space-xs)"><span class="badge compact sev-medium"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-2h2v2zm0-4h-2V7h2v6z"/></svg>MEDIUM</span><span class="t-title-small">Circling over you, on no list</span></div>
     <div class="kv t-body-small"><span>Watch list</span><span class="t-body-small muted" style="font-family:var(--fy-font-default)">not on a list you imported</span></div>
@@ -883,15 +1013,21 @@ h1, h2, h3, p { margin: 0; }
   <tr><td>On another list</td><td>Medium</td><td>Aircraft Watch List</td></tr>
   <tr><td>Circling over you (needs your location)</td><td>Medium</td><td>Aircraft Circling Overhead</td></tr>
   <tr><td>On any list and circling</td><td>High; never Critical: both signals come from an unauthenticated broadcast</td><td>Aircraft Watch List and Circling</td></tr>
+  <tr><td>Registered to a law-enforcement agency (built-in FAA list)</td><td>Medium</td><td>Law-Enforcement Aircraft</td></tr>
+  <tr><td>Registered to a law-enforcement agency and circling</td><td>High; never Critical</td><td>Law-Enforcement Aircraft Circling</td></tr>
+  <tr><td>Speed-enforcement pattern (needs your location)</td><td>Medium</td><td>Aircraft Speed-Enforcement Pattern</td></tr>
+  <tr><td>Registered to a law-enforcement agency and the speed-enforcement pattern</td><td>High; never Critical</td><td>Law-Enforcement Aircraft Speed Pattern</td></tr>
+  <tr><td>On any list and the speed-enforcement pattern</td><td>High; never Critical</td><td>Aircraft Watch List and Speed Pattern</td></tr>
   <tr><td>Emergency code 7500 / 7600 / 7700</td><td>Info; never an alert by itself, adds nothing to the other signals</td><td>Aircraft Emergency Code</td></tr>
 </tbody></table>
 <h3 class="ds-sub">Rules</h3>
 <table class="tok compact"><tbody>
   <tr><td>One row per aircraft</td><td>first seen, last seen and seen count are updated; the level only ever goes up (the usual escalation rule)</td></tr>
   <tr><td>Location</td><td>the row's location is where you were, as for every detection; the aircraft's last position is stored only when location storage is on, and exports round or drop it with the other coordinates</td></tr>
-  <tr><td>Honesty lines</td><td>"can be faked" on every aircraft detection; "judged against your position" whenever an orbit is part of it</td></tr>
+  <tr><td>Honesty lines</td><td>"can be faked" on every aircraft detection; "judged against your position" whenever an orbit or a speed-enforcement pattern is part of it; what the speed pattern means whenever it is part of it; the list's limits whenever the law-enforcement list is part of it</td></tr>
+  <tr><td>Several signals</td><td>the highest-rated combination names the row; every signal found is listed under "Why it was flagged". A flight that is both an orbit and a speed pattern is named by the speed pattern</td></tr>
   <tr><td>Map</td><td>while the aircraft is heard, its label and sheet on the Map tab carry the same badge (card "aircraft on the map")</td></tr>
-  <tr><td>Not shown</td><td>registration, owner, operator or type by lookup. Only what the aircraft broadcast and what your list says</td></tr>
+  <tr><td>Not shown</td><td>registration, owner, operator or type by online lookup. Only what the aircraft broadcast, what your list says, and the registrant on the built-in law-enforcement list (public FAA data bundled with the app)</td></tr>
 </tbody></table>
 
 </section>
