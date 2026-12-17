@@ -52,7 +52,7 @@ fun AiAnalysisResultDialog(
                 if (result.success) {
                     // Main analysis
                     result.analysis?.let { analysis ->
-                        MarkdownLiteText(text = analysis, literals = literals)
+                        MarkdownLiteText(text = analysis, literals = literals, comfortable = true)
                     }
 
                     // Threat assessment

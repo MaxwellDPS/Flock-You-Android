@@ -3,6 +3,7 @@ package com.flockyou.ui.components
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -201,6 +202,8 @@ internal fun CorrelatedThreat.attackerControlledText(): List<String> = buildList
  *
  * @param maxBlocks show only the first blocks (a collapsed preview); the rest is not drawn
  * @param maxLinesPerBlock line limit for each paragraph or list item in a preview
+ * @param comfortable reading layout for a full analysis: body-size text, larger title, section
+ *   headings in the accent colour with space above them. Previews keep the compact layout.
  */
 @Composable
 fun MarkdownLiteText(
@@ -209,27 +212,37 @@ fun MarkdownLiteText(
     literals: Collection<String> = emptyList(),
     maxBlocks: Int = Int.MAX_VALUE,
     maxLinesPerBlock: Int = Int.MAX_VALUE,
-    color: Color = MaterialTheme.colorScheme.onSurface
+    color: Color = MaterialTheme.colorScheme.onSurface,
+    comfortable: Boolean = false
 ) {
     val blocks = remember(text, literals) { parseMarkdownLite(text, literals) }
+    val bodyStyle = if (comfortable) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodySmall
     Column(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xs)
     ) {
         blocks.take(maxBlocks).forEach { block ->
             when (block) {
-                is MdBlock.Heading -> Text(
-                    text = block.spans.toAnnotatedString(),
-                    style = if (block.level <= 2) MaterialTheme.typography.titleSmall
-                    else MaterialTheme.typography.labelLarge,
-                    color = color,
-                    maxLines = maxLinesPerBlock,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.semantics { heading() }
-                )
+                is MdBlock.Heading -> {
+                    val title = block.level <= 2
+                    Text(
+                        text = block.spans.toAnnotatedString(),
+                        style = when {
+                            !title -> MaterialTheme.typography.labelLarge
+                            comfortable -> MaterialTheme.typography.titleMedium
+                            else -> MaterialTheme.typography.titleSmall
+                        },
+                        color = if (comfortable && !title) MaterialTheme.colorScheme.primary else color,
+                        maxLines = maxLinesPerBlock,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .padding(top = if (comfortable && !title) FlockTheme.spacing.sm else FlockTheme.spacing.none)
+                            .semantics { heading() }
+                    )
+                }
                 is MdBlock.Paragraph -> Text(
                     text = block.spans.toAnnotatedString(),
-                    style = MaterialTheme.typography.bodySmall,
+                    style = bodyStyle,
                     color = color,
                     maxLines = maxLinesPerBlock,
                     overflow = TextOverflow.Ellipsis
@@ -239,14 +252,14 @@ fun MarkdownLiteText(
                 ) {
                     Text(
                         text = block.marker,
-                        style = MaterialTheme.typography.bodySmall,
+                        style = bodyStyle,
                         color = color,
                         // The marker is decoration; the item text is what gets read.
                         modifier = Modifier.clearAndSetSemantics { }
                     )
                     Text(
                         text = block.spans.toAnnotatedString(),
-                        style = MaterialTheme.typography.bodySmall,
+                        style = bodyStyle,
                         color = color,
                         maxLines = maxLinesPerBlock,
                         overflow = TextOverflow.Ellipsis,
