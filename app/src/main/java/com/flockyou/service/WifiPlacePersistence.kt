@@ -130,8 +130,10 @@ internal fun ScanningService.wifiPlaceStore(monitor: RogueWifiMonitor): WifiPlac
 
 /**
  * Forget where WiFi networks were heard: the monitor's memory, and the stored rows unless
- * [rows] is false (the caller's process has deleted them already, or the database is gone).
- * Part of every purge path (ServiceDataPurge.kt) and of "clear history".
+ * [rows] is false or the database is gone. Part of every purge path (ServiceDataPurge.kt) and
+ * of "clear history": there the UI process has deleted the rows already, but the rows are
+ * deleted again here, under the store's lock, because a sync running between that delete and
+ * this call can have written places observed before the clear back into the table.
  */
 internal fun ScanningService.clearWifiPlaceSightings(rows: Boolean = true) {
     val deleteRows = rows && ScanningServiceState.isDatabaseAvailable.value

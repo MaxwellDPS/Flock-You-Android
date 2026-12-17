@@ -260,6 +260,49 @@ class WifiPlaceMemoryTest {
     }
 
     @Test
+    fun `places written back by a sync between the other process's delete and the service clear are removed`() = runBlocking {
+        val dao = FakeDao()
+        val memory = WifiPlaceMemory()
+        val store = store(memory, dao)
+        memory.observe(at(homeLat, t0), mayStore = true)
+        store.sync(listOf(bssid), t0, 0L) { true }
+        // Observed before the clear, not stored yet
+        memory.observe(at(officeLat, t0 + minute), mayStore = true)
+
+        // The UI process deletes the rows (DetectionRepository.deleteAllDetections) ...
+        dao.rows.clear()
+        // ... a sync of the service runs before the clear message arrives: the office place
+        // goes back in with its pre-clear position
+        store.sync(listOf(bssid), t0 + 2 * minute, 0L) { true }
+        assertTrue(dao.rows.any { it.latitude == officeLat })
+
+        // The service handles the clear message (ScanningService: clearWifiPlaceSightings(rows = true))
+        memory.clear()
+        store.deleteAll(rows = true)
+        assertTrue(dao.rows.isEmpty())
+
+        // Later syncs only write what is observed after the clear
+        memory.observe(at(homeLat, t0 + 10 * minute), mayStore = true)
+        store.sync(listOf(bssid), t0 + 10 * minute, 0L) { true }
+        val row = dao.rows.single()
+        assertEquals(homeLat, row.latitude, 0.0)
+        assertEquals(t0 + 10 * minute, row.firstSeen)
+    }
+
+    @Test
+    fun `first sighting near a position spans stored visits and ignores other places`() {
+        val memory = WifiPlaceMemory()
+        memory.hydrate(
+            listOf(bssid),
+            listOf(WifiPlaceMemory.StoredPlace(1, bssid, homeLat, lon, t0, t0 + minute, 3, -60))
+        )
+        memory.observe(at(homeLat, t0 + 48 * 60 * minute), mayStore = true)
+        assertEquals(t0, memory.firstSeenNear(bssid, homeLat, lon))
+        assertEquals(null, memory.firstSeenNear(bssid, officeLat, lon))
+        assertEquals(null, memory.firstSeenNear("A0:11:22:33:44:81", homeLat, lon))
+    }
+
+    @Test
     fun `wipe clears memory and rows`() = runBlocking {
         val dao = FakeDao()
         val memory = WifiPlaceMemory()

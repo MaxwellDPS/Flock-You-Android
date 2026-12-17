@@ -122,7 +122,9 @@ enum class WifiPattern(val displayName: String, val description: String, val def
     SURVEILLANCE_VAN("Surveillance Van", "Fleet and vehicle router names; rated higher when the router moves with you, turns up at several of your places or pulls up while you stay put", true),
     STINGRAY_WIFI("StingRay WiFi", "Cell site simulator WiFi signatures", true),
     BODY_CAM_WIFI("Body Camera WiFi", "Body-worn camera WiFi hotspots", true),
-    DRONE_WIFI("Drone WiFi", "Police/surveillance drone WiFi patterns", true),
+    // DRONE_WIFI was removed: no WiFi-protocol producer existed (a drone maker's network is
+    // found by the RF analyser and follows RfPattern.DRONE; Remote ID has its own toggles).
+    // A stored "DRONE_WIFI" name in the pattern lists is ignored when parsed.
     JOINED_NETWORK_MITM("Joined Network Interception", "Gateway, DNS, captive-portal, proxy, security and access-point hardware changes on the WiFi network you are connected to", true),
     DRONE_REMOTE_ID("Drone Remote ID (WiFi beacon)", "Drones broadcasting ASTM F3411 Remote ID in WiFi beacons (Android 11+): shows drone and operator position", true),
     DRONE_APPROACH("Drone Approaching (WiFi Remote ID)", "Alert when a Remote ID drone flies a closing course towards your position. Needs this phone's location; WiFi positions arrive too rarely for this on builds without system privileges", true),

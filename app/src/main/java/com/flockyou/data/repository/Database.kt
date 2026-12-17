@@ -146,6 +146,16 @@ interface DetectionDao {
     
     @Query("SELECT * FROM detections WHERE ssid = :ssid ORDER BY lastSeenTimestamp DESC LIMIT 1")
     suspend fun getDetectionBySsid(ssid: String): Detection?
+
+    /**
+     * Rows of one method without a hardware address, for one network name or (null) for none:
+     * WiFi anomalies with no BSSID (rogue-WiFi pipeline row matching).
+     */
+    @Query(
+        "SELECT * FROM detections WHERE macAddress IS NULL AND detectionMethod = :method AND " +
+            "((:ssid IS NULL AND ssid IS NULL) OR ssid = :ssid) ORDER BY lastSeenTimestamp DESC LIMIT :limit"
+    )
+    suspend fun getUnaddressedDetections(method: DetectionMethod, ssid: String?, limit: Int): List<Detection>
     
     @Query("SELECT * FROM detections WHERE id = :id")
     suspend fun getDetectionById(id: String): Detection?

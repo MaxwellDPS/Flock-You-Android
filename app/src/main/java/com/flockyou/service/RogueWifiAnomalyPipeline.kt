@@ -4,9 +4,12 @@ import android.util.Log
 import com.flockyou.BuildConfig
 import com.flockyou.ai.FalsePositiveAnalyzer
 import com.flockyou.data.model.Detection
+import com.flockyou.data.model.DeviceType
 import com.flockyou.data.model.ThreatLevel
 import com.flockyou.data.repository.DetectionUpsertPolicy
 import com.flockyou.service.RogueWifiMonitor.WifiAnomaly
+import com.google.gson.Gson
+import com.google.gson.reflect.TypeToken
 
 /**
  * What happens to one WiFi anomaly after [RogueWifiMonitor] reported it: which stored row it
@@ -36,8 +39,12 @@ internal object WifiAnomalyStorePolicy {
     /**
      * The stored row that records the same finding as [incoming], or null.
      *
-     * Same finding = same detection method on the same network: the BSSID when the anomaly
-     * has one, else the SSID. A joined-network finding is an event on a network the user
+     * Same finding = same anomaly type on the same network: the BSSID when the anomaly has
+     * one, else the SSID, else (neither readable, e.g. no location permission) the rows that
+     * have neither. Two anomaly types can share a stored method (forced disconnects and a
+     * forced reconnection; a suspicious open network and an access point change): the type is
+     * told by the row's name, which [RogueWifiMonitor.anomalyToDetection] builds from it, so
+     * the second finding gets a row, and an alert, of its own. A joined-network finding is an event on a network the user
      * keeps returning to (their own router), so a row older than [JOINED_NETWORK_REPEAT_MS]
      * is a past incident and does not absorb a new one.
      *
@@ -49,9 +56,10 @@ internal object WifiAnomalyStorePolicy {
         return candidates
             .asSequence()
             .filter { it.detectionMethod == incoming.detectionMethod }
+            .filter { it.deviceName == incoming.deviceName }
             .filter { row ->
                 if (mac != null) row.macAddress.equals(mac, ignoreCase = true)
-                else row.macAddress == null && ssid != null && row.ssid == ssid
+                else row.macAddress == null && row.ssid == ssid
             }
             // A replayed capture's row and a live row never merge
             .filter { DetectionUpsertPolicy.isTestMode(it) == DetectionUpsertPolicy.isTestMode(incoming) }
@@ -60,6 +68,53 @@ internal object WifiAnomalyStorePolicy {
                     incoming.timestamp - DetectionUpsertPolicy.lastSeenAt(row) < JOINED_NETWORK_REPEAT_MS
             }
             .maxByOrNull { DetectionUpsertPolicy.lastSeenAt(it) }
+    }
+
+    /**
+     * For a hidden-camera finding about one access point: the row another source already
+     * made for it (the signature handler's camera SSID / maker-address match, which has its
+     * own method), or null. One access point is one camera row; the information-element
+     * evidence is added to that row ([withCameraEvidence]) instead of a second row.
+     */
+    fun signatureCameraRow(candidates: List<Detection>, incoming: Detection): Detection? {
+        val mac = incoming.macAddress ?: return null
+        if (incoming.deviceType != DeviceType.HIDDEN_CAMERA) return null
+        return candidates
+            .asSequence()
+            .filter { it.deviceType == DeviceType.HIDDEN_CAMERA && it.detectionMethod != incoming.detectionMethod }
+            .filter { it.macAddress.equals(mac, ignoreCase = true) }
+            .filter { DetectionUpsertPolicy.isTestMode(it) == DetectionUpsertPolicy.isTestMode(incoming) }
+            .maxByOrNull { DetectionUpsertPolicy.lastSeenAt(it) }
+    }
+
+    /**
+     * [existing] camera row with the evidence of [incoming] added: re-sighting fields as for
+     * any repeat report, the matched patterns of both kept (as a JSON array, without
+     * repeats), the higher level and score. Method, name and id of [existing] stay.
+     */
+    fun withCameraEvidence(existing: Detection, incoming: Detection, factors: List<String>): Detection {
+        val raised = incoming.threatLevel.severity > existing.threatLevel.severity
+        val entries = (patternEntries(existing.matchedPatterns) + factors).filter { it.isNotBlank() }.distinct()
+        return WifiAnomalyResighting.merge(existing, incoming).copy(
+            matchedPatterns = if (entries.isEmpty()) existing.matchedPatterns else Gson().toJson(entries),
+            threatLevel = if (raised) incoming.threatLevel else existing.threatLevel,
+            threatScore = maxOf(existing.threatScore, incoming.threatScore)
+        )
+    }
+
+    /** Entries of a stored matchedPatterns field: a JSON array of strings, else ", "-joined. */
+    private fun patternEntries(raw: String?): List<String> {
+        val text = raw?.trim().orEmpty()
+        if (text.isEmpty()) return emptyList()
+        if (text.startsWith("[") && text.endsWith("]")) {
+            try {
+                val parsed: List<String?>? = Gson().fromJson(text, object : TypeToken<List<String?>>() {}.type)
+                if (parsed != null) return parsed.filterNotNull()
+            } catch (e: Exception) {
+                // Not JSON after all: fall through
+            }
+        }
+        return text.split(", ")
     }
 
     fun action(existing: Detection?, incoming: Detection): Action = when {
@@ -96,12 +151,14 @@ private suspend fun ScanningService.storedWifiAnomalyRows(detection: Detection):
     val ssid = detection.ssid
     return if (useEphemeralStorage) {
         ephemeralRepository.getAllDetectionsSnapshot().filter { row ->
-            if (mac != null) row.macAddress.equals(mac, ignoreCase = true) else ssid != null && row.ssid == ssid
+            if (mac != null) row.macAddress.equals(mac, ignoreCase = true) else row.macAddress == null && row.ssid == ssid
         }
     } else if (mac != null) {
         repository.getDetectionsByMacAddress(mac)
     } else {
-        listOfNotNull(ssid?.let { repository.getDetectionBySsid(it) })
+        // Every address-less row of this method for the name (or for no name): the latest
+        // row of the SSID alone was often another finding, so each report made a new row
+        repository.getUnaddressedDetections(detection.detectionMethod, ssid)
     }
 }
 
@@ -118,11 +175,33 @@ internal suspend fun ScanningService.handleWifiAnomaly(anomaly: WifiAnomaly) {
 
     val det = monitor.anomalyToDetection(anomaly)
     try {
+        val candidates = storedWifiAnomalyRows(det)
         val existing = WifiAnomalyStorePolicy.matchingRow(
-            storedWifiAnomalyRows(det), det, anomaly.type in JoinedNetworkReport.ANOMALY_TYPES
-        )
+            candidates, det, anomaly.type in JoinedNetworkReport.ANOMALY_TYPES
+        ) ?: WifiAnomalyStorePolicy.signatureCameraRow(candidates, det)
         // Following heuristics for the detail screen and the LLM, under the id of the row shown
         anomaly.followingAnalysis?.let { enrichedDataCache.putWifiFollowing(existing?.id ?: det.id, it) }
+
+        if (existing != null && det.deviceType == DeviceType.HIDDEN_CAMERA) {
+            // One camera row per access point, whatever found it: add this evidence to it
+            val privacyAware = applyPrivacySettings(det)
+            val merged = com.flockyou.detection.ThreatScoring.reconcile(
+                WifiAnomalyStorePolicy.withCameraEvidence(existing, privacyAware, anomaly.contributingFactors)
+            )
+            recordSightingOf(merged.id, privacyAware)
+            if (useEphemeralStorage) {
+                ephemeralRepository.updateDetection(merged)
+                broadcastEphemeralDetections()
+            } else {
+                repository.updateDetection(merged)
+            }
+            if (merged.threatLevel.severity > existing.threatLevel.severity) {
+                announceWifiAnomalyRow(merged, isNew = false)
+            } else {
+                broadcastDetectionRefresh(force = false)
+            }
+            return
+        }
 
         when (WifiAnomalyStorePolicy.action(existing, det)) {
             WifiAnomalyStorePolicy.Action.RESIGHT ->

@@ -118,7 +118,7 @@ class WifiPlaceSightingRepository @Inject constructor(private val dao: WifiPlace
 }
 
 /**
- * v15: the `wifi_place_sightings` table. Additive only. Kept in its own object so the version
+ * Schema 15 -> 16: the `wifi_place_sightings` table. Additive only. Kept in its own object so the version
  * numbers can be reconciled with other schema changes made in parallel: change [FROM] / [TO]
  * and `FlockYouDatabase.SCHEMA_VERSION` together.
  */

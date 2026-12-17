@@ -63,6 +63,10 @@ class DetectionRepository @Inject constructor(
         // The DAO query excludes one id; no row has an empty id
         detectionDao.getDetectionsByMacAddressExcluding(macAddress, "", limit)
 
+    /** Rows of [method] with no hardware address, for network [ssid] (null: rows with no name either). */
+    suspend fun getUnaddressedDetections(method: DetectionMethod, ssid: String?, limit: Int = 20): List<Detection> =
+        detectionDao.getUnaddressedDetections(method, ssid, limit)
+
     suspend fun getDetectionBySsid(ssid: String): Detection? {
         return detectionDao.getDetectionBySsid(ssid)
     }

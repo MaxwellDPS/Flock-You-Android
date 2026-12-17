@@ -247,12 +247,58 @@ class JoinedNetworkSupportTest {
         assertNull(JoinedNetworkStore.nameKeyFor(null))
         assertNull(JoinedNetworkStore.nameKeyFor(""))
 
-        val ap = JoinedNetworkStore.bssidKeyFor("AA:BB:CC:11:22:33")!!
-        assertEquals(ap, JoinedNetworkStore.bssidKeyFor("aa-bb-cc-11-22-33"))
+        val store = JoinedNetworkStore(null)
+        val ap = store.joinedKeyFor("AA:BB:CC:11:22:33")!!
+        assertEquals(ap, store.joinedKeyFor("aa-bb-cc-11-22-33"))
         assertFalse(ap.contains("aa:bb", ignoreCase = true))
-        assertNotEquals(ap, JoinedNetworkStore.bssidKeyFor("aa:bb:cc:11:22:34"))
-        assertNull(JoinedNetworkStore.bssidKeyFor(null))
-        assertNull(JoinedNetworkStore.bssidKeyFor("00:00:00:00:00:00"))
+        assertNotEquals(ap, store.joinedKeyFor("aa:bb:cc:11:22:34"))
+        assertNull(store.joinedKeyFor(null))
+        assertNull(store.joinedKeyFor("00:00:00:00:00:00"))
+    }
+
+    @Test
+    fun `joined access point key is keyed per install, not a plain hash of the address`() {
+        val mac = "aa:bb:cc:11:22:33"
+        val plain = "b" + java.security.MessageDigest.getInstance("SHA-256")
+            .digest("ap|$mac".toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+        val file = File(tmp.root, "keyed.json")
+        val store = JoinedNetworkStore(file)
+        store.noteJoinedBssid(mac, 1_000)
+        val key = store.joinedKeyFor(mac)!!
+        assertNotEquals(plain, key)
+        assertFalse(file.readText().contains(plain.drop(1)))
+        // Another install derives another key for the same address
+        assertNotEquals(key, JoinedNetworkStore(File(tmp.root, "other.json")).joinedKeyFor(mac))
+        // The key survives a reload with the store, and goes with it
+        val keyFile = File(tmp.root, "keyed.json" + JoinedNetworkStore.KEY_FILE_SUFFIX)
+        assertTrue(keyFile.exists())
+        assertEquals(key, JoinedNetworkStore(file).joinedKeyFor(mac))
+        JoinedNetworkStore(file).clear()
+        assertFalse(keyFile.exists())
+        assertFalse(JoinedNetworkStore(file).wasJoinedBefore(mac, Long.MAX_VALUE))
+    }
+
+    @Test
+    fun `unkeyed joined access point entries of older versions are dropped on load`() {
+        val mac = "aa:bb:cc:11:22:33"
+        val plain = "b" + java.security.MessageDigest.getInstance("SHA-256")
+            .digest("ap|$mac".toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+        val file = File(tmp.root, "legacy.json")
+        file.writeText("""[{"key":"$plain","firstSeenMs":1000,"lastSeenMs":1000,"sessions":1},{"key":"k","gateways":[]}]""")
+        val store = JoinedNetworkStore(file)
+        assertNull(store.get(plain))
+        assertNotNull(store.get("k"))
+        assertFalse(store.wasJoinedBefore(mac, Long.MAX_VALUE))
+    }
+
+    @Test
+    fun `joined access points known before memory-only mode keep matching in it`() {
+        val file = File(tmp.root, "eph.json")
+        val store = JoinedNetworkStore(file)
+        store.noteJoinedBssid("aa:bb:cc:11:22:33", 1_000)
+        store.setPersist(false)
+        assertFalse(File(tmp.root, "eph.json" + JoinedNetworkStore.KEY_FILE_SUFFIX).exists())
+        assertTrue(store.wasJoinedBefore("aa:bb:cc:11:22:33", Long.MAX_VALUE))
     }
 
     @Test

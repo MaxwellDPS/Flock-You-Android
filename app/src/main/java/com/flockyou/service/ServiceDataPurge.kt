@@ -45,6 +45,8 @@ internal fun ScanningService.clearWifiRfAnomalies() {
     clearTrackerSightingHistory()
     // Where WiFi networks were heard (following detection): memory and stored rows
     clearWifiPlaceSightings()
+    // Where fleet-router BSSIDs were heard (memory only, WifiDetectionHandler)
+    wifiDetectionHandler.clearHistory()
     // Ultrasonic carriers, the places a signal fingerprint was heard at, the reported
     // anomalies (with coordinates) and the timeline (memory only); then the mirrored copy,
     // which the collectors do not refresh while ultrasonic detection is stopped

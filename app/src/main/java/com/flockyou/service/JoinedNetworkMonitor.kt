@@ -70,6 +70,10 @@ class JoinedNetworkMonitor(
         // Access points joined on earlier runs, for the following-network exemption and the
         // "joined before" evidence of the forced-reconnection rule
         rogueWifiMonitor.joinedBssidLookup = { bssid, beforeMs -> store.wasJoinedBefore(bssid, beforeMs) }
+        // This name joined through this vendor's access point before (evil-twin vendor check)
+        rogueWifiMonitor.joinedVendorLookup = { ssid, bssid, beforeMs ->
+            JoinedNetworkStore.keyFor(ssid, bssid)?.let(store::get)?.let { it.firstSeenMs in 1 until beforeMs } ?: false
+        }
     }
 
     /** Follows the "Joined Network Interception" pattern toggle. */

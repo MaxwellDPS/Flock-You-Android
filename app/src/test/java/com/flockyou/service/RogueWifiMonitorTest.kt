@@ -185,11 +185,128 @@ class RogueWifiMonitorTest {
     }
 
     @Test
-    fun `small signal gap is not reported`() {
+    fun `late access point of another vendor is reported without a signal gap`() {
+        // 10 dB apart: a gap that APs of one building also show. Arriving late as another
+        // vendor is the evidence; the old 20 dB gate excused it.
         history(home, firstSeenAgoMs = 3 * hour, seenCount = 50)
         history(otherVendor, firstSeenAgoMs = minute, seenCount = 1)
-        evaluate(ssid, ap(home, -60), ap(otherVendor, -50))
+        evaluate(ssid, ap(home, -60), ap(otherVendor, -70))
+
+        val twin = evilTwins().single()
+        assertEquals(otherVendor, twin.bssid)
+        assertEquals(AnomalyConfidence.MEDIUM, twin.confidence)
+        assertTrue(twin.contributingFactors.contains("Vendor prefix not used by the established access points"))
+    }
+
+    @Test
+    fun `late same-vendor access point with a small signal gap is not reported`() {
+        history(home, firstSeenAgoMs = 3 * hour, seenCount = 50)
+        history(sameVendor, firstSeenAgoMs = minute, seenCount = 1)
+        evaluate(ssid, ap(home, -60), ap(sameVendor, -50))
         assertTrue(evilTwins().isEmpty())
+    }
+
+    @Test
+    fun `twin beside a dual-band router whose radios collapse is HIGH at a 17 dB gap`() {
+        // The reviewer's trace: one router (two radios, one entry after merging), WPA2, known
+        // for 3 h; another vendor's AP on the router's 2.4 GHz channel, 17 dB stronger
+        val radio24 = "AC:84:C6:11:22:30"
+        val radio5 = "AC:84:C6:11:22:31"
+        val attacker = "DE:AD:BE:EF:00:01"
+        history(radio24, firstSeenAgoMs = 3 * hour, seenCount = 300)
+        history(radio5, firstSeenAgoMs = 3 * hour, seenCount = 300)
+        history(attacker, firstSeenAgoMs = minute, seenCount = 1)
+        val aps = listOf(
+            ApDetails(radio24, rssi = -55, frequency = 2437, capabilities = wpa2),
+            ApDetails(radio5, rssi = -62, frequency = 5180, capabilities = wpa2),
+            ApDetails(attacker, rssi = -38, frequency = 2437, capabilities = wpa2)
+        )
+        monitor.evaluateEvilTwin(ssid, aps, aps.map { it.bssid }, now)
+
+        val twin = evilTwins().single()
+        assertEquals(attacker, twin.bssid)
+        assertEquals(AnomalyConfidence.HIGH, twin.confidence)
+        assertTrue(twin.contributingFactors.contains("On the same channel as an established access point"))
+    }
+
+    @Test
+    fun `weaker late twin of another vendor at a 12 dB gap is reported at MEDIUM`() {
+        val radio24 = "AC:84:C6:11:22:30"
+        val radio5 = "AC:84:C6:11:22:31"
+        history(radio24, firstSeenAgoMs = 3 * hour, seenCount = 300)
+        history(radio5, firstSeenAgoMs = 3 * hour, seenCount = 300)
+        history(otherVendor, firstSeenAgoMs = minute, seenCount = 1)
+        val aps = listOf(
+            ApDetails(radio24, rssi = -55, frequency = 2437, capabilities = wpa2),
+            ApDetails(radio5, rssi = -62, frequency = 5180, capabilities = wpa2),
+            ApDetails(otherVendor, rssi = -67, frequency = 2462, capabilities = wpa2)
+        )
+        monitor.evaluateEvilTwin(ssid, aps, aps.map { it.bssid }, now)
+
+        val twin = evilTwins().single()
+        assertEquals(otherVendor, twin.bssid)
+        assertEquals(AnomalyConfidence.MEDIUM, twin.confidence)
+    }
+
+    @Test
+    fun `late access point of a vendor the phone joined this network through stays quiet without a gap`() {
+        // The user's own extender of another make: the joined-network memory knows the vendor
+        monitor.joinedVendorLookup = { name, bssid, before ->
+            name == ssid && bssid.take(8) == otherVendor.take(8) && before > now - 2 * hour
+        }
+        history(home, firstSeenAgoMs = 3 * hour, seenCount = 50)
+        history(otherVendor, firstSeenAgoMs = minute, seenCount = 1)
+        evaluate(ssid, ap(home, -60), ap(otherVendor, -70))
+        assertTrue(evilTwins().isEmpty())
+
+        // With a real signal gap it is still reported, rated as before
+        evaluate(ssid, ap(home, -85), ap(otherVendor, -40))
+        assertEquals(AnomalyConfidence.HIGH, evilTwins().single().confidence)
+    }
+
+    @Test
+    fun `twin already running when the user arrives is late next to access points heard here before`() {
+        // No arrival order in this run: both first seen a minute ago. The place memory has
+        // the network's own AP at this spot two days ago, and never the other one.
+        val lat = 52.3702
+        val lon = 4.8952
+        monitor.currentLatitude = lat
+        monitor.currentLongitude = lon
+        monitor.placeMemory.observe(WifiPlaceMemory.Observation(home, lat, lon, -60, now - 48 * hour), mayStore = true)
+        monitor.placeMemory.observe(WifiPlaceMemory.Observation(home, lat, lon, -60, now - minute), mayStore = true)
+        monitor.placeMemory.observe(WifiPlaceMemory.Observation(otherVendor, lat, lon, -45, now - minute), mayStore = true)
+        history(home, firstSeenAgoMs = minute, seenCount = 3)
+        history(otherVendor, firstSeenAgoMs = minute, seenCount = 3)
+
+        assertEquals(listOf(otherVendor), monitor.lateArrivals(listOf(ap(home, -60), ap(otherVendor, -45)), now).map { it.bssid })
+        evaluate(ssid, ap(home, -60), ap(otherVendor, -45))
+        val twin = evilTwins().single()
+        assertEquals(otherVendor, twin.bssid)
+        // Same channel and stronger, from close by: HIGH, not the LOW of "seen together"
+        assertEquals(AnomalyConfidence.HIGH, twin.confidence)
+    }
+
+    @Test
+    fun `place memory from somewhere else gives no arrival order`() {
+        monitor.currentLatitude = 52.3702
+        monitor.currentLongitude = 4.8952
+        // Heard two days ago 5 km away
+        monitor.placeMemory.observe(WifiPlaceMemory.Observation(home, 52.4152, 4.8952, -60, now - 48 * hour), mayStore = true)
+        history(home, firstSeenAgoMs = minute, seenCount = 3)
+        history(otherVendor, firstSeenAgoMs = minute, seenCount = 3)
+        assertTrue(monitor.lateArrivals(listOf(ap(home, -60), ap(otherVendor, -45)), now).isEmpty())
+    }
+
+    @Test
+    fun `a LOW report does not hold back a HIGH one on the same name`() {
+        history(home, firstSeenAgoMs = minute, seenCount = 3)
+        history(otherVendor, firstSeenAgoMs = minute, seenCount = 3)
+        evaluate(ssid, ap(home, -80), ap(otherVendor, -45))
+        assertEquals(AnomalyConfidence.LOW, evilTwins().single().confidence)
+
+        // Within the cooldown, the open copy appears: reported at once
+        evaluate(ssid, ap(home, -80), ap(otherVendor, -45, open))
+        assertEquals(listOf(AnomalyConfidence.LOW, AnomalyConfidence.HIGH), evilTwins().map { it.confidence })
     }
 
     // ==================== No arrival order ====================
@@ -225,9 +342,20 @@ class RogueWifiMonitorTest {
     @Test
     fun `an unknown signal is not a signal gap`() {
         history(home, firstSeenAgoMs = 3 * hour, seenCount = 50)
+        history(sameVendor, firstSeenAgoMs = minute, seenCount = 1)
+        evaluate(ssid, ap(home, -88), ap(sameVendor, null))
+        assertTrue(evilTwins().isEmpty())
+    }
+
+    @Test
+    fun `late other vendor with an unknown signal is reported without claiming a gap`() {
+        history(home, firstSeenAgoMs = 3 * hour, seenCount = 50)
         history(otherVendor, firstSeenAgoMs = minute, seenCount = 1)
         evaluate(ssid, ap(home, -88), ap(otherVendor, null))
-        assertTrue(evilTwins().isEmpty())
+        val twin = evilTwins().single()
+        assertEquals(AnomalyConfidence.MEDIUM, twin.confidence)
+        assertTrue(twin.technicalDetails.contains("vendor prefix"))
+        assertTrue(!twin.technicalDetails.contains("signals differ"))
     }
 
     // ==================== Shared names ====================
@@ -237,6 +365,31 @@ class RogueWifiMonitorTest {
         assertTrue(monitor.isSharedByDesignSsid("xfinitywifi"))
         assertTrue(monitor.isSharedByDesignSsid("NETGEAR"))
         assertTrue(!monitor.isSharedByDesignSsid(ssid))
+    }
+
+    @Test
+    fun `per-household ISP default names are private networks, not shared names`() {
+        for (name in listOf(
+            "Verizon_7XKQ9P", "CenturyLink1234", "ATT3xK9", "Frontier1234", "HOME-1A2B",
+            "MySpectrumWiFi7c-5G", "xfinity-2G-4471", "Spectrum5G-88", "Orbi_Garage", "Ringwood Family"
+        )) {
+            assertTrue(name, !monitor.isSharedByDesignSsid(name))
+        }
+        for (name in listOf(
+            "attwifi", "ATT WiFi", "XFINITY", "SpectrumWiFi", "Starbucks WiFi", "Marriott_Bonvoy",
+            "McDonalds Free WiFi", "eduroam", "Guest", "linksys", "Pretty Fly for a WiFi"
+        )) {
+            assertTrue(name, monitor.isSharedByDesignSsid(name))
+        }
+    }
+
+    @Test
+    fun `equal-security twin of a per-household ISP default name is evaluated`() {
+        val name = "Verizon_7XKQ9P"
+        history(home, firstSeenAgoMs = 3 * hour, seenCount = 50, name = name)
+        history(otherVendor, firstSeenAgoMs = minute, seenCount = 1, name = name)
+        evaluate(name, ap(home, -60), ap(otherVendor, -45))
+        assertEquals(AnomalyConfidence.HIGH, evilTwins().single().confidence)
     }
 
     // ==================== Anomaly to detection ====================

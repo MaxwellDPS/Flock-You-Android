@@ -134,10 +134,11 @@ object EphemeralStoredDataPurge {
         return failed
     }
 
-    /** The joined-network fingerprint file and its temporary copy. */
+    /** The joined-network fingerprint file, its temporary copy and its key file. */
     fun deleteJoinedNetworkFile(filesDir: File) {
         val file = File(filesDir, JoinedNetworkStore.FILE_NAME)
         file.delete()
         File(file.parentFile, file.name + ".tmp").delete()
+        File(file.parentFile, file.name + JoinedNetworkStore.KEY_FILE_SUFFIX).delete()
     }
 }

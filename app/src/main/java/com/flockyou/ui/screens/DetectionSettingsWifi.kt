@@ -81,8 +81,7 @@ private val WIFI_PATTERN_GROUPS: List<PatternGroup<WifiPattern>> = patternGroups
         WifiPattern.DRONE_REMOTE_ID_NAN,
         WifiPattern.DRONE_APPROACH,
         WifiPattern.DRONE_CIRCLING,
-        WifiPattern.DRONE_FOLLOWING,
-        WifiPattern.DRONE_WIFI
+        WifiPattern.DRONE_FOLLOWING
     ),
     RAW_FRAME_GROUP_TITLE to FeasibilityData.RAW_FRAME_WIFI_PATTERNS.toList(),
     "Other" to listOf(WifiPattern.GENERIC_SUSPECT)

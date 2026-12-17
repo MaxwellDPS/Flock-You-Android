@@ -47,16 +47,47 @@ internal fun RogueWifiMonitor.checkForEvilTwins(results: List<ScanResult>) {
     }
 }
 
+/** Lower case, separators (space, '-', '_', '.') folded into one space. */
+private fun normalizedSsidName(name: String): String =
+    name.trim().lowercase().replace(Regex("[\\s_.\\-]+"), " ")
+
+/** [COMMON_LEGITIMATE_SSIDS] as whole names, plus hotspot names written without separators. */
+private val SHARED_WHOLE_NAMES: Set<String> by lazy {
+    (COMMON_LEGITIMATE_SSIDS + listOf("spectrumwifi", "spectrumwifi plus", "cablewifi", "xfinitywifi", "optimumwifi"))
+        .map(::normalizedSsidName).toSet()
+}
+
 /**
- * True for SSIDs that unrelated access points share by design: public and carrier hotspots
- * ([COMMON_LEGITIMATE_SSIDS]) and factory-default or very common home names
- * ([NEIGHBORHOOD_COMMON_SSID_PATTERNS]). Several BSSIDs with such a name are not, on their
- * own, one network being copied.
+ * Venue chains whose sites name their networks "<brand> <words>" ("Marriott Bonvoy",
+ * "McDonalds Free WiFi"). Only brands: generic words ("guest", "visitors") and carrier names
+ * are matched as whole names only, because "<carrier><digits>" is a per-household default.
+ */
+private val SHARED_NAME_PREFIXES = listOf(
+    "starbucks", "mcdonalds", "dunkin", "peets", "panera", "chipotle", "chick fil a",
+    "walmart", "best buy", "home depot", "costco", "kroger", "safeway", "whole foods",
+    "marriott", "hilton", "hyatt", "holiday inn", "hampton inn",
+    "boingo", "amtrak", "jetblue", "gogo", "eduroam"
+)
+
+/**
+ * True for SSIDs that unrelated access points share by design: public, venue and carrier
+ * hotspot names ([COMMON_LEGITIMATE_SSIDS], as whole names or "<venue brand> <words>"), and
+ * bare factory-default or very common home names ([NEIGHBORHOOD_COMMON_SSID_PATTERNS]).
+ * Several BSSIDs with such a name are not, on their own, one network being copied.
+ *
+ * Matched as whole names or a brand followed by words without digits, not as substrings:
+ * "Verizon_7XKQ9P", "CenturyLink1234", "ATT3xK9" or "Frontier1234" are per-household
+ * defaults (the suffix belongs to one router) and therefore private networks, which an
+ * equal-security twin must not hide behind.
  */
 internal fun RogueWifiMonitor.isSharedByDesignSsid(ssid: String): Boolean {
-    val lower = ssid.lowercase()
-    return COMMON_LEGITIMATE_SSIDS.any { lower.contains(it) } ||
-        NEIGHBORHOOD_COMMON_SSID_PATTERNS.any { it.matches(ssid) }
+    val name = normalizedSsidName(ssid)
+    if (name.isEmpty()) return false
+    if (name in SHARED_WHOLE_NAMES) return true
+    val venue = SHARED_NAME_PREFIXES.any { brand ->
+        name.startsWith("$brand ") && name.substring(brand.length).none { it.isDigit() }
+    }
+    return venue || NEIGHBORHOOD_COMMON_SSID_PATTERNS.any { it.matches(ssid) }
 }
 
 /**
@@ -68,9 +99,13 @@ internal fun RogueWifiMonitor.isSharedByDesignSsid(ssid: String): Boolean {
  * Arrival order is the evidence. The earlier rule also called every AP seen fewer than five
  * times a newcomer, which made every multi-vendor network a suspect for the first scans after
  * the service started (all of its APs were "new" together).
+ *
+ * "First seen" is [firstHeardHere]: it includes earlier visits to this place, so a twin that
+ * was already running when the user walked in is still a newcomer next to access points the
+ * phone heard here on an earlier day.
  */
 internal fun RogueWifiMonitor.lateArrivals(apDetails: List<ApDetails>, now: Long): List<ApDetails> {
-    val firstSeen = apDetails.associateWith { networkHistory[it.bssid]?.firstSeen }
+    val firstSeen = apDetails.associateWith { firstHeardHere(it.bssid) }
     val oldest = firstSeen.values.filterNotNull().minOrNull() ?: return emptyList()
     return apDetails.filter { ap ->
         val seen = firstSeen[ap]
@@ -79,6 +114,24 @@ internal fun RogueWifiMonitor.lateArrivals(apDetails: List<ApDetails>, now: Long
         } else {
             seen - oldest > EVIL_TWIN_NEW_AP_AGE_MS && now - seen < EVIL_TWIN_LATE_AP_WATCH_MS
         }
+    }
+}
+
+/**
+ * When [bssid] was first heard at the phone's current position: the earlier of this run's
+ * history and the place memory ([WifiPlaceMemory], kept over days and restarts while
+ * location storage is allowed; places are loaded after the first scan that hears the access
+ * point). Null when neither knows it. Without a position this is this run's history alone.
+ */
+internal fun RogueWifiMonitor.firstHeardHere(bssid: String): Long? {
+    val session = networkHistory[bssid]?.firstSeen
+    val lat = currentLatitude
+    val lon = currentLongitude
+    val remembered = if (lat != null && lon != null) placeMemory.firstSeenNear(bssid, lat, lon) else null
+    return when {
+        session == null -> remembered
+        remembered == null -> session
+        else -> minOf(session, remembered)
     }
 }
 
@@ -110,11 +163,11 @@ internal fun RogueWifiMonitor.reportSecurityDowngradeTwin(
     }
     if (protectedAps.isEmpty() || weakAps.isEmpty()) return false
 
-    val oldestProtected = protectedAps.mapNotNull { networkHistory[it.bssid]?.firstSeen }.minOrNull()
+    val oldestProtected = protectedAps.mapNotNull { firstHeardHere(it.bssid) }.minOrNull()
     val strongestProtected = protectedAps.mapNotNull { WifiRssi.measuredOrNull(it.rssi) }.maxOrNull()
 
     fun arrivedLater(ap: ApDetails): Boolean {
-        val seen = networkHistory[ap.bssid]?.firstSeen ?: now
+        val seen = firstHeardHere(ap.bssid) ?: now
         return oldestProtected != null && seen - oldestProtected > EVIL_TWIN_NEW_AP_AGE_MS
     }
     fun stronger(ap: ApDetails): Boolean {
@@ -171,8 +224,10 @@ internal fun RogueWifiMonitor.reportSecurityDowngradeTwin(
  * 1. a copied sibling BSSID ([collapseSameRadioSiblings]), unless the name is shared by design;
  * 2. a security downgrade under one name ([reportSecurityDowngradeTwin]), for every name;
  * 3. names shared by design stop here: with equal security, several BSSIDs are expected;
- * 4. an access point that arrived late next to an established one ([lateArrivals]) with a
- *    measured signal gap, whatever its vendor prefix says (a prefix is trivially copied);
+ * 4. an access point that arrived late next to an established one ([lateArrivals]): with a
+ *    measured signal gap whatever its vendor prefix says (a prefix is trivially copied), and
+ *    without one when its vendor is new to the name or it is markedly stronger than every
+ *    established access point;
  * 5. with no arrival order known (all first seen together): only quiet reports, see below.
  */
 internal fun RogueWifiMonitor.evaluateEvilTwin(
@@ -205,9 +260,32 @@ internal fun RogueWifiMonitor.evaluateEvilTwin(
     val uniqueOuis = apDetails.map { it.bssid.take(8) }.toSet()
     val ouiDiversity = uniqueOuis.size.toFloat() / apDetails.size
     val late = lateArrivals(apDetails, now)
-    val establishedOuis = apDetails.filter { it !in late }.map { it.bssid.take(8) }.toSet()
-    // A late AP whose vendor prefix the established APs do not use
-    val lateOtherVendor = late.any { it.bssid.take(8) !in establishedOuis }
+    val established = apDetails.filter { it !in late }
+    val establishedOuis = established.map { it.bssid.take(8) }.toSet()
+    val establishedMax = established.mapNotNull { WifiRssi.measuredOrNull(it.rssi) }.maxOrNull()
+
+    // The suspect is the newcomer, not necessarily the strongest AP: a rogue twin that is
+    // weaker than the real AP must still be reported. Another vendor's newcomer first, then
+    // the most recent one.
+    val newestFirst = late.sortedByDescending { firstHeardHere(it.bssid) ?: Long.MAX_VALUE }
+    val suspect = newestFirst.firstOrNull { it.bssid.take(8) !in establishedOuis } ?: newestFirst.firstOrNull()
+    val suspectRssi = suspect?.let { WifiRssi.measuredOrNull(it.rssi) }
+    // What the access points broadcast about their hardware (Android 11+): a late access
+    // point that carries the network's vendor prefix but not its hardware profile has
+    // copied the prefix. Only compared within one band; nothing known = no difference.
+    val hardware = suspect?.let { hardwareComparison(it, established) }
+    // The suspect's vendor is new to this name: no established access point uses its prefix,
+    // the phone has not joined this name through that vendor before it turned up, and its
+    // information elements do not match an established access point's (one make, two prefix
+    // blocks). "Arrived late and is another vendor" is the strongest evidence a scan gives.
+    val suspectNewPrefix = suspect != null && suspect.bssid.take(8) !in establishedOuis
+    val suspectOtherVendor = suspect != null && suspectNewPrefix &&
+        !joinedVendorBefore(ssid, suspect.bssid, firstHeardHere(suspect.bssid) ?: now) &&
+        hardware?.sameHardware != true
+    // Received far stronger than every established access point (same margin as
+    // findMeshOutsider): placed to win the clients, whatever prefix it carries.
+    val suspectMarkedlyStronger = suspectRssi != null && establishedMax != null &&
+        suspectRssi - establishedMax >= EVIL_TWIN_SIGNAL_DIFF_THRESHOLD
 
     // Group BSSIDs that likely belong to the same physical device
     // (dual-band/tri-band routers broadcasting on 2.4GHz, 5GHz, and/or 6GHz)
@@ -259,7 +337,13 @@ internal fun RogueWifiMonitor.evaluateEvilTwin(
     } else {
         EVIL_TWIN_SIGNAL_DIFF_THRESHOLD + 5 // 20 dB
     }
-    if (maxDiff <= adjustedThreshold) return
+    val gapExceeded = maxDiff > adjustedThreshold
+    // The signal gap separates the APs of one building from a copy placed elsewhere when
+    // nothing else is known. A late newcomer of a vendor new to the name, or one received
+    // markedly stronger than every established AP, is reported whatever the gap: the gap
+    // then only adds to the rating. (A twin next to the real router differs by 10-18 dB,
+    // which the gap alone used to excuse.)
+    if (!gapExceeded && !(suspectOtherVendor || suspectMarkedlyStronger)) return
 
     val baseFactors = listOf(
         "${deviceGroups.size} distinct devices with same SSID",
@@ -267,44 +351,56 @@ internal fun RogueWifiMonitor.evaluateEvilTwin(
         "BSSIDs: ${bssids.take(3).joinToString(", ")}"
     )
 
-    if (late.isNotEmpty()) {
+    if (suspect != null) {
         // ==================== LATE ARRIVAL NEXT TO AN ESTABLISHED AP ====================
-        // The suspect is the newcomer, not necessarily the strongest AP: a rogue twin that is
-        // weaker than the real AP must still be reported.
-        val suspect = late.maxByOrNull { networkHistory[it.bssid]?.firstSeen ?: Long.MAX_VALUE } ?: return
-        val suspectRssi = WifiRssi.measuredOrNull(suspect.rssi)
-        val establishedMax = apDetails.filter { it !in late }
-            .mapNotNull { WifiRssi.measuredOrNull(it.rssi) }.maxOrNull()
         val overpowering = suspectRssi != null && establishedMax != null && suspectRssi > establishedMax
         // The user's "strong signal" slider: default -50 dBm
         val close = suspectRssi != null && suspectRssi >= effectiveThresholds.strongSignalRssi
-        // What the access points broadcast about their hardware (Android 11+): a late access
-        // point that carries the network's vendor prefix but not its hardware profile has
-        // copied the prefix. Only compared within one band; nothing known = no difference.
-        val hardware = hardwareComparison(suspect, apDetails.filter { it !in late })
-        // HIGH (alerts): other hardware arrived late and now out-shouts the network it copies
-        // from close by. Same vendor prefix stays MEDIUM: a prefix can be copied, but a node
-        // of the same make added later is the far more common reason. When the two name
-        // different manufacturers in their WPS elements, that reason is gone. Other
-        // differences (model, chipset, radio generation) are listed but do not raise it: a
-        // newer node of the same make has them too.
-        val high = (lateOtherVendor || hardware.manufacturerDiffers) && overpowering && close
+        // On the very channel of an established AP: competing for the same clients
+        val sameChannel = established.any { it.frequency == suspect.frequency }
+        val manufacturerDiffers = hardware?.manufacturerDiffers == true
+        // HIGH (alerts): hardware of a vendor new to the name arrived late and now out-shouts
+        // the network it copies, from close by or on its channel. Same vendor prefix stays
+        // MEDIUM, also when markedly stronger: a prefix can be copied, but a node of the same
+        // make added later is the far more common reason. When the two name different
+        // manufacturers in their WPS elements, that reason is gone. Other differences (model,
+        // chipset, radio generation) are listed but do not raise it: a newer node of the same
+        // make has them too.
+        // The rating uses the prefix alone, as before the vendor excuses existed: those only
+        // decide whether a newcomer without a signal gap is reported at all.
+        val high = (suspectNewPrefix || manufacturerDiffers) && overpowering && (close || sameChannel)
         val factors = baseFactors.toMutableList()
         factors += "Access point ${suspect.bssid} appeared after the network's other access point(s)"
-        if (suspect.bssid.take(8) !in establishedOuis) factors += "Vendor prefix not used by the established access points"
+        if (suspectNewPrefix) {
+            factors += if (suspectOtherVendor) {
+                "Vendor prefix not used by the established access points"
+            } else {
+                "Vendor prefix not used by the established access points, but known for this network"
+            }
+        }
         if (overpowering) factors += "The late access point is received stronger than the established one(s)"
-        if (hardware.differentHardware) {
+        if (suspectMarkedlyStronger) {
+            factors += "Received at least ${EVIL_TWIN_SIGNAL_DIFF_THRESHOLD}dB stronger than every established access point"
+        }
+        if (sameChannel) factors += "On the same channel as an established access point"
+        if (hardware != null && hardware.differentHardware) {
             factors += "Hardware profile differs from the established access point: ${hardware.differences.first()}"
-        } else if (hardware.sameHardware) {
+        } else if (hardware != null && hardware.sameHardware) {
             factors += "Information elements match an established access point (same hardware profile)"
+        }
+        val why = when {
+            gapExceeded -> "the measured signals differ by ${maxDiff}dBm, so they are not one device."
+            suspectOtherVendor -> "it carries a vendor prefix that the network's established access points do not use."
+            else -> "it is received at least ${EVIL_TWIN_SIGNAL_DIFF_THRESHOLD}dB stronger than every established " +
+                "access point of the network."
         }
         reportAnomaly(
             type = WifiAnomalyType.EVIL_TWIN,
             description = "Access point that appeared later is advertising the name of an established network",
             technicalDetails = "SSID '$ssid' seen from ${deviceGroups.size} different devices " +
-                "(${apDetails.size} BSSIDs in this scan). ${suspect.bssid} was first seen well after the " +
-                "network's other access point(s); the measured signals differ by ${maxDiff}dBm, so they are " +
-                "not one device. Dual-band routers and mesh sets seen together were excluded.",
+                "(${apDetails.size} BSSIDs in this scan). ${suspect.bssid} was first heard here well after the " +
+                "network's other access point(s), and $why Dual-band routers and mesh sets seen together " +
+                "were excluded.",
             ssid = ssid,
             bssid = suspect.bssid,
             rssi = suspect.rssi,
@@ -322,7 +418,7 @@ internal fun RogueWifiMonitor.evaluateEvilTwin(
     val someNew = apDetails.any { (networkHistory[it.bssid]?.seenCount ?: 0) < 5 }
     if (!someNew) return
 
-    val suspect = apDetails.maxByOrNull { networkHistory[it.bssid]?.firstSeen ?: Long.MAX_VALUE } ?: return
+    val newest = apDetails.maxByOrNull { networkHistory[it.bssid]?.firstSeen ?: Long.MAX_VALUE } ?: return
     // A near copy of another AP's address that is received at a very different level is two
     // transmitters using one radio's address scheme: that stays MEDIUM.
     val addressCopy = apDetails.any { a ->
@@ -337,7 +433,7 @@ internal fun RogueWifiMonitor.evaluateEvilTwin(
     // becomes MEDIUM/HIGH as soon as an arrival order, a security difference or a copied
     // address is observed.
     val confidence = if (addressCopy) AnomalyConfidence.MEDIUM else AnomalyConfidence.LOW
-    val hardware = hardwareComparison(suspect, apDetails.filter { it !== suspect })
+    val profiles = hardwareComparison(newest, apDetails.filter { it !== newest })
     reportAnomaly(
         type = WifiAnomalyType.EVIL_TWIN,
         description = if (addressCopy) {
@@ -352,15 +448,15 @@ internal fun RogueWifiMonitor.evaluateEvilTwin(
             if (addressCopy) " Two of the addresses are near copies of each other." else
                 " This is also what a router with another vendor's extender looks like.",
         ssid = ssid,
-        bssid = suspect.bssid,
-        rssi = suspect.rssi,
+        bssid = newest.bssid,
+        rssi = newest.rssi,
         confidence = confidence,
         contributingFactors = baseFactors +
             (if (addressCopy) listOf("Near-identical BSSIDs received at different levels") else
                 listOf("Arrival order unknown: all access points first seen together")) +
             when {
-                hardware.differentHardware -> listOf("Hardware profiles differ: ${hardware.differences.first()}")
-                hardware.sameHardware -> listOf("Information elements match (same hardware profile)")
+                profiles.differentHardware -> listOf("Hardware profiles differ: ${profiles.differences.first()}")
+                profiles.sameHardware -> listOf("Information elements match (same hardware profile)")
                 else -> emptyList()
             },
         relatedNetworks = bssids.toList(),
@@ -527,14 +623,24 @@ internal fun RogueWifiMonitor.isLikelyMeshNetwork(ssid: String, apDetails: List<
  * A real mesh is one vendor's hardware (or was all there from the first sightings) and every
  * node has the same security. An evil twin is somebody else's hardware turning up next to a
  * network that was already there, often open so that clients join without the passphrase. So
- * an AP is an outsider when either:
+ * an AP is an outsider when one of these holds:
  * - it is open or WEP while another AP of the SSID is protected, or
  * - it was first seen more than [EVIL_TWIN_NEW_AP_AGE_MS] after the SSID's oldest AP (or has
- *   no history at all while others do) and its OUI is not one the earlier APs use.
+ *   no history at all while others do) and its OUI is not one the earlier APs use, or
+ * - it arrived late (as above) with an OUI the earlier APs use, but is received at least
+ *   [EVIL_TWIN_SIGNAL_DIFF_THRESHOLD] dB stronger than every one of them.
  *
- * A node of the same OUI added later, and a mixed-vendor set seen together from the start,
- * are not outsiders, so those stay quiet as before. An outsider is not reported from here:
- * the SSID just goes on to the signal and newcomer checks of [evaluateEvilTwin].
+ * Trade-off of the last rule: adding a mesh node of the same make is common, and the new node
+ * is often the one nearest the user, so this rule does flag some real mesh extensions. But a
+ * vendor prefix costs an attacker nothing to copy, and a copy placed to win the clients is
+ * exactly a late, much stronger node; the two-AP case already reported it (MEDIUM) while a
+ * third node made it "a mesh". It is reported at MEDIUM (no notification), never HIGH on
+ * this evidence alone: see [evaluateEvilTwin].
+ *
+ * A node of the same OUI added later at a comparable level, and a mixed-vendor set seen
+ * together from the start, are not outsiders, so those stay quiet as before. An outsider is
+ * not reported from here: the SSID just goes on to the signal and newcomer checks of
+ * [evaluateEvilTwin].
  */
 internal fun RogueWifiMonitor.findMeshOutsider(apDetails: List<ApDetails>): ApDetails? {
     val weak = setOf(BssidSiblings.SecurityClass.OPEN, BssidSiblings.SecurityClass.WEP)
@@ -543,14 +649,20 @@ internal fun RogueWifiMonitor.findMeshOutsider(apDetails: List<ApDetails>): ApDe
         classes.entries.firstOrNull { it.value in weak }?.let { return it.key }
     }
 
-    val firstSeen = apDetails.associateWith { networkHistory[it.bssid]?.firstSeen }
+    val firstSeen = apDetails.associateWith { firstHeardHere(it.bssid) }
     val oldest = firstSeen.values.filterNotNull().minOrNull() ?: return null
     val (established, late) = apDetails.partition { ap ->
         val seen = firstSeen[ap]
         seen != null && seen - oldest <= EVIL_TWIN_NEW_AP_AGE_MS
     }
     val establishedOuis = established.map { it.bssid.take(8) }.toSet()
-    return late.firstOrNull { it.bssid.take(8) !in establishedOuis }
+    late.firstOrNull { it.bssid.take(8) !in establishedOuis }?.let { return it }
+
+    val establishedMax = established.mapNotNull { WifiRssi.measuredOrNull(it.rssi) }.maxOrNull() ?: return null
+    return late.firstOrNull { ap ->
+        val rssi = WifiRssi.measuredOrNull(ap.rssi)
+        rssi != null && rssi - establishedMax >= EVIL_TWIN_SIGNAL_DIFF_THRESHOLD
+    }
 }
 
 /**
