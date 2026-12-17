@@ -88,6 +88,7 @@ enum class DetectionMethod(val displayName: String, val description: String) {
     BEHAVIOR_ANALYSIS("Behavior Analysis", "Device identified through behavioral pattern analysis"),
     BLE_DEVICE_NAME("BLE Name", "Device identified by Bluetooth advertised name"),
     BLE_SERVICE_UUID("BLE Service", "Device identified by Bluetooth service UUIDs"),
+    AXON_SIGNAL_ACTIVATION("Axon Signal Activation", "Burst in a device's Bluetooth advertising rate, as an Axon Signal unit shows when triggered"),
     RAVEN_SERVICE_UUID("Raven Services", "Raven gunshot detector identified by specific BLE services"),
     PROBE_REQUEST("Probe Request", "Device detected via WiFi probe request"),
     BEACON_FRAME("Beacon Frame", "Device detected via WiFi beacon broadcast"),

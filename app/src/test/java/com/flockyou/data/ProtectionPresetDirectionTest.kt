@@ -48,7 +48,6 @@ class ProtectionPresetDirectionTest {
         Check("ble.trackingDurationMs (duration >= threshold)", MoreSensitiveWhen.LOWER) { it.getBleThresholds().trackingDurationMs.toDouble() },
         Check("ble.minSeenCountForTracking (count >= threshold)", MoreSensitiveWhen.LOWER) { it.getBleThresholds().minSeenCountForTracking.toDouble() },
         Check("ble effective rssiThreshold", MoreSensitiveWhen.LOWER) { ThresholdMapping.ble(it.getBleThresholds()).rssiThreshold.toDouble() },
-        Check("ble effective strongSignalRssi", MoreSensitiveWhen.LOWER) { ThresholdMapping.ble(it.getBleThresholds()).strongSignalRssi.toDouble() },
         Check("ble effective trackerPossessionRssi", MoreSensitiveWhen.LOWER) { ThresholdMapping.ble(it.getBleThresholds()).trackerPossessionRssi.toDouble() },
         Check("ble effective suspiciousDurationMinutes", MoreSensitiveWhen.LOWER) { ThresholdMapping.ble(it.getBleThresholds()).suspiciousDurationMinutes.toDouble() },
         Check("ble effective minLocationsForFollowing", MoreSensitiveWhen.LOWER) { ThresholdMapping.ble(it.getBleThresholds()).minLocationsForFollowing.toDouble() },

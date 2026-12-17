@@ -86,15 +86,18 @@ private val BLE_PATTERN_GROUPS: List<PatternGroup<BlePattern>> = patternGroups(
     BlePattern.values(),
     "Cameras and plate readers" to listOf(BlePattern.FLOCK_SAFETY_ALPR, BlePattern.OTHER_ALPR, BlePattern.SMART_GLASSES),
     "Gunshot and audio sensors" to listOf(BlePattern.FLOCK_RAVEN, BlePattern.SHOTSPOTTER),
-    "Police and body cams" to listOf(BlePattern.AXON_DEVICES, BlePattern.MOTOROLA_POLICE, BlePattern.L3HARRIS),
-    "Phone interception and forensics" to listOf(BlePattern.HARRIS_STINGRAY, BlePattern.CELLEBRITE, BlePattern.GRAYKEY),
+    "Trackers and attacks" to listOf(BlePattern.CONSUMER_TRACKERS, BlePattern.BLE_SPAM, BlePattern.HACKING_TOOLS),
+    "Police and body cams" to listOf(
+        BlePattern.AXON_DEVICES, BlePattern.MOTOROLA_POLICE, BlePattern.L3HARRIS, BlePattern.POLICE_EQUIPMENT
+    ),
+    "Phone forensics" to listOf(BlePattern.CELLEBRITE, BlePattern.GRAYKEY),
     "Drones" to listOf(
         BlePattern.DRONE_REMOTE_ID,
         BlePattern.DRONE_APPROACH,
         BlePattern.DRONE_CIRCLING,
         BlePattern.DRONE_FOLLOWING
     ),
-    "Other" to listOf(BlePattern.GENERIC_SURVEILLANCE)
+    "Other" to listOf(BlePattern.SMART_HOME_CAMERAS, BlePattern.BEACONS, BlePattern.GENERIC_SURVEILLANCE)
 )
 
 private val BLE_PATTERN_TEXT = PatternText<BlePattern>(
@@ -227,8 +230,8 @@ private fun BleThresholdsContent(
         )
 
         SliderRow(
-            title = "Close-proximity warning",
-            subtitle = "Signal strength for a close proximity warning. Default ${BLE_DEFAULTS.proximityAlertRssi} dBm",
+            title = "Tracker close to you",
+            subtitle = "Average signal above which a tracker counts as carried with you. Default ${BLE_DEFAULTS.proximityAlertRssi} dBm",
             value = thresholds.proximityAlertRssi.coerceIn(-70, -30),
             valueRange = -70..-30,
             onValueChangeFinished = onUpdateProximityRssi,
@@ -237,7 +240,7 @@ private fun BleThresholdsContent(
 
         SliderRow(
             title = "Tracking duration",
-            subtitle = "Time with you before a tracking alert. Default ${minutesLabel(msToMinutes(BLE_DEFAULTS.trackingDurationMs))}",
+            subtitle = "Scales how long a tracker must stay near you to raise its score (built-in 30 min at the default). Default ${minutesLabel(msToMinutes(BLE_DEFAULTS.trackingDurationMs))}",
             value = msToMinutes(thresholds.trackingDurationMs).coerceIn(1, 30),
             valueRange = 1..30,
             onValueChangeFinished = { onUpdateTrackingDuration(it * 60_000L) },
@@ -245,12 +248,12 @@ private fun BleThresholdsContent(
         )
 
         SliderRow(
-            title = "Tracking sightings",
-            subtitle = "Minimum sightings for a tracking alert. Default ${BLE_DEFAULTS.minSeenCountForTracking}",
+            title = "Tracking places",
+            subtitle = "Distinct places a tracker must be seen at for a following alert. Default ${BLE_DEFAULTS.minSeenCountForTracking}",
             value = thresholds.minSeenCountForTracking.coerceIn(2, 10),
             valueRange = 2..10,
             onValueChangeFinished = onUpdateTrackingCount,
-            valueLabel = { "$it times" }
+            valueLabel = { "$it places" }
         )
     }
 }

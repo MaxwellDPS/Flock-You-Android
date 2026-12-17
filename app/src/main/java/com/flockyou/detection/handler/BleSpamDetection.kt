@@ -13,14 +13,12 @@ import com.flockyou.detection.handler.BleDetectionHandler.Companion.APPLE_SPAM_T
 import com.flockyou.detection.handler.BleDetectionHandler.Companion.BLE_SPAM_DETECTION_WINDOW_MS
 import com.flockyou.detection.handler.BleDetectionHandler.Companion.DEVICE_NAME_CHANGE_THRESHOLD
 import com.flockyou.detection.handler.BleDetectionHandler.Companion.FAST_PAIR_SPAM_THRESHOLD
-import com.flockyou.detection.handler.BleDetectionHandler.Companion.HACKING_TOOL_TYPES
 import com.flockyou.detection.handler.BleDetectionHandler.Companion.MANUFACTURER_ID_APPLE
 import com.flockyou.detection.handler.BleDetectionHandler.Companion.MANUFACTURER_ID_GOOGLE
 import com.flockyou.detection.handler.BleDetectionHandler.Companion.MULTIPLE_SPAM_SOURCES_LABEL
 import com.flockyou.detection.handler.BleDetectionHandler.Companion.SPAM_THREAT_SCORE_THRESHOLD
 import com.flockyou.detection.handler.BleDetectionHandler.Companion.UUID_GOOGLE_FAST_PAIR
 import com.flockyou.detection.handler.BleDetectionHandler.SpamConfirmationState
-import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
@@ -284,7 +282,14 @@ internal fun BleDetectionHandler.checkBleSpamAttackLocked(context: BleDetectionC
     // Check for rapid device name changes (Flipper impersonation)
     // Entries are only pruned when the same MAC is seen again, so apply the window here
     // too; otherwise a MAC that cycled names once and left would re-alert forever.
-    for (mac in deviceNameHistory.keys) {
+    //
+    // Only the address of this advert is looked at. The check used to walk the name history
+    // of every address for every advert, under the spam lock: with hundreds of devices in
+    // range (or under a flood, which is when it matters) that is the scan thread's hot path.
+    // Nothing is lost: an address gains name changes only through its own adverts, so its
+    // count can first reach the threshold, and be confirmed ten seconds later, only on one
+    // of them; other devices' adverts could add nothing but an earlier moment to notice.
+    for (mac in listOf(context.macAddress)) {
         // Prune and copy in one step per address (see trackForBleSpam): a plain toList()
         // reads the size and then the element, and can be overtaken by a prune in between.
         var nameEvents: List<DeviceNameEvent> = emptyList()
@@ -388,6 +393,17 @@ internal fun BleDetectionHandler.analyzeBleSpam(events: List<BleSpamEvent>, spam
         threatScore += 10
     }
 
+    // A new address for every advertisement. Spam tools send each forged advert from a fresh
+    // random address, so nearly every address is heard exactly once. A phone that hears such
+    // a tool at a few adverts a second (the scan is duty-cycled, the tool may be slow) used
+    // to stop at 40 + 20 = 60, under the threshold of 70, however long the flood went on.
+    // Genuine accessories keep their address and are heard again and again within the window.
+    val singleShotAddresses = BleSpamRotation.singleShotAddresses(events)
+    if (BleSpamRotation.isRotating(events.size, uniqueMacs.size, singleShotAddresses)) {
+        suspicionReasons.add("$singleShotAddresses of ${uniqueMacs.size} addresses heard only once - a new address per advertisement")
+        threatScore += BleSpamRotation.SCORE
+    }
+
     // Many unique device names is suspicious (impersonation) - raised threshold
     if (uniqueNames.size > 5) {
         suspicionReasons.add("Many unique device names (${uniqueNames.size}) - device impersonation")
@@ -488,127 +504,28 @@ internal fun BleDetectionHandler.createBleSpamDetection(
         rawData = formatRawBleData(context)
     )
 
-    return BleDetectionResult(
-        detection = detection,
-        aiPrompt = buildBleSpamPrompt(context, spamType, analysis),
-        confidence = if (analysis.isLikelySpam) 0.9f else 0.6f
-    )
+    return BleDetectionResult(detection)
 }
 
 /**
- * Build AI prompt for BLE spam attack detection.
+ * Address-rotation evidence in a window of spam-candidate adverts. Pure.
+ *
+ * An address counts as "single shot" when exactly one advert of the window came from it.
+ * Rotation is assumed when at least [MIN_SINGLE_SHOT_ADDRESSES] such addresses exist, they are
+ * at least [MIN_ADDRESS_SHARE_PERCENT] % of all addresses, and their adverts are at least half
+ * of all adverts in the window. The last condition keeps a few accessories that repeat
+ * themselves, with strangers walking past, from qualifying.
  */
-internal fun BleDetectionHandler.buildBleSpamPrompt(
-    context: BleDetectionContext,
-    spamType: BleSpamType,
-    analysis: BleSpamAnalysis
-): String {
-    val attackTypeName = when (spamType) {
-        BleSpamType.APPLE_POPUP -> "iOS Popup Spam Attack"
-        BleSpamType.FAST_PAIR -> "Android Fast Pair Spam Attack"
-        BleSpamType.DEVICE_IMPERSONATION -> "BLE Device Impersonation Attack"
-    }
+internal object BleSpamRotation {
+    const val MIN_SINGLE_SHOT_ADDRESSES = 10
+    const val MIN_ADDRESS_SHARE_PERCENT = 70
+    const val SCORE = 15
 
-    val attackDescription = when (spamType) {
-        BleSpamType.APPLE_POPUP -> """
-                An iOS Popup Spam attack floods the Bluetooth spectrum with fake Apple device
-                advertisements (AirPods, Beats, Apple TV, etc.). This causes iPhones and iPads
-                in the vicinity to display constant pairing request popups, which can:
-                - Make devices difficult or impossible to use
-                - Crash older iOS versions
-                - Distract users (possibly as cover for other attacks)
-                - Harass specific individuals
-            """.trimIndent()
-        BleSpamType.FAST_PAIR -> """
-                An Android Fast Pair Spam attack floods the Bluetooth spectrum with fake
-                Google Fast Pair advertisements. This causes Android phones to display
-                constant pairing notifications, which can:
-                - Fill the notification shade with spam
-                - Drain battery with constant notifications
-                - Distract users
-                - Make devices annoying to use
-            """.trimIndent()
-        BleSpamType.DEVICE_IMPERSONATION -> """
-                Device Impersonation attack detected - a single MAC address is rapidly
-                changing its advertised device name, impersonating multiple different
-                Bluetooth devices. This is a classic Flipper Zero behavior used for:
-                - Confusing Bluetooth scanners
-                - Testing device responses to various names
-                - Potentially triggering vulnerabilities in specific device handlers
-            """.trimIndent()
-    }
+    fun singleShotAddresses(events: List<BleSpamEvent>): Int =
+        events.groupingBy { it.macAddress }.eachCount().count { it.value == 1 }
 
-    return """CRITICAL ALERT: Flipper Zero BLE Spam Attack Detected
-
-=== ATTACK TYPE ===
-$attackTypeName
-
-=== WHAT'S HAPPENING ===
-$attackDescription
-
-=== DETECTION STATISTICS ===
-Total advertisements detected: ${analysis.totalEvents}
-Unique source MACs: ${analysis.uniqueSources}
-Advertisement rate: ${String.format("%.1f", analysis.eventsPerSecond)} per second
-Time window: ${BLE_SPAM_DETECTION_WINDOW_MS / 1000} seconds
-Threat Score: ${analysis.threatScore}/100
-
-=== ANALYSIS ===
-${analysis.suspicionReasons.joinToString("\n") { "- $it" }}
-
-=== WHAT IS FLIPPER ZERO? ===
-Flipper Zero is a portable multi-tool device (small, orange/black with LCD screen and D-pad)
-that can interact with various radio protocols. The BLE spam attack is one of its most
-notorious (and malicious) capabilities.
-
-Firmware variants that enable BLE spam:
-- Unleashed firmware
-- RogueMaster firmware
-- Xtreme firmware
-- Various custom firmwares
-
-THIS IS MALICIOUS USE - there is NO legitimate reason for BLE spam attacks.
-
-=== IMMEDIATE ACTIONS ===
-1. Turn off Bluetooth on your device to stop the popups/notifications
-2. Look around for person with small handheld device (orange/black, LCD screen, D-pad)
-3. Flipper Zero has limited range (~10-30m), so attacker is nearby
-4. If attack follows you, document and consider reporting to authorities
-5. Note time and location for pattern analysis
-
-=== IDENTIFICATION TIPS ===
-- Flipper Zero is about the size of a small TV remote
-- Has a small LCD screen showing a dolphin mascot
-- Orange/black body (though some have custom shells)
-- Person may be looking at their device and then at you (checking if attack is working)
-- Check if the popups stop when a specific person leaves
-
-=== PROTECTION ===
-- iOS: Settings > Bluetooth > Turn off (or use Control Center)
-- Android: Settings > Connected devices > Connection preferences > Bluetooth > Off
-- The attack only works when Bluetooth is enabled
-- Airplane mode also stops the attack
-
-=== LEGAL CONTEXT ===
-While owning a Flipper Zero is legal, using it to spam BLE and disrupt devices
-may violate computer fraud laws, harassment statutes, or FCC regulations
-depending on jurisdiction. Document the incident if you wish to report it.
-
-=== CURRENT DETECTION ===
-Location: ${formatLocation(context)}
-Signal Strength: ${context.rssi} dBm
-${if (analysis.uniqueSources == 1) "Single attacker device detected" else "Attack appears to use MAC randomization"}
-
----
-Provide guidance on protecting from this attack, identifying the attacker,
-and what legal/reporting options are available.
-"""
-}
-
-/**
- * Check if a detected device is a hacking tool (Flipper Zero, etc.)
- * and adjust context scoring for location awareness.
- */
-internal fun BleDetectionHandler.isHackingTool(deviceType: DeviceType): Boolean {
-    return deviceType in HACKING_TOOL_TYPES
+    fun isRotating(totalEvents: Int, uniqueAddresses: Int, singleShotAddresses: Int): Boolean =
+        singleShotAddresses >= MIN_SINGLE_SHOT_ADDRESSES &&
+            singleShotAddresses * 100 >= uniqueAddresses * MIN_ADDRESS_SHARE_PERCENT &&
+            singleShotAddresses * 2 >= totalEvents
 }

@@ -225,6 +225,10 @@ private suspend fun ScanningService.processEspBleAdvert(advert: EspBleAdvert, ra
             timestamp = now,
             latitude = location?.latitude,
             longitude = location?.longitude,
+            locationAccuracyMeters = location?.takeIf { it.hasAccuracy() }?.accuracy,
+            locationAgeMs = location?.let {
+                (android.os.SystemClock.elapsedRealtime() - it.fixElapsedRealtimeMs()).coerceAtLeast(0L)
+            },
             fastPairServiceData = ad.serviceData16[FAST_PAIR_UUID_16]
         )
     )

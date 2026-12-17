@@ -1,23 +1,17 @@
 package com.flockyou.detection.handler
 
-import android.bluetooth.le.ScanResult
 import android.content.Context
 import android.util.Log
 import com.flockyou.data.model.Detection
 import com.flockyou.data.model.DetectionMethod
-import com.flockyou.data.model.DetectionPattern
 import com.flockyou.data.model.DetectionPatterns
 import com.flockyou.data.model.DetectionProtocol
 import com.flockyou.detection.config.DetectionConstants
 import com.flockyou.data.model.DeviceType
-import com.flockyou.data.model.ThreatLevel
-import com.flockyou.data.model.rssiToDistance
 import com.flockyou.data.model.rssiToSignalStrength
 import com.flockyou.data.model.scoreToThreatLevel
+import com.flockyou.detection.framework.TrackerFollowingLedger
 import dagger.hilt.android.qualifiers.ApplicationContext
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.asSharedFlow
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
@@ -27,44 +21,35 @@ import javax.inject.Singleton
 /**
  * BLE Detection Handler
  *
- * Handles all Bluetooth Low Energy (BLE) based surveillance detection.
- * Implements the [DetectionHandler] interface for [BleDetectionContext].
+ * Turns one Bluetooth LE advertisement ([BleDetectionContext]) into at most one detection.
+ * Called by the scanning service for every advertisement of the phone's own scan, of an ESP32
+ * sniffer board and of a replayed capture.
  *
- * ## Supported Device Types
- * - **Surveillance Equipment**: Flock Safety cameras, Raven gunshot detectors
- * - **Police Technology**: Axon body cameras/Signal triggers, Motorola equipment
- * - **Consumer Trackers**: Apple AirTag, Tile, Samsung SmartTag
- * - **Smart Home**: Ring, Nest, Wyze, Arlo, Eufy, Blink cameras
- * - **Beacons**: Retail tracking beacons, iBeacon, Eddystone
+ * ## What it detects
+ * - **BLE spam** (Flipper Zero and similar): floods of forged Apple pairing / Google Fast Pair
+ *   adverts, and one address cycling through device names
+ * - **Axon Signal activation**: a burst in one device's advertising rate, rated by how well the
+ *   device is identified as Axon equipment ([AxonSpikeEvidence])
+ * - **Raven gunshot detectors** by their service UUIDs, **Flock camera hardware** by its
+ *   firmware-derived signatures ([FlockBleSignatures])
+ * - **Named devices**: the BLE name pattern table (police equipment, forensics tools, smart
+ *   home cameras, hacking tools, trackers)
+ * - **Consumer trackers** (AirTag / Find My, Tile, SmartTag) by service UUID or manufacturer
+ *   data, with following analysis over the [TrackerFollowingLedger]
+ * - **Vendor signatures**: Bluetooth SIG company IDs / member UUIDs, and MAC address blocks
  *
- * ## Detection Methods
- * - [DetectionMethod.BLE_DEVICE_NAME] - Device name pattern matching
- * - [DetectionMethod.BLE_SERVICE_UUID] - Service UUID matching
- * - [DetectionMethod.RAVEN_SERVICE_UUID] - Raven-specific service detection
- * - [DetectionMethod.MAC_PREFIX] - MAC address OUI matching
- * - [DetectionMethod.AIRTAG_DETECTED] - Apple AirTag detection
- * - [DetectionMethod.TILE_DETECTED] - Tile tracker detection
- * - [DetectionMethod.SMARTTAG_DETECTED] - Samsung SmartTag detection
+ * There is no iBeacon / Eddystone frame detection here; beacons are only matched by name.
  *
- * ## Special Features
- * - Advertising rate spike detection for Axon Signal trigger activation
- * - Configurable RSSI thresholds
- * - AI prompt generation for detected devices
- *
- * @author Flock You Android Team
- */
-/**
- * BLE Detection Handler - Standalone implementation for BLE detection logic.
- *
- * This class provides the actual detection logic while [BleRegistryHandler]
- * provides the [DetectionHandler] interface implementation for the registry.
+ * ## User settings
+ * The four BLE sliders arrive through [applyThresholds]. Pattern toggles are not applied here:
+ * every detection passes service/DetectionSettingsGate before it is stored or alerted, which
+ * maps it to its [com.flockyou.data.BlePattern].
  */
 @Singleton
 class BleDetectionHandler @Inject constructor(
     @ApplicationContext internal val context: Context,
     /** Per-device tracker history shared with CrossDomainAnalyzer (one following count). */
-    internal val trackerLedger: com.flockyou.detection.framework.TrackerFollowingLedger =
-        com.flockyou.detection.framework.TrackerFollowingLedger()
+    internal val trackerLedger: TrackerFollowingLedger = TrackerFollowingLedger()
 ) {
 
     companion object {
@@ -74,17 +59,12 @@ class BleDetectionHandler @Inject constructor(
         const val MULTIPLE_SPAM_SOURCES_LABEL = "multiple randomised sources"
 
         // ==================== CENTRALIZED CONSTANTS (see DetectionConstants) ====================
-        // Thresholds and timing constants are defined in DetectionConstants.Common and
-        // DetectionConstants.Ble. Local aliases are provided for backward compatibility.
 
         const val DEFAULT_RSSI_THRESHOLD = DetectionConstants.Common.DEFAULT_RSSI_THRESHOLD
-        const val STRONG_SIGNAL_RSSI = DetectionConstants.Common.STRONG_SIGNAL_RSSI
-        const val IMMEDIATE_PROXIMITY_RSSI = DetectionConstants.Common.IMMEDIATE_PROXIMITY_RSSI
         const val DETECTION_RATE_LIMIT_MS = DetectionConstants.Common.DETECTION_RATE_LIMIT_MS
 
         const val ADVERTISING_RATE_SPIKE_THRESHOLD = DetectionConstants.Ble.ADVERTISING_RATE_SPIKE_THRESHOLD
         const val NORMAL_ADVERTISING_RATE = DetectionConstants.Ble.NORMAL_ADVERTISING_RATE
-        const val RATE_CALCULATION_WINDOW_MS = DetectionConstants.Ble.RATE_CALCULATION_WINDOW_MS
 
         const val MANUFACTURER_ID_APPLE = DetectionConstants.Ble.MANUFACTURER_ID_APPLE
         const val MANUFACTURER_ID_NORDIC = DetectionConstants.Ble.MANUFACTURER_ID_NORDIC
@@ -98,6 +78,17 @@ class BleDetectionHandler @Inject constructor(
         const val DEVICE_NAME_CHANGE_THRESHOLD = DetectionConstants.Ble.DEVICE_NAME_CHANGE_THRESHOLD
         const val SPAM_THREAT_SCORE_THRESHOLD = DetectionConstants.Ble.SPAM_THREAT_SCORE_THRESHOLD
 
+        /**
+         * A position fix older than this, on a phone that has moved since the fix was taken,
+         * is not used as the place of a tracker sighting (BleTrackerSignal.isFixUsable).
+         * Such a fix puts the sighting where the phone was, not where it is: the first fresh
+         * fix after it then looks like "the tracker turned up at a new place" although the
+         * tracker was first heard right there. Two minutes is the limit TpmsMonitor and
+         * ActiveConfirmController use for a last-known position. The detection row still gets
+         * the position (it is the best known one); only the following count ignores it.
+         */
+        const val MAX_TRACKER_FIX_AGE_MS = 2 * 60_000L
+
         /** Google Fast Pair service UUID */
         val UUID_GOOGLE_FAST_PAIR: UUID = UUID.fromString("0000FE2C-0000-1000-8000-00805F9B34FB")
         // Lazy: android.os classes must not be touched when the companion is initialised
@@ -108,21 +99,47 @@ class BleDetectionHandler @Inject constructor(
             record?.getServiceData(PARCEL_UUID_GOOGLE_FAST_PAIR)
                 ?.joinToString("") { "%02X".format(it) }
 
+        /**
+         * The name a device advertises right now: the local name in this scan record. Only when
+         * the record carries none is the Bluetooth stack's cached name used. The cached name is
+         * what the stack remembered from an earlier advert or connection, so it lags behind (or
+         * never follows) a device that changes its advertised name, which is exactly what the
+         * name-impersonation check has to see.
+         */
+        fun advertisedName(recordName: String?, cachedName: String?): String? =
+            recordName?.takeIf { it.isNotBlank() } ?: cachedName
+
         // ==================== SERVICE UUIDS ====================
 
-        /** Apple Find My network service UUID */
+        /**
+         * Service UUID of the AirTag / Find My accessory GATT service. Kept as a match for
+         * devices that list it; a Find My tracker is normally recognised by its manufacturer
+         * data ([isLikelyAirTag]), not by this UUID.
+         */
         val UUID_APPLE_FIND_MY: UUID = UUID.fromString("7DFC9000-7D1C-4951-86AA-8D9728F8D66C")
 
-        /** Tile tracker service UUID */
-        val UUID_TILE_SERVICE: UUID = UUID.fromString("0000FEED-0000-1000-8000-00805F9B34FB")
+        /**
+         * Tile, Inc. member service UUIDs 0xFEED, 0xFEEC, 0xFD84 and 0xFD83: Bluetooth SIG
+         * assigned numbers (bitbucket.org/bluetooth-SIG/public, assigned_numbers/uuids/
+         * member_uuids.yaml; the same four values as recorded with the 2026-12-09 registry
+         * check on DetectionConstants.Ble.MANUFACTURER_ID_TILE and used by
+         * UnwantedTrackingDetector). Only 0xFEED was matched here before, so a Tile
+         * advertising one of the newer UUIDs without Tile manufacturer data or a "Tile" name
+         * was not seen as a tracker.
+         */
+        val TILE_SERVICE_UUIDS: Set<UUID> = setOf(
+            UUID.fromString("0000FEED-0000-1000-8000-00805F9B34FB"),
+            UUID.fromString("0000FEEC-0000-1000-8000-00805F9B34FB"),
+            UUID.fromString("0000FD84-0000-1000-8000-00805F9B34FB"),
+            UUID.fromString("0000FD83-0000-1000-8000-00805F9B34FB")
+        )
 
         /** Samsung SmartTag service UUID */
         val UUID_SAMSUNG_SMARTTAG: UUID = UUID.fromString("0000FD5A-0000-1000-8000-00805F9B34FB")
 
-        // ==================== CACHED DEVICE TYPE SETS ====================
-        // Pre-allocated sets for device type checks to avoid allocation on every call
+        // ==================== DEVICE TYPE GROUPS ====================
+        // Also the groups behind the BLE pattern toggles (service/DetectionSettingsGate).
 
-        /** Apple accessory advertisement type codes */
         /**
          * Apple Continuity message types that trigger pairing/setup popups and are the ones
          * BLE-spam tools forge: 0x07 Proximity Pairing (AirPods-style popup) and
@@ -134,10 +151,9 @@ class BleDetectionHandler @Inject constructor(
          */
         val APPLE_ACCESSORY_TYPE_CODES = setOf("07", "0F")
 
-        /** Hacking tool device types */
+        /** Hacking tool device types (found by name) */
         val HACKING_TOOL_TYPES = setOf(
             DeviceType.FLIPPER_ZERO,
-            DeviceType.FLIPPER_ZERO_SPAM,
             DeviceType.HACKRF_SDR,
             DeviceType.PROXMARK,
             DeviceType.USB_RUBBER_DUCKY,
@@ -150,18 +166,6 @@ class BleDetectionHandler @Inject constructor(
             DeviceType.WIFI_PINEAPPLE
         )
 
-        /** Police equipment device types */
-        val POLICE_EQUIPMENT_TYPES = setOf(
-            DeviceType.AXON_POLICE_TECH,
-            DeviceType.MOTOROLA_POLICE_TECH,
-            DeviceType.BODY_CAMERA,
-            DeviceType.POLICE_RADIO,
-            DeviceType.POLICE_VEHICLE,
-            DeviceType.L3HARRIS_SURVEILLANCE,
-            DeviceType.CELLEBRITE_FORENSICS,
-            DeviceType.GRAYKEY_DEVICE
-        )
-
         /** Beacon device types */
         val BEACON_DEVICE_TYPES = setOf(
             DeviceType.BLUETOOTH_BEACON,
@@ -169,7 +173,7 @@ class BleDetectionHandler @Inject constructor(
             DeviceType.CROWD_ANALYTICS
         )
 
-        /** Smart home device types */
+        /** Smart home and security camera device types */
         val SMART_HOME_DEVICE_TYPES = setOf(
             DeviceType.RING_DOORBELL,
             DeviceType.NEST_CAMERA,
@@ -180,7 +184,8 @@ class BleDetectionHandler @Inject constructor(
             DeviceType.BLINK_CAMERA,
             DeviceType.SIMPLISAFE_DEVICE,
             DeviceType.ADT_DEVICE,
-            DeviceType.VIVINT_DEVICE
+            DeviceType.VIVINT_DEVICE,
+            DeviceType.CCTV_CAMERA
         )
 
         /** Consumer tracker device types */
@@ -192,73 +197,7 @@ class BleDetectionHandler @Inject constructor(
         )
     }
 
-    // ==================== DetectionHandler Implementation ====================
-
-    val protocol: DetectionProtocol = DetectionProtocol.BLUETOOTH_LE
-
-    val supportedDeviceTypes: Set<DeviceType> = setOf(
-        // Trackers
-        DeviceType.AIRTAG,
-        DeviceType.TILE_TRACKER,
-        DeviceType.SAMSUNG_SMARTTAG,
-        DeviceType.GENERIC_BLE_TRACKER,
-        // Smart home
-        DeviceType.RING_DOORBELL,
-        DeviceType.NEST_CAMERA,
-        DeviceType.AMAZON_SIDEWALK,
-        DeviceType.WYZE_CAMERA,
-        DeviceType.ARLO_CAMERA,
-        DeviceType.EUFY_CAMERA,
-        DeviceType.BLINK_CAMERA,
-        DeviceType.SIMPLISAFE_DEVICE,
-        DeviceType.ADT_DEVICE,
-        DeviceType.VIVINT_DEVICE,
-        // Beacons
-        DeviceType.BLUETOOTH_BEACON,
-        DeviceType.RETAIL_TRACKER,
-        // Surveillance
-        DeviceType.FLOCK_SAFETY_CAMERA,
-        DeviceType.RAVEN_GUNSHOT_DETECTOR,
-        DeviceType.AXON_POLICE_TECH,
-        DeviceType.MOTOROLA_POLICE_TECH,
-        DeviceType.BODY_CAMERA,
-        DeviceType.POLICE_RADIO,
-        DeviceType.POLICE_VEHICLE,
-        DeviceType.FLEET_VEHICLE,
-        DeviceType.L3HARRIS_SURVEILLANCE,
-        DeviceType.CELLEBRITE_FORENSICS,
-        DeviceType.GRAYKEY_DEVICE,
-        DeviceType.PENGUIN_SURVEILLANCE,
-        DeviceType.PIGVISION_SYSTEM,
-        DeviceType.LICENSE_PLATE_READER,
-        DeviceType.CCTV_CAMERA,
-        DeviceType.SMART_GLASSES,
-        // Flipper Zero and hacking tools
-        DeviceType.FLIPPER_ZERO,
-        DeviceType.FLIPPER_ZERO_SPAM,
-        DeviceType.HACKRF_SDR,
-        DeviceType.PROXMARK,
-        DeviceType.USB_RUBBER_DUCKY,
-        DeviceType.LAN_TURTLE,
-        DeviceType.BASH_BUNNY,
-        DeviceType.KEYCROC,
-        DeviceType.SHARK_JACK,
-        DeviceType.SCREEN_CRAB,
-        DeviceType.GENERIC_HACKING_TOOL
-    )
-
-    val displayName: String = "BLE Detection Handler"
-
-    private var _isActive: Boolean = false
-    val isActive: Boolean get() = _isActive
-
-    private val _detections = MutableSharedFlow<Detection>(replay = 100)
-    val detections: Flow<Detection> = _detections.asSharedFlow()
-
     // ==================== State ====================
-
-    private var currentLatitude: Double? = null
-    private var currentLongitude: Double? = null
 
     /** Configuration for detection behavior */
     @Volatile
@@ -267,14 +206,20 @@ class BleDetectionHandler @Inject constructor(
     /** Last detection time per MAC address for rate limiting */
     private val lastDetectionTime = ConcurrentHashMap<String, Long>()
 
-    /** Packet timestamps for advertising rate calculation (thread-safe) */
-    private val packetTimestamps = ConcurrentHashMap<String, CopyOnWriteArrayList<Long>>()
-
     // ==================== Tracker Following Detection State ====================
 
     // Tracker sighting, RSSI and presence history lives in [trackerLedger] (per device, across
-    // proven address hand-overs). Time source for it, replaceable in tests.
+    // proven address hand-overs). Time source of the handler (rate limit, ledger, Axon
+    // history), replaceable in tests. The spam checks keep their own wall-clock reads.
     internal var trackerClock: () -> Long = { System.currentTimeMillis() }
+
+    /**
+     * Told about every sighting written to [trackerLedger], after it was recorded. The scanning
+     * service stores them (service/BleTrackerPersistence.kt) so the following history survives
+     * a restart of its process. Runs on the scan thread: must not block.
+     */
+    @Volatile
+    internal var onTrackerSightingRecorded: ((TrackerFollowingLedger.SightingRecord) -> Unit)? = null
 
     /**
      * Axon Signal activation tracking for correlation analysis.
@@ -286,13 +231,13 @@ class BleDetectionHandler @Inject constructor(
 
     /**
      * Tracks Apple device advertisements for iOS popup spam detection.
-     * Key: Source MAC (or "aggregate" for multi-source), Value: List of advertisement timestamps
+     * Key: "aggregate", Value: List of advertisement events
      */
     internal val appleAdvertisements = ConcurrentHashMap<String, CopyOnWriteArrayList<BleSpamEvent>>()
 
     /**
      * Tracks Fast Pair advertisements for Android spam detection.
-     * Key: Source MAC (or "aggregate" for multi-source), Value: List of advertisement timestamps
+     * Key: "aggregate", Value: List of advertisement events
      */
     internal val fastPairAdvertisements = ConcurrentHashMap<String, CopyOnWriteArrayList<BleSpamEvent>>()
 
@@ -341,6 +286,8 @@ class BleDetectionHandler @Inject constructor(
     // packets of one burst would otherwise "confirm" instantly.
     internal val spamConfirmationMinSpacingMs = 10_000L
 
+    internal val spamCheckLock = Any()
+
     // ==================== Stale State Eviction ====================
 
     @Volatile
@@ -359,18 +306,16 @@ class BleDetectionHandler @Inject constructor(
         val spamCutoff = now - BLE_SPAM_DETECTION_WINDOW_MS
 
         lastDetectionTime.entries.removeIf { now - it.value > maxOf(config.rateLimitMs, 60_000L) }
-        packetTimestamps.entries.removeIf { entry ->
-            entry.value.none { now - it <= RATE_CALCULATION_WINDOW_MS }
-        }
         trackerLedger.prune(now)
         axonActivations.entries.removeIf { entry -> entry.value.none { it.timestamp >= trackerCutoff } }
         deviceNameHistory.entries.removeIf { entry -> entry.value.none { it.timestamp >= spamCutoff } }
         spamSourceTracker.prune(now)
     }
 
-    // ==================== Tracker Detection Thresholds ====================
+    /** Number of addresses the per-address rate limit currently remembers (tests, dumps). */
+    internal val rateLimitedAddressCount: Int get() = lastDetectionTime.size
 
-    // Note: These constants are defined as private to avoid conflicts with companion object
+    // ==================== Tracker Detection Thresholds ====================
 
     /** Minimum distinct locations to consider a tracker "following" */
     internal val MIN_LOCATIONS_FOR_FOLLOWING: Int get() = effectiveThresholds.minLocationsForFollowing
@@ -378,26 +323,14 @@ class BleDetectionHandler @Inject constructor(
     /** Maximum distance (meters) between sightings to be considered same location */
     internal val SAME_LOCATION_RADIUS_METERS = com.flockyou.detection.framework.DistinctPlaces.DEFAULT_RADIUS_METERS
 
-    /** Minimum time between sightings to count as a new location visit (minutes) */
-    internal val MIN_TIME_BETWEEN_LOCATIONS_MINUTES = 5
-
     /** Time window to analyze tracker behavior (hours) */
     internal val TRACKER_ANALYSIS_WINDOW_HOURS = 24
-
-    /** Gap without sightings after which a tracker's "continuous presence" clock restarts */
-    internal val TRACKER_PRESENCE_GAP_MS = 20 * 60 * 1000L
 
     /** Strong signal threshold indicating tracker is on your person/in your bag (user-tunable) */
     internal val TRACKER_POSSESSION_RSSI: Int get() = effectiveThresholds.trackerPossessionRssi
 
     /** Duration (minutes) a strong-signal tracker must be present to be suspicious (user-tunable) */
     internal val SUSPICIOUS_DURATION_MINUTES: Int get() = effectiveThresholds.suspiciousDurationMinutes
-
-    /** RSSI variance threshold - low variance = tracker moving with you */
-    internal val LOW_RSSI_VARIANCE_THRESHOLD = 10.0
-
-    /** Axon activation correlation window (seconds) */
-    private val AXON_CORRELATION_WINDOW_SECONDS = 300
 
     // ==================== Configuration ====================
 
@@ -406,19 +339,11 @@ class BleDetectionHandler @Inject constructor(
      *
      * @property rssiThreshold Minimum RSSI to consider for detection
      * @property advertisingRateSpikeThreshold Threshold for Signal trigger detection (pps)
-     * @property enableTrackerDetection Enable consumer tracker detection (AirTag, Tile, etc.)
-     * @property enablePoliceEquipmentDetection Enable police equipment detection
-     * @property enableBeaconDetection Enable retail/advertising beacon detection
-     * @property enableSmartHomeDetection Enable smart home device detection
      * @property rateLimitMs Rate limit between detections of same device
      */
     data class BleHandlerConfig(
         val rssiThreshold: Int = DEFAULT_RSSI_THRESHOLD,
         val advertisingRateSpikeThreshold: Float = ADVERTISING_RATE_SPIKE_THRESHOLD,
-        val enableTrackerDetection: Boolean = true,
-        val enablePoliceEquipmentDetection: Boolean = true,
-        val enableBeaconDetection: Boolean = true,
-        val enableSmartHomeDetection: Boolean = true,
         val rateLimitMs: Long = DETECTION_RATE_LIMIT_MS
     )
 
@@ -440,8 +365,8 @@ class BleDetectionHandler @Inject constructor(
 
     /**
      * Apply the user's BLE threshold sliders (min RSSI, proximity RSSI, tracking duration,
-     * sightings). See [com.flockyou.detection.config.ThresholdMapping] for how slider values
-     * map onto the handler's thresholds; default sliders leave behaviour unchanged.
+     * tracking places). See [com.flockyou.detection.config.ThresholdMapping] for how slider
+     * values map onto the handler's thresholds; default sliders leave behaviour unchanged.
      */
     fun applyThresholds(thresholds: com.flockyou.data.BleThresholds) {
         val effective = com.flockyou.detection.config.ThresholdMapping.ble(thresholds)
@@ -452,24 +377,13 @@ class BleDetectionHandler @Inject constructor(
 
     // ==================== Lifecycle ====================
 
-    fun startMonitoring() {
-        _isActive = true
-        Log.d(TAG, "BLE detection monitoring started")
-    }
-
-    fun stopMonitoring() {
-        _isActive = false
-        Log.d(TAG, "BLE detection monitoring stopped")
-    }
-
-    fun updateLocation(latitude: Double, longitude: Double) {
-        currentLatitude = latitude
-        currentLongitude = longitude
-    }
-
+    /**
+     * Forget everything held in memory: rate limits, the tracker ledger, Axon and spam history.
+     * Stored tracker sightings are not touched (service/BleTrackerPersistence.kt deletes them
+     * with the detection history).
+     */
     fun clearHistory() {
         lastDetectionTime.clear()
-        packetTimestamps.clear()
         trackerLedger.clear()
         axonActivations.clear()
         // Clear BLE spam detection state
@@ -477,106 +391,12 @@ class BleDetectionHandler @Inject constructor(
         fastPairAdvertisements.clear()
         deviceNameHistory.clear()
         spamSourceTracker.clear()
+        spamConfirmations.clear()
         lastSpamAlertTime = 0L
         Log.d(TAG, "BLE detection history cleared (including tracker tracking data and spam detection)")
     }
 
-    fun destroy() {
-        stopMonitoring()
-        clearHistory()
-    }
-
     // ==================== Detection Processing ====================
-
-    /**
-     * Process a BLE scan result and potentially produce detections.
-     *
-     * This is the main entry point called by [ScanningService] or other BLE scanners.
-     * It evaluates the context against all detection methods in priority order.
-     *
-     * Includes comprehensive error handling to prevent crashes during detection processing.
-     *
-     * @param data The BLE detection context from scan result
-     * @return List of detections found (typically 0 or 1)
-     */
-    suspend fun processData(data: BleDetectionContext): List<Detection> {
-        return try {
-            val result = handleDetection(data) ?: return emptyList()
-
-            // Emit to the detections flow
-            try {
-                _detections.emit(result.detection)
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed to emit BLE detection: ${e.message}")
-            }
-
-            listOf(result.detection)
-        } catch (e: Exception) {
-            Log.e(TAG, "Error processing BLE detection: ${e.message}", e)
-            emptyList()
-        }
-    }
-
-    /**
-     * Process a raw [ScanResult] by converting it to [BleDetectionContext].
-     *
-     * Includes error handling to gracefully handle malformed scan results.
-     *
-     * @param scanResult The Android BLE scan result
-     * @return List of detections found
-     */
-    suspend fun processScanResult(scanResult: ScanResult): List<Detection> {
-        return try {
-            val context = scanResultToContext(scanResult)
-            processData(context)
-        } catch (e: SecurityException) {
-            Log.e(TAG, "Security exception processing BLE scan result: ${e.message}")
-            emptyList()
-        } catch (e: Exception) {
-            Log.e(TAG, "Error processing BLE scan result: ${e.message}", e)
-            emptyList()
-        }
-    }
-
-    /**
-     * Convert Android [ScanResult] to [BleDetectionContext].
-     */
-    @Suppress("MissingPermission")
-    private fun scanResultToContext(result: ScanResult): BleDetectionContext {
-        val device = result.device
-        val macAddress = device.address ?: ""
-        val deviceName = device.name
-        val rssi = result.rssi
-
-        // Extract service UUIDs
-        val serviceUuids = result.scanRecord?.serviceUuids?.map { it.uuid } ?: emptyList()
-
-        // Extract manufacturer data
-        val manufacturerData = mutableMapOf<Int, String>()
-        result.scanRecord?.manufacturerSpecificData?.let { data ->
-            for (i in 0 until data.size()) {
-                val key = data.keyAt(i)
-                val value = data.valueAt(i)
-                manufacturerData[key] = value.joinToString("") { "%02X".format(it) }
-            }
-        }
-
-        // Calculate advertising rate
-        val advertisingRate = trackPacketAndGetRate(macAddress)
-
-        return BleDetectionContext(
-            macAddress = macAddress,
-            deviceName = deviceName,
-            rssi = rssi,
-            serviceUuids = serviceUuids,
-            manufacturerData = manufacturerData,
-            advertisingRate = advertisingRate,
-            timestamp = System.currentTimeMillis(),
-            latitude = currentLatitude,
-            longitude = currentLongitude,
-            fastPairServiceData = fastPairServiceDataHex(result.scanRecord)
-        )
-    }
 
     /**
      * Process a BLE detection context and generate detection if patterns match.
@@ -584,11 +404,13 @@ class BleDetectionHandler @Inject constructor(
      * Detection priority order:
      * 1. BLE Spam Attack detection (Flipper Zero popup/Fast Pair spam)
      * 2. Advertising rate spike (Axon Signal trigger activation)
-     * 3. Raven service UUID matching
-     * 4. BLE device name pattern matching (includes Flipper Zero)
-     * 5. BLE service UUID matching, then SIG company ID / member UUID vendor signatures
+     * 3. Raven service UUID matching, then Flock camera hardware signatures
+     * 4. BLE device name pattern matching (includes Flipper Zero; named trackers go through
+     *    the tracker following analysis)
+     * 5. Tracker service UUIDs, then SIG company ID / member UUID vendor signatures
      * 6. MAC prefix matching
-     * 7. Consumer tracker detection (AirTag, Tile, SmartTag)
+     * 7. Consumer tracker manufacturer data (AirTag, Tile, SmartTag)
+     * 8. Advertising rate spike of a device not identified as Axon (reported as unconfirmed)
      *
      * @param context The BLE detection context
      * @return BleDetectionResult if a detection was made, null otherwise
@@ -599,7 +421,7 @@ class BleDetectionHandler @Inject constructor(
             return null
         }
 
-        val now = System.currentTimeMillis()
+        val now = trackerClock()
 
         // Evict state for devices that have gone away (rotating random MACs never repeat)
         sweepStaleStateIfDue(now)
@@ -616,82 +438,28 @@ class BleDetectionHandler @Inject constructor(
         }
 
         // Rate limiting check
-        val lastTime = lastDetectionTime[context.macAddress] ?: 0L
-        if (now - lastTime < config.rateLimitMs) {
+        val lastTime = lastDetectionTime[context.macAddress]
+        if (lastTime != null && now - lastTime < config.rateLimitMs) {
             return null
         }
 
-        // Priority 2: Check for advertising rate spike (Axon Signal trigger)
-        if (config.enablePoliceEquipmentDetection) {
-            checkAdvertisingRateSpike(context)?.let { result ->
-                lastDetectionTime[context.macAddress] = now
-                return result
-            }
-        }
+        val result = checkAdvertisingRateSpike(context)      // 2: Axon Signal trigger (confirmed)
+            ?: checkRavenDevice(context)                      // 3: Raven by service UUIDs
+            ?: checkFlockHardware(context)                    // 3b: Flock camera hardware
+            ?: context.deviceName?.let { checkDeviceNamePattern(context, it) } // 4: names
+            ?: checkServiceUuidPatterns(context)              // 5: tracker service UUIDs
+            ?: checkVendorSignatures(context)                 // 5b: SIG company ID / member UUID
+            ?: checkMacPrefix(context)                        // 6: MAC prefix
+            ?: checkConsumerTrackers(context)                 // 7: tracker manufacturer data
+            // 8: a rate burst from a device nothing above identified
+            ?: checkAdvertisingRateSpike(context, AxonSpikeEvidence.Level.UNCONFIRMED)
+            ?: return null
 
-        // Priority 3: Check for Raven device by service UUIDs
-        checkRavenDevice(context)?.let { result ->
-            lastDetectionTime[context.macAddress] = now
-            return result
-        }
-
-        // Priority 3b: Flock camera hardware by manufacturer data, GATT service or battery name
-        checkFlockHardware(context)?.let { result ->
-            lastDetectionTime[context.macAddress] = now
-            return result
-        }
-
-        // Priority 4: Check device name patterns (includes Flipper Zero, hacking tools)
-        context.deviceName?.let { name ->
-            checkDeviceNamePattern(context, name)?.let { result ->
-                lastDetectionTime[context.macAddress] = now
-                return result
-            }
-        }
-
-        // Priority 5: Check service UUID patterns
-        checkServiceUuidPatterns(context)?.let { result ->
-            lastDetectionTime[context.macAddress] = now
-            return result
-        }
-
-        // Priority 5b: Bluetooth SIG company ID / member UUID vendor signatures
-        // (smart glasses, Sidewalk endpoints, enterprise cameras) - BleVendorSignatureChecks.kt
-        checkVendorSignatures(context)?.let { result ->
-            lastDetectionTime[context.macAddress] = now
-            return result
-        }
-
-        // Priority 6: Check MAC prefix
-        checkMacPrefix(context)?.let { result ->
-            lastDetectionTime[context.macAddress] = now
-            return result
-        }
-
-        // Priority 7: Check for consumer trackers
-        if (config.enableTrackerDetection) {
-            checkConsumerTrackers(context)?.let { result ->
-                lastDetectionTime[context.macAddress] = now
-                return result
-            }
-        }
-
-        return null
+        lastDetectionTime[context.macAddress] = now
+        return result
     }
 
     // ==================== DETECTION METHODS ====================
-
-    /**
-     * Analysis result for Axon Signal activations.
-     */
-    internal data class AxonActivationAnalysis(
-        val activationContext: String,
-        val timeOfDayContext: String,
-        val previousActivationsToday: Int,
-        val isRecurringLocation: Boolean,
-        val estimatedDurationSeconds: Int,
-        val adjustedThreatScore: Int
-    )
 
     /**
      * Check device name against known surveillance patterns.
@@ -702,28 +470,13 @@ class BleDetectionHandler @Inject constructor(
     ): BleDetectionResult? {
         val pattern = DetectionPatterns.matchBleNamePattern(deviceName) ?: return null
 
-        // Skip police equipment if disabled
-        if (!config.enablePoliceEquipmentDetection && isPoliceEquipment(pattern.deviceType)) {
-            return null
-        }
-
-        // Skip beacons if disabled
-        if (!config.enableBeaconDetection && isBeaconDevice(pattern.deviceType)) {
-            return null
-        }
-
-        // Skip smart home if disabled
-        if (!config.enableSmartHomeDetection && isSmartHomeDevice(pattern.deviceType)) {
-            return null
-        }
-
         Log.d(TAG, "BLE name pattern match -> ${pattern.deviceType}")
 
         // A tracker identified by its name (Tile, SmartTag, Chipolo ...) is still a tracker:
         // record the sighting and judge following, as for one identified by UUID or
         // manufacturer data. Returning the plain name match here meant it never became
         // TRACKER_FOLLOWING however many places it turned up at.
-        if (config.enableTrackerDetection && isConsumerTracker(pattern.deviceType)) {
+        if (isConsumerTracker(pattern.deviceType)) {
             return createNamedTrackerDetection(context, pattern)
         }
 
@@ -745,15 +498,11 @@ class BleDetectionHandler @Inject constructor(
             rawData = formatRawBleData(context)
         )
 
-        return BleDetectionResult(
-            detection = detection,
-            aiPrompt = buildDeviceNamePrompt(context, pattern),
-            confidence = calculateConfidence(context, 0.85f)
-        )
+        return BleDetectionResult(detection)
     }
 
     /**
-     * Check service UUIDs against known patterns.
+     * Check service UUIDs against the tracker services.
      */
     private fun checkServiceUuidPatterns(context: BleDetectionContext): BleDetectionResult? {
         // Check for Find My network (AirTag-like)
@@ -768,8 +517,8 @@ class BleDetectionHandler @Inject constructor(
             )
         }
 
-        // Check for Tile service
-        if (context.serviceUuids.any { it == UUID_TILE_SERVICE }) {
+        // Check for a Tile service (any of Tile's four member UUIDs)
+        if (context.serviceUuids.any { it in TILE_SERVICE_UUIDS }) {
             return createTrackerDetection(
                 context = context,
                 deviceType = DeviceType.TILE_TRACKER,
@@ -795,38 +544,7 @@ class BleDetectionHandler @Inject constructor(
         return null
     }
 
-    // ==================== FLIPPER ZERO / BLE SPAM DETECTION ====================
-
-    internal val spamCheckLock = Any()
-
-
     // ==================== HELPER METHODS ====================
-
-    /**
-     * Track packet timestamp and calculate advertising rate.
-     * Uses CopyOnWriteArrayList for thread-safe iteration without explicit synchronization.
-     *
-     * @param macAddress The device MAC address
-     * @return Advertising rate in packets per second
-     */
-    private fun trackPacketAndGetRate(macAddress: String): Float {
-        val now = System.currentTimeMillis()
-        val cutoff = now - RATE_CALCULATION_WINDOW_MS
-
-        val timestamps = packetTimestamps.computeIfAbsent(macAddress) { CopyOnWriteArrayList() }
-        timestamps.add(now)
-
-        // Remove old timestamps (CopyOnWriteArrayList handles concurrent iteration safely)
-        timestamps.removeIf { it < cutoff }
-
-        // Calculate rate
-        val count = timestamps.size
-        return if (count > 1) {
-            count.toFloat() / (RATE_CALCULATION_WINDOW_MS / 1000f)
-        } else {
-            0f
-        }
-    }
 
     /**
      * Check if manufacturer data looks like an AirTag.
@@ -843,59 +561,10 @@ class BleDetectionHandler @Inject constructor(
     }
 
     /**
-     * Check if device type is police equipment.
-     */
-    internal fun isPoliceEquipment(deviceType: DeviceType): Boolean {
-        return deviceType in POLICE_EQUIPMENT_TYPES
-    }
-
-    /**
-     * Check if device type is a beacon.
-     */
-    private fun isBeaconDevice(deviceType: DeviceType): Boolean {
-        return deviceType in BEACON_DEVICE_TYPES
-    }
-
-    /**
-     * Check if device type is a smart home device.
-     */
-    private fun isSmartHomeDevice(deviceType: DeviceType): Boolean {
-        return deviceType in SMART_HOME_DEVICE_TYPES
-    }
-
-    /**
      * Check if device type is a consumer tracker (AirTag, Tile, SmartTag, etc.)
      */
     internal fun isConsumerTracker(deviceType: DeviceType): Boolean {
         return deviceType in CONSUMER_TRACKER_TYPES
-    }
-
-    // ==================== TRACKER STALKING DETECTION ====================
-
-    /**
-     * Calculate detection confidence based on context.
-     */
-    internal fun calculateConfidence(context: BleDetectionContext, baseConfidence: Float): Float {
-        var confidence = baseConfidence
-
-        // Adjust for signal strength
-        when {
-            context.rssi > IMMEDIATE_PROXIMITY_RSSI -> confidence += 0.05f
-            context.rssi > effectiveThresholds.strongSignalRssi -> confidence += 0.02f
-            context.rssi < -80 -> confidence -= 0.05f
-        }
-
-        // Adjust for multiple service UUIDs
-        if (context.serviceUuids.size > 2) {
-            confidence += 0.03f
-        }
-
-        // Adjust for device name presence
-        if (context.deviceName != null) {
-            confidence += 0.02f
-        }
-
-        return confidence.coerceIn(0f, 1f)
     }
 
     /**
@@ -930,27 +599,5 @@ class BleDetectionHandler @Inject constructor(
             postfix = "\"]",
             separator = "\",\""
         ) { it.replace("\"", "\\\"") }
-    }
-
-    // ==================== AI PROMPT BUILDERS ====================
-
-    // ==================== UTILITY FUNCTIONS ====================
-
-    /**
-     * Format location for prompts.
-     */
-    internal fun formatLocation(context: BleDetectionContext): String {
-        return if (context.latitude != null && context.longitude != null) {
-            "%.6f, %.6f".format(context.latitude, context.longitude)
-        } else {
-            "Location unavailable"
-        }
-    }
-
-    /**
-     * Emit a detection from external processing (e.g., ScanningService).
-     */
-    suspend fun emitDetection(detection: Detection) {
-        _detections.emit(detection)
     }
 }

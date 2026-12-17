@@ -51,8 +51,6 @@ object ThresholdMapping {
     data class BleEffective(
         /** Advertisements weaker than this are ignored. */
         val rssiThreshold: Int,
-        /** "Strong signal" level used for the confidence bonus. */
-        val strongSignalRssi: Int,
         /** Average RSSI above which a tracker is considered to be on the user's person. */
         val trackerPossessionRssi: Int,
         /** Minutes of continuous presence before a tracker is "long duration". */
@@ -70,9 +68,6 @@ object ThresholdMapping {
         return BleEffective(
             rssiThreshold = shifted(
                 DetectionConstants.Common.DEFAULT_RSSI_THRESHOLD, t.minRssiForAlert, d.minRssiForAlert, -110, -30
-            ),
-            strongSignalRssi = shifted(
-                DetectionConstants.Common.STRONG_SIGNAL_RSSI, t.proximityAlertRssi, d.proximityAlertRssi, -90, -20
             ),
             trackerPossessionRssi = shifted(
                 BLE_BUILTIN_TRACKER_POSSESSION_RSSI, t.proximityAlertRssi, d.proximityAlertRssi, -95, -25

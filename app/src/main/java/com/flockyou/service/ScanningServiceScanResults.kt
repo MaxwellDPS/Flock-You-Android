@@ -175,7 +175,10 @@ internal suspend fun ScanningService.processBleScanResult(result: ScanResult) {
     if (!ScanningServiceState.currentSettings.value.enableBle) return
     val device = result.device
     val macAddress = device.address ?: return
-    val deviceName = device.name
+    // The name in this advertisement; the stack's cached name only when it carries none
+    val deviceName = com.flockyou.detection.handler.BleDetectionHandler.advertisedName(
+        result.scanRecord?.deviceName, device.name
+    )
     val rssi = result.rssi
     val serviceUuids = result.scanRecord?.serviceUuids?.map { it.uuid } ?: emptyList()
 
@@ -232,12 +235,6 @@ internal suspend fun ScanningService.processBleScanResult(result: ScanResult) {
     if (handlerResult != null) {
         // Handler found a detection - process it
         handleDetection(handlerResult.detection)
-
-        // Log AI prompt availability for debugging
-        if (BuildConfig.DEBUG && handlerResult.aiPrompt.isNotEmpty()) {
-            Log.d(TAG, "BLE detection has AI prompt available (${handlerResult.aiPrompt.length} chars)")
-        }
-
         return
     }
 

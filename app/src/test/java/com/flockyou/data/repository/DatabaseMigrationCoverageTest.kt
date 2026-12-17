@@ -152,6 +152,36 @@ class DatabaseMigrationCoverageTest {
     }
 
     @Test
+    fun `14 to 15 only creates the tracker sightings table and its index`() {
+        val statements = mutableListOf<String>()
+        val db = io.mockk.mockk<SupportSQLiteDatabase>(relaxed = true)
+        io.mockk.every { db.execSQL(capture(statements)) } returns Unit
+        registered.single { it.startVersion == 14 && it.endVersion == 15 }.migrate(db)
+
+        val normalised = statements.map { it.trim().replace(Regex("\\s+"), " ") }
+        assertEquals(2, normalised.size)
+        assertTrue(normalised[0].startsWith("CREATE TABLE IF NOT EXISTS tracker_sightings ("))
+        assertEquals(
+            "CREATE INDEX IF NOT EXISTS index_tracker_sightings_timestamp ON tracker_sightings(timestamp)",
+            normalised[1]
+        )
+        // Every column of TrackerSightingEntity, with the type and nullability Room expects
+        for (column in listOf(
+            "id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL", "mac TEXT NOT NULL", "deviceType TEXT NOT NULL",
+            "family TEXT NOT NULL", "timestamp INTEGER NOT NULL", "rssi INTEGER NOT NULL",
+            "latitude REAL", "longitude REAL", "accuracyM REAL", "lastMotionAt INTEGER"
+        )) {
+            assertTrue("missing column: $column", normalised[0].contains(column))
+        }
+        for (nullable in listOf("latitude REAL", "longitude REAL", "accuracyM REAL", "lastMotionAt INTEGER")) {
+            assertFalse("$nullable must be nullable", normalised[0].contains("$nullable NOT NULL"))
+        }
+        assertTrue(normalised.none { statement ->
+            listOf("DROP ", "ALTER ", "DELETE ", "UPDATE ", "INSERT ").any(statement::startsWith)
+        })
+    }
+
+    @Test
     fun `destructive start versions are only the pre-migration ones`() {
         assertEquals(setOf(1, 2), destructive)
     }

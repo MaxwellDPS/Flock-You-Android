@@ -41,6 +41,8 @@ internal fun ScanningService.clearWifiRfAnomalies() {
     // path does not clear the cellular history first, so drop the live cellular snapshots too.
     clearCellularSnapshots()
     clearStoredCellSightings()
+    // BLE tracker following history, in memory and stored (BleTrackerPersistence.kt)
+    clearTrackerSightingHistory()
 }
 
 /**

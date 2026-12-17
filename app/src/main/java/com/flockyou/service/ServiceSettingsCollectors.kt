@@ -34,6 +34,8 @@ internal fun ScanningService.startSettingsCollectors(isRestart: Boolean = false)
     // At every start of scanning: the collector is cancelled while scanning is stopped, so
     // the value in memory can be stale. (A watchdog restart re-installs running collectors.)
     if (!isRestart) loadStoragePrivacyBeforeScanning()
+    // BLE tracker following history: stored sightings back into the handler's ledger
+    if (!isRestart) startTrackerSightingPersistence()
 
     // Custom rules and built-in category switches (ServiceRuleHooks.kt)
     startRuleSettingsCollector()
@@ -91,6 +93,7 @@ internal fun ScanningService.startSettingsCollectors(isRestart: Boolean = false)
                 cellularMonitor?.persistenceHeld = false
                 joinedNetworkMonitor?.setWritesHeld(false)
                 if (plan.storeHeldBack) storeHeldBackDetections()
+                restoreTrackerSightings() // skipped at start while the setting was unknown
             }
             if (plan.dropMemory) {
                 dropEphemeralSessionMemory(leavingEphemeral = !settings.ephemeralModeEnabled)

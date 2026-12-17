@@ -848,7 +848,12 @@ internal fun ScanningService.processBleWithHandler(
 ): BleDetectionResult? {
     val device = scanResult.device
     val macAddress = device.address ?: return null
-    val deviceName = device.name
+    // The advertised name of this scan record (BleDetectionHandler.advertisedName): the
+    // stack's cached device.name does not follow a device that changes its name, so the
+    // name-impersonation check never saw the changes.
+    val deviceName = com.flockyou.detection.handler.BleDetectionHandler.advertisedName(
+        scanResult.scanRecord?.deviceName, device.name
+    )
     val rssi = scanResult.rssi
 
     // Extract service UUIDs
@@ -868,7 +873,9 @@ internal fun ScanningService.processBleWithHandler(
     // ScanningServiceState.trackPacket() call for this advertisement. Tracking it again here
     // counted every packet twice and doubled the rate used for Signal-trigger spike detection.
 
-    // Build the detection context
+    // Build the detection context. One read of the location, so position, accuracy and age
+    // belong to the same fix.
+    val location = currentLocation
     val context = BleDetectionContext(
         macAddress = macAddress,
         deviceName = deviceName,
@@ -877,9 +884,13 @@ internal fun ScanningService.processBleWithHandler(
         manufacturerData = manufacturerData,
         advertisingRate = advertisingRate,
         timestamp = System.currentTimeMillis(),
-        latitude = currentLocation?.latitude,
-        longitude = currentLocation?.longitude,
-        locationAccuracyMeters = currentLocation?.takeIf { it.hasAccuracy() }?.accuracy,
+        latitude = location?.latitude,
+        longitude = location?.longitude,
+        locationAccuracyMeters = location?.takeIf { it.hasAccuracy() }?.accuracy,
+        // Age of the fix: a tracker sighting is only placed at a recent position
+        locationAgeMs = location?.let {
+            (android.os.SystemClock.elapsedRealtime() - it.fixElapsedRealtimeMs()).coerceAtLeast(0L)
+        },
         lastMotionAtMs = com.flockyou.detection.framework.DeviceMotionMonitor.run {
             ensureStarted(this@processBleWithHandler)
             lastMotionAtOrNull()
