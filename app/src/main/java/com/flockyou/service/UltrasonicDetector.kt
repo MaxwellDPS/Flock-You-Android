@@ -125,7 +125,19 @@ class UltrasonicDetector(
     // Noise floor in dBFS, estimated from the median level of the analysed band.
     // Starts at a placeholder and is seeded from the first analysed frame.
     @Volatile internal var noiseFloorDb = -60.0
-    @Volatile private var noiseFloorSeeded = false
+    // Analysed frames since the floor was last (re)seeded; 0: not seeded
+    @Volatile private var noiseFloorFrames = 0
+
+    // Held for the whole of processScan / processJammerScan, by clearHistory() and by
+    // pruneOlderThan(): a purge cannot interleave with a scan and leave a cleared carrier
+    // (with its places) re-inserted by the scan thread. Lock order: trackLock, then
+    // anomalyListLock / eventHistory.
+    internal val trackLock = Any()
+    // Row key -> when a carrier with that row key was last heard (wall clock). Memory only;
+    // used so "silent for a long time" is measured from the last hearing, not from the last
+    // report (BeaconDetection.heardBeforeAt, UltrasonicRecurrencePolicy). Entries older than
+    // the recurrence gap are dropped: past that gap a return alerts again anyway.
+    internal val lastHeardByRowKey = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     // Capture configuration that worked last (null: probe again)
     @Volatile private var captureConfig: UltrasonicCapture.Config? = null
@@ -236,7 +248,12 @@ class UltrasonicDetector(
         /** [locationHistory] includes places recalled from earlier sightings of the same fingerprint. */
         val recalledPlaces: Boolean = false,
         /** Key of this carrier among the tracked carriers; set when tracking starts. */
-        val trackId: String = ""
+        val trackId: String = "",
+        /**
+         * When a carrier with this carrier's row key was last heard before this track began
+         * (wall clock, memory only); null when not heard before in this process.
+         */
+        val heardBeforeAt: Long? = null
     )
 
     data class LocationEntry(
@@ -349,7 +366,15 @@ class UltrasonicDetector(
          * coded signal, else the carrier's bucket, or the jammer finding. Null: none (then
          * the frequency alone identifies it, as before row keys existed).
          */
-        val rowKey: String? = null
+        val rowKey: String? = null,
+        /** When the reported carrier's track began (wall clock); null: not a carrier report. */
+        val trackStartedAt: Long? = null,
+        /**
+         * When the same identity was last heard before that track began (wall clock); null
+         * when not known in this process. With [trackStartedAt] it lets the stored-row policy
+         * measure a silence from the last hearing rather than from the last report.
+         */
+        val heardBeforeAt: Long? = null
     )
 
     enum class AnomalyConfidence(val displayName: String) {
@@ -581,7 +606,7 @@ class UltrasonicDetector(
         analysisBand = effective
         // The noise floor is the median of the analysed band, so it must be re-learned,
         // and with it the per-bucket offsets, which are relative to that median.
-        noiseFloorSeeded = false
+        noiseFloorFrames = 0
         micResponse.reset()
         Log.d(TAG, "Ultrasonic band: ${effective.lowHz}-${effective.highHz} Hz, " +
             "${effective.detectionThresholdDb} dB above floor")
@@ -714,7 +739,8 @@ class UltrasonicDetector(
                 val frameMs = FFT_SIZE * 1000.0 / config.sampleRate
                 val maxFrames = kotlin.math.ceil(scanDurationMs / frameMs).toInt().coerceAtLeast(1)
                 val deadline = System.currentTimeMillis() + scanDurationMs + 2_000L
-                val frames = ArrayList<List<FramePeak>>(maxFrames)
+                // Null entry: a frame that could not be analysed (unknown, not silent)
+                val frames = ArrayList<List<FramePeak>?>(maxFrames)
                 val health = UltrasonicCapture.ScanHealth()
                 var filled = 0
                 var emptyReads = 0
@@ -742,9 +768,12 @@ class UltrasonicDetector(
                     val frameHealth = UltrasonicCapture.inspect(frame, FFT_SIZE)
                     health.recordFrame(frameHealth)
                     if (frameHealth.allZero || frameHealth.clipped) {
-                        // No usable audio in this frame: nothing detected in it, and the
-                        // noise floor is left alone
-                        frames.add(emptyList())
+                        // No usable audio in this frame, and the noise floor is left alone.
+                        // A clipped frame is unknown, not silent (a steady tone under
+                        // intermittent clipping must not read as pulsed or as ending). An
+                        // all-zero frame is the input being muted, which lasts: nothing is
+                        // assumed to go on inside a mute, so it stays an empty frame.
+                        frames.add(if (frameHealth.allZero) emptyList() else null)
                         SecureMemory.clear(frame)
                         continue
                     }
@@ -778,8 +807,14 @@ class UltrasonicDetector(
                     // Noise floor: the median level of the band. The median ignores the few
                     // bins a tone occupies, so the floor tracks the room, not the signal.
                     val floorBefore = noiseFloorDb
-                    noiseFloorDb = UltrasonicCapture.updatedNoiseFloor(floorBefore, noiseFloorSeeded, spectrum.medianDb)
-                    if (spectrum.medianDb != null) noiseFloorSeeded = true
+                    val floorFrames = noiseFloorFrames
+                    noiseFloorDb = UltrasonicCapture.updatedNoiseFloor(
+                        floorBefore, floorFrames > 0, spectrum.medianDb,
+                        warmingUp = floorFrames < UltrasonicCapture.NOISE_FLOOR_WARMUP_FRAMES
+                    )
+                    if (spectrum.medianDb?.isFinite() == true && floorFrames < Int.MAX_VALUE) {
+                        noiseFloorFrames = floorFrames + 1
+                    }
 
                     // Each bucket is judged against its own floor on this device
                     micResponse.learn(spectrum)
@@ -905,7 +940,9 @@ class UltrasonicDetector(
         confidence: AnomalyConfidence,
         contributingFactors: List<String>,
         analysis: BeaconAnalysis? = null,
-        rowKey: String? = null
+        rowKey: String? = null,
+        trackStartedAt: Long? = null,
+        heardBeforeAt: Long? = null
     ): Boolean {
         val now = System.currentTimeMillis()
         // Per kind and emitter: a report for one never holds back another, also not another
@@ -935,7 +972,9 @@ class UltrasonicDetector(
             longitude = currentLongitude,
             contributingFactors = contributingFactors,
             analysis = analysis,
-            rowKey = rowKey
+            rowKey = rowKey,
+            trackStartedAt = trackStartedAt,
+            heardBeforeAt = heardBeforeAt
         )
 
         addDetectedAnomaly(anomaly)
@@ -1045,16 +1084,86 @@ class UltrasonicDetector(
         }
     }
 
+    /**
+     * Wipe everything this detector holds about what was heard and where: tracked carriers,
+     * remembered fingerprint places, the reported anomalies (they carry coordinates), the
+     * timeline, cooldowns, last-heard times and the location. Every purge path (quick wipe,
+     * screen-lock purge, nuke, clear history, ephemeral mode switched off) comes here; the
+     * service then empties its mirrored copy and pushes it to clients
+     * (ServiceDataPurge.clearWifiRfAnomalies).
+     */
     fun clearHistory() {
-        activeBeacons.clear()
-        // Remembered places of fingerprinted signals, and everything learnt (no audio in any of it)
-        fingerprintMemory.clear()
-        micResponse.reset()
-        jammerState = UltrasonicJammerLogic.State()
-        jammerCheckText = null
-        synchronized(eventHistory) { eventHistory.clear() }
-        _events.value = emptyList()
-        _activeBeacons.value = emptyList()
+        synchronized(trackLock) {
+            activeBeacons.clear()
+            // Remembered places of fingerprinted signals, and everything learnt (no audio in any of it)
+            fingerprintMemory.clear()
+            lastHeardByRowKey.clear()
+            micResponse.reset()
+            jammerState = UltrasonicJammerLogic.State()
+            jammerCheckText = null
+            lastAnomalyTimes.clear()
+            clearAnomalies()
+            // The location goes too, as the other monitors drop theirs; the service hands the
+            // current fix back (LocationFanout.replay) when ultrasonic detection is running
+            currentLatitude = null
+            currentLongitude = null
+            locationFixes.clear()
+            synchronized(eventHistory) { eventHistory.clear() }
+            _events.value = emptyList()
+            _activeBeacons.value = emptyList()
+        }
+    }
+
+    /**
+     * Apply the user's retention period: drop anomalies and timeline events older than
+     * [cutoff], and places older than it from tracked carriers and from the fingerprint
+     * memory. Returns true when anything was dropped (the caller then refreshes its mirror).
+     */
+    internal fun pruneOlderThan(cutoff: Long): Boolean {
+        var changed = false
+        synchronized(trackLock) {
+            synchronized(anomalyListLock) {
+                val kept = detectedAnomalies.filter { it.timestamp >= cutoff }
+                if (kept.size != detectedAnomalies.size) {
+                    detectedAnomalies.clear()
+                    detectedAnomalies.addAll(kept)
+                    handledAnomalyIds.retainAll(kept.map { it.id }.toSet())
+                    _anomalies.value = kept
+                    changed = true
+                }
+            }
+            val eventsDropped = synchronized(eventHistory) { eventHistory.removeIf { it.timestamp < cutoff } }
+            if (eventsDropped) {
+                _events.value = eventHistory.toList()
+                changed = true
+            }
+            var beaconsChanged = false
+            for ((id, beacon) in activeBeacons) {
+                val places = beacon.locationHistory.filter { it.timestamp >= cutoff }
+                if (places.size != beacon.locationHistory.size) {
+                    activeBeacons[id] = beacon.copy(locationHistory = places)
+                    beaconsChanged = true
+                }
+            }
+            if (beaconsChanged) {
+                publishBeacons()
+                changed = true
+            }
+            if (fingerprintMemory.values.removeIf { it.lastHeard < cutoff }) changed = true
+            for ((id, remembered) in fingerprintMemory) {
+                val places = remembered.locationHistory.filter { it.timestamp >= cutoff }
+                if (places.size != remembered.locationHistory.size) {
+                    fingerprintMemory[id] = remembered.copy(locationHistory = places)
+                    changed = true
+                }
+            }
+            lastHeardByRowKey.values.removeIf { it < cutoff }
+        }
+        return changed
+    }
+
+    internal fun publishBeacons() {
+        _activeBeacons.value = activeBeacons.values.sortedWith(compareBy({ it.frequency }, { it.trackId }))
     }
 
     fun destroy() {
@@ -1065,7 +1174,6 @@ class UltrasonicDetector(
             Log.e(TAG, "Error cancelling detector scope", e)
         }
         releaseAudioRecord()
-        clearAnomalies()
         clearHistory()
         Log.d(TAG, "UltrasonicDetector destroyed and resources cleaned up")
     }
@@ -1111,7 +1219,14 @@ class UltrasonicDetector(
             latitude = anomaly.latitude,
             longitude = anomaly.longitude,
             threatLevel = anomaly.severity,
-            threatScore = anomaly.type.baseScore,
+            // The likelihood the level was decided from, kept inside that level's band (the
+            // level is authoritative; ThreatScoring.alignScore). The type's base score said
+            // 80 for a MEDIUM coded signal and 45 for a MEDIUM jammer. The jammer finding has
+            // no likelihood: its base score, moved into its level's band.
+            threatScore = com.flockyou.detection.ThreatScoring.alignScore(
+                anomaly.analysis?.trackingLikelihood?.let { kotlin.math.round(it).toInt() } ?: anomaly.type.baseScore,
+                anomaly.severity
+            ),
             matchedPatterns = anomaly.contributingFactors.joinToString(", ")
         )
     }

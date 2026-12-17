@@ -38,21 +38,66 @@ internal object UltrasonicBeaconLogic {
      *
      * A signal whose coding was measured belongs to the carrier with the same fingerprint,
      * wherever its strongest tone happened to fall in this scan. Otherwise it belongs to a
-     * carrier that shares a bucket with it, unless both have a measured coding and the two
-     * differ: those are two emitters on one frequency and are tracked apart.
+     * carrier that shares a bucket with it and has the same shape ([sameShape]), unless both
+     * have a measured coding and the two differ: those are two emitters on one frequency and
+     * are tracked apart.
+     *
+     * The shape check keeps a burst of noise from swallowing later tones: a wideband track
+     * (keys jingling across 17.5-22 kHz) shares a bucket with almost any tone, and a tone
+     * merged into it was scored as noise and never reported.
+     *
+     * When several carriers qualify the choice is fixed: most shared buckets, then most
+     * recently heard, then track id. (It used to be whichever the map iterated first.)
      */
     fun findExisting(beacons: Collection<BeaconDetection>, signal: Signal): BeaconDetection? {
         val coding = signal.coding
         if (coding != null) {
-            beacons.firstOrNull { beacon ->
+            beacons.filter { beacon ->
                 beacon.coding?.let { UltrasonicFingerprint.sameEmitter(it, coding) } == true
-            }?.let { return it }
+            }.sortedWith(compareByDescending<BeaconDetection> { it.lastDetected }.thenBy { it.trackId })
+                .firstOrNull()?.let { return it }
         }
         val members = signal.memberBucketsHz.toSet()
-        return beacons.firstOrNull { beacon ->
-            (beacon.frequency in members || beacon.memberFrequencies.any { it in members }) &&
-                (coding == null || beacon.coding == null)
-        }
+        fun shared(beacon: BeaconDetection): Int =
+            (beacon.memberFrequencies + beacon.frequency).distinct().count { it in members }
+        return beacons.filter { beacon ->
+            shared(beacon) > 0 &&
+                (coding == null || beacon.coding == null) &&
+                sameShape(beacon, signal)
+        }.sortedWith(
+            compareByDescending<BeaconDetection> { shared(it) }
+                .thenByDescending { it.lastDetected }
+                .thenBy { it.trackId }
+        ).firstOrNull()
+    }
+
+    // Two tones this close (Hz) are the same tone: the spacing below which the frame analysis
+    // also merges tones (UltrasonicFrameAnalysis.MIN_TONE_SPACING_HZ). Measured tone
+    // frequencies are interpolated to a few Hz, well inside it.
+    private const val SAME_TONE_HZ = 40
+
+    /**
+     * True when [signal] has the shape of the carrier [beacon] tracks:
+     *  - wideband energy only ever joins wideband energy, and a tone only a tonal carrier
+     *    (so noise neither absorbs nor re-labels a tone);
+     *  - a sweep only joins a sweep;
+     *  - a tone set (alternating or simultaneous tones) and a single tone, or two tone sets,
+     *    join only when they share a measured tone, not merely a 100 Hz bucket. A scan that
+     *    caught one tone of a known set still joins it; a new tone next to it does not;
+     *  - two single tones join by bucket, as before.
+     */
+    fun sameShape(beacon: BeaconDetection, signal: Signal): Boolean {
+        val wide = isWideband(beacon)
+        if (wide != isWidebandShape(signal.modulation, signal.tonalFraction)) return false
+        if (wide) return true
+        val a = beacon.modulation
+        val b = signal.modulation
+        if ((a == Modulation.SWEPT) != (b == Modulation.SWEPT)) return false
+        if (a == Modulation.SWEPT) return true
+        if (a == Modulation.NONE && b == Modulation.NONE) return true
+        val beaconTones = beacon.toneFrequenciesHz.ifEmpty { listOf(beacon.frequencyHistory.lastOrNull() ?: beacon.frequency) }
+        val signalTones = signal.toneFrequenciesHz.ifEmpty { listOf(signal.measuredFrequencyHz) }
+        return beaconTones.any { x -> signalTones.any { y -> kotlin.math.abs(x - y) <= SAME_TONE_HZ } }
     }
 
     // ---------------------------------------------------------------- identity
@@ -216,9 +261,11 @@ internal object UltrasonicBeaconLogic {
             beacon.modulation == Modulation.MULTI_TONE
 
     /** Energy without a distinct tone. A sweep smears across its bucket too, so it is judged by its sweep. */
-    fun isWideband(beacon: BeaconDetection): Boolean =
-        beacon.modulation == Modulation.WIDEBAND ||
-            (beacon.modulation != Modulation.SWEPT && beacon.tonalFraction < 0.5f)
+    fun isWideband(beacon: BeaconDetection): Boolean = isWidebandShape(beacon.modulation, beacon.tonalFraction)
+
+    /** The test of [isWideband], for a carrier or for one scan's signal. */
+    fun isWidebandShape(modulation: Modulation, tonalFraction: Float): Boolean =
+        modulation == Modulation.WIDEBAND || (modulation != Modulation.SWEPT && tonalFraction < 0.5f)
 
     /** A burst that ended inside the scan, was not repeating, and has only been heard briefly. */
     fun isShortBurst(beacon: BeaconDetection): Boolean =
@@ -286,13 +333,19 @@ internal object UltrasonicBeaconLogic {
         val placesByFingerprint = severalPlaces && beacon.recalledPlaces &&
             distinctLocations(beacon.locationHistory.filter { it.timestamp >= beacon.firstDetected }) <
             U.FOLLOWING_MIN_LOCATIONS
+        val wideband = isWideband(beacon)
         // "Following" (its own report kind) is the continuous case only. Fingerprint-linked
         // places raise the likelihood of the carrier's own report and are stated as such.
-        val following = severalPlaces && !placesByFingerprint
+        // Wideband energy is never "following": it has no identity. Its track is only "some
+        // toneless energy in overlapping buckets", which rustling clothes or keys produce at
+        // every place a person walks through, so being heard at several places does not show
+        // that one emitter moved with the user. (Detection-lowering, see the report: such a
+        // track used to reach 74 / HIGH on places alone. A real carrier inside the noise has
+        // its own tonal peak and is tracked, and can be "following", as a tone.)
+        val following = severalPlaces && !placesByFingerprint && !wideband
         val coding = beacon.coding
         val type = classify(beacon, following)
         val coded = isCoded(beacon)
-        val wideband = isWideband(beacon)
         val shortBurst = isShortBurst(beacon)
         val pulsed = isPulsed(beacon)
         val steady = isSteady(beacon)
@@ -353,10 +406,16 @@ internal object UltrasonicBeaconLogic {
             risk.add("${beacon.modulation.label}: ${beacon.toneFrequenciesHz.joinToString(", ")} Hz")
         }
         if (coding != null) risk.add(UltrasonicText.fingerprintFactor(coding, beacon.emitterId))
-        score = score.coerceAtMost(79f)
-        // Toneless energy stays below the reporting threshold however often it recurs
-        // (a fan, a hiss): persistence is evidence of a beacon only for a tone. Being
-        // heard at several places still counts, below.
+        // Evidence gathered at one place stays below CRITICAL (80, "Critical - Following").
+        // A coded, stable, strong, long-lived carrier heard where the user is shows that an
+        // ultrasonic beacon is there: the kind installed in shops or carried in broadcast
+        // audio, which addresses whoever is in the room. Nothing measured at one place says
+        // it is aimed at, or moves with, this user; only the same carrier at several places
+        // (the following bonus below) does, and that is what CRITICAL stands for here.
+        score = score.coerceAtMost(TRACKING_LIKELIHOOD_HIGH - 1f)
+        // Toneless energy stays below the reporting threshold however often it recurs and
+        // wherever it is heard (a fan, a hiss, keys): persistence and places are evidence of
+        // a beacon only for a tone. It earns no following bonus (see `following` above).
         if (wideband) score = score.coerceAtMost(TRACKING_LIKELIHOOD_LOW - 1f)
         if (placesByFingerprint) {
             // New evidence that did not exist before fingerprints: scored below the

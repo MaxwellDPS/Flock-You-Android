@@ -686,7 +686,10 @@ internal fun ScanningService.startUltrasonicDetection() {
                             ?.takeIf { UltrasonicRecurrencePolicy.mayAdoptFrequencyRow(det) }
                             ?.let { findStoredDetection(null, it) }
                             ?.takeIf { it.macAddress == null }
-                    val recurrence = UltrasonicRecurrencePolicy.decide(existing, det)
+                    // Silence is measured from when the carrier was last heard, not reported
+                    val recurrence = UltrasonicRecurrencePolicy.decide(
+                        existing, det, anomaly.trackStartedAt, anomaly.heardBeforeAt
+                    )
                     if (existing == null) {
                         try {
                             // Store enriched heuristics data for LLM analysis

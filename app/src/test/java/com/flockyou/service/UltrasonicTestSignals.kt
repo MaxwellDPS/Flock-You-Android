@@ -75,18 +75,22 @@ internal object UltrasonicTestSignals {
         response: UltrasonicMicResponse? = null
     ): UltrasonicFrameAnalysis.ScanAnalysis {
         var floor = -60.0
-        var seeded = false
-        val frames = ArrayList<List<UltrasonicFrameAnalysis.FramePeak>>()
+        var floorFrames = 0
+        // Null: a clipped frame (unknown); an all-zero (muted) frame is empty. As the detector adds them
+        val frames = ArrayList<List<UltrasonicFrameAnalysis.FramePeak>?>()
         for (i in 0 until pcm.size / FRAME) {
             val frame = pcm.copyOfRange(i * FRAME, (i + 1) * FRAME)
             val health = UltrasonicCapture.inspect(frame, FRAME)
             if (health.allZero || health.clipped) {
-                frames.add(emptyList())
+                frames.add(if (health.allZero) emptyList() else null)
                 continue
             }
             val spectrum = UltrasonicSpectrum.analyze(frame, FRAME, rate, 17_500, 22_000, 100)
-            floor = UltrasonicCapture.updatedNoiseFloor(floor, seeded, spectrum.medianDb)
-            if (spectrum.medianDb != null) seeded = true
+            floor = UltrasonicCapture.updatedNoiseFloor(
+                floor, floorFrames > 0, spectrum.medianDb,
+                warmingUp = floorFrames < UltrasonicCapture.NOISE_FLOOR_WARMUP_FRAMES
+            )
+            if (spectrum.medianDb?.isFinite() == true) floorFrames++
             if (response != null) {
                 response.learn(spectrum)
                 val offsets = response.snapshot()
