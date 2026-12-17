@@ -129,8 +129,21 @@ object UltrasonicCapture {
      * New noise floor after a frame. Only analysed frames reach this: silent or clipped
      * frames never move the floor, so it is still right when audio returns.
      */
-    fun updatedNoiseFloor(current: Double, seeded: Boolean, frameMedianDb: Double?): Double {
+    fun updatedNoiseFloor(
+        current: Double,
+        seeded: Boolean,
+        frameMedianDb: Double?,
+        warmingUp: Boolean = false
+    ): Double {
         if (frameMedianDb == null || !frameMedianDb.isFinite()) return current
-        return if (!seeded) frameMedianDb else current * 0.9 + frameMedianDb * 0.1
+        if (!seeded) return frameMedianDb
+        // Warm-up: the floor is seeded from one frame, and if that frame was a loud
+        // transient the slow average below kept it (and so the detection threshold) high
+        // for about a second. During the first frames the quietest median seen wins.
+        if (warmingUp) return minOf(current, frameMedianDb)
+        return current * 0.9 + frameMedianDb * 0.1
     }
+
+    /** Analysed frames after a (re)seed during which the floor takes the quietest median (about 1 s). */
+    const val NOISE_FLOOR_WARMUP_FRAMES = 10
 }

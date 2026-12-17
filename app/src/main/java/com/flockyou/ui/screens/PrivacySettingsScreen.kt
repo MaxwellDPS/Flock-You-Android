@@ -362,8 +362,9 @@ private fun UltrasonicConsentDialog(
                 verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)
             ) {
                 Text(
-                    text = "This feature uses your microphone to detect inaudible ultrasonic tracking beacons " +
-                        "(18-22 kHz).",
+                    text = "This feature uses your microphone to detect near-ultrasonic tracking beacons " +
+                        "(17.5-22 kHz). It listens in windows of a few seconds (by default 5 s every 20 s), " +
+                        "so a single short burst between windows is missed.",
                     style = MaterialTheme.typography.bodyMedium
                 )
                 ConsentBlock(

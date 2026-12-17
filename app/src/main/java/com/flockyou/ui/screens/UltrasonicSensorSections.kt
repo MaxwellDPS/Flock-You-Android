@@ -116,8 +116,12 @@ internal fun UltrasonicMicNotice() {
                 modifier = Modifier.size(FlockTheme.sizes.iconMd)
             )
             Text(
-                text = "Listens for sounds above human hearing (18–22 kHz) in short bursts. Audio is analysed on " +
-                    "the phone and never recorded or stored.",
+                // The analysed band starts at 17.5 kHz (DetectionConstants / ThresholdMapping
+                // defaults), and the microphone is opened in windows (scan timing settings,
+                // default 5 s every 20 s), so a single short burst can fall between them
+                text = "Listens for near-ultrasonic sound (17.5–22 kHz, inaudible to most adults) in windows " +
+                    "of a few seconds (by default 5 s every 20 s), so a single short burst between windows is " +
+                    "missed. Audio is analysed on the phone and never recorded or stored.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.weight(1f)

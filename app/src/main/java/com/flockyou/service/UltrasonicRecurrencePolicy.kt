@@ -26,10 +26,24 @@ object UltrasonicRecurrencePolicy {
         RESIGHT
     }
 
-    fun decide(existing: Detection?, incoming: Detection): Action {
+    /**
+     * @param trackStartedAt when the carrier behind [incoming] began to be heard this time
+     *   (its track's first scan); null: use the report's own time
+     * @param heardBeforeAt when the same identity was last heard before that, if this process
+     *   knows. The row's last seen only moves when something is reported, so a carrier heard
+     *   for two hours after one report would otherwise look two hours silent after a dropout
+     *   of a few minutes.
+     */
+    fun decide(
+        existing: Detection?,
+        incoming: Detection,
+        trackStartedAt: Long? = null,
+        heardBeforeAt: Long? = null
+    ): Action {
         if (existing == null) return Action.INSERT
         if (escalates(existing, incoming)) return Action.ESCALATE
-        val silentFor = incoming.timestamp - existing.lastSeenTimestamp
+        val lastHeard = maxOf(existing.lastSeenTimestamp, heardBeforeAt ?: Long.MIN_VALUE)
+        val silentFor = (trackStartedAt ?: incoming.timestamp) - lastHeard
         return if (silentFor >= DetectionConstants.Ultrasonic.RECURRENCE_ALERT_GAP_MS) {
             Action.RESIGHT_AND_ALERT
         } else {

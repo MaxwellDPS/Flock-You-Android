@@ -45,10 +45,28 @@ internal fun ScanningService.clearWifiRfAnomalies() {
     clearTrackerSightingHistory()
     // Where WiFi networks were heard (following detection): memory and stored rows
     clearWifiPlaceSightings()
-    // Ultrasonic carriers and the places a signal fingerprint was heard at (memory only)
+    // Ultrasonic carriers, the places a signal fingerprint was heard at, the reported
+    // anomalies (with coordinates) and the timeline (memory only); then the mirrored copy,
+    // which the collectors do not refresh while ultrasonic detection is stopped
     ultrasonicDetector?.clearHistory()
+    locationFanout.replay(LocationFanout.KEY_ULTRASONIC)
+    syncUltrasonicMirror()
     // Where decoded sub-GHz transmitters were heard (memory only, SubGhzIdentityRecurrence.kt)
     SubGhzIdentityMemory.ledger.clear()
+}
+
+/**
+ * Copy the ultrasonic detector's lists (empty without a detector) into the mirrored
+ * cross-process state and push them to clients. The collectors in SubsystemManager.kt do
+ * this only while ultrasonic detection runs; after a purge or a retention prune it must
+ * happen in any case.
+ */
+internal fun ScanningService.syncUltrasonicMirror() {
+    val detector = ultrasonicDetector
+    ScanningServiceState.ultrasonicAnomalies.value = detector?.anomalies?.value ?: emptyList()
+    ScanningServiceState.ultrasonicEvents.value = detector?.events?.value ?: emptyList()
+    ScanningServiceState.ultrasonicBeacons.value = detector?.beaconsDetected?.value ?: emptyList()
+    broadcastUltrasonicData()
 }
 
 /**
@@ -116,6 +134,8 @@ internal suspend fun ScanningService.enforceEphemeralRetention(now: Long = Syste
     sightingLog.pruneOlderThan(cutoff)
     // Nor does the place history of sub-GHz transmitters (memory only, both modes)
     SubGhzIdentityMemory.ledger.pruneOlderThan(cutoff)
+    // Nor do ultrasonic anomalies, events and carrier / fingerprint places (memory only, both modes)
+    if (ultrasonicDetector?.pruneOlderThan(cutoff) == true) syncUltrasonicMirror()
     // By last seen, the rule deleteOldDetections applies: a device still being seen is kept
     val expired = ephemeralRepository.getAllDetectionsSnapshot().filter {
         com.flockyou.data.repository.DetectionUpsertPolicy.lastSeenAt(it) < cutoff

@@ -19,7 +19,7 @@ import com.flockyou.service.UltrasonicDetector.UltrasonicEventType
 internal fun UltrasonicDetector.processScan(
     analysis: UltrasonicFrameAnalysis.ScanAnalysis,
     now: Long = System.currentTimeMillis()
-) {
+): Unit = synchronized(trackLock) {
     val heard = analysis.signals.filter { UltrasonicBeaconLogic.heardInScan(it) }
     // A fresh fix only: a stale one would count somewhere we have left as a place it was heard
     val here = freshLocation()?.let { LocationEntry(now, it.first, it.second) }
@@ -34,6 +34,9 @@ internal fun UltrasonicDetector.processScan(
             UltrasonicBeaconLogic.recall(fingerprintMemory.values, beacon, now)?.let { beacon = it }
             // Track ids are unique by construction; never let a clash replace another carrier
             if (activeBeacons.containsKey(beacon.trackId)) beacon = beacon.copy(trackId = "${beacon.trackId}#$now")
+            // When this identity was last heard before this track began: a carrier that
+            // dropped out for a few minutes is not "back after a long silence"
+            beacon = beacon.copy(heardBeforeAt = lastHeardByRowKey[UltrasonicBeaconLogic.rowKey(beacon)])
         }
         // Bucket frequency, for display; the carrier's identity is its row key
         val key = beacon.frequency
@@ -85,7 +88,9 @@ internal fun UltrasonicDetector.processScan(
                 confidence = UltrasonicBeaconLogic.confidence(reportAnalysis),
                 contributingFactors = reportAnalysis.riskIndicators,
                 analysis = reportAnalysis,
-                rowKey = rowKey
+                rowKey = rowKey,
+                trackStartedAt = beacon.firstDetected,
+                heardBeforeAt = beacon.heardBeforeAt
             )
             // On cooldown the flag stays clear, so the next scan tries again
             if (reported) beacon = UltrasonicBeaconLogic.markReported(beacon, type)
@@ -94,6 +99,7 @@ internal fun UltrasonicDetector.processScan(
 
         // Replace, never mutate: readers hold immutable snapshots
         activeBeacons[beacon.trackId] = beacon
+        lastHeardByRowKey[rowKey] = now
     }
 
     // Drop carriers not heard for a while
@@ -120,7 +126,10 @@ internal fun UltrasonicDetector.processScan(
         fingerprintMemory.remove(oldest.emitterId)
     }
 
-    _activeBeacons.value = activeBeacons.values.sortedWith(compareBy({ it.frequency }, { it.trackId }))
+    // Last-heard times older than the recurrence gap no longer change any decision
+    lastHeardByRowKey.values.removeIf { now - it > DetectionConstants.Ultrasonic.RECURRENCE_ALERT_GAP_MS }
+
+    publishBeacons()
 }
 
 /**
@@ -132,7 +141,7 @@ internal fun UltrasonicDetector.processJammerScan(
     frames: List<UltrasonicJammerLogic.Frame>,
     sampleRate: Int,
     now: Long = System.currentTimeMillis()
-) {
+): Unit = synchronized(trackLock) {
     if (!jammerCheckEnabled) {
         jammerCheckText = "Off"
         return

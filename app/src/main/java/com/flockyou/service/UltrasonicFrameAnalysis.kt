@@ -179,23 +179,25 @@ object UltrasonicFrameAnalysis {
 
     /**
      * @param frames the over-threshold peaks of each frame, in capture order; an empty list
-     *   is a frame with nothing above the threshold (or one that could not be analysed)
+     *   is a frame with nothing above the threshold; null is a frame that could not be
+     *   analysed (clipped or all-zero audio): unknown, not silent (see [bridgeUnknownFrames])
      * @param frameMs duration of one frame
      */
-    fun analyze(frames: List<List<FramePeak>>, frameMs: Double): ScanAnalysis {
+    fun analyze(frames: List<List<FramePeak>?>, frameMs: Double): ScanAnalysis {
         val n = frames.size
         if (n == 0 || frameMs <= 0.0) return ScanAnalysis(n, frameMs, emptyList())
 
         // Per-bucket track: the bucket's peak in each frame, or null
         val tracks = TreeMap<Int, Array<FramePeak?>>()
         for (i in 0 until n) {
-            for (peak in frames[i]) {
+            for (peak in frames[i].orEmpty()) {
                 val track = tracks.getOrPut(peak.bucketHz) { arrayOfNulls<FramePeak>(n) }
                 val current = track[i]
                 if (current == null || peak.amplitudeDb > current.amplitudeDb) track[i] = peak
             }
         }
         if (tracks.isEmpty()) return ScanAnalysis(n, frameMs, emptyList())
+        bridgeUnknownFrames(tracks, BooleanArray(n) { frames[it] == null }, n)
         removeKeyingSplatter(tracks, n)
         tracks.values.removeAll { track -> track.all { it == null } }
         if (tracks.isEmpty()) return ScanAnalysis(n, frameMs, emptyList())
@@ -226,6 +228,38 @@ object UltrasonicFrameAnalysis {
             for (stray in strays) signals.add(buildSignal(listOf(stray), tracks, n, frameMs))
         }
         return ScanAnalysis(n, frameMs, signals.sortedBy { it.keyBucketHz })
+    }
+
+    /**
+     * A run of frames that could not be analysed (a loud sound clipped the input) says
+     * nothing about a carrier. Read as silence it cut a steady tone into pulses or ended a
+     * burst early. A bucket that is on in the known frames on both sides of such a run (or
+     * on the one known side, at an edge of the scan) is taken to stay on through it, with
+     * its neighbouring peak; otherwise the run stays off, as before.
+     */
+    private fun bridgeUnknownFrames(tracks: Map<Int, Array<FramePeak?>>, unknown: BooleanArray, n: Int) {
+        var start = 0
+        while (start < n) {
+            if (!unknown[start]) {
+                start++
+                continue
+            }
+            var end = start
+            while (end + 1 < n && unknown[end + 1]) end++
+            val before = start - 1
+            val after = end + 1
+            for (track in tracks.values) {
+                val left = if (before >= 0) track[before] else null
+                val right = if (after < n) track[after] else null
+                val leftOn = before < 0 || left != null
+                val rightOn = after >= n || right != null
+                val fill = left ?: right
+                if (leftOn && rightOn && fill != null) {
+                    for (k in start..end) track[k] = fill
+                }
+            }
+            start = end + 1
+        }
     }
 
     /**
