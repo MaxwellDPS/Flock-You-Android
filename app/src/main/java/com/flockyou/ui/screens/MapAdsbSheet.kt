@@ -48,6 +48,9 @@ import java.util.Locale
  * owner, type or photo.
  */
 
+/** Second line of the "Registered to" row: where the name comes from. */
+internal const val LE_REGISTRY_SOURCE = "law-enforcement list, FAA registry"
+
 /** One row of the sheet: [value] with an optional second line, or [missing] when not sent. */
 internal data class AircraftField(val label: String, val value: String?, val second: String? = null, val missing: String = AdsbText.NOT_SENT)
 
@@ -57,9 +60,11 @@ internal fun aircraftFields(a: LiveAircraft, user: GroundPosition?, nowMs: Long)
     val lon = a.longitude
     val altitude = AdsbText.altitude(a)
     val positionAge = a.positionAgeS
-    return listOf(
+    return listOfNotNull(
         AircraftField("Callsign", a.callsign),
         AircraftField("Aircraft address (ICAO)", a.icaoHex),
+        // Only for an address on the built-in law-enforcement list (bundled FAA registry data)
+        a.leRegistrant?.let { AircraftField("Registered to", it, listOfNotNull(a.leRegistration, LE_REGISTRY_SOURCE).joinToString(" · ")) },
         AircraftField("Category", AdsbText.category(a.category)),
         AircraftField(
             "Position", positionAge?.let { "received ${AdsbText.ago(it)}" },

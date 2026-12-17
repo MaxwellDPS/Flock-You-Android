@@ -81,4 +81,74 @@ class SurveillanceAircraftScoringTest {
         val withheld = SurveillanceAircraftScoring.patternLines(signals, storeDistances = false).single()
         assertTrue(withheld, withheld.contains("2 laps") && !withheld.contains(" m from you") && !withheld.contains("km"))
     }
+
+    private val le = LeRegistryHit(
+        LeRegistryEntry("A00001", "N1SP", "NEW YORK STATE POLICE", "BELL 407", "Rotorcraft", "STATE_POLICE"),
+        LeRegistryInfo(null, "2026-12-17", null, 1)
+    )
+    private val speed = SpeedEnforcementFinding(passes = 4, segmentM = 4_000.0, axisDeg = 0.0, phoneMoving = true, spanMs = 400_000)
+
+    @Test
+    fun `law-enforcement registration alone is MEDIUM`() {
+        val v = assess(AircraftSignals(leRegistry = le))
+        assertEquals(ThreatLevel.MEDIUM, v.level)
+        assertEquals(DetectionMethod.ADSB_LE_REGISTRY, v.method)
+    }
+
+    @Test
+    fun `law-enforcement registration with an orbit or the speed pattern is HIGH, never CRITICAL`() {
+        val withOrbit = assess(AircraftSignals(leRegistry = le, orbit = orbit))
+        assertEquals(ThreatLevel.HIGH, withOrbit.level)
+        assertEquals(DetectionMethod.ADSB_LE_REGISTRY_ORBIT, withOrbit.method)
+        val withSpeed = assess(AircraftSignals(leRegistry = le, speedEnforcement = speed))
+        assertEquals(ThreatLevel.HIGH, withSpeed.level)
+        assertEquals(DetectionMethod.ADSB_LE_REGISTRY_SPEED_ENFORCEMENT, withSpeed.method)
+        val all = assess(AircraftSignals(watchList = hit(true), leRegistry = le, orbit = orbit, speedEnforcement = speed))
+        assertEquals(ThreatLevel.HIGH, all.level)
+        assertTrue(all.score < 90)
+    }
+
+    @Test
+    fun `the speed pattern alone is MEDIUM, and HIGH with any list`() {
+        val alone = assess(AircraftSignals(speedEnforcement = speed))
+        assertEquals(ThreatLevel.MEDIUM, alone.level)
+        assertEquals(DetectionMethod.ADSB_SPEED_ENFORCEMENT, alone.method)
+        val listed = assess(AircraftSignals(watchList = hit(false), speedEnforcement = speed))
+        assertEquals(ThreatLevel.HIGH, listed.level)
+        assertEquals(DetectionMethod.ADSB_WATCH_LIST_SPEED_ENFORCEMENT, listed.method)
+        // An orbit and the speed pattern together: the speed pattern describes the flight
+        assertEquals(DetectionMethod.ADSB_SPEED_ENFORCEMENT, assess(AircraftSignals(orbit = orbit, speedEnforcement = speed)).method)
+    }
+
+    @Test
+    fun `a surveillance list still wins over the registration alone, and the existing levels stay`() {
+        assertEquals(DetectionMethod.ADSB_WATCH_LIST, assess(AircraftSignals(watchList = hit(true), leRegistry = le)).method)
+        // Another list next to the registration: both MEDIUM, the registration (higher score) names it
+        val other = assess(AircraftSignals(watchList = hit(false), leRegistry = le))
+        assertEquals(ThreatLevel.MEDIUM, other.level)
+        assertEquals(DetectionMethod.ADSB_LE_REGISTRY, other.method)
+        assertEquals(78, assess(AircraftSignals(watchList = hit(true))).score)
+        assertEquals(58, assess(AircraftSignals(watchList = hit(false))).score)
+        assertEquals(62, assess(AircraftSignals(orbit = orbit)).score)
+        assertEquals(85, assess(AircraftSignals(watchList = hit(false), orbit = orbit)).score)
+    }
+
+    @Test
+    fun `an unverified list is capped, the built-in list is not`() {
+        val capped = assess(AircraftSignals(watchList = hit(true, verified = false), speedEnforcement = speed))
+        assertTrue(capped.score <= com.flockyou.data.sigpack.SignaturePackLimits.MAX_UNVERIFIED_SCORE)
+        assertEquals(ThreatLevel.HIGH, capped.level)
+    }
+
+    @Test
+    fun `pattern lines name every signal`() {
+        val lines = SurveillanceAircraftScoring.patternLines(
+            AircraftSignals(leRegistry = le, speedEnforcement = speed), storeDistances = false
+        )
+        assertEquals(le.text, lines[0])
+        assertEquals(
+            "${SurveillanceAircraftScoring.SPEED_ENFORCEMENT_HEADLINE}: 4 passes over a 4.0 km stretch, along your direction of travel",
+            lines[1]
+        )
+    }
 }

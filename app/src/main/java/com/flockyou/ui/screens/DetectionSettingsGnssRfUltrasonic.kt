@@ -195,7 +195,9 @@ private val RF_GROUPS = patternGroups(
     ),
     "Aircraft receiver (ADS-B)" to listOf(
         RfPattern.AIRCRAFT_WATCH_LIST,
+        RfPattern.AIRCRAFT_LE_REGISTRY,
         RfPattern.AIRCRAFT_ORBIT,
+        RfPattern.AIRCRAFT_SPEED_ENFORCEMENT,
         RfPattern.AIRCRAFT_EMERGENCY_SQUAWK
     )
 )

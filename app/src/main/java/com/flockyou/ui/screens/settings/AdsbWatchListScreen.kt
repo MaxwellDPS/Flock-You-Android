@@ -128,6 +128,7 @@ fun AdsbWatchListScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
+            item(key = "builtin") { LeRegistryCard() }
             item(key = "header") {
                 SectionHeader(
                     title = "Imported lists",
@@ -147,7 +148,8 @@ fun AdsbWatchListScreen(
                     EmptyStateView(
                         icon = Icons.Default.Flight,
                         title = "No watch lists",
-                        message = "Aircraft are flagged only when they circle over you. Import a list of aircraft " +
+                        message = "Without a list, aircraft are flagged by the built-in law-enforcement list and " +
+                            "by how they fly (circling over you, speed-enforcement passes). Import a list of aircraft " +
                             "addresses to also flag the aircraft on it.",
                         actionLabel = "Import watch list",
                         actionIcon = Icons.Default.Add,
@@ -261,8 +263,8 @@ internal fun watchListSummary(state: SignaturePackState): String {
 
 /** What a match on [installed] is rated, in words (design card "States of a list"). */
 internal fun watchListRating(installed: InstalledPack): String =
-    if (installed.pack.surveillance) "A match is rated High. Circling over you as well stays High."
-    else "A match is rated Medium, High when the aircraft also circles over you."
+    if (installed.pack.surveillance) "A match is rated High. Circling over you or a speed-enforcement pattern as well stays High."
+    else "A match is rated Medium, High when the aircraft also circles over you or flies a speed-enforcement pattern."
 
 private fun countText(n: Int, noun: String): String = if (n == 1) "1 $noun" else "$n ${noun}s"
 

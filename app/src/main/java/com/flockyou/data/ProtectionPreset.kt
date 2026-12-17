@@ -134,7 +134,10 @@ enum class ProtectionPreset(
             RfPattern.SUBGHZ_REPLAY,    // Attack evidence: a captured remote code replayed
             // A list the user imported on purpose: honour it in every preset (the ADS-B
             // receiver itself stays off by default and in every preset)
-            RfPattern.AIRCRAFT_WATCH_LIST
+            RfPattern.AIRCRAFT_WATCH_LIST,
+            // Built-in list of aircraft registered to law-enforcement agencies: an identity
+            // match like a watch list, medium on its own
+            RfPattern.AIRCRAFT_LE_REGISTRY
         )
         BALANCED -> RfPattern.values().filter { it.defaultEnabled }.toSet()
         PARANOID -> RfPattern.values().toSet()

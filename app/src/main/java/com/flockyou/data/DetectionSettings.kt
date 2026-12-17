@@ -186,7 +186,10 @@ enum class RfPattern(val displayName: String, val description: String, val defau
     AIRCRAFT_WATCH_LIST("Aircraft on Your Watch List (ADS-B)", "Flags an aircraft whose address is on a watch list you imported. High for a list its publisher marked as surveillance aircraft, medium for any other list. ADS-B can be faked", true),
     AIRCRAFT_ORBIT("Aircraft Circling Over You (ADS-B)", "Flags an aircraft that flew repeated circles centred near your position. Needs your location; survey, training and news flights circle too", true),
     // Information only (INFO level, never an alert by itself): off unless asked for
-    AIRCRAFT_EMERGENCY_SQUAWK("Aircraft Emergency Codes (ADS-B)", "Notes an aircraft sending transponder code 7500, 7600 or 7700. Information only, never an alert by itself", false)
+    AIRCRAFT_EMERGENCY_SQUAWK("Aircraft Emergency Codes (ADS-B)", "Notes an aircraft sending transponder code 7500, 7600 or 7700. Information only, never an alert by itself", false),
+    // Built-in list (assets/le_aircraft.csv, generated from the FAA registry by scripts/le_aircraft.py)
+    AIRCRAFT_LE_REGISTRY("Law-Enforcement Aircraft (ADS-B)", "Flags an aircraft registered to a US law-enforcement agency, from a list built into the app (FAA registry). Medium on its own, high when it also circles over you or flies a speed-enforcement pattern. US only; misses aircraft registered to front companies", true),
+    AIRCRAFT_SPEED_ENFORCEMENT("Aircraft Speed-Enforcement Pattern (ADS-B)", "Flags a low, slow aircraft flying back and forth along a line near you, as patrol aircraft do when timing vehicles between road markings. Needs your location; pipeline and survey flights do this too", true)
 }
 
 /**

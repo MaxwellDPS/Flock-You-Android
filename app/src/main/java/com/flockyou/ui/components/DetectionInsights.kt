@@ -166,9 +166,10 @@ private fun getHighThreatSummary(detection: Detection): String {
         DeviceType.CCTV_CAMERA, DeviceType.PTZ_CAMERA -> "Surveillance camera with ${if ((detection.measuredDbm() ?: -100) > -60) "clear view of you" else "coverage of this area"}."
         DeviceType.WIFI_PINEAPPLE -> "Network attack device - do not connect to unknown WiFi here."
         DeviceType.DRONE -> "Drone with camera detected ${detection.signalStrength.description.lowercase()}."
-        DeviceType.SURVEILLANCE_AIRCRAFT -> "Aircraft on your watch list" +
-            (if (detection.detectionMethod == DetectionMethod.ADSB_WATCH_LIST_ORBIT) " and circling over you" else "") +
-            ". ADS-B can be faked: an indication, not proof."
+        // "On your watch list and circling over you", "Law-enforcement aircraft flying a speed-enforcement pattern"
+        DeviceType.SURVEILLANCE_AIRCRAFT ->
+            (com.flockyou.adsb.detect.AircraftDetectionText.rowSubtitle(detection) ?: "Aircraft flagged") +
+                ". ADS-B can be faked: an indication, not proof."
         else -> "${detection.deviceType.displayName} likely, not confirmed. The reasons are listed below."
     }
 }
@@ -177,6 +178,8 @@ private fun getMediumThreatSummary(detection: Detection): String {
     return when (detection.detectionMethod) {
         DetectionMethod.ADSB_ORBIT -> "Aircraft circling over your position. Survey, training and news flights circle too."
         DetectionMethod.ADSB_WATCH_LIST -> "Aircraft on a watch list you imported. ADS-B can be faked: an indication, not proof."
+        DetectionMethod.ADSB_LE_REGISTRY -> "Aircraft registered to a law-enforcement agency. Owned by police says nothing about what it is doing now."
+        DetectionMethod.ADSB_SPEED_ENFORCEMENT -> "Aircraft flying back and forth over the road like a patrol timing vehicles. Pipeline and survey flights do this too."
         DetectionMethod.WIFI_EVIL_TWIN -> "Possible fake WiFi network mimicking a legitimate one. Don't connect."
         DetectionMethod.WIFI_NETWORK_MITM -> "The WiFi network you are on changed in several ways that match traffic interception."
         DetectionMethod.WIFI_GATEWAY_CHANGE -> "The router address of your WiFi network changed while you were connected."

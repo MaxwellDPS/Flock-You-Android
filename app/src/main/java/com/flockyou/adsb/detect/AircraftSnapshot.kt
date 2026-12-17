@@ -22,6 +22,17 @@ data class AircraftSnapshot(
     val orbitLaps: Int? = null,
     val orbitRadiusM: Double? = null,
     val orbitCentreDistanceM: Double? = null,
+    /** Built-in law-enforcement list (public FAA registry data): registrant, mark, model, type, source. */
+    val leRegistrant: String? = null,
+    val leRegistration: String? = null,
+    val leMakeModel: String? = null,
+    val leAircraftType: String? = null,
+    /** "FAA registry, 2026-12-17". */
+    val leSource: String? = null,
+    /** Speed-enforcement pattern: passes, length of the stretch, whether the phone was moving along it. */
+    val speedPasses: Int? = null,
+    val speedSegmentM: Double? = null,
+    val speedPhoneMoving: Boolean? = null,
     val squawk: String? = null,
     val altitudeFt: Int? = null,
     val aircraftLatitude: Double? = null,

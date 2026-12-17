@@ -8,13 +8,22 @@ import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
-/** One aircraft position with the phone's fix at the same moment (null when the phone had none). */
+/**
+ * One aircraft position with the phone's fix at the same moment (null when the phone had none),
+ * for the orbit and speed-enforcement analysers.
+ */
 data class OrbitSample(
     val timeMs: Long,
     val latitude: Double,
     val longitude: Double,
     val phoneLatitude: Double?,
     val phoneLongitude: Double?,
+    /** The aircraft's altitude as broadcast (barometric or GNSS), feet; null when not sent. */
+    val altitudeFt: Int? = null,
+    /** The aircraft's ground speed as broadcast, knots; null when not sent. */
+    val groundSpeedKt: Double? = null,
+    /** The phone's altitude in metres (Location altitude), null when the fix had none. */
+    val phoneAltitudeM: Double? = null,
 ) {
     val hasPhonePosition: Boolean get() = phoneLatitude != null && phoneLongitude != null
 }

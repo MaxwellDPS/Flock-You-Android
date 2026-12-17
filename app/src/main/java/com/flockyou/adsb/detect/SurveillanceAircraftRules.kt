@@ -12,13 +12,13 @@ import com.flockyou.data.model.SignalStrength
 import com.flockyou.data.model.ThreatLevel
 import com.flockyou.detection.config.DetectionConstants.Adsb
 
-/** The phone's own position fix, with its phone-clock time. */
-data class PhoneFix(val latitude: Double, val longitude: Double, val wallMs: Long)
+/** The phone's own position fix, with its phone-clock time and altitude in metres (null when the fix has none). */
+data class PhoneFix(val latitude: Double, val longitude: Double, val wallMs: Long, val altitudeM: Double? = null)
 
 /**
  * The surveillance-aircraft rules (docs/ADSB_RECEIVER.md, phase 4) run over the receiver's
- * once-a-second snapshot: watch-list match, orbit over the phone, emergency squawk, rated by
- * [SurveillanceAircraftScoring]. Produces at most one detection per aircraft and evaluation,
+ * once-a-second snapshot: watch-list match, built-in law-enforcement list, orbit over the
+ * phone, speed-enforcement pattern, emergency squawk, rated by [SurveillanceAircraftScoring]. Produces at most one detection per aircraft and evaluation,
  * keyed `aircraft:<ICAO>` so the store keeps one row per aircraft:
  *
  *  - when an aircraft is first found, or its verdict gets more serious: at once;
@@ -31,13 +31,20 @@ data class PhoneFix(val latitude: Double, val longitude: Double, val wallMs: Lon
  */
 class SurveillanceAircraftRules(
     private val orbitConfig: AircraftOrbitAnalyzer.Config = AircraftOrbitAnalyzer.Config(),
+    private val speedConfig: AircraftSpeedEnforcementAnalyzer.Config = AircraftSpeedEnforcementAnalyzer.Config(),
 ) {
     /** Which signals the user has switched on (RfPattern.AIRCRAFT_*). */
-    data class Toggles(val watchList: Boolean, val orbit: Boolean, val emergencySquawk: Boolean) {
-        val any: Boolean get() = watchList || orbit || emergencySquawk
+    data class Toggles(
+        val watchList: Boolean,
+        val orbit: Boolean,
+        val emergencySquawk: Boolean,
+        val leRegistry: Boolean = false,
+        val speedEnforcement: Boolean = false,
+    ) {
+        val any: Boolean get() = watchList || orbit || emergencySquawk || leRegistry || speedEnforcement
 
         companion object {
-            val ALL = Toggles(watchList = true, orbit = true, emergencySquawk = true)
+            val ALL = Toggles(watchList = true, orbit = true, emergencySquawk = true, leRegistry = true, speedEnforcement = true)
         }
     }
 
@@ -68,6 +75,7 @@ class SurveillanceAircraftRules(
      *   [Adsb.ORBIT_MAX_PHONE_FIX_AGE_MS] is treated as none (no orbit is judged without one)
      * @param storeLocation false when the user does not store locations with detections: the
      *   detection then carries neither the aircraft's position nor the orbit's distances
+     * @param leRegistry the built-in law-enforcement list (empty when not loaded)
      */
     fun evaluate(
         snapshot: AdsbLiveSnapshot,
@@ -75,6 +83,7 @@ class SurveillanceAircraftRules(
         watchList: AircraftWatchList,
         toggles: Toggles,
         storeLocation: Boolean,
+        leRegistry: LeAircraftRegistry = LeAircraftRegistry.EMPTY,
     ): List<Emission> {
         val now = snapshot.atWallMs
         val fix = phone?.takeIf { now - it.wallMs in 0..Adsb.ORBIT_MAX_PHONE_FIX_AGE_MS }
@@ -89,10 +98,15 @@ class SurveillanceAircraftRules(
             val orbit = if (toggles.orbit) {
                 AircraftOrbitAnalyzer.assess(state.samples, now, orbitConfig).finding
             } else null
+            val speed = if (toggles.speedEnforcement) {
+                AircraftSpeedEnforcementAnalyzer.assess(state.samples, now, speedConfig).finding
+            } else null
             val signals = AircraftSignals(
                 watchList = if (toggles.watchList) watchList.lookup(icao) else null,
                 orbit = orbit,
                 emergency = if (toggles.emergencySquawk) EmergencySquawk.of(aircraft.squawk) else null,
+                leRegistry = if (toggles.leRegistry) leRegistry.lookup(icao) else null,
+                speedEnforcement = speed,
             )
             val verdict = SurveillanceAircraftScoring.assess(signals) ?: continue
             val due = verdict.score > state.lastScore || now - state.lastEmitMs >= Adsb.DETECTION_REFRESH_MS
@@ -137,8 +151,14 @@ class SurveillanceAircraftRules(
         val at = now - ageMs
         if (state.lastSampleMs != Long.MIN_VALUE && at - state.lastSampleMs < Adsb.ORBIT_SAMPLE_INTERVAL_MS) return
         state.lastSampleMs = at
-        state.samples.addLast(OrbitSample(at, lat, lon, fix?.latitude, fix?.longitude))
-        while (state.samples.isNotEmpty() && now - state.samples.first().timeMs > orbitConfig.windowMs) {
+        state.samples.addLast(
+            OrbitSample(
+                at, lat, lon, fix?.latitude, fix?.longitude,
+                altitudeFt = aircraft.altitudeFt, groundSpeedKt = aircraft.groundSpeedKt, phoneAltitudeM = fix?.altitudeM,
+            )
+        )
+        val keepMs = maxOf(orbitConfig.windowMs, speedConfig.windowMs)
+        while (state.samples.isNotEmpty() && now - state.samples.first().timeMs > keepMs) {
             state.samples.removeFirst()
         }
     }
@@ -157,6 +177,8 @@ class SurveillanceAircraftRules(
             val signals = verdict.signals
             val list = signals.watchList
             val orbit = signals.orbit
+            val le = signals.leRegistry
+            val speed = signals.speedEnforcement
             val snapshot = AircraftSnapshot(
                 icaoHex = aircraft.icaoHex,
                 callsign = aircraft.callsign,
@@ -168,6 +190,14 @@ class SurveillanceAircraftRules(
                 orbitLaps = orbit?.laps,
                 orbitRadiusM = orbit?.radiusM?.takeIf { storeLocation },
                 orbitCentreDistanceM = orbit?.centreDistanceM?.takeIf { storeLocation },
+                leRegistrant = le?.entry?.registrant,
+                leRegistration = le?.entry?.registration,
+                leMakeModel = le?.entry?.makeModel?.takeIf { it.isNotBlank() },
+                leAircraftType = le?.entry?.aircraftType?.takeIf { it.isNotBlank() },
+                leSource = le?.info?.sourceText,
+                speedPasses = speed?.passes,
+                speedSegmentM = speed?.segmentM,
+                speedPhoneMoving = speed?.phoneMoving,
                 squawk = aircraft.squawk,
                 altitudeFt = aircraft.altitudeFt,
                 aircraftLatitude = aircraft.latitude?.takeIf { storeLocation },
