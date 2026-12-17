@@ -24,7 +24,9 @@ class SatelliteForcedEvidenceTest {
         type: DeviceType,
         firstSeen: Long = attach - 60_000,
         lastSeen: Long = firstSeen,
-        patterns: String? = null
+        patterns: String? = null,
+        level: ThreatLevel = ThreatLevel.MEDIUM,
+        fpCategory: String? = null
     ) = Detection(
         timestamp = firstSeen,
         protocol = protocol,
@@ -32,9 +34,10 @@ class SatelliteForcedEvidenceTest {
         deviceType = type,
         rssi = -80,
         signalStrength = SignalStrength.UNKNOWN,
-        threatLevel = ThreatLevel.MEDIUM,
+        threatLevel = level,
         matchedPatterns = patterns,
-        lastSeenTimestamp = lastSeen
+        lastSeenTimestamp = lastSeen,
+        fpCategory = fpCategory
     )
 
     private val downgrade =
@@ -80,7 +83,7 @@ class SatelliteForcedEvidenceTest {
 
     @Test
     fun `a trust record counts as terrestrial only if it is not the satellite cell`() {
-        fun terrestrial(operator: String?, lastSeen: Long = attach - 600_000) =
+        fun terrestrial(operator: String?, lastSeen: Long = attach - 60_000) =
             ForcedSatelliteEvidenceSource.isTerrestrialTrustRecord(operator, lastSeen, attach)
         assertTrue(terrestrial("T-Mobile"))
         assertTrue(terrestrial("INDOSAT"))
@@ -89,5 +92,51 @@ class SatelliteForcedEvidenceTest {
         assertFalse(terrestrial("Rogers Satellite"))
         assertFalse("the cell in use during the satellite session", terrestrial("T-Mobile", lastSeen = attach + 1_000))
         assertFalse(terrestrial("T-Mobile", lastSeen = attach))
+        // "Been here before" is not "working here just now"
+        assertFalse(terrestrial("T-Mobile", lastSeen = attach - ForcedSatelliteCorrelation.LOOKBACK_MS - 1))
+        assertTrue(terrestrial("T-Mobile", lastSeen = attach - ForcedSatelliteCorrelation.LOOKBACK_MS))
+    }
+
+    @Test
+    fun `rows the user marked false positive are not evidence`() {
+        val marked = downgrade.copy(fpCategory = com.flockyou.ui.screens.USER_MARKED_FP_CATEGORY)
+        val markedJam = gnssJam.copy(fpCategory = com.flockyou.ui.screens.USER_MARKED_FP_CATEGORY)
+        val evidence = ForcedSatelliteEvidenceSource.fromDetections(listOf(marked, markedJam))
+        assertTrue(evidence.cellularAnomalies.isEmpty())
+        assertTrue(evidence.jamming.isEmpty())
+        // Merely reviewed is not "false positive"
+        val reviewed = downgrade.copy(fpCategory = "USER_REVIEWED")
+        assertEquals(1, ForcedSatelliteEvidenceSource.fromDetections(listOf(reviewed)).cellularAnomalies.size)
+    }
+
+    @Test
+    fun `only interference-type cellular findings count, informational rows do not`() {
+        fun counts(method: DetectionMethod, level: ThreatLevel) = ForcedSatelliteEvidenceSource.isCellularAnomaly(
+            detection(DetectionProtocol.CELLULAR, method, DeviceType.STINGRAY_IMSI, level = level)
+        )
+        assertTrue(counts(DetectionMethod.CELL_ENCRYPTION_DOWNGRADE, ThreatLevel.MEDIUM))
+        assertTrue(counts(DetectionMethod.CELL_NEIGHBOUR_COLLAPSE, ThreatLevel.LOW))
+        assertTrue(counts(DetectionMethod.CELL_REGISTRATION_REJECT, ThreatLevel.MEDIUM))
+        assertTrue("a high catcher score, whatever the method", counts(DetectionMethod.CELL_TOWER_CHANGE, ThreatLevel.HIGH))
+        assertFalse("a low-level cell change is what driving looks like", counts(DetectionMethod.CELL_TOWER_CHANGE, ThreatLevel.LOW))
+        assertFalse(counts(DetectionMethod.CELL_SIGNAL_ANOMALY, ThreatLevel.MEDIUM))
+        assertFalse(counts(DetectionMethod.CELL_LAC_TAC_ANOMALY, ThreatLevel.LOW))
+        assertFalse("informational", counts(DetectionMethod.CELL_ENCRYPTION_DOWNGRADE, ThreatLevel.INFO))
+    }
+
+    @Test
+    fun `an ordinary drive out of coverage is one sign at most`() {
+        // What the drive leaves behind: cell changes and signal steps at LOW, a cell the phone
+        // used at the edge a minute ago, and a fade (no abrupt loss)
+        val drive = listOf(
+            detection(DetectionProtocol.CELLULAR, DetectionMethod.CELL_TOWER_CHANGE, DeviceType.STINGRAY_IMSI, level = ThreatLevel.LOW),
+            detection(DetectionProtocol.CELLULAR, DetectionMethod.CELL_SIGNAL_ANOMALY, DeviceType.STINGRAY_IMSI, level = ThreatLevel.MEDIUM),
+            detection(DetectionProtocol.CELLULAR, DetectionMethod.CELL_LAC_TAC_ANOMALY, DeviceType.STINGRAY_IMSI, level = ThreatLevel.LOW)
+        )
+        val trustedRecently = if (ForcedSatelliteEvidenceSource.isTerrestrialTrustRecord("T-Mobile", attach - 60_000, attach)) 1 else 0
+        val evidence = ForcedSatelliteEvidenceSource.fromDetections(drive).copy(trustedCellsNearby = trustedRecently)
+        val finding = ForcedSatelliteCorrelation.assess(attach, evidence)!!
+        assertEquals(1, finding.agreeing)
+        assertEquals(com.flockyou.monitoring.SatelliteMonitor.AnomalySeverity.LOW, finding.severity)
     }
 }

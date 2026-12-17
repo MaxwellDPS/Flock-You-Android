@@ -125,7 +125,9 @@ fun detectionIdentityFields(detection: Detection, includeInternal: Boolean = fal
             name?.let { add(DetectionField("Event", it, primary = false)) }
         }
         DetectionProtocol.SATELLITE -> {
-            ssid?.let { add(DetectionField("Network", humanizeConstants(it))) }
+            // Newer rows keep the network name in the raw record, not the SSID column
+            (ssid ?: com.flockyou.detection.handler.SatelliteDetectionHandler.storedNetworkName(detection).meaningful())
+                ?.let { add(DetectionField("Network", humanizeConstants(it))) }
             manufacturer?.let { add(DetectionField("Provider", it)) }
             name?.let { add(DetectionField("Event", it, primary = false)) }
         }
@@ -166,7 +168,9 @@ fun detectionIdentifierLine(detection: Detection): String {
             detection.cellId()?.let { "Cell ID $it" }
                 ?: manufacturer?.takeUnless { CELL_ID_PREFIX.containsMatchIn(it) }
                 ?: fallback
-        DetectionProtocol.SATELLITE -> ssid?.let(::humanizeConstants) ?: manufacturer ?: fallback
+        DetectionProtocol.SATELLITE ->
+            (ssid ?: com.flockyou.detection.handler.SatelliteDetectionHandler.storedNetworkName(detection).meaningful())
+                ?.let(::humanizeConstants) ?: manufacturer ?: fallback
         DetectionProtocol.WIFI -> mac ?: ssid ?: fallback
         DetectionProtocol.BLUETOOTH_LE -> mac ?: name ?: fallback
         else -> mac ?: ssid ?: manufacturer ?: fallback

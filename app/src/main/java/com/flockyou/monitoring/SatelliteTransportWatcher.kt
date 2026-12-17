@@ -67,6 +67,14 @@ internal class SatelliteTransportWatcher(
     val registered: Boolean
         get() = callback != null
 
+    /**
+     * Why the callback is not registered on Android 15+ (transport missing from this build,
+     * or registration refused); null below Android 15 and while registered.
+     */
+    @Volatile
+    var failure: String? = null
+        private set
+
     /** At least one network currently carries the satellite transport. */
     val active: Boolean
         get() = networks.active
@@ -74,10 +82,18 @@ internal class SatelliteTransportWatcher(
     /** @return true when the callback was registered */
     fun start(): Boolean {
         stop()
-        val transport = satelliteTransportType(Build.VERSION.SDK_INT) ?: return false
+        failure = null
+        val transport = satelliteTransportType(Build.VERSION.SDK_INT)
+        if (transport == null) {
+            if (Build.VERSION.SDK_INT >= MIN_API) failure = "this Android build does not provide the satellite transport"
+            return false
+        }
         return try {
             val manager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-                ?: return false
+            if (manager == null) {
+                failure = "connectivity service unavailable"
+                return false
+            }
             // clearCapabilities(): the builder's defaults (NOT_RESTRICTED, TRUSTED, NOT_VPN)
             // would hide a satellite network that is restricted or constrained.
             val request = NetworkRequest.Builder()
@@ -102,6 +118,7 @@ internal class SatelliteTransportWatcher(
             // RuntimeException (too many callbacks): the other evidence sources carry on
             Log.w(TAG, "Satellite transport callback not registered: ${e.javaClass.simpleName}: ${e.message}")
             callback = null
+            failure = "Android refused the callback (${e.javaClass.simpleName})"
             false
         }
     }

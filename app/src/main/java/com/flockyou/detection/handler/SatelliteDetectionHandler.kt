@@ -67,6 +67,33 @@ class SatelliteDetectionHandler @Inject constructor(
             return Regex("\\banomalyType\\W{1,4}${Regex.escape(anomalyType.name)}\\b").containsMatchIn(raw)
         }
 
+        /**
+         * The stored row's identity: anomaly type + satellite connection episode, in the
+         * macAddress column (the first thing the store matches on). Two anomaly types of one
+         * connection are two rows; the same type re-raised in one connection (a forced finding
+         * gaining signs, a second NR-ARFCN) is the same row; a new connection, a later day
+         * included, is a new row with its own alert decision. The satellite network name is
+         * not put into the SSID column, which the store matches by name with no time window
+         * and shares with WiFi.
+         */
+        fun rowKey(anomaly: SatelliteAnomaly): String =
+            com.flockyou.data.model.DetectionAddress.SATELLITE_ROW_PREFIX + anomaly.type.name + ":" +
+                (anomaly.episodeKey ?: "t${anomaly.timestamp}")
+
+        private val NETWORK_NAME_IN_RAW = Regex("\"networkName\":\\s*\"((?:[^\"\\\\]|\\\\.)*)\"")
+
+        /**
+         * The satellite network name of a stored satellite row: the SSID column of rows stored
+         * by older versions, otherwise the `networkName` of its raw record ([buildRawData]).
+         */
+        fun storedNetworkName(detection: Detection): String? {
+            if (detection.protocol != DetectionProtocol.SATELLITE) return null
+            detection.ssid?.takeIf { it.isNotBlank() }?.let { return it }
+            val raw = detection.rawData ?: return null
+            val match = NETWORK_NAME_IN_RAW.find(raw) ?: return null
+            return match.groupValues[1].replace("\\\"", "\"").replace("\\\\", "\\").takeIf { it.isNotBlank() }
+        }
+
         /** The pattern toggle that governs an anomaly type; null for the informational switchover. */
         internal fun patternFor(type: SatelliteAnomalyType): SatellitePattern? = when (type) {
             SatelliteAnomalyType.SATELLITE_SWITCHOVER -> null
@@ -165,8 +192,8 @@ class SatelliteDetectionHandler @Inject constructor(
             detectionMethod = methodFor(anomaly.type),
             deviceType = determineDeviceType(anomaly, state),
             deviceName = titleFor(anomaly.type),
-            macAddress = null,
-            ssid = state.networkName,
+            macAddress = rowKey(anomaly),
+            ssid = null,
             // rssi is not nullable; with no reading the strength below says UNKNOWN
             rssi = dbm ?: -120,
             signalStrength = signalDbmToStrength(dbm),
@@ -206,11 +233,14 @@ class SatelliteDetectionHandler @Inject constructor(
             put("detectionMethod", methodFor(anomaly.type).name)
             state.networkName?.takeIf { it.isNotBlank() }?.let { put("networkName", it) }
             put("confirmedByAndroid", state.platformConfirmed.toString())
+            put("networkConfirmedByAndroid", state.networkConfirmed.toString())
             put("identifiedBy", identifiedBy(state))
             if (state.expectedService) put("expectedService", "user has satellite service; link confirmed by Android or on the SIM's own carrier")
-            (details[SatelliteAnomalyKeys.FORCED_SIGNS] as? Number)?.let { put("disruptionSignsOf3", it.toString()) }
+            (details[SatelliteAnomalyKeys.FORCED_SIGNS] as? Number)?.let { put("disruptionSignsOf4", it.toString()) }
             (details[SatelliteAnomalyKeys.FORCED_CELLULAR] as? String)?.let { put("cellularAnomalyBefore", it) }
             (details[SatelliteAnomalyKeys.FORCED_JAMMING] as? String)?.let { put("jammingReported", it) }
+            (details[SatelliteAnomalyKeys.FORCED_ABRUPT_LOSS] as? String)?.let { put("terrestrialLostAbruptly", it) }
+            (details[SatelliteAnomalyKeys.TERRESTRIAL_LOSS] as? String)?.let { put("terrestrialLoss", it) }
             (details[SatelliteAnomalyKeys.FORCED_TRUSTED_CELLS] as? Number)?.toInt()?.takeIf { it > 0 }
                 ?.let { put("trustedCellsNearby", it.toString()) }
             terrestrialDbm?.let { put("lastTerrestrialSignalDbm", "$it dBm") }
@@ -282,7 +312,7 @@ class SatelliteDetectionHandler @Inject constructor(
     private fun cellOutsideNtnBands(anomaly: SatelliteAnomaly, state: SatelliteConnectionState): Boolean {
         val nrarfcn = nrarfcnOf(anomaly, state) ?: return false
         return SatelliteClassification.shouldReportTerrestrialBand(
-            nrarfcn, state.provider, state.connectionType, state.platformConfirmed
+            nrarfcn, state.provider, state.connectionType, state.networkConfirmed
         )
     }
 

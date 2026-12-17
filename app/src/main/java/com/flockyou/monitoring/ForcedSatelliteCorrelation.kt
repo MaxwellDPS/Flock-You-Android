@@ -14,15 +14,28 @@ import com.flockyou.monitoring.SatelliteMonitor.SatelliteConnectionState
  * asked here is about the moment of the attach: is there independent evidence that the
  * terrestrial service was disrupted rather than simply absent?
  *
- * Three sources, each from another detector's stored result or stored history:
- *  (a) a cellular anomaly reported shortly before the attach,
- *  (b) GNSS or RF jamming reported shortly before (or just after) the attach,
- *  (c) trusted terrestrial cells known at this place: the phone has repeatedly camped on a
- *      mobile cell within [PLACE_RADIUS_METERS] of here.
+ * Four sources. Three come from other detectors' stored results or history, one from this
+ * monitor's own terrestrial record:
+ *  (a) a cellular anomaly of a kind that means interference with terrestrial service
+ *      (downgrade, catcher score, neighbour collapse, reject / barring; see
+ *      ForcedSatelliteEvidenceSource), not marked false positive by the user, FIRST seen within
+ *      [LOOKBACK_MS] before the attach and no later than the last poll that still saw this
+ *      subscription off satellite (a row first seen after that may be about the satellite
+ *      cell itself);
+ *  (b) GNSS or RF jamming reported shortly before (or just after) the attach;
+ *  (c) a usable terrestrial signal lost abruptly shortly before the attach
+ *      ([TerrestrialBaseline.Assessment.abruptLoss]);
+ *  (d) terrestrial service was working here recently: trusted terrestrial cells within
+ *      [PLACE_RADIUS_METERS] of here that the cellular detector saw within [LOOKBACK_MS]
+ *      before the attach. Having been here before is not enough.
  *
- * Severity follows how many agree. One sign alone is weak (a tower outage, a basement, a
- * cellular anomaly with its own false-positive rate), so it is LOW, or MEDIUM when the sign
- * is jamming, which is itself evidence of interference. Two are HIGH, three CRITICAL.
+ * The ladder (one level per connection, raised when more signs agree):
+ *  - 1 sign: LOW; MEDIUM when it is jamming, itself evidence of interference. An abrupt loss
+ *    alone stays LOW (a tunnel, a lift, a tower going down look the same).
+ *  - 2 signs: HIGH.
+ *  - 3 or 4 signs: CRITICAL.
+ * An ordinary drive out of coverage fades gradually (no (c)), produces no interference-type
+ * cellular finding (no (a)) and no jamming (no (b)), so at most (d) holds: LOW.
  */
 internal object ForcedSatelliteCorrelation {
 
@@ -44,15 +57,19 @@ internal object ForcedSatelliteCorrelation {
     data class Event(val label: String, val firstSeenMs: Long, val lastSeenMs: Long = firstSeenMs)
 
     /**
-     * @property cellularAnomalies recent cellular detections
+     * @property cellularAnomalies recent interference-type cellular detections
      * @property jamming recent GNSS / RF jamming detections
      * @property trustedCellsNearby trusted terrestrial cells recorded near the current
-     *   position; null when unknown (no position, or no cellular trust data)
+     *   position and seen shortly before the attach; null when unknown (no position, or no
+     *   cellular trust data)
+     * @property abruptLoss the monitor's own record: a usable terrestrial signal lost abruptly
+     *   before the attach ([Event.firstSeenMs] = the loss)
      */
     data class Evidence(
         val cellularAnomalies: List<Event> = emptyList(),
         val jamming: List<Event> = emptyList(),
-        val trustedCellsNearby: Int? = null
+        val trustedCellsNearby: Int? = null,
+        val abruptLoss: Event? = null
     )
 
     data class Finding(
@@ -60,40 +77,50 @@ internal object ForcedSatelliteCorrelation {
         val cellular: Event?,
         /** The jamming report closest to the attach, if any. */
         val jamming: Event?,
-        val trustedCellsNearby: Int
+        val trustedCellsNearby: Int,
+        /** The abrupt loss of a usable terrestrial signal, if any. */
+        val abruptLoss: Event? = null
     ) {
-        /** How many of the three sources agree (1-3). */
+        /** How many of the four sources agree (1-4). */
         val agreeing: Int
-            get() = listOf(cellular != null, jamming != null, trustedCellsNearby > 0).count { it }
+            get() = listOf(cellular != null, jamming != null, abruptLoss != null, trustedCellsNearby > 0).count { it }
 
         val severity: AnomalySeverity
-            get() = when (agreeing) {
-                3 -> AnomalySeverity.CRITICAL
-                2 -> AnomalySeverity.HIGH
-                else -> if (jamming != null) AnomalySeverity.MEDIUM else AnomalySeverity.LOW
+            get() = when {
+                agreeing >= 3 -> AnomalySeverity.CRITICAL
+                agreeing == 2 -> AnomalySeverity.HIGH
+                jamming != null -> AnomalySeverity.MEDIUM
+                else -> AnomalySeverity.LOW
             }
     }
 
-    /** @return null when none of the three sources has anything for this attach */
-    fun assess(attachMs: Long, evidence: Evidence): Finding? {
+    /**
+     * @param cellularUntilMs latest first-seen time of a cellular anomaly that still counts:
+     *   the last poll that saw the subscription off satellite (default: the attach)
+     * @return null when none of the sources has anything for this attach
+     */
+    fun assess(attachMs: Long, evidence: Evidence, cellularUntilMs: Long = attachMs): Finding? {
         val from = attachMs - LOOKBACK_MS
+        val until = minOf(cellularUntilMs, attachMs)
+        // First seen in the window: a row first stored long ago and merely refreshed in the
+        // window says nothing new about this attach
         val cellular = evidence.cellularAnomalies
-            .filter { it.firstSeenMs in from..attachMs || it.lastSeenMs in from..attachMs }
-            .maxByOrNull { if (it.lastSeenMs <= attachMs) it.lastSeenMs else it.firstSeenMs }
+            .filter { it.firstSeenMs in from..until }
+            .maxByOrNull { it.firstSeenMs }
         val jamming = evidence.jamming
             .filter { it.firstSeenMs <= attachMs + JAMMING_GRACE_MS && it.lastSeenMs >= from }
             .maxByOrNull { it.lastSeenMs }
         val trusted = (evidence.trustedCellsNearby ?: 0).coerceAtLeast(0)
-        if (cellular == null && jamming == null && trusted == 0) return null
-        return Finding(cellular, jamming, trusted)
+        val abrupt = evidence.abruptLoss?.takeIf { it.firstSeenMs in from..attachMs }
+        if (cellular == null && jamming == null && trusted == 0 && abrupt == null) return null
+        return Finding(cellular, jamming, trusted, abrupt)
     }
 
     fun anomaly(state: SatelliteConnectionState, finding: Finding, attachMs: Long, nowMs: Long): SatelliteAnomaly {
         val network = state.networkName?.takeIf { it.isNotBlank() } ?: state.connectionType.name
         val signs = buildList {
             finding.cellular?.let {
-                val seenAt = if (it.lastSeenMs <= attachMs) it.lastSeenMs else it.firstSeenMs
-                add("a cellular anomaly ${ago(attachMs - seenAt)} (${it.label})")
+                add("a cellular anomaly ${ago(attachMs - it.firstSeenMs)} (${it.label})")
             }
             finding.jamming?.let {
                 val timing = when {
@@ -103,16 +130,22 @@ internal object ForcedSatelliteCorrelation {
                 }
                 add("jamming reported $timing (${it.label})")
             }
+            finding.abruptLoss?.let {
+                add("${it.label} ${ago(attachMs - it.firstSeenMs)}")
+            }
             if (finding.trustedCellsNearby > 0) {
                 val cells = if (finding.trustedCellsNearby == 1) "1 mobile cell" else "${finding.trustedCellsNearby} mobile cells"
-                add("$cells this phone has used repeatedly within ${PLACE_RADIUS_METERS.toInt()} m of here")
+                add(
+                    "$cells this phone has used repeatedly within ${PLACE_RADIUS_METERS.toInt()} m of here, " +
+                        "seen in the last ${LOOKBACK_MS / 60_000} min"
+                )
             }
         }
         return SatelliteAnomaly(
             type = SatelliteAnomalyType.FORCED_TO_SATELLITE,
             severity = finding.severity,
             timestamp = nowMs,
-            description = "Switched to satellite ($network) with ${finding.agreeing} of 3 signs that terrestrial " +
+            description = "Switched to satellite ($network) with ${finding.agreeing} of 4 signs that terrestrial " +
                 "service was disrupted rather than absent: " + signs.joinToString("; "),
             technicalDetails = buildMap<String, Any> {
                 put(SatelliteAnomalyKeys.FORCED_SIGNS, finding.agreeing)
@@ -121,6 +154,7 @@ internal object ForcedSatelliteCorrelation {
                 put(SatelliteAnomalyKeys.PLATFORM_CONFIRMED, state.platformConfirmed)
                 finding.cellular?.let { put(SatelliteAnomalyKeys.FORCED_CELLULAR, it.label) }
                 finding.jamming?.let { put(SatelliteAnomalyKeys.FORCED_JAMMING, it.label) }
+                finding.abruptLoss?.let { put(SatelliteAnomalyKeys.FORCED_ABRUPT_LOSS, it.label) }
                 put(SatelliteAnomalyKeys.FORCED_TRUSTED_CELLS, finding.trustedCellsNearby)
             },
             recommendations = listOf(

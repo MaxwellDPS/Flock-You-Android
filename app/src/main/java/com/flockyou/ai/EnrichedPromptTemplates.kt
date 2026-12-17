@@ -421,6 +421,42 @@ Format as:
     }
 
     /**
+     * Analysis guidance for a forced-to-satellite finding, built only from the signs that were
+     * found (SatelliteDetectionHandler.buildEnrichedData metadata). Says what each sign is
+     * worth and nothing about the satellite link itself, which is not measured.
+     */
+    internal fun forcedToSatelliteGuidance(metadata: Map<String, String>): String {
+        val signs = buildList {
+            metadata["cellularAnomalyBefore"]?.let {
+                add("a cellular finding that indicates interference with terrestrial service ($it) shortly before the switch")
+            }
+            metadata["jammingReported"]?.let {
+                add("a jamming report from another detector ($it) around the switch")
+            }
+            metadata["terrestrialLostAbruptly"]?.let {
+                add("$it before the switch, rather than fading out")
+            }
+            metadata["trustedCellsNearby"]?.let {
+                add("$it trusted mobile cell(s) near here that the phone used in the last few minutes")
+            }
+        }
+        val count = metadata["disruptionSignsOf4"] ?: signs.size.toString()
+        val found = if (signs.isEmpty()) "No individual signs were recorded." else "Signs found: " + signs.joinToString("; ") + "."
+        val weight = when (signs.size) {
+            0, 1 -> "One sign alone is weak: a mobile network outage, a tunnel or building, or a coverage edge look the same from the phone."
+            2 -> "Two independent signs agree; an outage combined with an unrelated finding is still possible, so say what would tell them apart."
+            else -> "Several independent signs agree, which is what deliberate disruption of the mobile network would look like."
+        }
+        val absent = buildList {
+            if (metadata["jammingReported"] == null) add("no jamming was reported")
+            if (metadata["cellularAnomalyBefore"] == null) add("no interference-type cellular finding was recorded")
+        }.takeIf { it.isNotEmpty() }?.joinToString(" and ", prefix = " Note that ", postfix = ".") ?: ""
+        return "The phone switched to satellite with $count of 4 signs that terrestrial service was disrupted rather " +
+            "than simply absent. $found $weight$absent Base the assessment only on these signs; nothing about the " +
+            "satellite link itself was measured."
+    }
+
+    /**
      * Build a prompt for satellite/NTN detection analysis with enriched data.
      *
      * The enriched data (SatelliteDetectionHandler.buildEnrichedData) holds only what the
@@ -437,6 +473,7 @@ Format as:
         val anomalyType = enrichedData.metadata["anomalyType"] ?: "Unknown"
 
         val contextGuidance = when {
+            anomalyType == "FORCED_TO_SATELLITE" -> forcedToSatelliteGuidance(enrichedData.metadata)
             anomalyType.contains("BAND") || anomalyType.contains("NRARFCN") ->
                 "The network is named as a satellite service but its 5G cell is on a terrestrial frequency. Direct-to-cell services in carrier spectrum are excluded before this is reported. Consider a mislabelled network first, a transmitter imitating a satellite service second."
             anomalyType.contains("COVERED") ->

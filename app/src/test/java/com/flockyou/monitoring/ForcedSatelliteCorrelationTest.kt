@@ -45,8 +45,9 @@ class ForcedSatelliteCorrelationTest {
         assertTrue("at the attach itself", counted(cell(0)))
         assertFalse("too old", counted(cell(-lookback - 1)))
         assertFalse("after the attach it may be about the satellite cell", counted(cell(1_000)))
-        // A stored row first seen long ago and seen again just before the attach
-        assertTrue(counted(cell(-3_600_000, lastOffsetMs = -10_000)))
+        // A stored row first seen long ago and merely refreshed just before the attach says
+        // nothing new about this attach
+        assertFalse(counted(cell(-3_600_000, lastOffsetMs = -10_000)))
         // First seen long ago, last seen only after the attach: not known to be shortly before
         assertFalse(counted(cell(-3_600_000, lastOffsetMs = 30_000)))
     }
@@ -70,7 +71,7 @@ class ForcedSatelliteCorrelationTest {
                 jamming = listOf(jam(-250_000), jam(-5_000))
             )
         )!!
-        assertEquals(attach - 15_000, f.cellular!!.lastSeenMs)
+        assertEquals(attach - 15_000, f.cellular!!.firstSeenMs)
         assertEquals(attach - 5_000, f.jamming!!.lastSeenMs)
     }
 
@@ -100,7 +101,7 @@ class ForcedSatelliteCorrelationTest {
         assertEquals(SatelliteAnomalyType.FORCED_TO_SATELLITE, a.type)
         assertEquals(AnomalySeverity.CRITICAL, a.severity)
         assertEquals(attach + 25_000, a.timestamp)
-        assertTrue(a.description, "3 of 3" in a.description)
+        assertTrue(a.description, "3 of 4" in a.description)
         assertTrue(a.description, "40 s before (Downgrade to 2G)" in a.description)
         assertTrue(a.description, "20 s after the switch (GNSS Jamming)" in a.description)
         assertTrue(a.description, "2 mobile cells" in a.description)
@@ -111,7 +112,7 @@ class ForcedSatelliteCorrelationTest {
 
         val one = ForcedSatelliteCorrelation.assess(attach, Evidence(trustedCellsNearby = 1))!!
         val single = ForcedSatelliteCorrelation.anomaly(state, one, attach, attach)
-        assertTrue(single.description, "1 of 3" in single.description)
+        assertTrue(single.description, "1 of 4" in single.description)
         assertTrue(single.description, "1 mobile cell this phone" in single.description)
         assertFalse(SatelliteAnomalyKeys.FORCED_JAMMING in single.technicalDetails)
 
