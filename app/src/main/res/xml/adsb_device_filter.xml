@@ -1,0 +1,100 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    RTL-SDR sticks the aircraft receiver may open (docs/ADSB_RECEIVER.md). Read by
+    RtlSdrDeviceFilter at run time; no other USB device is ever opened by the receiver.
+
+    Source: the known_devices[] table in librtlsdr 2.0.3
+    (app/src/main/cpp/third_party/rtl-sdr/src/librtlsdr.c), the driver this app builds. It is
+    the list of USB IDs librtlsdr itself agrees to drive; the device names are copied from it.
+    RtlSdrDeviceFilterTest fails if this file and that table differ. Not every stick listed
+    here has been tried with this app (see docs/ADSB_RECEIVER.md).
+
+    Format as Android's USB device_filter: hexadecimal IDs with a 0x prefix. This file is not
+    registered for USB_DEVICE_ATTACHED, so plugging a stick in starts nothing by itself.
+-->
+<resources>
+    <!-- Generic RTL2832U -->
+    <usb-device vendor-id="0x0bda" product-id="0x2832" />
+    <!-- Generic RTL2832U OEM -->
+    <usb-device vendor-id="0x0bda" product-id="0x2838" />
+    <!-- DigitalNow Quad DVB-T PCI-E card -->
+    <usb-device vendor-id="0x0413" product-id="0x6680" />
+    <!-- Leadtek WinFast DTV Dongle mini D -->
+    <usb-device vendor-id="0x0413" product-id="0x6f0f" />
+    <!-- Genius TVGo DVB-T03 USB dongle (Ver. B) -->
+    <usb-device vendor-id="0x0458" product-id="0x707f" />
+    <!-- Terratec Cinergy T Stick Black (rev 1) -->
+    <usb-device vendor-id="0x0ccd" product-id="0x00a9" />
+    <!-- Terratec NOXON DAB/DAB+ USB dongle (rev 1) -->
+    <usb-device vendor-id="0x0ccd" product-id="0x00b3" />
+    <!-- Terratec Deutschlandradio DAB Stick -->
+    <usb-device vendor-id="0x0ccd" product-id="0x00b4" />
+    <!-- Terratec NOXON DAB Stick - Radio Energy -->
+    <usb-device vendor-id="0x0ccd" product-id="0x00b5" />
+    <!-- Terratec Media Broadcast DAB Stick -->
+    <usb-device vendor-id="0x0ccd" product-id="0x00b7" />
+    <!-- Terratec BR DAB Stick -->
+    <usb-device vendor-id="0x0ccd" product-id="0x00b8" />
+    <!-- Terratec WDR DAB Stick -->
+    <usb-device vendor-id="0x0ccd" product-id="0x00b9" />
+    <!-- Terratec MuellerVerlag DAB Stick -->
+    <usb-device vendor-id="0x0ccd" product-id="0x00c0" />
+    <!-- Terratec Fraunhofer DAB Stick -->
+    <usb-device vendor-id="0x0ccd" product-id="0x00c6" />
+    <!-- Terratec Cinergy T Stick RC (Rev.3) -->
+    <usb-device vendor-id="0x0ccd" product-id="0x00d3" />
+    <!-- Terratec T Stick PLUS -->
+    <usb-device vendor-id="0x0ccd" product-id="0x00d7" />
+    <!-- Terratec NOXON DAB/DAB+ USB dongle (rev 2) -->
+    <usb-device vendor-id="0x0ccd" product-id="0x00e0" />
+    <!-- PixelView PV-DT235U(RN) -->
+    <usb-device vendor-id="0x1554" product-id="0x5020" />
+    <!-- Astrometa DVB-T/DVB-T2 -->
+    <usb-device vendor-id="0x15f4" product-id="0x0131" />
+    <!-- HanfTek DAB+FM+DVB-T -->
+    <usb-device vendor-id="0x15f4" product-id="0x0133" />
+    <!-- Compro Videomate U620F -->
+    <usb-device vendor-id="0x185b" product-id="0x0620" />
+    <!-- Compro Videomate U650F -->
+    <usb-device vendor-id="0x185b" product-id="0x0650" />
+    <!-- Compro Videomate U680F -->
+    <usb-device vendor-id="0x185b" product-id="0x0680" />
+    <!-- GIGABYTE GT-U7300 -->
+    <usb-device vendor-id="0x1b80" product-id="0xd393" />
+    <!-- DIKOM USB-DVBT HD -->
+    <usb-device vendor-id="0x1b80" product-id="0xd394" />
+    <!-- Peak 102569AGPK -->
+    <usb-device vendor-id="0x1b80" product-id="0xd395" />
+    <!-- KWorld KW-UB450-T USB DVB-T Pico TV -->
+    <usb-device vendor-id="0x1b80" product-id="0xd397" />
+    <!-- Zaapa ZT-MINDVBZP -->
+    <usb-device vendor-id="0x1b80" product-id="0xd398" />
+    <!-- SVEON STV20 DVB-T USB & FM -->
+    <usb-device vendor-id="0x1b80" product-id="0xd39d" />
+    <!-- Twintech UT-40 -->
+    <usb-device vendor-id="0x1b80" product-id="0xd3a4" />
+    <!-- ASUS U3100MINI_PLUS_V2 -->
+    <usb-device vendor-id="0x1b80" product-id="0xd3a8" />
+    <!-- SVEON STV27 DVB-T USB & FM -->
+    <usb-device vendor-id="0x1b80" product-id="0xd3af" />
+    <!-- SVEON STV21 DVB-T USB & FM -->
+    <usb-device vendor-id="0x1b80" product-id="0xd3b0" />
+    <!-- Dexatek DK DVB-T Dongle (Logilink VG0002A) -->
+    <usb-device vendor-id="0x1d19" product-id="0x1101" />
+    <!-- Dexatek DK DVB-T Dongle (MSI DigiVox mini II V3.0) -->
+    <usb-device vendor-id="0x1d19" product-id="0x1102" />
+    <!-- Dexatek Technology Ltd. DK 5217 DVB-T Dongle -->
+    <usb-device vendor-id="0x1d19" product-id="0x1103" />
+    <!-- MSI DigiVox Micro HD -->
+    <usb-device vendor-id="0x1d19" product-id="0x1104" />
+    <!-- Sweex DVB-T USB -->
+    <usb-device vendor-id="0x1f4d" product-id="0xa803" />
+    <!-- GTek T803 -->
+    <usb-device vendor-id="0x1f4d" product-id="0xb803" />
+    <!-- Lifeview LV5TDeluxe -->
+    <usb-device vendor-id="0x1f4d" product-id="0xc803" />
+    <!-- MyGica TD312 -->
+    <usb-device vendor-id="0x1f4d" product-id="0xd286" />
+    <!-- PROlectrix DV107669 -->
+    <usb-device vendor-id="0x1f4d" product-id="0xd803" />
+</resources>

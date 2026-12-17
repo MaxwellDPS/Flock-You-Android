@@ -83,7 +83,8 @@ fun AdsbSettingsScreen(
         onRangeKmChange = viewModel::setRangeLimitKm,
         onRetry = viewModel::retry,
         watchListSummary = watchListSummary(packs),
-        onOpenWatchLists = onOpenWatchLists
+        onOpenWatchLists = onOpenWatchLists,
+        onAllowUsb = viewModel::allowUsb
     )
 }
 

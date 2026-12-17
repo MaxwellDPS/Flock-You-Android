@@ -105,7 +105,9 @@ jobs:
         uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
         with:
           # The default 'tools' package no longer exists in the SDK repository
-          packages: 'platform-tools'
+          # NDK and CMake for the aircraft receiver's native USB driver (app/src/main/cpp);
+          # versions must match ndkVersion and cmake.version in app/build.gradle.kts
+          packages: 'platform-tools ndk;27.2.12479018 cmake;3.22.1'
 
       - name: Cache Gradle packages
         uses: actions/cache@v6
@@ -280,7 +282,9 @@ jobs:
         uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
         with:
           # The default 'tools' package no longer exists in the SDK repository
-          packages: 'platform-tools'
+          # NDK and CMake for the aircraft receiver's native USB driver (app/src/main/cpp);
+          # versions must match ndkVersion and cmake.version in app/build.gradle.kts
+          packages: 'platform-tools ndk;27.2.12479018 cmake;3.22.1'
 
       - name: Cache Gradle packages
         uses: actions/cache@v6
@@ -455,7 +459,9 @@ jobs:
         uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
         with:
           # The default 'tools' package no longer exists in the SDK repository
-          packages: 'platform-tools'
+          # NDK and CMake for the aircraft receiver's native USB driver (app/src/main/cpp);
+          # versions must match ndkVersion and cmake.version in app/build.gradle.kts
+          packages: 'platform-tools ndk;27.2.12479018 cmake;3.22.1'
 
       - name: Cache Gradle packages
         uses: actions/cache@v6
@@ -631,7 +637,9 @@ jobs:
         uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
         with:
           # The default 'tools' package no longer exists in the SDK repository
-          packages: 'platform-tools'
+          # NDK and CMake for the aircraft receiver's native USB driver (app/src/main/cpp);
+          # versions must match ndkVersion and cmake.version in app/build.gradle.kts
+          packages: 'platform-tools ndk;27.2.12479018 cmake;3.22.1'
 
       - name: Cache Gradle packages
         uses: actions/cache@v6
@@ -879,7 +887,9 @@ jobs:
         uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
         with:
           # The default 'tools' package no longer exists in the SDK repository
-          packages: 'platform-tools'
+          # NDK and CMake for the aircraft receiver's native USB driver (app/src/main/cpp);
+          # versions must match ndkVersion and cmake.version in app/build.gradle.kts
+          packages: 'platform-tools ndk;27.2.12479018 cmake;3.22.1'
 
       - name: Cache Gradle packages
         uses: actions/cache@v6
@@ -1127,7 +1137,9 @@ jobs:
         uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
         with:
           # The default 'tools' package no longer exists in the SDK repository
-          packages: 'platform-tools'
+          # NDK and CMake for the aircraft receiver's native USB driver (app/src/main/cpp);
+          # versions must match ndkVersion and cmake.version in app/build.gradle.kts
+          packages: 'platform-tools ndk;27.2.12479018 cmake;3.22.1'
 
       - name: Cache Gradle packages
         uses: actions/cache@v6
@@ -1555,7 +1567,9 @@ jobs:
         uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
         with:
           # The default 'tools' package no longer exists in the SDK repository
-          packages: 'platform-tools'
+          # NDK and CMake for the aircraft receiver's native USB driver (app/src/main/cpp);
+          # versions must match ndkVersion and cmake.version in app/build.gradle.kts
+          packages: 'platform-tools ndk;27.2.12479018 cmake;3.22.1'
 
       - name: Cache Gradle packages
         uses: actions/cache@v6

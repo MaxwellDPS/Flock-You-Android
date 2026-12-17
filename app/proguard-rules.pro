@@ -61,6 +61,13 @@
 # Drone Remote ID snapshot: serialized with Gson into Detection.rawData
 -keep class com.flockyou.detection.remoteid.RemoteIdSnapshot { *; }
 
+# Aircraft receiver USB driver: JNI functions in libflockyou_rtlsdr.so are bound by class and
+# method name (Java_com_flockyou_adsb_source_RtlSdrNative_native*), so neither may be renamed
+# or removed.
+-keep class com.flockyou.adsb.source.RtlSdrNative {
+    native <methods>;
+}
+
 # ============================================================
 # KOTLIN INTRINSICS
 # ============================================================
