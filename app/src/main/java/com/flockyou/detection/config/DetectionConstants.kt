@@ -430,6 +430,13 @@ object DetectionConstants {
          */
         const val RESPONSE_MAX_OFFSET_DB = 12.0
 
+        /**
+         * Buckets this close to a tone in the same frame are not learnt from (Hz). At 4096
+         * points the Hann skirt of a strong tone stays above the noise for about 20 bins
+         * (~250 Hz at 48 kHz) and would otherwise teach its neighbours a raised floor.
+         */
+        const val RESPONSE_TONE_GUARD_HZ = 300
+
         // --- Microphone-jammer signature (service/UltrasonicJammerLogic.kt) ---
 
         /** Lowest capture rate at which the band above 22 kHz exists at all (Hz). */

@@ -1,6 +1,7 @@
 package com.flockyou.service
 
 import com.flockyou.detection.config.DetectionConstants
+import kotlin.math.abs
 
 /**
  * Per-bucket noise floor of this device's microphone, learnt while the detector runs.
@@ -19,7 +20,9 @@ import com.flockyou.detection.config.DetectionConstants
  * Safeguards:
  *  - a bucket is only learnt from in frames where its strongest bin is not a tone, so a
  *    carrier does not teach the floor its own level (a tone that is there from the first
- *    frame leaves its bucket at offset 0, which is the behaviour before this class);
+ *    frame leaves its bucket at offset 0, which is the behaviour before this class), and
+ *    neither are buckets within [DetectionConstants.Ultrasonic.RESPONSE_TONE_GUARD_HZ] of a
+ *    tone in that frame (its window skirt is not floor);
  *  - offsets are bounded by [DetectionConstants.Ultrasonic.RESPONSE_MAX_OFFSET_DB];
  *  - learning is slow ([DetectionConstants.Ultrasonic.RESPONSE_LEARN_RATE] per frame);
  *  - silent and clipped frames never reach this class.
@@ -44,9 +47,14 @@ internal class UltrasonicMicResponse {
     fun learn(spectrum: UltrasonicSpectrum.Result) {
         val bandMedian = spectrum.medianDb ?: return
         if (!bandMedian.isFinite() || spectrum.peaks.isEmpty()) return
+        val tones = spectrum.peaks.filter { it.prominenceDb >= U.TONAL_PROMINENCE_DB }.map { it.bucketHz }
         for (peak in spectrum.peaks) {
             // A tone's own skirt lifts the median of its bucket: not floor
             if (peak.prominenceDb >= U.TONAL_PROMINENCE_DB) continue
+            // Nor is the skirt of a tone in a nearby bucket: Hann leakage of a -26 dBFS tone
+            // lifts the neighbouring buckets' medians by several dB while their strongest
+            // bin stays below the tonal prominence, which taught them a raised floor
+            if (tones.any { abs(it - peak.bucketHz) <= U.RESPONSE_TONE_GUARD_HZ }) continue
             val bucketMedian = peak.amplitudeDb - peak.prominenceDb
             if (!bucketMedian.isFinite()) continue
             val target = (bucketMedian - bandMedian).coerceIn(-U.RESPONSE_MAX_OFFSET_DB, U.RESPONSE_MAX_OFFSET_DB)

@@ -77,6 +77,26 @@ class UltrasonicMicResponseTest {
     }
 
     @Test
+    fun `buckets next to a tone are not learnt from, buckets farther away are`() {
+        val guard = DetectionConstants.Ultrasonic.RESPONSE_TONE_GUARD_HZ
+        val skirt = bandFloorDb + 6.0
+        val frame = UltrasonicSpectrum.Result(
+            peaks = listOf(
+                BucketPeak(20_000, 20_000, -30.0, prominenceDb = 40.0),
+                BucketPeak(20_100, 20_100, skirt + 5.0, prominenceDb = 5.0),
+                BucketPeak(20_000 + guard, 20_000 + guard, skirt + 5.0, prominenceDb = 5.0),
+                BucketPeak(20_000 + guard + 100, 20_000 + guard + 100, skirt + 5.0, prominenceDb = 5.0)
+            ),
+            medianDb = bandFloorDb
+        )
+        val response = UltrasonicMicResponse()
+        repeat(400) { response.learn(frame) }
+        assertEquals(0.0, response.offsetDb(20_100), 0.0)
+        assertEquals(0.0, response.offsetDb(20_000 + guard), 0.0)
+        assertEquals(6.0, response.offsetDb(20_000 + guard + 100), 0.05)
+    }
+
+    @Test
     fun `a weak carrier at the rolled-off top of the band is seen once the response is learnt`() {
         val response = learnt(mapOf(18_000 to bandFloorDb, 21_900 to bandFloorDb - 15.0))
         // 18 dB above the band floor, 30 dB above its own bucket's floor
@@ -108,8 +128,14 @@ class UltrasonicMicResponseTest {
         val signal = heard(scan(pcm(6.0, listOf(tone(0.0, 9.0, 20_000.0))), response = response)).single()
         assertEquals(20_000, signal.keyBucketHz)
         assertTrue("tone bucket ${response.offsetDb(20_000)}", abs(response.offsetDb(20_000)) < 1.0)
+        // White noise has no per-bucket bias beyond about 1 dB (the upper median of the few
+        // bins in a band-edge bucket), and 70 frames of slow learning leave well under 1 dB
+        // of scatter. The neighbours of the tone must not pick up its window skirt: before
+        // they were excluded they learnt +3.5 to +4.7 dB here.
         val (lowest, highest) = response.range()!!
         assertTrue("range $lowest..$highest", lowest > -3.0 && highest < 3.0)
+        assertEquals(0.0, response.offsetDb(19_900), 0.0)
+        assertEquals(0.0, response.offsetDb(20_100), 0.0)
         assertTrue(response.learnedFrames > 0)
     }
 
