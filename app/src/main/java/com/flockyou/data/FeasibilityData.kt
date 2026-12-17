@@ -556,6 +556,12 @@ SDM detections=DEFINITIVE modem evidence"""
             return "Detection confirmed via Shannon modem diagnostic signaling. This is definitive modem-level evidence."
         }
 
+        // ADS-B receiver rows are RF protocol but have nothing to do with WiFi scans
+        if (detection.detectionSource == DetectionSource.ADSB_RECEIVER) {
+            return "Decoded from aircraft ADS-B broadcasts by the USB receiver. ADS-B is unauthenticated, " +
+                "and the orbit rule has not been tuned against real traffic yet."
+        }
+
         return when (detection.protocol) {
             DetectionProtocol.CELLULAR -> getCellularReliabilityNote(mode)
             DetectionProtocol.WIFI -> getWifiReliabilityNote(detection, mode)

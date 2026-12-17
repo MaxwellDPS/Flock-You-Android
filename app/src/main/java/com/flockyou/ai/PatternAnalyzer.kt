@@ -648,6 +648,12 @@ private fun getComprehensiveDeviceInfoLegacy(deviceType: DeviceType): DeviceInfo
             surveillanceType = "Aerial Monitoring",
             legalFramework = "FAA regulations; privacy laws vary by state"
         )
+        DeviceType.SURVEILLANCE_AIRCRAFT -> DeviceInfo(
+            description = "Aircraft heard by the ADS-B receiver that is on a watch list the user imported, or that flew repeated circles centred near the user's position. ADS-B is unauthenticated, so the address and positions are what the aircraft (or any transmitter) claims; an orbit alone also fits survey, training and news flights.",
+            category = "Aerial Surveillance",
+            surveillanceType = "Aerial Monitoring",
+            legalFramework = "Aviation rules; aerial surveillance law varies by country and state"
+        )
 
         // Commercial Surveillance
         DeviceType.CCTV_CAMERA -> DeviceInfo(

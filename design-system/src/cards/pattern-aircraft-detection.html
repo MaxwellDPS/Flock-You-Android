@@ -1,0 +1,111 @@
+<!-- card
+group: Patterns
+title: Screen pattern: surveillance aircraft detection
+description: Built (docs/ADSB_RECEIVER.md, phase 4). How a SURVEILLANCE_AIRCRAFT detection reads in the Detections list and on the detail screen (DetectionDetailScreen with DetectionAircraftSection, ui/screens/DetectionAircraftSection.kt). One row per aircraft. Every aircraft detection says that ADS-B can be faked, and an orbit says it was judged against your position. All identifiers here are made up.
+height: 3700
+-->
+<p class="ds-label">Detections list - one row per aircraft, the subtitle says which signal</p>
+<div class="stack">
+  <div class="card finding sev-high"><div class="stripe"></div><div class="body">
+    <div class="row" style="align-items:flex-start;gap:var(--fy-space-md)">
+      <div class="proto-rf c" style="width:40px;height:40px;border-radius:var(--fy-radius-sm);background:var(--fy-surface-variant);display:grid;place-items:center;flex:none">{{icon:flight}}</div>
+      <div class="grow" style="min-width:0">
+        <div class="t-title-medium ellipsis">Surveillance aircraft</div>
+        <div class="t-body-small muted ellipsis">On your watch list and circling over you</div>
+        <div class="t-body-small muted ellipsis">Aircraft (ADS-B) &middot; seen 14 times</div>
+      </div>
+      <div class="side" style="display:flex;flex-direction:column;align-items:flex-end;gap:var(--fy-space-xs)"><span class="badge compact sev-high">{{icon:warning}}HIGH</span><span class="t-label-small muted">1m ago</span></div>
+    </div>
+  </div></div>
+  <div class="card finding sev-medium"><div class="stripe"></div><div class="body">
+    <div class="row" style="align-items:flex-start;gap:var(--fy-space-md)">
+      <div class="proto-rf c" style="width:40px;height:40px;border-radius:var(--fy-radius-sm);background:var(--fy-surface-variant);display:grid;place-items:center;flex:none">{{icon:flight}}</div>
+      <div class="grow" style="min-width:0">
+        <div class="t-title-medium ellipsis">Surveillance aircraft</div>
+        <div class="t-body-small muted ellipsis">Circling over you</div>
+        <div class="t-body-small muted ellipsis">Aircraft (ADS-B) &middot; Aircraft Circling Overhead</div>
+      </div>
+      <div class="side" style="display:flex;flex-direction:column;align-items:flex-end;gap:var(--fy-space-xs)"><span class="badge compact sev-medium">{{icon:error}}MEDIUM</span><span class="t-label-small muted">8m ago</span></div>
+    </div>
+  </div></div>
+  <div class="card finding sev-info"><div class="stripe"></div><div class="body">
+    <div class="row" style="align-items:flex-start;gap:var(--fy-space-md)">
+      <div class="proto-rf c" style="width:40px;height:40px;border-radius:var(--fy-radius-sm);background:var(--fy-surface-variant);display:grid;place-items:center;flex:none">{{icon:flight}}</div>
+      <div class="grow" style="min-width:0">
+        <div class="t-title-medium ellipsis">Surveillance aircraft</div>
+        <div class="t-body-small muted ellipsis">Sending emergency code 7700</div>
+        <div class="t-body-small muted ellipsis">Aircraft (ADS-B) &middot; Aircraft Emergency Code</div>
+      </div>
+      <div class="side" style="display:flex;flex-direction:column;align-items:flex-end;gap:var(--fy-space-xs)"><span class="badge compact sev-info">{{icon:info}}INFO</span><span class="t-label-small muted">20m ago</span></div>
+    </div>
+  </div></div>
+</div>
+<p class="ds-label">Detail - on a watch list and circling over you</p>
+<div class="phone">
+  <div class="appbar nav"><span class="icon-btn" role="img" aria-label="Back">{{icon:arrow_back}}</span><span class="proto-rf" style="width:var(--fy-size-icon-xs);height:var(--fy-size-icon-xs);border-radius:var(--fy-radius-xs);background:var(--c);flex:none;margin-right:var(--fy-space-sm)"></span><span class="grow ellipsis">Aircraft detection</span><span class="icon-btn" role="img" aria-label="More actions">{{icon:more_vert}}</span></div>
+  <div class="screen" style="gap:var(--fy-space-xl)">
+    <div class="card finding sev-high"><div class="stripe"></div><div class="body stack">
+      <div class="row between"><span class="badge sev-high">{{icon:warning}}HIGH</span><div style="text-align:right"><span class="t-label-small muted">Threat score</span><div><span class="t-headline-medium sev-high sev-text">85</span><span class="t-body-small muted"> / 100</span></div></div></div>
+      <div class="t-title-large">Surveillance aircraft</div>
+      <div class="t-body-medium muted">An aircraft on a watch list you imported circled over your position. It broadcasts the callsign TEST789.</div>
+      <div class="row wrap"><span class="chip tone-inactive">First 13:41</span><span class="chip tone-inactive">Last 14:02</span><span class="chip tone-inactive">Seen 14&times;</span><span class="chip tone-info">Medium confidence</span></div>
+    </div></div>
+    <div><div class="section-header">Why it was flagged</div>
+      <ul class="t-body-medium" style="margin:0;padding-left:var(--fy-space-xl)">
+        <li>On watch list "Example surveillance aircraft" (surveillance list, verified)</li>
+        <li>Circled over your position: 2 laps, radius about 1.4 km, centre 300 m from you</li>
+      </ul>
+    </div>
+    <div><div class="section-header">Aircraft</div>
+      <div class="kv t-body-small"><span>Callsign</span><span class="t-data-medium">TEST789</span></div>
+      <div class="kv t-body-small"><span>Aircraft address (ICAO)</span><span class="t-data-medium">000A04</span></div>
+      <div class="kv t-body-small"><span>Watch list</span><span class="t-data-medium">Example surveillance aircraft<br>surveillance list &middot; verified</span></div>
+      <div class="kv t-body-small"><span>Circling over you</span><span class="t-data-medium">2 laps &middot; radius about 1.4 km<br>centre 300 m from you</span></div>
+      <div class="kv t-body-small"><span>Transponder code (squawk)</span><span class="t-body-small muted" style="font-family:var(--fy-font-default)">not sent</span></div>
+      <div class="kv t-body-small"><span>Altitude when last heard</span><span class="t-data-medium">2,400 ft</span></div>
+      <div class="row" style="align-items:flex-start;gap:var(--fy-space-sm);margin-top:var(--fy-space-sm)"><span class="muted row">{{icon:info_outline sm}}</span><div class="t-body-small muted grow">ADS-B is not authenticated and can be faked. Any transmitter can send this address and these positions, so this is an indication, not proof.</div></div>
+      <div class="row" style="align-items:flex-start;gap:var(--fy-space-sm);margin-top:var(--fy-space-sm)"><span class="muted row">{{icon:location sm}}</span><div class="t-body-small muted grow">The orbit was judged against your position: where the aircraft flew relative to where this phone was at the same time. It is never judged without a location fix.</div></div>
+    </div>
+    <div><div class="section-header">What you can do</div>
+      <ol class="t-body-medium" style="margin:0;padding-left:var(--fy-space-xl)"><li>Note the time and where you are. An aircraft overhead is legal in most places; what matters is whether it keeps coming back.</li><li>Check whether it is still circling on the map while the receiver is on.</li><li>Treat a single sighting as an indication only. Several days with the same aircraft over you are worth recording.</li></ol>
+    </div>
+  </div>
+  <div class="actionbar"><span class="btn safe">{{icon:shield}}Safe</span><span class="btn threat">{{icon:warning}}Threat</span></div>
+</div>
+<p class="ds-label">Aircraft section variants - what changes, everything else as above</p>
+<div class="stack">
+  <div class="card pad stack">
+    <div class="row wrap" style="gap:var(--fy-space-xs)"><span class="badge compact sev-medium">{{icon:error}}MEDIUM</span><span class="t-title-small">Circling over you, on no list</span></div>
+    <div class="kv t-body-small"><span>Watch list</span><span class="t-body-small muted" style="font-family:var(--fy-font-default)">not on a list you imported</span></div>
+    <div class="t-body-small muted">Survey flights, flight training and news helicopters circle too. An orbit on its own stays Medium.</div>
+  </div>
+  <div class="card pad stack">
+    <div class="row wrap" style="gap:var(--fy-space-xs)"><span class="badge compact sev-medium">{{icon:error}}MEDIUM</span><span class="t-title-small">On an other list, not circling</span></div>
+    <div class="kv t-body-small"><span>Circling over you</span><span class="t-body-small muted" style="font-family:var(--fy-font-default)">no orbit over you seen</span></div>
+  </div>
+  <div class="card pad stack">
+    <div class="row wrap" style="gap:var(--fy-space-xs)"><span class="badge compact sev-info">{{icon:info}}INFO</span><span class="t-title-small">Emergency code only</span></div>
+    <div class="kv t-body-small"><span>Transponder code (squawk)</span><span class="t-data-medium">7700<br>general emergency</span></div>
+    <div class="t-body-small muted">For information only. An emergency code is never an alert on its own and does not mean surveillance.</div>
+  </div>
+  <div class="card pad stack">
+    <div class="row wrap" style="gap:var(--fy-space-xs)"><span class="t-title-small">Location storage off</span></div>
+    <div class="kv t-body-small"><span>Circling over you</span><span class="t-data-medium">2 laps<br><span class="t-body-small muted" style="font-family:var(--fy-font-default)">distances not stored (location storage is off)</span></span></div>
+  </div>
+</div>
+<h3 class="ds-sub">Levels</h3>
+<table class="tok compact"><thead><tr><th>Signal</th><th>Level</th><th>Method</th></tr></thead><tbody>
+  <tr><td>On a list marked surveillance</td><td>High</td><td>Aircraft Watch List</td></tr>
+  <tr><td>On another list</td><td>Medium</td><td>Aircraft Watch List</td></tr>
+  <tr><td>Circling over you (needs your location)</td><td>Medium</td><td>Aircraft Circling Overhead</td></tr>
+  <tr><td>On any list and circling</td><td>High; never Critical: both signals come from an unauthenticated broadcast</td><td>Aircraft Watch List and Circling</td></tr>
+  <tr><td>Emergency code 7500 / 7600 / 7700</td><td>Info; never an alert by itself, adds nothing to the other signals</td><td>Aircraft Emergency Code</td></tr>
+</tbody></table>
+<h3 class="ds-sub">Rules</h3>
+<table class="tok compact"><tbody>
+  <tr><td>One row per aircraft</td><td>first seen, last seen and seen count are updated; the level only ever goes up (the usual escalation rule)</td></tr>
+  <tr><td>Location</td><td>the row's location is where you were, as for every detection; the aircraft's last position is stored only when location storage is on, and exports round or drop it with the other coordinates</td></tr>
+  <tr><td>Honesty lines</td><td>"can be faked" on every aircraft detection; "judged against your position" whenever an orbit is part of it</td></tr>
+  <tr><td>Map</td><td>while the aircraft is heard, its label and sheet on the Map tab carry the same badge (card "aircraft on the map")</td></tr>
+  <tr><td>Not shown</td><td>registration, owner, operator or type by lookup. Only what the aircraft broadcast and what your list says</td></tr>
+</tbody></table>

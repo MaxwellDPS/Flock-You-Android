@@ -35,9 +35,11 @@ SIGNING_PREFIX = b"flockyou-sigpack/1\n"
 
 MAX_FILE_BYTES = 512 * 1024
 MAX_ENTRIES = 500
+MAX_AIRCRAFT_ENTRIES = 5000
 MAX_REGEX_ENTRIES = 200
 MAX_PATTERN_LENGTH = 200
-ENTRY_TYPES = {"ssid_regex", "ble_name_regex", "mac_oui", "ble_service_uuid", "ble_company_id"}
+ENTRY_TYPES = {"ssid_regex", "ble_name_regex", "mac_oui", "ble_service_uuid", "ble_company_id", "icao_address"}
+ICAO = re.compile(r"^[0-9A-Fa-f]{6}$")
 THREAT_LEVELS = {"CRITICAL": (90, 100), "HIGH": (70, 89), "MEDIUM": (50, 69), "LOW": (30, 49), "INFO": (0, 29)}
 PACK_ID = re.compile(r"^[a-z0-9][a-z0-9._-]{2,63}$")
 MAC_PREFIX = re.compile(r"^([0-9A-Fa-f]{2}[:-]){2,5}[0-9A-Fa-f]{2}$")
@@ -101,8 +103,16 @@ def lint(pack):
     if "minAppVersion" in pack and need(pack, "minAppVersion", int, "pack") < 1:
         die("pack: minAppVersion must be 1 or higher")
     entries = need(pack, "entries", list, "pack")
-    if not 1 <= len(entries) <= MAX_ENTRIES:
-        die("pack: 1 to %d entries are allowed" % MAX_ENTRIES)
+    aircraft = sum(1 for e in entries if isinstance(e, dict) and str(e.get("type", "")).strip().lower() == "icao_address")
+    if not entries or len(entries) - aircraft > MAX_ENTRIES:
+        die("pack: 1 to %d entries are allowed (aircraft addresses counted apart)" % MAX_ENTRIES)
+    if aircraft > MAX_AIRCRAFT_ENTRIES:
+        die("pack: no more than %d aircraft addresses are allowed" % MAX_AIRCRAFT_ENTRIES)
+    if "surveillance" in pack:
+        if not isinstance(pack["surveillance"], bool):
+            die("pack: surveillance must be true or false")
+        if pack["surveillance"] and aircraft == 0:
+            die("pack: surveillance marks an aircraft list, but the pack has no icao_address entries")
     regex_count = 0
     for number, entry in enumerate(entries, 1):
         where = "entry %d" % number
@@ -112,6 +122,18 @@ def lint(pack):
         if kind not in ENTRY_TYPES:
             die("%s: unknown type '%s' (use %s)" % (where, kind, ", ".join(sorted(ENTRY_TYPES))))
         pattern = need(entry, "pattern", str, where).strip()
+        if kind == "icao_address":
+            # An aircraft address: six hex digits; its level comes from the pack's surveillance mark
+            if not ICAO.match(pattern) or pattern.upper() in ("000000", "FFFFFF"):
+                die(where + ": an aircraft address is six hex digits, e.g. 3C6444")
+            if entry.get("deviceType", "SURVEILLANCE_AIRCRAFT") != "SURVEILLANCE_AIRCRAFT":
+                die(where + ": an icao_address entry's deviceType must be SURVEILLANCE_AIRCRAFT (or left out)")
+            if "threatScore" in entry or "threatLevel" in entry:
+                die(where + ": an icao_address entry has no threatScore or threatLevel (the pack's surveillance mark sets the level)")
+            url = entry.get("sourceUrl")
+            if url is not None and not (isinstance(url, str) and re.match(r"^https?://", url) and len(url) <= 300):
+                die(where + ": sourceUrl must start with https:// or http:// (max 300 characters)")
+            continue
         if not pattern or len(pattern) > MAX_PATTERN_LENGTH:
             die("%s: pattern must be 1-%d characters" % (where, MAX_PATTERN_LENGTH))
         if kind.endswith("_regex"):

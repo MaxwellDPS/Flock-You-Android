@@ -206,7 +206,9 @@ its colour pairs are checked in both themes by `ComponentContrastTest` (4.5:1 te
 | Detection detail (full screen) | `DetectionDetailRoute.kt`, `DetectionDetailScreen.kt` + section files | `pattern-detection-detail.html` | `Detail.dc.html` |
 | Nearby | `NearbyDevicesScreen.kt`, `NearbyDeviceRow.kt` | `pattern-nearby.html` | `Nearby.dc.html` |
 | Drones map | `drones/DronesScreen.kt`, `DronesPanels.kt`, `DroneReplayPanel.kt` | `pattern-drones-map.html` | `Map.dc.html` (same chrome and sheet) |
-| Aircraft on the map (design target, not built; `docs/ADSB_RECEIVER.md` phase 3) | planned `ui/components/AdsbLiveMapLayer.kt`, `ui/screens/MapAdsbLayer.kt` | `pattern-aircraft-map.html`, `pattern-aircraft-sheet.html` | - (the cards are the design) |
+| Aircraft on the map (`docs/ADSB_RECEIVER.md` phases 3 and 4) | `ui/components/AdsbLiveMapLayer.kt`, `ui/screens/MapAdsbLayer.kt`, `ui/screens/MapAdsbSheet.kt` | `pattern-aircraft-map.html`, `pattern-aircraft-sheet.html` | - (the cards are the design) |
+| Surveillance aircraft detection (phase 4) | `adsb/detect/AircraftDetectionText.kt`, `ui/screens/DetectionAircraftSection.kt`, `ui/components/DetectionRowModel.kt` | `pattern-aircraft-detection.html` | - (the card is the design) |
+| Aircraft watch lists (phase 4) | `ui/screens/settings/AdsbWatchListScreen.kt` | `pattern-aircraft-watch-list.html` | - (the card is the design) |
 | Aircraft receiver settings and status (design target, not built; phase 2) | planned `data/AdsbSettings.kt`, a page under `ui/screens/settings/` | `pattern-aircraft-receiver.html` | - (the cards are the design) |
 | Sensor screens (Cellular, Wi-Fi, Bluetooth LE, Satellite + GNSS, Ultrasonic, RF + Flipper) | `ui/components/sensor/SensorScreen.kt` + each sensor's `*Sensor*.kt` / `*DetectionScreen.kt` files | `pattern-sensor.html`, `component-sensor-anomaly-card.html` | `Sensor.dc.html`, `Wifi.dc.html`, `Bluetooth.dc.html`, `Satellite.dc.html`, `Ultrasonic.dc.html`, `Rf.dc.html` |
 | Cell info | `CellInfoScreen.kt`, `CellInfoSections.kt`, `CellInfoFormat.kt` | `pattern-sensor.html` (same scaffold) | `Sensor.dc.html` |

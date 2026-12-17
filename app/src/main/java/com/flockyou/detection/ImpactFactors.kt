@@ -62,6 +62,12 @@ object ImpactFactors {
         // the same concern as a tracker or surveillance van (not interception, 2.0)
         DeviceType.VEHICLE_TPMS to 1.5,
         DeviceType.DRONE to 1.4,
+        // An aircraft on a watch list or circling over the user: it can watch and follow from
+        // the air (camera, often thermal), the same concern as a drone, so the same weight.
+        // Not 2.0: nothing here shows interception (an airborne cell-site simulator would show
+        // as a cellular detection). Not higher than a drone either, because the indication
+        // itself is weaker: ADS-B is unauthenticated and an orbit can be any survey flight.
+        DeviceType.SURVEILLANCE_AIRCRAFT to 1.4,
 
         // Moderate impact - privacy violations
         DeviceType.HIDDEN_CAMERA to 1.3,

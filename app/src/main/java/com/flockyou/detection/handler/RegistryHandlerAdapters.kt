@@ -382,7 +382,9 @@ class RfRegistryHandler @Inject constructor(
         DeviceType.SURVEILLANCE_INFRASTRUCTURE,
         DeviceType.RF_INTERFERENCE,
         DeviceType.RF_ANOMALY,
-        DeviceType.VEHICLE_TPMS
+        DeviceType.VEHICLE_TPMS,
+        // ADS-B receiver (adsb/detect/): its rows are RF protocol
+        DeviceType.SURVEILLANCE_AIRCRAFT
     )
 
     override val supportedMethods: Set<DetectionMethod> = setOf(
@@ -396,7 +398,11 @@ class RfRegistryHandler @Inject constructor(
         DetectionMethod.RF_SUBGHZ_FOLLOWING,
         DetectionMethod.IR_SIGNAL,
         DetectionMethod.RF_TPMS_FOLLOWING,
-        DetectionMethod.RF_TPMS_SIGHTING
+        DetectionMethod.RF_TPMS_SIGHTING,
+        DetectionMethod.ADSB_WATCH_LIST,
+        DetectionMethod.ADSB_ORBIT,
+        DetectionMethod.ADSB_WATCH_LIST_ORBIT,
+        DetectionMethod.ADSB_EMERGENCY_SQUAWK
     )
 
     override val displayName: String = "RF Detection Handler"

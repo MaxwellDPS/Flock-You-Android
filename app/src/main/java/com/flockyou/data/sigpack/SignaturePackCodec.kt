@@ -31,6 +31,7 @@ object SignaturePackCodec {
     /** U+FEFF, which some editors put in front of UTF-8 files. */
     private val BYTE_ORDER_MARK = 0xFEFF.toChar()
     private val HEX_64 = Regex("^[0-9a-fA-F]{64}$")
+    private val ICAO_FORMAT = Regex("^[0-9A-Fa-f]{6}$")
     /** A regex that matches all of these matches practically anything. */
     private val OVERBROAD_PROBES = listOf("a", "0", "Zz9_-x")
 
@@ -120,8 +121,8 @@ object SignaturePackCodec {
 
         val rawEntries = o.get("entries")?.takeIf { it.isJsonArray }?.asJsonArray ?: fail("entries is missing or not an array")
         if (rawEntries.size() == 0) fail("the pack has no entries")
-        if (rawEntries.size() > SignaturePackLimits.MAX_ENTRIES) {
-            fail("the pack has more than ${SignaturePackLimits.MAX_ENTRIES} entries")
+        if (rawEntries.size() > SignaturePackLimits.MAX_ENTRIES + SignaturePackLimits.MAX_AIRCRAFT_ENTRIES) {
+            fail("the pack has more than ${SignaturePackLimits.MAX_ENTRIES + SignaturePackLimits.MAX_AIRCRAFT_ENTRIES} entries")
         }
         val entries = mutableListOf<PackEntry>()
         val seen = HashSet<String>()
@@ -135,6 +136,19 @@ object SignaturePackCodec {
             }
             if (seen.add("${entry.type}|${entry.pattern}")) entries.add(entry) else duplicates++
         }
+        val aircraft = entries.count { it.type == PackEntryType.ICAO_ADDRESS }
+        if (entries.size - aircraft > SignaturePackLimits.MAX_ENTRIES) {
+            fail("the pack has more than ${SignaturePackLimits.MAX_ENTRIES} entries")
+        }
+        if (aircraft > SignaturePackLimits.MAX_AIRCRAFT_ENTRIES) {
+            fail("the pack has more than ${SignaturePackLimits.MAX_AIRCRAFT_ENTRIES} aircraft addresses")
+        }
+        val surveillance = if (o.has("surveillance")) {
+            val p = o.get("surveillance")?.takeIf { it.isJsonPrimitive && it.asJsonPrimitive.isBoolean }
+                ?: fail("surveillance must be true or false")
+            p.asBoolean
+        } else false
+        if (surveillance && aircraft == 0) fail("surveillance marks an aircraft list, but the pack has no icao_address entries")
         if (entries.count { it.type.isRegex } > SignaturePackLimits.MAX_REGEX_ENTRIES) {
             fail("the pack has more than ${SignaturePackLimits.MAX_REGEX_ENTRIES} regex entries")
         }
@@ -143,7 +157,7 @@ object SignaturePackCodec {
                 "this app version does not know; shown as ${DeviceType.UNKNOWN_SURVEILLANCE.name}")
         }
         if (duplicates > 0) warnings.add("$duplicates duplicate entr${if (duplicates == 1) "y was" else "ies were"} ignored")
-        return SignaturePack(id, name, version, author, created, minAppVersion, description, entries)
+        return SignaturePack(id, name, version, author, created, minAppVersion, description, entries, surveillance)
     }
 
     private fun parseEntry(element: JsonElement, onUnknownDeviceType: () -> Unit): PackEntry {
@@ -151,11 +165,15 @@ object SignaturePackCodec {
         val type = PackEntryType.fromWire(o.str("type"))
             ?: fail("unknown type '${o.str("type")}' (use ${PackEntryType.values().joinToString { it.wireName }})")
         val rawPattern = o.str("pattern")?.trim() ?: fail("pattern is missing")
+        if (type == PackEntryType.ICAO_ADDRESS) return parseAircraftEntry(o, rawPattern)
         val pattern = validatePattern(type, rawPattern)
 
         val deviceTypeName = o.str("deviceType") ?: fail("deviceType is missing")
         val deviceType = DeviceType.values().firstOrNull { it.name == deviceTypeName }
             ?: DeviceType.UNKNOWN_SURVEILLANCE.also { onUnknownDeviceType() }
+        if (deviceType == DeviceType.SURVEILLANCE_AIRCRAFT) {
+            fail("deviceType SURVEILLANCE_AIRCRAFT is only for icao_address entries")
+        }
 
         val name = text(o, "name", SignaturePackLimits.MAX_NAME_LENGTH, required = false).ifEmpty { pattern.take(SignaturePackLimits.MAX_NAME_LENGTH) }
         val description = text(o, "description", SignaturePackLimits.MAX_ENTRY_DESCRIPTION_LENGTH, required = false)
@@ -164,6 +182,33 @@ object SignaturePackCodec {
             fail("sourceUrl must start with https:// or http://")
         }
         return PackEntry(type, pattern, name, deviceType, threatScore(o), description, sourceUrl)
+    }
+
+    /**
+     * An aircraft address (docs/SIGNATURE_PACKS.md, "Aircraft watch lists"): six hex digits,
+     * upper-cased. Its level comes from the list's `surveillance` mark and the ADS-B rules, so
+     * a score or level on the entry is refused rather than silently ignored; `deviceType` may
+     * be left out and is SURVEILLANCE_AIRCRAFT when given.
+     */
+    private fun parseAircraftEntry(o: JsonObject, rawPattern: String): PackEntry {
+        if (!ICAO_FORMAT.matches(rawPattern)) fail("pattern rejected: an aircraft address is six hex digits, e.g. 3C6444")
+        val pattern = rawPattern.uppercase()
+        if (pattern == "000000" || pattern == "FFFFFF") fail("pattern rejected: $pattern is not an aircraft address")
+        o.str("deviceType")?.let {
+            if (it != DeviceType.SURVEILLANCE_AIRCRAFT.name) {
+                fail("an icao_address entry's deviceType must be ${DeviceType.SURVEILLANCE_AIRCRAFT.name} (or left out)")
+            }
+        }
+        if (o.has("threatScore") || o.has("threatLevel")) {
+            fail("an icao_address entry has no threatScore or threatLevel: the list's surveillance mark sets the level")
+        }
+        val name = text(o, "name", SignaturePackLimits.MAX_NAME_LENGTH, required = false).ifEmpty { pattern }
+        val description = text(o, "description", SignaturePackLimits.MAX_ENTRY_DESCRIPTION_LENGTH, required = false)
+        val sourceUrl = text(o, "sourceUrl", SignaturePackLimits.MAX_URL_LENGTH, required = false).ifEmpty { null }
+        if (sourceUrl != null && !(sourceUrl.startsWith("https://") || sourceUrl.startsWith("http://"))) {
+            fail("sourceUrl must start with https:// or http://")
+        }
+        return PackEntry(PackEntryType.ICAO_ADDRESS, pattern, name, DeviceType.SURVEILLANCE_AIRCRAFT, 0, description, sourceUrl)
     }
 
     /** @return the normalised pattern; throws when it is not acceptable. */
@@ -193,6 +238,8 @@ object SignaturePackCodec {
             if (!COMPANY_ID_FORMAT.matches(pattern)) fail("pattern rejected: use a 16-bit company ID like 0x004C")
             formatCompanyId(pattern.removePrefix("0x").removePrefix("0X").toInt(16))
         }
+        // Parsed by parseAircraftEntry
+        PackEntryType.ICAO_ADDRESS -> fail("internal: aircraft entry")
     }
 
     fun formatCompanyId(id: Int): String = "0x%04X".format(id and 0xFFFF)

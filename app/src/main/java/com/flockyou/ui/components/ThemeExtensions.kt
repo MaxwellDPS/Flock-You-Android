@@ -88,6 +88,7 @@ fun DeviceType.toIcon(): ImageVector = when (this) {
     DeviceType.TRACKING_DEVICE -> Icons.Default.LocationOn
     DeviceType.RF_JAMMER -> Icons.Default.SignalCellularOff
     DeviceType.DRONE -> Icons.Default.FlightTakeoff
+    DeviceType.SURVEILLANCE_AIRCRAFT -> Icons.Default.Flight
     DeviceType.SURVEILLANCE_INFRASTRUCTURE -> Icons.Default.Business
     DeviceType.RF_INTERFERENCE -> Icons.Default.SettingsInputAntenna
     DeviceType.RF_ANOMALY -> Icons.Default.Insights

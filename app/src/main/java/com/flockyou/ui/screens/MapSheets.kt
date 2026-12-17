@@ -227,7 +227,7 @@ internal fun MapSheetHost(
             )
             is MapSheetContent.Camera -> KnownCameraDetails(current.camera)
             MapSheetContent.AircraftList -> aircraft?.let { AdsbListSheetContent(it, onOpen = onOpenAircraft) }
-            is MapSheetContent.Aircraft -> aircraft?.let { AdsbAircraftSheetContent(it, current.icaoHex, onDismiss) }
+            is MapSheetContent.Aircraft -> aircraft?.let { AdsbAircraftSheetContent(it, current.icaoHex, onDismiss, onOpenDetection) }
             MapSheetContent.Filters -> {
                 // The only place that needs the full filter state
                 val uiState by viewModel.uiState.collectAsStateWithLifecycle()

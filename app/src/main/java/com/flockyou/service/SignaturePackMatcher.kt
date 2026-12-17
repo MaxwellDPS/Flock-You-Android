@@ -46,6 +46,8 @@ class SignaturePackMatcher(activePacks: List<Source>) {
         val ordered = activePacks.sortedWith(compareByDescending<Source> { it.verified }.thenBy { it.pack.id })
         for (source in ordered) {
             source.pack.entries.forEachIndexed { index, entry ->
+                // Aircraft addresses are matched by the ADS-B watch list (adsb/detect/AircraftWatchList.kt)
+                if (entry.type == PackEntryType.ICAO_ADDRESS) return@forEachIndexed
                 val overTotal = total >= SignaturePackLimits.MAX_ACTIVE_ENTRIES
                 val overRegex = entry.type.isRegex && regexCount >= SignaturePackLimits.MAX_ACTIVE_REGEX_ENTRIES
                 if (overTotal || overRegex) {
@@ -113,6 +115,8 @@ class SignaturePackMatcher(activePacks: List<Source>) {
             PackEntryType.BLE_SERVICE_UUID -> RuleType.BLE_SERVICE_UUID
             // Not evaluated by CustomRuleMatcher; kept in companyRules only
             PackEntryType.BLE_COMPANY_ID -> RuleType.BLE_SERVICE_UUID
+            // Never reaches here (skipped in init)
+            PackEntryType.ICAO_ADDRESS -> RuleType.BLE_SERVICE_UUID
         },
         deviceType = entry.deviceType,
         threatScore = SignaturePackPolicy.effectiveScore(entry.threatScore, source.verified),

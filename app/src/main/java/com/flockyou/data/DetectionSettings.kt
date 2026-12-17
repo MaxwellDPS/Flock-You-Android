@@ -180,7 +180,13 @@ enum class RfPattern(val displayName: String, val description: String, val defau
     SUBGHZ_FOLLOWING("Sub-GHz Transmitter Following (Flipper)", "Flags a decoded remote or sensor that a Flipper Zero received at three or more of your places. A transmitter you carry yourself gives the same pattern", true),
     // Its own switch, so turning off routine decoded-signal storage (SUBGHZ_SIGNAL, which the
     // Essential preset leaves out) does not also drop replay-attack evidence
-    SUBGHZ_REPLAY("Repeated Sub-GHz Codes (Flipper)", "Flags the same decoded remote code received in three or more separate transmissions within a minute. For a rolling-code remote this is not normal use (a captured code being replayed); for a fixed-code remote it is only noted", true)
+    SUBGHZ_REPLAY("Repeated Sub-GHz Codes (Flipper)", "Flags the same decoded remote code received in three or more separate transmissions within a minute. For a rolling-code remote this is not normal use (a captured code being replayed); for a fixed-code remote it is only noted", true),
+    // Aircraft heard by the USB ADS-B receiver (adsb/detect/). The receiver itself is off by
+    // default; these only matter once it is on.
+    AIRCRAFT_WATCH_LIST("Aircraft on Your Watch List (ADS-B)", "Flags an aircraft whose address is on a watch list you imported. High for a list its publisher marked as surveillance aircraft, medium for any other list. ADS-B can be faked", true),
+    AIRCRAFT_ORBIT("Aircraft Circling Over You (ADS-B)", "Flags an aircraft that flew repeated circles centred near your position. Needs your location; survey, training and news flights circle too", true),
+    // Information only (INFO level, never an alert by itself): off unless asked for
+    AIRCRAFT_EMERGENCY_SQUAWK("Aircraft Emergency Codes (ADS-B)", "Notes an aircraft sending transponder code 7500, 7600 or 7700. Information only, never an alert by itself", false)
 }
 
 /**

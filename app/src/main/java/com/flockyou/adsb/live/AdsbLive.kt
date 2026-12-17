@@ -51,8 +51,18 @@ data class LiveAircraft(
     val messageCount: Int = 0,
     /** Recent positions, oldest first, as latitude / longitude pairs: [lat0, lon0, lat1, lon1, ...]. */
     val trail: List<Double> = emptyList(),
+    /** Id of the surveillance-aircraft detection stored for this aircraft (adsb/detect/); null when none. */
+    val detectionId: String? = null,
+    /** That detection's level (ThreatLevel name); null when none. */
+    val detectionLevel: String? = null,
+    /** What it was flagged for ("Circling over you"); null when not flagged. */
+    val detectionHeadline: String? = null,
 ) {
     val hasPosition: Boolean get() = latitude != null && longitude != null
+
+    /** The stored detection's level, for the badge; null when the aircraft is not flagged. */
+    val flaggedLevel: com.flockyou.data.model.ThreatLevel?
+        get() = detectionLevel?.let { name -> com.flockyou.data.model.ThreatLevel.values().firstOrNull { it.name == name } }
 
     /** Callsign, or the aircraft address when no callsign was sent. */
     val title: String get() = callsign ?: icaoHex

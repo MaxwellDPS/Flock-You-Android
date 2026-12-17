@@ -489,7 +489,16 @@ private fun AppNavGraph(
             )
         }
         if (OemFeatureFlags.ADSB_ENABLED) composable<Route.AdsbReceiver> {
-            com.flockyou.ui.screens.settings.AdsbSettingsScreen(onNavigateBack = { navController.popBackGuarded() })
+            com.flockyou.ui.screens.settings.AdsbSettingsScreen(
+                onNavigateBack = { navController.popBackGuarded() },
+                onOpenWatchLists = { navController.navigateSingleTop(Route.AdsbWatchList) }
+            )
+        }
+        if (OemFeatureFlags.ADSB_ENABLED) composable<Route.AdsbWatchList> {
+            com.flockyou.ui.screens.settings.AdsbWatchListScreen(
+                onNavigateBack = { navController.popBackGuarded() },
+                onOpenSignaturePacks = { navController.navigateSingleTop(Route.SignaturePacks) }
+            )
         }
         composable<Route.AlertCustomization> {
             AlertCustomizationScreen(

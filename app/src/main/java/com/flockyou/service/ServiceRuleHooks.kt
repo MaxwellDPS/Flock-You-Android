@@ -75,6 +75,8 @@ private fun ScanningService.startSignaturePackCollector() {
                     Log.e(TAG, "Signature packs could not be compiled; none are active", e)
                     SignaturePackMatcher(emptyList())
                 }
+                // The same packs' aircraft addresses, for the ADS-B receiver (AdsbDetections.kt)
+                AircraftDetectionState.updateWatchList(state.packs)
                 val matcher = UserRuleState.packMatcher
                 Log.d(TAG, "Signature packs updated - ${state.activePacks.size} active pack(s), " +
                     "${matcher.entryCount} entr(ies), ${matcher.droppedEntries} over the cap")

@@ -155,6 +155,36 @@ internal fun networkAndCommercialProfiles(): Map<DeviceType, DeviceTypeProfile> 
             simplePrivacyImpact = "You may be photographed or recorded from above"
         ),
 
+        // ==================== Surveillance aircraft (ADS-B) ====================
+        DeviceType.SURVEILLANCE_AIRCRAFT to DeviceTypeProfile(
+            deviceType = DeviceType.SURVEILLANCE_AIRCRAFT,
+            description = "Aircraft heard by the USB ADS-B receiver that is on a watch list the user imported, or that flew repeated circles centred near the user's position (judged against the phone's own fix). ADS-B is unauthenticated: the address and positions are claims, so this is an indication, not proof.",
+            category = "Aerial Surveillance",
+            surveillanceType = "Aerial Monitoring",
+            typicalOperator = "Police and government aviation units, contractors; also survey, training, news and medical flights",
+            legalFramework = "Aviation rules; aerial surveillance law varies by country and state",
+            dataCollected = listOf(
+                "Aerial video and photography",
+                "Thermal/infrared imagery (equipped)",
+                "Movements of people and vehicles over a wide area"
+            ),
+            privacyImpact = PrivacyImpact.MEDIUM,
+            recommendations = listOf(
+                Recommendation(1, "Note the time and place; watch whether the same aircraft keeps coming back", RecommendationUrgency.MEDIUM),
+                Recommendation(2, "Check on the map whether it is still circling", RecommendationUrgency.LOW),
+                Recommendation(3, "Treat one sighting as an indication only: ADS-B can be faked", RecommendationUrgency.LOW)
+            ),
+            aiPromptTemplate = null,
+            threatScoreBase = 55,
+            threatModifiers = listOf(
+                ThreatModifier("On a list marked surveillance", 20, "The publisher of the list says it is a surveillance aircraft"),
+                ThreatModifier("Circling over the user", 10, "Orbit centred near the phone's position"),
+                ThreatModifier("Emergency code", -30, "An aircraft in an emergency is not watching anyone")
+            ),
+            simpleDescription = "An aircraft on your watch list, or one circling over you",
+            simplePrivacyImpact = "You may be watched from the air"
+        ),
+
         // ==================== Commercial Surveillance ====================
         DeviceType.CCTV_CAMERA to DeviceTypeProfile(
             deviceType = DeviceType.CCTV_CAMERA,

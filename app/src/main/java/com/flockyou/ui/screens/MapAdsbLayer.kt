@@ -420,7 +420,9 @@ private fun AdsbRow(aircraft: LiveAircraft, selected: Boolean, onClick: () -> Un
             .clickable(role = Role.Button, onClickLabel = "Show this aircraft", onClick = onClick)
             .padding(vertical = FlockTheme.spacing.sm)
             .semantics(mergeDescendants = true) {
-                contentDescription = AdsbText.spoken(aircraft) + ", last heard ${AdsbText.ago(aircraft.heardAgeS)}" +
+                contentDescription = AdsbText.spoken(aircraft) +
+                    (aircraft.flaggedLevel?.let { ", detection, ${it.name.lowercase()}: ${aircraft.detectionHeadline ?: "flagged"}" } ?: "") +
+                    ", last heard ${AdsbText.ago(aircraft.heardAgeS)}" +
                     if (selected) ", selected on the map" else ""
             },
         horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md),
@@ -443,6 +445,9 @@ private fun AdsbRow(aircraft: LiveAircraft, selected: Boolean, onClick: () -> Un
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
             )
             Text(AdsbText.rowDetail(aircraft), style = FlockTheme.typography.dataSmall, color = muted)
+            aircraft.detectionHeadline?.takeIf { aircraft.flaggedLevel != null }?.let {
+                Text(it, style = MaterialTheme.typography.labelSmall)
+            }
             when {
                 !aircraft.hasPosition ->
                     Text(AdsbText.NO_POSITION_ROW, style = MaterialTheme.typography.labelSmall, color = muted)
@@ -457,6 +462,9 @@ private fun AdsbRow(aircraft: LiveAircraft, selected: Boolean, onClick: () -> Un
                 selected -> Text("Selected on the map", style = MaterialTheme.typography.labelSmall)
             }
         }
-        Text(AdsbText.ago(aircraft.heardAgeS), style = FlockTheme.typography.dataSmall, color = muted)
+        Column(horizontalAlignment = Alignment.End) {
+            aircraft.flaggedLevel?.let { com.flockyou.ui.components.ThreatBadge(it, compact = true) }
+            Text(AdsbText.ago(aircraft.heardAgeS), style = FlockTheme.typography.dataSmall, color = muted)
+        }
     }
 }

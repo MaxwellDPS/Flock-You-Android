@@ -30,7 +30,9 @@ class RouteTest {
         "protection", "automation", "background_scanning", "developer", "esp_sniffer", "aircraft_receiver",
         "alert_customization",
         // Drones map
-        "drones"
+        "drones",
+        // Aircraft watch lists (ADS-B phase 4)
+        "aircraft_watch_list"
     )
 
     /** Routes in scripts/capture_screenshots.sh (SCREENS map), kept in sync below. */
@@ -134,7 +136,7 @@ class RouteTest {
 
     @Test
     fun `objects lists every argument-less destination with Phase 2 and 3 routes appended`() {
-        assertEquals(44, Route.objects.size)
+        assertEquals(45, Route.objects.size)
         assertEquals(
             listOf(
                 Route.Home, Route.Detections, Route.Cellular, Route.Flipper,
@@ -145,9 +147,10 @@ class RouteTest {
         assertEquals(
             listOf(
                 Route.Protection, Route.Automation, Route.BackgroundScanning, Route.Developer,
-                Route.EspSniffer, Route.AdsbReceiver, Route.AlertCustomization, Route.Drones
+                Route.EspSniffer, Route.AdsbReceiver, Route.AlertCustomization, Route.Drones,
+                Route.AdsbWatchList
             ),
-            Route.objects.takeLast(8)
+            Route.objects.takeLast(9)
         )
         assertEquals(Route.Main, Route.objects.first())
         assertEquals(Route.TestMode, Route.objects[26])

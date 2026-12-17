@@ -131,7 +131,10 @@ enum class ProtectionPreset(
         ESSENTIAL -> setOf(
             RfPattern.JAMMER,           // Critical: RF jammer detection
             RfPattern.DRONE,            // Critical: Surveillance drone detection
-            RfPattern.SUBGHZ_REPLAY     // Attack evidence: a captured remote code replayed
+            RfPattern.SUBGHZ_REPLAY,    // Attack evidence: a captured remote code replayed
+            // A list the user imported on purpose: honour it in every preset (the ADS-B
+            // receiver itself stays off by default and in every preset)
+            RfPattern.AIRCRAFT_WATCH_LIST
         )
         BALANCED -> RfPattern.values().filter { it.defaultEnabled }.toSet()
         PARANOID -> RfPattern.values().toSet()

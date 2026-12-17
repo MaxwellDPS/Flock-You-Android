@@ -34,6 +34,9 @@ const val LABEL_MAC_ADDRESS = "MAC address"
 /** Label of the macAddress column for a raw-frame / sniffer-board row key (DetectionAddress.isSyntheticKey). */
 const val LABEL_SOURCE_KEY = "Source key"
 
+/** Label of the macAddress column for a surveillance-aircraft row (DetectionAddress.AIRCRAFT_ROW_PREFIX). */
+const val LABEL_AIRCRAFT_ADDRESS = "Aircraft address (ICAO)"
+
 /** Label of the macAddress column for an internal UUID (cellular anomaly id); advanced mode only. */
 const val LABEL_INTERNAL_ID = "Internal id"
 
@@ -51,6 +54,7 @@ fun isInternalId(value: String?): Boolean = value != null && UUID_SHAPE.matches(
 fun detectionAddressLabel(value: String?): String? {
     val v = value.meaningful() ?: return null
     return when {
+        DetectionAddress.aircraftIcaoOrNull(v) != null -> LABEL_AIRCRAFT_ADDRESS
         DetectionAddress.isSyntheticKey(v) -> LABEL_SOURCE_KEY
         isInternalId(v) -> LABEL_INTERNAL_ID
         DetectionAddress.isDeviceAddress(v) -> LABEL_MAC_ADDRESS
@@ -107,6 +111,9 @@ fun detectionIdentityFields(detection: Detection, includeInternal: Boolean = fal
         mac == null -> Unit
         UUID_SHAPE.matches(mac) ->
             if (includeInternal) add(DetectionField(LABEL_INTERNAL_ID, mac, monospace = true, primary = false))
+        // Aircraft row key: the aircraft's own address, shown without the prefix
+        DetectionAddress.aircraftIcaoOrNull(mac) != null ->
+            add(DetectionField(LABEL_AIRCRAFT_ADDRESS, DetectionAddress.aircraftIcaoOrNull(mac)!!, monospace = true))
         // Raw-frame / sniffer-board row key: never an address, so never offered to the OUI lookup
         DetectionAddress.isSyntheticKey(mac) -> add(DetectionField(LABEL_SOURCE_KEY, mac, monospace = true))
         DetectionAddress.isDeviceAddress(mac) && protocol.hasMacAddress() ->

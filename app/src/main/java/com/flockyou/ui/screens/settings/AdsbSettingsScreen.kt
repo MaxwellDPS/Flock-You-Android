@@ -14,6 +14,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Flight
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Map
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Usb
 import androidx.compose.material3.Button
@@ -64,8 +65,14 @@ import com.flockyou.ui.theme.FlockYouTheme
  * (the caller registers the route, the hub decides on the row).
  */
 @Composable
-fun AdsbSettingsScreen(onNavigateBack: () -> Unit, viewModel: AdsbViewModel = hiltViewModel()) {
+fun AdsbSettingsScreen(
+    onNavigateBack: () -> Unit,
+    onOpenWatchLists: () -> Unit = {},
+    viewModel: AdsbViewModel = hiltViewModel(),
+    packsViewModel: com.flockyou.ui.screens.SignaturePacksViewModel = hiltViewModel(),
+) {
     val ui by viewModel.ui.collectAsStateWithLifecycle()
+    val packs by packsViewModel.state.collectAsStateWithLifecycle()
     AdsbSettingsContent(
         ui = ui,
         onNavigateBack = onNavigateBack,
@@ -75,6 +82,8 @@ fun AdsbSettingsScreen(onNavigateBack: () -> Unit, viewModel: AdsbViewModel = hi
         onRangeLimitChange = viewModel::setRangeLimitEnabled,
         onRangeKmChange = viewModel::setRangeLimitKm,
         onRetry = viewModel::retry,
+        watchListSummary = watchListSummary(packs),
+        onOpenWatchLists = onOpenWatchLists,
         onAllowUsb = viewModel::allowUsb
     )
 }
@@ -92,6 +101,9 @@ internal fun AdsbSettingsContent(
     onRetry: () -> Unit,
     /** Opens the Android USB permission dialog; only ever from this button, never at composition. */
     onAllowUsb: () -> Unit = {},
+    /** "2 lists · 424 aircraft" / "None imported"; null hides the row (previews). */
+    watchListSummary: String? = null,
+    onOpenWatchLists: () -> Unit = {},
 ) {
     val settings = ui.settings
     val spacing = FlockTheme.spacing
@@ -133,11 +145,23 @@ internal fun AdsbSettingsContent(
                     }
                 }
             }
+            if (watchListSummary != null) {
+                item(key = "watch_lists", contentType = "group") {
+                    SettingsGroup(title = "Surveillance aircraft") {
+                        com.flockyou.ui.components.SettingsNavRow(
+                            title = "Watch lists",
+                            subtitle = watchListSummary,
+                            icon = Icons.Default.Shield,
+                            onClick = onOpenWatchLists
+                        )
+                    }
+                }
+            }
             item(key = "map", contentType = "group") {
                 SettingsGroup(title = "Map") {
                     SwitchRow(
                         title = "Show aircraft on map",
-                        subtitle = "Draws every aircraft heard on the Map tab. Aircraft are not saved to your detections.",
+                        subtitle = "Draws every aircraft heard on the Map tab. Aircraft are not saved to your detections unless one is flagged.",
                         icon = Icons.Default.Map,
                         checked = settings.showOnMap,
                         onCheckedChange = onShowOnMapChange
