@@ -152,6 +152,12 @@ class FlipperDetectionAdapter {
             "protocol_name" to detection.protocolName
         )
         if (detection.durationMs > 0) metadata["duration_ms"] = detection.durationMs.toString()
+        // The transmitter's identity hash (never its code), read back by the scanning service
+        // for recurrence (service/SubGhzIdentityRecurrence.kt)
+        FlipperSubGhzClassifier.rowIdentity(detection)?.let {
+            metadata[SubGhzIdentityFields.KEY_IDENTITY] = it.hex
+            metadata[SubGhzIdentityFields.KEY_FLAGS] = it.flags.toString()
+        }
 
         val detectionId = UUID.randomUUID().toString()
         crossDomainCorrelator.registerRfDetection(

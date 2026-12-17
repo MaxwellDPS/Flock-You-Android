@@ -162,6 +162,7 @@ enum class DetectionMethod(val displayName: String, val description: String) {
     // RF_HIDDEN_TRANSMITTER above are what these were stored as before; kept for stored rows.
     RF_SUBGHZ_SIGNAL("Sub-GHz Signal", "Sub-GHz transmission received by the Flipper Zero"),
     RF_SUBGHZ_REPLAY("Sub-GHz Code Repeated", "The same decoded sub-GHz code arrived in several separate transmissions within a minute"),
+    RF_SUBGHZ_FOLLOWING("Sub-GHz Transmitter Following", "The same decoded sub-GHz transmitter (remote, sensor) was received at three or more of your places"),
     IR_SIGNAL("Infrared Signal", "Infrared remote-control signal decoded by the Flipper Zero"),
     // Ultrasonic detection methods
     ULTRASONIC_TRACKING_BEACON("Coded Ultrasonic Signal", "Several inaudible tones that alternate, sweep or sound together"),

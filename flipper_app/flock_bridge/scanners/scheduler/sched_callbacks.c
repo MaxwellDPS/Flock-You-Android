@@ -22,6 +22,7 @@
 void scheduler_subghz_callback_impl(
     const FlockSubGhzDetection* detection,
     SubGhzSignalType signal_type,
+    const FlockSubGhzIdentity* identity,
     void* context) {
 
     DetectionScheduler* scheduler = context;
@@ -33,7 +34,7 @@ void scheduler_subghz_callback_impl(
 
     if (scheduler->config.subghz_callback) {
         scheduler->config.subghz_callback(
-            detection, (uint8_t)signal_type, scheduler->config.callback_context);
+            detection, (uint8_t)signal_type, identity, scheduler->config.callback_context);
     }
 
     FURI_LOG_I(TAG, "Sub-GHz detection: %s @ %lu Hz (type: %d)",
@@ -225,7 +226,8 @@ static void scheduler_handle_ext_subghz_signal(
     };
     strncpy(detection.protocol_name, "EXT RAW", sizeof(detection.protocol_name) - 1);
 
-    scheduler_subghz_callback_impl(&detection, SubGhzSignalUnknown, scheduler);
+    // Raw capture: nothing decoded, so no identity
+    scheduler_subghz_callback_impl(&detection, SubGhzSignalUnknown, NULL, scheduler);
 }
 
 void scheduler_external_radio_callback(

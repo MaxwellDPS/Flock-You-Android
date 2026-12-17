@@ -115,15 +115,23 @@ internal object FlipperSubGhzClassifier {
                     )
                 )
             }
-            SubGhzKind.DECODED -> SubGhzAssessment(
-                kind = SubGhzKind.DECODED,
-                method = DetectionMethod.RF_SUBGHZ_SIGNAL,
-                deviceType = DeviceType.RF_ANOMALY,
-                threatLevel = ThreatLevel.LOW,
-                deviceName = "$protocol @ $freq",
-                rowKey = decodedKey(d),
-                reasons = listOf("Decoded as $protocol")
-            )
+            SubGhzKind.DECODED -> {
+                val identity = rowIdentity(d)
+                SubGhzAssessment(
+                    kind = SubGhzKind.DECODED,
+                    method = DetectionMethod.RF_SUBGHZ_SIGNAL,
+                    deviceType = DeviceType.RF_ANOMALY,
+                    threatLevel = ThreatLevel.LOW,
+                    // The short tag only tells two transmitters of one protocol apart in the list
+                    deviceName = if (identity != null) "$protocol @ $freq (device ${identity.hex.take(6)})"
+                    else "$protocol @ $freq",
+                    rowKey = decodedKey(d),
+                    reasons = listOfNotNull(
+                        "Decoded as $protocol",
+                        identity?.let { "Transmitter recognised by a hash of its ${it.basis}" }
+                    )
+                )
+            }
             SubGhzKind.UNIDENTIFIED -> {
                 val strong = d.rssi > STRONG_UNIDENTIFIED_RSSI_DBM && isShortRangeDeviceBand(d.frequency)
                 SubGhzAssessment(
@@ -142,10 +150,35 @@ internal object FlipperSubGhzClassifier {
         }
     }
 
-    /** Numbered protocols keep the key their rows have always had; named ones get the name. */
-    private fun decodedKey(d: FlipperSubGhzDetection): String =
-        if (d.protocolId != SubGhzProtocols.UNKNOWN) "subghz_${d.frequency}_${d.protocolId}"
+    /** Tyre sensor frames: their IDs are tracked by the TPMS monitor (detection/tpms), not here. */
+    fun isTpms(d: FlipperSubGhzDetection): Boolean =
+        d.protocolId == SubGhzProtocols.TPMS || d.protocolName.startsWith("TPMS", ignoreCase = true)
+
+    /**
+     * The identity a record's row is keyed by, or null. Not for tyre sensors: every passing
+     * car would get four rows, and the TPMS monitor already aggregates and scores them.
+     */
+    fun rowIdentity(d: FlipperSubGhzDetection): SubGhzIdentity? = d.identity?.takeIf { !isTpms(d) }
+
+    /**
+     * Row key of an identified transmitter. The hash comes first: the fallback matching looks
+     * at the start of this field, so two transmitters must not share a prefix
+     * (as TpmsDetectionFactory.followingKey).
+     */
+    fun identityKey(identity: SubGhzIdentity): String = "${identity.hex}$IDENTITY_KEY_SUFFIX"
+
+    const val IDENTITY_KEY_SUFFIX = "_subghz_id"
+
+    /**
+     * One row per identified transmitter. Without an identity (older firmware, or a frame with
+     * no stable part): numbered protocols keep the key their rows have always had; named ones
+     * get the name.
+     */
+    private fun decodedKey(d: FlipperSubGhzDetection): String {
+        rowIdentity(d)?.let { return identityKey(it) }
+        return if (d.protocolId != SubGhzProtocols.UNKNOWN) "subghz_${d.frequency}_${d.protocolId}"
         else "subghz_${d.frequency}_" + d.protocolName.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_')
+    }
 
     /** Inside one of the short-range-device bands the tracker table lists (315 / 433 / 868 / 915 MHz). */
     fun isShortRangeDeviceBand(frequencyHz: Long): Boolean =

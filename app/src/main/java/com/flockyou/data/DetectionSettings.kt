@@ -166,7 +166,8 @@ enum class RfPattern(val displayName: String, val description: String, val defau
     HIDDEN_TRANSMITTER("Infrared Signals (Flipper)", "Stores infrared remote-control signals decoded by a Flipper Zero", true),
     TPMS_FOLLOWING("Vehicle Following (TPMS)", "Flags a vehicle whose tyre pressure sensor ID keeps reappearing along your route (needs Flipper Zero)", true),
     INTERFERENCE("WiFi Environment Change", "Flags a sudden change in the number or strength of nearby WiFi networks", false),
-    SUBGHZ_SIGNAL("Sub-GHz Signals (Flipper)", "Stores sub-GHz transmissions decoded by a Flipper Zero: remotes, sensors, repeated codes and undecoded carriers", true)
+    SUBGHZ_SIGNAL("Sub-GHz Signals (Flipper)", "Stores sub-GHz transmissions decoded by a Flipper Zero: remotes, sensors, repeated codes and undecoded carriers", true),
+    SUBGHZ_FOLLOWING("Sub-GHz Transmitter Following (Flipper)", "Flags a decoded remote or sensor that a Flipper Zero received at three or more of your places. A transmitter you carry yourself gives the same pattern", true)
 }
 
 /**

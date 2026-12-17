@@ -55,6 +55,7 @@ data class CorrelatedThreat(
             CorrelationType.TRACKER_NETWORK -> "Network of tracking devices detected"
             CorrelationType.TIMING_CORRELATION -> "Synchronized surveillance activity"
             CorrelationType.SPATIAL_CLUSTERING -> "Concentrated surveillance zone"
+            CorrelationType.BROADBAND_JAMMING -> "Jamming indicators on several radio bands"
         }
 
     /**
@@ -150,6 +151,17 @@ enum class CorrelationType(
         description = "High concentration of surveillance devices in a small area. " +
                 "This location appears to be a surveillance hotspot.",
         severityMultiplier = 1.3f
+    ),
+
+    /**
+     * Jamming indicators from unrelated receivers (Flipper sub-GHz, WiFi, GNSS) close together
+     * in time (BroadbandJammingRule). Last on purpose: the ordinal is the notification id.
+     */
+    BROADBAND_JAMMING(
+        displayName = "Broadband Jamming",
+        description = "Jamming indicators on several unrelated radio bands at the same time. " +
+                "Together they fit one wideband interference source nearby.",
+        severityMultiplier = 2.0f
     )
 }
 

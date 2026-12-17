@@ -621,6 +621,7 @@ class ScanningService : Service() {
                         // The stored WiFi place rows were deleted with the detections by the
                         // sender (DetectionRepository.deleteAllDetections); drop the memory copy
                         clearWifiPlaceSightings(rows = false)
+                        SubGhzIdentityMemory.ledger.clear() // places of sub-GHz transmitters
                         com.flockyou.surface.SurfaceUpdater.onHistoryCleared(applicationContext)
                         broadcastLastDetection()
                         broadcastStateToClients()
