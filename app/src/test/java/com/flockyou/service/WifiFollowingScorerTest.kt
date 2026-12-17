@@ -123,38 +123,6 @@ class WifiFollowingScorerTest {
         assertFalse(WifiFollowingScorer.carHotspotPersists(car))
         assertTrue(WifiFollowingScorer.carHotspotPersists(back))
     }
-}
-
-class KeyedCooldownTest {
-
-    @Test
-    fun `cooldown is per key`() {
-        val cooldown = KeyedCooldown<Pair<String, String>>(cooldownMs = 60_000L)
-        assertTrue(cooldown.tryAcquire("FOLLOWING" to "AA:AA:AA:AA:AA:01", 0L))
-        // A second following network is not swallowed by the first one's cooldown
-        assertTrue(cooldown.tryAcquire("FOLLOWING" to "AA:AA:AA:AA:AA:02", 1_000L))
-        // Nor is another anomaly type for the same BSSID
-        assertTrue(cooldown.tryAcquire("EVIL_TWIN" to "AA:AA:AA:AA:AA:01", 2_000L))
-        // The same key is held for the cooldown
-        assertFalse(cooldown.tryAcquire("FOLLOWING" to "AA:AA:AA:AA:AA:01", 59_999L))
-        assertTrue(cooldown.tryAcquire("FOLLOWING" to "AA:AA:AA:AA:AA:01", 60_000L))
-    }
-
-    @Test
-    fun `key count stays bounded`() {
-        val cooldown = KeyedCooldown<Int>(cooldownMs = 60_000L, maxKeys = 10)
-        repeat(100) { assertTrue(cooldown.tryAcquire(it, it.toLong())) }
-        assertTrue(cooldown.size() <= 10)
-        // The newest key is kept
-        assertFalse(cooldown.tryAcquire(99, 100L))
-    }
-
-    @Test
-    fun `clock going backwards does not hold a key forever`() {
-        val cooldown = KeyedCooldown<String>(cooldownMs = 60_000L)
-        assertTrue(cooldown.tryAcquire("k", 1_000_000L))
-        assertTrue(cooldown.tryAcquire("k", 10L))
-    }
 
     // ==================== Reappearance, separation, path ====================
 
@@ -216,5 +184,37 @@ class KeyedCooldownTest {
         assertTrue(analysis.reappearedElsewhere)
         assertEquals(5560.0, analysis.maxSeparationMeters, 60.0)
         assertTrue(analysis.riskIndicators.isNotEmpty())
+    }
+}
+
+class KeyedCooldownTest {
+
+    @Test
+    fun `cooldown is per key`() {
+        val cooldown = KeyedCooldown<Pair<String, String>>(cooldownMs = 60_000L)
+        assertTrue(cooldown.tryAcquire("FOLLOWING" to "AA:AA:AA:AA:AA:01", 0L))
+        // A second following network is not swallowed by the first one's cooldown
+        assertTrue(cooldown.tryAcquire("FOLLOWING" to "AA:AA:AA:AA:AA:02", 1_000L))
+        // Nor is another anomaly type for the same BSSID
+        assertTrue(cooldown.tryAcquire("EVIL_TWIN" to "AA:AA:AA:AA:AA:01", 2_000L))
+        // The same key is held for the cooldown
+        assertFalse(cooldown.tryAcquire("FOLLOWING" to "AA:AA:AA:AA:AA:01", 59_999L))
+        assertTrue(cooldown.tryAcquire("FOLLOWING" to "AA:AA:AA:AA:AA:01", 60_000L))
+    }
+
+    @Test
+    fun `key count stays bounded`() {
+        val cooldown = KeyedCooldown<Int>(cooldownMs = 60_000L, maxKeys = 10)
+        repeat(100) { assertTrue(cooldown.tryAcquire(it, it.toLong())) }
+        assertTrue(cooldown.size() <= 10)
+        // The newest key is kept
+        assertFalse(cooldown.tryAcquire(99, 100L))
+    }
+
+    @Test
+    fun `clock going backwards does not hold a key forever`() {
+        val cooldown = KeyedCooldown<String>(cooldownMs = 60_000L)
+        assertTrue(cooldown.tryAcquire("k", 1_000_000L))
+        assertTrue(cooldown.tryAcquire("k", 10L))
     }
 }
