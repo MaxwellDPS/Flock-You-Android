@@ -252,7 +252,8 @@ private fun SensorContent(
             onUpdateMinTerrestrialSignal = viewModel::updateSatelliteMinTerrestrialSignal,
             onUpdateRapidSwitchWindow = viewModel::updateSatelliteRapidSwitchWindow,
             onUpdateRapidSwitchCount = viewModel::updateSatelliteRapidSwitchCount,
-            showMasterSwitch = false
+            showMasterSwitch = false,
+            onSetServiceExpected = viewModel::setSatelliteServiceExpected
         )
         ProtectionSensors.BLE -> BleSettingsContent(
             settings = settings,

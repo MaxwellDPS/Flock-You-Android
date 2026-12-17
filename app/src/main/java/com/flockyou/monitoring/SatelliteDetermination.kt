@@ -10,6 +10,7 @@ import com.flockyou.monitoring.SatelliteMonitor.SatelliteCellInfo
 import com.flockyou.monitoring.SatelliteMonitor.SatelliteConnectionEvent
 import com.flockyou.monitoring.SatelliteMonitor.SatelliteConnectionState
 import com.flockyou.monitoring.SatelliteMonitor.SatelliteConnectionType
+import com.flockyou.monitoring.SatelliteMonitor.SatelliteEvidence
 import com.flockyou.monitoring.SatelliteMonitor.SatelliteProvider
 
 // Pure parts of SatelliteMonitor: the terrestrial signal baseline, the connection state
@@ -127,8 +128,25 @@ internal object SatelliteDetermination {
         val radioTechnology: Int? = null,
         /** SatelliteManager reports a live modem satellite link (system / OEM installs only). */
         val modemLinkActive: Boolean = false,
-        /** Connection type to use when only the modem link says "on satellite". */
+        /** Connection type to use when only the modem link or the session signal says "on satellite". */
         val modemSessionType: SatelliteConnectionType = SatelliteConnectionType.GENERIC_NTN,
+        /**
+         * A network with NetworkCapabilities.TRANSPORT_SATELLITE exists (Android 15+, any
+         * install; see [SatelliteTransportWatcher]).
+         */
+        val satelliteTransportActive: Boolean = false,
+        /**
+         * Android reports the satellite radio switched on (public enabled-state listener,
+         * Android 16+) and no modem-state callback gives the precise link state. The phone is
+         * in a satellite session; whether it has reached a satellite is not known from this.
+         */
+        val sessionEnabled: Boolean = false,
+        /** The user has satellite service ([SatelliteExpectation.serviceExpected]). */
+        val serviceExpected: Boolean = false,
+        /** The serving network is the SIM's own carrier ([SatelliteClassification.isHomeCarrier]). */
+        val homeCarrier: Boolean = false,
+        /** Registered on 2G, where the network name is not authenticated. */
+        val legacyRadio: Boolean = false,
         val subscriptionId: Int? = null,
         val cellInfo: SatelliteCellInfo? = null,
         /** The platform said the satellite link is gone: clear even with no service at all. */
@@ -141,12 +159,14 @@ internal object SatelliteDetermination {
     data class Result(val state: SatelliteConnectionState, val transition: Transition)
 
     fun reduce(cur: SatelliteConnectionState, input: Input): Result {
-        // The modem link is authoritative when live: name / registration heuristics saying
+        // A platform signal (modem link, satellite radio switched on, satellite network
+        // transport) is authoritative while live: name / registration heuristics saying
         // "not satellite" must not clear the state (and make it flap) meanwhile.
-        val type = if (input.connectionType == SatelliteConnectionType.NONE && input.modemLinkActive) {
-            input.modemSessionType
-        } else {
-            input.connectionType
+        val type = when {
+            input.connectionType != SatelliteConnectionType.NONE -> input.connectionType
+            input.modemLinkActive || input.sessionEnabled -> input.modemSessionType
+            input.satelliteTransportActive -> SatelliteConnectionType.GENERIC_NTN
+            else -> SatelliteConnectionType.NONE
         }
 
         if (type == SatelliteConnectionType.NONE) {
@@ -164,7 +184,20 @@ internal object SatelliteDetermination {
         val provider = SatelliteClassification.classifyProvider(
             type, input.networkName, input.simOperatorName, input.plmn
         )
-        val platformConfirmed = input.ntnFlag == true || input.modemLinkActive
+        // Every independent source that says "satellite" right now
+        val evidence = buildSet<SatelliteEvidence> {
+            if (input.ntnFlag == true) add(SatelliteEvidence.REGISTRATION_FLAG)
+            if (input.modemLinkActive) add(SatelliteEvidence.MODEM_STATE)
+            if (input.satelliteTransportActive) add(SatelliteEvidence.NETWORK_TRANSPORT)
+            if (input.sessionEnabled) add(SatelliteEvidence.SESSION_ENABLED)
+            if (input.connectionType != SatelliteConnectionType.NONE && input.ntnFlag != true) {
+                add(SatelliteEvidence.NETWORK_NAME)
+            }
+        }
+        val platformConfirmed = evidence.any { it != SatelliteEvidence.NETWORK_NAME }
+        val expected = SatelliteExpectation.linkExpected(
+            input.serviceExpected, platformConfirmed, input.homeCarrier, input.legacyRadio
+        )
         val cellInfo = input.cellInfo
 
         if (cur.isConnected) {
@@ -176,6 +209,8 @@ internal object SatelliteDetermination {
                     radioTechnology = input.radioTechnology ?: cur.radioTechnology,
                     provider = provider,
                     platformConfirmed = platformConfirmed,
+                    evidence = evidence,
+                    expectedService = expected,
                     subscriptionId = input.subscriptionId ?: cur.subscriptionId,
                     nrarfcn = cellInfo?.nrarfcn ?: cur.nrarfcn,
                     ntnSignalStrength = cellInfo?.signalStrength ?: cur.ntnSignalStrength,
@@ -196,6 +231,8 @@ internal object SatelliteDetermination {
                 signalStrength = null,
                 provider = provider,
                 platformConfirmed = platformConfirmed,
+                evidence = evidence,
+                expectedService = expected,
                 subscriptionId = input.subscriptionId,
                 nrarfcn = cellInfo?.nrarfcn,
                 ntnSignalStrength = cellInfo?.signalStrength,
@@ -233,6 +270,18 @@ internal object SatelliteAnomalyRules {
      *
      * @param baseline terrestrial signal record of the subscription that went to satellite
      * @param recent connection events inside the rapid-switching window, this one included
+     *
+     * Detection-lowering when [SatelliteConnectionState.expectedService] is set (the user has
+     * satellite service AND this link is platform-confirmed or on the SIM's own carrier; the
+     * full argument is on [SatelliteExpectation]):
+     *  - UNEXPECTED_SATELLITE_CONNECTION is LOW instead of MEDIUM. A usable terrestrial sample
+     *    seconds before a switch is what a manual satellite session or the edge of coverage
+     *    looks like on a phone with the service. It is still raised and stored.
+     *  - The UNVERIFIED_HOME_CARRIER form of UNKNOWN_SATELLITE_NETWORK (MEDIUM, "your
+     *    carrier's name says satellite, Android cannot confirm") is not raised: what it
+     *    reports is the user's stated service on a name that cannot be forged on 4G/5G.
+     * Unchanged by the expectation: unknown non-home networks (HIGH), satellite out of steady
+     * strong coverage, rapid switching, the band mismatch and FORCED_TO_SATELLITE.
      */
     fun onConnection(
         state: SatelliteConnectionState,
@@ -255,11 +304,14 @@ internal object SatelliteAnomalyRules {
                     "satelliteNetwork" to network,
                     "connectionType" to state.connectionType.name,
                     "provider" to state.provider.name,
-                    SatelliteAnomalyKeys.PLATFORM_CONFIRMED to state.platformConfirmed
+                    SatelliteAnomalyKeys.PLATFORM_CONFIRMED to state.platformConfirmed,
+                    SatelliteAnomalyKeys.EXPECTED_SERVICE to state.expectedService,
+                    "identifiedBy" to state.evidence.joinToString(", ") { it.name }
                 ),
-                recommendations = listOf(
+                recommendations = listOfNotNull(
                     "Your device is now using a satellite connection instead of terrestrial cellular",
-                    "This is normal in areas with poor cellular coverage"
+                    "This is normal in areas with poor cellular coverage",
+                    "Matches the satellite service you said your carrier or phone has".takeIf { state.expectedService }
                 )
             )
         )
@@ -272,15 +324,17 @@ internal object SatelliteAnomalyRules {
                 SatelliteAnomalyKeys.TIME_SINCE_TERRESTRIAL_MS to lastGoodAgeMs,
                 "satelliteNetwork" to network,
                 "connectionType" to state.connectionType.name,
-                SatelliteAnomalyKeys.PLATFORM_CONFIRMED to state.platformConfirmed
+                SatelliteAnomalyKeys.PLATFORM_CONFIRMED to state.platformConfirmed,
+                SatelliteAnomalyKeys.EXPECTED_SERVICE to state.expectedService
             )
             add(
                 SatelliteAnomaly(
                     type = SatelliteAnomalyType.UNEXPECTED_SATELLITE_CONNECTION,
-                    severity = AnomalySeverity.MEDIUM,
+                    severity = if (state.expectedService) AnomalySeverity.LOW else AnomalySeverity.MEDIUM,
                     timestamp = nowMs,
                     description = "Switched to satellite ($network) ${lastGoodAgeMs / 1000} s after a usable " +
-                        "terrestrial signal ($lastGoodDbm dBm)",
+                        "terrestrial signal ($lastGoodDbm dBm)" +
+                        if (state.expectedService) "; this is the satellite service you said you have" else "",
                     technicalDetails = terrestrialDetails,
                     recommendations = listOf(
                         "A phone normally leaves terrestrial service only after the signal is lost",
@@ -329,7 +383,7 @@ internal object SatelliteAnomalyRules {
                     )
                 )
             )
-            SatelliteClassification.UnknownNetworkVerdict.UNVERIFIED_HOME_CARRIER -> add(
+            SatelliteClassification.UnknownNetworkVerdict.UNVERIFIED_HOME_CARRIER -> if (!state.expectedService) add(
                 SatelliteAnomaly(
                     type = SatelliteAnomalyType.UNKNOWN_SATELLITE_NETWORK,
                     severity = AnomalySeverity.MEDIUM,

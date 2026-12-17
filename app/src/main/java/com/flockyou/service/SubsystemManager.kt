@@ -358,6 +358,11 @@ internal fun ScanningService.startSatelliteMonitoring() {
         }
     }
 
+    // What the other detectors know around a satellite attach (forced-to-satellite
+    // correlation), and the user's "I have satellite service" choice
+    satelliteMonitor?.forcedEvidenceProvider = { attachWallMs -> collectForcedSatelliteEvidence(attachWallMs) }
+    satelliteMonitor?.setServiceExpected(currentDetectionSettings.satelliteServiceExpected)
+
     // Collectors are subscribed - now start the monitor
     satelliteMonitor?.startMonitoring()
 }

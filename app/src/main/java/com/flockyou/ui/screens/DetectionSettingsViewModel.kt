@@ -121,6 +121,10 @@ class DetectionSettingsViewModel @Inject constructor(
     }
     
     /** Modem diagnostics (Shannon); the cellular content shows the switch only where it can exist. */
+    fun setSatelliteServiceExpected(expected: Boolean) {
+        viewModelScope.launch { repository.setSatelliteServiceExpected(expected) }
+    }
+
     fun setShannonDiagnosticsEnabled(enabled: Boolean) {
         viewModelScope.launch { repository.setShannonDiagnosticsEnabled(enabled) }
     }

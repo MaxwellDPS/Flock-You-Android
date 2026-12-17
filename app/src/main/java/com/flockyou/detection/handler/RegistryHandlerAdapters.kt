@@ -262,7 +262,8 @@ class SatelliteRegistryHandler @Inject constructor(
         DetectionMethod.SAT_UNEXPECTED_CONNECTION,
         DetectionMethod.SAT_FORCED_HANDOFF,
         DetectionMethod.SAT_SUSPICIOUS_NTN,
-        DetectionMethod.SAT_DOWNGRADE
+        DetectionMethod.SAT_DOWNGRADE,
+        DetectionMethod.SAT_FORCED_FALLBACK
     )
 
     override val displayName: String = "Satellite Detection Handler"

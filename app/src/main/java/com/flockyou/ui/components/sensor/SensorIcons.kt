@@ -247,6 +247,7 @@ fun SatelliteMonitor.SatelliteAnomalyType.icon(): ImageVector = when (this) {
     SatelliteMonitor.SatelliteAnomalyType.UNKNOWN_SATELLITE_NETWORK -> Icons.Filled.SatelliteAlt
     SatelliteMonitor.SatelliteAnomalyType.RAPID_SATELLITE_SWITCHING -> Icons.Filled.Psychology
     SatelliteMonitor.SatelliteAnomalyType.NRARFCN_NTN_BAND_INVALID -> Icons.Filled.SignalCellular4Bar
+    SatelliteMonitor.SatelliteAnomalyType.FORCED_TO_SATELLITE -> Icons.Filled.Warning
 }
 
 /** Satellite anomaly severity: the same distinct glyph per level as [com.flockyou.data.model.ThreatLevel]. */

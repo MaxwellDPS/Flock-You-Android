@@ -225,7 +225,8 @@ internal fun satelliteAnomalyCategory(type: SatelliteAnomalyType): SatelliteAnom
     SatelliteAnomalyType.RAPID_SATELLITE_SWITCHING -> SatelliteAnomalyCategory.CONNECTION
 
     SatelliteAnomalyType.UNEXPECTED_SATELLITE_CONNECTION,
-    SatelliteAnomalyType.SATELLITE_IN_COVERED_AREA -> SatelliteAnomalyCategory.COVERAGE
+    SatelliteAnomalyType.SATELLITE_IN_COVERED_AREA,
+    SatelliteAnomalyType.FORCED_TO_SATELLITE -> SatelliteAnomalyCategory.COVERAGE
 
     SatelliteAnomalyType.UNKNOWN_SATELLITE_NETWORK,
     SatelliteAnomalyType.NRARFCN_NTN_BAND_INVALID -> SatelliteAnomalyCategory.NETWORK
@@ -238,4 +239,5 @@ internal fun satelliteAnomalyTypeLabel(type: SatelliteAnomalyType): String = whe
     SatelliteAnomalyType.SATELLITE_IN_COVERED_AREA -> "Satellite despite strong coverage"
     SatelliteAnomalyType.RAPID_SATELLITE_SWITCHING -> "Rapid switching"
     SatelliteAnomalyType.NRARFCN_NTN_BAND_INVALID -> "Satellite name on terrestrial band"
+    SatelliteAnomalyType.FORCED_TO_SATELLITE -> "Forced to satellite"
 }

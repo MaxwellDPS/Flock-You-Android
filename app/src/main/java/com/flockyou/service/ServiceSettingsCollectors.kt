@@ -221,6 +221,7 @@ internal fun ScanningService.startSettingsCollectors(isRestart: Boolean = false)
             // Satellite: thresholds first (the monitor is their only reader), then the master
             // switch, which starts / stops the monitor itself.
             satelliteMonitor?.applyThresholds(settings.satelliteThresholds)
+            satelliteMonitor?.setServiceExpected(settings.satelliteServiceExpected)
             if (isFirstEmission || previous.enableSatelliteDetection != settings.enableSatelliteDetection) {
                 stopSatelliteMonitoring()
                 startSatelliteMonitoring() // sets Disabled status itself when off

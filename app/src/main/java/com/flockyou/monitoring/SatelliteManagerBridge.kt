@@ -71,6 +71,13 @@ internal class SatelliteManagerBridge(
     val privilegedRegistrations: Int
         get() = synchronized(registrations) { registrations.count { it.privileged } }
 
+    /**
+     * Live registrations of the public Android 16 state-change listener, which needs no
+     * privileged permission and reports the satellite radio being switched on or off.
+     */
+    val publicRegistrations: Int
+        get() = synchronized(registrations) { registrations.count { !it.privileged } }
+
     fun hasSatellitePermission(): Boolean = try {
         context.checkSelfPermission(PERMISSION_SATELLITE_COMMUNICATION) ==
             PackageManager.PERMISSION_GRANTED

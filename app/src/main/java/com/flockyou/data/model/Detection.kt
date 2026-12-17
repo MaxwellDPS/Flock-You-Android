@@ -123,6 +123,7 @@ enum class DetectionMethod(val displayName: String, val description: String) {
     // Not produced: Android exposes no NTN link timing. Kept only for rows stored by older versions.
     SAT_TIMING_ANOMALY("Satellite Timing Anomaly", "Legacy record; satellite link timing is not measured"),
     SAT_DOWNGRADE("Satellite Despite Strong Coverage", "Switched to satellite out of steady, strong terrestrial coverage"),
+    SAT_FORCED_FALLBACK("Forced to Satellite", "Switched to satellite together with other detectors' evidence that terrestrial service was disrupted"),
     // WiFi rogue AP detection methods
     WIFI_EVIL_TWIN("Evil Twin AP", "Same SSID broadcast from multiple different MAC addresses"),
     WIFI_DEAUTH_ATTACK("Deauth Attack", "Deauthentication frames observed by a monitor-mode receiver"),

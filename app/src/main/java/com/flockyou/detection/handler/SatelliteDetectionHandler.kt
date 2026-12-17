@@ -19,6 +19,7 @@ import com.flockyou.monitoring.SatelliteMonitor.Companion.NTRadioTechnology
 import com.flockyou.monitoring.SatelliteMonitor.SatelliteAnomaly
 import com.flockyou.monitoring.SatelliteMonitor.SatelliteAnomalyType
 import com.flockyou.monitoring.SatelliteMonitor.SatelliteConnectionState
+import com.flockyou.monitoring.SatelliteMonitor.SatelliteEvidence
 import com.flockyou.monitoring.SatelliteMonitor.SatelliteProvider
 import kotlinx.coroutines.flow.first
 import java.util.UUID
@@ -39,6 +40,7 @@ import javax.inject.Singleton
  *  - UNKNOWN_SATELLITE_NETWORK -> UNKNOWN_SATELLITE_NETWORK -> SAT_SUSPICIOUS_NTN
  *  - NRARFCN_NTN_BAND_INVALID -> NTN_BAND_MISMATCH -> SAT_SUSPICIOUS_NTN
  *  - RAPID_SATELLITE_SWITCHING -> RAPID_SATELLITE_SWITCHING -> SAT_FORCED_HANDOFF
+ *  - FORCED_TO_SATELLITE -> FORCED_TO_SATELLITE -> SAT_FORCED_FALLBACK
  *  - SATELLITE_SWITCHOVER: informational, never stored
  */
 @Singleton
@@ -73,6 +75,7 @@ class SatelliteDetectionHandler @Inject constructor(
             SatelliteAnomalyType.UNKNOWN_SATELLITE_NETWORK -> SatellitePattern.UNKNOWN_SATELLITE_NETWORK
             SatelliteAnomalyType.RAPID_SATELLITE_SWITCHING -> SatellitePattern.RAPID_SATELLITE_SWITCHING
             SatelliteAnomalyType.NRARFCN_NTN_BAND_INVALID -> SatellitePattern.NTN_BAND_MISMATCH
+            SatelliteAnomalyType.FORCED_TO_SATELLITE -> SatellitePattern.FORCED_TO_SATELLITE
         }
 
         internal fun methodFor(type: SatelliteAnomalyType): DetectionMethod = when (type) {
@@ -82,6 +85,7 @@ class SatelliteDetectionHandler @Inject constructor(
             SatelliteAnomalyType.UNKNOWN_SATELLITE_NETWORK,
             SatelliteAnomalyType.NRARFCN_NTN_BAND_INVALID -> DetectionMethod.SAT_SUSPICIOUS_NTN
             SatelliteAnomalyType.RAPID_SATELLITE_SWITCHING -> DetectionMethod.SAT_FORCED_HANDOFF
+            SatelliteAnomalyType.FORCED_TO_SATELLITE -> DetectionMethod.SAT_FORCED_FALLBACK
         }
 
         internal fun titleFor(type: SatelliteAnomalyType): String = when (type) {
@@ -91,6 +95,7 @@ class SatelliteDetectionHandler @Inject constructor(
             SatelliteAnomalyType.UNKNOWN_SATELLITE_NETWORK -> "Unknown Satellite Network"
             SatelliteAnomalyType.RAPID_SATELLITE_SWITCHING -> "Rapid Satellite Switching"
             SatelliteAnomalyType.NRARFCN_NTN_BAND_INVALID -> "Satellite Name on Terrestrial Band"
+            SatelliteAnomalyType.FORCED_TO_SATELLITE -> "Forced to Satellite"
         }
 
         internal fun providerName(provider: SatelliteProvider): String = when (provider) {
@@ -135,8 +140,11 @@ class SatelliteDetectionHandler @Inject constructor(
             return null
         }
 
-        if (anomaly.severity == AnomalySeverity.INFO || anomaly.severity == AnomalySeverity.LOW) {
-            Log.d(TAG, "Anomaly severity too low: ${anomaly.severity}")
+        // LOW is stored: it is the level of an unexpected connection on the user's own
+        // expected service and of a forced-to-satellite finding with a single weak sign.
+        // (Nothing was raised at LOW before those existed.) Only INFO is not a detection.
+        if (anomaly.severity == AnomalySeverity.INFO) {
+            Log.d(TAG, "Informational anomaly, not stored: ${anomaly.type}")
             return null
         }
 
@@ -198,7 +206,13 @@ class SatelliteDetectionHandler @Inject constructor(
             put("detectionMethod", methodFor(anomaly.type).name)
             state.networkName?.takeIf { it.isNotBlank() }?.let { put("networkName", it) }
             put("confirmedByAndroid", state.platformConfirmed.toString())
-            put("identifiedBy", if (state.platformConfirmed) "Android registration / modem state" else "network name only")
+            put("identifiedBy", identifiedBy(state))
+            if (state.expectedService) put("expectedService", "user has satellite service; link confirmed by Android or on the SIM's own carrier")
+            (details[SatelliteAnomalyKeys.FORCED_SIGNS] as? Number)?.let { put("disruptionSignsOf3", it.toString()) }
+            (details[SatelliteAnomalyKeys.FORCED_CELLULAR] as? String)?.let { put("cellularAnomalyBefore", it) }
+            (details[SatelliteAnomalyKeys.FORCED_JAMMING] as? String)?.let { put("jammingReported", it) }
+            (details[SatelliteAnomalyKeys.FORCED_TRUSTED_CELLS] as? Number)?.toInt()?.takeIf { it > 0 }
+                ?.let { put("trustedCellsNearby", it.toString()) }
             terrestrialDbm?.let { put("lastTerrestrialSignalDbm", "$it dBm") }
             terrestrialAgeMs?.let { put("terrestrialSignalAgeSeconds", (it / 1000).toString()) }
             switchCount?.let { put("satelliteConnectionsInWindow", it.toString()) }
@@ -233,6 +247,24 @@ class SatelliteDetectionHandler @Inject constructor(
             riskIndicators = risks,
             timestamp = anomaly.timestamp
         )
+    }
+
+    /** Which sources identified the link, in words; never more than was observed. */
+    private fun identifiedBy(state: SatelliteConnectionState): String {
+        val sources = state.evidence.map {
+            when (it) {
+                SatelliteEvidence.NETWORK_NAME -> "network name"
+                SatelliteEvidence.REGISTRATION_FLAG -> "Android registration flag"
+                SatelliteEvidence.MODEM_STATE -> "satellite modem state"
+                SatelliteEvidence.NETWORK_TRANSPORT -> "Android satellite network transport"
+                SatelliteEvidence.SESSION_ENABLED -> "satellite radio switched on (link state not visible)"
+            }
+        }
+        return when {
+            sources.isNotEmpty() -> sources.joinToString(", ")
+            state.platformConfirmed -> "Android registration / modem state"
+            else -> "network name only"
+        }
     }
 
     private fun radioTechnologyName(radioTechnology: Int): String? = when (radioTechnology) {
@@ -334,6 +366,8 @@ class SatelliteDetectionHandler @Inject constructor(
             state.networkName?.let { put("networkName", it) }
             state.operatorName?.let { put("operator", it) }
             put("platformConfirmed", state.platformConfirmed)
+            if (state.evidence.isNotEmpty()) put("identifiedBy", state.evidence.map { it.name })
+            put("expectedService", state.expectedService)
             radioTechnologyName(state.radioTechnology)?.let { put("radioTechnology", it) }
             nrarfcnOf(anomaly, state)?.let { put("nrarfcn", it) }
             state.cellInfo?.ssRsrp?.let { put("ssRsrpDbm", it) }

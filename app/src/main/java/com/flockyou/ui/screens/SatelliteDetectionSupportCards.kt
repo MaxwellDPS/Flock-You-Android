@@ -1,7 +1,5 @@
 package com.flockyou.ui.screens
 
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.Public
@@ -9,15 +7,13 @@ import androidx.compose.material.icons.filled.SatelliteAlt
 import androidx.compose.material.icons.filled.SignalCellularAlt
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Modifier
-import com.flockyou.monitoring.SatelliteMonitor.SatelliteProvider
 import com.flockyou.ui.components.ExpandableSection
 import com.flockyou.ui.components.KeyValueRow
 import com.flockyou.ui.components.sensor.SensorExplainerCard
-import com.flockyou.ui.theme.FlockTheme
 
 /** "What this sensor watches" for Satellite + GNSS, with the list of checks. */
 @Composable
@@ -31,14 +27,15 @@ internal fun SatelliteExplainer(title: String = "What this sensor watches") {
             Icons.Filled.SwapHoriz to "Flags repeated switching to satellite",
             Icons.Filled.Public to "Flags satellite network names it cannot match to a known provider",
             Icons.Filled.SignalCellularAlt to "Alerts on satellite use where the mobile network is good",
-            Icons.Filled.Tune to "Flags a satellite network name on a terrestrial 5G frequency"
+            Icons.Filled.Tune to "Flags a satellite network name on a terrestrial 5G frequency",
+            Icons.Filled.Warning to "Compares a switch to satellite with cellular anomalies, reported jamming and known mobile cells"
         )
     )
 }
 
 /**
- * Which phones support which satellite service (static), with this phone's own result. Collapsed in simple
- * mode, expanded in advanced mode.
+ * What this phone itself declares about satellite support. No list of phone models or services is shown: nothing
+ * on the device can verify one. Collapsed in simple mode, expanded in advanced mode.
  */
 @Composable
 internal fun SatelliteDeviceSupportSection(deviceSupported: Boolean, advanced: Boolean) {
@@ -49,49 +46,13 @@ internal fun SatelliteDeviceSupportSection(deviceSupported: Boolean, advanced: B
         subtitle = if (deviceSupported) "This phone declares satellite support" else "This phone declares no satellite support"
     ) {
         KeyValueRow(label = "This phone", value = if (deviceSupported) "Declares satellite support" else "No satellite support declared", mono = false)
-        DEVICE_SUPPORT.forEach { (service, devices) ->
-            Column(modifier = Modifier.padding(top = FlockTheme.spacing.sm)) {
-                Text(
-                    text = service,
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Text(
-                    text = devices,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
+        Text(
+            text = "Read from the phone: its satellite telephony feature, or its satellite service answering that it " +
+                "is supported. Whether a service is available also depends on your carrier, plan and region, which " +
+                "the app cannot check. If you have one, say so under Detection settings > Satellite, so that its " +
+                "connections are shown as expected.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
-}
-
-private val DEVICE_SUPPORT: List<Pair<String, String>> = listOf(
-    "T-Mobile Starlink (T-Satellite)" to
-        "60+ compatible devices including Samsung Galaxy S24/S25, iPhone 14+, Google Pixel 8+, and most flagship phones.",
-    "Skylo Emergency SOS" to
-        "Pixel 9, Pixel 9 Pro, Pixel 9 Pro XL, Pixel 9 Pro Fold, Pixel 10 series, Pixel Watch 4.",
-    "Apple Emergency SOS (Globalstar)" to "iPhone 14, 15, 16 series, Apple Watch Ultra."
-)
-
-/** Static facts about the connected provider (shown in both modes). */
-internal fun satProviderInfoRows(provider: SatelliteProvider): List<Pair<String, String>> = when (provider) {
-    SatelliteProvider.STARLINK -> listOf(
-        "Constellation" to "~6,000+ satellites",
-        "D2D satellites" to "~650 (Jan 2026)",
-        "Orbital speed" to "17,000 mph",
-        "Pass duration" to "~10-15 min"
-    )
-    SatelliteProvider.SKYLO -> listOf(
-        "Technology" to "NB-IoT NTN",
-        "Modem" to "Exynos 5400 / MT T900",
-        "Partner" to "Garmin Response",
-        "Free period" to "2 years included"
-    )
-    SatelliteProvider.GLOBALSTAR -> listOf(
-        "Constellation" to "24 satellites",
-        "Coverage" to "Emergency SOS",
-        "Partner" to "Apple iPhone"
-    )
-    else -> emptyList()
 }
