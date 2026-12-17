@@ -339,7 +339,9 @@ private fun AiResultContent(result: AiAnalysisResult, literals: List<String>) {
         result.simpleExplanation?.takeIf { it.isNotBlank() }?.let {
             Text(text = it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
         }
-        result.analysis?.takeIf { it.isNotBlank() }?.let { MarkdownLiteText(text = it, literals = literals) }
+        result.analysis?.takeIf { it.isNotBlank() }?.let {
+            MarkdownLiteText(text = it, literals = literals, comfortable = true)
+        }
         if (result.recommendations.isNotEmpty()) {
             Text(
                 text = "Recommendations",

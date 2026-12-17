@@ -41,9 +41,15 @@ class AnalysisResponseFormatterTest {
 
             A camera designed to read license plates was detected nearby.
 
-            **What it is:** The device is a camera that reads and records license plates of passing cars.
+            ### What it is
+            The device is a camera that reads and records license plates of passing cars.
 
-            **Why it was flagged:** The phone found the device by matching a WiFi signal pattern to a known SSID pattern.
+            ### Why your phone flagged it
+            The phone found the device by matching a WiFi signal pattern to a known SSID pattern.
+
+            ### What you can do
+            - Be aware that your vehicle is being recorded and tracked
+            - Consider varying your routes and travel times
             """.trimIndent(),
             text
         )
@@ -61,10 +67,9 @@ class AnalysisResponseFormatterTest {
 
         assertTrue(text.startsWith("## AlPR Detection with High Threat Level"))
         assertFalse(text.contains("{") || text.contains("```") || text.contains("thr_level"))
-        assertTrue(text.contains("**What it can collect:** SSID Match, Modem Evidence"))
+        assertTrue(text.contains("### What it can collect\n- SSID Match\n- Modem Evidence"))
         // An instruction copied into a value is not advice
         assertFalse(text.contains("calm tone"))
-        assertFalse(text.contains("Suggested step"))
     }
 
     @Test
@@ -84,7 +89,7 @@ class AnalysisResponseFormatterTest {
         val text = AnalysisResponseFormatter.format(reply, flock, 15)!!
 
         assertTrue(text.contains("## Tracker nearby"))
-        assertTrue(text.contains("**What it is:** A small tracker."))
+        assertTrue(text.contains("### What it is\nA small tracker."))
         assertFalse(text.contains("This means a tra"))
     }
 
@@ -97,7 +102,11 @@ class AnalysisResponseFormatterTest {
         val text = AnalysisResponseFormatter.format(reply, flock, 70)!!
 
         assertTrue(text.startsWith("## Possible: GPS Spoofing Device Detected"))
-        assertTrue(text.endsWith("**False-alarm estimate:** 70%. This is probably a false alarm."))
+        assertTrue(
+            text.contains("### How sure is this\nProbably a false alarm. The app puts the chance of that at about 70%.")
+        )
+        // No "vary your routes" next to "probably nothing"
+        assertFalse(text.contains("What you can do"))
     }
 
     @Test
@@ -124,10 +133,10 @@ class AnalysisResponseFormatterTest {
         val text = AnalysisResponseFormatter.format(reply, flock, 15)!!
 
         assertTrue(text.contains("A camera that reads plates is close by."))
-        assertTrue(text.contains("**What it is:** An ALPR camera."))
-        assertTrue(text.contains("**Why it was flagged:** Its network name matched."))
-        assertTrue(text.contains("**What it can collect:** Plates and times"))
-        assertTrue(text.contains("**Suggested step:** Note the location"))
+        assertTrue(text.contains("### What it is\nAn ALPR camera."))
+        assertTrue(text.contains("### Why your phone flagged it\nIts network name matched."))
+        assertTrue(text.contains("### What it can collect\n- Plates and times"))
+        assertTrue(text.contains("### What you can do\n- Note the location\n- "))
     }
 
     @Test
@@ -137,7 +146,8 @@ class AnalysisResponseFormatterTest {
         val text = AnalysisResponseFormatter.format(reply, flock, 15)!!
 
         assertEquals("## All clear # Safe", text.lines().first())
-        assertEquals(1, text.lines().count { it.startsWith("#") })
+        // Only the app's own headings follow the title
+        assertTrue(text.lines().drop(1).filter { it.startsWith("#") }.all { it == "### What you can do" })
         assertTrue(text.contains("\n\nfine** really"))
     }
 

@@ -112,6 +112,7 @@ $content
         val rules = listOfNotNull(
             "-threat is set by the app; do not restate or change it",
             "-write in your own words; never copy the key descriptions above",
+            "-headline and simple: everyday words, no numbers, no abbreviations, no radio terms",
             "-false_alarm_estimate is over $LIKELY_FALSE_ALARM_PERCENT: this is probably a false alarm; simple must say so and must not state that the device is present"
                 .takeIf { likelyFalseAlarm },
             "-calm wording, no alarm words".takeIf { calm }
@@ -128,7 +129,7 @@ $deviceLines
 Reply with one JSON object and nothing else: no markdown, no code fence. Keys, in this order:
 headline: string, 5-10 words, $headlineRule
 what: string, 1 sentence, what the device is and does
-why: string, 1 sentence, how the phone found it (found_by) and the strongest evidence
+why: string, 1 short sentence, how the phone found it (found_by) and the strongest evidence
 simple: string, 1-2 sentences for a non-technical reader, what this means for them
 
 RULES:

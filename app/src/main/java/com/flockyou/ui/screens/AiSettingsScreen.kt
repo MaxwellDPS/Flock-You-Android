@@ -636,7 +636,7 @@ private fun TestAnalysisCard(
                                 }
                             }
                             Spacer(modifier = Modifier.height(FlockTheme.spacing.xs))
-                            MarkdownLiteText(text = testResult ?: "")
+                            MarkdownLiteText(text = testResult ?: "", comfortable = true)
                         }
                     }
                 }

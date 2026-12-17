@@ -1,6 +1,7 @@
 package com.flockyou.ai
 
 import com.flockyou.data.model.Detection
+import com.flockyou.detection.profile.DeviceTypeProfileRegistry
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -24,6 +25,10 @@ internal object AnalysisResponseFormatter {
 
     private const val MAX_VALUE_LENGTH = 400
     private const val MAX_LIST_ITEMS = 4
+    private const val MAX_ADVICE_ITEMS = 2
+
+    // Between list items inside one field value; not a character a model writes in a phrase.
+    private const val LIST_SEPARATOR = "\u001F"
     private const val LIKELY_FALSE_ALARM_PERCENT = 50
 
     private val json = Json { isLenient = true; ignoreUnknownKeys = true }
@@ -77,10 +82,19 @@ internal object AnalysisResponseFormatter {
         val simple = first(fields, SIMPLE_KEYS)
         val what = first(fields, WHAT_KEYS)
         val why = first(fields, WHY_KEYS)
-        val data = first(fields, DATA_KEYS)
+        val data = fields.entries.firstOrNull { it.key in DATA_KEYS }?.value
         val action = first(fields, ACTION_KEYS)
         if (listOf(headline, simple, what, why).all { it == null }) return null
 
+        // The app's own advice for this kind of device; the model is not asked for any.
+        // None for a probable false alarm: "vary your routes" does not fit "probably nothing".
+        val advice = if (likelyFalseAlarm) emptyList() else (
+            listOfNotNull(action) + DeviceTypeProfileRegistry.getProfile(detection.deviceType)
+                .recommendations.sortedBy { it.priority }.take(MAX_ADVICE_ITEMS).map { it.action }
+            ).distinct().take(MAX_ADVICE_ITEMS)
+
+        // Layout: a title, one plain paragraph that can be read alone, then short headed
+        // sections, lists as bullets. A reader who stops after the first paragraph has the gist.
         return buildString {
             val title = headline ?: "${detection.deviceType.displayName} Analysis"
             append("## ")
@@ -88,16 +102,24 @@ internal object AnalysisResponseFormatter {
             if (likelyFalseAlarm && !CALIBRATED_HEADLINE.containsMatchIn(title)) append("Possible: ")
             append(title)
             simple?.let { append("\n\n").append(it) }
-            what?.let { append("\n\n**What it is:** ").append(it) }
-            why?.let { append("\n\n**Why it was flagged:** ").append(it) }
-            data?.let { append("\n\n**What it can collect:** ").append(it) }
-            action?.let { append("\n\n**Suggested step:** ").append(it) }
             if (likelyFalseAlarm) {
-                append("\n\n**False-alarm estimate:** ")
-                append(estimatedFalsePositivePercent)
-                append("%. This is probably a false alarm.")
+                section("How sure is this")
+                append("Probably a false alarm. The app puts the chance of that at about ")
+                append(estimatedFalsePositivePercent).append("%.")
             }
+            what?.let { section("What it is"); append(it) }
+            why?.let { section("Why your phone flagged it"); append(it) }
+            data?.let { section("What it can collect"); bullets(it.split(LIST_SEPARATOR)) }
+            if (advice.isNotEmpty()) { section("What you can do"); bullets(advice) }
         }
+    }
+
+    private fun StringBuilder.section(title: String) {
+        append("\n\n### ").append(title).append("\n")
+    }
+
+    private fun StringBuilder.bullets(items: List<String>) {
+        append(items.joinToString("\n") { "- $it" })
     }
 
     /** The known keys of the first JSON object in [text], or null when there is no object. */
@@ -155,7 +177,7 @@ internal object AnalysisResponseFormatter {
         is JsonNull -> null
         is JsonPrimitive -> clean(element.content)
         is JsonArray -> element.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p !is JsonNull }?.content }
-            .mapNotNull(::clean).take(MAX_LIST_ITEMS).joinToString(", ").ifEmpty { null }
+            .mapNotNull(::clean).take(MAX_LIST_ITEMS).joinToString(LIST_SEPARATOR).ifEmpty { null }
         is JsonObject -> null
     }
 
@@ -165,7 +187,7 @@ internal object AnalysisResponseFormatter {
         if (string != null) return clean(string.groupValues[1].replace("\\\"", "\"").replace("\\n", " "))
         val array = Regex(""""$key"\s*:\s*\[([^\]]*)]""").find(text) ?: return null
         return Regex(""""((?:[^"\\]|\\.)*)"""").findAll(array.groupValues[1])
-            .mapNotNull { clean(it.groupValues[1]) }.take(MAX_LIST_ITEMS).joinToString(", ").ifEmpty { null }
+            .mapNotNull { clean(it.groupValues[1]) }.take(MAX_LIST_ITEMS).joinToString(LIST_SEPARATOR).ifEmpty { null }
     }
 
     /** One line, no leading markup (a value must not start a heading or a list), no placeholders. */
