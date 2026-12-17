@@ -38,7 +38,7 @@ import java.io.File
  * process restart.
  *
  * Replay feeds a capture through the real detection path: `BleDetectionHandler.handleDetection`
- * and `WifiDetectionHandler.processData` (which includes its rogue-AP monitor), a private
+ * and `WifiDetectionHandler.processData` (signature matching only), a private
  * `CellularMonitor` + `CellularDetectionHandler.evaluateAnomaly`, then the service's
  * `handleDetection` (pattern gate, privacy, FP check, dedup/upsert, storage). Results are
  * marked with [ReplayMarker] so they are test data everywhere: no alert, no automation

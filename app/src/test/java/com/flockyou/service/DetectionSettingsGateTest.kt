@@ -102,4 +102,50 @@ class DetectionSettingsGateTest {
         assertTrue(DetectionSettingsGate.allows(cell, all, rules))
         assertTrue(DetectionSettingsGate.allows(flockBle, all, RuleSettingsRepository.RuleSettings()))
     }
+
+    @Test
+    fun `rogue-WiFi findings follow their own toggles`() {
+        fun wifi(method: DetectionMethod, type: DeviceType = DeviceType.ROGUE_AP) =
+            detection(DetectionProtocol.WIFI, method, type)
+        val cases = mapOf(
+            wifi(DetectionMethod.WIFI_EVIL_TWIN) to WifiPattern.EVIL_TWIN,
+            wifi(DetectionMethod.WIFI_DEAUTH_ATTACK) to WifiPattern.DEAUTH_DISCONNECT,
+            wifi(DetectionMethod.WIFI_FORCED_DISCONNECT) to WifiPattern.DEAUTH_DISCONNECT,
+            wifi(DetectionMethod.WIFI_KARMA_ATTACK) to WifiPattern.KARMA_ATTACK,
+            wifi(DetectionMethod.WIFI_FOLLOWING, DeviceType.TRACKING_DEVICE) to WifiPattern.FOLLOWING_NETWORK,
+            wifi(DetectionMethod.WIFI_HIDDEN_CAMERA, DeviceType.HIDDEN_CAMERA) to WifiPattern.HIDDEN_CAMERA_WIFI,
+            // A camera found by its SSID or vendor prefix is switched by the same toggle
+            wifi(DetectionMethod.SSID_PATTERN, DeviceType.HIDDEN_CAMERA) to WifiPattern.HIDDEN_CAMERA_WIFI
+        )
+        for ((d, pattern) in cases) {
+            assertTrue("${d.detectionMethod}", DetectionSettingsGate.allows(d, all))
+            assertFalse(
+                "${d.detectionMethod} with $pattern off",
+                DetectionSettingsGate.allows(d, all.copy(enabledWifiPatterns = all.enabledWifiPatterns - pattern))
+            )
+            // Another toggle does not switch it
+            val other = if (pattern == WifiPattern.EVIL_TWIN) WifiPattern.KARMA_ATTACK else WifiPattern.EVIL_TWIN
+            assertTrue(DetectionSettingsGate.allows(d, all.copy(enabledWifiPatterns = all.enabledWifiPatterns - other)))
+        }
+    }
+
+    @Test
+    fun `every rogue-WiFi anomaly type is switched by a toggle`() {
+        val expected = mapOf(
+            "EVIL_TWIN" to WifiPattern.EVIL_TWIN,
+            "DEAUTH_ATTACK" to WifiPattern.DEAUTH_DISCONNECT,
+            "FORCED_DISCONNECTS" to WifiPattern.DEAUTH_DISCONNECT,
+            "KARMA_ATTACK" to WifiPattern.KARMA_ATTACK,
+            "FOLLOWING_NETWORK" to WifiPattern.FOLLOWING_NETWORK,
+            "HIDDEN_CAMERA" to WifiPattern.HIDDEN_CAMERA_WIFI,
+            "SUSPICIOUS_OPEN_NETWORK" to WifiPattern.GENERIC_SUSPECT,
+            "SURVEILLANCE_VAN" to WifiPattern.SURVEILLANCE_VAN
+        )
+        val none = all.copy(enabledWifiPatterns = emptySet())
+        for ((type, pattern) in expected) {
+            assertTrue(type, DetectionSettingsGate.wifiAnomalyPattern(type) == pattern)
+            assertFalse(type, DetectionSettingsGate.isPatternEnabled(DetectionSettingsGate.wifiAnomalyPattern(type), none))
+            assertTrue(type, DetectionSettingsGate.isPatternEnabled(DetectionSettingsGate.wifiAnomalyPattern(type), all))
+        }
+    }
 }

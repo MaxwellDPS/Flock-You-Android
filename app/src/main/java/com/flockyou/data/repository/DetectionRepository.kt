@@ -18,7 +18,9 @@ class DetectionRepository @Inject constructor(
     private val droneFlightDao: DroneFlightDao? = null,
     private val cellSightingDao: CellSightingDao? = null,
     /** Stored tracker sightings (BLE following history) are deleted with the detections. */
-    private val trackerSightingDao: TrackerSightingDao? = null
+    private val trackerSightingDao: TrackerSightingDao? = null,
+    /** Places WiFi networks were heard at (following detection): deleted with the history. */
+    private val wifiPlaceSightingDao: WifiPlaceSightingDao? = null
 ) {
     companion object {
         private const val TAG = "DetectionRepository"
@@ -56,6 +58,11 @@ class DetectionRepository @Inject constructor(
         return detectionDao.getDetectionByMacAddress(macAddress)
     }
     
+    /** Every stored row for one address, newest first (one network can have several findings). */
+    suspend fun getDetectionsByMacAddress(macAddress: String, limit: Int = 50): List<Detection> =
+        // The DAO query excludes one id; no row has an empty id
+        detectionDao.getDetectionsByMacAddressExcluding(macAddress, "", limit)
+
     suspend fun getDetectionBySsid(ssid: String): Detection? {
         return detectionDao.getDetectionBySsid(ssid)
     }
@@ -110,6 +117,7 @@ class DetectionRepository @Inject constructor(
         // Cell sighting history (the user's position per serving cell) goes with the detections
         cellSightingDao?.deleteAll()
         trackerSightingDao?.deleteAll()
+        wifiPlaceSightingDao?.deleteAll()
     }
     
     suspend fun deleteOldDetections(beforeMillis: Long) {
@@ -117,6 +125,7 @@ class DetectionRepository @Inject constructor(
         droneFlightDao?.deleteOlderThan(beforeMillis)
         cellSightingDao?.deleteOlderThan(beforeMillis)
         trackerSightingDao?.deleteOlderThan(beforeMillis)
+        wifiPlaceSightingDao?.deleteOlderThan(beforeMillis)
     }
     
     suspend fun markInactive(macAddress: String) {

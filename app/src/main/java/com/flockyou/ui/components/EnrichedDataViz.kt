@@ -400,7 +400,7 @@ private fun wifiFollowingGroups(data: EnrichedDetectorData.WifiFollowing): List<
                 ),
                 TechBlock.Flags(
                     listOf(
-                        bad("Leads user", a.leadsUser),
+                        bad("Reappeared elsewhere", a.reappearedElsewhere),
                         caution("Likely mobile", a.likelyMobile),
                         bad("Vehicle-mounted", a.vehicleMounted),
                         bad("Possible foot surveillance", a.possibleFootSurveillance)
@@ -414,8 +414,7 @@ private fun wifiFollowingGroups(data: EnrichedDetectorData.WifiFollowing): List<
                         TechStat("Tracking duration", enrichedDuration(a.trackingDurationMs)),
                         TechStat("Following duration", enrichedDuration(a.followingDurationMs)),
                         TechStat("Average time between sightings", enrichedDuration(a.avgTimeBetweenSightingsMs)),
-                        TechStat("Time pattern", a.timePattern.displayName),
-                        TechStat("Lag time", v(a.lagTimeMs?.let { enrichedDuration(it) }))
+                        TechStat("Time pattern", a.timePattern.displayName)
                     )
                 ),
                 TechBlock.Bullets("Risk indicators", a.riskIndicators, TechTone.HIGH)

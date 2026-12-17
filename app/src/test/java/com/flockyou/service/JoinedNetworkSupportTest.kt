@@ -279,7 +279,8 @@ class JoinedNetworkSupportTest {
         // Scan-based types are not touched
         assertNull(JoinedNetworkReport.detectionMethod(WifiAnomalyType.EVIL_TWIN))
         assertNull(JoinedNetworkReport.deviceType(WifiAnomalyType.EVIL_TWIN))
-        assertNull(DetectionSettingsGate.wifiAnomalyPattern("EVIL_TWIN"))
+        // ... and have their own toggle
+        assertEquals(WifiPattern.EVIL_TWIN, DetectionSettingsGate.wifiAnomalyPattern("EVIL_TWIN"))
     }
 
     @Test

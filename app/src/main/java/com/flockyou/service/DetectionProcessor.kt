@@ -913,10 +913,14 @@ internal fun ScanningService.processBleWithHandler(
  * @param scanResults The list of WiFi scan results
  */
 internal fun ScanningService.processWifiWithHandler(scanResults: List<android.net.wifi.ScanResult>) {
-    // Feed results to Rogue WiFi Monitor for evil twin/rogue AP detection
-    // Note: WifiDetectionHandler now also integrates with RogueWifiMonitor
-    // but we keep this for backward compatibility with existing rogueWifiMonitor instance
-    rogueWifiMonitor?.processScanResults(scanResults)
+    // Feed results to Rogue WiFi Monitor for evil twin/rogue AP detection (the signature
+    // matching of the same scan is done by WifiDetectionHandler in ScanningServiceScanResults.kt)
+    rogueWifiMonitor?.let { monitor ->
+        // Privacy state for the monitor's place memory, then its stored part (WifiPlacePersistence.kt)
+        prepareWifiPlaceMemory(monitor)
+        monitor.processScanResults(scanResults)
+        syncWifiPlaceMemory(monitor, scanResults)
+    }
 
     // Feed results to RF Signal Analyzer for spectrum analysis (only if RF detection enabled)
     if (currentDetectionSettings?.enableRfDetection == true) {

@@ -258,8 +258,6 @@ internal fun ScanningService.startSettingsCollectors(isRestart: Boolean = false)
             // preset-only flag no screen could change, while the toggle did nothing)
             rfSignalAnalyzer?.hiddenNetworkCheckEnabled =
                 com.flockyou.data.RfPattern.HIDDEN_NETWORK in settings.enabledRfPatterns
-            // Update rogue WiFi monitor with tracking distance threshold
-            rogueWifiMonitor?.minTrackingDistanceMeters = settings.wifiThresholds.minTrackingDistanceMeters
             // Apply the user's threshold sliders to the detectors (they were saved but never
             // read). Default sliders reproduce the built-in thresholds exactly.
             bleDetectionHandler.applyThresholds(settings.bleThresholds)

@@ -372,8 +372,7 @@ Following Duration: ${analysis.followingDurationMs / 60000} minutes
 
 === MOVEMENT CORRELATION ===
 Path Correlation: ${String.format("%.0f", analysis.pathCorrelation * 100)}%
-Leads User: ${if (analysis.leadsUser) "YES - Appears BEFORE you arrive (very suspicious)" else "No"}
-${analysis.lagTimeMs?.let { "Lag Time: ${it / 1000} seconds behind you" } ?: ""}
+Reappeared Elsewhere: ${if (analysis.reappearedElsewhere) "YES - lost for a while, then heard again at least 500 m away" else "No"}
 
 === SIGNAL ANALYSIS ===
 Signal Consistency: ${String.format("%.0f", analysis.signalConsistency * 100)}%

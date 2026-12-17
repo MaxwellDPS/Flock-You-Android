@@ -171,7 +171,6 @@ class WifiRegistryHandler @Inject constructor(
                 detection = wifiResult.detection,
                 confidence = wifiResult.confidence,
                 rawScore = wifiResult.detection.threatScore,
-                metadata = mapOf("aiPrompt" to wifiResult.aiPrompt),
                 matchedPatterns = emptyList(), // Patterns are in the detection
                 analysisTimeMs = 0,
                 handlerId = handlerId

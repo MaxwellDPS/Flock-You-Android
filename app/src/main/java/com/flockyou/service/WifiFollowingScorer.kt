@@ -23,6 +23,13 @@ object WifiFollowingScorer {
     const val REPORT_MIN_CONFIDENCE = 60f
 
     /**
+     * Two sightings this far apart, with a gap of more than [EPISODE_GAP_MS] between them,
+     * are "the network reappeared somewhere else". A phone hears a fixed access point over
+     * 100-150 m at most, so the same BSSID heard at two places 500 m apart has been moved.
+     */
+    const val REAPPEARANCE_MIN_SEPARATION_M = 500.0
+
+    /**
      * The reporting decision: distance travelled, confidence, distinct locations, and no
      * overwhelming false-positive pattern.
      */
@@ -31,10 +38,29 @@ object WifiFollowingScorer {
         val meetsConfidenceThreshold = analysis.followingConfidence >= REPORT_MIN_CONFIDENCE
         // If FP likelihood is very high (>70%), suppress unless confidence is also very high
         val suppressDueToFP = analysis.falsePositiveLikelihood > 70f && analysis.followingConfidence < 80f
-        // At least 3 truly distinct locations (100m apart)
-        val meetsLocationThreshold = analysis.distinctLocations >= 3
-        return meetsDistanceThreshold && meetsConfidenceThreshold && meetsLocationThreshold && !suppressDueToFP
+        // At least 3 truly distinct locations (100m apart), or 2 when the network went away
+        // and came back at the other one (home in the morning, the office later): that case
+        // has only two places by nature and used to be unreportable.
+        val meetsLocationThreshold = analysis.distinctLocations >= 3 ||
+            (analysis.distinctLocations >= 2 && analysis.reappearedElsewhere)
+        // Detection-lowering change, justification: the stored place memory adds sightings
+        // from earlier days, so the summed distance of a network heard around one spot (an
+        // outdoor access point heard from home and from the street) now passes the distance
+        // threshold without anything having moved. A fixed access point is heard over a few
+        // hundred metres at most; only sightings further apart than that show a transmitter
+        // that travelled. A follower that stays within this circle for the whole time is not
+        // distinguishable from a fixed network by position at all.
+        val meetsSeparation = analysis.maxSeparationMeters >= REAPPEARANCE_MIN_SEPARATION_M
+        return meetsDistanceThreshold && meetsConfidenceThreshold && meetsLocationThreshold &&
+            meetsSeparation && !suppressDueToFP
     }
+
+    /** True when the network was lost for more than [EPISODE_GAP_MS] and next heard at least [REAPPEARANCE_MIN_SEPARATION_M] away. */
+    fun reappearedElsewhere(sightings: List<NetworkSighting>): Boolean =
+        sightings.zipWithNext().any { (a, b) ->
+            b.timestamp - a.timestamp > EPISODE_GAP_MS &&
+                haversineDistanceMeters(a.latitude, a.longitude, b.latitude, b.longitude) >= REAPPEARANCE_MIN_SEPARATION_M
+        }
 
     /**
      * Factory names of in-car infotainment hotspots. A 206 km drive reported 132 "Network
@@ -139,29 +165,28 @@ object WifiFollowingScorer {
         }
     }
 
-    /** How closely the network follows the user's path. */
-    private fun calculatePathCorrelation(sightings: List<NetworkSighting>): Float {
+    /**
+     * Share (0-1) of the distance the user covered between the first and the last sighting
+     * during which the network stayed in range: the legs between two sightings no more than
+     * [EPISODE_GAP_MS] apart, over all legs. 1.0 = heard the whole way; 0 = only heard at
+     * separate places.
+     *
+     * The earlier value compared each sighting's "network position" with the user's position.
+     * A phone cannot locate an access point, so both were the same coordinates and the result
+     * was a constant 0.9 for every network.
+     */
+    internal fun calculatePathCorrelation(sightings: List<NetworkSighting>): Float {
         if (sightings.size < 3) return 0f
-        val sightingsWithUserLoc = sightings.filter { it.userLatitude != null && it.userLongitude != null }
-        if (sightingsWithUserLoc.size < 2) return 0f
-
-        val distances = sightingsWithUserLoc.map { sighting ->
-            haversineDistanceMeters(
-                sighting.latitude, sighting.longitude,
-                sighting.userLatitude!!, sighting.userLongitude!!
-            )
+        var total = 0.0
+        var inRange = 0.0
+        sightings.zipWithNext { a, b ->
+            val leg = haversineDistanceMeters(a.latitude, a.longitude, b.latitude, b.longitude)
+            total += leg
+            if (b.timestamp - a.timestamp <= EPISODE_GAP_MS) inRange += leg
         }
-        val avgDistance = distances.average()
-        val variance = distances.map { (it - avgDistance) * (it - avgDistance) }.average()
-
-        val consistentRange = avgDistance < 200 && kotlin.math.sqrt(variance) < 100
-        val moderateRange = avgDistance < 500 && kotlin.math.sqrt(variance) < 200
-        return when {
-            consistentRange -> 0.9f
-            moderateRange -> 0.6f
-            avgDistance < 1000 -> 0.3f
-            else -> 0.1f
-        }
+        // Standing still (GPS jitter only) is no path
+        if (total < 100.0) return 0f
+        return (inRange / total).toFloat().coerceIn(0f, 1f)
     }
 
     private fun analyzeSignalTrend(sightings: List<NetworkSighting>): SignalTrend {
@@ -241,8 +266,7 @@ object WifiFollowingScorer {
             haversineDistanceMeters(a.latitude, a.longitude, b.latitude, b.longitude)
         }.sum()
 
-        val leadsUser = false // Would need more sophisticated tracking
-        val lagTimeMs: Long? = null
+        val reappeared = reappearedElsewhere(sightings)
 
         val signals = sightings.map { it.rssi }
         val avgSignal = if (signals.isNotEmpty()) signals.average().toInt() else 0
@@ -261,25 +285,27 @@ object WifiFollowingScorer {
         var fpLikelihood = 0f
 
         // 1. Neighbor/business WiFi: every sighting within 200m
-        val isLikelyNeighborNetwork = if (distinctLocs.size >= 2) {
-            val maxDistanceBetweenSightings = distinctLocs.flatMap { loc1 ->
-                distinctLocs.map { loc2 ->
-                    haversineDistanceMeters(loc1.first, loc1.second, loc2.first, loc2.second)
-                }
-            }.maxOrNull() ?: 0.0
-            maxDistanceBetweenSightings < 200.0
-        } else true
+        var maxSeparation = 0.0
+        for (i in distinctLocs.indices) {
+            for (j in i + 1 until distinctLocs.size) {
+                val d = haversineDistanceMeters(
+                    distinctLocs[i].first, distinctLocs[i].second, distinctLocs[j].first, distinctLocs[j].second
+                )
+                if (d > maxSeparation) maxSeparation = d
+            }
+        }
+        val isLikelyNeighborNetwork = maxSeparation < 200.0
         if (isLikelyNeighborNetwork) {
             fpIndicators.add("All sightings within 200m - likely neighbor/local business WiFi")
             fpLikelihood += 40f
         }
 
-        // 2. Personal / mobile hotspot: very strong and consistent
+        // 2. Very strong and steady signal: the transmitter stays within a few metres of the
+        // phone. That is a hotspot carried by the user or a companion, and equally a device
+        // hidden on the user or in the car, so it no longer counts against following (it took
+        // 30 points off, which made the closest follower the hardest to report). Networks
+        // the phone itself has joined are left out before scoring (RogueWifiMonitor).
         val isLikelyMobileHotspot = avgSignal > -55 && signalConsistency > 0.8f
-        if (isLikelyMobileHotspot) {
-            fpIndicators.add("Very strong consistent signal - likely personal/family hotspot")
-            fpLikelihood += 30f
-        }
 
         // 3. Commuter pattern: separate appearances at regular intervals, few locations
         val isLikelyCommuterDevice = timePattern == TimePattern.PERIODIC && distinctLocs.size <= 3
@@ -317,13 +343,15 @@ object WifiFollowingScorer {
         // ==================== RISK INDICATORS ====================
         val riskIndicators = mutableListOf<String>()
         if (distinctLocs.size >= 3) riskIndicators.add("Seen at ${distinctLocs.size} distinct locations")
-        if (pathCorrelation > 0.7) riskIndicators.add("High path correlation (${String.format("%.0f", pathCorrelation * 100)}%)")
+        if (pathCorrelation > 0.7) riskIndicators.add("In range for ${String.format("%.0f", pathCorrelation * 100)}% of the distance you covered")
         if (likelyMobile) riskIndicators.add("Device appears to be mobile")
         if (vehicleMounted) riskIndicators.add("Movement pattern suggests vehicle")
         if (footSurveillance) riskIndicators.add("Pattern suggests foot surveillance (close, walking pace)")
         if (signalTrend == SignalTrend.APPROACHING) riskIndicators.add("Signal strength increasing (approaching)")
         if (trackingDuration > trackingDurationThresholdMs) riskIndicators.add("Tracking for ${trackingDuration / 60_000}+ minutes")
         if (timePattern == TimePattern.CORRELATED) riskIndicators.add("Appearance pattern correlated with user movement")
+        if (reappeared) riskIndicators.add("Lost for a while and heard again at a place at least ${REAPPEARANCE_MIN_SEPARATION_M.toInt()} m away")
+        if (isLikelyMobileHotspot && likelyMobile) riskIndicators.add("Strong, steady signal while moving: the transmitter stays close to you")
 
         // ==================== CONFIDENCE CALCULATION ====================
         var confidence = 0f
@@ -335,6 +363,8 @@ object WifiFollowingScorer {
         if (trackingDuration > trackingDurationThresholdMs * 2) confidence += 15f
         else if (trackingDuration > trackingDurationThresholdMs) confidence += 8f
         if (timePattern == TimePattern.CORRELATED) confidence += 10f
+        // A fixed access point cannot be heard at two places this far apart
+        if (reappeared) confidence += 25f
         val distanceMiles = totalDistanceTraveled / 1609.0
         if (distanceMiles >= 3.0) confidence += 10f
         else if (distanceMiles >= 2.0) confidence += 5f
@@ -349,8 +379,6 @@ object WifiFollowingScorer {
             timePattern = timePattern,
             trackingDurationMs = trackingDuration,
             pathCorrelation = pathCorrelation,
-            leadsUser = leadsUser,
-            lagTimeMs = lagTimeMs,
             totalDistanceTraveledMeters = totalDistanceTraveled,
             signalConsistency = signalConsistency,
             signalTrend = signalTrend,
@@ -367,7 +395,9 @@ object WifiFollowingScorer {
             isLikelyNeighborNetwork = isLikelyNeighborNetwork,
             isLikelyMobileHotspot = isLikelyMobileHotspot,
             isLikelyCommuterDevice = isLikelyCommuterDevice,
-            isLikelyPublicTransit = isLikelyPublicTransit
+            isLikelyPublicTransit = isLikelyPublicTransit,
+            reappearedElsewhere = reappeared,
+            maxSeparationMeters = maxSeparation
         )
     }
 }

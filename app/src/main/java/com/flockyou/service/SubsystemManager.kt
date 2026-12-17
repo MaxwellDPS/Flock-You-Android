@@ -43,9 +43,6 @@ import java.util.*
 
 private const val TAG = "ScanningService"
 
-/** A stored joined-network finding suppresses an equal one for the same network this long. */
-private const val JOINED_NETWORK_REPEAT_MS = 60 * 60_000L
-
 // ==================== Cellular Monitoring ====================
 
 /** How long a rate-limited cellular anomaly waits before it is evaluated again. */
@@ -427,62 +424,9 @@ internal fun ScanningService.startRogueWifiMonitoring() {
                 // them and re-ran the storage lookup.
                 if (!processedWifiAnomalyIds.add(anomaly.id)) continue
                 rogueWifiMonitor?.markAnomalyHandled(anomaly.id)
-                if (!anomalyAllowed(DetectionSettingsGate.wifiAnomalyPattern(anomaly.type.name))) continue
-
-                // Send broadcast for automation apps
-                sendWifiAnomalyBroadcast(anomaly)
-
-                val detection = rogueWifiMonitor?.anomalyToDetection(anomaly)
-                detection?.let { det ->
-                    // Check if we already have this detection. A row that merely shares the
-                    // SSID/BSSID but records a different anomaly kind, or a lower severity,
-                    // must not swallow this one (e.g. an evil twin of a stored network).
-                    val existing = findStoredDetection(det.macAddress, det.ssid)
-                        ?.takeIf {
-                            it.detectionMethod == det.detectionMethod &&
-                                it.threatLevel.severity >= det.threatLevel.severity &&
-                                // A joined-network finding is an event on a network the user
-                                // keeps returning to (their own router): an old row for the
-                                // same BSSID must not swallow a new incident
-                                (anomaly.type !in JoinedNetworkReport.ANOMALY_TYPES ||
-                                    det.timestamp - it.timestamp < JOINED_NETWORK_REPEAT_MS)
-                        }
-
-                    if (existing == null) {
-                        try {
-                            // Store enriched heuristics data for LLM analysis
-                            anomaly.followingAnalysis?.let { analysis ->
-                                enrichedDataCache.putWifiFollowing(det.id, analysis)
-                                Log.d(TAG, "Stored WiFi following heuristics for detection ${det.id} (confidence: ${analysis.followingConfidence}%)")
-                            }
-
-                            insertDetectionWithAnalysis(det)
-
-                            if (anomaly.severity == ThreatLevel.CRITICAL ||
-                                anomaly.severity == ThreatLevel.HIGH) {
-                                alertUser(det)
-                            }
-
-                            ScanningServiceState.lastDetection.value = det
-                            ScanningServiceState.detectionCount.value = storedDetectionCount()
-                            broadcastLastDetection()
-                            broadcastStateToClients()
-                            broadcastDetectionRefresh()
-
-                            if (BuildConfig.DEBUG) {
-                                Log.w(TAG, "WIFI ANOMALY: ${anomaly.type.displayName} - ${anomaly.description}")
-                            }
-                        } catch (e: kotlinx.coroutines.CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            Log.e(TAG, "Error saving WiFi detection: ${e.message}", e)
-                        }
-                    } else {
-                        // A repeat report of a stored anomaly is a re-sighting: refresh last
-                        // seen / seen count (RogueWifiResighting.kt) instead of dropping it
-                        recordWifiAnomalyResighting(existing, det)
-                    }
-                }
+                // Pattern gate, storage (one row per finding, raised or refreshed on a
+                // repeat), false-positive check, correlation and alert: RogueWifiAnomalyPipeline.kt
+                handleWifiAnomaly(anomaly)
             }
             // Keep the processed set bounded to the anomalies still in the list
             processedWifiAnomalyIds.retainAll(anomalies.map { it.id }.toSet())

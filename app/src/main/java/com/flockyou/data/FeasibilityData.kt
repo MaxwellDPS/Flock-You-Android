@@ -399,6 +399,15 @@ object FeasibilityData {
                 note = "SSID pattern matching only - cannot confirm cell site simulator"
             )
             WifiPattern.CHANNEL_RESERVATION_FLOOD -> rawFrameFeasibility(mode, "RTS/CTS frames")
+            WifiPattern.KARMA_ATTACK -> rawFrameFeasibility(mode, "probe responses")
+            WifiPattern.DEAUTH_DISCONNECT -> PatternFeasibility(
+                level = FeasibilityLevel.HEURISTIC_ONLY,
+                note = "Without raw-frame capture this is inferred from the phone's own disconnects; deauthentication frames are only seen in monitor mode or by a USB sniffer board"
+            )
+            WifiPattern.FOLLOWING_NETWORK -> PatternFeasibility(
+                level = FeasibilityLevel.HEURISTIC_ONLY,
+                note = "Compares where an access point was heard; needs location, and scan throttling on sideloaded installs leaves gaps"
+            )
             WifiPattern.PROBE_REQUEST_MATCH -> rawFrameFeasibility(mode, "probe requests")
             WifiPattern.POLICE_HOTSPOT,
             WifiPattern.SURVEILLANCE_VAN,
@@ -410,6 +419,8 @@ object FeasibilityData {
             WifiPattern.DRONE_CIRCLING,
             WifiPattern.DRONE_FOLLOWING,
             WifiPattern.DRONE_REMOTE_ID_NAN,
+            WifiPattern.EVIL_TWIN,
+            WifiPattern.HIDDEN_CAMERA_WIFI,
             WifiPattern.GENERIC_SUSPECT -> null
         }
     }
@@ -546,7 +557,9 @@ SDM detections=DEFINITIVE modem evidence"""
     private fun getWifiReliabilityNote(detection: Detection, mode: PrivilegeMode): String? {
         return when (detection.detectionMethod) {
             com.flockyou.data.model.DetectionMethod.WIFI_DEAUTH_ATTACK ->
-                "Detected via disconnect frequency heuristic. Android cannot enter WiFi monitor mode - true deauth frame observation not possible."
+                "Counted from deauthentication frames heard by a monitor-mode receiver (OEM image capture, ESP32 or Flipper WiFi board). The frames are unauthenticated, so their sender address proves nothing about who sent them."
+            com.flockyou.data.model.DetectionMethod.WIFI_FORCED_DISCONNECT ->
+                "Detected via disconnect frequency heuristic from the phone's own link state. The phone's WiFi cannot observe deauthentication frames, and weak coverage or a router restart cause the same drops."
             com.flockyou.data.model.DetectionMethod.WIFI_KARMA_ATTACK ->
                 "Inferred from probe response behavior. Cannot confirm true karma attack without monitor mode."
             com.flockyou.data.model.DetectionMethod.WIFI_NETWORK_MITM,

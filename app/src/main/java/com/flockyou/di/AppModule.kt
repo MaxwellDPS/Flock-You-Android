@@ -144,15 +144,24 @@ object AppModule {
         deduplicator: DetectionDeduplicator,
         droneFlightDao: com.flockyou.data.repository.DroneFlightDao,
         cellSightingDao: com.flockyou.data.repository.CellSightingDao,
-        trackerSightingDao: com.flockyou.data.repository.TrackerSightingDao
+        trackerSightingDao: com.flockyou.data.repository.TrackerSightingDao,
+        wifiPlaceSightingDao: com.flockyou.data.repository.WifiPlaceSightingDao
     ): DetectionRepository {
-        return DetectionRepository(detectionDao, deduplicator, droneFlightDao, cellSightingDao, trackerSightingDao)
+        return DetectionRepository(
+            detectionDao, deduplicator, droneFlightDao, cellSightingDao, trackerSightingDao, wifiPlaceSightingDao
+        )
     }
 
     @Provides
     @Singleton
     fun provideTrackerSightingDao(database: FlockYouDatabase): com.flockyou.data.repository.TrackerSightingDao {
         return database.trackerSightingDao()
+    }
+
+    @Provides
+    @Singleton
+    fun provideWifiPlaceSightingDao(database: FlockYouDatabase): com.flockyou.data.repository.WifiPlaceSightingDao {
+        return database.wifiPlaceSightingDao()
     }
 
     @Provides

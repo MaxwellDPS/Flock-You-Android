@@ -322,8 +322,8 @@ object DescriptionGenerator {
             is EnrichedDetectorData.WifiFollowing -> {
                 val analysis = enrichedData.analysis
                 indicators.add("Network seen ${CopyText.count(analysis.sightingCount, "time")} at ${CopyText.count(analysis.distinctLocations, "location")}")
-                if (analysis.leadsUser) {
-                    indicators.add("SUSPICIOUS: Network appears at locations BEFORE you arrive")
+                if (analysis.reappearedElsewhere) {
+                    indicators.add("Network was lost and then heard again at a different place")
                 }
                 if (analysis.vehicleMounted) {
                     indicators.add("Movement pattern suggests vehicle-mounted device")
@@ -497,7 +497,9 @@ object DescriptionGenerator {
             DetectionProtocol.WIFI -> {
                 if (mode is PrivilegeMode.Sideload) {
                     when (detection.detectionMethod) {
-                        DetectionMethod.WIFI_DEAUTH_ATTACK, DetectionMethod.WIFI_KARMA_ATTACK -> {
+                        // Deauth and karma detections come from received frames (external
+                        // monitor-mode board); only the disconnect count is an inference.
+                        DetectionMethod.WIFI_FORCED_DISCONNECT -> {
                             adjusted -= 10
                             reasons.add("Heuristic only (no 802.11 monitor mode)")
                         }

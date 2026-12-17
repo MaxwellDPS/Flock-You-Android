@@ -43,6 +43,8 @@ internal fun ScanningService.clearWifiRfAnomalies() {
     clearStoredCellSightings()
     // BLE tracker following history, in memory and stored (BleTrackerPersistence.kt)
     clearTrackerSightingHistory()
+    // Where WiFi networks were heard (following detection): memory and stored rows
+    clearWifiPlaceSightings()
 }
 
 /**

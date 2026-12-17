@@ -123,6 +123,68 @@ class WifiFollowingScorerTest {
         assertFalse(WifiFollowingScorer.carHotspotPersists(car))
         assertTrue(WifiFollowingScorer.carHotspotPersists(back))
     }
+
+    // ==================== Reappearance, separation, path ====================
+
+    private fun sighting(lat: Double, time: Long) = NetworkSighting(
+        timestamp = time, latitude = lat, longitude = -75.0, rssi = -70,
+        userLatitude = lat, userLongitude = -75.0
+    )
+
+    @Test
+    fun `network lost and heard again far away has reappeared elsewhere`() {
+        val start = 1_700_000_000_000L
+        val hour = 3600_000L
+        // Home in the morning, the office (about 5.5 km away) three hours later
+        assertTrue(WifiFollowingScorer.reappearedElsewhere(listOf(sighting(40.0, start), sighting(40.05, start + 3 * hour))))
+        // Heard continuously on the way: not a reappearance
+        assertFalse(WifiFollowingScorer.reappearedElsewhere(followingCar()))
+        // Lost and found again at the same place (back home in the evening)
+        assertFalse(WifiFollowingScorer.reappearedElsewhere(listOf(sighting(40.0, start), sighting(40.001, start + 3 * hour))))
+    }
+
+    @Test
+    fun `two places are enough only when the network reappeared at the second`() {
+        val car = WifiFollowingScorer.analyze(followingCar(), trackingDurationMs)
+        assertTrue(car.maxSeparationMeters >= WifiFollowingScorer.REAPPEARANCE_MIN_SEPARATION_M)
+        assertFalse(WifiFollowingScorer.shouldReport(car.copy(distinctLocations = 2, reappearedElsewhere = false), minDistance))
+        assertTrue(WifiFollowingScorer.shouldReport(car.copy(distinctLocations = 2, reappearedElsewhere = true), minDistance))
+        assertFalse(WifiFollowingScorer.shouldReport(car.copy(distinctLocations = 1, reappearedElsewhere = true), minDistance))
+    }
+
+    @Test
+    fun `network heard only around one spot is not reported whatever the summed distance`() {
+        val car = WifiFollowingScorer.analyze(followingCar(), trackingDurationMs)
+        assertFalse(WifiFollowingScorer.shouldReport(car.copy(maxSeparationMeters = 300.0), minDistance))
+    }
+
+    @Test
+    fun `path correlation is the share of the distance with the network in range`() {
+        // Heard the whole way
+        assertEquals(1f, WifiFollowingScorer.calculatePathCorrelation(followingCar()), 0.001f)
+        // Only heard at separate places
+        val start = 1_700_000_000_000L
+        val hour = 3600_000L
+        val apart = listOf(sighting(40.0, start), sighting(40.05, start + 3 * hour), sighting(40.1, start + 6 * hour))
+        assertEquals(0f, WifiFollowingScorer.calculatePathCorrelation(apart), 0.001f)
+        // Standing still is no path
+        val still = (0..10).map { sighting(40.0, start + it * 15_000L) }
+        assertEquals(0f, WifiFollowingScorer.calculatePathCorrelation(still), 0.001f)
+    }
+
+    @Test
+    fun `analysis carries reappearance and the largest separation`() {
+        val start = 1_700_000_000_000L
+        val hour = 3600_000L
+        val sightings = listOf(
+            sighting(40.0, start), sighting(40.0, start + 60_000L),
+            sighting(40.05, start + 3 * hour), sighting(40.05, start + 3 * hour + 60_000L)
+        )
+        val analysis = WifiFollowingScorer.analyze(sightings, trackingDurationMs)
+        assertTrue(analysis.reappearedElsewhere)
+        assertEquals(5560.0, analysis.maxSeparationMeters, 60.0)
+        assertTrue(analysis.riskIndicators.isNotEmpty())
+    }
 }
 
 class KeyedCooldownTest {

@@ -302,7 +302,7 @@ class FeasibilityDataTest {
     fun `WiFi deauth detection mentions heuristic`() {
         val detection = makeDetection(
             protocol = DetectionProtocol.WIFI,
-            detectionMethod = DetectionMethod.WIFI_DEAUTH_ATTACK
+            detectionMethod = DetectionMethod.WIFI_FORCED_DISCONNECT
         )
         val note = FeasibilityData.getDetectionReliabilityNote(detection, PrivilegeMode.Sideload)
         assertNotNull(note)
