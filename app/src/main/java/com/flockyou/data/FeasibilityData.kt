@@ -252,23 +252,27 @@ object FeasibilityData {
         )
     }
 
+    @Suppress("UNUSED_PARAMETER")
     private fun getRfProtocolFeasibility(mode: PrivilegeMode): ProtocolFeasibility {
-        // RF is NOT_FEASIBLE without Flipper Zero regardless of mode
+        // The phone has no sub-GHz receiver in any privilege mode: what runs without a
+        // Flipper Zero is inference from WiFi scans.
         return ProtocolFeasibility(
             level = FeasibilityLevel.NOT_FEASIBLE,
-            summary = "WiFi-proxy inference only. Direct RF measurement requires Flipper Zero hardware",
+            summary = "Without a Flipper Zero this is inference from WiFi scans only; no radio spectrum is measured",
             whatWorks = listOf(
-                "WiFi signal pattern analysis (jammer inference)",
-                "Drone WiFi signature matching",
-                "Hidden network counting"
+                "Jamming indicator: nearby WiFi networks weakening together",
+                "Drone WiFi name and maker-address matching",
+                "Camera maker-address clusters",
+                "Hidden WiFi network counting",
+                "With a Flipper Zero: decoded sub-GHz signals, held-carrier jamming, tyre-sensor IDs, infrared"
             ),
             whatDoesnt = listOf(
-                "True RF spectrum measurement",
-                "Sub-GHz signal detection (315/433/868/915 MHz)",
-                "Direct jammer detection",
-                "Hidden transmitter RF sweep"
+                "Spectrum measurement by the phone",
+                "Sub-GHz reception (315/433/868/915 MHz) without a Flipper Zero",
+                "Detecting a jammer that does not affect WiFi, without a Flipper Zero",
+                "Finding hidden transmitters (no RF sweep exists, with or without a Flipper Zero)"
             ),
-            upgradeNote = "Connect Flipper Zero for true RF spectrum analysis"
+            upgradeNote = "Connect a Flipper Zero to receive sub-GHz signals"
         )
     }
 
@@ -521,7 +525,7 @@ SDM detections=DEFINITIVE modem evidence"""
         return when (detection.protocol) {
             DetectionProtocol.CELLULAR -> getCellularReliabilityNote(mode)
             DetectionProtocol.WIFI -> getWifiReliabilityNote(detection, mode)
-            DetectionProtocol.RF -> "Inferred from WiFi signal patterns only. Direct RF measurement requires Flipper Zero."
+            DetectionProtocol.RF -> "Inferred from WiFi scans unless the source is a Flipper Zero, which receives sub-GHz signals directly."
             DetectionProtocol.BLUETOOTH_LE -> getBleReliabilityNote(mode)
             DetectionProtocol.GNSS -> "GNSS anomaly detection has elevated false positive rates in urban environments."
             DetectionProtocol.AUDIO -> "MEMS microphone sensitivity drops significantly above 18kHz, limiting ultrasonic range."

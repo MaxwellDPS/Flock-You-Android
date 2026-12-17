@@ -856,6 +856,43 @@ class ScanningServiceConnection(private val context: Context) {
             putString(ScanningServiceIpc.KEY_DETECTION_ID, detectionId)
         }
 
+    // ---- Flipper Zero detections processed by the service (FlipperIngest.kt) ----
+
+    private val pendingFlipperIngests =
+        java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.CompletableDeferred<FlipperIngestReply>>()
+
+    /**
+     * Send a detection made from Flipper data to the service's detection processing and wait
+     * for its answer. Null when the service is not connected, the detection could not be
+     * sent, or no answer came within [timeoutMs].
+     */
+    suspend fun ingestFlipperDetection(detectionJson: String, timeoutMs: Long): FlipperIngestReply? {
+        val requestId = java.util.UUID.randomUUID().toString()
+        val reply = kotlinx.coroutines.CompletableDeferred<FlipperIngestReply>()
+        pendingFlipperIngests[requestId] = reply
+        return try {
+            val sent = sendDetectionCommand(ScanningServiceIpc.MSG_INGEST_FLIPPER_DETECTION, withReply = true) {
+                putString(FlipperIngestWire.KEY_REQUEST_ID, requestId)
+                putString(ScanningServiceIpc.KEY_DETECTION_JSON, detectionJson)
+            }
+            if (!sent) null else kotlinx.coroutines.withTimeoutOrNull(timeoutMs) { reply.await() }
+        } finally {
+            pendingFlipperIngests.remove(requestId)
+        }
+    }
+
+    /** MSG_FLIPPER_DETECTION_RESULT: read here, the message is recycled when the handler returns. */
+    internal fun deliverFlipperIngestReply(data: Bundle?) {
+        val requestId = data?.getString(FlipperIngestWire.KEY_REQUEST_ID) ?: return
+        pendingFlipperIngests[requestId]?.complete(
+            FlipperIngestReply(
+                status = data.getInt(FlipperIngestWire.KEY_STATUS, FlipperIngestWire.STATUS_FAILED),
+                storedId = data.getString(FlipperIngestWire.KEY_STORED_ID),
+                isNew = data.getBoolean(FlipperIngestWire.KEY_IS_NEW, false)
+            )
+        )
+    }
+
     private fun sendDetectionCommand(what: Int, withReply: Boolean = false, fill: Bundle.() -> Unit): Boolean {
         val messenger = serviceMessenger ?: return false
         return try {

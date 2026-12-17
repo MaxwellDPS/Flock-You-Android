@@ -510,6 +510,11 @@ object FlipperProtocol {
         // Never more records than the payload holds
         val detectionCount = minOf(declaredCount, (payloadLength - SUBGHZ_RESULT_HEADER) / SUBGHZ_RECORD_SIZE)
 
+        // Signal-type tail (firmware with FLOCK_SUBGHZ_SIGNAL_TYPE_TAIL): one byte per record
+        // after the records. A payload without it comes from older firmware: type unknown.
+        val recordsEnd = SUBGHZ_RESULT_HEADER + detectionCount * SUBGHZ_RECORD_SIZE
+        val hasTypeTail = detectionCount > 0 && payloadLength >= recordsEnd + detectionCount
+
         val detections = mutableListOf<FlipperSubGhzDetection>()
         repeat(detectionCount) {
             try {
@@ -530,6 +535,14 @@ object FlipperProtocol {
             } catch (e: Exception) {
                 android.util.Log.w("FlipperProtocol", "Error parsing Sub-GHz detection $it: ${e.message}")
                 return@repeat
+            }
+        }
+
+        // Only when every record parsed: the tail is indexed by record position
+        if (hasTypeTail && detections.size == detectionCount) {
+            for (index in detections.indices) {
+                val type = SubGhzSignalType.fromWire(buffer.get(recordsEnd + index).toInt() and 0xFF)
+                detections[index] = detections[index].copy(signalType = type)
             }
         }
 

@@ -351,12 +351,14 @@ class GnssRegistryHandler @Inject constructor(
 }
 
 /**
- * Registry adapter for RF signal analysis.
+ * Registry entry for the RF protocol. It analyses nothing: stored RF detections come from
+ * `service/RfSignalAnalyzer.kt` (inference from WiFi scans) and from the Flipper Zero
+ * (`scanner/flipper/FlipperDetectionAdapter.kt` through `service/FlipperIngest.kt`). The
+ * `RfDetectionHandler` it used to wrap was never called and has been removed.
  */
 @Singleton
 class RfRegistryHandler @Inject constructor(
-    @ApplicationContext private val context: Context,
-    private val rfDetectionHandler: RfDetectionHandler
+    @ApplicationContext private val context: Context
 ) : BaseDetectionHandler<DetectionContext.RfSpectrum>() {
 
     override val protocol: DetectionProtocol = DetectionProtocol.RF
@@ -367,20 +369,23 @@ class RfRegistryHandler @Inject constructor(
         DeviceType.SURVEILLANCE_INFRASTRUCTURE,
         DeviceType.RF_INTERFERENCE,
         DeviceType.RF_ANOMALY,
-        DeviceType.HIDDEN_TRANSMITTER
+        DeviceType.VEHICLE_TPMS
     )
 
     override val supportedMethods: Set<DetectionMethod> = setOf(
         DetectionMethod.RF_JAMMER,
         DetectionMethod.RF_DRONE,
         DetectionMethod.RF_SURVEILLANCE_AREA,
-        DetectionMethod.RF_SPECTRUM_ANOMALY,
-        DetectionMethod.RF_HIDDEN_TRANSMITTER
+        DetectionMethod.RF_UNUSUAL_ACTIVITY,
+        DetectionMethod.RF_INTERFERENCE,
+        DetectionMethod.RF_SUBGHZ_SIGNAL,
+        DetectionMethod.RF_SUBGHZ_REPLAY,
+        DetectionMethod.IR_SIGNAL,
+        DetectionMethod.RF_TPMS_FOLLOWING,
+        DetectionMethod.RF_TPMS_SIGHTING
     )
 
     override val displayName: String = "RF Detection Handler"
-
-    fun getHandler(): RfDetectionHandler = rfDetectionHandler
 
     override fun analyze(context: DetectionContext.RfSpectrum): DetectionResult? {
         return null

@@ -339,24 +339,8 @@ object DetectionConstants {
     }
 
     // ==================== RF PROTOCOL ====================
-
-    /** RF-specific detection constants from RfDetectionHandler. */
-    object Rf {
-        /** Minimum hidden network count to consider suspicious */
-        const val HIDDEN_NETWORK_SUSPICIOUS_COUNT = 10
-
-        /** Minimum hidden network ratio to consider suspicious */
-        const val HIDDEN_NETWORK_SUSPICIOUS_RATIO = 0.35f
-
-        /** Minimum surveillance camera count for area detection */
-        const val SURVEILLANCE_CAMERA_MIN_COUNT = 5
-
-        /** Strong signal threshold for RF detection (dBm) */
-        const val STRONG_SIGNAL_THRESHOLD = -50
-
-        /** Signal variance threshold below which variance is suspiciously low */
-        const val SIGNAL_VARIANCE_LOW_THRESHOLD = 50f
-    }
+    // No constants here: the ones that were belonged to the removed RfDetectionHandler. The
+    // live RF thresholds are in service/RfSignalAnalyzer.kt and ThresholdMapping.rf.
 
     // ==================== ULTRASONIC PROTOCOL ====================
 

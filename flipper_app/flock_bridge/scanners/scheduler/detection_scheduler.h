@@ -106,8 +106,10 @@ static const uint32_t SUBGHZ_FREQUENCIES[] = {
 // Callbacks
 // ============================================================================
 
+// signal_type is the scanner's SubGhzSignalType for the record (subghz_scanner.h)
 typedef void (*SubGhzDetectionCallback)(
     const FlockSubGhzDetection* detection,
+    uint8_t signal_type,
     void* context);
 
 typedef void (*SubGhzDecodedFrameCallback)(

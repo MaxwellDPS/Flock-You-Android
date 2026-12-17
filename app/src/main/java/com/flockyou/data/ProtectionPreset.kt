@@ -309,8 +309,11 @@ enum class ProtectionPreset(
      * Returns whether RF detection should be enabled for this preset.
      */
     fun getEnableRfDetection(): Boolean = when (this) {
-        ESSENTIAL -> false  // Requires special hardware
-        BALANCED -> false   // Requires special hardware
+        // The switch starts the WiFi-scan analyser (jamming indicator, drone WiFi, camera
+        // clusters) and the tyre-sensor watch. No hardware is needed for the first; it is
+        // off below PARANOID because inference from WiFi scans is false-alarm prone.
+        ESSENTIAL -> false
+        BALANCED -> false
         PARANOID -> true    // Enable everything
         CUSTOM -> false     // Default
     }

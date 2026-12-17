@@ -88,7 +88,7 @@ class SensorFeatureSlicesTest {
     @Test
     fun `RF allAnomalies keeps advanced-only anomalies in simple mode`() {
         val jammer = rfAnomaly("jammer", RfSignalAnalyzer.RfAnomalyType.POSSIBLE_JAMMER, RfSignalAnalyzer.AnomalyConfidence.HIGH)
-        val noise = rfAnomaly("noise", RfSignalAnalyzer.RfAnomalyType.SPECTRUM_ANOMALY, RfSignalAnalyzer.AnomalyConfidence.LOW)
+        val noise = rfAnomaly("noise", RfSignalAnalyzer.RfAnomalyType.SIGNAL_INTERFERENCE, RfSignalAnalyzer.AnomalyConfidence.LOW)
         assertTrue(noise.isAdvancedOnly)
         val event = RfSignalAnalyzer.RfEvent(
             timestamp = now, type = RfSignalAnalyzer.RfEventType.SCAN_COMPLETED, title = "scan", description = ""

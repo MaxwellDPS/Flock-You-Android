@@ -12,15 +12,12 @@
 
 // These callbacks are internal - forward to user-provided callbacks
 //
-// NOTE (verdicts are not forwarded yet): the scanners classify what they see,
-// but the wire structs (FlockSubGhzDetection, FlockBleDevice, FlockIrDetection)
-// have no field for it, so the user callbacks below only receive the base
-// record. Available here and currently dropped:
-//   Sub-GHz: signal_type (SubGhzSignalType: replay, jamming, ...)
+// Verdicts: the Sub-GHz signal_type (SubGhzSignalType: replay, jamming, ...)
+// is passed on to the user callback and sent as the signal-type tail of the
+// scan result (protocol/flock_protocol.h). Still dropped here, because their
+// wire structs (FlockBleDevice, FlockIrDetection) have no field for them:
 //   BLE:     device->tracker_type, device->spam_type, device->is_following
 //   IR:      signal_type (IrSignalType: repeat, brute force, replay)
-// Forwarding them needs protocol fields (protocol/flock_protocol.h) and wider
-// callback signatures in detection_scheduler.h.
 
 void scheduler_subghz_callback_impl(
     const FlockSubGhzDetection* detection,
@@ -35,7 +32,8 @@ void scheduler_subghz_callback_impl(
     furi_mutex_release(scheduler->mutex);
 
     if (scheduler->config.subghz_callback) {
-        scheduler->config.subghz_callback(detection, scheduler->config.callback_context);
+        scheduler->config.subghz_callback(
+            detection, (uint8_t)signal_type, scheduler->config.callback_context);
     }
 
     FURI_LOG_I(TAG, "Sub-GHz detection: %s @ %lu Hz (type: %d)",

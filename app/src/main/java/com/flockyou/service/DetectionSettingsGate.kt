@@ -46,7 +46,11 @@ object DetectionSettingsGate {
     /** The pattern toggle that controls [detection], or null when none does. */
     fun patternFor(detection: Detection): Enum<*>? = when (detection.protocol) {
         DetectionProtocol.BLUETOOTH_LE -> blePattern(detection.deviceType)
-        DetectionProtocol.WIFI -> wifiPattern(detection)
+        // A drone maker's network found by the RF analyser is a WiFi row with an RF method:
+        // it follows the RF "Drone WiFi" toggle that switches that check, not the WiFi
+        // handler's drone toggle (which it used to follow, so its own toggle did nothing).
+        DetectionProtocol.WIFI ->
+            if (detection.detectionMethod == DetectionMethod.RF_DRONE) RfPattern.DRONE else wifiPattern(detection)
         DetectionProtocol.GNSS -> gnssPatternForMethod(detection.detectionMethod)
         DetectionProtocol.RF -> rfPatternForMethod(detection.detectionMethod)
         DetectionProtocol.AUDIO -> ultrasonicPatternForMethod(detection.detectionMethod)
@@ -123,9 +127,13 @@ object DetectionSettingsGate {
         DetectionMethod.RF_JAMMER -> RfPattern.JAMMER
         DetectionMethod.RF_DRONE -> RfPattern.DRONE
         DetectionMethod.RF_SURVEILLANCE_AREA -> RfPattern.SURVEILLANCE_AREA
-        DetectionMethod.RF_SPECTRUM_ANOMALY -> RfPattern.SPECTRUM_ANOMALY
+        // Flipper sub-GHz (RF_SPECTRUM_ANOMALY is what these were stored as before)
+        DetectionMethod.RF_SUBGHZ_SIGNAL, DetectionMethod.RF_SUBGHZ_REPLAY,
+        DetectionMethod.RF_SPECTRUM_ANOMALY -> RfPattern.SUBGHZ_SIGNAL
         DetectionMethod.RF_INTERFERENCE -> RfPattern.INTERFERENCE
-        DetectionMethod.RF_HIDDEN_TRANSMITTER -> RfPattern.HIDDEN_TRANSMITTER
+        DetectionMethod.RF_UNUSUAL_ACTIVITY -> RfPattern.HIDDEN_NETWORK
+        // Flipper infrared (RF_HIDDEN_TRANSMITTER is what these were stored as before)
+        DetectionMethod.IR_SIGNAL, DetectionMethod.RF_HIDDEN_TRANSMITTER -> RfPattern.HIDDEN_TRANSMITTER
         DetectionMethod.RF_TPMS_FOLLOWING, DetectionMethod.RF_TPMS_SIGHTING -> RfPattern.TPMS_FOLLOWING
         else -> null
     }
@@ -156,9 +164,9 @@ object DetectionSettingsGate {
         "POSSIBLE_JAMMER" -> RfPattern.JAMMER
         "DRONE_DETECTED" -> RfPattern.DRONE
         "SURVEILLANCE_AREA" -> RfPattern.SURVEILLANCE_AREA
-        "SPECTRUM_ANOMALY" -> RfPattern.SPECTRUM_ANOMALY
         "SIGNAL_INTERFERENCE" -> RfPattern.INTERFERENCE
-        "HIDDEN_TRANSMITTER" -> RfPattern.HIDDEN_TRANSMITTER
+        // The only source of UNUSUAL_ACTIVITY is the hidden-network count (RfHiddenNetworkAnalysis.kt)
+        "UNUSUAL_ACTIVITY" -> RfPattern.HIDDEN_NETWORK
         else -> null
     }
 

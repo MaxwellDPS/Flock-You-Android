@@ -16,7 +16,7 @@
 
 #define TAG "FlockDetection"
 
-void on_subghz_detection(const FlockSubGhzDetection* detection, void* context) {
+void on_subghz_detection(const FlockSubGhzDetection* detection, uint8_t signal_type, void* context) {
     FlockBridgeApp* app = context;
     if (!app || !detection) return;
 
@@ -26,7 +26,7 @@ void on_subghz_detection(const FlockSubGhzDetection* detection, void* context) {
     // Use lightweight single-detection serializer (avoids ~500 byte stack alloc)
     uint32_t timestamp = furi_get_tick() / 1000;
     size_t len = flock_protocol_serialize_single_subghz(
-        timestamp, detection, app->tx_buffer, sizeof(app->tx_buffer));
+        timestamp, detection, signal_type, app->tx_buffer, sizeof(app->tx_buffer));
     if (len > 0) {
         flock_bridge_send_data(app, app->tx_buffer, len);
     }

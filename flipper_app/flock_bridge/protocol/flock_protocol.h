@@ -761,10 +761,19 @@ bool flock_protocol_parse_tpms_listen_window_data(
 /**
  * Serialize a single Sub-GHz detection directly to buffer.
  * Returns the number of bytes written, or 0 on error.
+ *
+ * Signal-type tail: after the detection records the payload carries one byte
+ * per record, the scanner's SubGhzSignalType for it (0 unknown, 1 remote,
+ * 2 sensor, 3 pager, 4 replay, 5 jamming). A reader that predates the tail
+ * takes its record count from the payload length in whole records and never
+ * reads the extra byte; a reader that knows the tail treats a payload without
+ * it as "type unknown". The 29-byte record itself is unchanged.
  */
+#define FLOCK_SUBGHZ_SIGNAL_TYPE_TAIL 1
 size_t flock_protocol_serialize_single_subghz(
     uint32_t timestamp,
     const FlockSubGhzDetection* detection,
+    uint8_t signal_type,
     uint8_t* buffer,
     size_t buffer_size);
 

@@ -160,16 +160,6 @@ fun FlipperScanSchedulerCardWithTips(
                 }
             }
 
-            // Sub-GHz frequency range info
-            if (scanSchedulerStatus.subGhzScanActive) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = "Sub-GHz range: ${scanSchedulerStatus.subGhzFrequencyStart / 1_000_000}-${scanSchedulerStatus.subGhzFrequencyEnd / 1_000_000} MHz",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
             // Expandable "What does this detect?" section
             AnimatedVisibility(
                 visible = showWhatDoesThisDetect,

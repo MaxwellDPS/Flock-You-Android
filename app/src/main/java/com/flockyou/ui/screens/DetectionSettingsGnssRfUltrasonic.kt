@@ -154,19 +154,21 @@ private fun GnssThresholdsContent(
 
 private val RF_PATTERNS: Array<RfPattern> = RfPattern.values()
 
+// Grouped by where the evidence comes from, so a toggle never reads as a phone-side radio
+// measurement: the phone has no sub-GHz receiver and infers the first group from WiFi scans.
 private val RF_GROUPS = patternGroups(
     RF_PATTERNS,
-    "Jammers and transmitters" to listOf(
+    "Inferred from WiFi scans" to listOf(
         RfPattern.JAMMER,
-        RfPattern.HIDDEN_TRANSMITTER,
-        RfPattern.INTERFERENCE,
-        RfPattern.SPECTRUM_ANOMALY
-    ),
-    "Surveillance activity" to listOf(
         RfPattern.DRONE,
         RfPattern.SURVEILLANCE_AREA,
-        RfPattern.TPMS_FOLLOWING,
+        RfPattern.INTERFERENCE,
         RfPattern.HIDDEN_NETWORK
+    ),
+    "Flipper Zero receivers" to listOf(
+        RfPattern.SUBGHZ_SIGNAL,
+        RfPattern.TPMS_FOLLOWING,
+        RfPattern.HIDDEN_TRANSMITTER
     )
 )
 
@@ -200,8 +202,11 @@ internal fun RfSettingsContent(
     }
     SensorSettingsList(
         showMasterSwitch = showMasterSwitch,
-        masterTitle = "RF Analysis Detection",
-        masterDescription = "Monitor for RF jammers, drones, and surveillance",
+        // What the switch starts: the WiFi-scan analyser and the tyre-sensor watch. Flipper
+        // sub-GHz and infrared results follow their own toggles below and the Flipper's
+        // scan switches, whether or not this is on.
+        masterTitle = "RF Analysis (WiFi-derived)",
+        masterDescription = "Infers jamming, drone WiFi and camera clusters from WiFi scans, and watches tyre-sensor IDs from a Flipper Zero. The phone measures no radio spectrum itself",
         masterIcon = Icons.Default.Radio,
         sensorEnabled = settings.enableRfDetection,
         onToggleGlobal = onToggleGlobal,
@@ -234,23 +239,23 @@ private fun RfThresholdsContent(
     var jammerDetection by remember(thresholds.jammerDetectionThreshold) { mutableStateOf(thresholds.jammerDetectionThreshold.toFloat()) }
 
     ThresholdSlider(
-        label = "Hidden Network Threshold",
+        label = "Hidden WiFi Network Count",
         value = hiddenNetwork,
         valueRange = 2f..15f,
         unit = "networks",
         steps = 12,
-        description = "Number of hidden networks to trigger alert",
+        description = "Hidden WiFi networks in one scan before it is flagged (needs the Hidden WiFi Networks toggle)",
         onValueChange = { hiddenNetwork = it },
         onValueChangeFinished = { onUpdateHiddenNetworkThreshold(hiddenNetwork.toInt()) },
         defaultValue = RF_DEFAULTS.hiddenNetworkThreshold.toFloat()
     )
 
     ThresholdSlider(
-        label = "Jammer Detection Threshold",
+        label = "WiFi Signal Drop (jamming)",
         value = jammerDetection,
         valueRange = 10f..60f,
         unit = "dB",
-        description = "Signal drop threshold for jammer detection",
+        description = "How far nearby WiFi networks must weaken together to count as a jamming indicator",
         onValueChange = { jammerDetection = it },
         onValueChangeFinished = { onUpdateJammerDetectionThreshold(jammerDetection.toInt()) },
         defaultValue = RF_DEFAULTS.jammerDetectionThreshold.toFloat()

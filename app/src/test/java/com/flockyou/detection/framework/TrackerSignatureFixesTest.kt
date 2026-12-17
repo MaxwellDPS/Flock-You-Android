@@ -109,9 +109,17 @@ class TrackerSignatureFixesTest {
     @Test
     fun `key fob entry needs the KeeLoq protocol when the protocol is known`() {
         // Decoded as some other protocol (e.g. Princeton): only band-wide entries remain
-        val princeton = TrackerDatabase.findRfByFrequency(433_920_000L, protocolId = 1)
+        // Firmware numbering (SubGhzProtocolId): KeeLoq = 1, Princeton = 2
+        val princeton = TrackerDatabase.findRfByFrequency(433_920_000L, protocolId = 2)
         assertTrue(princeton.all { it.bandWide })
-        val keeloq = TrackerDatabase.findRfByFrequency(433_920_000L, protocolId = 2)
+        val keeloq = TrackerDatabase.findRfByFrequency(433_920_000L, protocolId = 1)
         assertEquals("vehicle_keyfob", keeloq.first().id)
+    }
+
+    @Test
+    fun `no LoRa entry, the CC1101 cannot receive LoRa`() {
+        assertTrue(TrackerDatabase.RF_TRACKER_SIGNATURES.none { it.modulationType == RfModulation.LORA })
+        // 868.35 MHz (a firmware hop frequency) matches band-wide entries only
+        assertTrue(TrackerDatabase.findRfByFrequency(868_350_000L).all { it.bandWide })
     }
 }

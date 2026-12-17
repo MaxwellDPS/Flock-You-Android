@@ -1,0 +1,153 @@
+package com.flockyou.scanner.flipper
+
+import com.flockyou.data.model.DetectionMethod
+import com.flockyou.data.model.DeviceType
+import com.flockyou.data.model.ThreatLevel
+import com.flockyou.detection.framework.TrackerDatabase
+
+/** What one Sub-GHz record of the Flipper is, as far as the firmware reported it. */
+internal enum class SubGhzKind {
+    /** Firmware verdict: a strong carrier held for over a second with no decodable frame. */
+    JAMMING,
+    /** Firmware verdict: the same decoded code in three or more separate transmissions within a minute. */
+    REPLAY,
+    /** A protocol decoder produced a frame (whether or not the firmware has a number for the protocol). */
+    DECODED,
+    /** Carrier-sense report of the external (ESP32) CC1101: no decoder ran. */
+    EXTERNAL_RAW,
+    /** Neither a verdict, a decoder name nor a protocol number. */
+    UNIDENTIFIED
+}
+
+internal data class SubGhzAssessment(
+    val kind: SubGhzKind,
+    val method: DetectionMethod,
+    val deviceType: DeviceType,
+    val threatLevel: ThreatLevel,
+    val deviceName: String,
+    /** Stored as the row's address: one row per transmitter kind and frequency. */
+    val rowKey: String,
+    /** What the level rests on, for the correlator and the raw data. */
+    val reasons: List<String>
+)
+
+/**
+ * Classifies a Sub-GHz record from the Flock Bridge firmware. Pure, for tests.
+ *
+ * Only what the firmware measured is used: the frequency, the RSSI, the decoder that produced
+ * the frame and the firmware's own verdict ([SubGhzSignalType]). No transmitter is identified
+ * from its frequency alone: every ISM band is shared by remotes, sensors and trackers alike.
+ */
+internal object FlipperSubGhzClassifier {
+
+    /** protocol_name of an undecoded capture from the external CC1101 (sched_callbacks.c). */
+    const val EXTERNAL_RAW_PROTOCOL_NAME = "EXT RAW"
+
+    /** protocol_name of a jamming report (subghz_decoder.c); firmware before the type tail sends only this. */
+    const val JAMMING_PROTOCOL_NAME = "JAMMING"
+
+    /** An unidentified signal stronger than this, in a short-range-device band, is rated HIGH. */
+    private const val STRONG_UNIDENTIFIED_RSSI_DBM = -50
+
+    fun kindOf(d: FlipperSubGhzDetection): SubGhzKind = when {
+        d.signalType == SubGhzSignalType.JAMMING ||
+            (d.protocolId == SubGhzProtocols.UNKNOWN && d.protocolName == JAMMING_PROTOCOL_NAME) -> SubGhzKind.JAMMING
+        d.protocolName == EXTERNAL_RAW_PROTOCOL_NAME -> SubGhzKind.EXTERNAL_RAW
+        d.signalType == SubGhzSignalType.REPLAY -> SubGhzKind.REPLAY
+        isDecoded(d) -> SubGhzKind.DECODED
+        else -> SubGhzKind.UNIDENTIFIED
+    }
+
+    /**
+     * A frame is decoded when the firmware numbered its protocol or sent the decoder's name.
+     * The firmware's number table is short (subghz_scanner.h): a decoder outside it arrives
+     * with protocol_id 0 and its real name, and is exactly as identified as a numbered one.
+     */
+    fun isDecoded(d: FlipperSubGhzDetection): Boolean =
+        d.protocolId != SubGhzProtocols.UNKNOWN ||
+            (d.protocolName.isNotBlank() && !d.protocolName.equals("Unknown", ignoreCase = true))
+
+    fun assess(d: FlipperSubGhzDetection): SubGhzAssessment {
+        val freq = SubGhzFrequencies.formatFrequency(d.frequency)
+        val protocol = d.protocolName.takeIf { isDecoded(d) && it.isNotBlank() } ?: SubGhzProtocols.getName(d.protocolId)
+        return when (kindOf(d)) {
+            SubGhzKind.JAMMING -> SubGhzAssessment(
+                kind = SubGhzKind.JAMMING,
+                method = DetectionMethod.RF_JAMMER,
+                deviceType = DeviceType.RF_JAMMER,
+                threatLevel = ThreatLevel.HIGH,
+                deviceName = "Held sub-GHz carrier @ $freq",
+                // Its own row: a jamming report must never merge into (or be throttled by)
+                // the row of an ordinary signal on the same frequency.
+                rowKey = "subghz_jam_${d.frequency}",
+                reasons = listOfNotNull(
+                    "Strong carrier held with no decodable frame",
+                    d.durationMs.takeIf { it > 0 }?.let { "Held for at least $it ms" }
+                )
+            )
+            SubGhzKind.EXTERNAL_RAW -> SubGhzAssessment(
+                kind = SubGhzKind.EXTERNAL_RAW,
+                method = DetectionMethod.RF_SUBGHZ_SIGNAL,
+                deviceType = DeviceType.RF_ANOMALY,
+                // Evidence of RF activity, not of a device: no decoder ran and the RSSI is read
+                // after the external radio has left RX.
+                threatLevel = ThreatLevel.LOW,
+                deviceName = "Undecoded carrier @ $freq",
+                rowKey = "subghz_${d.frequency}_ext_raw",
+                reasons = listOf("Carrier sensed by the external radio, not decoded")
+            )
+            SubGhzKind.REPLAY -> {
+                val rolling = d.protocolId in SubGhzProtocols.ROLLING_CODE
+                SubGhzAssessment(
+                    kind = SubGhzKind.REPLAY,
+                    method = DetectionMethod.RF_SUBGHZ_REPLAY,
+                    deviceType = DeviceType.RF_ANOMALY,
+                    // A rolling-code remote sends a new code with every press, so the same code
+                    // in separate transmissions is not normal use. A fixed-code remote sends
+                    // the same code every time by design, so for it this is only a note.
+                    threatLevel = if (rolling) ThreatLevel.MEDIUM else ThreatLevel.LOW,
+                    deviceName = "$protocol code repeated @ $freq",
+                    rowKey = decodedKey(d),
+                    reasons = listOf(
+                        "Same decoded code in three or more separate transmissions within a minute",
+                        if (rolling) "Rolling-code protocol: a code is not normally sent twice"
+                        else "Fixed-code or unclassified protocol: repeats are normal use"
+                    )
+                )
+            }
+            SubGhzKind.DECODED -> SubGhzAssessment(
+                kind = SubGhzKind.DECODED,
+                method = DetectionMethod.RF_SUBGHZ_SIGNAL,
+                deviceType = DeviceType.RF_ANOMALY,
+                threatLevel = ThreatLevel.LOW,
+                deviceName = "$protocol @ $freq",
+                rowKey = decodedKey(d),
+                reasons = listOf("Decoded as $protocol")
+            )
+            SubGhzKind.UNIDENTIFIED -> {
+                val strong = d.rssi > STRONG_UNIDENTIFIED_RSSI_DBM && isShortRangeDeviceBand(d.frequency)
+                SubGhzAssessment(
+                    kind = SubGhzKind.UNIDENTIFIED,
+                    method = DetectionMethod.RF_SUBGHZ_SIGNAL,
+                    deviceType = DeviceType.RF_ANOMALY,
+                    threatLevel = if (strong) ThreatLevel.HIGH else ThreatLevel.MEDIUM,
+                    deviceName = "Unidentified signal @ $freq",
+                    rowKey = "subghz_${d.frequency}_0",
+                    reasons = listOfNotNull(
+                        "No protocol decoder matched",
+                        "Strong signal (${d.rssi} dBm)".takeIf { strong }
+                    )
+                )
+            }
+        }
+    }
+
+    /** Numbered protocols keep the key their rows have always had; named ones get the name. */
+    private fun decodedKey(d: FlipperSubGhzDetection): String =
+        if (d.protocolId != SubGhzProtocols.UNKNOWN) "subghz_${d.frequency}_${d.protocolId}"
+        else "subghz_${d.frequency}_" + d.protocolName.lowercase().replace(Regex("[^a-z0-9]+"), "_").trim('_')
+
+    /** Inside one of the short-range-device bands the tracker table lists (315 / 433 / 868 / 915 MHz). */
+    fun isShortRangeDeviceBand(frequencyHz: Long): Boolean =
+        TrackerDatabase.getAllRfTrackerFrequencies().any { it.contains(frequencyHz) }
+}

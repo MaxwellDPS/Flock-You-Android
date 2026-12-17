@@ -773,37 +773,13 @@ object TrackerDatabase {
         // Protocol- or channel-specific entries first; band-wide entries last (see bandWide).
         // There is no Tile sub-GHz entry: Tile trackers have no sub-GHz radio.
 
-        // LoRa trackers
-        RfTrackerSignature(
-            id = "lora_tracker_eu",
-            name = "LoRa Tracker (EU)",
-            manufacturer = "Various",
-            category = TrackerCategory.GPS_TRACKER,
-            threatLevel = ThreatLevel.HIGH,
-            description = "LoRaWAN tracker (European frequency)",
-            frequencyRanges = listOf(
-                FrequencyRange(868_100_000L, 125_000L, "LoRa EU868 CH1"),
-                FrequencyRange(868_300_000L, 125_000L, "LoRa EU868 CH2"),
-                FrequencyRange(868_500_000L, 125_000L, "LoRa EU868 CH3")
-            ),
-            modulationType = RfModulation.LORA,
-            regions = setOf(RfRegion.EUROPE)
-        ),
-        RfTrackerSignature(
-            id = "lora_tracker_us",
-            name = "LoRa Tracker (US)",
-            manufacturer = "Various",
-            category = TrackerCategory.GPS_TRACKER,
-            threatLevel = ThreatLevel.HIGH,
-            description = "LoRaWAN tracker (US frequency)",
-            frequencyRanges = listOf(
-                FrequencyRange(903_900_000L, 125_000L, "LoRa US915 uplink"),
-                FrequencyRange(904_100_000L, 125_000L, "LoRa US915 uplink"),
-                FrequencyRange(916_800_000L, 500_000L, "LoRa US915 downlink")
-            ),
-            modulationType = RfModulation.LORA,
-            regions = setOf(RfRegion.NORTH_AMERICA)
-        ),
+        // No LoRa entries. The only sub-GHz receiver that feeds this table is the Flipper
+        // Zero's CC1101, which demodulates OOK and 2-FSK and cannot receive LoRa (chirp
+        // spread spectrum) at all. The two entries that were here therefore never matched a
+        // LoRa transmission: they matched every OOK/FSK frame within 125 kHz of 868.1/868.3/
+        // 868.5 MHz (the firmware's 868.35 MHz hop is one) or 903.9-916.8 MHz and named an
+        // ordinary remote or sensor a HIGH "LoRa Tracker". A decoded frame is reported under
+        // its own protocol instead (FlipperDetectionAdapter).
 
         // Vehicle key fob (potential tracking indicator)
         RfTrackerSignature(
@@ -818,7 +794,7 @@ object TrackerDatabase {
                 FrequencyRange(433_920_000L, 1_000_000L, "EU key fob")
             ),
             modulationType = RfModulation.ASK,
-            protocolId = 2,  // KeeLoq
+            protocolId = 1,  // KeeLoq: firmware SubGhzProtoKeeloq (SubGhzProtocols.KEELOQ)
             protocolName = "KeeLoq"
         ),
 
