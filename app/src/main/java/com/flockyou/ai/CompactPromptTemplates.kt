@@ -1,6 +1,5 @@
 package com.flockyou.ai
 
-import com.flockyou.data.FeasibilityData
 import com.flockyou.data.model.Detection
 import com.flockyou.data.model.ThreatLevel
 import com.flockyou.detection.profile.DeviceTypeProfileRegistry
@@ -75,7 +74,13 @@ $content
      * - the model is not asked for a threat level, a false-alarm figure or advice. It echoed the
      *   first two and invented the third; the app shows its own
      * - rules that depend on the detection are only included when they apply
+     * - the privilege-mode context is left out. It lists what the build can do in general
+     *   ("SDM detections=DEFINITIVE modem evidence" on OEM), and on a phone the model reported
+     *   that as evidence for a WiFi camera: "the evidence is definitive modem proof"
+     *
+     * @param privilegeMode not used; kept for the callers that pass it to every prompt builder
      */
+    @Suppress("UNUSED_PARAMETER")
     fun compactAnalysisPrompt(
         detection: Detection,
         enrichedData: EnrichedDetectorData? = null,
@@ -98,8 +103,7 @@ $content
             sanitize(detection.manufacturer).takeIf { it.isNotEmpty() }?.let { "maker=$it" },
             sanitize(detection.deviceName).takeIf { it.isNotEmpty() }?.let { "name=$it" },
             enrichedLine,
-            "false_alarm_estimate=$fpLikelihood%",
-            privilegeMode?.let { FeasibilityData.getCompactLlmPrivilegeModeContext(it) }
+            "false_alarm_estimate=$fpLikelihood%"
         ).joinToString("\n")
 
         val deviceLines = listOfNotNull(

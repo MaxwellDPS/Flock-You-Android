@@ -55,6 +55,17 @@ class CompactAnalysisPromptTest {
     }
 
     @Test
+    fun `what the build can do in general is not given to the model as evidence`() {
+        val prompt = CompactPromptTemplates.compactAnalysisPrompt(
+            detection(ThreatLevel.HIGH, 85), null, com.flockyou.privilege.PrivilegeMode.OEM(platformSigned = true)
+        )
+
+        // On an OEM phone Gemma 4 E2B wrote "the evidence is definitive modem proof" for a WiFi camera
+        assertFalse(prompt.contains("DEFINITIVE"))
+        assertFalse(prompt.contains("MODE:OEM"))
+    }
+
+    @Test
     fun `calm wording is asked for only when the threat is low`() {
         val high = CompactPromptTemplates.compactAnalysisPrompt(detection(ThreatLevel.HIGH, 85))
         val low = CompactPromptTemplates.compactAnalysisPrompt(detection(ThreatLevel.LOW, 30))
