@@ -295,7 +295,7 @@ private fun HeroGallery() {
                 "Signal" to "-61 dBm",
                 "Tower" to "48211 · new",
                 "MCC-MNC" to "310-260",
-                "Encryption" to "Weak (A5/1)",
+                "Radio" to "2G (cipher unknown)",
                 "LAC" to null
             ),
             onClick = {}

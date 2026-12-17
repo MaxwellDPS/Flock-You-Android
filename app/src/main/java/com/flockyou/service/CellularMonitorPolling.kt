@@ -51,13 +51,26 @@ internal fun CellularMonitor.stopCellInfoPolling() {
 @SuppressLint("MissingPermission") // checked by hasPermissions()
 private fun CellularMonitor.requestCellInfoOnce() {
     if (!hasPermissions()) return
-    telephonyManager.requestCellInfoUpdate(
-        // The same thread the telephony callback runs on; the analysis is not re-entrant
-        { command -> runOnCallbackThread(command) },
-        object : TelephonyManager.CellInfoCallback() {
-            override fun onCellInfo(cellInfo: MutableList<CellInfo>) {
-                processCellInfoChange(cellInfo)
-            }
+    // One request per watched SIM, through that SIM's own TelephonyManager: the answer is
+    // that subscription's cell list. A failure for one SIM does not stop the others.
+    for (track in allSims()) {
+        try {
+            (track.telephony ?: telephonyManager).requestCellInfoUpdate(
+                // The same thread the telephony callback runs on; the analysis is not re-entrant
+                { command -> runOnCallbackThread(command) },
+                object : TelephonyManager.CellInfoCallback() {
+                    override fun onCellInfo(cellInfo: MutableList<CellInfo>) {
+                        // The SIM may have been removed while the request was out
+                        if (track === primarySim || secondarySims[track.subscriptionId] === track) {
+                            processCellInfoChange(cellInfo, track)
+                        }
+                    }
+                }
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Cell info request failed: ${e.javaClass.simpleName}")
         }
-    )
+    }
 }

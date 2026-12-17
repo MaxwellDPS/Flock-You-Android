@@ -101,6 +101,8 @@ enum class DetectionMethod(val displayName: String, val description: String) {
     CELL_LAC_TAC_ANOMALY("Location Area Anomaly", "LAC/TAC changed unexpectedly"),
     CELL_NEIGHBOUR_COLLAPSE("Neighbour Cells Disappeared", "Phone stopped seeing neighbour cells while its serving cell is strong"),
     CELL_TIMING_ADVANCE_NEAR_ZERO("Cell Unusually Close", "Strong serving cell not yet trusted reports a distance near zero"),
+    CELL_NEIGHBOURHOOD_ANOMALY("Cell Does Not Fit This Place", "Serving cell does not match the cells this phone recorded at this place"),
+    CELL_TIMING_ADVANCE_MISMATCH("Cell Distance Changed", "Serving cell's timing advance is far from its earlier readings at this spot"),
     // Privileged telephony sources (system / OEM builds, service/telephony/)
     CELL_MODEM_NULL_CIPHER("Modem Null/Weak Cipher", "Modem reported an unencrypted or broken-cipher connection"),
     CELL_IDENTIFIER_DISCLOSURE("Identifier Disclosure", "Modem reported IMSI/IMEI sent to the network unencrypted"),

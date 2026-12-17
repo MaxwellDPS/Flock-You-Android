@@ -190,8 +190,7 @@ enum class ProtectionPreset(
             // (ESSENTIAL would otherwise get 5 / 1.5 = 3). PARANOID still asks for more.
             trustedCellThreshold = (default.trustedCellThreshold / multiplier).toInt()
                 .coerceAtLeast(default.trustedCellThreshold),
-            minAnomalyIntervalMs = (default.minAnomalyIntervalMs * multiplier).toLong(),
-            movementSpeedThreshold = default.movementSpeedThreshold // Keep same
+            minAnomalyIntervalMs = (default.minAnomalyIntervalMs * multiplier).toLong()
         )
     }
 

@@ -252,6 +252,10 @@ internal fun ScanningService.startSettingsCollectors(isRestart: Boolean = false)
                 neighbourCollapse = com.flockyou.data.CellularPattern.NEIGHBOUR_LIST_COLLAPSE in settings.enabledCellularPatterns,
                 timingAdvance = com.flockyou.data.CellularPattern.TIMING_ADVANCE_NEAR_ZERO in settings.enabledCellularPatterns
             )
+            cellularMonitor?.setNeighbourhoodRules(
+                neighbourhood = com.flockyou.data.CellularPattern.CELL_NEIGHBOURHOOD_ANOMALY in settings.enabledCellularPatterns,
+                timingAdvanceMismatch = com.flockyou.data.CellularPattern.TIMING_ADVANCE_MISMATCH in settings.enabledCellularPatterns
+            )
             // Opt-in WiFi Aware receiver for drone Remote ID follows its toggle at once
             updateRemoteIdNanScanner(settings)
             // Monitor-mode capture (OEM images with the sniffer daemon) follows its switch

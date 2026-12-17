@@ -16,8 +16,6 @@ import com.flockyou.detection.tpms.TpmsEngine
 import com.flockyou.detection.tpms.TpmsEvent
 import com.flockyou.detection.tpms.TpmsFrameParser
 import com.flockyou.detection.tpms.TpmsSighting
-import com.flockyou.scanner.CellularAnomaly
-import com.flockyou.scanner.CellularAnomalyType
 import com.flockyou.testmode.scanner.GnssTestFeed
 import com.flockyou.testmode.scanner.MockAudioScanner
 import com.flockyou.testmode.scanner.MockBleScanner
@@ -61,7 +59,10 @@ class TestModeOrchestrator @Inject constructor(
     private val detectionRepository: DetectionRepository,
     private val configRepository: TestModeConfigRepository,
     private val ephemeralRepository: com.flockyou.data.repository.EphemeralDetectionRepository? = null,
-    private val privacySettingsRepository: com.flockyou.data.PrivacySettingsRepository? = null
+    private val privacySettingsRepository: com.flockyou.data.PrivacySettingsRepository? = null,
+    // Turns the replayed monitor's anomalies into detections (user settings, severity gate,
+    // rate limit). Null in unit tests: cellular scenarios then store nothing.
+    private val cellularDetectionHandler: com.flockyou.detection.handler.CellularDetectionHandler? = null
 ) {
     companion object {
         private const val TAG = "TestModeOrchestrator"
@@ -110,6 +111,8 @@ class TestModeOrchestrator @Inject constructor(
 
     // Replays the mock sky into a production GnssSatelliteMonitor (never started, no receiver)
     private val gnssTestFeed = GnssTestFeed(context)
+    // Replays the mock serving cell into a production CellularMonitor (replay session, no listener)
+    private val cellularTestFeed = com.flockyou.testmode.scanner.CellularTestFeed(context)
     internal val mockAudioScanner = MockAudioScanner()
 
     // Active scenario job
@@ -423,6 +426,7 @@ class TestModeOrchestrator @Inject constructor(
         mockCellularScanner.reset()
         mockGnssScanner.reset()
         gnssTestFeed.reset()
+        cellularTestFeed.reset()
         mockAudioScanner.reset()
     }
 
@@ -455,13 +459,13 @@ class TestModeOrchestrator @Inject constructor(
         }
 
         launch {
-            mockCellularScanner.anomalies.collect { anomalies ->
+            mockCellularScanner.states.collect { state ->
                 try {
-                    processCellularAnomalies(anomalies)
+                    processCellularState(state)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    Log.e(TAG, "Error processing cellular anomalies", e)
+                    Log.e(TAG, "Error processing cellular state", e)
                 }
             }
         }
@@ -633,55 +637,16 @@ class TestModeOrchestrator @Inject constructor(
         incrementDetectionCount()
     }
 
-    private suspend fun processCellularAnomalies(anomalies: List<CellularAnomaly>) {
-        for (anomaly in anomalies) {
-            val detection = Detection(
-                id = UUID.randomUUID().toString(),
-                timestamp = anomaly.timestamp,
-                protocol = DetectionProtocol.CELLULAR,
-                // Each mock anomaly keeps its own method; they used to be stored as a
-                // downgrade whatever they were. Test mode writes detections directly and does
-                // not run CellularMonitor / CellularDetectionHandler (see TestModeClassifier).
-                detectionMethod = when (anomaly.type) {
-                    CellularAnomalyType.ENCRYPTION_DOWNGRADE,
-                    CellularAnomalyType.PROTOCOL_DOWNGRADE -> DetectionMethod.CELL_ENCRYPTION_DOWNGRADE
-                    CellularAnomalyType.FAKE_BASE_STATION,
-                    CellularAnomalyType.IMSI_CATCHER_SUSPECTED -> DetectionMethod.CELL_SUSPICIOUS_NETWORK
-                    CellularAnomalyType.SIGNAL_TOO_STRONG -> DetectionMethod.CELL_SIGNAL_ANOMALY
-                    CellularAnomalyType.UNUSUAL_LAC -> DetectionMethod.CELL_LAC_TAC_ANOMALY
-                    CellularAnomalyType.UNEXPECTED_TOWER_CHANGE,
-                    CellularAnomalyType.CELL_BROADCAST_DISABLED,
-                    CellularAnomalyType.SILENT_SMS,
-                    CellularAnomalyType.UNKNOWN -> DetectionMethod.CELL_TOWER_CHANGE
-                },
-                deviceType = com.flockyou.data.model.DeviceType.STINGRAY_IMSI,
-                deviceName = "Cell ${anomaly.cellId}",
-                macAddress = null,
-                ssid = null,
-                rssi = anomaly.signalStrength ?: -70,
-                signalStrength = rssiToSignalStrength(anomaly.signalStrength ?: -70),
-                latitude = currentLatitude,
-                longitude = currentLongitude,
-                threatLevel = if (anomaly.type == CellularAnomalyType.IMSI_CATCHER_SUSPECTED ||
-                    anomaly.type == CellularAnomalyType.FAKE_BASE_STATION) ThreatLevel.CRITICAL else ThreatLevel.HIGH,
-                threatScore = 80,
-                manufacturer = null,
-                firmwareVersion = null,
-                serviceUuids = null,
-                matchedPatterns = "[TEST_MODE,${anomaly.type.name}]",
-                rawData = anomaly.description,
-                isActive = true,
-                seenCount = 1,
-                lastSeenTimestamp = System.currentTimeMillis(),
-                detectionSource = DetectionSource.CELLULAR,
-                fpScore = null,
-                fpReason = null,
-                fpCategory = null,
-                analyzedAt = null,
-                llmAnalyzed = false
+    /**
+     * Replay one emission of the mock serving cell through the production cellular monitor
+     * and detection handler, and store what they report. Nothing is stored unless the real
+     * detector raises an anomaly that the user's cellular settings let through.
+     */
+    private suspend fun processCellularState(state: MockCellularState) {
+        for (detection in cellularTestFeed.feed(state, cellularDetectionHandler)) {
+            storeTestDetection(
+                detection.copy(latitude = currentLatitude, longitude = currentLongitude)
             )
-
-            storeTestDetection(detection)
             incrementDetectionCount()
         }
     }

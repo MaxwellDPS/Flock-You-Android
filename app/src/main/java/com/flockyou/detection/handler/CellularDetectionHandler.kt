@@ -40,6 +40,8 @@ import javax.inject.Singleton
  * - LAC_TAC_ANOMALY            -> AnomalyType.LAC_TAC_ANOMALY
  * - NEIGHBOUR_LIST_COLLAPSE    -> AnomalyType.NEIGHBOUR_LIST_COLLAPSE (also switches the rule off at the monitor)
  * - TIMING_ADVANCE_NEAR_ZERO   -> AnomalyType.TIMING_ADVANCE_NEAR_ZERO (also switches the rule off at the monitor)
+ * - CELL_NEIGHBOURHOOD_ANOMALY -> AnomalyType.NEIGHBOURHOOD_ANOMALY (also switches the rules off at the monitor)
+ * - TIMING_ADVANCE_MISMATCH    -> AnomalyType.TIMING_ADVANCE_MISMATCH (also switches the rule off at the monitor)
  * - SDM_*                      -> Shannon modem anomalies ([convertShannonAnomalyToDetection])
  * There is no roaming pattern and no "cell ID change" pattern: Android exposes no roaming
  * signal that separates a fake cell from ordinary roaming, and the former CELL_ID_CHANGE
@@ -171,7 +173,8 @@ class CellularDetectionHandler @Inject constructor(
             speedKmh = anomaly.analysis?.takeIf { it.movementKnown }?.speedKmh,
             cellTrustScore = anomaly.analysis?.cellTrustScore,
             cellSeenCount = anomaly.analysis?.cellSeenCount,
-            generationChain = anomaly.analysis?.encryptionDowngradeChain
+            generationChain = anomaly.analysis?.encryptionDowngradeChain,
+            twoGGuidance = anomaly.twoGGuidance
         )
 
         return evaluate(context)
@@ -341,6 +344,8 @@ class CellularDetectionHandler @Inject constructor(
             CellularMonitor.AnomalyType.UNKNOWN_CELL_FAMILIAR_AREA -> CellularPattern.UNKNOWN_CELL_TOWER
             CellularMonitor.AnomalyType.NEIGHBOUR_LIST_COLLAPSE -> CellularPattern.NEIGHBOUR_LIST_COLLAPSE
             CellularMonitor.AnomalyType.TIMING_ADVANCE_NEAR_ZERO -> CellularPattern.TIMING_ADVANCE_NEAR_ZERO
+            CellularMonitor.AnomalyType.NEIGHBOURHOOD_ANOMALY -> CellularPattern.CELL_NEIGHBOURHOOD_ANOMALY
+            CellularMonitor.AnomalyType.TIMING_ADVANCE_MISMATCH -> CellularPattern.TIMING_ADVANCE_MISMATCH
             // Privileged-source anomalies are switched on/off in OemCellularSettings, at the
             // source, rather than by a CellularPattern toggle.
             CellularMonitor.AnomalyType.MODEM_NULL_CIPHER,

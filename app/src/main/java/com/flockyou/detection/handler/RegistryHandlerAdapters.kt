@@ -226,7 +226,9 @@ class CellularRegistryHandler @Inject constructor(
         DetectionMethod.CELL_RAPID_SWITCHING,
         DetectionMethod.CELL_SIGNAL_ANOMALY,
         DetectionMethod.CELL_NEIGHBOUR_COLLAPSE,
-        DetectionMethod.CELL_TIMING_ADVANCE_NEAR_ZERO
+        DetectionMethod.CELL_TIMING_ADVANCE_NEAR_ZERO,
+        DetectionMethod.CELL_NEIGHBOURHOOD_ANOMALY,
+        DetectionMethod.CELL_TIMING_ADVANCE_MISMATCH
     )
 
     override val displayName: String = "Cellular Detection Handler"

@@ -123,6 +123,8 @@ fun CellularMonitor.AnomalyType.icon(): ImageVector = when (this) {
     CellularMonitor.AnomalyType.SUSPICIOUS_EMERGENCY_ALERT -> Icons.Filled.Emergency
     CellularMonitor.AnomalyType.NEIGHBOUR_LIST_COLLAPSE -> Icons.Filled.SignalCellularOff
     CellularMonitor.AnomalyType.TIMING_ADVANCE_NEAR_ZERO -> Icons.Filled.NearMe
+    CellularMonitor.AnomalyType.NEIGHBOURHOOD_ANOMALY -> Icons.Filled.CellTower
+    CellularMonitor.AnomalyType.TIMING_ADVANCE_MISMATCH -> Icons.Filled.NearMe
 }
 
 // endregion
