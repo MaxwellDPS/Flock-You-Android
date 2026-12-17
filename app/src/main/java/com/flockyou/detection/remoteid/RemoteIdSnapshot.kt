@@ -126,6 +126,13 @@ data class RemoteIdSnapshot(
             if (id == uasId) null else RemoteIdIdType.values().firstOrNull { it.name == entry.substring(0, at) } to id
         }
 
+    /** The displayed ID read as a standard serial number; null when it is not one. */
+    val serialNumber: RemoteIdSerialNumber?
+        get() = if (idTypeEnum == RemoteIdIdType.SERIAL_NUMBER) RemoteIdSerialNumber.parse(uasId) else null
+
+    /** The operator ID read as an EU operator registration number; null when it is not one. */
+    val euOperator: EuOperatorId? get() = EuOperatorId.parse(operatorId)
+
     /** "Open, class C1" for a drone that declares an EU classification; null otherwise. */
     val euClassification: String?
         get() {
@@ -187,6 +194,9 @@ data class RemoteIdSnapshot(
         euClassification?.let { add("EU classification: $it") }
         if ((areaCount ?: 0) > 1) add("Operating area: $areaCount aircraft" + (areaRadiusM?.takeIf { it > 0 }?.let { " within $it m" } ?: ""))
         authSummary?.let { add("Authentication message: $it (not verified)") }
+        serialNumber?.let { add("Manufacturer code in the serial number: ${clean(it.manufacturerCode)}") }
+        euOperator?.let { add("Operator number is in the EU format, registering state: ${it.countryName ?: it.countryCode}") }
+        RemoteIdConsistency.notes(this@RemoteIdSnapshot).forEach { add("Consistency note: $it") }
         if (transports.isNotEmpty()) add("Received via: ${transportEnums.joinToString { it.displayName }}")
         flightPatternEnum?.let { add("Flight pattern relative to the user: ${it.headline}" + (flightDetail?.let { d -> " ($d)" } ?: "")) }
     }
