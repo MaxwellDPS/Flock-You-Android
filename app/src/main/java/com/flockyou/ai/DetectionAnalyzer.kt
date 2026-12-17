@@ -1044,15 +1044,20 @@ class DetectionAnalyzer @Inject constructor(
                 Log.i(TAG, "LLM analysis succeeded! Model: ${llmResult.modelUsed}, Response length: ${llmResult.analysis?.length ?: 0}")
                 // Enhance with contextual insights if available
                 return if (contextualInsights != null) {
+                    val contextLines = listOfNotNull(
+                        contextualInsights.locationPattern?.let { "- Location: $it" },
+                        contextualInsights.timePattern?.let { "- Time Pattern: $it" },
+                        contextualInsights.clusterInfo?.let { "- Cluster: $it" },
+                        contextualInsights.historicalContext?.let { "- History: $it" }
+                    )
                     llmResult.copy(
                         analysis = buildString {
                             append(llmResult.analysis ?: "")
-                            appendLine()
-                            appendLine("### Contextual Analysis")
-                            contextualInsights.locationPattern?.let { appendLine("- Location: $it") }
-                            contextualInsights.timePattern?.let { appendLine("- Time Pattern: $it") }
-                            contextualInsights.clusterInfo?.let { appendLine("- Cluster: $it") }
-                            contextualInsights.historicalContext?.let { appendLine("- History: $it") }
+                            // No heading over nothing
+                            if (contextLines.isNotEmpty()) {
+                                append("\n\n### Where and when\n")
+                                append(contextLines.joinToString("\n"))
+                            }
                         },
                         structuredData = buildStructuredData(detection, contextualInsights, detectionRegistry)
                     )
