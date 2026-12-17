@@ -237,7 +237,8 @@ object FeasibilityData {
         // GNSS feasibility is the same across all modes - hardware limitation
         return ProtocolFeasibility(
             level = FeasibilityLevel.DEGRADED,
-            summary = "C/N0 analysis available but high false positive rate in urban environments. Disabled by default",
+            summary = "C/N0 analysis available but high false positive rate in urban environments. Disabled by default. " +
+                "While on, it keeps the GPS receiver running (a fix every few seconds), which costs battery",
             whatWorks = listOf(
                 "C/N0 signal quality analysis",
                 "Multi-constellation cross-validation",
@@ -252,23 +253,27 @@ object FeasibilityData {
         )
     }
 
+    @Suppress("UNUSED_PARAMETER")
     private fun getRfProtocolFeasibility(mode: PrivilegeMode): ProtocolFeasibility {
-        // RF is NOT_FEASIBLE without Flipper Zero regardless of mode
+        // The phone has no sub-GHz receiver in any privilege mode: what runs without a
+        // Flipper Zero is inference from WiFi scans.
         return ProtocolFeasibility(
             level = FeasibilityLevel.NOT_FEASIBLE,
-            summary = "WiFi-proxy inference only. Direct RF measurement requires Flipper Zero hardware",
+            summary = "Without a Flipper Zero this is inference from WiFi scans only; no radio spectrum is measured",
             whatWorks = listOf(
-                "WiFi signal pattern analysis (jammer inference)",
-                "Drone WiFi signature matching",
-                "Hidden network counting"
+                "Jamming indicator: nearby WiFi networks weakening together",
+                "Drone WiFi name and maker-address matching",
+                "Camera maker-address clusters",
+                "Hidden WiFi network counting",
+                "With a Flipper Zero: decoded sub-GHz signals, held-carrier jamming, tyre-sensor IDs, infrared"
             ),
             whatDoesnt = listOf(
-                "True RF spectrum measurement",
-                "Sub-GHz signal detection (315/433/868/915 MHz)",
-                "Direct jammer detection",
-                "Hidden transmitter RF sweep"
+                "Spectrum measurement by the phone",
+                "Sub-GHz reception (315/433/868/915 MHz) without a Flipper Zero",
+                "Detecting a jammer that does not affect WiFi, without a Flipper Zero",
+                "Finding hidden transmitters (no RF sweep exists, with or without a Flipper Zero)"
             ),
-            upgradeNote = "Connect Flipper Zero for true RF spectrum analysis"
+            upgradeNote = "Connect a Flipper Zero to receive sub-GHz signals"
         )
     }
 
@@ -354,13 +359,16 @@ object FeasibilityData {
             }
             CellularPattern.ENCRYPTION_DOWNGRADE -> {
                 when (mode) {
+                    // This pattern is the same on every build: a change of radio generation.
+                    // The modem diagnostics report ciphers under their own "SDM" patterns;
+                    // they do not feed this one, so no build confirms a cipher here.
                     is PrivilegeMode.OEM -> PatternFeasibility(
-                        level = FeasibilityLevel.FULL,
-                        note = "Shannon SDM confirms actual cipher algorithm (A5/0, EEA0)"
+                        level = FeasibilityLevel.HEURISTIC_ONLY,
+                        note = "Detects a downgrade to 2G (cipher unknown). Modem-level cipher reports are the separate SDM patterns"
                     )
                     else -> PatternFeasibility(
                         level = FeasibilityLevel.HEURISTIC_ONLY,
-                        note = "Detects network type change but cannot confirm cipher algorithm"
+                        note = "Detects a downgrade to 2G (cipher unknown): the radio generation is visible, the cipher is not"
                     )
                 }
             }
@@ -392,17 +400,27 @@ object FeasibilityData {
                 note = "SSID pattern matching only - cannot confirm cell site simulator"
             )
             WifiPattern.CHANNEL_RESERVATION_FLOOD -> rawFrameFeasibility(mode, "RTS/CTS frames")
+            WifiPattern.KARMA_ATTACK -> rawFrameFeasibility(mode, "probe responses")
+            WifiPattern.DEAUTH_DISCONNECT -> PatternFeasibility(
+                level = FeasibilityLevel.HEURISTIC_ONLY,
+                note = "Without raw-frame capture this is inferred from the phone's own disconnects; deauthentication frames are only seen in monitor mode or by a USB sniffer board"
+            )
+            WifiPattern.FOLLOWING_NETWORK -> PatternFeasibility(
+                level = FeasibilityLevel.HEURISTIC_ONLY,
+                note = "Compares where an access point was heard; needs location, and scan throttling on sideloaded installs leaves gaps"
+            )
             WifiPattern.PROBE_REQUEST_MATCH -> rawFrameFeasibility(mode, "probe requests")
             WifiPattern.POLICE_HOTSPOT,
             WifiPattern.SURVEILLANCE_VAN,
             WifiPattern.BODY_CAM_WIFI,
-            WifiPattern.DRONE_WIFI,
             WifiPattern.JOINED_NETWORK_MITM,
             WifiPattern.DRONE_REMOTE_ID,
             WifiPattern.DRONE_APPROACH,
             WifiPattern.DRONE_CIRCLING,
             WifiPattern.DRONE_FOLLOWING,
             WifiPattern.DRONE_REMOTE_ID_NAN,
+            WifiPattern.EVIL_TWIN,
+            WifiPattern.HIDDEN_CAMERA_WIFI,
             WifiPattern.GENERIC_SUSPECT -> null
         }
     }
@@ -430,11 +448,31 @@ object FeasibilityData {
         return when (pattern) {
             GnssPattern.SPOOFING -> PatternFeasibility(
                 level = FeasibilityLevel.DEGRADED,
-                note = "High false positive rate in urban environments"
+                note = "A spoofer that mimics realistic signal strengths and moves the position smoothly is not detected"
+            )
+            GnssPattern.CLOCK_ANOMALY -> PatternFeasibility(
+                level = FeasibilityLevel.DEGRADED,
+                note = "Needs raw GNSS measurements, which not every chipset provides"
             )
             GnssPattern.MULTIPATH -> PatternFeasibility(
                 level = FeasibilityLevel.DEGRADED,
                 note = "Difficult to distinguish from real urban multipath"
+            )
+            GnssPattern.NETWORK_POSITION_CROSSCHECK -> PatternFeasibility(
+                level = FeasibilityLevel.DEGRADED,
+                note = "Only compares network positions (cell/Wi-Fi) the system delivers for other apps; never requests one, so it does not assess when none arrive"
+            )
+            GnssPattern.RAW_MEASUREMENT_CONSISTENCY -> PatternFeasibility(
+                level = FeasibilityLevel.DEGRADED,
+                note = "Needs raw GNSS measurements; the Doppler part only sees a transmitter while the phone is being moved"
+            )
+            GnssPattern.DUAL_FREQUENCY -> PatternFeasibility(
+                level = FeasibilityLevel.DEGRADED,
+                note = "Needs a dual-frequency receiver; a receiver saving power also drops its second frequency"
+            )
+            GnssPattern.BARO_ALTITUDE -> PatternFeasibility(
+                level = FeasibilityLevel.DEGRADED,
+                note = "Needs a pressure sensor; GNSS altitude is imprecise, so this is weak evidence alone"
             )
             else -> null
         }
@@ -455,7 +493,7 @@ IMPORTANT: Factor these limitations into your analysis:
 - BLE: Duty-cycled scanning (25s/5s). MAC addresses RANDOMIZED. AirTag shares data with all Apple devices.
 - Cellular: Heuristic anomaly detection only. CANNOT confirm IMSI capture. No IMEI/IMSI access. No null cipher detection. No silent SMS detection. Shannon SDM diagnostic access NOT available.
 - GNSS: C/N0 analysis available but high urban false positive rate.
-- RF: WiFi-proxy inference ONLY. No true RF measurement without Flipper Zero.
+- RF: The phone measures no radio spectrum. RF findings without a Flipper Zero are inferred from WiFi scans; sub-GHz, tyre-sensor and infrared findings are received by a connected Flipper Zero.
 - Ultrasonic: MEMS microphone sensitivity drops 10-20dB above 18kHz.
 If confidence depends on capabilities this app CANNOT confirm, LOWER your confidence score and mention this limitation.""".trimIndent()
 
@@ -467,7 +505,7 @@ Enhanced over sideload but still limited:
 - BLE: Continuous scanning available. Real MACs possible if PEERS_MAC_ADDRESS granted.
 - Cellular: Enhanced monitoring but still heuristic. CANNOT confirm IMSI capture. No IMEI/IMSI access. No Shannon SDM.
 - GNSS: C/N0 analysis available but high urban false positive rate.
-- RF: WiFi-proxy inference ONLY. No true RF measurement without Flipper Zero.
+- RF: The phone measures no radio spectrum. RF findings without a Flipper Zero are inferred from WiFi scans; sub-GHz, tyre-sensor and infrared findings are received by a connected Flipper Zero.
 - Ultrasonic: MEMS microphone sensitivity drops 10-20dB above 18kHz.
 If confidence depends on capabilities this app CANNOT confirm, LOWER your confidence score and mention this limitation.""".trimIndent()
 
@@ -491,13 +529,13 @@ Shannon SDM detections are DEFINITIVE modem-level evidence, not heuristic infere
 -wifi:4/2min,no monitor
 -ble:duty-cycled,MAC rand
 -cell:heuristic,NO IMSI confirm,NO Shannon SDM
--rf:wifi-proxy only
+-rf:inferred from wifi scans;sub-GHz/IR only via Flipper
 Lower conf if unconfirmable"""
             is PrivilegeMode.System -> """LIMITS:system
 -wifi:no monitor
 -ble:continuous,MACs possible
 -cell:heuristic,NO IMSI confirm,NO Shannon SDM
--rf:wifi-proxy only
+-rf:inferred from wifi scans;sub-GHz/IR only via Flipper
 Lower conf if unconfirmable"""
             is PrivilegeMode.OEM -> """MODE:OEM(full)
 -IMEI/IMSI access
@@ -521,7 +559,7 @@ SDM detections=DEFINITIVE modem evidence"""
         return when (detection.protocol) {
             DetectionProtocol.CELLULAR -> getCellularReliabilityNote(mode)
             DetectionProtocol.WIFI -> getWifiReliabilityNote(detection, mode)
-            DetectionProtocol.RF -> "Inferred from WiFi signal patterns only. Direct RF measurement requires Flipper Zero."
+            DetectionProtocol.RF -> "Inferred from WiFi scans unless the source is a Flipper Zero, which receives sub-GHz signals directly."
             DetectionProtocol.BLUETOOTH_LE -> getBleReliabilityNote(mode)
             DetectionProtocol.GNSS -> "GNSS anomaly detection has elevated false positive rates in urban environments."
             DetectionProtocol.AUDIO -> "MEMS microphone sensitivity drops significantly above 18kHz, limiting ultrasonic range."
@@ -539,7 +577,9 @@ SDM detections=DEFINITIVE modem evidence"""
     private fun getWifiReliabilityNote(detection: Detection, mode: PrivilegeMode): String? {
         return when (detection.detectionMethod) {
             com.flockyou.data.model.DetectionMethod.WIFI_DEAUTH_ATTACK ->
-                "Detected via disconnect frequency heuristic. Android cannot enter WiFi monitor mode - true deauth frame observation not possible."
+                "Counted from deauthentication frames heard by a monitor-mode receiver (OEM image capture, ESP32 or Flipper WiFi board). The frames are unauthenticated, so their sender address proves nothing about who sent them."
+            com.flockyou.data.model.DetectionMethod.WIFI_FORCED_DISCONNECT ->
+                "Heuristic from the phone's own link state: how often it dropped, and which access point and security it came back on. The phone's WiFi cannot observe deauthentication frames, and weak coverage, roaming or a router restart cause the same drops."
             com.flockyou.data.model.DetectionMethod.WIFI_KARMA_ATTACK ->
                 "Inferred from probe response behavior. Cannot confirm true karma attack without monitor mode."
             com.flockyou.data.model.DetectionMethod.WIFI_NETWORK_MITM,

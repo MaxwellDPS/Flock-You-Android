@@ -1,6 +1,5 @@
 package com.flockyou.detection.handler
 
-import android.content.Context
 import com.flockyou.data.model.Detection
 import com.flockyou.data.model.DeviceType
 import java.util.UUID
@@ -37,7 +36,23 @@ data class BleDetectionContext(
     /** When the phone last really moved (DeviceMotionMonitor); null when not known. */
     val lastMotionAtMs: Long? = null,
     /** Hex of the Google Fast Pair (0xFE2C) service data, null when absent. */
-    val fastPairServiceData: String? = null
+    val fastPairServiceData: String? = null,
+    /**
+     * Age of the position fix in milliseconds; null when not known (then it is taken as
+     * current, as before). See [BleDetectionHandler.MAX_TRACKER_FIX_AGE_MS].
+     */
+    val locationAgeMs: Long? = null,
+    /**
+     * Service data (AD type 0x16) by 16-bit service UUID, as upper-case hex without the UUID.
+     * Read for the unwanted-tracking (0xFCB2), Find My Device network and Eddystone (0xFEAA)
+     * frames, see BleTrackerFrames.kt.
+     */
+    val serviceData16: Map<Int, String> = emptyMap(),
+    /**
+     * Since when [lastMotionAtMs] has been watched (DeviceMotionMonitor.monitoringSinceOrNull);
+     * null when not known. "No motion" is only known for the time after it.
+     */
+    val motionMonitoredSinceMs: Long? = null
 ) {
     /**
      * Get a display-safe device name, never returning null.
@@ -67,39 +82,17 @@ data class BleDetectionContext(
 }
 
 /**
- * BLE detection result containing the detection and AI prompt.
+ * What [BleDetectionHandler.handleDetection] found in one advertisement.
  *
- * @property detection The generated Detection object
- * @property aiPrompt Contextual prompt for AI analysis
- * @property confidence Detection confidence (0.0-1.0)
+ * The handler used to build a long LLM prompt and a confidence value next to every detection.
+ * Nothing read them (the scanning service only logged the prompt's length; the analysis in the
+ * UI process builds its own prompts from the stored row), so they are gone.
  */
 data class BleDetectionResult(
-    val detection: Detection,
-    val aiPrompt: String,
-    val confidence: Float
+    val detection: Detection
 )
 
 // ==================== TRACKER ANALYSIS DATA CLASSES ====================
-
-/**
- * Records a tracker sighting at a specific location and time.
- * Used to detect if a tracker is following the user across locations.
- */
-data class TrackerSighting(
-    val timestamp: Long,
-    val latitude: Double?,
-    val longitude: Double?,
-    val rssi: Int,
-    val isNewLocation: Boolean = false // True if this is a distinct location from previous sightings
-)
-
-/**
- * RSSI reading with timestamp for signal pattern analysis.
- */
-data class RssiReading(
-    val timestamp: Long,
-    val rssi: Int
-)
 
 /**
  * Axon Signal activation event for correlation analysis.
@@ -108,13 +101,12 @@ data class AxonActivationEvent(
     val timestamp: Long,
     val latitude: Double?,
     val longitude: Double?,
-    val advertisingRate: Float,
-    val durationSeconds: Int = 0
+    val advertisingRate: Float
 )
 
 /**
- * Analysis result for a consumer tracker (AirTag, Tile, SmartTag).
- * Contains all heuristics for determining if this is a stalking device.
+ * Analysis result for a consumer tracker (AirTag, Tile, SmartTag): the inputs and outcome of
+ * the following / possession rule in BleTrackerAnalysis.analyzeTracker.
  */
 data class TrackerAnalysis(
     val macAddress: String,
@@ -123,75 +115,25 @@ data class TrackerAnalysis(
     // Location-based analysis
     val distinctLocationsCount: Int,
     val isFollowingUser: Boolean,
-    val locationHistory: List<TrackerSighting>,
 
     // Time-based analysis
-    val firstSeenTimestamp: Long,
     val durationMinutes: Long,
-    val isLongDuration: Boolean,
 
-    // Proximity analysis
+    // Proximity analysis (RSSI of the last 30 minutes)
     val averageRssi: Int,
     val rssiVariance: Double,
-    val isPossessionSignal: Boolean,  // Strong consistent signal = in bag/on person
-    val isPassingBy: Boolean,         // Weak varying signal = someone else's tracker
+    val rssiSampleCount: Int,
+    val isPossessionSignal: Boolean,  // Strong signal that stays strong = in bag/on person
+    val isPassingBy: Boolean,         // Short, weak or wildly varying, at one place only
 
     // Threat assessment
     val suspicionScore: Int,          // 0-100
     val suspicionReasons: List<String>,
 
-    // Context
-    val likelyOwnerDevice: Boolean,   // Could this be the user's own tracker?
-    val recommendation: TrackerRecommendation
-)
-
-/**
- * Recommended action for a detected tracker.
- */
-enum class TrackerRecommendation(val displayText: String, val urgency: Int) {
-    IGNORE("Likely your own tracker or passing by", 0),
-    MONITOR("Keep an eye on this tracker", 1),
-    INVESTIGATE("Check your belongings and vehicle", 2),
-    LOCATE_AND_DISABLE("Find and disable this tracker immediately", 3),
-    CONTACT_AUTHORITIES("Consider contacting law enforcement", 4)
-}
-
-/**
- * Enhanced detection context with tracker analysis included.
- */
-data class EnhancedTrackerDetection(
-    val detection: Detection,
-    val analysis: TrackerAnalysis,
-    val llmContext: TrackerLlmContext
-)
-
-/**
- * Rich context for LLM analysis of tracker detections.
- */
-data class TrackerLlmContext(
-    // What is this device?
-    val deviceDescription: String,
-    val manufacturer: String,
-    val capabilities: List<String>,
-
-    // Why is it flagged?
-    val detectionReasons: List<String>,
-    val behavioralIndicators: List<String>,
-
-    // What data can it collect?
-    val dataCollectionCapabilities: List<String>,
-
-    // Is it following you?
-    val followingAnalysis: String,
-    val locationSummary: String,
-
-    // What should you do?
-    val immediateActions: List<String>,
-    val preventiveActions: List<String>,
-
-    // Legal context
-    val legalContext: String,
-    val reportingOptions: List<String>
+    /** What the tracker's own frame says about its owner (Find My, DULT, Find My Device network). */
+    val ownerState: TrackerOwnerState = TrackerOwnerState.UNKNOWN,
+    /** Whether this phone moved while the tracker was present ([TrackerMotionEvidence]). */
+    val phoneMotion: TrackerMotionEvidence.PhoneMotion = TrackerMotionEvidence.PhoneMotion.UNKNOWN
 )
 
 // ==================== BLE SPAM DETECTION DATA CLASSES ====================
@@ -239,47 +181,4 @@ data class BleSpamAnalysis(
     val eventsPerSecond: Float,
     val suspicionReasons: List<String>,
     val threatScore: Int
-)
-
-// ==================== FLIPPER ZERO / HACKING TOOL DATA CLASSES ====================
-
-/**
- * Flipper Zero firmware types for detection context.
- */
-enum class FlipperFirmware(val displayName: String, val capabilities: String) {
-    OFFICIAL("Official Firmware", "Standard features with regional restrictions"),
-    UNLEASHED("Unleashed Firmware", "Removes Sub-GHz region locks"),
-    ROGUEMASTER("RogueMaster Firmware", "Extended features, more aggressive capabilities"),
-    XTREME("Xtreme Firmware", "Feature-packed custom firmware"),
-    MOMENTUM("Momentum Firmware", "Community-driven custom firmware"),
-    UNKNOWN("Unknown Firmware", "Could not determine firmware variant")
-}
-
-/**
- * Flipper Zero capability assessment.
- */
-data class FlipperCapabilities(
-    val subGhz: Boolean = true,       // 300-928 MHz (garage doors, key fobs)
-    val rfid125Khz: Boolean = true,   // EM4100, HID Prox cards
-    val nfc: Boolean = true,          // 13.56 MHz, Mifare, NTAG
-    val infrared: Boolean = true,     // TV remotes, AC controls
-    val iButton: Boolean = true,      // 1-Wire devices
-    val gpio: Boolean = true,         // Hardware hacking
-    val badUsb: Boolean = true,       // Keystroke injection
-    val badBt: Boolean = true,        // Bluetooth keystroke injection
-    val bleSpam: Boolean = true       // BLE advertisement spam
-)
-
-/**
- * Hacking tool threat context for LLM analysis.
- */
-data class HackingToolContext(
-    val deviceType: DeviceType,
-    val manufacturer: String?,
-    val firmwareVariant: FlipperFirmware?,
-    val capabilities: List<String>,
-    val threatAssessment: String,
-    val locationContext: String,
-    val recommendations: List<String>,
-    val isActiveAttack: Boolean
 )

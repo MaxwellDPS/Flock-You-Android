@@ -153,11 +153,11 @@ private fun CellularWidget(data: EnrichedDetectorData.Cellular) {
             }
         )
 
-        // Encryption chain
+        // Radio generation chain
         if (analysis.encryptionDowngradeChain.isNotEmpty()) {
             MetricRow(
                 icon = Icons.Default.Lock,
-                label = "Encryption Chain",
+                label = "Generation Chain",
                 value = analysis.encryptionDowngradeChain.joinToString(" -> "),
                 color = if (analysis.encryptionDowngraded) FlockTheme.colors.statusError else FlockTheme.colors.statusActive
             )
@@ -310,17 +310,17 @@ private fun BleWidget(data: EnrichedDetectorData.Ble) {
 private fun UltrasonicWidget(data: EnrichedDetectorData.Ultrasonic) {
     val analysis = data.analysis
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        // Source identification
+        // What was measured (the source is not identified)
         MetricRow(
             icon = Icons.Default.GraphicEq,
-            label = "Source",
+            label = "Measured",
             value = analysis.probableSourceDescription,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
 
         // Tracking likelihood
         ThreatGauge(
-            label = "Tracking Likelihood",
+            label = "Beacon Likelihood",
             value = analysis.trackingLikelihood,
             modifier = Modifier.fillMaxWidth()
         )
@@ -329,7 +329,7 @@ private fun UltrasonicWidget(data: EnrichedDetectorData.Ultrasonic) {
         MetricRow(
             icon = Icons.Default.Hearing,
             label = "Frequency",
-            value = "${analysis.frequencyHz} Hz | ${analysis.peakAmplitudeDb.toInt()} dB peak | SNR: ${analysis.snrDb.toInt()} dB",
+            value = "${analysis.frequencyHz} Hz | ${analysis.peakAmplitudeDb.toInt()} dBFS peak | ${analysis.snrDb.toInt()} dB above noise",
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
 
@@ -337,7 +337,7 @@ private fun UltrasonicWidget(data: EnrichedDetectorData.Ultrasonic) {
         MetricRow(
             icon = Icons.Default.Schedule,
             label = "Persistence",
-            value = "${CopyText.count(analysis.totalDetectionCount, "detection")} at ${CopyText.count(analysis.locationsDetected, "location")}",
+            value = "Heard in ${CopyText.count(analysis.totalDetectionCount, "scan")} at ${CopyText.count(analysis.locationsDetected, "place")}",
             color = if (analysis.followingUser) FlockTheme.colors.statusError else MaterialTheme.colorScheme.onSurfaceVariant
         )
 
@@ -350,7 +350,7 @@ private fun UltrasonicWidget(data: EnrichedDetectorData.Ultrasonic) {
         if (analysis.whatItDoes.isNotBlank()) {
             MetricRow(
                 icon = Icons.Default.Info,
-                label = "What it does",
+                label = "What it can mean",
                 value = analysis.whatItDoes,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -421,7 +421,7 @@ private fun SatelliteWidget(data: EnrichedDetectorData.Satellite) {
 
         // Key metadata
         data.metadata.forEach { (key, value) ->
-            if (key in setOf("provider", "orbitalType", "anomalyType", "anomalySeverity")) {
+            if (key in setOf("provider", "networkName", "identifiedBy", "anomalyType", "anomalySeverity")) {
                 MetricRow(
                     icon = Icons.Default.Info,
                     label = key.replaceFirstChar { it.uppercase() },

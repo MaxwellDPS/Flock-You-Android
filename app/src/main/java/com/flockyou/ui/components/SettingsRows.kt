@@ -326,7 +326,7 @@ private fun SettingsGallery() {
         SettingsGroup(title = "Scanning") {
             SwitchRow(
                 title = "Ultrasonic detection",
-                subtitle = "Listen for 18-22 kHz tracking beacons",
+                subtitle = "Listen for 17.5-22 kHz tracking beacons",
                 icon = Icons.Default.Tune,
                 checked = on,
                 onCheckedChange = { on = it }

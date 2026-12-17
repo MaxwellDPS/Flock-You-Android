@@ -59,20 +59,63 @@ internal object CellTrust {
      *   Threshold" slider (CellularMonitor.trustedCellThreshold). A cell below it never
      *   scores as trusted, however the higher tiers fall; with the default of 5 the ladder
      *   is 2 / 5 / 10 / 20 visits as before.
+     * @param ageMs time since the cell was first seen, or null when it is not known to the
+     *   caller. A cell younger than [CellularMonitor.TRUSTED_CELL_MIN_AGE_MS] is "seen
+     *   before" (30) at best, however often it was counted: enough visits AND spread over
+     *   time. Counting alone let a fake cell that the phone was bounced onto a few times, or
+     *   camped on for under an hour, become trusted for good.
      */
-    fun score(seenCount: Int?, trustedThreshold: Int = CellularMonitor.TRUSTED_CELL_THRESHOLD): Int = when {
+    fun score(
+        seenCount: Int?,
+        trustedThreshold: Int = CellularMonitor.TRUSTED_CELL_THRESHOLD,
+        ageMs: Long? = null
+    ): Int = when {
         seenCount == null -> 0
         seenCount < trustedThreshold -> if (seenCount >= 2) 30 else 10
+        ageMs != null && ageMs < CellularMonitor.TRUSTED_CELL_MIN_AGE_MS -> 30
         seenCount >= 20 -> 100
         seenCount >= 10 -> 80
         else -> TRUSTED_SCORE
     }
 
-    fun isTrusted(seenCount: Int?, trustedThreshold: Int = CellularMonitor.TRUSTED_CELL_THRESHOLD): Boolean =
-        score(seenCount, trustedThreshold) >= TRUSTED_SCORE
+    fun isTrusted(
+        seenCount: Int?,
+        trustedThreshold: Int = CellularMonitor.TRUSTED_CELL_THRESHOLD,
+        ageMs: Long? = null
+    ): Boolean = score(seenCount, trustedThreshold, ageMs) >= TRUSTED_SCORE
 
-    /** Start of every key made by [key]. A stored key without it is a bare cell ID of an older build. */
-    const val KEY_PREFIX = "id2|"
+    /**
+     * Whether a sighting of a cell counts toward its trust now. At most one sighting per
+     * [intervalMs] counts, whether the phone arrived on the cell or stayed on it: counting
+     * every arrival let five ping-pongs within minutes reach the threshold.
+     *
+     * @param lastCountedAtElapsed monotonic time of the last counted sighting in this
+     *   process, 0 when none was counted in this process (new record, or loaded from disk).
+     * @param lastSeenWall / [nowWall] wall-clock times, used only in that second case, so
+     *   that every restart of the scanning process does not add a sighting of its own. A
+     *   wall clock that ran backwards counts nothing.
+     */
+    fun sightingDue(
+        seenCount: Int,
+        lastCountedAtElapsed: Long,
+        nowElapsed: Long,
+        lastSeenWall: Long,
+        nowWall: Long,
+        intervalMs: Long = CellularMonitor.TRUSTED_CELL_RECOUNT_INTERVAL_MS
+    ): Boolean = when {
+        seenCount <= 0 -> true
+        lastCountedAtElapsed != 0L -> nowElapsed - lastCountedAtElapsed >= intervalMs
+        else -> nowWall - lastSeenWall >= intervalMs
+    }
+
+    /** Start of every key made by [key]. */
+    const val KEY_PREFIX = "id3|"
+
+    /** Start of the keys of the previous format (no PCI / channel number), see [legacyKey]. */
+    const val LEGACY_KEY_PREFIX = "id2|"
+
+    /** Common start of both; a stored key without it is a bare cell ID of an older build. */
+    const val KEY_FAMILY_PREFIX = "id"
 
     /**
      * Key of a cell in the trusted-cell table: PLMN, TAC/LAC, cell ID and radio type.
@@ -81,14 +124,43 @@ internal object CellTrust {
      * known tower under another PLMN or tracking area was trusted at once. A field the modem
      * does not report is "?", which only ever matches another sighting without that field.
      * Null when there is no cell ID: such a cell has no trust record.
+     *
+     * [pci] (PCI, or PSC on WCDMA) and [arfcn] are the physical identity of the cell. A fake
+     * cell can announce any PLMN / TAC / cell ID it likes, but to be trusted it now also has
+     * to transmit on the real cell's channel with the real cell's physical ID. The cost: a
+     * real cell whose operator re-plans its PCI or channel has to earn trust again.
      */
-    fun key(mcc: String?, mnc: String?, lac: Int?, tac: Int?, cellId: Long?, networkType: Int): String? {
+    fun key(
+        mcc: String?, mnc: String?, lac: Int?, tac: Int?, cellId: Long?, networkType: Int,
+        pci: Int? = null, arfcn: Int? = null
+    ): String? {
         if (cellId == null) return null
         val plmn = if (mcc != null && mnc != null) "$mcc-$mnc" else "?"
-        return "$KEY_PREFIX$plmn|${tac ?: lac ?: "?"}|$cellId|$networkType"
+        return "$KEY_PREFIX$plmn|${tac ?: lac ?: "?"}|$cellId|$networkType|${pci ?: "?"}|${arfcn ?: "?"}"
+    }
+
+    /**
+     * Key the previous build stored the same cell under (PLMN, TAC/LAC, cell ID, radio type).
+     * A row saved under it is adopted, once, by the first sighting of that cell: the cell
+     * keeps its learned trust and is bound to the PCI / channel seen then.
+     */
+    fun legacyKey(mcc: String?, mnc: String?, lac: Int?, tac: Int?, cellId: Long?, networkType: Int): String? {
+        if (cellId == null) return null
+        val plmn = if (mcc != null && mnc != null) "$mcc-$mnc" else "?"
+        return "$LEGACY_KEY_PREFIX$plmn|${tac ?: lac ?: "?"}|$cellId|$networkType"
     }
 
     fun isCurrentKey(storedKey: String): Boolean = storedKey.startsWith(KEY_PREFIX)
+
+    fun isLegacyKey(storedKey: String): Boolean = storedKey.startsWith(LEGACY_KEY_PREFIX)
+
+    /**
+     * Keys to drop so that a table holds at most [maxSize] entries: the least recently seen
+     * first. [entries] are (key, lastSeen) pairs.
+     */
+    fun <K> overflowKeys(entries: List<Pair<K, Long>>, maxSize: Int): List<K> =
+        if (entries.size <= maxSize) emptyList()
+        else entries.sortedBy { it.second }.take(entries.size - maxSize).map { it.first }
 
     /**
      * Note shown under the serving cell, or null for a trusted cell. Only a cell on its first
@@ -191,6 +263,8 @@ internal object CellularAnomalyRestore {
             DetectionMethod.CELL_LAC_TAC_ANOMALY -> AnomalyType.LAC_TAC_ANOMALY
             DetectionMethod.CELL_NEIGHBOUR_COLLAPSE -> AnomalyType.NEIGHBOUR_LIST_COLLAPSE
             DetectionMethod.CELL_TIMING_ADVANCE_NEAR_ZERO -> AnomalyType.TIMING_ADVANCE_NEAR_ZERO
+            DetectionMethod.CELL_NEIGHBOURHOOD_ANOMALY -> AnomalyType.NEIGHBOURHOOD_ANOMALY
+            DetectionMethod.CELL_TIMING_ADVANCE_MISMATCH -> AnomalyType.TIMING_ADVANCE_MISMATCH
             DetectionMethod.CELL_MODEM_NULL_CIPHER -> AnomalyType.MODEM_NULL_CIPHER
             DetectionMethod.CELL_IDENTIFIER_DISCLOSURE -> AnomalyType.IDENTIFIER_DISCLOSURE
             DetectionMethod.CELL_REGISTRATION_REJECT -> AnomalyType.REGISTRATION_REJECT

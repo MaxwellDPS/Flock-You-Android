@@ -101,9 +101,9 @@ class UnwantedTrackingDetector {
 
         // Check for Tile
         val hasTile = serviceUuids.any {
-            // All four are Bluetooth SIG member UUIDs assigned to Tile, Inc.
-            is16BitUuid(it, "FEED") || is16BitUuid(it, "FEEC") ||
-                is16BitUuid(it, "FD84") || is16BitUuid(it, "FD83")
+            // The three Bluetooth SIG member UUIDs assigned to Tile, Inc. (member_uuids.yaml,
+            // read 2026-12-16). 0xFD83, listed here before, belongs to iNFORM Technology GmbH.
+            is16BitUuid(it, "FEED") || is16BitUuid(it, "FEEC") || is16BitUuid(it, "FD84")
         } || manufacturerId == ManufacturerIds.TILE
 
         // Generate device identifier (survives MAC rotation)
@@ -481,6 +481,23 @@ class UnwantedTrackingDetector {
         alertHistory.clear()
         _alerts.value = emptyList()
     }
+
+    /**
+     * Forget devices last seen before [cutoff], and alerts raised before it. The size-triggered
+     * cleanup above only runs with more than [MAX_TRACKED_DEVICES] devices, so without this a
+     * device heard once was kept for as long as the process lived.
+     */
+    fun pruneOlderThan(cutoff: Long) {
+        trackedDevices.entries.removeIf { it.value.lastSeen < cutoff }
+        recentAlerts.entries.removeIf { it.value < cutoff }
+        if (alertHistory.removeAll { it.timestamp < cutoff }) {
+            _alerts.value = alertHistory.toList()
+            updateActiveThreats()
+        }
+    }
+
+    /** Number of devices currently remembered (tests, diagnostics). */
+    val trackedDeviceCount: Int get() = trackedDevices.size
 
     /**
      * Clear all tracking data

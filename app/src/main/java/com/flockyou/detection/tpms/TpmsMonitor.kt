@@ -32,9 +32,16 @@ import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
 
+/**
+ * Whether tyre-sensor following runs. Only the pattern toggle counts: the RF master switch
+ * governs the phone's WiFi-derived analysis, not Flipper findings (DetectionSettingsGate.allows).
+ */
+internal fun tpmsFollowingEnabled(s: com.flockyou.data.DetectionSettings): Boolean =
+    RfPattern.TPMS_FOLLOWING in s.enabledRfPatterns
+
 /** What the tyre sensor card shows. */
 data class TpmsUiState(
-    /** RF detection and the "Vehicle Following (TPMS)" pattern are both on. */
+    /** The "Vehicle Following (TPMS)" pattern is on (the RF master switch does not govern Flipper findings). */
     val enabled: Boolean = false,
     val sensors: List<TpmsSensorView> = emptyList(),
     val tripsObserved: Int = 0,
@@ -93,7 +100,11 @@ class TpmsMonitor @Inject constructor(
     init {
         scope.launch {
             detectionSettingsRepository.settings.collect { s ->
-                enabled = s.enableRfDetection && RfPattern.TPMS_FOLLOWING in s.enabledRfPatterns
+                // Like every Flipper finding: attaching the Flipper is the opt-in and the
+                // pattern toggle governs it. The RF master switch is the WiFi-scan analyser's
+                // (DetectionSettingsGate.allows); requiring it here hid tyre-sensor following
+                // from everyone who left that default-off switch alone.
+                enabled = tpmsFollowingEnabled(s)
                 mutex.withLock { publish() }
             }
         }

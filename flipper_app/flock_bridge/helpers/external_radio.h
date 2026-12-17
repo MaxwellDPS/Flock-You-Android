@@ -119,12 +119,14 @@ typedef enum {
     ExtRadioRespWifiScanDone = 0x11,
     ExtRadioRespWifiProbe = 0x12,
     ExtRadioRespWifiDeauth = 0x13,
-    ExtRadioRespWifiRaw = 0x14,
+    // 0x14 (raw WiFi frame) is not used: no board firmware sends it
 
     // Sub-GHz responses (0x20-0x2F)
     ExtRadioRespSubGhzSignal = 0x20,
     ExtRadioRespSubGhzRssi = 0x21,
-    ExtRadioRespSubGhzRaw = 0x22,
+    // 0x22 (raw sub-GHz capture) is not used: no board firmware sends it.
+    // A capture arrives as ExtRadioRespSubGhzSignal and reaches the phone as
+    // an "EXT RAW" scan result (scheduler_handle_ext_subghz_signal).
 
     // BLE responses (0x30-0x3F)
     ExtRadioRespBleDevice = 0x30,

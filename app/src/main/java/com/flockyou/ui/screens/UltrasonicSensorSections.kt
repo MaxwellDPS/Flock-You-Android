@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Lock
@@ -39,8 +38,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import com.flockyou.data.model.ThreatLevel
 import com.flockyou.service.UltrasonicDetector
-import com.flockyou.ui.components.ExpandableSection
-import com.flockyou.ui.components.KeyValueRow
 import com.flockyou.ui.components.LocalAdvancedMode
 import com.flockyou.ui.components.StatusTone
 import com.flockyou.ui.components.ThreatBadge
@@ -119,8 +116,12 @@ internal fun UltrasonicMicNotice() {
                 modifier = Modifier.size(FlockTheme.sizes.iconMd)
             )
             Text(
-                text = "Listens for sounds above human hearing (18–22 kHz) in short bursts. Audio is analysed on " +
-                    "the phone and never recorded or stored.",
+                // The analysed band starts at 17.5 kHz (DetectionConstants / ThresholdMapping
+                // defaults), and the microphone is opened in windows (scan timing settings,
+                // default 5 s every 20 s), so a single short burst can fall between them
+                text = "Listens for near-ultrasonic sound (17.5–22 kHz, inaudible to most adults) in windows " +
+                    "of a few seconds (by default 5 s every 20 s), so a single short burst between windows is " +
+                    "missed. Audio is analysed on the phone and never recorded or stored.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.weight(1f)
@@ -336,7 +337,7 @@ internal fun UltrasonicAnomalyItem(anomaly: UltrasonicDetector.UltrasonicAnomaly
 internal fun UltrasonicPrivacyCard() {
     SensorExplainerCard(
         title = "Privacy protected",
-        body = "Audio is encrypted in memory, analyzed for frequencies only, and never stored or transmitted.",
+        body = "Audio is analysed in memory for its frequencies only, wiped after each frame, and never stored or transmitted.",
         bullets = listOf(
             Icons.Filled.Shield to "Analysed on this phone, in real time",
             Icons.Filled.Lock to "No recordings are kept",
@@ -346,22 +347,24 @@ internal fun UltrasonicPrivacyCard() {
 }
 
 /**
- * "What this sensor watches": a plain paragraph under a section title, as drawn. Advanced mode adds the known
- * tracking companies and what the beacons are used for.
+ * "What this sensor watches": a plain paragraph under a section title, as drawn. Advanced mode adds what
+ * such signals are used for and what the sensor cannot tell.
  */
 @Composable
 internal fun UltrasonicWatchesSection() {
     val advanced = LocalAdvancedMode.current
     Column(verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)) {
         Text(
-            text = "Inaudible beacons that TV ads, apps and shops use to link your devices together and track " +
-                "what you watch or where you shop.",
+            text = "Inaudible tones just above the range of hearing (about 17.5–22 kHz). Some adverts, apps and " +
+                "shops use such tones as beacons that an app with microphone access can pick up.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         if (advanced) {
             Text(
-                text = "Known tracking companies: SilverPush, Alphonso, Signal360.",
+                text = "The sensor measures a tone's frequency, duration and on/off pattern. It does not decode " +
+                    "it and cannot tell who emits it; ordinary electronics also produce tones in this range. " +
+                    "Systems that only listen emit nothing and cannot be detected. Such signals are used to:",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -397,22 +400,7 @@ private val ULTRASONIC_USES = listOf(
     Icons.Filled.Fingerprint to "Audio fingerprinting"
 )
 
-/** Known beacon frequencies reference table: collapsed in simple mode, expanded in advanced mode. */
-@Composable
-internal fun UltrasonicKnownFrequenciesCard() {
-    val advanced = LocalAdvancedMode.current
-    ExpandableSection(
-        title = "Known beacon frequencies",
-        icon = Icons.AutoMirrored.Filled.FormatListBulleted,
-        initiallyExpanded = advanced
-    ) {
-        KNOWN_ULTRASONIC_FREQUENCIES.forEach { (freq, source) ->
-            KeyValueRow(label = source, value = freq)
-        }
-    }
-}
-
-/** A beacon's possible source, in its source tone. */
+/** A carrier's measured signal label, in its tone. */
 @Composable
 internal fun UltrasonicSourceText(source: String) {
     Text(
@@ -437,7 +425,8 @@ internal fun ultrasonicHeaderTone(
     !enabled -> "Off" to StatusTone.DISABLED
     !serviceScanning -> "Not scanning" to StatusTone.INACTIVE
     microphoneRefused -> "Mic blocked" to StatusTone.WARNING
-    status?.ultrasonicActivityDetected == true -> "Beacons" to ultrasonicThreatTone(status.threatLevel)
+    status?.captureHealthy == false -> "No audio" to StatusTone.WARNING
+    status?.ultrasonicActivityDetected == true -> "Signal" to ultrasonicThreatTone(status.threatLevel)
     status?.isScanning == true -> "Listening" to StatusTone.ACTIVE
     else -> "Waiting" to StatusTone.INACTIVE
 }

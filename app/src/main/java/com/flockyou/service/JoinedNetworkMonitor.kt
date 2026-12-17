@@ -39,6 +39,7 @@ import java.io.File
  * | Validated / captive portal / partial connectivity  | yes                               | yes          |
  * | HTTP proxy / PAC, VPN went down                    | yes                               | yes          |
  * | Security downgrade, per-network memory             | yes, with location permission (*) | yes          |
+ * | Move to an access point of an unfamiliar vendor    | yes, with location permission (*) | yes          |
  * | Gateway hardware address (ARP/NDP spoofing)        | Android 8/9 only                  | if the build's SELinux policy lets the app read the neighbour table |
  *
  * (*) SSID and BSSID are only readable with location permission and location switched on.
@@ -64,6 +65,16 @@ class JoinedNetworkMonitor(
     private val analyzer = JoinedNetworkAnalyzer()
     private val neighbors = JoinedNetworkNeighbors(privileged)
     private val store = JoinedNetworkStore(File(appContext.filesDir, JoinedNetworkStore.FILE_NAME))
+
+    init {
+        // Access points joined on earlier runs, for the following-network exemption and the
+        // "joined before" evidence of the forced-reconnection rule
+        rogueWifiMonitor.joinedBssidLookup = { bssid, beforeMs -> store.wasJoinedBefore(bssid, beforeMs) }
+        // This name joined through this vendor's access point before (evil-twin vendor check)
+        rogueWifiMonitor.joinedVendorLookup = { ssid, bssid, beforeMs ->
+            JoinedNetworkStore.keyFor(ssid, bssid)?.let(store::get)?.let { it.firstSeenMs in 1 until beforeMs } ?: false
+        }
+    }
 
     /** Follows the "Joined Network Interception" pattern toggle. */
     @Volatile var enabled: Boolean = true
@@ -216,17 +227,29 @@ class JoinedNetworkMonitor(
     }
 
     private fun evaluate() {
-        if (!enabled) return
         val handle = activeHandle ?: return
         val state = links[handle] ?: return
         val capabilities = state.capabilities ?: return
         val link = state.link ?: return
         try {
             val snapshot = buildSnapshot(handle, capabilities, link)
+            // Whatever the interception toggle says: the following detection uses this
+            store.noteJoinedBssid(snapshot.bssid, snapshot.timestampMs)
+            if (!enabled) return
             val key = JoinedNetworkStore.keyFor(snapshot.ssid, snapshot.bssid)
             val known = key?.let(store::get)
-            val result = analyzer.onSnapshot(snapshot, known) { JoinedNetworkStore.keyFor(it.ssid, it.bssid) }
+            val nameKey = JoinedNetworkStore.nameKeyFor(snapshot.ssid)
+            val knownForName = nameKey?.let(store::get)
+            val result = analyzer.onSnapshot(
+                snapshot, known,
+                keyOf = { JoinedNetworkStore.keyFor(it.ssid, it.bssid) },
+                knownForName = knownForName
+            )
             result.learn?.let(store::put)
+            val learnedFrom = result.learnedFrom
+            if (learnedFrom != null && nameKey != null) {
+                store.put((knownForName ?: NetworkFingerprint(key = nameKey)).mergedNameWide(learnedFrom))
+            }
             result.assessment?.let(::report)
         } catch (e: Exception) {
             Log.e(TAG, "Joined-network evaluation failed", e)

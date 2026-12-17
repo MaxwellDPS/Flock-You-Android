@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -286,6 +287,11 @@ class ScanningServiceConnection(private val context: Context) {
     // Set by unbind(): this connection object is finished (thread and scope are gone)
     @Volatile
     private var released = false
+    /**
+     * A bind is under way: bindService() accepted, or the service died and the binding brings
+     * it back. A Flipper ingest waits briefly for it ([FlipperIngestExchange.BIND_WAIT_MS]).
+     */
+    @Volatile private var bindPending = false
 
     // Android Auto wants boost mode; remembered so it can be (re)sent once the service connects
     @Volatile
@@ -301,6 +307,7 @@ class ScanningServiceConnection(private val context: Context) {
             // A connection that completes after unbind() must not register a client
             if (released) return
             serviceMessenger = Messenger(service)
+            bindPending = false
             _isBound.update { true }
             _lastConnectionError.update { null }
             reconnectAttempt = 0 // Reset reconnection counter on successful connection
@@ -334,6 +341,8 @@ class ScanningServiceConnection(private val context: Context) {
         override fun onServiceDisconnected(name: ComponentName?) {
             Log.d(tag, "Service disconnected unexpectedly")
             serviceMessenger = null
+            // The binding persists: Android restarts the service and connects again
+            bindPending = !released
             _isBound.update { false }
             _lastConnectionError.update { "Service disconnected" }
             // The service process is gone and its in-memory sensor streams with it
@@ -428,6 +437,7 @@ class ScanningServiceConnection(private val context: Context) {
             val intent = Intent(context, ScanningService::class.java)
             val result = context.bindService(intent, connection, Context.BIND_AUTO_CREATE)
             Log.d(tag, "bindService result: $result")
+            bindPending = result
 
             if (!result) {
                 _lastConnectionError.update { "Failed to initiate service bind" }
@@ -445,6 +455,7 @@ class ScanningServiceConnection(private val context: Context) {
      */
     fun unbind() {
         released = true
+        bindPending = false
         // Cancel any pending reconnection
         reconnectionJob?.cancel()
         reconnectionJob = null
@@ -855,6 +866,50 @@ class ScanningServiceConnection(private val context: Context) {
         sendDetectionCommand(ScanningServiceIpc.MSG_LEARN_DEVICE_SIGNATURE) {
             putString(ScanningServiceIpc.KEY_DETECTION_ID, detectionId)
         }
+
+    // ---- Flipper Zero detections processed by the service (FlipperIngest.kt) ----
+
+    private val flipperIngests = FlipperIngestExchange(clock = { android.os.SystemClock.elapsedRealtime() })
+
+    /**
+     * Send a detection made from Flipper data to the service's detection processing and wait
+     * for its answer (protocol: [FlipperIngestExchange]). Waits up to
+     * [FlipperIngestExchange.BIND_WAIT_MS] for a bind under way. Null when the service is not
+     * connected, did not take the request in time (it then never processes it), or took it
+     * and never answered (logged): in every case the caller stores the detection itself.
+     */
+    suspend fun ingestFlipperDetection(detectionJson: String): FlipperIngestReply? {
+        if (serviceMessenger == null && bindPending) {
+            kotlinx.coroutines.withTimeoutOrNull(FlipperIngestExchange.BIND_WAIT_MS) {
+                isBound.first { it }
+            }
+        }
+        return flipperIngests.exchange(
+            send = { requestId, deadline ->
+                sendDetectionCommand(ScanningServiceIpc.MSG_INGEST_FLIPPER_DETECTION, withReply = true) {
+                    putString(FlipperIngestWire.KEY_REQUEST_ID, requestId)
+                    putLong(FlipperIngestWire.KEY_DEADLINE_ELAPSED, deadline)
+                    putString(ScanningServiceIpc.KEY_DETECTION_JSON, detectionJson)
+                }
+            },
+            onUnanswered = { requestId ->
+                Log.w(tag, "Scanning service accepted Flipper detection $requestId but never answered: storing it here")
+            }
+        )
+    }
+
+    /** MSG_FLIPPER_DETECTION_RESULT: read here, the message is recycled when the handler returns. */
+    internal fun deliverFlipperIngestReply(data: Bundle?) {
+        val requestId = data?.getString(FlipperIngestWire.KEY_REQUEST_ID) ?: return
+        flipperIngests.deliver(
+            requestId,
+            FlipperIngestReply(
+                status = data.getInt(FlipperIngestWire.KEY_STATUS, FlipperIngestWire.STATUS_FAILED),
+                storedId = data.getString(FlipperIngestWire.KEY_STORED_ID),
+                isNew = data.getBoolean(FlipperIngestWire.KEY_IS_NEW, false)
+            )
+        )
+    }
 
     private fun sendDetectionCommand(what: Int, withReply: Boolean = false, fill: Bundle.() -> Unit): Boolean {
         val messenger = serviceMessenger ?: return false

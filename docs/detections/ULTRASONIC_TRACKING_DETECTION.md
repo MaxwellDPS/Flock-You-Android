@@ -81,23 +81,25 @@ sequenceDiagram
 
 ## 2. Detection Methods
 
-Ultrasonic detection is **disabled by default** (`enableUltrasonicDetection = false` in `data/DetectionSettings.kt`) because it uses the microphone; it must be enabled in detection settings, and OEM builds can remove it with the `OEM_FEATURE_ULTRASONIC_ENABLED` flag. Audio is analysed in memory in an encrypted buffer and is never written to disk or sent off the device; only frequency and level figures are kept. Detections are stored as device type `ULTRASONIC_BEACON` (impact factor 1.0).
+Ultrasonic detection is **disabled by default** because it uses the microphone. It runs only when all of these hold: the build has the `OEM_FEATURE_ULTRASONIC_ENABLED` flag, the user has switched it on in Privacy settings (`ultrasonicDetectionEnabled`), and the user has acknowledged the consent dialog (`ultrasonicConsentAcknowledged`) (`service/SubsystemManager.kt`, `service/ServiceSettingsCollectors.kt`; `enableUltrasonicDetection` in `data/DetectionSettings.kt` is derived from the same three). Audio is analysed in memory only: each frame is zeroed with `SecureMemory.clear` as soon as its spectrum has been taken, and nothing is written to disk or sent off the device; only frequency, level and timing figures are kept. (Older versions encrypted each frame with a per-scan Android Keystore key; `security/LegacyAudioKeySweep.kt` deletes any leftover `secure_audio_buffer_` keys once per process.) Carriers are stored as device type `ULTRASONIC_BEACON`, the jammer signature as `ULTRASONIC_JAMMER` (impact factor 1.0 for both, `detection/ImpactFactors.kt`), protocol `AUDIO`.
+
+The detector does not identify who emits a signal. There is no table of vendor frequencies: a carrier is described only by what is measured (frequency, level, on/off timing, tones, modulation, where it was heard).
 
 ### Detection Pipeline Overview
 
-The system uses a multi-stage pipeline to detect and classify ultrasonic beacons:
+The system uses a multi-stage pipeline to detect and classify ultrasonic carriers:
 
 ```mermaid
 flowchart LR
-    A[Audio Input] --> B[Spectrum Analysis]
-    B --> C[Frequency Detection]
-    C --> D[Pattern Matching]
-    D --> E[Confidence Scoring]
-    E --> F{Alert Decision}
-    F -->|>=80%| G[HIGH Alert]
-    F -->|60-79%| H[MEDIUM Alert]
-    F -->|40-59%| I[LOW Alert]
-    F -->|<40%| J[INFO Only]
+    A[Audio Input<br/>5 s scan] --> B[Spectrum Analysis<br/>per frame]
+    B --> C[Frame Tracking<br/>signals in the scan]
+    C --> D[Carrier Tracking<br/>across scans]
+    D --> E[Classification +<br/>Likelihood Scoring]
+    E --> F{Report Decision}
+    F -->|>=80| G[CRITICAL]
+    F -->|60-79| H[HIGH]
+    F -->|40-59| I[MEDIUM]
+    F -->|<40| J[Not reported]
 
     style A fill:#e1f5fe
     style B fill:#e1f5fe
@@ -111,61 +113,38 @@ flowchart LR
     style J fill:#e8f5e9
 ```
 
+Each level drops one step when the false-positive likelihood is above 40 (see [Alert Thresholds](#alert-thresholds)). The microphone-jammer check runs beside this pipeline on the same frames (see [Microphone Jammer Signature](#microphone-jammer-signature)).
+
+| Step | File |
+|------|------|
+| Capture (source, sample rate, capture health) | `service/UltrasonicCapture.kt`, `service/UltrasonicDetector.kt` |
+| Spectrum per frame | `service/UltrasonicSpectrum.kt` |
+| Per-bucket floor of this microphone | `service/UltrasonicMicResponse.kt` |
+| Frame-by-frame signals in one scan | `service/UltrasonicFrameAnalysis.kt` |
+| Coded-signal fingerprint | `service/UltrasonicFingerprint.kt` |
+| Tracking, classification, scoring (`UltrasonicBeaconLogic`) | `service/UltrasonicDetectorAnalysis.kt` |
+| Per-scan handling and reports | `service/UltrasonicDetectorScanProcessing.kt` |
+| Wording | `service/UltrasonicDetectorDescriptions.kt` |
+| Microphone-jammer signature | `service/UltrasonicJammerLogic.kt` |
+| Stored-row recurrence and escalation | `service/UltrasonicRecurrencePolicy.kt` |
+
 ### Frequency Detection Range
 
-The system monitors the near-ultrasonic and ultrasonic frequency bands where tracking beacons operate:
+The analysed band is **17,500-22,000 Hz** with default settings, capped at the Nyquist limit of the capture rate (`detection/config/ThresholdMapping.kt`):
 
 ```kotlin
-// From UltrasonicDetector.kt
-private const val ULTRASONIC_LOW = 17500   // Start of near-ultrasonic
-private const val ULTRASONIC_MID = 18000   // Common beacon frequency
-private const val ULTRASONIC_HIGH = 22000  // Upper limit of human hearing
-private const val NYQUIST_LIMIT = SAMPLE_RATE / 2  // 22050 Hz max detectable
+// From ThresholdMapping.kt
+const val ULTRASONIC_BUILTIN_THRESHOLD_DB = 20.0
+const val ULTRASONIC_BUILTIN_LOW_HZ = 17_500
+const val ULTRASONIC_BUILTIN_HIGH_HZ = 22_000
+const val ULTRASONIC_MIN_BAND_HZ = 500
 ```
 
-| Frequency Range | Purpose |
-|-----------------|---------|
-| 17,500 - 18,500 Hz | Ad tracking beacons (SilverPush, Alphonso, Zapr) |
-| 18,500 - 19,500 Hz | Cross-device linking (LISNR, Signal360) |
-| 19,500 - 20,500 Hz | Retail presence detection (Shopkick) |
-| 20,000 - 22,000 Hz | Smart TV ACR (Samba TV, Inscape) |
+The frequency-range sliders (`UltrasonicThresholds.frequencyRangeStart`, default 18,000, and `frequencyRangeEnd`, default 22,000) shift these edges by the slider's distance from its default: low = 17,500 + (start - 18,000), high = 22,000 + (end - 22,000), high capped at Nyquist, and the band never narrower than 500 Hz. At 48 kHz capture the upper edge can therefore be raised to 24 kHz; at 44.1 kHz it stops at 22,050 Hz. Changing the band resets the noise floor and the learnt per-bucket floor.
 
 ### Beacon Frequency Spectrum
 
-The following diagram shows the frequency allocation of known tracking systems:
-
-```mermaid
-%%{init: {'theme': 'base', 'themeVariables': { 'primaryColor': '#ff6b6b', 'primaryTextColor': '#fff', 'primaryBorderColor': '#ff6b6b', 'lineColor': '#333', 'secondaryColor': '#4ecdc4', 'tertiaryColor': '#ffe66d'}}}%%
-gantt
-    title Ultrasonic Beacon Frequency Spectrum (17.5 - 22 kHz)
-    dateFormat X
-    axisFormat %s kHz
-
-    section Ad Tracking
-    SilverPush (18.0 kHz)          :crit, 18000, 18200
-    Alphonso (18.5 kHz)            :crit, 18500, 18700
-
-    section Cross-Device
-    Signal360 (19.0 kHz)           :active, 19000, 19200
-    LISNR (19.5 kHz)               :active, 19500, 19700
-
-    section Retail
-    Shopkick (20.0 kHz)            :20000, 20200
-
-    section Smart TV ACR
-    Samba TV (20.0-21.0 kHz)       :done, 20000, 21000
-```
-
-**Frequency Reference Table:**
-
-| Frequency | Tracking System | Category |
-|-----------|-----------------|----------|
-| 18.0 kHz | SilverPush | Ad Tracking |
-| 18.5 kHz | Alphonso | TV Attribution |
-| 19.0 kHz | Signal360 | Location Verification |
-| 19.5 kHz | LISNR | Cross-Device Linking |
-| 20.0 kHz | Shopkick | Retail Presence |
-| 20.0-21.0 kHz | Samba TV | Smart TV ACR |
+The detector has **no frequency-to-vendor table**. No source cited in this repository gives an emission frequency for any vendor, and frequencies are configurable in practice, so a carrier at a given frequency is never attributed to a company. Every 100 Hz bucket of the analysed band is treated the same way.
 
 ### Spectrum Analysis
 
@@ -173,352 +152,221 @@ Each 4096-sample frame is analysed by `UltrasonicSpectrum.analyze` (`service/Ult
 
 1. A **Hann window** is applied so a strong tone does not leak into every other bin.
 2. **Every DFT bin** in the analysed band is evaluated (each with a Goertzel recurrence), not just a fixed grid of frequencies. Levels are in **dBFS**: a full-scale sine reads 0 dB regardless of frame length.
-3. Bins are grouped into **100 Hz buckets**; the strongest bin of each bucket is kept, and its frequency is refined by parabolic interpolation so the real tone frequency can be tracked for the stability check.
-4. The **median bin level** across the band is the noise-floor estimate. The median ignores the few bins a beacon occupies, so the floor follows the room, not the signal. The detector smooths it (90% previous, 10% new) after seeding it from the first frame.
+3. Bins are grouped into **100 Hz buckets**; the strongest bin of each bucket is kept, and its frequency is refined by parabolic interpolation so the real tone frequency can be tracked. Its **prominence** (how far it stands above the median bin of its own bucket) tells a tone (prominence >= 15 dB, `TONAL_PROMINENCE_DB`) from noise filling the bucket.
+4. The **median bin level** across the band is the noise-floor estimate. The median ignores the few bins a beacon occupies, so the floor follows the room, not the signal. The detector smooths it (90% previous, 10% new) after seeding it from the first frame. Silent and clipped frames do not move it.
+5. **Per-bucket floor** (`UltrasonicMicResponse`): phone microphones roll off toward the top of the band, so each bucket's floor is learnt as an offset from the band median (learn rate 0.02 per frame, capped at ±12 dB). Buckets whose strongest bin is a tone, and buckets within 300 Hz of a tone in the same frame, are not learnt from. The offsets are kept in memory only and reset when the band, audio source or sample rate changes.
 
-A bucket counts as detected in a frame when its peak is more than the detection threshold above the noise floor; a frequency needs at least 3 such frames in one scan to be processed.
+A bucket counts as on in a frame when its peak is more than the detection threshold above its own floor (band floor + learnt offset). Leakage of one tone into the neighbouring bucket is removed before tracking.
 
 ### FFT Configuration
 
 ```kotlin
-// From UltrasonicDetector.kt
-private const val SAMPLE_RATE = 44100     // 44.1kHz - standard for detecting up to ~22kHz
-private const val FFT_SIZE = 4096         // Good frequency resolution (~10.7 Hz per bin)
-private const val BUFFER_SIZE_MULTIPLIER = 4
+// From UltrasonicCapture.kt / DetectionConstants.Ultrasonic
+val SAMPLE_RATES = listOf(48_000, 44_100)   // 48 kHz first, 44.1 kHz fallback
+const val FFT_SIZE = 4096                    // 85 ms at 48 kHz, 93 ms at 44.1 kHz
+const val BUCKET_HZ = 100
 ```
 
-- **Sample Rate**: 44,100 Hz provides Nyquist frequency of 22,050 Hz
-- **FFT Size**: 4096 samples gives ~10.7 Hz frequency resolution
-- **Bin Width**: `SAMPLE_RATE / FFT_SIZE = 10.77 Hz`
+- **Audio source**: tried in the order UNPROCESSED (only if the device reports `PROPERTY_SUPPORT_AUDIO_SOURCE_UNPROCESSED`), VOICE_RECOGNITION, MIC, each at 48 kHz then 44.1 kHz. The configuration that worked last time is tried first.
+- **Bin width**: `sampleRate / FFT_SIZE`, about 11.7 Hz at 48 kHz and 10.8 Hz at 44.1 kHz.
+- **Scan timing**: a 5 s scan every 20 s by default (`ultrasonicScanDurationSeconds` / `ultrasonicScanIntervalSeconds` in `data/ScanSettings.kt`; limited to 3-15 s and 15-120 s). Frames are read back to back. The microphone listens only in these windows, so a single short burst that falls between two scans is missed.
+- **Capture health** (`UltrasonicCapture.ScanHealth`), judged per scan:
+  - **SILENT**: at least 90% of frames are all zeros (Android has muted the microphone for the app). The scan is not analysed and the status says so.
+  - **CLIPPING**: at least 50% of frames clip (at least 0.1% of samples at or above 32,760). Clipped frames are skipped; the rest of the scan is analysed and the issue is shown.
+  - Within a scan only a clipped frame is *unknown*; an all-zero (muted) frame is silent. A tone is carried across a run of unknown frames (at most about half a second) only when it is a narrow tone in the nearest known frames on both sides (and on in the frame before that), so clipping does not cut a steady tone into pulses or end a burst early.
+  - **FAILED**: no frames, or 3 read errors in one scan.
+  - **OK** otherwise.
 
 ### Signal-to-Noise Thresholds
 
 ```kotlin
-// From UltrasonicDetector.kt
-private const val DETECTION_THRESHOLD_DB = 20.0  // dB above the median noise floor
-internal const val AMPLITUDE_STABILITY_THRESHOLD = 3.0  // dB variance for steady signal
+// From ThresholdMapping.kt
+const val ULTRASONIC_BUILTIN_THRESHOLD_DB = 20.0  // dB above the bucket's noise floor
 ```
 
-A signal must be **20 dB above the noise floor** (the median level of the analysed band) to be considered for detection. The amplitude slider and the frequency-range sliders in detection settings shift this threshold and the analysed band through `detection/config/ThresholdMapping.kt` (threshold limited to 6-60 dB, upper edge to the 22,050 Hz Nyquist limit); default sliders give exactly 20 dB and 17,500-22,000 Hz.
+A peak must stand **20 dB above its bucket's noise floor** to count. The amplitude slider (`UltrasonicThresholds.minAmplitude`, default -35) is relative: the threshold becomes 20 dB + (setting - (-35)), limited to 6-60 dB. Default sliders give exactly 20 dB and 17,500-22,000 Hz.
+
+Later in the analysis a carrier's mean level above its bucket floor is used again: at least 30 dB (`STRONG_SNR_DB`) adds to the likelihood, below 25 dB (`WEAK_SNR_DB`) adds to the false-positive estimate.
 
 ### Persistence Requirements
 
 ```kotlin
-// From UltrasonicDetector.kt
-private const val BEACON_DURATION_THRESHOLD_MS = 5_000L   // Must persist for 5 seconds
-internal const val MIN_DETECTIONS_TO_CONFIRM = 5          // Require 5 detections
-internal const val MIN_PERSISTENCE_FOR_ALERT_MS = 5_000L  // 5+ seconds for alert
+// From DetectionConstants.Ultrasonic
+const val MIN_FRAMES_PER_SCAN = 3            // frames to count as heard in a scan
+const val MIN_ACTIVE_MS_TO_CONFIRM = 1_000L  // measured on-time inside one scan
+const val MIN_SCANS_TO_CONFIRM = 5           // or heard in this many scans
+const val BEACON_EXPIRY_MS = 120_000L
+const val ANOMALY_COOLDOWN_MS = 60_000L
+const val RECURRENCE_ALERT_GAP_MS = 30 * 60_000L
 ```
 
-- A beacon must be detected **at least 5 times** before being shown in the UI
-- Detection must persist for **at least 5 seconds** to trigger an alert
-- This filters out transient noise spikes and brief environmental interference
-- A detection counts once per scan (5-second scan every 20 seconds by default), so confirmation takes five scans
-- A confirmed beacon becomes an anomaly only if it also has tracking likelihood >= 40%, false-positive likelihood <= 60%, and either a stable frequency or a known-source match (`UltrasonicDetectorScanProcessing.kt`). If a gate or the cooldown rejects it, it is re-evaluated on later scans
-- The same anomaly type is reported at most once per minute (`ANOMALY_COOLDOWN_MS = 60_000`); beacons not heard for 2 minutes are dropped
+- A signal counts as **heard in a scan** when it is on in at least 3 frames.
+- A carrier is **confirmed** when it was on for at least 1,000 ms within one scan (so a burst of a few seconds is confirmed in the scan that caught it), or when it was heard in at least 5 scans.
+- A confirmed carrier is reported only if its tracking likelihood is at least 40 and its false-positive likelihood is at most 60 (`UltrasonicBeaconLogic.decide`). Otherwise the timeline notes once why it was not reported; it is re-evaluated on every later scan it is heard in, so it can still be reported or escalated later.
+- The same kind of report for the same carrier is emitted at most once per minute; a report held back by the cooldown is retried on the next scan. Carriers not heard for 2 minutes are dropped from the live list.
+- A carrier already stored is not alerted again if it returns within 30 minutes (its row's last-seen time and count are updated); after 30 minutes of silence, measured from when it was last heard (not last reported), it alerts again if its level is HIGH or CRITICAL. A stored row is raised (and alerts if HIGH or above) when the new report is a higher level, becomes "following you", or a plain carrier turns out to be continuous (`service/UltrasonicRecurrencePolicy.kt`).
 
 ### Modulation Pattern Detection
 
-The system identifies modulation patterns characteristic of specific tracking systems:
+Across scans a signal joins a tracked carrier only when it shares a bucket and has the same shape (`sameShape`): wideband energy joins only wideband energy and a tone only a tonal carrier, a sweep only a sweep, and tone sets join a tone or another set only through a shared measured tone. Two carriers with different measured codings on one frequency stay apart. A burst of noise therefore cannot swallow a later tone. When several carriers qualify, the one with most shared buckets, then the most recently heard, wins.
 
-| Modulation Type | Tracking System | Characteristics |
-|-----------------|-----------------|-----------------|
-| **FSK** (Frequency Shift Keying) | SilverPush | Regular on/off pulsing pattern, 2-5 second beacons |
-| **PSK** (Phase Shift Keying) | Alphonso | Phase-shifted patterns, continuous ACR |
-| **CHIRP** (Frequency Sweep) | LISNR | Frequency sweeps, higher bandwidth |
+Within a scan, `UltrasonicFrameAnalysis` follows each bucket frame by frame. Buckets within 1,500 Hz of each other that are on within 2 frames of each other are linked into one signal; a bucket on for (nearly) the whole scan is a carrier of its own. Per signal it measures: member buckets, tone frequencies, peak and mean level, level and frequency spread, active and total frames, on-runs (bursts) and gaps, the share of frames whose peak was a tone, and the modulation:
 
-```kotlin
-// From UltrasonicDetector.kt - Modulation detection
-enum class AmplitudeProfile(val displayName: String) {
-    STEADY("Steady"),
-    PULSING("Pulsing"),      // FSK modulation indicator
-    MODULATED("Modulated"),  // PSK/CHIRP indicator
-    ERRATIC("Erratic")       // Noise indicator
-}
-```
+| Modulation | What is measured |
+|------------|------------------|
+| **None observed** | One tone |
+| **Alternating tones** | Two or more tones, the strongest switching between them at least twice, rarely together (frequency-shift pattern) |
+| **Swept frequency** | The peak moves mostly one way: steps of at least 20 Hz, at least 3 steps, 70% in one direction, over at least 200 Hz, with the buckets on in a frame next to each other (within 500 Hz). The sweep rate is reported |
+| **Several tones at once** | Two or more tones sounding together |
+| **Wideband energy** | Mostly non-tonal energy across several buckets at once (hiss, friction, jingling metal) |
+
+Keying faster than about one frame, phase modulation and the data a signal carries are not resolved.
+
+**Fingerprint** (`service/UltrasonicFingerprint.kt`). For alternating or simultaneous tones heard in at least 6 frames of a scan, the detector records a fingerprint: the tone set (rounded to 50 Hz), the symbol duration (rounded to 50 ms; not resolved for symbols shorter than about 1.5 frames) and, when a symbol sequence of 4-64 symbols is seen to repeat, that sequence. It is a description of the signal's shape, not a decoder: no vendor framing or payload is known or guessed. Swept signals are not fingerprinted. The fingerprint becomes the carrier's identity (`emitterId`) and the key of its stored row, so two differently coded signals on one frequency are kept apart. The places a fingerprinted signal with a measured symbol duration was heard at are kept **in memory only** for 24 hours (at most 64 fingerprints), so the same fingerprint heard again elsewhere can be linked. The retention period applies to them, to the anomaly list and timeline and to the places of tracked carriers; every purge path (clear history, quick wipe, screen-lock purge, nuke, leaving ephemeral mode) clears all of it and the mirrored copy the UI reads (`UltrasonicDetector.clearHistory` / `pruneOlderThan`, `syncUltrasonicMirror` in `ServiceDataPurge.kt`).
 
 ### Frequency Stability Analysis
 
-True tracking beacons maintain precise frequencies (within +/-10 Hz), while environmental noise drifts:
+A single tone is called stable when its measured frequency spreads by no more than 10 Hz (`FREQUENCY_STABILITY_TOLERANCE_HZ`), within the scan and from scan to scan. For a multi-tone signal only the in-scan spread is used (its strongest tone may change between scans). Swept and wideband signals are never called stable. A stable tone adds to the tracking likelihood; a wandering one adds to the false-positive estimate.
 
 ```kotlin
-// From UltrasonicDetector.kt
-internal const val FREQUENCY_STABILITY_TOLERANCE_HZ = 10  // True beacons are precise
+// From DetectionConstants.Ultrasonic
+const val FREQUENCY_STABILITY_TOLERANCE_HZ = 10
 ```
+
+### Microphone Jammer Signature
+
+Ultrasonic "recording blockers" drive transducers hard, usually above 24 kHz. `UltrasonicJammerLogic` looks for the part of that a phone can capture. It needs **48 kHz capture**; at 44.1 kHz the check is skipped and the status gives the reason.
+
+- Per frame it compares the median level of the **top band** (22 kHz to Nyquist - 200 Hz) with a **reference band** (18-21 kHz).
+- A frame carries the signature when the top band stands at least 20 dB above the reference beyond this device's learnt tilt (the tilt is capped at 10 dB so learning cannot hide a jammer, and the contrast must be at least 6 dB in any case).
+- A scan carries it when at least 80% of at least 20 analysed frames do. It is reported after **2 scans in a row**.
+- A steady rise of the 1-8 kHz audible band by at least 10 dB over its earlier level (frame-to-frame spread at most 4 dB) corroborates it. The report is **LOW** without corroboration and **MEDIUM** with it, so it never alerts by itself.
+- It is a signature, not an identification: any strong emitter that fills 22-24 kHz looks the same. An emitter wholly above the capture band, or one strong enough to clip the microphone (shown as a capture issue), is not seen.
+
+Reported as "Possible Microphone Jammer" (device type `ULTRASONIC_JAMMER`, method `ULTRASONIC_MIC_JAMMER`), toggled by the Microphone Jammer Signature pattern.
 
 ---
 
 ## 3. Known Tracking Systems
 
-### SilverPush (18,000 Hz - 18,200 Hz)
+The systems below are background on how ultrasonic tracking has been deployed. **The app does not recognise or name any of them.** It reports what it measures; a report's wording never attributes a carrier to a company. Frequencies sometimes quoted for these systems are not used by the detector and are omitted here because no source in this repository confirms them.
+
+### SilverPush
 
 **Manufacturer**: SilverPush Technologies (India)
 
-**Technical Details**:
-- Primary Frequency: 18,000 Hz
-- Secondary Frequency: 18,200 Hz (multi-frequency encoding)
-- Modulation: FSK (Frequency Shift Keying)
-- Beacon Duration: 2,000 - 5,000 ms
-
 **History & Status**:
-- SDK was embedded in 200+ apps (2015-2017)
+- SDK was embedded in Android apps that listened for beacons in TV commercials (2015-2017)
 - FTC sent warning letters to developers in 2016
 - Supposedly discontinued after regulatory pressure
-- Legal Status: `FTC_INVESTIGATED`
 
 **Privacy Impact**: Cross-device linking - connects your phone to TV ads you've been exposed to
 
-```kotlin
-// From TrackerDatabase.kt
-UltrasonicTrackerSignature(
-    id = "silverpush_primary",
-    name = "SilverPush Primary",
-    manufacturer = "SilverPush Technologies (India)",
-    primaryFrequencyHz = 18000,
-    modulationType = UltrasonicModulation.FSK,
-    beaconDurationMs = 2000L to 5000L,
-    privacyImpact = PrivacyImpact.CROSS_DEVICE_LINKING,
-    legalStatus = LegalStatus.FTC_INVESTIGATED
-)
-```
-
 ---
 
-### Alphonso (18,500 Hz)
+### Alphonso
 
 **Manufacturer**: Alphonso Inc (US)
 
-**Technical Details**:
-- Primary Frequency: 18,500 Hz
-- Modulation: PSK (Phase Shift Keying)
-- Mode: Always-on background listening (ACR)
-
 **History & Status**:
 - Found in 1,000+ apps including children's games
-- New York Times investigation in 2018
-- FTC investigated same year
-- Legal Status: `FTC_INVESTIGATED`
+- New York Times investigation in 2017-2018
 
 **Apps Found In**: Games like "Honey Quest", "Pool 3D", and various utility apps
 
-**Privacy Impact**: Viewing habits - fingerprints TV audio to track shows and ads you watch
-
-```kotlin
-// From TrackerDatabase.kt
-UltrasonicTrackerSignature(
-    id = "alphonso_tv",
-    name = "Alphonso TV Attribution",
-    manufacturer = "Alphonso Inc (US)",
-    primaryFrequencyHz = 18500,
-    modulationType = UltrasonicModulation.PSK,
-    trackingPurpose = UltrasonicTrackingPurpose.TV_ATTRIBUTION,
-    privacyImpact = PrivacyImpact.VIEWING_HABITS,
-    legalStatus = LegalStatus.FTC_INVESTIGATED
-)
-```
+**Privacy Impact**: Viewing habits - fingerprints TV audio to track shows and ads you watch. Audio fingerprinting of ordinary TV sound does not need an ultrasonic carrier at all, so it may leave nothing this detector can hear.
 
 ---
 
-### LISNR (19,500 Hz)
+### LISNR
 
 **Manufacturer**: LISNR Inc (US)
 
-**Technical Details**:
-- Primary Frequency: 19,500 Hz
-- Modulation: CHIRP (Frequency Sweep)
-- Bandwidth: Higher than other systems
-
 **Legitimate Uses**: Proximity payments, ticketing, event check-in
 
-**Privacy Concern**: While LISNR has legitimate uses, the same technology enables covert cross-device tracking
-
-```kotlin
-// From TrackerDatabase.kt
-UltrasonicTrackerSignature(
-    id = "lisnr",
-    name = "LISNR",
-    manufacturer = "LISNR Inc (US)",
-    primaryFrequencyHz = 19500,
-    modulationType = UltrasonicModulation.CHIRP,
-    trackingPurpose = UltrasonicTrackingPurpose.CROSS_DEVICE_LINKING,
-    hasLegitimateUses = true
-)
-```
+**Privacy Concern**: While LISNR has legitimate uses, the same kind of data-over-sound technology can enable covert cross-device tracking
 
 ---
 
-### Shopkick (20,000 Hz)
+### Shopkick
 
-**Manufacturer**: Shopkick / SK Telecom
+**Manufacturer**: Shopkick
 
-**Technical Details**:
-- Primary Frequency: 20,000 Hz
-- Mode: Retail presence detection
+**Mode**: In-store presence detection for a shopping rewards app
 
-**Deployment Locations**:
-- Target
-- Macy's
-- Best Buy
-- Walmart
-- CVS
+**User Consent**: Usually opt-in for a loyalty rewards program
 
-**User Consent**: Usually opt-in for loyalty rewards program
-
-**Privacy Impact**: Location tracking - tracks store visits and time spent in aisles
-
-```kotlin
-// From TrackerDatabase.kt
-UltrasonicTrackerSignature(
-    id = "shopkick",
-    name = "Shopkick",
-    manufacturer = "Shopkick/SK Telecom",
-    primaryFrequencyHz = 20000,
-    trackingPurpose = UltrasonicTrackingPurpose.RETAIL_ANALYTICS,
-    hasLegitimateUses = true,
-    deploymentLocations = listOf("Target", "Macy's", "Best Buy", "Walmart", "CVS")
-)
-```
+**Privacy Impact**: Location tracking - store visits
 
 ---
 
-### Signal360 (19,000 Hz)
+### Signal360
 
 **Manufacturer**: Signal360 (US)
 
-**Technical Details**:
-- Primary Frequency: 19,000 Hz
-- Mode: Location-based advertising
-
-**Deployment Locations**:
-- Shopping malls
-- Airports
-- Large retail complexes
+**Mode**: Location-based advertising in venues such as malls and airports
 
 **Privacy Impact**: Location verification for targeted advertising
 
-```kotlin
-// From TrackerDatabase.kt
-UltrasonicTrackerSignature(
-    id = "signal360",
-    name = "Signal360",
-    manufacturer = "Signal360 (US)",
-    primaryFrequencyHz = 19000,
-    trackingPurpose = UltrasonicTrackingPurpose.LOCATION_VERIFICATION,
-    privacyImpact = PrivacyImpact.LOCATION_TRACKING
-)
-```
-
 ---
 
-### Samba TV / Inscape (20,200 Hz - 21,500 Hz)
+### Samba TV / Inscape
 
 **Manufacturer**: Samba TV / Inscape (Vizio)
 
-**Technical Details**:
-- Primary Frequencies: 20,200 Hz, 20,800 Hz (Samba TV), 21,500 Hz (Inscape)
-- Mode: Automatic Content Recognition (ACR)
+**Mode**: Automatic Content Recognition (ACR) on smart TVs
 
-**Smart TV Integration**:
-- Samsung Smart TVs
-- Vizio Smart TVs (Inscape)
-- LG Smart TVs
-- Sony Smart TVs
+**Legal Status**: Vizio paid a $2.2M FTC settlement in 2017 for collecting viewing data without consent
 
-**Legal Status**: Vizio paid $2.2M FTC settlement in 2017 for collecting viewing data without consent (`FTC_SETTLED`)
-
-**Privacy Impact**: Tracks EVERYTHING you watch - streaming, cable, gaming, and even HDMI inputs
-
-```kotlin
-// From TrackerDatabase.kt
-UltrasonicTrackerSignature(
-    id = "samba_tv",
-    name = "Samba TV ACR",
-    manufacturer = "Samba TV",
-    primaryFrequencyHz = 20200,
-    trackingPurpose = UltrasonicTrackingPurpose.TV_ATTRIBUTION,
-    privacyImpact = PrivacyImpact.VIEWING_HABITS,
-    deploymentLocations = listOf("Samsung Smart TVs", "Vizio Smart TVs", "LG Smart TVs", "Sony Smart TVs")
-)
-```
+**Privacy Impact**: Tracks what is shown on the TV. ACR works on the TV's own picture and sound and does not need an ultrasonic carrier, so it is usually invisible to this detector; disable it in the TV's settings (see [Step 4](#step-4-home-tv-tracking-mitigation)).
 
 ---
 
 ### Additional Known Systems
 
-| System | Frequency | Manufacturer | Purpose |
-|--------|-----------|--------------|---------|
-| **Zapr** | 17,500 Hz | Zapr Media Labs (India) | TV content recognition |
-| **TVision** | 19,800 Hz | TVision Insights | TV viewership measurement |
-| **Realeyes** | 19,200 Hz | Realeyes | Ad attention measurement |
-| **Data Plus Math** | 22,000 Hz | LiveRamp | Cross-platform ad attribution |
+Other companies have offered TV content recognition, viewership measurement and ad attribution (for example Zapr, TVision, Realeyes, Data Plus Math). Not all of them use ultrasonic signals, and the app does not detect any of them by name.
 
 ---
 
 ## 4. False Positive Sources
 
-The system includes comprehensive false positive filtering. These are common sources of ultrasonic frequencies that are NOT tracking beacons:
+Many ordinary devices emit near-ultrasonic sound. The app has no list of such devices and does not name them; it scores the measured shape of each signal instead (see [How the System Filters False Positives](#how-the-system-filters-false-positives)). The sources below are background for judging a report.
 
 ### False Positive Decision Tree
 
-Use this decision tree to determine if a detection is a true beacon or a false positive:
+This is how the detector decides whether a confirmed carrier is reported (`UltrasonicBeaconLogic.analyze` / `decide`):
 
 ```mermaid
 flowchart TD
-    A[Detection Received] --> B{Is frequency stable?<br/>+/- 10 Hz}
-    B -->|No| C[Likely Environmental Noise]
-    B -->|Yes| D{Duration > 5 seconds?}
-    D -->|No| E[Likely Transient Noise]
-    D -->|Yes| F{Multiple concurrent<br/>frequencies? >4}
-    F -->|Yes| G[Likely Noise Burst]
-    F -->|No| H{Known source pattern<br/>matches?}
-    H -->|Yes| I[CONFIRMED BEACON]
-    H -->|No| J{Amplitude profile?}
-    J -->|Erratic| K[Likely Environmental]
-    J -->|Steady/Pulsing| L[Possible Beacon<br/>Continue Monitoring]
+    A[Signal in a scan] --> B{On in >= 3 frames?}
+    B -->|No| X[Ignored this scan]
+    B -->|Yes| C{Confirmed?<br/>>= 1 s on in one scan<br/>or heard in >= 5 scans}
+    C -->|No| W[Keep tracking]
+    C -->|Yes| D{Tracking likelihood >= 40?}
+    D -->|No| E[Not reported<br/>e.g. wideband noise, capped at 39]
+    D -->|Yes| F{False-positive likelihood > 60?}
+    F -->|Yes| G[Not reported<br/>likely noise]
+    F -->|No| H[Reported]
+    H --> I{False-positive likelihood > 40?}
+    I -->|Yes| J[Level lowered one step]
+    I -->|No| K[Level from likelihood]
 
     style A fill:#e3f2fd
-    style C fill:#ffcdd2
     style E fill:#ffcdd2
     style G fill:#ffcdd2
-    style I fill:#c8e6c9
-    style K fill:#ffcdd2
-    style L fill:#fff9c4
+    style H fill:#c8e6c9
+    style J fill:#fff9c4
 ```
 
 ### CRT Monitors (15,700 - 15,800 Hz)
 
-```kotlin
-// From UltrasonicDetector.kt
-CRT_MONITOR(
-    "CRT Monitor/TV (15.75 kHz)",
-    listOf(15700..15800),
-    "CRT horizontal scan at 15.75 kHz. Fading out as CRTs become rare."
-)
-```
-
-**Note**: While mostly obsolete, some older CRT monitors emit a characteristic 15.75 kHz tone from horizontal scan.
+Older CRT TVs and monitors whine at their horizontal scan rate, about 15.75 kHz. That is below the default analysed band (17.5 kHz and up), so it is not seen unless the lower edge is moved down.
 
 ### LCD Backlight PWM (20,000 - 25,000 Hz)
 
-```kotlin
-LCD_BACKLIGHT(
-    "LCD Backlight PWM",
-    listOf(20000..25000),
-    "LCD backlight pulse-width modulation can generate ultrasonic frequencies."
-)
-```
-
-LCD displays use PWM (Pulse Width Modulation) to control backlight brightness, which can emit ultrasonic frequencies.
+LCD displays use PWM (Pulse Width Modulation) to control backlight brightness, which can emit ultrasonic frequencies. Such a steady, unmodulated tone scores as a plain tone (see below).
 
 ### Switching Power Supplies (20,000 - 100,000 Hz)
-
-```kotlin
-SWITCHING_POWER(
-    "Switching Power Supply",
-    listOf(20000..100000),
-    "Laptop chargers, USB adapters, and other switching power supplies emit ultrasonic noise."
-)
-```
 
 Common sources include:
 - Laptop chargers
@@ -526,69 +374,38 @@ Common sources include:
 - Phone chargers
 - Computer power supplies
 
+These typically produce a steady tone without modulation.
+
 ### HVAC Ultrasonic Humidifiers (20,000 - 25,000 Hz)
 
-```kotlin
-HVAC_HUMIDIFIER(
-    "HVAC Ultrasonic Humidifier",
-    listOf(20000..25000),
-    "Ultrasonic humidifiers in HVAC systems generate constant ultrasonic frequencies."
-)
-```
+Ultrasonic humidifiers run a transducer continuously; what leaks into the audible-to-ultrasonic band is typically steady. A steady carrier present for five minutes is reported as "Continuous Ultrasonic Carrier" only if that pattern is switched on (it is off by default).
 
 ### Dog/Pest Deterrents (18,000 - 25,000 Hz)
 
-```kotlin
-DOG_PEST_DETERRENT(
-    "Dog/Pest Deterrent",
-    listOf(18000..25000),
-    "Ultrasonic pest/dog deterrent devices emit continuous or pulsed tones in this range."
-)
-```
-
-These devices intentionally emit ultrasonic tones to deter animals and can overlap with tracking beacon frequencies.
+These devices intentionally emit ultrasonic tones to deter animals, continuous or pulsed, and overlap the band beacons use. A pulsed deterrent has the same measured shape as a repeating beacon and can be reported as one.
 
 ### Fluorescent Lights (20,000 - 40,000 Hz)
 
-```kotlin
-FLUORESCENT_LIGHTS(
-    "Fluorescent Lights",
-    listOf(20000..40000),
-    "Fluorescent light ballasts can generate ultrasonic frequencies."
-)
-```
+Electronic ballasts can generate ultrasonic tones, usually steady.
 
 ### How the System Filters False Positives
 
-The system applies multiple heuristics to reduce false positives:
+Every signal gets a false-positive likelihood (0-100) from measured traits (`UltrasonicBeaconLogic.analyze`):
 
-1. **Concurrent Detection Check**: If 5+ frequencies are detected simultaneously, likely ambient noise
-   ```kotlin
-   internal const val MAX_CONCURRENT_BEACONS_FOR_NOISE = 4
-   ```
+| Trait | Effect |
+|-------|--------|
+| Energy without a distinct tone (wideband, or under 50% of frames tonal) | +40; and its tracking likelihood is capped at 39, so it is never reported |
+| Frequency wanders by more than 10 Hz (not swept, not wideband) | +20 |
+| Steady tone with no modulation seen | +20 ("a plain tone carries no data and is also produced by electronics") |
+| Weak: under 25 dB above its bucket floor | +10 |
+| Level varies irregularly (spread over 6 dB) and not pulsed or a burst | +15 |
+| Only heard briefly (not confirmed in one scan and fewer than 5 scans) | +10 |
+| Coded (alternating, swept or multiple tones) | -25 |
+| Following you (3+ places in one continuous sighting) | -30 |
+| Places linked by fingerprint | -15 |
+| Pulsed | -10 |
 
-2. **Frequency Stability**: True beacons are precise (+/-10 Hz), noise drifts
-   ```kotlin
-   internal const val FREQUENCY_STABILITY_TOLERANCE_HZ = 10
-   ```
-
-3. **Amplitude Stability**: True beacons have consistent amplitude
-   ```kotlin
-   internal const val AMPLITUDE_STABILITY_THRESHOLD = 3.0  // dB variance
-   ```
-
-4. **Duration Filtering**: Require 5+ seconds persistence
-   ```kotlin
-   internal const val MIN_PERSISTENCE_FOR_ALERT_MS = 5_000L
-   ```
-
-5. **Amplitude Profile Analysis**: ERRATIC profiles indicate noise
-   ```kotlin
-   if (profile == AmplitudeProfile.ERRATIC) {
-       fpScore += 25f
-       fpIndicators.add("Erratic amplitude profile - characteristic of environmental noise")
-   }
-   ```
+Above 60 the carrier is not reported; above 40 its level is lowered one step. Before analysis, clipped and silent frames are discarded, leakage of a tone into the neighbouring bucket and keying splatter are removed, and each bucket is judged against its own learnt floor.
 
 ---
 
@@ -596,185 +413,124 @@ The system applies multiple heuristics to reduce false positives:
 
 ### Threat Scoring State Diagram
 
-The following state diagram shows how detections transition through confidence levels:
+The following state diagram shows how a carrier moves from first being heard to a report:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> DETECTED: Signal detected
-    DETECTED --> ANALYZING: Persistence check
+    [*] --> HEARD: On in >= 3 frames of a scan
+    HEARD --> CONFIRMED: >= 1 s on in one scan<br/>or heard in 5 scans
+    HEARD --> EXPIRED: Not heard for 2 min
 
-    ANALYZING --> LOW_CONFIDENCE: <40% likelihood
-    ANALYZING --> MEDIUM_CONFIDENCE: 40-59% likelihood
-    ANALYZING --> HIGH_CONFIDENCE: 60-79% likelihood
-    ANALYZING --> CRITICAL: >=80% likelihood
+    CONFIRMED --> NOT_REPORTED: Likelihood < 40<br/>or false-positive > 60
+    NOT_REPORTED --> CONFIRMED: Re-evaluated next scan
 
-    LOW_CONFIDENCE --> MEDIUM_CONFIDENCE: Additional indicators
-    MEDIUM_CONFIDENCE --> HIGH_CONFIDENCE: Pattern match confirmed
-    HIGH_CONFIDENCE --> CRITICAL: Cross-location detected
+    CONFIRMED --> MEDIUM: Likelihood 40-59
+    CONFIRMED --> HIGH: Likelihood 60-79
+    CONFIRMED --> CRITICAL: Likelihood >= 80
 
-    LOW_CONFIDENCE --> DISMISSED: False positive confirmed
-    MEDIUM_CONFIDENCE --> DISMISSED: Environmental source identified
+    MEDIUM --> HIGH: More evidence
+    HIGH --> CRITICAL: Heard at 3+ places<br/>while moving
 
     CRITICAL --> ALERT_TRIGGERED: User notification
-    HIGH_CONFIDENCE --> ALERT_TRIGGERED: User notification
-
-    state ANALYZING {
-        [*] --> CheckFrequency
-        CheckFrequency --> CheckDuration
-        CheckDuration --> CheckPattern
-        CheckPattern --> CheckLocation
-        CheckLocation --> [*]
-    }
+    HIGH --> ALERT_TRIGGERED: User notification
 
     note right of CRITICAL
-        Threshold: >=80%
-        Cross-location match
-        or known tracker signature
+        Reached only by following:
+        without it the likelihood
+        is capped at 79
     end note
 
-    note right of HIGH_CONFIDENCE
-        Threshold: 60-79%
-        Strong pattern match
-    end note
-
-    note right of MEDIUM_CONFIDENCE
-        Threshold: 40-59%
-        Possible tracking
-    end note
-
-    note left of LOW_CONFIDENCE
-        Threshold: <40%
-        Monitoring only
+    note left of MEDIUM
+        Stored and listed,
+        no notification
     end note
 ```
+
+Levels drop one step when the false-positive likelihood is above 40.
 
 ### Tracking Likelihood Calculation
 
-The system calculates a **tracking likelihood percentage** (0-100%) based on multiple factors:
+The system calculates a **tracking likelihood** (0-100) from measured traits only (`UltrasonicBeaconLogic.analyze` in `service/UltrasonicDetectorAnalysis.kt`):
 
 ```kotlin
-// From UltrasonicDetectorAnalysis.kt
-var trackingLikelihood = confidence * 0.4f
-
-// Cross-location detection boosts (strongest indicators)
-if (followingUser) trackingLikelihood += 25f
-if (beacon.seenAtOtherLocations > 0 && beacon.seenAtHomeLocation) trackingLikelihood += 30f
-
-// Persistence boosts
-if (persistenceScore > 0.5f) trackingLikelihood += 15f
-if (detectionDuration > MIN_PERSISTENCE_FOR_ALERT_MS) trackingLikelihood += 10f
-
-// Beacon characteristic boosts
-if (profile == AmplitudeProfile.PULSING) trackingLikelihood += 10f
-if (profile == AmplitudeProfile.MODULATED) trackingLikelihood += 8f
-if (snrDb > 20) trackingLikelihood += 10f
-if (isFrequencyStable) trackingLikelihood += 12f
-if (hasKnownModulation) trackingLikelihood += 15f
-
-// Category adjustments
-if (category == SourceCategory.TRACKING) trackingLikelihood += 10f
-if (category == SourceCategory.ADVERTISING) trackingLikelihood += 5f
-
-// Environmental context adjustments
-trackingLikelihood *= envContext.baseThreatMultiplier
-if (envContext == EnvironmentalContext.HOME && !followingUser) trackingLikelihood *= 0.5f
+var score = 20f
+if (beacon.confirmed) score += 10f                 // >= 1 s in one scan, or 5 scans
+if (stable) score += 10f                           // frequency within 10 Hz
+if (snr >= STRONG_SNR_DB) score += 5f              // >= 30 dB above bucket floor
+if (beacon.detectionCount >= 3) score += 5f
+if (durationMs >= 60_000L) score += 5f
+if (pulsed && !wideband) score += 8f
+if (shortBurst && !wideband) score += 10f
+if (coded) score += 20f                            // alternating, swept or multi-tone
+score = score.coerceAtMost(79f)
+if (wideband) score = score.coerceAtMost(TRACKING_LIKELIHOOD_LOW - 1f)   // 39
+if (placesByFingerprint) {
+    score = (score + 20f).coerceAtMost(TRACKING_LIKELIHOOD_HIGH - 1f)     // 79
+} else if (following) {
+    score += 35f
+}
 ```
+
+Without "following you" the likelihood never exceeds 79, so a CRITICAL level needs the same carrier heard at three or more separate places within one continuous sighting.
 
 ### Alert Thresholds
 
 ```kotlin
 // From UltrasonicDetector.kt
-internal const val TRACKING_LIKELIHOOD_HIGH = 80f    // HIGH alert - definite tracking beacon
-internal const val TRACKING_LIKELIHOOD_MEDIUM = 60f  // MEDIUM alert - likely tracking
-internal const val TRACKING_LIKELIHOOD_LOW = 40f     // LOW alert - possible, needs monitoring
-// Below 40% = INFO only, don't create anomaly record
+internal const val TRACKING_LIKELIHOOD_HIGH = 80f    // CRITICAL confidence
+internal const val TRACKING_LIKELIHOOD_MEDIUM = 60f  // HIGH confidence
+internal const val TRACKING_LIKELIHOOD_LOW = 40f     // MEDIUM confidence; below: not reported
+internal const val FALSE_POSITIVE_SUPPRESS = 60f
+internal const val FALSE_POSITIVE_DOWNGRADE = 40f
 ```
 
-| Likelihood | Alert Level | Action |
-|------------|-------------|--------|
-| >= 80% | **CRITICAL** | Immediate attention required |
-| 60-79% | **HIGH** | Likely tracking, monitor closely |
-| 40-59% | **MEDIUM** | Possible tracking, continue monitoring |
-| < 40% | **INFO** | No anomaly record created |
+| Likelihood | Level | Action |
+|------------|-------|--------|
+| >= 80 | **CRITICAL** | Notification |
+| 60-79 | **HIGH** | Notification |
+| 40-59 | **MEDIUM** | Stored and listed, no notification |
+| < 40 | - | Not reported |
 
-These are the levels stored with the detection (`UltrasonicDetectorScanProcessing.kt`). Each drops one step (CRITICAL to HIGH, HIGH to MEDIUM, MEDIUM to LOW) when the false-positive likelihood is above 40%. The in-app timeline entry for the same beacon shows the same level as the stored detection (`AnomalyConfidence.toThreatLevel()`). The stored threat score is the fixed base score of the anomaly type: Cross-Device Tracking 85, Tracking Beacon 80, Continuous Ultrasonic 75, Advertising Beacon 70, Retail Beacon 65, Unknown Ultrasonic 60.
+Each level drops one step (CRITICAL to HIGH, HIGH to MEDIUM, MEDIUM to LOW) when the false-positive likelihood is above 40; above 60 nothing is reported. The in-app timeline shows the same level as the stored detection (`AnomalyConfidence.toThreatLevel()`). The jammer signature is LOW, or MEDIUM when corroborated.
 
-**Settings toggles (`UltrasonicPattern` in `data/DetectionSettings.kt`).** Ad Tracking Beacons (`AD_TRACKING`, which also controls TV attribution / smart-TV beacons such as Alphonso, Zapr, Samba TV and TVision, because they are reported as Advertising Beacon), Retail Analytics, Cross-Device Linking and Continuous Monitoring. The separate "TV Attribution" and "Location Verification" toggles were removed: no check read them. Tracking Beacon and Unknown Ultrasonic have no toggle and are reported whenever ultrasonic detection is on (`DetectionSettingsGate.ultrasonicAnomalyPattern`).
+The stored threat score is the tracking likelihood the level was decided from, moved into the decided level's score band (`ThreatScoring.alignScore`); the jammer finding has no likelihood and uses its base score, moved the same way. The base scores of the report types (`UltrasonicAnomalyType.baseScore`) are:
 
-### Environmental Context Multipliers
+| Report (display name) | Detection method | Base score | When |
+|-----------------------|------------------|-----------:|------|
+| Ultrasonic Carrier Following You | `ULTRASONIC_CROSS_DEVICE` | 85 | Same carrier at 3+ places at least 100 m apart in one continuous sighting |
+| Coded Ultrasonic Signal | `ULTRASONIC_TRACKING_BEACON` | 80 | Alternating, swept or simultaneous tones |
+| Short Ultrasonic Burst | `ULTRASONIC_AD_BEACON` | 70 | A burst that ended inside the scan, not repeating, heard in at most 2 scans, at most 10 s on in total |
+| Repeating Ultrasonic Beacon | `ULTRASONIC_RETAIL_BEACON` | 65 | Pulsed (3+ on-runs in a scan) or a burst that keeps returning |
+| Continuous Ultrasonic Carrier | `ULTRASONIC_CONTINUOUS` | 60 | Steady (on in at least 90% of frames) for 5 minutes or more; an extra report beside the carrier's own |
+| Near-Ultrasonic Carrier | `ULTRASONIC_UNKNOWN` | 60 | A confirmed carrier with none of the above |
+| Possible Microphone Jammer | `ULTRASONIC_MIC_JAMMER` | 45 | See [Microphone Jammer Signature](#microphone-jammer-signature) |
 
-```mermaid
-flowchart TB
-    subgraph Context["Environmental Context Impact"]
-        direction TB
-        A[Detection Location] --> B{Where detected?}
+Classification order is: following, short burst, coded, pulsed, else unknown (`UltrasonicBeaconLogic.classify`).
 
-        B --> C[Home + TV On]
-        B --> D[Retail Store]
-        B --> E[Work Location]
-        B --> F[Random Outdoor]
-        B --> G[Cross-Location]
-
-        C --> C1["Multiplier: 0.5x<br/>Lower threat - your own devices"]
-        D --> D1["Multiplier: 0.7x<br/>Expected - retail beacons"]
-        E --> E1["Multiplier: 0.6x<br/>Moderate - expected beacons"]
-        F --> F1["Multiplier: 1.2x<br/>Higher threat - unexpected"]
-        G --> G1["CRITICAL<br/>Same beacon multiple locations"]
-    end
-
-    style C1 fill:#c8e6c9
-    style D1 fill:#fff9c4
-    style E1 fill:#fff9c4
-    style F1 fill:#ffcdd2
-    style G1 fill:#ef5350,color:#fff
-```
-
-```kotlin
-// From UltrasonicDetector.kt
-enum class EnvironmentalContext(val displayName: String, val baseThreatMultiplier: Float) {
-    HOME("Home Location", 0.5f),           // Your own devices - lower threat
-    WORK("Work Location", 0.6f),           // Expected beacons - moderate
-    RETAIL("Retail Store", 0.7f),          // Expect beacons - moderate unless following
-    OUTDOOR_RANDOM("Random Outdoor", 1.2f), // Higher threat - unexpected
-    UNKNOWN("Unknown Location", 1.0f)       // Default multiplier
-}
-```
-
-- **Home (0.5x)**: Lower threat since it's likely your own smart TV
-- **Retail (0.7x)**: Expect beacons like Shopkick
-- **Random Outdoor (1.2x)**: Higher threat - unexpected beacons are suspicious
+**Settings toggles (`UltrasonicPattern` in `data/DetectionSettings.kt`).** Short Ultrasonic Bursts (`AD_TRACKING`, on), Repeating Ultrasonic Beacons (`RETAIL_ANALYTICS`, on), Ultrasonic Source Following You (`CROSS_DEVICE_LINKING`, on), Continuous Ultrasonic Carriers (`CONTINUOUS_MONITORING`, off by default) and Microphone Jammer Signature (`MIC_JAMMER`, on). Coded Ultrasonic Signal and Near-Ultrasonic Carrier have no toggle and are reported whenever ultrasonic detection is on (`DetectionSettingsGate.ultrasonicAnomalyPattern`).
 
 ### Cross-Location Detection Boost
 
-The strongest indicator of malicious tracking is detecting the **same beacon at multiple locations**:
+The strongest indicator is the **same carrier heard at several separate places** (fixes within 100 m are one place):
 
 ```kotlin
-// Cross-location detection is the strongest indicator
-if (beacon.seenAtHomeLocation && beacon.seenAtOtherLocations > 0) {
-    // Same beacon at home AND elsewhere = CRITICAL
-    score += 40f
-}
+// From UltrasonicBeaconLogic.analyze
+val severalPlaces = locations >= FOLLOWING_MIN_LOCATIONS          // 3
+val placesByFingerprint = severalPlaces && beacon.recalledPlaces &&
+    /* this sighting alone has fewer than 3 places */
+val following = severalPlaces && !placesByFingerprint
 
-if (distinctLocations >= 2) {
-    // Following user - major escalation
-    score += 30f
-}
+if (placesByFingerprint) score = (score + 20f).coerceAtMost(79f)
+else if (following) score += 35f
 ```
+
+- **Following** (one continuous sighting while you move; tonal carriers only, wideband energy never earns it, since rustling or keys are heard wherever a person walks): +35, the report becomes "Ultrasonic Carrier Following You", and an already reported carrier is escalated.
+- **Linked by fingerprint** (the same coded signal heard at other places earlier the same day): +20, kept below CRITICAL. This is weaker evidence: the same broadcast or the same installed system gives the same fingerprint at each place.
+- Only fresh location fixes count; a stale fix is not added as a place.
 
 ### False Positive Penalty Factors
 
-The system reduces tracking likelihood when false positive indicators are present:
-
-```kotlin
-// Reduce FP score if we have strong tracking indicators
-if (followingUser) fpScore -= 30f
-if (beacon.seenAtOtherLocations > 0 && beacon.seenAtHomeLocation) fpScore -= 40f
-if (persistenceScore > 0.7f) fpScore -= 20f
-if (matchedSource != KnownBeaconType.UNKNOWN && confidence > 70f) fpScore -= 35f
-if (profile == AmplitudeProfile.PULSING || profile == AmplitudeProfile.MODULATED) fpScore -= 15f
-if (isFrequencyStable) fpScore -= 20f
-if (hasKnownModulation) fpScore -= 25f
-```
+See the table in [How the System Filters False Positives](#how-the-system-filters-false-positives). Coded (-25), following (-30), fingerprint-linked places (-15) and pulsed (-10) reduce the false-positive likelihood.
 
 ---
 
@@ -825,19 +581,21 @@ if (hasKnownModulation) fpScore -= 25f
 
 ### Step 1: Identify the Source
 
-**For TV/Ad Tracking Beacons (SilverPush, Alphonso)**:
-1. Check if detection correlates with TV commercials being on
-2. Mute the TV - detection should stop within seconds
-3. Use another phone with ultrasonic detector app to cross-verify
+The report says what was measured, not who sent it. Use the report type to decide what to check:
 
-**For Retail Beacons (Shopkick)**:
-1. Note if detection happens near store entrance
-2. Check if you have Shopkick app installed
-3. Move away from the store - signal should drop
+**For Short Ultrasonic Bursts and Coded Ultrasonic Signals near a TV or speaker**:
+1. Check if detection correlates with TV commercials or other media playing
+2. Mute the TV - detection should stop within a scan or two
+3. Use another phone with an ultrasonic detector app to cross-verify
 
-**For Smart TV ACR (Samba TV, Inscape)**:
-1. Is your smart TV on? Likely coming from the TV itself
-2. Turn off the TV - detection should stop
+**For Repeating Ultrasonic Beacons in a shop or venue**:
+1. Note if detection happens near the entrance or a particular area
+2. Check whether you have shopping or loyalty apps installed that use the microphone
+3. Move away - the signal should drop
+
+**For Continuous or Near-Ultrasonic Carriers at home**:
+1. Switch off nearby electronics one at a time (TV, chargers, humidifier, displays)
+2. A steady tone that stops with one of them came from it
 3. Check smart TV settings for ACR options
 
 ### Step 2: Check App Permissions
@@ -852,14 +610,14 @@ Go to **Settings > Privacy > Microphone** and review which apps have access:
 
 ### Step 3: Retail Store Expectations
 
-If detected in retail environments (Target, Macy's, Best Buy, Walmart, CVS):
-- **With Shopkick app**: Expected behavior for loyalty rewards
-- **Without Shopkick app**: Another app may have embedded their SDK
-- The beacon only affects you if an app with the SDK has microphone access
+If detected in retail environments:
+- **With a shopping rewards app that uses the microphone**: may be expected behavior for that app
+- **Without one**: another app may have an embedded SDK, or the signal may have another source
+- A beacon only affects you if an app that listens for it has microphone access
 
 ### Step 4: Home TV Tracking Mitigation
 
-If detecting Samba TV/Inscape at home:
+If a carrier is heard at home while the TV is on, or you want to stop TV viewing data collection (ACR), switch it off in the TV:
 
 **Samsung TVs**:
 - Settings > Support > Terms & Policy > Viewing Information Services > **Disable**
@@ -873,16 +631,20 @@ If detecting Samba TV/Inscape at home:
 **Sony TVs**:
 - Settings > Device Preferences > Samba Interactive TV > **Disable**
 
+Menu paths differ between models and firmware versions.
+
 ### Step 5: Cross-Location Detection Response
 
-**If the same beacon is detected at multiple locations you've visited**:
+**If "Ultrasonic Carrier Following You" is reported** (the same carrier heard at three or more places at least 100 m apart while you moved):
 
-This is a **CRITICAL** finding. Immediate actions:
+This is reported at HIGH or CRITICAL. Immediate actions:
 
-1. **Check your belongings** for hidden tracking devices
+1. **Check your belongings** for hidden devices that could emit sound
 2. **Inspect your vehicle** (wheel wells, under seats, OBD port)
 3. **Review installed apps** - look for apps you don't recognize
 4. **Check app permissions** - Settings > Privacy > Microphone
+
+Consider ordinary explanations too: a carrier from something you carry (your own headphones, a second phone, a laptop) follows you as well.
 
 If you suspect stalking, **contact local authorities** and document detection times and locations.
 
@@ -890,9 +652,11 @@ If you suspect stalking, **contact local authorities** and document detection ti
 
 ## 8. Privacy Impact Reference
 
+This section is background on the tracking ecosystem. The app does not see any of these data flows; it only hears carriers near the phone.
+
 ### Privacy Impact Data Flow
 
-The following diagram shows how your data flows through the tracking ecosystem:
+The following diagram shows how your data can flow through the tracking ecosystem:
 
 ```mermaid
 flowchart TB
@@ -903,21 +667,20 @@ flowchart TB
         SmartTV[Smart TV]
     end
 
-    subgraph Detection["Beacon Detection"]
+    subgraph Detection["Beacon Sources"]
         TVBeacon[TV Commercial Beacon]
         RetailBeacon[Retail Store Beacon]
         WebBeacon[Web Ad Beacon]
     end
 
     subgraph Trackers["Tracking Companies"]
-        SilverPush[SilverPush]
-        Alphonso[Alphonso]
-        SambaTV[Samba TV]
+        SDK[App SDK vendors]
+        ACR[TV ACR providers]
     end
 
     subgraph DataFlow["Data Aggregation"]
         AdNetwork[Ad Networks]
-        DataBrokers[Data Brokers<br/>LiveRamp, Acxiom]
+        DataBrokers[Data Brokers]
         DSP[Demand-Side Platforms]
     end
 
@@ -931,13 +694,11 @@ flowchart TB
     RetailBeacon --> Phone
     WebBeacon --> Laptop
 
-    Phone --> SilverPush
-    Phone --> Alphonso
-    SmartTV --> SambaTV
+    Phone --> SDK
+    SmartTV --> ACR
 
-    SilverPush --> AdNetwork
-    Alphonso --> AdNetwork
-    SambaTV --> AdNetwork
+    SDK --> AdNetwork
+    ACR --> AdNetwork
 
     AdNetwork --> DataBrokers
     DataBrokers --> DSP
@@ -994,26 +755,19 @@ flowchart TB
 
 ### Cross-Device Tracking Implications
 
-From the code documentation:
-
-```kotlin
-/**
- * Real-world ultrasonic tracking knowledge:
- * - Cross-device tracking links phone, tablet, laptop, smart TV
- * - De-anonymization can link anonymous browsing to real identity
- * - Location history tracks store visits and time spent
- * - Ad attribution knows which TV ad made you buy
- * - Household mapping identifies all devices in home
- */
-```
+- Cross-device tracking links phone, tablet, laptop and smart TV
+- De-anonymization can link anonymous browsing to a real identity
+- Location history records store visits and time spent
+- Ad attribution can tell which TV ad preceded a purchase
+- Household mapping identifies the devices in a home
 
 ### Privacy Impact Classifications
 
-| Impact Type | Description | Systems Using |
-|-------------|-------------|---------------|
-| `CROSS_DEVICE_LINKING` | Links multiple devices to single identity | SilverPush, LISNR, Data Plus Math |
-| `VIEWING_HABITS` | Tracks TV shows, movies, and ads watched | Alphonso, Samba TV, Inscape, Zapr, TVision |
-| `LOCATION_TRACKING` | Tracks physical location and movement | Signal360, Shopkick, retail beacons |
+| Impact Type | Description | Typical Uses |
+|-------------|-------------|--------------|
+| Cross-device linking | Links multiple devices to single identity | TV and web ad beacons |
+| Viewing habits | Tracks TV shows, movies, and ads watched | TV attribution, ACR |
+| Location tracking | Tracks physical location and movement | In-store and venue beacons |
 
 ### Household Mapping
 
@@ -1035,8 +789,8 @@ Anonymous web browsing can be linked to real identity:
 ### Data Broker Ecosystem
 
 Tracking data flows through multiple intermediaries:
-- TV attribution companies (Alphonso, Samba TV)
-- Data brokers (LiveRamp, Acxiom)
+- TV attribution and measurement companies
+- Data brokers
 - Demand-side platforms (DSPs)
 - Advertisers
 
@@ -1048,33 +802,37 @@ Even after app uninstall, collected data persists with data brokers.
 
 ### Microphone Hardware Limitations
 
-- **Frequency Response**: Most phone microphones have reduced sensitivity above 18 kHz
-- **MEMS Microphone Variance**: Different microphone models have varying ultrasonic sensitivity
+- **Frequency Response**: Most phone microphones have reduced sensitivity above 18 kHz. The learnt per-bucket floor compensates for roll-off of the noise, not for a microphone that does not pass the signal at all
+- **MEMS Microphone Variance**: Different microphone models and audio sources have varying ultrasonic sensitivity; whether a device passes 18-22 kHz on any source is device dependent. The status shows the source and sample rate in use
 - **Case/Cover Interference**: Phone cases can attenuate ultrasonic frequencies
+- **Overload**: A loud sound that clips the microphone makes those frames unusable; they are skipped and the status reports clipping
 
 ### Background Audio Access on Android
 
-- **Android 9+**: Background apps have limited microphone access
+- **Android 9+**: Background apps have limited microphone access; when Android mutes the microphone for the app (privacy switch, another app holding the input, background restriction) the capture is all zeros, which the detector reports as "delivering silence" instead of a clean scan
 - **Foreground Service Required**: Continuous monitoring requires foreground service
-- **Battery Impact**: Continuous audio sampling increases battery consumption
+- **Battery Impact**: The duty cycle (5 s every 20 s by default) limits but does not remove the battery cost
 
 ### Frequencies Outside Detection Range
 
-- **Below 17.5 kHz**: Near-ultrasonic frequencies not monitored with the default frequency-range setting
-- **Above 22 kHz**: Beyond Nyquist limit with 44.1 kHz sampling
-- Some systems may use higher frequencies (48 kHz sampling would be needed)
+- **Below 17.5 kHz**: Not monitored with the default frequency-range setting
+- **Above 22 kHz**: Not analysed with default settings; at 48 kHz capture the upper edge can be raised to 24 kHz, at 44.1 kHz the limit is 22,050 Hz
+- **Above 24 kHz**: Never captured; the jammer check sees only what spills into 22-24 kHz
 
 ### Encrypted/Obfuscated Beacons
 
-- **Spread Spectrum**: Some beacons spread signal across frequency range
-- **Frequency Hopping**: Advanced beacons may hop between frequencies
+- **Spread Spectrum**: Energy spread across the band without a tone scores as wideband noise and is not reported
+- **Fast keying**: Symbols shorter than about 1.5 frames (~130 ms) are not resolved; such signals show as several tones at once and are fingerprinted by tone set only
+- **Phase modulation and payload**: Not measured; nothing is decoded
 - **Low-Power Beacons**: Very quiet beacons may fall below detection threshold
+- **Changing data**: An emitter that sends changing data keeps only its tone set and symbol duration in common from burst to burst
 
 ### Environmental Interference
 
 - **High Ambient Noise**: Noisy environments may mask beacon signals
-- **Multiple Overlapping Beacons**: Dense retail environments may be difficult to analyze
+- **Multiple Overlapping Beacons**: Signals within 1,500 Hz that come and go together are grouped as one signal
 - **Building Acoustics**: Some buildings may amplify/attenuate specific frequencies
+- **Places**: "Following" needs location fixes; with location off or stale, places are not counted
 
 ---
 
@@ -1086,17 +844,17 @@ Use this decision tree to determine the best mitigation strategy:
 
 ```mermaid
 flowchart TD
-    A[Ultrasonic Beacon Detected] --> B{Where detected?}
+    A[Ultrasonic Carrier Reported] --> B{Where detected?}
 
     B -->|Home| C{Smart TV on?}
-    B -->|Retail Store| D{Shopkick app installed?}
-    B -->|Unknown Location| E[Check for stalking indicators]
+    B -->|Retail Store| D{Shopping rewards app installed?}
+    B -->|Several places| E[Check for stalking indicators]
 
     C -->|Yes| F[Disable TV ACR settings]
     C -->|No| G[Check app permissions]
 
     D -->|Yes| H[Expected - disable if unwanted]
-    D -->|No| I[Another app has tracking SDK]
+    D -->|No| I[Another app may listen for it]
 
     I --> G
 
@@ -1111,8 +869,8 @@ flowchart TD
     K --> N
     L --> N
 
-    E --> O{Same beacon at<br/>multiple locations?}
-    O -->|Yes| P[CRITICAL: Contact authorities<br/>Check for physical trackers]
+    E --> O{Following You<br/>reported?}
+    O -->|Yes| P[Check belongings and vehicle<br/>Contact authorities if stalking suspected]
     O -->|No| Q[Monitor and document]
 
     style A fill:#e3f2fd
@@ -1197,41 +955,89 @@ Disable Automatic Content Recognition in your smart TV:
 
 ## Appendix: Detection Constants Reference
 
+Most constants are in `DetectionConstants.Ultrasonic` (`detection/config/DetectionConstants.kt`); band and threshold defaults in `detection/config/ThresholdMapping.kt`; likelihood thresholds and scan timing in `service/UltrasonicDetector.kt`.
+
 ```kotlin
-// Audio Parameters
-SAMPLE_RATE = 44100                    // Hz
+// Audio Parameters (UltrasonicCapture.kt, UltrasonicDetector.kt)
+SAMPLE_RATES = [48000, 44100]          // Hz, 48 kHz first
 CHANNEL_CONFIG = CHANNEL_IN_MONO
 AUDIO_FORMAT = ENCODING_PCM_16BIT
 FFT_SIZE = 4096                        // Samples
+BUCKET_HZ = 100                        // Hz
 
-// Frequency Ranges
-ULTRASONIC_LOW = 17500                 // Hz
-ULTRASONIC_MID = 18000                 // Hz
-ULTRASONIC_HIGH = 22000                // Hz
-NYQUIST_LIMIT = 22050                  // Hz
+// Analysed Band (ThresholdMapping.kt, default sliders)
+ULTRASONIC_BUILTIN_LOW_HZ = 17500      // Hz
+ULTRASONIC_BUILTIN_HIGH_HZ = 22000     // Hz, capped at Nyquist
+ULTRASONIC_MIN_BAND_HZ = 500           // Hz
 
 // Detection Thresholds
-DETECTION_THRESHOLD_DB = 20.0          // dB above the median noise floor
-BEACON_DURATION_THRESHOLD_MS = 5000    // Minimum persistence
-MIN_DETECTIONS_TO_CONFIRM = 5          // Detection count
-ANOMALY_COOLDOWN_MS = 60000            // Between alerts
-FREQUENCY_TOLERANCE = 100              // Hz matching window
+ULTRASONIC_BUILTIN_THRESHOLD_DB = 20.0 // dB above the bucket's noise floor (6-60 via slider)
+TONAL_PROMINENCE_DB = 15.0             // dB above own bucket median: a tone
+MIN_FRAMES_PER_SCAN = 3                // Frames to count as heard in a scan
+MIN_ACTIVE_MS_TO_CONFIRM = 1000        // ms on within one scan
+MIN_SCANS_TO_CONFIRM = 5               // Or scans heard in
+ANOMALY_COOLDOWN_MS = 60000            // Same report kind, same carrier
+BEACON_EXPIRY_MS = 120000              // Dropped from live list
+RECURRENCE_ALERT_GAP_MS = 1800000      // Re-alert a stored carrier after 30 min silence
 
-// Alert Thresholds
-TRACKING_LIKELIHOOD_HIGH = 80          // %
-TRACKING_LIKELIHOOD_MEDIUM = 60        // %
-TRACKING_LIKELIHOOD_LOW = 40           // %
-
-// False Positive Thresholds
+// Signal Shape
+STEADY_MIN_DUTY = 0.9                  // Share of frames on
+SHORT_BURST_MAX_MS = 10000             // ms
+PULSED_MIN_BURSTS = 3                  // On-runs in a scan
 FREQUENCY_STABILITY_TOLERANCE_HZ = 10  // Hz
-AMPLITUDE_STABILITY_THRESHOLD = 3.0    // dB variance
-MAX_CONCURRENT_BEACONS_FOR_NOISE = 4   // Count
+ERRATIC_LEVEL_STD_DB = 6.0             // dB
+STRONG_SNR_DB = 30.0                   // dB
+WEAK_SNR_DB = 25.0                     // dB
+CONTINUOUS_MIN_MS = 300000             // 5 min
+FOLLOWING_MIN_LOCATIONS = 3
+FOLLOWING_LOCATION_RADIUS_M = 100.0    // m
 
-// Scan Timing
-DEFAULT_SCAN_DURATION_MS = 5000        // Per scan
-DEFAULT_SCAN_INTERVAL_MS = 20000       // Between scans
+// Alert Thresholds (UltrasonicDetector.kt)
+TRACKING_LIKELIHOOD_HIGH = 80          // CRITICAL
+TRACKING_LIKELIHOOD_MEDIUM = 60        // HIGH
+TRACKING_LIKELIHOOD_LOW = 40           // MEDIUM; below: not reported
+FALSE_POSITIVE_DOWNGRADE = 40          // Level lowered one step above this
+FALSE_POSITIVE_SUPPRESS = 60           // Not reported above this
+
+// Capture Guards
+CLIP_SAMPLE_LEVEL = 32760
+CLIPPED_FRAME_FRACTION = 0.001
+SILENT_SCAN_FRACTION = 0.9
+CLIPPING_SCAN_FRACTION = 0.5
+MAX_READ_ERRORS = 3
+
+// Fingerprint
+FINGERPRINT_MIN_FRAMES = 6
+FINGERPRINT_TONE_STEP_HZ = 50
+FINGERPRINT_SYMBOL_STEP_MS = 50
+FINGERPRINT_MIN_SEQUENCE_SYMBOLS = 4
+FINGERPRINT_MAX_SEQUENCE_SYMBOLS = 64
+FINGERPRINT_MEMORY_MS = 86400000       // 24 h, memory only
+FINGERPRINT_MEMORY_MAX = 64
+
+// Per-Device Microphone Response
+RESPONSE_LEARN_RATE = 0.02             // Per frame
+RESPONSE_MAX_OFFSET_DB = 12.0          // dB
+RESPONSE_TONE_GUARD_HZ = 300           // Hz
+
+// Microphone Jammer
+JAMMER_MIN_SAMPLE_RATE = 48000         // Hz
+JAMMER_TOP_LOW_HZ = 22000              // Top band up to Nyquist - 200 Hz
+JAMMER_REFERENCE_LOW_HZ = 18000
+JAMMER_REFERENCE_HIGH_HZ = 21000
+JAMMER_TOP_RISE_DB = 20.0              // Beyond learnt tilt
+JAMMER_MAX_LEARNT_TILT_DB = 10.0
+JAMMER_MIN_FRAME_SHARE = 0.8
+JAMMER_MIN_FRAMES = 20
+JAMMER_MIN_SCANS = 2
+JAMMER_AUDIBLE_RISE_DB = 10.0          // 1-8 kHz corroboration
+JAMMER_AUDIBLE_MAX_STD_DB = 4.0
+
+// Scan Timing (UltrasonicDetector.kt; user setting in ScanSettings.kt)
+DEFAULT_SCAN_DURATION_MS = 5000        // Per scan (3-15 s)
+DEFAULT_SCAN_INTERVAL_MS = 20000       // Between scans (15-120 s)
 ```
 
 ---
 
-*Document generated from source code analysis: `service/UltrasonicDetector.kt` and its split files (`UltrasonicDetectorAnalysis.kt`, `UltrasonicDetectorDescriptions.kt`, `UltrasonicDetectorScanProcessing.kt`), `service/UltrasonicSpectrum.kt` and `detection/framework/TrackerDatabase.kt`.*
+*Document generated from source code analysis: `service/UltrasonicDetector.kt` and its split files (`UltrasonicDetectorAnalysis.kt`, `UltrasonicDetectorDescriptions.kt`, `UltrasonicDetectorScanProcessing.kt`), `service/UltrasonicCapture.kt`, `service/UltrasonicSpectrum.kt`, `service/UltrasonicFrameAnalysis.kt`, `service/UltrasonicFingerprint.kt`, `service/UltrasonicMicResponse.kt`, `service/UltrasonicJammerLogic.kt`, `service/UltrasonicRecurrencePolicy.kt` and `detection/config/DetectionConstants.kt`.*

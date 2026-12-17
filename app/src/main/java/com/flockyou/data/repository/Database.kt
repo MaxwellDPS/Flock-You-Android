@@ -146,6 +146,16 @@ interface DetectionDao {
     
     @Query("SELECT * FROM detections WHERE ssid = :ssid ORDER BY lastSeenTimestamp DESC LIMIT 1")
     suspend fun getDetectionBySsid(ssid: String): Detection?
+
+    /**
+     * Rows of one method without a hardware address, for one network name or (null) for none:
+     * WiFi anomalies with no BSSID (rogue-WiFi pipeline row matching).
+     */
+    @Query(
+        "SELECT * FROM detections WHERE macAddress IS NULL AND detectionMethod = :method AND " +
+            "((:ssid IS NULL AND ssid IS NULL) OR ssid = :ssid) ORDER BY lastSeenTimestamp DESC LIMIT :limit"
+    )
+    suspend fun getUnaddressedDetections(method: DetectionMethod, ssid: String?, limit: Int): List<Detection>
     
     @Query("SELECT * FROM detections WHERE id = :id")
     suspend fun getDetectionById(id: String): Detection?
@@ -862,7 +872,9 @@ object DatabaseKeyManager {
         DroneFlightEntity::class,
         CellSightingEntity::class,
         ProbeRunEntity::class,
-        ProbeObservationEntity::class
+        ProbeObservationEntity::class,
+        TrackerSightingEntity::class,
+        WifiPlaceSightingEntity::class
     ],
     version = FlockYouDatabase.SCHEMA_VERSION,
     exportSchema = true
@@ -877,6 +889,8 @@ abstract class FlockYouDatabase : RoomDatabase() {
     abstract fun cellSightingDao(): CellSightingDao
     abstract fun probeRunDao(): ProbeRunDao
     abstract fun probeObservationDao(): ProbeObservationDao
+    abstract fun trackerSightingDao(): TrackerSightingDao
+    abstract fun wifiPlaceSightingDao(): WifiPlaceSightingDao
 
     companion object {
         private const val TAG = "FlockYouDatabase"
@@ -887,7 +901,7 @@ abstract class FlockYouDatabase : RoomDatabase() {
          * [ALL_MIGRATIONS]: a missing upgrade path is no longer papered over by wiping the
          * database, Room throws at open instead (DatabaseMigrationCoverageTest guards this).
          */
-        internal const val SCHEMA_VERSION = 14
+        internal const val SCHEMA_VERSION = 16
 
         @Volatile
         private var INSTANCE: FlockYouDatabase? = null
@@ -1178,7 +1192,11 @@ abstract class FlockYouDatabase : RoomDatabase() {
         internal val ALL_MIGRATIONS: Array<Migration> = arrayOf(
             MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7,
             MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11,
-            MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14
+            MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14,
+            // v15: tracker_sightings (BLE following history), see TrackerSighting.kt
+            TrackerSightingMigration.MIGRATION_14_15,
+            // v16: wifi_place_sightings (WifiPlaceSighting.kt)
+            WifiPlaceSightingMigration.MIGRATION
         )
 
         /**

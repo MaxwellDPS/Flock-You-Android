@@ -53,6 +53,7 @@ SOURCES = \
 	scanners/ble/ble_tracker_detect.c \
 	scanners/subghz/subghz_scanner.c \
 	scanners/subghz/subghz_decoder.c \
+	scanners/subghz/subghz_identity.c \
 	scanners/subghz/subghz_profiles.c \
 	scanners/subghz/subghz_activity.c \
 	scanners/subghz/subghz_activity_stats.c \
@@ -93,6 +94,7 @@ HEADERS = \
 	scanners/ble/ble_scanner_internal.h \
 	scanners/subghz/subghz_scanner.h \
 	scanners/subghz/subghz_internal.h \
+	scanners/subghz/subghz_identity.h \
 	handlers/probes/lf/tire_schedule.h \
 	scanners/subghz/subghz_profiles.h \
 	scanners/subghz/subghz_activity.h \

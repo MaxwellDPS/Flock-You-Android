@@ -1,7 +1,6 @@
 package com.flockyou.ui.screens
 
 import com.flockyou.data.model.ThreatLevel
-import com.flockyou.detection.framework.TrackerDatabase
 import com.flockyou.monitoring.GnssSatelliteMonitor
 import com.flockyou.monitoring.GnssSatelliteMonitor.ConstellationType
 import com.flockyou.monitoring.SatelliteMonitor
@@ -175,7 +174,7 @@ class SensorTechnicalGroupsTest {
 
     private val cellInfo = SatelliteMonitor.SatelliteCellInfo(
         mcc = "310", mnc = "260", plmn = "310260", nci = 123456789L, tac = 4321, pci = 77, nrarfcn = 2_016_667,
-        rsrp = -105, rsrq = -12, sinr = 3, ssRsrp = -101, ssRsrq = null, ssSinr = 5, csiRsrp = null,
+        ssRsrp = -101, ssRsrq = null, ssSinr = 5, csiRsrp = null,
         signalStrength = SatelliteMonitor.NtnSignalStrength(level = 2, dbm = -108),
         isNtnBand = true, bandName = "n255", timestamp = 1_700_000_000_000L
     )
@@ -186,16 +185,23 @@ class SensorTechnicalGroupsTest {
         networkName = "T-Mobile SpaceX",
         operatorName = null,
         signalStrength = 3,
-        frequency = 1990,
-        isNTNBand = true,
         lastUpdate = 1_700_000_000_000L,
         provider = SatelliteMonitor.SatelliteProvider.STARLINK,
-        capabilities = SatelliteMonitor.SatelliteCapabilities(supportsSMS = true, maxMessageLength = 160),
+        platformConfirmed = true,
+        subscriptionId = 1,
         modemState = SatelliteMonitor.SatelliteModemState.CONNECTED,
         ntnSignalStrength = SatelliteMonitor.NtnSignalStrength(level = 3, dbm = null),
         nrarfcn = 2_016_667,
         satelliteManagerSupported = true,
-        cellInfo = cellInfo
+        cellInfo = cellInfo,
+        observation = SatelliteMonitor.SatelliteObservation(
+            evaluated = true,
+            operatorInfoReadable = true,
+            registrationFlag = SatelliteMonitor.RegistrationFlagSource.PLATFORM,
+            terrestrialSignalReadable = true,
+            modemCallbacks = false,
+            subscriptionsMonitored = 2
+        )
     )
 
     private val bare = SatelliteMonitor.SatelliteConnectionState(lastUpdate = 1L)
@@ -210,6 +216,7 @@ class SensorTechnicalGroupsTest {
                 assertShown(satRawApiSections(state).flatMap { it.rows }, groups)
                 assertShown(satCellInfoRows(state.cellInfo), groups)
                 assertShown(satApiSupportRows(state, api).map { it.label to it.value }, groups)
+                assertShown(satObservationRows(state).map { it.label to it.value }, groups)
                 assertShown(satDataCollectionRows(state).map { it.label to it.value }, groups)
             }
         }
@@ -219,20 +226,44 @@ class SensorTechnicalGroupsTest {
     }
 
     @Test
-    fun `satellite rows keep their old wording and RTT stays unmeasured`() {
+    fun `satellite rows state how the link was identified and claim no timing or orbit`() {
         val rows = satConnectionParameterRows(connected).toMap()
-        assertEquals("Valid (L/S-band)", rows["NTN band"])
+        assertEquals("Android (registration flag or modem state)", rows["Identified by"])
+        assertEquals("Network name only", satConnectionParameterRows(connected.copy(platformConfirmed = false)).toMap()["Identified by"])
         assertEquals("Unknown", rows["Operator"])
-        assertEquals("Not measured", rows["Round-trip time"])
+        assertEquals("24250 MHz", rows["Frequency"])
         val raw = satRawApiSections(connected).flatMap { it.rows }.toMap()
         assertEquals("true", raw["isConnected"])
-        assertEquals("null", raw["measuredRttMs"])
+        assertEquals("true", raw["platformConfirmed"])
         assertEquals("3/4", raw["level"])
         assertEquals("null", raw["dbm"])
+        val labels = (rows.keys + raw.keys + satelliteTechGroups(connected, 35).map { it.title }).joinToString(" ").lowercase()
+        for (unmeasured in listOf("rtt", "round-trip", "orbit", "capabilit")) {
+            assertTrue(unmeasured, unmeasured !in labels)
+        }
         val cell = satCellInfoRows(cellInfo).toMap()
-        assertEquals("-105 dBm", cell["RSRP"])
+        assertEquals("-101 dBm", cell["SS-RSRP"])
         assertEquals("null", cell["SS-RSRQ"])
         assertEquals(listOf("cellInfo" to "null"), satCellInfoRows(null))
+    }
+
+    @Test
+    fun `observation rows say what this install can and cannot see`() {
+        assertTrue(satObservationRows(null).isEmpty())
+        assertTrue("nothing claimed before the first check", satObservationRows(bare).isEmpty())
+        assertEquals(null, satObservationLimit(bare))
+        assertEquals(null, satObservationLimit(connected))
+
+        val rows = satObservationRows(connected).associate { it.label to it }
+        assertEquals("Reported by Android", rows.getValue("Satellite registration flag").value)
+        assertEquals(false, rows.getValue("Satellite modem callbacks").supported)
+        assertEquals("2", rows.getValue("SIMs monitored").value)
+
+        val nameOnly = connected.copy(
+            observation = connected.observation.copy(registrationFlag = SatelliteMonitor.RegistrationFlagSource.UNAVAILABLE)
+        )
+        assertEquals(nameOnly.observation.nameOnly, satObservationLimit(nameOnly) != null)
+        assertEquals("Not available", satObservationRows(nameOnly).associate { it.label to it.value }["Satellite registration flag"])
     }
 
     @Test
@@ -244,14 +275,6 @@ class SensorTechnicalGroupsTest {
         for (event in events) {
             val shown = satHistoryEventBlocks(event).flatMap { it.entries() }
             satHistoryEventRows(event).forEach { assertTrue("missing $it", it in shown) }
-        }
-    }
-
-    @Test
-    fun `typical provider tiles keep the typical labels`() {
-        val shown = satTypicalProviderBlock(SatelliteMonitor.SatelliteProvider.STARLINK).entries()
-        satTypicalProviderRows(SatelliteMonitor.SatelliteProvider.STARLINK).forEach { (label, value) ->
-            assertTrue(("$label (typical, not measured)" to value) in shown)
         }
     }
 
@@ -273,7 +296,11 @@ class SensorTechnicalGroupsTest {
         }
         val model = satelliteOverviewModel(sat, gnss, advanced = true, nowMs = now)
         val rows = satOverviewTechRows(sat, gnss, model, 34, advanced = true).toMap()
-        assertEquals("Android 14 SatelliteManager · supported", rows["Satellite API"])
+        assertEquals("Android 14 · satellite support declared", rows["Satellite API"])
+        assertEquals(
+            "Android 14 · no satellite support declared",
+            satOverviewTechRows(SatelliteUiState(), GnssUiState(), model, 34, advanced = true).toMap()["Satellite API"]
+        )
         assertEquals("-3.2 ns/s", rows["Clock drift"])
         assertEquals("0.9 / 1.4 / 1.7", rows["HDOP / VDOP / PDOP"])
     }
@@ -288,12 +315,19 @@ class SensorTechnicalGroupsTest {
         lastDetected = 1_700_000_090_000L,
         peakAmplitudeDb = -42.5,
         detectionCount = 6,
-        possibleSource = "SilverPush",
+        possibleSource = "Pulsed carrier",
         latitude = 47.6062,
         longitude = -122.3321,
-        amplitudeHistory = mutableListOf(-40.0, -42.0),
-        seenAtOtherLocations = 2,
-        anomalyReported = anomalyReported
+        amplitudeHistory = listOf(-40.0, -42.0),
+        anomalyReported = anomalyReported,
+        confirmed = true,
+        activeMs = 2_500L,
+        longestBurstMs = 900L,
+        lastDutyCycle = 0.4f,
+        lastBurstCount = 3,
+        lastMedianOnMs = 300L,
+        lastMedianOffMs = 450L,
+        toneFrequenciesHz = listOf(18_500)
     )
 
     @Test
@@ -311,15 +345,24 @@ class SensorTechnicalGroupsTest {
             latitude = null,
             longitude = null
         )
-        val signature = TrackerDatabase.ULTRASONIC_SIGNATURES.first()
         val rows = listOf(
-            UltrasonicBeaconRow(beacon(true), "Tracking Beacon", ThreatLevel.HIGH, signature, anomaly),
-            UltrasonicBeaconRow(beacon(false).copy(latitude = null, firstDetected = 0L), "SilverPush", null, null, null)
+            UltrasonicBeaconRow(beacon(true), "Coded Ultrasonic Signal", ThreatLevel.HIGH, 3, anomaly),
+            UltrasonicBeaconRow(
+                beacon(false).copy(
+                    latitude = null, firstDetected = 0L, lastMedianOnMs = null, toneFrequenciesHz = emptyList()
+                ),
+                "Pulsed carrier", null, 0, null
+            )
         )
         for (row in rows) {
             assertShown(ultrasonicBeaconRows(row), ultrasonicBeaconTechGroups(row))
         }
-        assertEquals("1 min", ultrasonicBeaconRows(rows[0]).toMap()["Heard for"])
+        val first = ultrasonicBeaconRows(rows[0]).toMap()
+        assertEquals("1 min", first["Heard for"])
+        assertEquals("300 ms on · 450 ms off", first["On / off timing"])
+        assertEquals("3", first["Separate places"])
+        // No vendor attribution rows
+        assertTrue(first.keys.none { it == "Known signature" || it == "Manufacturer" })
     }
 
     @Test
@@ -332,20 +375,43 @@ class SensorTechnicalGroupsTest {
             activeBeaconCount = 1,
             peakFrequency = 19_000,
             peakAmplitudeDb = -40.0,
-            threatLevel = ThreatLevel.MEDIUM
+            threatLevel = ThreatLevel.MEDIUM,
+            captureHealthy = false,
+            captureIssue = "The microphone is delivering silence.",
+            sampleRateHz = 48_000,
+            audioSource = "unprocessed",
+            analysedLowHz = 17_500,
+            analysedHighHz = 22_000,
+            framesAnalysed = 0,
+            framesSilent = 58,
+            nearUltrasoundDeclared = true,
+            micResponseLearnedFrames = 140,
+            micResponseRangeDb = 7.2,
+            jammerCheck = "No signature in the last scan"
         )
-        val lists = UltrasonicLists(matchedSignatureCount = 1, spectrumHeardHz = listOf(18_500, 19_000))
+        val lists = UltrasonicLists(spectrumHeardHz = listOf(18_500, 19_000))
         val counts = UltrasonicRawCounts(anomalies = 3, beacons = 2, events = 5)
         for (s in listOf(status, null)) {
             for (refused in listOf(true, false)) {
                 val rows = ultrasonicTechnicalRows(s, true, refused, lists, counts).flatMap { it.second }
-                assertEquals(20, rows.size)
+                assertEquals(26, rows.size)
                 assertShown(rows, ultrasonicTechnicalGroups(s, true, refused, lists, counts))
             }
         }
         val rows = ultrasonicTechnicalRows(status, false, false, lists, counts).flatMap { it.second }.toMap()
         assertEquals("19000 Hz · -40.0 dBFS", rows["Peak"])
         assertEquals("3 (0 unique)", rows["Anomalies"])
+        // The capture setup and its health come from the detector, not from constants
+        assertEquals("48000 Hz · frame 4096", rows["Sample rate"])
+        assertEquals("No", rows["Capture working"])
+        assertEquals("The microphone is delivering silence.", rows["Capture issue"])
+        assertEquals("0 analysed · 0 clipped · 58 silent", rows["Frames (last scan)"])
+        assertEquals("Learnt from 140 frames · bucket floors span 7.2 dB", rows["Microphone response"])
+        assertEquals("No signature in the last scan", rows["Jammer check"])
+        assertEquals(
+            "Not learnt yet (one floor for the whole band)",
+            ultrasonicMicResponseText(status.copy(micResponseLearnedFrames = 0, micResponseRangeDb = null))
+        )
     }
 
     // endregion
@@ -419,7 +485,7 @@ class SensorTechnicalGroupsTest {
         assertEquals(15, rfFlipperLinkRows(input, advanced = true).size)
         val sub = rfSubGhzRows(subGhz, input.flipper.scanSchedulerStatus).toMap()
         assertEquals("433.92 MHz · -72 dBm", sub["Current frequency"])
-        assertEquals("300.00 MHz – 928.00 MHz", sub["Range"])
+        assertEquals("frequency 2 of 4", sub["Hop list"])
         assertEquals("-72 dBm @433", sub["RSSI floor"])
     }
 
@@ -433,7 +499,7 @@ class SensorTechnicalGroupsTest {
                 contributingFactors = listOf("Sudden drop", "All bands")
             ),
             RfSignalAnalyzer.RfAnomaly(
-                id = "rf-2", timestamp = 1L, type = RfSignalAnalyzer.RfAnomalyType.SPECTRUM_ANOMALY,
+                id = "rf-2", timestamp = 1L, type = RfSignalAnalyzer.RfAnomalyType.SIGNAL_INTERFERENCE,
                 severity = ThreatLevel.LOW, confidence = RfSignalAnalyzer.AnomalyConfidence.LOW, description = "d",
                 technicalDetails = "", latitude = null, longitude = null
             )

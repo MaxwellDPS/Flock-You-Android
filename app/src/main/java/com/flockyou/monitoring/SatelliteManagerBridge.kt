@@ -48,7 +48,12 @@ internal class SatelliteManagerBridge(
         fun onEnabledChanged(enabled: Boolean)
     }
 
-    private data class Registration(val unregisterName: String, val callbackType: Class<*>, val callback: Any)
+    private data class Registration(
+        val unregisterName: String,
+        val callbackType: Class<*>,
+        val callback: Any,
+        val privileged: Boolean
+    )
 
     private val registrations = mutableListOf<Registration>()
 
@@ -58,6 +63,20 @@ internal class SatelliteManagerBridge(
     /** Number of live registrations (0 means the platform offered nothing usable). */
     val activeRegistrations: Int
         get() = synchronized(registrations) { registrations.size }
+
+    /**
+     * Live registrations that need SATELLITE_COMMUNICATION (modem state, NTN signal,
+     * provisioning). Only these tell the monitor about a satellite link.
+     */
+    val privilegedRegistrations: Int
+        get() = synchronized(registrations) { registrations.count { it.privileged } }
+
+    /**
+     * Live registrations of the public Android 16 state-change listener, which needs no
+     * privileged permission and reports the satellite radio being switched on or off.
+     */
+    val publicRegistrations: Int
+        get() = synchronized(registrations) { registrations.count { !it.privileged } }
 
     fun hasSatellitePermission(): Boolean = try {
         context.checkSelfPermission(PERMISSION_SATELLITE_COMMUNICATION) ==
@@ -75,12 +94,12 @@ internal class SatelliteManagerBridge(
         unregisterAll()
 
         if (hasSatellitePermission()) {
-            REGISTRATIONS_PRIVILEGED.forEach { (reg, unreg) -> tryRegister(reg, unreg, executor) }
+            REGISTRATIONS_PRIVILEGED.forEach { (reg, unreg) -> tryRegister(reg, unreg, executor, privileged = true) }
         } else {
             Log.i(TAG, "SATELLITE_COMMUNICATION not granted - skipping privileged satellite callbacks")
         }
         // Public on Android 16+; needs no privileged permission there.
-        REGISTRATIONS_PUBLIC.forEach { (reg, unreg) -> tryRegister(reg, unreg, executor) }
+        REGISTRATIONS_PUBLIC.forEach { (reg, unreg) -> tryRegister(reg, unreg, executor, privileged = false) }
 
         return activeRegistrations
     }
@@ -109,7 +128,7 @@ internal class SatelliteManagerBridge(
         }
     }
 
-    private fun tryRegister(registerName: String, unregisterName: String, executor: Executor) {
+    private fun tryRegister(registerName: String, unregisterName: String, executor: Executor, privileged: Boolean) {
         try {
             val method = managerClass.methods.firstOrNull { m ->
                 m.name == registerName && m.parameterTypes.size == 2 &&
@@ -140,7 +159,7 @@ internal class SatelliteManagerBridge(
                 return
             }
             synchronized(registrations) {
-                registrations.add(Registration(unregisterName, callbackType, callback))
+                registrations.add(Registration(unregisterName, callbackType, callback, privileged))
             }
             Log.i(TAG, "Registered $registerName (${callbackType.simpleName})")
         } catch (e: Exception) {

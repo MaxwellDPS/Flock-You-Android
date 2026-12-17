@@ -492,9 +492,10 @@ internal object DeviceTypeInfoEntries {
             )
             DeviceType.ULTRASONIC_BEACON -> DetectionPatterns.DeviceTypeInfo(
                 name = "Ultrasonic Beacon",
-                shortDescription = "Ultrasonic Tracking Device",
-                fullDescription = "An ultrasonic beacon emitting inaudible sounds for cross-device tracking. " +
-                    "These are used by advertisers to link your devices and track you across locations.",
+                shortDescription = "Inaudible Near-Ultrasonic Tone",
+                fullDescription = "An inaudible tone just above the range of hearing was measured. Tones like this are " +
+                    "used as audio beacons by some advertisers and shops to link devices and places, and they are " +
+                    "also produced by ordinary electronics. The app measures the tone; it cannot identify its source.",
                 capabilities = listOf(
                     "Cross-device tracking",
                     "Location tracking in stores",
@@ -510,9 +511,31 @@ internal object DeviceTypeInfoEntries {
                 ),
                 recommendations = listOf(
                     "🔇 These signals are inaudible to humans",
-                    "📱 Some apps can block ultrasonic tracking",
-                    "🏪 Common in retail stores and TV ads",
-                    "🔒 Consider ultrasonic firewall apps"
+                    "📱 Review which apps hold microphone permission",
+                    "🏪 Beacons have been used in shops and broadcast adverts",
+                    "🔌 Electronics such as power supplies and sensors also emit such tones"
+                )
+            )
+            DeviceType.ULTRASONIC_JAMMER -> DetectionPatterns.DeviceTypeInfo(
+                name = "Ultrasonic Microphone Jammer",
+                shortDescription = "Possible Recording Blocker",
+                fullDescription = "Strong energy was measured filling the very top of the microphone's range in several " +
+                    "scans. An ultrasonic microphone jammer (recording blocker) leaves this pattern when part of its " +
+                    "output falls inside what the phone captures. The app measures the pattern; it cannot identify the " +
+                    "source, and any other strong emitter filling that band reads the same.",
+                capabilities = listOf(
+                    "Degrades audio recorded by nearby microphones",
+                    "Can make calls and voice notes unintelligible at close range"
+                ),
+                privacyConcerns = listOf(
+                    "Someone nearby may be preventing recordings",
+                    "Recordings you rely on here may be unusable",
+                    "Collects no data itself"
+                ),
+                recommendations = listOf(
+                    "🎙️ Check that a recording or call made here is intelligible",
+                    "🚶 The effect falls off quickly with distance from the source",
+                    "ℹ️ Seen only on devices that capture at 48 kHz; an emitter wholly above 24 kHz is not seen"
                 )
             )
             DeviceType.POLICE_VEHICLE -> DetectionPatterns.DeviceTypeInfo(
@@ -828,6 +851,20 @@ internal object DeviceTypeInfoEntries {
                 capabilities = listOf("Precision Finding", "Find My network"),
                 privacyConcerns = listOf("Stalking potential", "Movement tracking"),
                 recommendations = listOf("Check if you're being tracked unexpectedly", "iOS alerts to unknown AirTags")
+            )
+            DeviceType.APPLE_FIND_MY_DEVICE -> DetectionPatterns.DeviceTypeInfo(
+                name = "Apple Find My Network Device",
+                shortDescription = "Find My Device (not an AirTag)",
+                fullDescription = "A device advertising on Apple's Find My network whose advertisement says it is " +
+                    "not an AirTag: AirPods, a Find My accessory made by another company (a tag, possibly a " +
+                    "second-generation AirTag) or an iPhone / iPad / Mac / Watch that is offline. A third-party " +
+                    "Find My tag can be misused for stalking like an AirTag.",
+                capabilities = listOf("Find My network location reports"),
+                privacyConcerns = listOf("Stalking potential (third-party Find My tags)", "Movement tracking"),
+                recommendations = listOf(
+                    "Check your belongings if it keeps turning up and is not yours",
+                    "iOS alerts to unknown Find My accessories that travel with you"
+                )
             )
             DeviceType.TILE_TRACKER -> DetectionPatterns.DeviceTypeInfo(
                 name = "Tile Tracker",

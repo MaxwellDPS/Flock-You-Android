@@ -24,7 +24,6 @@ class ThresholdMappingTest {
         val e = ThresholdMapping.ble(BleThresholds())
 
         assertEquals(DetectionConstants.Common.DEFAULT_RSSI_THRESHOLD, e.rssiThreshold)
-        assertEquals(DetectionConstants.Common.STRONG_SIGNAL_RSSI, e.strongSignalRssi)
         assertEquals(-55, e.trackerPossessionRssi)
         assertEquals(30, e.suspiciousDurationMinutes)
         assertEquals(3, e.minLocationsForFollowing)
@@ -49,6 +48,7 @@ class ThresholdMappingTest {
         assertEquals(1_000_000L, e.maxClockDriftNs)
         assertEquals(100_000L, e.driftJumpThresholdNs)
         assertEquals(4, e.minSatellitesForFix)
+        assertEquals(100.0, e.positionJumpThresholdM, 0.0)
     }
 
     @Test
@@ -58,7 +58,6 @@ class ThresholdMappingTest {
         assertEquals(25, e.jammerSignalDropDb)
         assertEquals(15, e.hiddenNetworkMinCount)
         assertEquals(5, e.hiddenNetworkBurstCount)
-        assertEquals(listOf(315, 433, 868, 915), e.subGhzFrequenciesMhz)
     }
 
     @Test
@@ -87,7 +86,6 @@ class ThresholdMappingTest {
         )
 
         assertEquals(-65, e.trackerPossessionRssi)
-        assertEquals(-60, e.strongSignalRssi)
         assertEquals(60, e.suspiciousDurationMinutes)
     }
 
@@ -136,16 +134,6 @@ class ThresholdMappingTest {
         assertEquals(16, e.jammerSignalDropDb)
         assertEquals(30, e.hiddenNetworkMinCount)
         assertEquals(10, e.hiddenNetworkBurstCount)
-    }
-
-    @Test
-    fun `sub-GHz list is parsed and junk is dropped`() {
-        assertEquals(listOf(315, 433, 868), ThresholdMapping.parseSubGhzFrequencies(" 315, 433.92 ;868,abc,,0,315"))
-        // An unusable list falls back to the defaults instead of monitoring nothing
-        assertEquals(
-            listOf(315, 433, 868, 915),
-            ThresholdMapping.rf(RfThresholds(subGhzFrequencies = "nope")).subGhzFrequenciesMhz
-        )
     }
 
     @Test

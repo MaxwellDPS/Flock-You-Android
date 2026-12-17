@@ -65,6 +65,32 @@ internal fun RogueWifiMonitor.analyzeNetwork(result: ScanResult, history: Networ
         }
     }
 
+    // Android 11+: the access point describes itself as a camera in its information elements
+    // (WifiIeCameraRules). New evidence next to the name and the address, so it is reported
+    // unless the name already made this network a camera finding.
+    val ieCamera = WifiIeCameraRules.evidence(ieProfiles[bssid])
+    if (ieCamera != null && camera?.ssidMatch != true) {
+        if (suspicionReason == null || ieCamera.declared) {
+            suspicionReason = if (ieCamera.declared) "Identifies itself as a camera" else "Carries a camera maker's identification"
+        }
+        if (ieCamera.declared) threatLevel = ThreatLevel.MEDIUM else if (camera == null) threatLevel = ThreatLevel.LOW
+        val ieKey = "$bssid|ie${ieCamera.threatScore}"
+        if (hiddenCameraCooldown.tryAcquire(ieKey, System.currentTimeMillis())) {
+            reportAnomaly(
+                type = WifiAnomalyType.HIDDEN_CAMERA,
+                description = WifiIeCameraRules.description(ieCamera),
+                technicalDetails = WifiIeCameraRules.technicalDetails(ieCamera),
+                ssid = ssid.ifEmpty { null },
+                bssid = bssid,
+                rssi = WifiRssi.measuredOrNull(result.level),
+                confidence = ieCamera.confidence,
+                contributingFactors = ieCamera.factors,
+                cooldownKey = ieKey,
+                threatScore = ieCamera.threatScore
+            )
+        }
+    }
+
     if (ssid.isNotEmpty()) {
         // Check for surveillance van patterns
         // FIRST: Check if this is an obvious JOKE SSID (e.g., "FBI Van", "CIA Surveillance")
@@ -75,7 +101,9 @@ internal fun RogueWifiMonitor.analyzeNetwork(result: ScanResult, history: Networ
             // A vendor default SSID is enough on its own; a generic numbered name ("Car-1234")
             // needs a fleet-router OUI or movement to keep the old level, otherwise it is
             // recorded at LOW. Reasoning: VehicleWifiRules.
-            val verdict = VehicleWifiRules.surveillanceVanVerdict(ssid, bssid, observedSpreadMeters(bssid, history))
+            val verdict = VehicleWifiRules.surveillanceVanVerdict(
+                ssid, bssid, observedSpreadMeters(bssid, history), vanMobility(bssid, history, result.level)
+            )
             if (verdict != null) {
                 suspicionReason = "Possible surveillance van: $ssid"
                 threatLevel = when {
@@ -94,7 +122,7 @@ internal fun RogueWifiMonitor.analyzeNetwork(result: ScanResult, history: Networ
                     technicalDetails = "SSID '$ssid' matches known fleet/surveillance router naming patterns. " +
                         "Real surveillance uses bland names like this - not obvious 'FBI Van' jokes." +
                         if (verdict.corroborated) "" else " Nothing else supports it yet (no fleet router " +
-                            "MAC, not seen moving), so it is recorded at low priority.",
+                            "MAC, not seen moving, not seen arriving), so it is recorded at low priority.",
                     ssid = ssid,
                     bssid = bssid,
                     rssi = WifiRssi.measuredOrNull(result.level),
@@ -121,14 +149,42 @@ internal fun RogueWifiMonitor.analyzeNetwork(result: ScanResult, history: Networ
         }
     }
 
-    // Check for suspiciously strong signals from unknown networks
-    if (result.level > effectiveThresholds.suspiciouslyStrongRssi && history.seenCount <= 2) {
+    // An open network the monitor has not seen before, received at a level that puts it
+    // within a few metres ("strong signal" slider, default -40 dBm). Stored as a LOW
+    // detection: it used to exist only in the suspicious-network list of the WiFi screen.
+    if (WifiRssi.isMeasured(result.level) && result.level > effectiveThresholds.suspiciouslyStrongRssi &&
+        history.seenCount <= 2
+    ) {
         val isLegitimate = COMMON_LEGITIMATE_SSIDS.any {
             ssid.lowercase().contains(it)
         }
         if (!isLegitimate && history.isOpen) {
             suspicionReason = "Very strong signal from unknown open network"
             threatLevel = ThreatLevel.MEDIUM
+            // Cameras and vehicle routers are reported above under their own type
+            if (camera == null && ssid.isNotEmpty() &&
+                openNetworkCooldown.tryAcquire(bssid, System.currentTimeMillis())
+            ) {
+                reportAnomaly(
+                    type = WifiAnomalyType.SUSPICIOUS_OPEN_NETWORK,
+                    description = "Open network first seen at very strong signal",
+                    technicalDetails = "Open (unencrypted) network '$ssid' appeared at ${result.level} dBm, " +
+                        "stronger than ${effectiveThresholds.suspiciouslyStrongRssi} dBm, which means its " +
+                        "transmitter is within a few metres. It was not seen before. A phone hotspot or a " +
+                        "device in setup mode looks the same; so does a portable rogue access point.",
+                    ssid = ssid,
+                    bssid = bssid,
+                    rssi = result.level,
+                    confidence = AnomalyConfidence.LOW,
+                    contributingFactors = listOf(
+                        "Open network, no encryption",
+                        "Signal ${result.level} dBm (very close)",
+                        "First seen now",
+                        "Manufacturer: ${getManufacturerFromOui(oui)}"
+                    ),
+                    threatScore = 35
+                )
+            }
         }
     }
 
@@ -173,6 +229,8 @@ internal fun RogueWifiMonitor.analyzeNetwork(result: ScanResult, history: Networ
  */
 internal fun RogueWifiMonitor.observedSpreadMeters(bssid: String, history: NetworkHistory): Double {
     val points = ArrayList<Pair<Double, Double>>(history.locationHistory)
+    // Places from before the last hour, also those stored on earlier days (WifiPlaceMemory)
+    points.addAll(placeMemory.positions(bssid))
     followingNetworks[bssid]?.let { sightings ->
         synchronized(sightings) {
             sightings.mapNotNullTo(points) { s ->
@@ -185,29 +243,96 @@ internal fun RogueWifiMonitor.observedSpreadMeters(bssid: String, history: Netwo
     return VehicleWifiRules.spreadMeters(points)
 }
 
-internal fun RogueWifiMonitor.checkForFollowingNetworks() {
+/** How far apart (metres) the remembered places of [bssid] are; 0 with fewer than two. */
+internal fun RogueWifiMonitor.placeSpreadMeters(bssid: String): Double =
+    VehicleWifiRules.spreadMeters(placeMemory.positions(bssid.uppercase()))
+
+/** Behaviour of a vehicle-named access point: places on separate occasions, arrival next to a stationary user. */
+internal fun RogueWifiMonitor.vanMobility(bssid: String, history: NetworkHistory, rssi: Int): VehicleWifiRules.VanMobility {
+    val now = System.currentTimeMillis()
+    val arrived = VehicleWifiRules.arrivalEvidence(
+        stationaryBeforeFirstSeenMs = history.stationaryBeforeFirstSeenMs,
+        firstSeen = history.firstSeen,
+        seenCount = history.seenCount,
+        stillStationarySince = stationary.stationarySince(now),
+        rssi = WifiRssi.measuredOrNull(rssi),
+        now = now
+    )
+    return VehicleWifiRules.VanMobility(
+        recurringPlaces = VehicleWifiRules.recurringPlaces(placeMemory.visits(bssid)),
+        arrivedAndStayed = arrived,
+        stationaryBeforeMs = history.stationaryBeforeFirstSeenMs ?: 0L,
+        stayedMs = now - history.firstSeen
+    )
+}
+
+/**
+ * The raw information elements of a scan result (API 30). Empty when the platform gives none:
+ * results built for a replayed capture or by monitor mode carry no element array, and the
+ * getter throws on those.
+ */
+@androidx.annotation.RequiresApi(Build.VERSION_CODES.R)
+internal fun readInformationElements(result: ScanResult): List<RawInformationElement> = try {
+    result.informationElements.orEmpty().mapNotNull { element ->
+        val buffer = element?.bytes ?: return@mapNotNull null
+        val copy = ByteArray(buffer.remaining())
+        buffer.duplicate().get(copy)
+        RawInformationElement(element.id, element.idExt, copy)
+    }
+} catch (e: Exception) {
+    emptyList()
+}
+
+/**
+ * The evidence for "this access point follows the user": its places from before the last
+ * hour ([WifiPlaceMemory], which also holds what was stored on earlier days) followed by the
+ * sightings of the last hour.
+ */
+internal fun RogueWifiMonitor.followingEvidence(bssid: String, recent: List<NetworkSighting>): List<NetworkSighting> {
+    val before = recent.firstOrNull()?.timestamp ?: Long.MAX_VALUE
+    val earlier = placeMemory.sightingsBefore(bssid, before)
+    return if (earlier.isEmpty()) recent else earlier + recent
+}
+
+/**
+ * @param currentBssids access points heard in the scan being processed. Only these are
+ * analysed: a network that is no longer in range has no new evidence, and analysing every
+ * remembered network on every scan re-reported networks long gone.
+ */
+internal fun RogueWifiMonitor.checkForFollowingNetworks(currentBssids: Set<String>) {
     val now = System.currentTimeMillis()
 
-    // Take a defensive copy of entries to avoid concurrent modification
-    // ConcurrentHashMap iteration is weakly consistent, but modifying values during
-    // iteration can cause issues, so we collect BSSIDs to clear afterwards
-    val bssidsToClear = mutableListOf<String>()
+    for (bssid in currentBssids) {
+        // Detection-lowering change, justification: a network this phone has joined is one
+        // the user (or a saved configuration) chose: the phone's own tethering peer, the
+        // car, a travel router. It travels with the user by design, so every one of them
+        // was reported as "following". What a joined network does to the connection is
+        // covered by JoinedNetworkMonitor (gateway, DNS, security changes).
+        // The set used to be forgotten at every restart, so the user's own travel router or
+        // car was reported again as "following" until the phone next connected to it. Joined
+        // access points are now also remembered across restarts (hashed, JoinedNetworkStore);
+        // same justification, same networks.
+        if (isJoinedBssid(bssid)) continue
 
-    for ((bssid, sightings) in followingNetworks) {
+        val sightings = followingNetworks[bssid] ?: continue
         // Take a defensive copy of sightings for analysis
-        val sightingsSnapshot = synchronized(sightings) { sightings.toList() }
-        if (sightingsSnapshot.size < effectiveThresholds.minSightingsForTracking) continue
+        val recent = synchronized(sightings) { sightings.toList() }
+        val evidence = followingEvidence(bssid, recent)
+        if (evidence.size < effectiveThresholds.minSightingsForTracking) continue
 
-        // Build enriched following analysis using the snapshot
-        val analysis = buildFollowingAnalysis(sightingsSnapshot)
+        val analysis = buildFollowingAnalysis(evidence)
 
         // Reporting thresholds (distance, confidence, distinct locations, FP suppression)
         // live in WifiFollowingScorer.shouldReport so they can be unit tested.
         val shouldReport = WifiFollowingScorer.shouldReport(
-            analysis, minTrackingDistanceMeters, networkHistory[bssid]?.ssid, sightingsSnapshot
+            analysis, minTrackingDistanceMeters, networkHistory[bssid]?.ssid, evidence
         )
 
         if (shouldReport) {
+            // The evidence is kept after a report (it used to be cleared, so a network that
+            // went on following started from nothing). Re-reported at most every
+            // FOLLOWING_REPORT_COOLDOWN_MS; the service refreshes the stored detection.
+            if (!followingCooldown.tryAcquire(bssid, now)) continue
             val history = networkHistory[bssid]
 
             // Determine confidence level based on enriched analysis
@@ -222,7 +347,11 @@ internal fun RogueWifiMonitor.checkForFollowingNetworks() {
             // Build enriched description including FP context if relevant
             val distanceMiles = analysis.totalDistanceTraveledMeters / 1609.0
             val description = buildString {
-                append("Network appears to be following your movement")
+                if (analysis.reappearedElsewhere) {
+                    append("Network heard again at a different place")
+                } else {
+                    append("Network appears to be following your movement")
+                }
                 if (analysis.vehicleMounted) {
                     append(" (vehicle-mounted)")
                 } else if (analysis.possibleFootSurveillance) {
@@ -237,39 +366,23 @@ internal fun RogueWifiMonitor.checkForFollowingNetworks() {
                 }
             }
 
-            val reported = reportAnomaly(
+            reportAnomaly(
                 type = WifiAnomalyType.FOLLOWING_NETWORK,
                 description = description,
                 technicalDetails = buildFollowingTechnicalDetails(analysis),
                 ssid = history?.ssid,
                 bssid = bssid,
-                rssi = sightingsSnapshot.lastOrNull()?.rssi,
+                rssi = recent.lastOrNull()?.rssi,
                 confidence = confidence,
                 contributingFactors = buildFollowingContributingFactors(analysis),
                 followingAnalysis = analysis
             )
-
-            // Clear the evidence only when a report actually went out. A report held back
-            // by the cooldown must keep this network's sightings, or its evidence was
-            // deleted and it was never alerted.
-            if (reported) bssidsToClear.add(bssid)
         } else if (analysis.falsePositiveLikelihood > 50f) {
             // Log suppressed detection for debugging
             Log.d(TAG, "FOLLOWING_NETWORK suppressed: " +
                 "confidence=${analysis.followingConfidence}%, " +
                 "fpLikelihood=${analysis.falsePositiveLikelihood}%, " +
                 "indicators=${analysis.fpIndicators.joinToString()}")
-            // Keep the sightings: clearing them here reset every candidate after three
-            // sightings, so nothing could ever build up enough evidence to be reported.
-        }
-    }
-
-    // Clear sightings after iteration to avoid ConcurrentModificationException
-    for (bssid in bssidsToClear) {
-        followingNetworks[bssid]?.let { sightings ->
-            synchronized(sightings) {
-                sightings.clear()
-            }
         }
     }
 }
@@ -302,7 +415,9 @@ internal fun RogueWifiMonitor.getManufacturerFromOui(oui: String): String {
         "C0:25:67" -> "Nexxt Solutions"
 
         // === Fleet/Surveillance vehicle equipment ===
-        "00:14:3E", "00:A0:D5" -> "Sierra Wireless (Fleet Router)" // IEEE oui.csv; 00:0E:8E is SparkLAN, 00:11:75 Intel
+        // IEEE oui.csv: 00:14:3E is AirLink Communications (Sierra Wireless's AirLink gateways),
+        // 00:A0:D5 Sierra Wireless; 00:0E:8E is SparkLAN and 00:11:75 Intel, not listed
+        "00:14:3E", "00:A0:D5" -> "Sierra Wireless (Fleet Router)"
         "00:30:44" -> "Cradlepoint (Fleet Router)" // IEEE oui.csv; EC:F4:51 is Arcadyan
         "00:40:9D" -> "Digi International (Fleet)"
         "00:0A:99" -> "CalAmp (Vehicle Tracking)" // IEEE oui.csv; 00:07:F9 is Sensaphone
@@ -356,8 +471,9 @@ internal fun RogueWifiMonitor.buildFollowingTechnicalDetails(analysis: Following
     }
     parts.add("Device Classification: $deviceType")
 
-    // Path correlation
-    parts.add("Path Correlation: ${String.format("%.0f", analysis.pathCorrelation * 100)}%")
+    // Share of the user's path on which the network stayed in range
+    parts.add("In Range Along Your Path: ${String.format("%.0f", analysis.pathCorrelation * 100)}%")
+    if (analysis.reappearedElsewhere) parts.add("Reappeared at a different place: Yes")
 
     // Signal info
     parts.add("Avg Signal: ${analysis.avgSignalStrength} dBm (${analysis.signalTrend.displayName})")
@@ -378,7 +494,6 @@ internal fun RogueWifiMonitor.buildFollowingTechnicalDetails(analysis: Following
             }
         }
         if (analysis.isLikelyNeighborNetwork) parts.add("Likely neighbor/local network: Yes")
-        if (analysis.isLikelyMobileHotspot) parts.add("Likely mobile hotspot: Yes")
         if (analysis.isLikelyCommuterDevice) parts.add("Likely commuter pattern: Yes")
         if (analysis.isLikelyPublicTransit) parts.add("Likely public transit: Yes")
     }

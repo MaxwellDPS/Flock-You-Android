@@ -68,7 +68,7 @@ Not every part of this framework is on the live detection path. **No stored `thr
 | `BaseDetectionHandler.calculateProperThreatScore()`, `calculateAggregateConfidence()`, `calculateAggregateThreatScore()` | `detection/handler/DetectionHandler.kt` | Removed (they had no caller). |
 | Aggregate threat `ThreatScoring.calculateAggregateThreat` | `detection/ThreatScoring.kt` | No caller in the app code. `DetectionRegistry.calculateAggregateThreat` was removed. |
 
-The protocol handlers and monitors (cellular, GNSS, satellite, ultrasonic, RF, rogue WiFi, tracker analysis) set their own scores and levels: a per-pattern constant for BLE / WiFi signature matches, the IMSI-catcher score for cellular, the confidence mapped to 95 / 75 / 50 / 25 for GNSS, the anomaly type's base score with the monitor's confidence as level for WiFi, RF and ultrasonic anomalies, and a severity base plus context bonuses for satellite. `ThreatScoring.reconcile` then keeps the score inside the band of its level on every write. Details are in the per-protocol documents. Sections 2 to 5 and 7 below describe what the `ThreatScoring` code computes when it is called.
+The protocol handlers and monitors (cellular, GNSS, satellite, ultrasonic, RF, rogue WiFi, tracker analysis) set their own scores and levels: a per-pattern constant for BLE / WiFi signature matches, the IMSI-catcher score for cellular (with the downgrade and corroboration floors of `service/CellularScoring.kt`), the confidence mapped to 95 / 75 / 50 / 25 for GNSS, the anomaly type's base score with the monitor's confidence as level for WiFi, RF and ultrasonic anomalies, and a severity base plus context bonuses for satellite. `ThreatScoring.reconcile` then keeps the score inside the band of its level on every write. Details are in the per-protocol documents. Sections 2 to 5 and 7 below describe what the `ThreatScoring` code computes when it is called.
 
 ---
 
@@ -197,8 +197,8 @@ flowchart LR
 
 **Example 3: Confirmed threat**
 ```
-Scenario: Encryption downgrade + unknown cell + cross-protocol correlation
-- base_likelihood: 75% (encryption downgrade is strong indicator)
+Scenario: Downgrade to 2G + unknown cell + cross-protocol correlation
+- base_likelihood: 75% (a downgrade to 2G is a strong indicator)
 - impact_factor: 2.0 (IMSI catchers intercept communications)
 - confidence: 0.9 (multiple indicators, cross-protocol confirmed)
 
@@ -539,7 +539,7 @@ Base likelihood represents the **probability that a detection of this type is a 
 | Detection Method | Likelihood | Rationale |
 |------------------|------------|-----------|
 | Exact known threat match | 85% | Known malicious signature |
-| Encryption downgrade (2G) | 75% | Strong IMSI catcher indicator |
+| Downgrade to 2G (`ENCRYPTION_DOWNGRADE`) | 75% | Strong IMSI catcher indicator |
 | Active GNSS spoofing | 70% | Multiple spoofing indicators present |
 
 ### Medium Confidence Detection Methods (35-55%)
@@ -673,7 +673,7 @@ graph LR
 **What it means**: High probability of a real, high-impact threat with strong confirming evidence.
 
 **Examples**:
-- Active IMSI catcher with encryption downgrade and cross-protocol correlation
+- Active IMSI catcher: downgrade to 2G with cross-protocol correlation
 - Confirmed GPS spoofing attack affecting navigation
 - Known forensics device actively scanning
 - Tracker following user for extended period with multiple sightings
@@ -687,7 +687,7 @@ graph LR
 **What it means**: Strong indicators of a real threat, but not fully confirmed.
 
 **Examples**:
-- Encryption downgrade to 2G with unknown cell tower
+- Downgrade to 2G onto an unknown cell tower
 - Tracker seen at 3+ different locations over time
 - Multiple surveillance devices detected in unusual configuration
 - GNSS anomalies consistent with spoofing in non-urban area
@@ -742,7 +742,7 @@ graph LR
 
 When multiple detections occur, the framework can calculate an **aggregate threat level** that is smarter than simply taking the maximum or counting HIGH threats.
 
-The implementation is `ThreatScoring.calculateAggregateThreat(AggregateInput)`, which works on `ThreatResult` summaries (`DetectionSummary`) and returns `AggregateResult`. It is not called by the app code (unit tests only). A second implementation on stored `Detection` rows, `DetectionRegistry.calculateAggregateThreat()` returning `AggregateThreatResult`, was removed because nothing called it. Cross-detection correlation shown in the app comes from `ai/correlation/CrossDomainAnalyzer.kt`.
+The implementation is `ThreatScoring.calculateAggregateThreat(AggregateInput)`, which works on `ThreatResult` summaries (`DetectionSummary`) and returns `AggregateResult`. It is not called by the app code (unit tests only). A second implementation on stored `Detection` rows, `DetectionRegistry.calculateAggregateThreat()` returning `AggregateThreatResult`, was removed because nothing called it. Cross-detection correlation shown in the app comes from `ai/correlation/CrossDomainAnalyzer.kt`. Its correlation types (`ai/correlation/CorrelatedThreatAnalysis.kt`) are FOLLOWING_PATTERN, COORDINATED_SURVEILLANCE, IMSI_CATCHER_COMBO, TRACKER_NETWORK, TIMING_CORRELATION, SPATIAL_CLUSTERING and BROADBAND_JAMMING (jamming on several radios at once, `ai/correlation/BroadbandJammingRule.kt`). Each rule sets the correlation's `combinedThreatLevel` itself; there is no per-type severity multiplier.
 
 ### Aggregate Threat Calculation Flow
 
@@ -878,12 +878,12 @@ flowchart LR
 
 ## 8. Detection Handler Architecture
 
-The detection system uses a handler-based architecture where each protocol has a dedicated handler.
+The detection system uses dedicated handlers for four protocols (BLE, WiFi, cellular, satellite) and monitors for the other three (GNSS, ultrasonic, RF).
 
 Two sets of classes exist, and they are easy to confuse:
 
-- **Protocol handlers**: `BleDetectionHandler`, `WifiDetectionHandler`, `CellularDetectionHandler`, `GnssDetectionHandler`, `UltrasonicDetectionHandler`, `RfDetectionHandler`, `SatelliteDetectionHandler` (all in `detection/handler/`). The BLE, WiFi, cellular and satellite handlers do detection work: they are called by the scanning service and its monitors. `GnssDetectionHandler`, `UltrasonicDetectionHandler` and `RfDetectionHandler` are **not on the live path**: nothing in production calls their analysis (their only reference is the registry adapter, whose `analyze()` returns null). Stored GNSS, ultrasonic and RF detections come from the monitors (`GnssSatelliteMonitor`, `UltrasonicDetector`, `RfSignalAnalyzer`). The handlers use their own context types (`BleDetectionContext`, `WifiDetectionContext`, ...) and do **not** implement the `DetectionHandler<T>` interface.
-- **Registry adapters** implement `DetectionHandler<T>` by extending `BaseDetectionHandler<T>`: `BleRegistryHandler`, `WifiRegistryHandler`, `CellularRegistryHandler`, `SatelliteRegistryHandler`, `UltrasonicRegistryHandler`, `GnssRegistryHandler`, `RfRegistryHandler` (`detection/handler/RegistryHandlerAdapters.kt`). They give the `DetectionRegistry` a uniform view (protocol, device types, device profiles) and wrap the protocol handler where one is injected. `BleRegistryHandler.analyze()` returns null: BLE analysis is done by the scanning service through `BleDetectionHandler`.
+- **Protocol handlers**: `BleDetectionHandler`, `WifiDetectionHandler`, `CellularDetectionHandler`, `SatelliteDetectionHandler` (all in `detection/handler/`). They do detection work: they are called by the scanning service and its monitors. GNSS, ultrasonic and RF have no handler class: stored detections of those protocols come from the monitors (`monitoring/GnssSatelliteMonitor.kt` with the rule objects in `detection/gnss/`, `service/UltrasonicDetector.kt`, `service/RfSignalAnalyzer.kt`) and, for Flipper Zero sub-GHz / IR receptions, from `service/FlipperIngest.kt`. The handlers use their own context types (`BleDetectionContext`, `WifiDetectionContext`, ...) and do **not** implement the `DetectionHandler<T>` interface.
+- **Registry adapters** implement `DetectionHandler<T>` by extending `BaseDetectionHandler<T>`: `BleRegistryHandler`, `WifiRegistryHandler`, `CellularRegistryHandler`, `SatelliteRegistryHandler`, `UltrasonicRegistryHandler`, `GnssRegistryHandler`, `RfRegistryHandler` (`detection/handler/RegistryHandlerAdapters.kt`). They give the `DetectionRegistry` a uniform view (protocol, device types, methods, device profiles). The WiFi, cellular and satellite adapters wrap their protocol handler; the BLE, GNSS, ultrasonic and RF adapters wrap none and only declare what the protocol covers. Only `WifiRegistryHandler.analyze()` does work (it forwards to `WifiDetectionHandler`); every other `analyze()` and every `matchesPattern()` returns null.
 
 ### Detection Handler Class Diagram
 
@@ -937,17 +937,14 @@ classDiagram
 
     class GnssRegistryHandler {
         +protocol: GNSS
-        +getHandler(): GnssDetectionHandler
     }
 
     class UltrasonicRegistryHandler {
         +protocol: AUDIO
-        +getHandler(): UltrasonicDetectionHandler
     }
 
     class RfRegistryHandler {
         +protocol: RF
-        +getHandler(): RfDetectionHandler
     }
 
     class SatelliteRegistryHandler {
@@ -1007,7 +1004,7 @@ Each protocol has a specific context type containing protocol-appropriate data:
 | `RfSpectrum` | RF | frequencyHz, bandwidthHz, powerDbm, modulationType, signalType, isAnomaly |
 | `Satellite` | SATELLITE | satelliteId, orbitType, elevation, azimuth, expectedTiming, actualTiming, handoffReason |
 
-These are the subclasses of the sealed class `DetectionContext` in `DetectionHandler.kt`. Every context also carries `timestamp`, `rssi`, `latitude` and `longitude`.
+These are the subclasses of the sealed class `DetectionContext` in `DetectionHandler.kt`. Every context also carries `timestamp`, `rssi`, `latitude` and `longitude`. Nothing in the app code constructs any of them: detection data travels in the handlers' own context types and the monitors' analysis classes.
 
 ```mermaid
 classDiagram
@@ -1103,7 +1100,7 @@ The `BaseDetectionHandler<T>` abstract class provides common functionality:
 
 - Threshold storage (`getThresholds()`, `updateThresholds()`; starts with `DefaultDetectionThresholds`)
 - Device profile registration and lookup (`registerProfile()`, `registerProfiles()`)
-- A default AI prompt for LLM analysis (`generatePrompt()`)
+- A generic default `generatePrompt()`. No handler overrides it and nothing in production calls it; LLM prompts are built by the templates in `ai/` (`PromptTemplates.kt`, `EnrichedPromptTemplates.kt`, `CompactPromptTemplates.kt`, `BatchPromptTemplates.kt`)
 - Result building and threshold checks (`createResult()`, `meetsRssiThreshold()`, `meetsConfidenceThreshold()`, `meetsThreatScoreThreshold()`)
 
 The base class no longer contains a threat calculator: `calculateProperThreatScore()` (with its private impact table and the `ThreatCalculationResult` type), `calculateAggregateConfidence()` and `calculateAggregateThreatScore()` had no caller and were removed.
@@ -1146,8 +1143,8 @@ sequenceDiagram
 
 1. **Handler Management**: Maintains mappings from protocols and device types to handlers
 2. **Lookup Services**: Provides efficient lookup by protocol or device type
-3. **Lifecycle Coordination**: Starts/stops all handlers together
-4. **Statistics**: Provides threat statistics for dashboard displays
+3. **Lifecycle Coordination**: Can start/stop all handlers together (`startAllHandlers()` / `stopAllHandlers()`; no production caller)
+4. **Statistics**: `getThreatStatistics()` counts detections per level (no production caller)
 
 ### Key Methods
 

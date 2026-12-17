@@ -152,6 +152,65 @@ class DatabaseMigrationCoverageTest {
     }
 
     @Test
+    fun `14 to 15 only creates the tracker sightings table and its index`() {
+        val statements = mutableListOf<String>()
+        val db = io.mockk.mockk<SupportSQLiteDatabase>(relaxed = true)
+        io.mockk.every { db.execSQL(capture(statements)) } returns Unit
+        registered.single { it.startVersion == 14 && it.endVersion == 15 }.migrate(db)
+
+        val normalised = statements.map { it.trim().replace(Regex("\\s+"), " ") }
+        assertEquals(2, normalised.size)
+        assertTrue(normalised[0].startsWith("CREATE TABLE IF NOT EXISTS tracker_sightings ("))
+        assertEquals(
+            "CREATE INDEX IF NOT EXISTS index_tracker_sightings_timestamp ON tracker_sightings(timestamp)",
+            normalised[1]
+        )
+        // Every column of TrackerSightingEntity, with the type and nullability Room expects
+        for (column in listOf(
+            "id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL", "mac TEXT NOT NULL", "deviceType TEXT NOT NULL",
+            "family TEXT NOT NULL", "timestamp INTEGER NOT NULL", "rssi INTEGER NOT NULL",
+            "latitude REAL", "longitude REAL", "accuracyM REAL", "lastMotionAt INTEGER"
+        )) {
+            assertTrue("missing column: $column", normalised[0].contains(column))
+        }
+        for (nullable in listOf("latitude REAL", "longitude REAL", "accuracyM REAL", "lastMotionAt INTEGER")) {
+            assertFalse("$nullable must be nullable", normalised[0].contains("$nullable NOT NULL"))
+        }
+        assertTrue(normalised.none { statement ->
+            listOf("DROP ", "ALTER ", "DELETE ", "UPDATE ", "INSERT ").any(statement::startsWith)
+        })
+    }
+
+    @Test
+    fun `15 to 16 only adds the WiFi place table with the columns and indices of its entity`() {
+        val statements = mutableListOf<String>()
+        val db = io.mockk.mockk<SupportSQLiteDatabase>(relaxed = true)
+        io.mockk.every { db.execSQL(capture(statements)) } returns Unit
+        registered.single { it.startVersion == 15 && it.endVersion == 16 }.migrate(db)
+
+        val normalised = statements.map { it.trim().replace(Regex("\\s+"), " ") }
+        assertEquals(3, normalised.size)
+        // Exactly what Room generates for WifiPlaceSightingEntity: a difference fails
+        // Room's schema validation when the migrated database is opened
+        assertEquals(
+            "CREATE TABLE IF NOT EXISTS wifi_place_sightings ( " +
+                "id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, bssid TEXT NOT NULL, " +
+                "latitude REAL NOT NULL, longitude REAL NOT NULL, firstSeen INTEGER NOT NULL, " +
+                "lastSeen INTEGER NOT NULL, sightingCount INTEGER NOT NULL, lastRssi INTEGER NOT NULL )",
+            normalised[0]
+        )
+        assertEquals(
+            "CREATE INDEX IF NOT EXISTS index_wifi_place_sightings_bssid ON wifi_place_sightings(bssid)",
+            normalised[1]
+        )
+        assertEquals(
+            "CREATE INDEX IF NOT EXISTS index_wifi_place_sightings_lastSeen ON wifi_place_sightings(lastSeen)",
+            normalised[2]
+        )
+        assertEquals(WifiPlaceSightingMigration.FROM + 1, WifiPlaceSightingMigration.TO)
+    }
+
+    @Test
     fun `destructive start versions are only the pre-migration ones`() {
         assertEquals(setOf(1, 2), destructive)
     }

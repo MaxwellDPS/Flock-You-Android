@@ -256,6 +256,10 @@ class ScanningService : Service() {
     @Inject
     lateinit var cellSightingRepository: com.flockyou.data.repository.CellSightingRepository
 
+    // Stored places of WiFi networks for following detection (WifiPlacePersistence.kt)
+    @Inject
+    lateinit var wifiPlaceSightingRepository: com.flockyou.data.repository.WifiPlaceSightingRepository
+
     @Volatile
     internal var droneFlightFlushJob: kotlinx.coroutines.Job? = null
     internal val droneFlightFlushLock = Any()
@@ -614,6 +618,16 @@ class ScanningService : Service() {
                         lastDetection.value = null
                         // Sent when the history is cleared: its sightings go with it
                         sightingLog.clear()
+                        // The sender deleted the stored WiFi place rows with the detections
+                        // (DetectionRepository.deleteAllDetections), but a place sync of this
+                        // process may have written pre-clear places back in between. Delete
+                        // again here, under the place store's lock, after dropping the memory
+                        // copy: nothing observed before this point can be written afterwards.
+                        clearWifiPlaceSightings(rows = true)
+                        // Fleet-router positions and the rate limit of the WiFi signature handler
+                        wifiDetectionHandler.clearHistory()
+                        SubGhzIdentityMemory.ledger.clear() // places of sub-GHz transmitters
+                        clearGnssMemory() // GNSS anomalies, events and fix buffers carry positions
                         com.flockyou.surface.SurfaceUpdater.onHistoryCleared(applicationContext)
                         broadcastLastDetection()
                         broadcastStateToClients()
@@ -976,8 +990,8 @@ class ScanningService : Service() {
             startShannonDiagMonitoring()
         }
 
-        // Start satellite monitoring
-        startSatelliteMonitoring()
+        // Satellite monitoring is started by the detection settings collector above on its
+        // first emission: it is gated on the satellite master switch, which is not loaded yet.
 
         // Start rogue WiFi monitoring
         startRogueWifiMonitoring()
@@ -1160,6 +1174,8 @@ class ScanningService : Service() {
                     setNumOfMatches(ScanSettings.MATCH_NUM_MAX_ADVERTISEMENT)
                     setCallbackType(ScanSettings.CALLBACK_TYPE_ALL_MATCHES)
                 }
+                // Bluetooth 5 extended advertisements for every BLE detector (BleExtendedScan.kt)
+                configureExtendedBleScan(this)
                 // Bluetooth 5 extended / long-range advertising (drone Remote ID)
                 configureRemoteIdBleScan(this)
             }

@@ -55,12 +55,101 @@ data class FlipperSubGhzScanResult(
 data class FlipperSubGhzDetection(
     val frequency: Long,
     val rssi: Int,
+    /** Modulation of the receiver preset the frame was decoded with; UNKNOWN for a bare carrier. */
     val modulation: SubGhzModulation,
+    /** Measured only for a jamming report (how long the carrier was held); 0 = not measured. */
     val durationMs: Int,
+    /** Never measured by the Flock Bridge firmware (always 0). */
     val bandwidth: Long,
     val protocolId: Int,
-    val protocolName: String
+    val protocolName: String,
+    /**
+     * The firmware's own classification of the record (jamming, replay, remote, sensor, pager).
+     * UNKNOWN when the firmware predates the signal-type tail of the scan result message.
+     */
+    val signalType: SubGhzSignalType = SubGhzSignalType.UNKNOWN,
+    /**
+     * Stable identity of the decoded transmitter, computed on the Flipper. Null when nothing
+     * was decoded, the frame has no stable part, or the firmware predates the identity tail.
+     */
+    val identity: SubGhzIdentity? = null,
+    /**
+     * The firmware's rolling-code flag (SUBGHZ_IDENTITY_FLAG_ROLLING of the identity tail),
+     * sent also for a rolling-code frame that has no stable part to hash. False when the tail
+     * is absent (older firmware, or a code the firmware does not know to roll).
+     */
+    val firmwareRollingCode: Boolean = false
 )
+
+/**
+ * Identity of a decoded sub-GHz transmitter (firmware `subghz_identity.c`): a 64-bit FNV-1a
+ * hash of the decoder name and the part of the frame that does not change from one
+ * transmission to the next (serial number / ID, or the fixed part of a rolling code, or the
+ * whole key of a static-code protocol). The code itself never reaches the phone.
+ */
+data class SubGhzIdentity(val hash: Long, val flags: Int) {
+    /** 16 lower-case hex digits. */
+    val hex: String get() = "%016x".format(hash)
+
+    /** From a value under 0x10000, however it was printed (e.g. an 8-bit weather sensor ID): shared by many devices. */
+    val isWeak: Boolean get() = flags and FLAG_WEAK != 0
+    val isRollingCode: Boolean get() = flags and FLAG_ROLLING != 0
+
+    /** What the identity was taken from, for the detail text. */
+    val basis: String
+        get() = when {
+            flags and FLAG_SERIAL != 0 -> "serial number / ID field"
+            flags and FLAG_FIX != 0 -> "fixed part of the rolling code"
+            flags and FLAG_KEY != 0 -> "static key"
+            else -> "decoded frame"
+        }
+
+    companion object {
+        // SUBGHZ_IDENTITY_FLAG_* of the firmware (scanners/subghz/subghz_identity.h)
+        const val FLAG_PRESENT = 0x01
+        const val FLAG_SERIAL = 0x02
+        const val FLAG_FIX = 0x04
+        const val FLAG_KEY = 0x08
+        const val FLAG_WEAK = 0x10
+        const val FLAG_ROLLING = 0x20
+    }
+}
+
+/**
+ * Noise floor of one finished visit to a hop frequency (floor tail of the scan status):
+ * the lowest RSSI the Flipper sampled while it sat on [frequency] with [preset].
+ */
+data class SubGhzFloorReading(
+    val frequency: Long,
+    val floorDbm: Int,
+    /** RSSI samples behind the minimum (about 20 per second of dwell; saturates at 255). */
+    val samples: Int,
+    /** Frames decoded during the visit. */
+    val decodes: Int,
+    val preset: Int
+)
+
+/**
+ * `SubGhzSignalType` of the Flock Bridge firmware (`scanners/subghz/subghz_scanner.h`), sent as
+ * one trailing byte per record after the records of a Sub-GHz scan result. The numbers are the
+ * firmware's enum values and are checked against that header by `SubGhzFirmwareParityTest`.
+ */
+enum class SubGhzSignalType(val wireValue: Int) {
+    UNKNOWN(0),
+    /** Remote control (car / garage / gate) protocol. */
+    REMOTE(1),
+    /** Periodic sensor: weather station, tyre pressure, utility meter, alarm sensor. */
+    SENSOR(2),
+    PAGER(3),
+    /** The same decoded code arrived in three or more separate transmissions within a minute. */
+    REPLAY(4),
+    /** A strong carrier held for over a second with no decodable frame in that time. */
+    JAMMING(5);
+
+    companion object {
+        fun fromWire(value: Int): SubGhzSignalType = values().firstOrNull { it.wireValue == value } ?: UNKNOWN
+    }
+}
 
 /**
  * A decoded Sub-GHz frame with the text the Flipper's protocol decoder printed for it
@@ -102,7 +191,9 @@ data class FlipperSubGhzScanStatus(
     val currentRssi: Int,         // Current RSSI reading (dBm)
     val hopCount: Long,           // Total frequency hops since start
     val detectionCount: Long,     // Total protocol detections since start
-    val dwellTimeMs: Long         // Dwell time per frequency (ms)
+    val dwellTimeMs: Long,        // Dwell time per frequency (ms)
+    /** Noise floor of the visit that just ended; null on a heartbeat and from older firmware. */
+    val floor: SubGhzFloorReading? = null
 ) {
     val presetName: String
         get() = when (currentPreset) {
@@ -414,18 +505,85 @@ object SubGhzFrequencies {
     }
 }
 
+/**
+ * `SubGhzProtocolId` of the Flock Bridge firmware (`scanners/subghz/subghz_scanner.h`), which
+ * is the source of truth: the firmware sends these numbers as `protocol_id` and never
+ * renumbers them. `SubGhzFirmwareParityTest` reads that header and fails when this table
+ * differs. A decoder the firmware has no number for arrives as [UNKNOWN] with its name.
+ */
 object SubGhzProtocols {
     const val UNKNOWN = 0
-    const val PRINCETON = 1
-    const val KEELOQ = 2
+    const val KEELOQ = 1
+    const val PRINCETON = 2
     const val NICE_FLO = 3
-    const val CAME = 4
+    const val NICE_FLOR_S = 4
+    const val CAME = 5
+    const val CAME_TWEE = 6
+    const val FAAC_SLH = 7
+    const val GATE_TX = 8
+    const val HORMANN = 9
+    const val LINEAR = 10
+    const val MEGACODE = 11
+    const val SECURITY_PLUS = 12
+    const val HOLTEK = 13
+    const val CHAMBERLAIN = 14
+    const val TPMS = 15
+    /** Reserved by the firmware: no decoder reports it. */
+    const val OREGON = 16
+    const val ACURITE = 17
+    const val LACROSSE = 18
 
+    /** Firmware enumerator name (without the `SubGhzProto` prefix) to number, in firmware order. */
+    val FIRMWARE_IDS: Map<String, Int> = linkedMapOf(
+        "Unknown" to UNKNOWN,
+        "Keeloq" to KEELOQ,
+        "Princeton" to PRINCETON,
+        "NiceFlo" to NICE_FLO,
+        "NiceFlorS" to NICE_FLOR_S,
+        "Came" to CAME,
+        "CameTwee" to CAME_TWEE,
+        "FaacSlh" to FAAC_SLH,
+        "GateTx" to GATE_TX,
+        "Hormann" to HORMANN,
+        "Linear" to LINEAR,
+        "Megacode" to MEGACODE,
+        "SecuritPlus" to SECURITY_PLUS,
+        "Holtek" to HOLTEK,
+        "Chamberlain" to CHAMBERLAIN,
+        "TPMS" to TPMS,
+        "Oregon" to OREGON,
+        "Acurite" to ACURITE,
+        "LaCrosse" to LACROSSE
+    )
+
+    /**
+     * Rolling-code remote protocols: every transmission carries a new counter, so the same
+     * decoded frame arriving in separate transmissions is not what the remote itself sends.
+     * The numbered ones of the firmware's list (identity_code_kind in subghz_decoder.c,
+     * checked by SubGhzFirmwareParityTest). Unnumbered dynamic decoders (StarLine, Somfy, ...)
+     * are known to roll only from the firmware's flag ([FlipperSubGhzDetection.firmwareRollingCode]).
+     */
+    val ROLLING_CODE: Set<Int> = setOf(KEELOQ, NICE_FLOR_S, FAAC_SLH, SECURITY_PLUS, CAME_TWEE)
+
+    /** Display name, as in the firmware's PROTOCOL_NAMES table (subghz_decoder.c). */
     fun getName(protocolId: Int): String = when (protocolId) {
-        PRINCETON -> "Princeton"
         KEELOQ -> "KeeLoq"
-        NICE_FLO -> "NICE Flo"
+        PRINCETON -> "Princeton"
+        NICE_FLO -> "Nice Flo"
+        NICE_FLOR_S -> "Nice FlorS"
         CAME -> "CAME"
+        CAME_TWEE -> "CAME Twee"
+        FAAC_SLH -> "FAAC SLH"
+        GATE_TX -> "GateTX"
+        HORMANN -> "Hormann"
+        LINEAR -> "Linear"
+        MEGACODE -> "Megacode"
+        SECURITY_PLUS -> "Security+"
+        HOLTEK -> "Holtek"
+        CHAMBERLAIN -> "Chamberlain"
+        TPMS -> "TPMS"
+        ACURITE -> "Acurite"
+        LACROSSE -> "LaCrosse"
         else -> "Unknown"
     }
 }

@@ -41,12 +41,12 @@ object DetectionConstants {
         /** Normal advertising rate for most BLE devices (packets per second) */
         const val NORMAL_ADVERTISING_RATE = 1f
 
-        /** Time window for rate calculation (milliseconds) */
-        const val RATE_CALCULATION_WINDOW_MS = 5000L
-
         // --- Manufacturer IDs ---
 
-        /** Apple manufacturer ID (used in AirTags and as BLE wrapper) */
+        /**
+         * Apple manufacturer ID (used in AirTags and as BLE wrapper). Bluetooth SIG assigned
+         * numbers, company identifiers: 0x004C = Apple, Inc. (as cited in ui/screens/NearbyRows.kt).
+         */
         const val MANUFACTURER_ID_APPLE = 0x004C
 
         /** Nordic Semiconductor manufacturer ID (used in Axon devices) */
@@ -60,7 +60,7 @@ object DetectionConstants {
          * (bitbucket.org/bluetooth-SIG/public: assigned_numbers/company_identifiers/
          * company_identifiers.yaml, checked 2026-12-09). The value used before, 0x00C7, is
          * assigned to Quuppa Oy (indoor positioning tags), not Tile. Tile's member service
-         * UUIDs in the same registry are 0xFEED, 0xFEEC, 0xFD84 and 0xFD83.
+         * UUIDs in the same registry are 0xFEED, 0xFEEC and 0xFD84 (0xFD83 is another company's).
          */
         const val MANUFACTURER_ID_TILE = 0x067C
 
@@ -278,125 +278,214 @@ object DetectionConstants {
         const val RADIO_NO_DATA_MIN_SPAN_MS = 10 * 60_000L
     }
 
-    // ==================== GNSS PROTOCOL ====================
-
-    /** GNSS-specific detection constants from GnssDetectionHandler. */
-    object Gnss {
-        // --- Spoofing/jamming score thresholds ---
-
-        /** Spoofing score threshold for HIGH severity */
-        const val SPOOFING_HIGH_THRESHOLD = 85f
-
-        /** Spoofing score threshold for MEDIUM severity */
-        const val SPOOFING_MEDIUM_THRESHOLD = 75f
-
-        /** Jamming score threshold for HIGH severity */
-        const val JAMMING_HIGH_THRESHOLD = 85f
-
-        /** Jamming score threshold for MEDIUM severity */
-        const val JAMMING_MEDIUM_THRESHOLD = 75f
-
-        // --- C/N0 thresholds ---
-        // Calibrated based on real-world GNSS behavior.
-        // Normal GNSS signals have variance of 0.5-5.0 due to different elevation angles,
-        // atmospheric conditions, multipath, etc. Only extremely low variance is suspicious.
-
-        /** C/N0 variance below which spoofing is indicated (dB-Hz) */
-        const val CN0_VARIANCE_SUSPICIOUS = 0.15
-
-        /** C/N0 variance warning level - flag only with other indicators (dB-Hz) */
-        const val CN0_VARIANCE_WARNING = 0.5
-
-        /** C/N0 deviation from baseline considered significant (standard deviations) */
-        const val CN0_DEVIATION_SIGNIFICANT = 3.0
-
-        // --- Geometry thresholds ---
-
-        /** Geometry score below which geometry is considered poor */
-        const val GEOMETRY_POOR_THRESHOLD = 0.4f
-
-        /** Count of low-elevation high-signal satellites to flag geometry anomaly */
-        const val LOW_ELEV_HIGH_SIGNAL_THRESHOLD = 2
-
-        // --- Clock drift thresholds ---
-
-        /** Number of clock drift jumps considered suspicious */
-        const val DRIFT_JUMP_SUSPICIOUS = 3
-
-        /** Cumulative clock drift considered suspicious (milliseconds) */
-        const val DRIFT_CUMULATIVE_SUSPICIOUS_MS = 10
-
-        // --- Satellite count thresholds ---
-
-        /** Minimum satellites for a good fix */
-        const val GOOD_FIX_SATELLITES = 10
-
-        /** Satellite count indicating a strong fix */
-        const val STRONG_FIX_SATELLITES = 30
-
-        /** Maximum satellites to plausibly claim jamming */
-        const val JAMMING_MAX_SATELLITES = 8
-    }
+    // GNSS: thresholds live next to the checks that use them, in detection/gnss/
+    // (GnssCn0Flatness, GnssSignalLossClassifier, GnssSpoofingScorer, ...) and in
+    // GnssSatelliteMonitor's companion.
 
     // ==================== RF PROTOCOL ====================
-
-    /** RF-specific detection constants from RfDetectionHandler. */
-    object Rf {
-        /** Minimum hidden network count to consider suspicious */
-        const val HIDDEN_NETWORK_SUSPICIOUS_COUNT = 10
-
-        /** Minimum hidden network ratio to consider suspicious */
-        const val HIDDEN_NETWORK_SUSPICIOUS_RATIO = 0.35f
-
-        /** Minimum surveillance camera count for area detection */
-        const val SURVEILLANCE_CAMERA_MIN_COUNT = 5
-
-        /** Strong signal threshold for RF detection (dBm) */
-        const val STRONG_SIGNAL_THRESHOLD = -50
-
-        /** Signal variance threshold below which variance is suspiciously low */
-        const val SIGNAL_VARIANCE_LOW_THRESHOLD = 50f
-    }
+    // No constants here: the ones that were belonged to the removed RfDetectionHandler. The
+    // live RF thresholds are in service/RfSignalAnalyzer.kt and ThresholdMapping.rf.
 
     // ==================== ULTRASONIC PROTOCOL ====================
 
-    /** Ultrasonic-specific detection constants from UltrasonicDetectionHandler. */
+    /**
+     * Constants of the ultrasonic detector (service/UltrasonicDetector*.kt,
+     * service/UltrasonicFrameAnalysis.kt, service/UltrasonicCapture.kt).
+     *
+     * There is no table of "brand" frequencies: no source cited in this repository gives an
+     * emission frequency for any vendor, so a carrier is described by what is measured
+     * (frequency, duration, duty cycle, tones) and never attributed to a company.
+     */
     object Ultrasonic {
-        // --- Frequency matching ---
+        // --- Spectrum ---
 
-        /** Frequency tolerance for beacon signature matching (Hz) */
-        const val FREQUENCY_TOLERANCE_HZ = 100
+        /** Frame length in samples (85 ms at 48 kHz, 93 ms at 44.1 kHz). */
+        const val FFT_SIZE = 4096
 
-        // --- Known beacon source frequencies (Hz) ---
+        /** Width of one analysis bucket (Hz). A carrier is keyed by its bucket centre. */
+        const val BUCKET_HZ = 100
 
-        const val FREQ_SILVERPUSH = 18000
-        const val FREQ_SILVERPUSH_ALT = 18200
-        const val FREQ_ALPHONSO = 18500
-        const val FREQ_ZAPR = 17500
-        const val FREQ_SIGNAL360 = 19000
-        const val FREQ_REALEYES = 19200
-        const val FREQ_LISNR = 19500
-        const val FREQ_TVISION = 19800
-        const val FREQ_SHOPKICK = 20000
-        const val FREQ_SAMBA_TV = 20200
-        const val FREQ_RETAIL_BAND_1 = 20500
-        const val FREQ_RETAIL_BAND_2 = 21000
-        const val FREQ_INSCAPE = 21500
-        const val FREQ_DATA_PLUS_MATH = 22000
+        /**
+         * A bucket peak this far above its own bucket's median bin is a tone, not noise (dB).
+         * The strongest bin of plain noise stands about 9 dB above that median; a tone that
+         * clears the 20 dB detection threshold stands 20 dB or more above it.
+         */
+        const val TONAL_PROMINENCE_DB = 15.0
 
-        // --- Risk assessment thresholds ---
+        // --- Confirmation ---
 
-        /** Persistence score above which risk is elevated */
-        const val HIGH_PERSISTENCE_THRESHOLD = 0.7f
+        /** Frames a signal must be present in within one scan to count as heard in it. */
+        const val MIN_FRAMES_PER_SCAN = 3
 
-        /** Number of detected locations above which following is indicated */
-        const val FOLLOWING_LOCATION_THRESHOLD = 2
+        /**
+         * Measured on-time inside one scan that confirms a carrier (ms). Short bursts of a
+         * few seconds are confirmed on this, without waiting for further scans.
+         */
+        const val MIN_ACTIVE_MS_TO_CONFIRM = 1_000L
 
-        /** SNR above which signal is considered strong (dB) */
-        const val HIGH_SNR_THRESHOLD_DB = 20.0
+        /** Alternative for weak, intermittent carriers: heard in this many separate scans. */
+        const val MIN_SCANS_TO_CONFIRM = 5
 
-        /** Amplitude above which signal is considered strong (dB) */
-        const val STRONG_AMPLITUDE_THRESHOLD_DB = -35.0
+        // --- Signal shape (frame level) ---
+
+        /** Share of a scan's frames a carrier must be on in to be called steady. */
+        const val STEADY_MIN_DUTY = 0.9f
+
+        /** A burst that ended inside the scan and lasted at most this long is a short burst (ms). */
+        const val SHORT_BURST_MAX_MS = 10_000L
+
+        /** On/off runs inside one scan from which a carrier is called pulsed. */
+        const val PULSED_MIN_BURSTS = 3
+
+        /** Spread of the measured tone frequency up to which it is called stable (Hz). */
+        const val FREQUENCY_STABILITY_TOLERANCE_HZ = 10
+
+        /** Spread of the per-frame level above which the level is called irregular (dB). */
+        const val ERRATIC_LEVEL_STD_DB = 6.0
+
+        /** dB above the noise floor from which a carrier is called strong / below which weak. */
+        const val STRONG_SNR_DB = 30.0
+        const val WEAK_SNR_DB = 25.0
+
+        // --- Persistence and following ---
+
+        /** A steady carrier present this long is reported as continuous (ms). */
+        const val CONTINUOUS_MIN_MS = 5 * 60_000L
+
+        /** Separate places a carrier must be heard at to be reported as following. */
+        const val FOLLOWING_MIN_LOCATIONS = 3
+
+        /** Fixes closer than this are the same place (m). */
+        const val FOLLOWING_LOCATION_RADIUS_M = 100.0
+
+        /** A carrier not heard for this long is dropped from the live list (ms). */
+        const val BEACON_EXPIRY_MS = 120_000L
+
+        /** Minimum time between two reports of the same kind for the same carrier (ms). */
+        const val ANOMALY_COOLDOWN_MS = 60_000L
+
+        /**
+         * A stored carrier heard again after this long without being heard alerts again
+         * (ms); within it the stored row only has its last-seen time and count updated.
+         */
+        const val RECURRENCE_ALERT_GAP_MS = 30 * 60_000L
+
+        // --- Capture guards ---
+
+        /** |sample| at or above this is at full scale (16-bit PCM). */
+        const val CLIP_SAMPLE_LEVEL = 32_760
+
+        /** Share of a frame's samples at full scale from which the frame is discarded. */
+        const val CLIPPED_FRAME_FRACTION = 0.001f
+
+        /** Share of a scan's frames that are digital silence from which capture is reported silent. */
+        const val SILENT_SCAN_FRACTION = 0.9f
+
+        /** Share of a scan's frames that clip from which the scan is flagged as clipping. */
+        const val CLIPPING_SCAN_FRACTION = 0.5f
+
+        /** Failed AudioRecord.read() calls in one scan after which the scan is abandoned. */
+        const val MAX_READ_ERRORS = 3
+
+        // --- Coded-signal fingerprint (service/UltrasonicFingerprint.kt) ---
+
+        /** Frames a multi-tone signal must be on in within one scan before its coding is measured. */
+        const val FINGERPRINT_MIN_FRAMES = 6
+
+        /** Tones are rounded to this step for the fingerprint (Hz); half a bucket. */
+        const val FINGERPRINT_TONE_STEP_HZ = 50
+
+        /** Two measured tones this close are the same tone when two fingerprints are compared (Hz). */
+        const val FINGERPRINT_TONE_TOLERANCE_HZ = 35
+
+        /** Symbol durations are rounded to this step for the fingerprint (ms); about half a frame. */
+        const val FINGERPRINT_SYMBOL_STEP_MS = 50L
+
+        /** Symbol durations this close are the same when two fingerprints are compared (ms); about one frame. */
+        const val FINGERPRINT_SYMBOL_TOLERANCE_MS = 90L
+
+        /** Symbols a burst must hold before its sequence is looked at. */
+        const val FINGERPRINT_MIN_SEQUENCE_SYMBOLS = 4
+
+        /** Longest sequence kept (symbols); longer bursts are cut to this. */
+        const val FINGERPRINT_MAX_SEQUENCE_SYMBOLS = 64
+
+        /**
+         * How long the places a fingerprinted signal was heard at are remembered, in memory
+         * only, after it stopped being heard (ms). Plain carriers have no such memory: a
+         * frequency bucket alone does not say that two sightings are the same emitter.
+         */
+        const val FINGERPRINT_MEMORY_MS = 24 * 60 * 60_000L
+
+        /** Fingerprints remembered at most. */
+        const val FINGERPRINT_MEMORY_MAX = 64
+
+        // --- Per-device microphone response (service/UltrasonicMicResponse.kt) ---
+
+        /** Share of a frame's reading that moves a bucket's learnt floor offset. */
+        const val RESPONSE_LEARN_RATE = 0.02
+
+        /**
+         * Furthest a bucket's floor may be learnt away from the band's median floor (dB).
+         * Bounded so that a persistent signal that is mistaken for floor can lose at most
+         * this much of its margin: a carrier more than threshold + this above the band
+         * floor is always seen.
+         */
+        const val RESPONSE_MAX_OFFSET_DB = 12.0
+
+        /**
+         * Buckets this close to a tone in the same frame are not learnt from (Hz). At 4096
+         * points the Hann skirt of a strong tone stays above the noise for about 20 bins
+         * (~250 Hz at 48 kHz) and would otherwise teach its neighbours a raised floor.
+         */
+        const val RESPONSE_TONE_GUARD_HZ = 300
+
+        // --- Microphone-jammer signature (service/UltrasonicJammerLogic.kt) ---
+
+        /** Lowest capture rate at which the band above 22 kHz exists at all (Hz). */
+        const val JAMMER_MIN_SAMPLE_RATE = 48_000
+
+        /** Top band: from here to just under the Nyquist limit (Hz). */
+        const val JAMMER_TOP_LOW_HZ = 22_000
+        const val JAMMER_TOP_NYQUIST_MARGIN_HZ = 200
+
+        /** Reference band the top band is compared with (Hz). */
+        const val JAMMER_REFERENCE_LOW_HZ = 18_000
+        const val JAMMER_REFERENCE_HIGH_HZ = 21_000
+
+        /** Audible band sampled for intermodulation noise (Hz). */
+        const val JAMMER_AUDIBLE_LOW_HZ = 1_000
+        const val JAMMER_AUDIBLE_HIGH_HZ = 8_000
+
+        /** Spectrum bins evaluated per band and frame (evenly spaced). */
+        const val JAMMER_BINS_PER_BAND = 48
+
+        /**
+         * Rise of the top band's median level over the reference band's, beyond this
+         * device's own learnt tilt, from which a frame carries the signature (dB).
+         */
+        const val JAMMER_TOP_RISE_DB = 20.0
+
+        /** The learnt tilt is never taken to be more than this (dB), so learning cannot hide a jammer. */
+        const val JAMMER_MAX_LEARNT_TILT_DB = 10.0
+
+        /** Share of a scan's analysed frames that must carry the signature. */
+        const val JAMMER_MIN_FRAME_SHARE = 0.8f
+
+        /** Analysed frames a scan needs before it is judged at all. */
+        const val JAMMER_MIN_FRAMES = 20
+
+        /** Consecutive scans with the signature before it is reported. */
+        const val JAMMER_MIN_SCANS = 2
+
+        /** Rise of the audible band's level over its level before the signature appeared that counts as corroboration (dB). */
+        const val JAMMER_AUDIBLE_RISE_DB = 10.0
+
+        /** Frame-to-frame spread of the audible level up to which it is steady noise, not speech or music (dB). */
+        const val JAMMER_AUDIBLE_MAX_STD_DB = 4.0
+
+        /** Share of a quiet scan's reading that moves the learnt tilt and audible baseline. */
+        const val JAMMER_BASELINE_LEARN_RATE = 0.2
     }
 
     // ==================== DRONE REMOTE ID: FLIGHT TRACK AND PATTERNS ====================

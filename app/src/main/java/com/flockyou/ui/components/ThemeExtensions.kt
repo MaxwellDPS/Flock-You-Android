@@ -94,6 +94,7 @@ fun DeviceType.toIcon(): ImageVector = when (this) {
     DeviceType.HIDDEN_TRANSMITTER -> Icons.Default.SpeakerPhone
     DeviceType.VEHICLE_TPMS -> Icons.Default.DirectionsCar
     DeviceType.ULTRASONIC_BEACON -> Icons.Default.Hearing
+    DeviceType.ULTRASONIC_JAMMER -> Icons.Default.MicOff
     DeviceType.SATELLITE_NTN -> Icons.Default.SatelliteAlt
     DeviceType.GNSS_SPOOFER -> Icons.Default.GpsOff
     DeviceType.GNSS_JAMMER -> Icons.Default.GpsOff
@@ -115,6 +116,7 @@ fun DeviceType.toIcon(): ImageVector = when (this) {
     DeviceType.FACIAL_RECOGNITION -> Icons.Default.Face
     // AirTag/tracker devices
     DeviceType.AIRTAG -> Icons.Default.LocationOn
+    DeviceType.APPLE_FIND_MY_DEVICE -> Icons.Default.LocationOn
     DeviceType.TILE_TRACKER -> Icons.Default.LocationSearching
     DeviceType.SAMSUNG_SMARTTAG -> Icons.Default.LocationOn
     DeviceType.GENERIC_BLE_TRACKER -> Icons.Default.BluetoothSearching

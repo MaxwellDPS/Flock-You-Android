@@ -362,22 +362,23 @@ private fun UltrasonicConsentDialog(
                 verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)
             ) {
                 Text(
-                    text = "This feature uses your microphone to detect inaudible ultrasonic tracking beacons " +
-                        "(18-22 kHz).",
+                    text = "This feature uses your microphone to detect near-ultrasonic tracking beacons " +
+                        "(17.5-22 kHz). It listens in windows of a few seconds (by default 5 s every 20 s), " +
+                        "so a single short burst between windows is missed.",
                     style = MaterialTheme.typography.bodyMedium
                 )
                 ConsentBlock(
                     title = "What it detects",
-                    body = "- SilverPush ad tracking beacons\n" +
-                        "- Alphonso TV tracking signals\n" +
-                        "- Retail tracking (Shopkick, etc.)\n" +
-                        "- Cross-device tracking beacons\n" +
-                        "- Unknown ultrasonic transmissions"
+                    body = "- Inaudible tones around 17.5-22 kHz\n" +
+                        "- Short bursts, like beacons embedded in adverts\n" +
+                        "- Pulsing or repeating beacons\n" +
+                        "- A carrier that stays with you across places\n" +
+                        "- It cannot tell who emits a tone"
                 )
                 ConsentBlock(
                     title = "Security measures",
-                    body = "- Audio encrypted in memory (AES-256-GCM)\n" +
-                        "- Hardware-backed encryption keys\n" +
+                    body = "- Audio analysed in memory only\n" +
+                        "- Each audio frame wiped after analysis\n" +
                         "- Frequency analysis only (no speech)\n" +
                         "- No audio stored to disk\n" +
                         "- Data cleared after each scan"

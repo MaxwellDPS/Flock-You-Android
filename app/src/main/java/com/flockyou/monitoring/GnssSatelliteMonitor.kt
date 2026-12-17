@@ -2,233 +2,97 @@ package com.flockyou.monitoring
 
 import android.Manifest
 import android.content.Context
-import android.location.GnssStatus
 import android.location.GnssMeasurementsEvent
-import android.location.GnssMeasurement
-import android.location.GnssClock
+import android.location.GnssStatus
+import android.location.Location
+import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
-import android.os.Looper
+import android.os.HandlerThread
+import android.os.SystemClock
 import android.util.Log
 import androidx.annotation.RequiresPermission
+import com.flockyou.data.GnssPattern
 import com.flockyou.data.model.Detection
 import com.flockyou.data.model.DetectionMethod
 import com.flockyou.data.model.DetectionProtocol
 import com.flockyou.data.model.DeviceType
-import com.flockyou.data.model.ThreatLevel
 import com.flockyou.data.model.SignalStrength
-import kotlinx.coroutines.*
-import kotlinx.coroutines.flow.*
+import com.flockyou.data.model.ThreatLevel
+import com.flockyou.detection.gnss.GnssAgcTracker
+import com.flockyou.detection.gnss.GnssBaroAltitudeCheck
+import com.flockyou.detection.gnss.GnssClockAnalyzer
+import com.flockyou.detection.gnss.GnssCn0Flatness
+import com.flockyou.detection.gnss.GnssDop
+import com.flockyou.detection.gnss.GnssDualBandCheck
+import com.flockyou.detection.gnss.GnssPositionCrossCheck
+import com.flockyou.detection.gnss.GnssPositionJumpDetector
+import com.flockyou.detection.gnss.GnssRawConsistency
+import com.flockyou.detection.gnss.GnssReportGate
+import com.flockyou.detection.gnss.GnssSignalLossClassifier
+import com.flockyou.detection.gnss.GnssSignalTimeline
+import com.flockyou.detection.gnss.InertialStillnessTracker
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.util.UUID
-import kotlin.math.abs
 
 /**
- * GnssSatelliteMonitor - Collects raw GNSS satellite data for spoofing/jamming detection
+ * GnssSatelliteMonitor - GNSS spoofing / jamming detection from the phone's own receiver.
  *
- * Collects:
- * - Satellite positions (azimuth, elevation)
- * - Signal-to-noise ratios (C/N0)
- * - Constellation info (GPS, GLONASS, Galileo, BeiDou, QZSS, SBAS, IRNSS)
- * - Ephemeris/almanac availability
- * - Carrier frequency info
- * - Raw measurements (pseudorange, Doppler, carrier phase)
+ * Inputs (all on-device, nothing is sent anywhere):
+ *  - GnssStatus frames: per-satellite C/N0, elevation, azimuth, constellation, carrier
+ *    frequency, ephemeris/almanac flags, used-in-fix flag;
+ *  - GnssMeasurementsEvent (where the chipset supports it): receiver clock, AGC level,
+ *    multipath indicator, pseudorange rate and transmit time per signal;
+ *  - the receiver's own position fixes (GPS provider), time-stamped;
+ *  - the accelerometer, only to know whether the device is lying still;
+ *  - the platform's network-derived position (cell / Wi-Fi), only as passive updates that
+ *    other clients cause; the monitor never requests one (see [GnssNetworkFixSource]);
+ *  - the pressure sensor, where the device has one (see [GnssPressureSensor]).
  *
- * Detects:
- * - GNSS spoofing (inconsistent C/N0, impossible satellite positions)
- * - GNSS jamming (sudden signal loss across all satellites; graded by AGC evidence and
- *   persistence so that entering a tunnel or car park is not reported as confirmed jamming,
- *   see com.flockyou.detection.gnss.GnssSignalLossClassifier)
- * - Constellation anomalies (unexpected satellite configurations)
- * - Multipath interference
+ * While monitoring is enabled the monitor holds its own GPS-provider location request at the
+ * GNSS scan interval, because GnssStatus and measurement callbacks are only delivered while
+ * some client keeps the GNSS engine running. The app's shared location request (30 s / 25 m,
+ * usually served by the fused provider) left the engine off most of the time, so frames
+ * arrived in bursts with gaps between them. Continuous GNSS costs battery (tens of mA on
+ * current phones); GNSS detection is off by default for that reason and because of its
+ * false-positive risk, and the request is removed as soon as monitoring stops.
  *
- * Not run as live detections: the Kremlin-circle (GPS-vs-GLONASS), gradual position drift
- * and constellation-targeting analysers further down ([detectKremlinPattern],
- * [detectGradualDrift], [detectConstellationTargeting]) are not called. As written they would
- * raise false alarms (see each function's KDoc), so the knowledge base below describes those
- * attacks as background for LLM analysis, not as checks this monitor performs.
+ * What is detected, and by which code:
+ *  - spoofing: signal strength that does not vary across the sky ([GnssCn0Flatness]),
+ *    strong signals at the horizon, signals above the physical ceiling, position and clock
+ *    discontinuities, receiver gain falling under a healthy fix - combined by
+ *    [com.flockyou.detection.gnss.GnssSpoofingScorer];
+ *  - jamming: sudden total loss or collapse of signal strength ([GnssSignalTimeline]),
+ *    graded by receiver gain and by whether the device was moving
+ *    ([GnssSignalLossClassifier]);
+ *  - position jumps ([GnssPositionJumpDetector]);
+ *  - receiver clock steps ([GnssClockAnalyzer]);
+ *  - one constellation disappearing while another carries on
+ *    ([com.flockyou.detection.gnss.GnssConstellationDropout]);
+ *  - severe multipath (the receiver's own multipath indicator);
+ *  - the GNSS position against the network-derived position
+ *    ([GnssPositionCrossCheck]), code against carrier and Doppler changes common to every
+ *    satellite ([GnssRawConsistency]), the two frequency bands against each other
+ *    ([GnssDualBandCheck]) and the GNSS altitude against the barometer
+ *    ([GnssBaroAltitudeCheck]); see GnssSatelliteMonitorCrossChecks.kt.
  *
- * ===================================================================================
- * ANDROID GNSS API FEASIBILITY AND CHIPSET CONSIDERATIONS
- * ===================================================================================
+ * What is NOT done, so no text may claim it: no network time (NTP) comparison - that would
+ * send traffic off-device - and no Galileo OSNMA verification. A spoofer that is
+ * time-synchronised, radiates each satellite at a realistic strength on every band and moves
+ * the position smoothly and by less than the network position can resolve is not detected.
  *
- * GnssStatus API (Android 7.0 / API 24+):
- * -----------------------------------------
- * - Available on ALL devices with GPS, provides: satellite count, C/N0, elevation,
- *   azimuth, constellation type, ephemeris/almanac flags, usedInFix.
- * - Carrier frequency (hasCarrierFrequencyHz): Android 8.0+ (API 26), but
- *   chipset-dependent. Qualcomm Snapdragon 845+ and Samsung Exynos 990+ support
- *   dual-frequency (L1+L5); older/budget chipsets report L1 only or null.
- * - Baseband C/N0 (hasBasebandCn0DbHz): Android 11+ (API 30), chipset-dependent.
- *   Provides pre-AGC signal strength useful for jamming detection. Not available
- *   on most MediaTek chipsets as of 2025.
+ * Android API availability: GnssStatus on every device with GNSS (API 24); carrier frequency
+ * API 26 and chipset-dependent; raw measurements are chipset-dependent and may report
+ * STATUS_NOT_SUPPORTED, in which case the clock, AGC and multipath checks do not run; AGC
+ * per measurement API 26, per band API 33, absent on many devices.
  *
- * GnssMeasurementsEvent API (Android 7.0 / API 24+):
- * ---------------------------------------------------
- * - Provides raw pseudorange, carrier phase, Doppler, and clock data.
- * - CRITICAL: Availability is chipset-dependent, NOT just API-level dependent.
- *   - Qualcomm Snapdragon 835+: Full raw measurements supported.
- *   - Samsung Exynos 9810+: Supported, but carrier phase may have quality issues.
- *   - MediaTek Dimensity 700+: Partial support; older MediaTek chips (Helio series)
- *     often return STATUS_NOT_SUPPORTED.
- *   - Google Tensor (Pixel 6+): Full support via Samsung/Exynos modem.
- * - Clock bias/drift accuracy varies significantly between chipsets. Qualcomm
- *   provides the most reliable clock data for drift analysis.
- * - Hardware clock discontinuity count (hardwareClockDiscontinuityCount):
- *   Android 9.0+ (API 28). Essential for distinguishing real clock anomalies
- *   from normal receiver resets.
- *
- * AGC (Automatic Gain Control) for Jamming Detection:
- * ----------------------------------------------------
- * - AGC level is the primary hardware indicator for RF jamming detection: strong in-band
- *   interference makes the level fall, while blocked sky (tunnel, building) makes it rise.
- * - Reported, where the chipset supports it, by GnssMeasurement.getAutomaticGainControlLevelDb()
- *   (API 26) and GnssMeasurementsEvent.getGnssAutomaticGainControls() (API 33); both are used.
- * - Qualcomm: May expose via QMI/DIAG interface (requires system/root access).
- * - Without AGC, jamming detection relies on indirect indicators: satellite
- *   count drop, C/N0 degradation, and loss of fix. Those cannot tell jamming from a
- *   tunnel, so without AGC evidence a loss is reported as possibly environmental and only
- *   escalated if it persists.
- *
- * HDOP/PDOP (Dilution of Precision):
- * ------------------------------------
- * - Android does not expose DOP values directly via GnssStatus.
- * - Location.getAccuracy() provides horizontal accuracy in meters, which is
- *   derived from HDOP internally but does not expose the raw DOP value.
- * - Some vendor implementations populate DOP via Location extras bundle
- *   (non-standard, unreliable across devices).
- * - Our geometry analysis uses elevation/azimuth distribution as a proxy for
- *   DOP, which is available on all chipsets.
- *
- * GrapheneOS Location Privacy Impact:
- * ------------------------------------
- * - GrapheneOS can redirect location requests through its privacy proxy,
- *   which may affect raw GNSS measurement availability.
- * - "Sensors Off" quick tile disables all GNSS hardware access entirely.
- * - Location permissions in GrapheneOS may restrict GnssMeasurementsEvent
- *   callbacks even when ACCESS_FINE_LOCATION is granted, depending on the
- *   per-app sensor permission toggles.
- * - Mock location detection: GrapheneOS allows per-app mock location
- *   providers without developer options, which can affect position data
- *   without affecting raw GNSS measurements (detectable discrepancy).
- *
- * Chipset Detection Strategy:
- * ----------------------------
- * - We register for GnssMeasurementsEvent and handle STATUS_NOT_SUPPORTED
- *   gracefully, falling back to GnssStatus-only analysis.
- * - Clock drift analysis requires GnssMeasurementsEvent; if unavailable,
- *   the CLOCK_ANOMALY detection pattern is effectively disabled.
- * - Multipath indicator (GnssMeasurement.getMultipathIndicator()) is
- *   chipset-dependent; many budget chipsets always return UNKNOWN.
- * ===================================================================================
- *
- * ===================================================================================
- * REAL-WORLD GNSS SPOOFING/JAMMING KNOWLEDGE BASE
- * ===================================================================================
- *
- * KNOWN SPOOFING SCENARIOS:
- * -------------------------
- * 1. Russian GPS Spoofing (Kremlin Circle Pattern):
- *    - Documented around Moscow Kremlin since 2017
- *    - Ships in Black Sea report being located at Vnukovo Airport (37km away)
- *    - Creates "circular" spoofing pattern centered on protected location
- *    - GLONASS (Russian system) often unaffected - key detection indicator
- *    - Affects GPS L1 C/A code primarily; military P(Y) code harder to spoof
- *    - Detection: If GPS shows anomaly but GLONASS is consistent, suspect spoofing
- *
- * 2. Iranian GPS Spoofing (RQ-170 Drone Capture, 2011):
- *    - Gradually shifts position to lead aircraft to wrong location
- *    - "Meaconing" technique: record and replay real signals with modified timing
- *    - Position drift is gradual (meters per second) to avoid detection
- *    - Detection: Look for steady position drift in one direction over time
- *
- * 3. Chinese GPS Interference (Shanghai Port):
- *    - Documented interference in Shanghai Huangpu River area
- *    - Affects commercial shipping GPS receivers
- *    - May be inadvertent from nearby military installations
- *    - Detection: Regional pattern affecting multiple vessels simultaneously
- *
- * 4. Trucking/Fleet Spoofing (Privacy-motivated):
- *    - Drivers hiding location from employer tracking systems
- *    - Typically single-frequency, affects GPS L1 only
- *    - Low power, affects only the vehicle with the device
- *    - Detection: Single device affected while others nearby are normal
- *
- * 5. Pokemon GO / Gaming Spoofing:
- *    - Consumer-grade, very weak signal
- *    - Typically software-only (mock location providers)
- *    - Does not affect raw GNSS measurements, only location API
- *    - Detection: Raw GNSS measurements normal, but reported location impossible
- *
- * SPOOFING SIGNATURE DETECTION:
- * -----------------------------
- * - ALL satellites same signal strength = STRONG spoofing indicator
- *   (Real sky: signals vary 10-20 dB based on elevation, atmosphere)
- * - ALL satellites same elevation angle = spoofing
- *   (Real sky: satellites range from horizon to zenith)
- * - Carrier phase discontinuities = meaconing or replay attack
- *   (Replay attacks can't maintain phase coherence)
- * - Navigation message bit errors = possible attack
- *   (Legitimate broadcasts have FEC and parity protection)
- * - C/N0 significantly higher than expected = nearby transmitter
- *   (Space-based signals have max ~55 dB-Hz; stronger suggests terrestrial)
- * - Position drifts steadily in one direction = gradual spoofing attack
- *   (Iranian-style "lead away" attack)
- *
- * JAMMING VS SPOOFING DIFFERENTIATION:
- * ------------------------------------
- * - JAMMING: Total signal loss, no fix possible, AGC level drops sharply (gain reduced)
- *   - Noise floor rises across all frequencies
- *   - Receiver reports "no satellites" or very weak signals
- *   - Recovery is immediate when jamming stops
- *
- * - SPOOFING: Fix acquired but position is WRONG
- *   - Signals appear healthy (good C/N0, proper modulation)
- *   - Position is internally consistent but externally wrong
- *   - May see position "jump" when spoofing starts/stops
- *
- * - MEACONING: Delayed replay of real signals (hardest to detect)
- *   - Signals are genuine but time-shifted
- *   - Position error is proportional to delay
- *   - Detection: Compare with authenticated time sources (NTP, Galileo OSNMA)
- *
- * CONSTELLATION-SPECIFIC KNOWLEDGE:
- * ---------------------------------
- * - GPS (USA): Most commonly spoofed; L1 C/A code is publicly documented
- * - GLONASS (Russia): FDMA-based, harder to spoof all frequencies simultaneously
- * - Galileo (EU): Has OSNMA authentication (since 2023) - detect auth failures!
- * - BeiDou (China): Primarily Asia-Pacific coverage; suspicious if strong elsewhere
- * - QZSS (Japan): Asia-Oceania service area (Japan, East/South-East Asia, Australia)
- * - IRNSS/NavIC (India): India and about 1500 km around it; geostationary component
- *
- * ENVIRONMENTAL FALSE POSITIVE AWARENESS:
- * ---------------------------------------
- * - Urban canyons: Multipath is NORMAL, signals bounce off buildings
- * - Indoors: Weak/no signal is NORMAL, not jamming
- * - Near water: Strong reflections are common (specular multipath)
- * - Mountains: Poor satellite geometry can be legitimate
- * - Dense forest: Signal attenuation of 10-20 dB is expected
- * - Parking garages: Near-total signal loss is normal
- *
- * TECHNICAL BACKGROUND (FOR LLM ANALYSIS):
- * ----------------------------------------
- * - Ephemeris: Precise orbital parameters valid for ~4 hours
- *   - Allows receiver to predict satellite positions
- *   - Spoofing may provide stale ephemeris (detectable)
- *
- * - PRN Codes: Pseudo-random sequences unique to each satellite
- *   - GPS C/A code: 1023 chips, 1ms period
- *   - Spoofing must generate correct PRN for claimed satellite
- *
- * - Multi-constellation: Attacker must spoof ALL systems coherently
- *   - GPS + GLONASS + Galileo = very difficult to spoof together
- *   - Cross-constellation consistency check is powerful defense
- *
- * - RAIM (Receiver Autonomous Integrity Monitoring):
- *   - Requires 5+ satellites to detect single faulty signal
- *   - Requires 6+ satellites to exclude faulty signal
- *   - Modern receivers implement RAIM; check its status
- * ===================================================================================
+ * Threading: platform callbacks arrive on the monitor's own HandlerThread, not on the main
+ * thread. All mutable analysis state is guarded by [lock]; the published StateFlows are safe
+ * to read from anywhere.
  */
 class GnssSatelliteMonitor(
     private val context: Context,
@@ -238,241 +102,213 @@ class GnssSatelliteMonitor(
     companion object {
         internal const val TAG = "GnssSatelliteMonitor"
 
-        // Spoofing detection thresholds
         const val MIN_SATELLITES_FOR_FIX = 4
-        const val GOOD_FIX_SATELLITES = 10  // When fix is this good, suppress low-confidence anomalies
-        const val EXCELLENT_FIX_SATELLITES = 20  // Excellent fix - very high confidence in legitimate operation
-        const val STRONG_FIX_SATELLITES = 30  // Strong fix - suppress nearly all low-confidence anomalies
+        const val GOOD_FIX_SATELLITES = 10
+        const val STRONG_FIX_SATELLITES = 30
 
-        // Signal uniformity - ONLY flag if EXTREMELY uniform (clear spoofing indicator)
-        // Normal GNSS has variance due to different elevation angles, atmospheric conditions, etc.
-        // Variance of 0.5-3.0 is NORMAL. Only variance < 0.1 suggests spoofing (all signals identical)
-        const val SUSPICIOUS_CN0_UNIFORMITY_THRESHOLD = 0.15  // dB-Hz - extremely low variance = spoofing
-        const val CN0_UNIFORMITY_WARNING_THRESHOLD = 0.5  // dB-Hz - low variance, only flag with other indicators
+        /**
+         * C/N0 variance (dB squared) below which the signals count as flat; the square of
+         * [GnssCn0Flatness.FLAT_STDDEV_DB]. Kept under its old name for the UI, which shows
+         * the variance of the tracked signals against it. The detector itself uses
+         * [GnssCn0Flatness], which also requires the satellites to span the sky.
+         */
+        const val SUSPICIOUS_CN0_UNIFORMITY_THRESHOLD =
+            GnssCn0Flatness.FLAT_STDDEV_DB * GnssCn0Flatness.FLAT_STDDEV_DB
 
-        const val MAX_VALID_CN0_DBH = 55.0  // Above this is suspicious
-        const val SPOOFING_ELEVATION_THRESHOLD = 5.0  // Satellites claiming <5° elevation suspiciously strong
+        /** A satellite cannot deliver more than about 55 dB-Hz to a phone antenna. */
+        const val MAX_VALID_CN0_DBH = 55.0
 
-        // Multipath detection - VERY conservative to avoid false positives
-        // Multipath is NORMAL in: urban environments, indoors, near water/metal/vehicles
-        // Only flag multipath if it's actually degrading position quality
-        const val MULTIPATH_SNR_VARIANCE_THRESHOLD = 8.0  // High variance = multipath
-        const val MULTIPATH_MIN_RATIO = 0.85f  // >85% of measurements must show multipath AND poor fix
-        const val MULTIPATH_SUPPRESS_ABOVE_SATELLITES = 15  // Don't report multipath with this many sats used
+        /** Satellites this close to the horizon are always weak. */
+        const val SPOOFING_ELEVATION_THRESHOLD = 5.0
+        const val LOW_ELEVATION_HIGH_SIGNAL_CN0 = 40.0
 
-        // Jamming detection - require ACTUAL jamming indicators
-        // True jamming causes: satellite count drop, signal degradation across ALL satellites, loss of fix
-        // 70% jamming likelihood with 32 satellites used is IMPOSSIBLE
-        const val JAMMING_MIN_SATELLITE_LOSS = 10  // Must lose at least this many satellites
-        const val JAMMING_MIN_SIGNAL_DROP_DB = 10.0  // Signal must drop by at least this much
-        const val JAMMING_MAX_SATELLITES_FOR_DETECTION = 8  // Can't claim jamming with more than this many sats
+        /** A tracked satellite reported this far below the horizon cannot be received. */
+        const val BELOW_HORIZON_ELEVATION = -5.0
+        const val BELOW_HORIZON_MIN_CN0 = 30.0
 
-        // Timing thresholds
-        const val MAX_CLOCK_DRIFT_NS = 1_000_000L  // 1ms max drift between measurements
+        const val MULTIPATH_MIN_RATIO = 0.85f
+        const val MULTIPATH_SUPPRESS_ABOVE_SATELLITES = 15
+
+        const val JAMMING_MIN_SIGNAL_DROP_DB = 10.0
+        const val MAX_CLOCK_DRIFT_NS = 1_000_000L
         const val HISTORY_SIZE = 100
-        const val DEFAULT_ANOMALY_COOLDOWN_MS = 300_000L  // 5 minutes between same anomaly type
+        const val DEFAULT_ANOMALY_COOLDOWN_MS = GnssReportGate.DEFAULT_COOLDOWN_MS
 
-        // ==================== REAL-WORLD SPOOFING DETECTION THRESHOLDS ====================
+        /** Below this mean C/N0 uniform signals are indoor attenuation. */
+        const val INDOOR_SIGNAL_THRESHOLD = GnssCn0Flatness.MIN_MEAN_CN0_DBHZ
+        const val INDOOR_SUPPRESSION_DURATION_MS = 300_000L
 
-        // Position drift detection (Iranian-style gradual spoofing attack)
-        const val POSITION_DRIFT_WINDOW_SIZE = 10  // Number of positions to track
-        const val SUSPICIOUS_DRIFT_RATE_M_PER_S = 5.0  // Steady drift > 5 m/s in one direction
-        const val DRIFT_DIRECTION_CONSISTENCY_THRESHOLD = 0.8f  // 80% same direction = suspicious
+        /** How long a position jump or clock step keeps counting as spoofing evidence. */
+        const val CORROBORATION_WINDOW_MS = 60_000L
 
-        // Elevation angle uniformity (spoofing indicator - real satellites have varied elevations)
-        const val ELEVATION_VARIANCE_SUSPICIOUS_THRESHOLD = 100.0  // degrees^2 - low variance is suspicious
+        /** A fix or mock-provider flag older than this is not "current". */
+        const val FIX_FRESH_MS = 10_000L
 
-        // Cross-constellation consistency thresholds
-        const val CROSS_CONSTELLATION_SIGNAL_RANGE_SUSPICIOUS = 2.0  // dB-Hz - all same is suspicious
-        const val MIN_CONSTELLATIONS_FOR_CROSS_CHECK = 3
+        const val DEFAULT_SCAN_INTERVAL_SECONDS = 3
 
-        // Kremlin-style spoofing detection (GPS affected, GLONASS normal)
-        const val GPS_GLONASS_DEVIATION_THRESHOLD = 15.0  // dB-Hz difference triggers alert
-
-        // Signal strength anomalies
-        const val LOW_ELEVATION_HIGH_SIGNAL_CN0 = 40.0  // dB-Hz - low elev satellites shouldn't be this strong
-
-        // Doppler shift consistency (for future raw measurement analysis)
-        const val DOPPLER_VARIANCE_SUSPICIOUS_THRESHOLD = 50.0  // Hz^2 - all same Doppler is suspicious
-
-        // Indoor/environment detection for false positive suppression
-        const val INDOOR_SIGNAL_THRESHOLD = 25.0  // dB-Hz - below this likely indoors
-        const val INDOOR_SUPPRESSION_DURATION_MS = 300_000L  // 5 minutes suppression after indoor detection (was 2 minutes)
-        const val URBAN_MULTIPATH_CN0_VARIANCE_THRESHOLD = 8.0  // High variance = multipath environment
+        /** How often an ongoing interference episode is re-published. */
+        const val EPISODE_KEEPALIVE_MS = 60_000L
     }
 
     private val locationManager: LocationManager by lazy {
         context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
     }
 
-    private var coroutineScope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+    /** Guards every field below that is not a StateFlow or @Volatile. */
+    internal val lock = Any()
 
-    // Configurable timing
-    internal var anomalyCooldownMs: Long = DEFAULT_ANOMALY_COOLDOWN_MS
-    private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
+    /** Monotonic clock in milliseconds; replaced in unit tests. */
+    @Volatile
+    internal var clock: () -> Long = { SystemClock.elapsedRealtime() }
 
-    // Current satellite status
+    // ==================== Published state ====================
+
     internal val _gnssStatus = MutableStateFlow<GnssEnvironmentStatus?>(null)
     val gnssStatus: StateFlow<GnssEnvironmentStatus?> = _gnssStatus.asStateFlow()
 
-    // Per-satellite info
     internal val _satellites = MutableStateFlow<List<SatelliteInfo>>(emptyList())
     val satellites: StateFlow<List<SatelliteInfo>> = _satellites.asStateFlow()
 
-    // Anomalies
     internal val _anomalies = MutableStateFlow<List<GnssAnomaly>>(emptyList())
     val anomalies: StateFlow<List<GnssAnomaly>> = _anomalies.asStateFlow()
     internal val detectedAnomalies = mutableListOf<GnssAnomaly>()
 
-    // Timeline events
     private val _events = MutableStateFlow<List<GnssEvent>>(emptyList())
     val events: StateFlow<List<GnssEvent>> = _events.asStateFlow()
     private val eventHistory = mutableListOf<GnssEvent>()
 
-    // Raw measurements (when available)
     internal val _measurements = MutableStateFlow<GnssMeasurementData?>(null)
     val measurements: StateFlow<GnssMeasurementData?> = _measurements.asStateFlow()
 
-    // Callbacks
+    /**
+     * The reported loss or jamming episode while it lasts, null otherwise. Re-published every
+     * [EPISODE_KEEPALIVE_MS] with a new [InterferenceEpisodeInfo.lastSeenAt], so the scanning
+     * service can keep the stored detection's last-seen time current and the cross-domain
+     * analysis sees GNSS interference as present for as long as it is
+     * (ai/correlation/BroadbandJammingRule.kt).
+     */
+    internal val _interferenceEpisode = MutableStateFlow<InterferenceEpisodeInfo?>(null)
+    val interferenceEpisode: StateFlow<InterferenceEpisodeInfo?> = _interferenceEpisode.asStateFlow()
+
+    // ==================== Platform registrations ====================
+
     private var gnssStatusCallback: GnssStatus.Callback? = null
     private var gnssMeasurementsCallback: GnssMeasurementsEvent.Callback? = null
-
-    // History for anomaly detection - use synchronized access for thread safety
-    internal val cn0History = mutableListOf<Double>()
-    internal val satelliteCountHistory = mutableListOf<Int>()
-    @Volatile internal var lastClockBiasNs: Long? = null
-    @Volatile internal var lastDiscontinuityCount: Int? = null  // Track hardware clock discontinuities
-
-    // Enhanced tracking for enrichments - use synchronized access
-    internal val clockDriftHistory = mutableListOf<Long>()     // Accumulated drift values
-    internal var cumulativeClockDriftNs: Long = 0L
-    internal val constellationHistory = mutableListOf<Set<ConstellationType>>()
-    internal var cn0BaselineMean: Double = 0.0
-    internal var cn0BaselineStdDev: Double = 0.0
-    internal var cn0BaselineCalculated: Boolean = false
-    internal val maxDriftHistorySize = 50
-    // User-tunable thresholds (see applyThresholds). Defaults are the built-in constants.
-    @Volatile internal var driftJumpThresholdNs = 100_000L  // 100 microseconds
-    @Volatile internal var minSatellitesForFix: Int = MIN_SATELLITES_FOR_FIX
-    @Volatile internal var jammingMinSignalDropDb: Double = JAMMING_MIN_SIGNAL_DROP_DB
-    @Volatile internal var maxClockDriftNs: Long = MAX_CLOCK_DRIFT_NS
-
-    // ==================== REAL-WORLD SPOOFING PATTERN TRACKING ====================
-
-    // Position drift tracking for gradual spoofing detection (Iranian-style attack)
-    internal val positionHistory = mutableListOf<PositionSample>()
-    internal data class PositionSample(
-        val timestamp: Long,
-        val latitude: Double,
-        val longitude: Double,
-        val accuracy: Float?
-    )
-
-    // Per-constellation signal tracking for Kremlin-style detection
-    private val constellationSignalHistory = mutableMapOf<ConstellationType, MutableList<Double>>()
-
-    // Environment context for false positive suppression
-    internal var lastIndoorDetectionTime: Long = 0L
-    internal var likelyIndoorEnvironment: Boolean = false
-    internal var likelyUrbanEnvironment: Boolean = false
-    internal var lastEnvironmentAssessmentTime: Long = 0L
-
-    // Attack pattern tracking
-    internal var suspectedAttackType: SuspectedAttackType? = null
-    internal var attackPatternConfidence: Float = 0f
-
-    // ==================== CONFIRMATION PERIOD SYSTEM ====================
-    // Require multiple detections within a time window before alerting
-    // This prevents single-detection false positives from transient conditions
+    private var gnssFixListener: LocationListener? = null
+    private var workerThread: HandlerThread? = null
+    private var workerHandler: Handler? = null
+    private var motionSensor: GnssMotionSensor? = null
 
     /**
-     * Tracks confirmation state for an anomaly type
+     * Serialises start, stop, the fix-interval change and the aux-source sync. They are called
+     * from settings collectors and the health restart on Dispatchers.IO, i.e. from several
+     * threads; without it a stop racing a start or an interval change could leak a GPS
+     * listener or HandlerThread and leave GPS powered after GNSS was switched off. Never taken
+     * while holding [lock] (the reverse order is used by resetSessionState).
      */
-    data class ConfirmationState(
-        val firstDetectionTime: Long,
-        val detectionCount: Int,
-        val requiredCount: Int,
-        val windowMs: Long
-    )
+    private val lifecycleLock = Any()
 
-    // Pending confirmations by anomaly type
-    internal val pendingConfirmations = mutableMapOf<GnssAnomalyType, ConfirmationState>()
+    /** Guards the two optional sources below (started and stopped with their pattern toggles). */
+    private val auxLock = Any()
+    private var networkFixSource: GnssNetworkFixSource? = null
+    private var pressureSensor: GnssPressureSensor? = null
 
-    // Detections (GnssStatus frames, ~1 Hz) needed before a CRITICAL-confidence anomaly alerts
-    internal val CRITICAL_CONFIRMATION_COUNT = 3
+    @Volatile private var isMonitoring = false
+    @Volatile private var scanIntervalSeconds: Int = DEFAULT_SCAN_INTERVAL_SECONDS
 
     /**
-     * Confirmation requirements by anomaly type.
-     * Pair<requiredCount, windowMs> - e.g., 3 detections within 60 seconds
+     * True once the chipset has delivered a raw measurements event; false after
+     * STATUS_NOT_SUPPORTED or before any event. (It used to be "the callback object exists".)
      */
-    // Confirmation requirements - placed outside companion object to avoid duplicate companion
-    internal val ANOMALY_CONFIRMATION_REQUIREMENTS = mapOf(
-            GnssAnomalyType.SPOOFING_DETECTED to Pair(6, 120_000L),      // 6 in 2 min
-            GnssAnomalyType.JAMMING_DETECTED to Pair(6, 120_000L),        // 6 in 2 min
-            GnssAnomalyType.SIGNAL_UNIFORMITY to Pair(8, 300_000L),      // 8 in 5 min
-            GnssAnomalyType.CLOCK_ANOMALY to Pair(10, 300_000L),         // 10 in 5 min
-            GnssAnomalyType.MULTIPATH_SEVERE to Pair(10, 600_000L),      // 10 in 10 min
-            GnssAnomalyType.IMPOSSIBLE_GEOMETRY to Pair(6, 120_000L),    // 6 in 2 min
-            GnssAnomalyType.SUDDEN_SIGNAL_LOSS to Pair(4, 60_000L),     // 4 in 60s
-            GnssAnomalyType.CONSTELLATION_DROPOUT to Pair(8, 300_000L),  // 8 in 5 min
-            GnssAnomalyType.CN0_SPIKE to Pair(6, 120_000L),              // 6 in 2 min
-            GnssAnomalyType.ELEVATION_ANOMALY to Pair(8, 300_000L)       // 8 in 5 min
-        )
+    @Volatile internal var rawMeasurementsSupported: Boolean = false
 
     /**
-     * Real-world attack types based on documented incidents
+     * Whether the receiver stamps its clock samples with elapsed realtime (GnssClock API 29),
+     * which the GNSS-time-against-phone-clock check needs; null before the first raw event.
      */
-    enum class SuspectedAttackType(val displayName: String, val description: String) {
-        KREMLIN_CIRCLE(
-            "Kremlin-Circle Pattern",
-            "GPS affected while GLONASS remains normal - typical of Russian military GPS spoofing"
-        ),
-        GRADUAL_DRIFT(
-            "Gradual Position Drift",
-            "Position slowly shifting in consistent direction - Iranian-style lead-away attack"
-        ),
-        SIGNAL_REPLAY(
-            "Signal Replay/Meaconing",
-            "Signals appear genuine but time-shifted - carrier phase discontinuities detected"
-        ),
-        UNIFORM_SPOOFING(
-            "Uniform Signal Spoofing",
-            "All satellites show identical signal strength - single transmitter spoofing"
-        ),
-        SELECTIVE_JAMMING(
-            "Selective Constellation Jamming",
-            "Specific constellation(s) degraded while others normal - targeted interference"
-        ),
-        CONSUMER_SPOOFER(
-            "Consumer-Grade Spoofer",
-            "Weak spoofing signal - possibly personal privacy device or gaming spoofer"
-        )
+    @Volatile internal var clockTimeCheckAvailable: Boolean? = null
+
+    // ==================== Analysis state (guarded by lock) ====================
+
+    internal val timeline = GnssSignalTimeline()
+    internal val agcTracker = GnssAgcTracker()
+    internal val reportGate = GnssReportGate()
+    internal val clockAnalyzer = GnssClockAnalyzer()
+    internal val jumpDetector = GnssPositionJumpDetector()
+    internal val stillness = InertialStillnessTracker()
+    internal val positionCrossCheck = GnssPositionCrossCheck()
+    internal val rawConsistency = GnssRawConsistency()
+    internal val dualBandCheck = GnssDualBandCheck()
+    internal val baroCheck = GnssBaroAltitudeCheck()
+
+    /** Latest raw-measurement consistency result; null before the first epoch or with the check off. */
+    internal var lastRawConsistency: GnssRawConsistency.Result? = null
+
+    /**
+     * Constellations for which the platform states lower-band support (API 34); null when
+     * unknown. Read once per session, see [GnssDualBandCheck.assess].
+     */
+    @Volatile internal var lowerBandConstellations: Set<String>? = null
+
+    /** An ongoing loss or collapse of signal strength. */
+    internal class InterferenceEpisode(
+        val id: Long,
+        var kind: GnssSignalLossClassifier.Kind,
+        val onsetMs: Long,
+        val baselineStrongCn0: Double,
+        /** Fall of signal strength; raised while an episode opened by the gain fall deepens. */
+        var signalDropDb: Double,
+        val stationaryAtOnset: Boolean?,
+        /** Opened by a receiver-gain fall with a C/N0 fall below the collapse threshold. */
+        val agcOpened: Boolean = false
+    ) {
+        /** The accelerometer showed the device moving after the onset (latched). */
+        var movedDuringLoss: Boolean = false
+        /**
+         * Id of the first anomaly reported for this episode: the stored detection's address,
+         * kept for every later report of the episode so it stays one row; null until one is.
+         */
+        var reportedAnomalyId: String? = null
+        var reportedType: GnssAnomalyType? = null
+        /** Largest AGC fall seen at any time in the episode. */
+        var maxAgcDropDb: Double? = null
+        /** AGC fall measured from samples taken well after the onset; null when none. */
+        var postOnsetAgcDropDb: Double? = null
+        var agcResponsive: Boolean = false
     }
 
-    // Anomaly rate limiting
-    internal val lastAnomalyTimes = mutableMapOf<GnssAnomalyType, Long>()
-    internal val lastAnomalySeverities = mutableMapOf<GnssAnomalyType, ThreatLevel>()
+    internal var episode: InterferenceEpisode? = null
 
-    // Receiver automatic gain control (see GnssSignalLossClassifier): baseline during healthy
-    // reception, latest sample and its time.
-    @Volatile internal var agcBaselineDb: Double? = null
-    @Volatile internal var lastAgcDb: Double? = null
-    @Volatile internal var lastAgcTimeMs: Long = 0L
+    internal var lastJump: GnssPositionJumpDetector.Jump? = null
+    internal var lastMockFixMs: Long? = null
+    internal var lastFixAccuracyM: Float? = null
+    internal var lastFixTimeMs: Long? = null
 
-    // Start of the current sudden-signal-loss episode, null when signals are not lost
-    internal var signalLossOnsetMs: Long? = null
+    /** Share of raw measurements the receiver flagged as multipath, and when. */
+    internal var lastMultipathRatio: Float? = null
+    internal var lastMultipathTimeMs: Long = 0L
+
+    internal var lastIndoorDetectionTime: Long = 0L
+    internal var likelyIndoorEnvironment: Boolean = false
+
+    // User-tunable thresholds (see applyThresholds). Defaults are the built-in constants.
+    @Volatile internal var minSatellitesForFix: Int = MIN_SATELLITES_FOR_FIX
+    @Volatile internal var jammingMinSignalDropDb: Double = JAMMING_MIN_SIGNAL_DROP_DB
+    /** Receiver clock step (ns) that is reported on its own. */
+    @Volatile internal var maxClockDriftNs: Long = MAX_CLOCK_DRIFT_NS
+
+    /** Pattern toggles; a check whose pattern is off does not run and reports nothing. */
+    @Volatile internal var enabledPatterns: Set<GnssPattern> =
+        GnssPattern.values().filter { it.defaultEnabled }.toSet()
 
     // Every constellation this receiver has listed (tracked or not). A chipset capability,
     // not session state, so it survives restarts. See GnssConstellationMatcher.match.
     internal val reportedConstellations: MutableSet<ConstellationType> =
         java.util.concurrent.ConcurrentHashMap.newKeySet()
 
-    // Location tracking
-    internal var currentLatitude: Double? = null
-    internal var currentLongitude: Double? = null
-
-    // Monitoring state
-    private var isMonitoring = false
+    // Location used to geo-tag anomalies (from the app's shared location updates)
+    @Volatile internal var currentLatitude: Double? = null
+    @Volatile internal var currentLongitude: Double? = null
 
     // ==================== Data Classes ====================
 
@@ -483,13 +319,33 @@ class GnssSatelliteMonitor(
         val constellationCounts: Map<ConstellationType, Int> = emptyMap(),
         val averageCn0DbHz: Double = 0.0,
         val hasFix: Boolean = false,
+        /** Accuracy of the receiver's latest fix; null when there is no recent fix. */
         val fixAccuracyMeters: Float? = null,
+        /** Geometric DOP of the satellites used in the fix (see GnssDop); null without a fix. */
         val hdop: Float? = null,
         val vdop: Float? = null,
         val pdop: Float? = null,
         val spoofingRiskLevel: SpoofingRiskLevel = SpoofingRiskLevel.UNKNOWN,
         val jammingDetected: Boolean = false,
-        val hasRawMeasurements: Boolean = false
+        val hasRawMeasurements: Boolean = false,
+        /** What every check found in this frame, anomaly or not (advanced UI). */
+        val detectorState: GnssDetectorState? = null
+    )
+
+    /**
+     * Per-frame state of the detector, shown in the advanced "Detector state" section. Each
+     * group is label to value, already formatted; a group is empty when its check is switched
+     * off or has nothing to say yet.
+     */
+    data class GnssDetectorState(
+        /** Anomaly types part-way through confirmation: type name to observations so far. */
+        val pendingConfirmations: Map<String, Int> = emptyMap(),
+        val spoofing: Map<String, String> = emptyMap(),
+        val interference: Map<String, String> = emptyMap(),
+        val positionCrossCheck: Map<String, String> = emptyMap(),
+        val rawMeasurements: Map<String, String> = emptyMap(),
+        val dualBand: Map<String, String> = emptyMap(),
+        val barometer: Map<String, String> = emptyMap()
     )
 
     data class SatelliteInfo(
@@ -505,6 +361,15 @@ class GnssSatelliteMonitor(
         val basebandCn0DbHz: Float? = null
     )
 
+    /**
+     * Summary of one raw measurements event.
+     *
+     * @property hasPseudorange at least one signal has code lock and a decoded or known time
+     *           of week, which is what a pseudorange needs
+     * @property hasCarrierPhase at least one signal has a valid accumulated delta range
+     * @property hasDoppler at least one signal has a pseudorange rate with a usable stated
+     *           uncertainty
+     */
     data class GnssMeasurementData(
         val timestamp: Long = System.currentTimeMillis(),
         val clockBiasNs: Double? = null,
@@ -550,13 +415,23 @@ class GnssSatelliteMonitor(
         val latitude: Double? = null,
         val longitude: Double? = null,
         // Full heuristics analysis for LLM processing
-        val analysis: GnssAnomalyAnalysis? = null
-    )
+        val analysis: GnssAnomalyAnalysis? = null,
+        /**
+         * Address of the stored detection this anomaly belongs to. Every report of one
+         * interference episode carries the id of its first report, so an escalation updates
+         * that row instead of storing a second one; null = its own row ([id]).
+         */
+        val rowKey: String? = null
+    ) {
+        /** Address of the stored detection (see [rowKey]). */
+        val storedRowKey: String get() = rowKey ?: id
+    }
 
-    // IMPOSSIBLE_GEOMETRY, SUDDEN_SIGNAL_LOSS, CONSTELLATION_DROPOUT and CN0_SPIKE are reported
-    // by no check of this monitor; they remain only in the cooldown table and the type-to-method
-    // mappings. baseScore is not the stored score either: anomalyToDetection derives the score
-    // from the anomaly's confidence (95 / 75 / 50 / 25).
+    /**
+     * Every type has a producer in this monitor (see runAnomalyDetection, processFix and
+     * processGnssMeasurements). baseScore is shown in the UI; the stored score comes from the
+     * anomaly's confidence (95 / 75 / 50 / 25, see anomalyToDetection).
+     */
     enum class GnssAnomalyType(val displayName: String, val baseScore: Int, val emoji: String) {
         SPOOFING_DETECTED("GNSS Spoofing", 90, "🎯"),
         JAMMING_DETECTED("GNSS Jamming", 85, "📵"),
@@ -567,7 +442,12 @@ class GnssSatelliteMonitor(
         MULTIPATH_SEVERE("Severe Multipath", 40, "🔀"),
         CONSTELLATION_DROPOUT("Constellation Dropout", 50, "❌"),
         CN0_SPIKE("Abnormal Signal Strength", 55, "📈"),
-        ELEVATION_ANOMALY("Elevation Angle Anomaly", 65, "📐")
+        ELEVATION_ANOMALY("Elevation Angle Anomaly", 65, "📐"),
+        POSITION_JUMP("Impossible Position Jump", 75, "📍"),
+        POSITION_MISMATCH("Position Disagrees With Network", 75, "🧭"),
+        MEASUREMENT_INCONSISTENCY("Inconsistent Raw Measurements", 50, "📡"),
+        DUAL_BAND_MISMATCH("Frequency Bands Disagree", 40, "🎚️"),
+        ALTITUDE_MISMATCH("Altitude Disagrees With Barometer", 40, "⛰️")
     }
 
     enum class AnomalyConfidence(val displayName: String, val minFactors: Int) {
@@ -589,6 +469,21 @@ class GnssSatelliteMonitor(
         val longitude: Double? = null
     )
 
+    /**
+     * An interference episode that has been reported and is still going on.
+     *
+     * @property anomalyId the stored detection's address: id of the first [GnssAnomaly]
+     *           reported for the episode (see [GnssAnomaly.rowKey])
+     * @property startedAt wall-clock time the signals went
+     * @property lastSeenAt wall-clock time of the latest frame that still showed the loss
+     */
+    data class InterferenceEpisodeInfo(
+        val anomalyId: String,
+        val type: GnssAnomalyType,
+        val startedAt: Long,
+        val lastSeenAt: Long
+    )
+
     enum class GnssEventType {
         MONITORING_STARTED,
         MONITORING_STOPPED,
@@ -601,9 +496,7 @@ class GnssSatelliteMonitor(
         MEASUREMENTS_AVAILABLE
     }
 
-    /**
-     * Clock drift trend classification
-     */
+    /** Receiver clock behaviour over the recent samples. */
     enum class DriftTrend(val displayName: String) {
         STABLE("Stable"),
         INCREASING("Increasing"),
@@ -615,8 +508,7 @@ class GnssSatelliteMonitor(
      * Comprehensive GNSS anomaly analysis with enriched data.
      *
      * This is the primary data structure passed to the LLM for GNSS anomaly analysis.
-     * All fields should be populated by [buildGnssAnalysis] to give the LLM maximum
-     * context for accurate assessment.
+     * All fields are populated by [buildGnssAnalysis] from what this monitor measured.
      */
     data class GnssAnomalyAnalysis(
         // Constellation Fingerprinting
@@ -632,20 +524,20 @@ class GnssSatelliteMonitor(
         val currentCn0Mean: Double,
         val cn0DeviationSigmas: Double,          // How many std devs from mean
         val cn0Anomalous: Boolean,
-        val cn0TooUniform: Boolean,              // Spoofing indicator
-        val cn0Variance: Double,
+        val cn0TooUniform: Boolean,              // Flat across the sky (GnssCn0Flatness)
+        val cn0Variance: Double,                 // dB squared, all tracked signals
 
-        // Clock Drift Accumulation
-        val cumulativeDriftNs: Long,
+        // Receiver clock
+        val cumulativeDriftNs: Long,             // Sum of unexplained clock steps
         val driftTrend: DriftTrend,
         val driftAnomalous: Boolean,
-        val maxDriftInWindowNs: Long,
-        val driftJumpCount: Int,                 // Number of large jumps
+        val maxDriftInWindowNs: Long,            // Largest unexplained step
+        val driftJumpCount: Int,                 // Unexplained steps in the last 5 minutes
 
         // Satellite Geometry Analysis
-        val geometryScore: Float,                // 0-1.0, DOP-like
-        val elevationDistribution: String,       // "Normal", "Clustered", "Suspicious"
-        val azimuthCoverage: Float,              // 0-360 coverage percentage
+        val geometryScore: Float,                // 0-1.0, from PDOP when available
+        val elevationDistribution: String,       // "Normal", "Narrow", "Clustered", ...
+        val azimuthCoverage: Float,              // percent of 30-degree sectors occupied
         val lowElevHighSignalCount: Int,         // Spoofing indicator
 
         // Signal Anomaly Scoring
@@ -653,9 +545,9 @@ class GnssSatelliteMonitor(
         val signalSpikeCount: Int,
         val signalDropCount: Int,
 
-        // Composite Spoofing Score
-        val spoofingLikelihood: Float,           // 0-100%
-        val jammingLikelihood: Float,            // 0-100%
+        // Composite scores
+        val spoofingLikelihood: Float,           // 0-100, GnssSpoofingScorer
+        val jammingLikelihood: Float,            // 0-100, from the interference grading
         val spoofingIndicators: List<String>,
         val jammingIndicators: List<String>,
 
@@ -677,34 +569,72 @@ class GnssSatelliteMonitor(
         val satellitesUsedInFix: Int = 0,
         val hasFix: Boolean = false,
 
-        // DOP Values (Dilution of Precision) - null when unavailable from chipset
-        // HDOP/PDOP are not directly exposed via GnssStatus API; they require
-        // the Location object's accuracy or vendor-specific extensions.
+        // Geometric DOP of the satellites used in the fix; null without a fix
         val hdop: Float? = null,
         val pdop: Float? = null,
 
         // Environment Context (for false positive suppression and LLM prompts)
-        val environmentType: String = "Unknown",       // "Indoor", "Urban Canyon", "Open Sky", etc.
+        val environmentType: String = "Unknown",
         val environmentConfidence: Float = 0f,         // 0-1
-        val environmentGuidance: String = ""           // User-facing guidance about environment
+        val environmentGuidance: String = "",
+
+        // Evidence added with the rewritten detector
+        val cn0StdDevDb: Double = 0.0,                 // of the group the flatness verdict is about
+        val agcDropDb: Double? = null,                 // largest receiver gain fall, null = no AGC
+        val positionJumpMeters: Double? = null,        // latest position discontinuity, if recent
+
+        // Independent cross-checks (null / false = not assessed or nothing found)
+        val networkPositionChecked: Boolean = false,   // a GNSS-vs-network comparison is current
+        val networkPositionOffsetM: Double? = null,    // distance between the two positions
+        val networkPositionAllowanceM: Double? = null, // what both accuracies and travel allow
+        val networkPositionSustained: Boolean = false, // divergent over several network fixes
+        val dopplerCommonMode: Boolean = false,        // Doppler changes common to every satellite
+        val codeCarrierMismatch: Boolean = false,      // code range change against carrier Doppler
+        val dualBandFinding: String? = null,           // GnssDualBandCheck verdict when suspicious
+        val altitudeMismatchM: Double? = null          // GNSS altitude change the barometer did not see
+    )
+
+    /** Environment context used for false positive assessment and wording. */
+    data class EnvironmentAssessment(
+        val likelyIndoor: Boolean,
+        val likelyUrbanCanyon: Boolean,
+        val likelyNaturalObstruction: Boolean,
+        val signalCharacteristic: String,
+        val falsePositiveSuppression: Float,
+        val userGuidance: String
     )
 
     // ==================== Lifecycle ====================
 
     @RequiresPermission(Manifest.permission.ACCESS_FINE_LOCATION)
     fun startMonitoring() {
+        synchronized(lifecycleLock) { startMonitoringLocked() }
+    }
+
+    @RequiresPermission(Manifest.permission.ACCESS_FINE_LOCATION)
+    private fun startMonitoringLocked() {
         if (isMonitoring) {
             Log.w(TAG, "Already monitoring")
             return
         }
 
         Log.i(TAG, "Starting GNSS Satellite Monitor")
+        // Anything a failed or interrupted earlier start left behind
+        unregisterCallbacks()
         resetSessionState()
         isMonitoring = true
 
         try {
-            registerGnssStatusCallback()
-            registerGnssMeasurementsCallback()
+            val thread = HandlerThread("gnss-monitor").also { it.start() }
+            workerThread = thread
+            val handler = Handler(thread.looper)
+            workerHandler = handler
+            registerGnssStatusCallback(handler)
+            registerGnssMeasurementsCallback(handler)
+            requestGnssFixes(handler)
+            startMotionSensor(handler)
+            lowerBandConstellations = readLowerBandConstellations()
+            syncAuxSources()
         } catch (e: Exception) {
             Log.e(TAG, "Error starting GNSS monitoring", e)
         }
@@ -735,113 +665,214 @@ class GnssSatelliteMonitor(
         )
     }
 
+    /**
+     * Idempotent and final: every registration is removed whatever state the monitor is in,
+     * and nothing can re-register until the next [startMonitoring] (see [lifecycleLock]).
+     */
     fun stopMonitoring() {
-        if (!isMonitoring) return
+        synchronized(lifecycleLock) {
+            val wasMonitoring = isMonitoring
+            isMonitoring = false
 
-        Log.i(TAG, "Stopping GNSS Satellite Monitor")
-        isMonitoring = false
+            try {
+                unregisterCallbacks()
+            } catch (e: Exception) {
+                Log.e(TAG, "Error unregistering GNSS callbacks", e)
+            }
+            if (!wasMonitoring) return@synchronized
+            Log.i(TAG, "Stopping GNSS Satellite Monitor")
 
-        try {
-            unregisterCallbacks()
-        } catch (e: Exception) {
-            Log.e(TAG, "Error unregistering GNSS callbacks", e)
+            // This instance outlives scan stop/start and health-check restarts. Comparisons made
+            // by the next session must not reach back into this one (e.g. an outdoor C/N0 history
+            // followed by an indoor restart looked like sudden total signal loss).
+            resetSessionState()
+
+            addTimelineEvent(
+                type = GnssEventType.MONITORING_STOPPED,
+                title = "GNSS Monitoring Stopped",
+                description = "Satellite data collection ended"
+            )
+
+            errorCallback?.onDetectorStopped(com.flockyou.service.DetectorHealthStatus.DETECTOR_GNSS)
         }
-
-        // Cancel and recreate scope for potential restart
-        coroutineScope.cancel()
-        coroutineScope = CoroutineScope(Dispatchers.Default + SupervisorJob())
-
-        // This instance outlives scan stop/start and health-check restarts. Comparisons made
-        // by the next session must not reach back into this one (e.g. an outdoor C/N0 history
-        // followed by an indoor restart looked like sudden total signal loss).
-        resetSessionState()
-
-        addTimelineEvent(
-            type = GnssEventType.MONITORING_STOPPED,
-            title = "GNSS Monitoring Stopped",
-            description = "Satellite data collection ended"
-        )
-
-        errorCallback?.onDetectorStopped(com.flockyou.service.DetectorHealthStatus.DETECTOR_GNSS)
     }
 
     /**
      * Clear everything one monitoring session derives from the signals it saw: histories,
-     * baselines, environment/attack tracking, pending confirmations and cooldowns. The
-     * user-visible anomaly list and timeline are kept.
+     * baselines, episodes, pending confirmations and cooldowns. The user-visible anomaly list
+     * and timeline are kept. Takes [lock], so it cannot interleave with a frame being
+     * analysed on the worker thread.
      */
-    private fun resetSessionState() {
-        synchronized(cn0History) { cn0History.clear() }
-        synchronized(satelliteCountHistory) { satelliteCountHistory.clear() }
-        synchronized(clockDriftHistory) { clockDriftHistory.clear() }
-        lastClockBiasNs = null
-        lastDiscontinuityCount = null
-        cumulativeClockDriftNs = 0L
-        constellationHistory.clear()
-        cn0BaselineMean = 0.0
-        cn0BaselineStdDev = 0.0
-        cn0BaselineCalculated = false
-        positionHistory.clear()
-        constellationSignalHistory.clear()
+    private fun resetSessionState() = synchronized(lock) {
+        timeline.clear()
+        agcTracker.reset()
+        reportGate.reset()
+        clockAnalyzer.reset()
+        jumpDetector.reset()
+        stillness.reset()
+        positionCrossCheck.reset()
+        rawConsistency.reset()
+        dualBandCheck.reset()
+        baroCheck.reset()
+        lastRawConsistency = null
+        _interferenceEpisode.value = null
+        episode = null
+        lastJump = null
+        lastMockFixMs = null
+        lastFixAccuracyM = null
+        lastFixTimeMs = null
+        lastMultipathRatio = null
+        lastMultipathTimeMs = 0L
         lastIndoorDetectionTime = 0L
         likelyIndoorEnvironment = false
-        likelyUrbanEnvironment = false
-        lastEnvironmentAssessmentTime = 0L
-        suspectedAttackType = null
-        attackPatternConfidence = 0f
-        pendingConfirmations.clear()
-        lastAnomalyTimes.clear()
-        lastAnomalySeverities.clear()
-        agcBaselineDb = null
-        lastAgcDb = null
-        lastAgcTimeMs = 0L
-        signalLossOnsetMs = null
+        rawMeasurementsSupported = false
+        clockTimeCheckAvailable = null
     }
 
+    /**
+     * Wipe what this monitor holds about where the user was: the anomaly and event lists
+     * (latitude / longitude), the fix buffers of the position checks and the current location,
+     * with the rest of the session state. Monitoring carries on if it is running. Part of
+     * clear history and every purge path (ScanningService.clearGnssMemory).
+     */
+    fun clearHistory() {
+        resetSessionState()
+        synchronized(lock) {
+            detectedAnomalies.clear()
+            _anomalies.value = emptyList()
+            currentLatitude = null
+            currentLongitude = null
+        }
+        synchronized(eventHistory) {
+            eventHistory.clear()
+            _events.value = emptyList()
+        }
+    }
+
+    /** Location for geo-tagging anomalies (the app's shared location updates). */
     fun updateLocation(latitude: Double, longitude: Double) {
         currentLatitude = latitude
         currentLongitude = longitude
     }
 
     /**
-     * Update scan timing configuration.
-     *
-     * NOTE: This controls the per-type cooldown between confirmed anomaly reports.
-     * Setting this too low will cause alert flooding. The default is 5 minutes
-     * ([DEFAULT_ANOMALY_COOLDOWN_MS] = 300,000 ms) which is the recommended value.
-     * The minimum is clamped to 60 seconds to prevent excessive alerting.
-     *
-     * This cooldown is applied AFTER the confirmation period (Stage 1).
-     * The confirmation period requirements are fixed per anomaly type and are
-     * not affected by this setting.
-     *
-     * @param intervalSeconds Cooldown time between same anomaly type reports (60-300 seconds)
+     * Set how often the monitor asks the GNSS receiver for a fix (the "GNSS scan interval"
+     * setting, 1-30 s). This is the interval of the monitor's own GPS-provider request; a
+     * longer interval lets the receiver duty-cycle and saves battery, at the cost of gaps in
+     * the satellite frames. It does NOT change the anomaly cooldown, which is fixed at
+     * [DEFAULT_ANOMALY_COOLDOWN_MS].
      */
-    fun updateScanTiming(intervalSeconds: Int) {
-        // Enforce minimum 60-second cooldown to prevent alert flooding.
-        // Maximum 300 seconds (5 minutes) which is the default.
-        anomalyCooldownMs = (intervalSeconds.coerceIn(60, 300) * 1000L)
-        Log.d(TAG, "Updated anomaly cooldown: ${anomalyCooldownMs}ms")
+    @android.annotation.SuppressLint("MissingPermission") // permission was checked when monitoring started
+    fun updateScanInterval(intervalSeconds: Int) {
+        synchronized(lifecycleLock) {
+            val clamped = intervalSeconds.coerceIn(1, 30)
+            if (clamped == scanIntervalSeconds) return@synchronized
+            scanIntervalSeconds = clamped
+            val handler = workerHandler
+            if (isMonitoring && handler != null) {
+                try {
+                    removeGnssFixRequest()
+                    requestGnssFixes(handler)
+                } catch (e: Exception) {
+                    Log.e(TAG, "Failed to change the GNSS fix interval", e)
+                }
+            }
+        }
     }
 
     /**
-     * Apply the user's GNSS threshold sliders (C/N0 deviation, clock drift, minimum
-     * satellites). Default sliders leave behaviour unchanged; see
-     * [com.flockyou.detection.config.ThresholdMapping]. The position-jump slider has no
-     * matching check in this monitor and is not applied.
+     * Apply the user's GNSS threshold sliders (signal drop, clock step, minimum satellites,
+     * position jump). Default sliders leave behaviour unchanged; see
+     * [com.flockyou.detection.config.ThresholdMapping].
      */
     fun applyThresholds(thresholds: com.flockyou.data.GnssThresholds) {
         val effective = com.flockyou.detection.config.ThresholdMapping.gnss(thresholds)
         jammingMinSignalDropDb = effective.jammingMinSignalDropDb
         maxClockDriftNs = effective.maxClockDriftNs
-        driftJumpThresholdNs = effective.driftJumpThresholdNs
         minSatellitesForFix = effective.minSatellitesForFix
+        synchronized(lock) {
+            clockAnalyzer.jumpThresholdNs = effective.driftJumpThresholdNs
+            jumpDetector.thresholdM = effective.positionJumpThresholdM
+        }
     }
 
-    // ==================== GNSS Status Callback ====================
+    /**
+     * Start or stop the network-fix listener and the pressure sensor so that each runs only
+     * while monitoring is on and its pattern is enabled.
+     */
+    private fun syncAuxSources() {
+        synchronized(auxLock) {
+            val handler = workerHandler
+            val running = isMonitoring && handler != null
+
+            val wantNetwork = running && patternEnabled(GnssPattern.NETWORK_POSITION_CROSSCHECK)
+            if (wantNetwork && networkFixSource == null && handler != null) {
+                val source = GnssNetworkFixSource(context) { onNetworkFix(it) }
+                if (source.start(handler)) networkFixSource = source
+            } else if (!wantNetwork) {
+                networkFixSource?.stop()
+                networkFixSource = null
+            }
+
+            val wantPressure = running && patternEnabled(GnssPattern.BARO_ALTITUDE)
+            if (wantPressure && pressureSensor == null && handler != null) {
+                val sensor = GnssPressureSensor(context) { timeMs, hPa -> processPressure(timeMs, hPa.toDouble()) }
+                if (sensor.start(handler)) pressureSensor = sensor
+            } else if (!wantPressure) {
+                pressureSensor?.stop()
+                pressureSensor = null
+            }
+        }
+    }
+
+    private fun stopAuxSources() = synchronized(auxLock) {
+        networkFixSource?.stop()
+        networkFixSource = null
+        pressureSensor?.stop()
+        pressureSensor = null
+    }
+
+    /**
+     * Lower-band support as the platform states it (GnssCapabilities signal types, API 34).
+     * Null below API 34 or when the list is empty or unreadable.
+     */
+    private fun readLowerBandConstellations(): Set<String>? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return null
+        return try {
+            locationManager.gnssCapabilities.gnssSignalTypes
+                .filter { GnssAgcTracker.bandOf(it.carrierFrequencyHz) != GnssDualBandCheck.PRIMARY_BAND }
+                .map { mapConstellationType(it.constellationType).displayName }
+                .toSet()
+                .takeIf { it.isNotEmpty() }
+        } catch (e: Exception) {
+            Log.d(TAG, "GNSS signal types unavailable: ${e.message}")
+            null
+        }
+    }
+
+    /**
+     * Apply the GNSS pattern toggles. A check whose pattern is off is skipped inside the
+     * monitor: it reports nothing, adds nothing to the timeline and uses no cooldown.
+     */
+    fun applyEnabledPatterns(patterns: Set<GnssPattern>) {
+        synchronized(lifecycleLock) {
+            enabledPatterns = patterns.toSet()
+            if (isMonitoring) {
+                try {
+                    syncAuxSources()
+                } catch (e: Exception) {
+                    Log.e(TAG, "Failed to apply the GNSS cross-check sources", e)
+                }
+            }
+        }
+    }
+
+    internal fun patternEnabled(pattern: GnssPattern): Boolean = pattern in enabledPatterns
+
+    // ==================== Platform registration ====================
 
     @RequiresPermission(Manifest.permission.ACCESS_FINE_LOCATION)
-    private fun registerGnssStatusCallback() {
+    private fun registerGnssStatusCallback(handler: Handler) {
         gnssStatusCallback = object : GnssStatus.Callback() {
             override fun onStarted() {
                 Log.d(TAG, "GNSS engine started")
@@ -866,7 +897,7 @@ class GnssSatelliteMonitor(
         }
 
         try {
-            locationManager.registerGnssStatusCallback(gnssStatusCallback!!, mainHandler)
+            locationManager.registerGnssStatusCallback(gnssStatusCallback!!, handler)
             Log.i(TAG, "GNSS status callback registered")
         } catch (e: SecurityException) {
             Log.e(TAG, "Permission denied for GNSS status callback", e)
@@ -878,7 +909,7 @@ class GnssSatelliteMonitor(
     }
 
     @RequiresPermission(Manifest.permission.ACCESS_FINE_LOCATION)
-    private fun registerGnssMeasurementsCallback() {
+    private fun registerGnssMeasurementsCallback(handler: Handler) {
         gnssMeasurementsCallback = object : GnssMeasurementsEvent.Callback() {
             override fun onGnssMeasurementsReceived(event: GnssMeasurementsEvent) {
                 processGnssMeasurements(event)
@@ -893,13 +924,8 @@ class GnssSatelliteMonitor(
                     else -> "UNKNOWN($status)"
                 }
                 Log.d(TAG, "GNSS measurements status: $statusStr")
-
-                if (status == GnssMeasurementsEvent.Callback.STATUS_READY) {
-                    addTimelineEvent(
-                        type = GnssEventType.MEASUREMENTS_AVAILABLE,
-                        title = "Raw Measurements Available",
-                        description = "Device supports GNSS raw measurements"
-                    )
+                if (status == GnssMeasurementsEvent.Callback.STATUS_NOT_SUPPORTED) {
+                    rawMeasurementsSupported = false
                 }
             }
         }
@@ -907,9 +933,10 @@ class GnssSatelliteMonitor(
         try {
             val registered = locationManager.registerGnssMeasurementsCallback(
                 gnssMeasurementsCallback!!,
-                mainHandler
+                handler
             )
             Log.i(TAG, "GNSS measurements callback registered: $registered")
+            if (!registered) gnssMeasurementsCallback = null
         } catch (e: SecurityException) {
             Log.e(TAG, "Permission denied for GNSS measurements callback", e)
             gnssMeasurementsCallback = null
@@ -917,6 +944,64 @@ class GnssSatelliteMonitor(
             Log.e(TAG, "Failed to register GNSS measurements callback", e)
             gnssMeasurementsCallback = null
         }
+    }
+
+    /**
+     * Ask the GPS provider for fixes at the scan interval. This is what keeps the GNSS engine
+     * running, and with it the status and measurement callbacks; the fixes themselves feed
+     * the position-jump check. Failure is not fatal: the status callback still delivers
+     * frames whenever another client runs the receiver.
+     */
+    @RequiresPermission(Manifest.permission.ACCESS_FINE_LOCATION)
+    private fun requestGnssFixes(handler: Handler) {
+        // Never two requests: an overwritten listener could not be removed any more
+        removeGnssFixRequest()
+        val listener = object : LocationListener {
+            override fun onLocationChanged(location: Location) {
+                onGnssFix(location)
+            }
+
+            @Deprecated("Deprecated in Java")
+            @Suppress("DEPRECATION")
+            override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {
+            }
+
+            override fun onProviderEnabled(provider: String) {
+            }
+
+            override fun onProviderDisabled(provider: String) {
+            }
+        }
+        try {
+            locationManager.requestLocationUpdates(
+                LocationManager.GPS_PROVIDER,
+                scanIntervalSeconds * 1000L,
+                0f,
+                listener,
+                handler.looper
+            )
+            gnssFixListener = listener
+            Log.i(TAG, "GNSS fix request registered (${scanIntervalSeconds}s)")
+        } catch (e: SecurityException) {
+            Log.e(TAG, "Permission denied for GNSS fixes", e)
+        } catch (e: Exception) {
+            // IllegalArgumentException when the device has no GPS provider
+            Log.e(TAG, "Failed to request GNSS fixes", e)
+        }
+    }
+
+    private fun removeGnssFixRequest() {
+        gnssFixListener?.let {
+            locationManager.removeUpdates(it)
+            gnssFixListener = null
+        }
+    }
+
+    private fun startMotionSensor(handler: Handler) {
+        val sensor = GnssMotionSensor(context) { timeMs, x, y, z ->
+            synchronized(lock) { stillness.addSample(timeMs, x, y, z) }
+        }
+        if (sensor.start(handler)) motionSensor = sensor
     }
 
     private fun unregisterCallbacks() {
@@ -928,22 +1013,26 @@ class GnssSatelliteMonitor(
             locationManager.unregisterGnssMeasurementsCallback(it)
             gnssMeasurementsCallback = null
         }
+        removeGnssFixRequest()
+        motionSensor?.stop()
+        motionSensor = null
+        stopAuxSources()
+        workerThread?.quitSafely()
+        workerThread = null
+        workerHandler = null
     }
 
     // ==================== Data Processing ====================
 
     private fun processGnssStatus(status: GnssStatus) {
-        val satelliteList = mutableListOf<SatelliteInfo>()
+        val satelliteList = ArrayList<SatelliteInfo>(status.satelliteCount)
         var usedInFix = 0
 
         for (i in 0 until status.satelliteCount) {
-            val constellation = mapConstellationType(status.getConstellationType(i))
-            val cn0 = status.getCn0DbHz(i)
-
             val satInfo = SatelliteInfo(
                 svid = status.getSvid(i),
-                constellation = constellation,
-                cn0DbHz = cn0,
+                constellation = mapConstellationType(status.getConstellationType(i)),
+                cn0DbHz = status.getCn0DbHz(i),
                 elevationDegrees = status.getElevationDegrees(i),
                 azimuthDegrees = status.getAzimuthDegrees(i),
                 hasEphemeris = status.hasEphemerisData(i),
@@ -955,7 +1044,7 @@ class GnssSatelliteMonitor(
             )
 
             satelliteList.add(satInfo)
-            if (status.usedInFix(i)) usedInFix++
+            if (satInfo.usedInFix) usedInFix++
         }
 
         // Scan capture tap: a throttled summary of the frame, only while the user is recording
@@ -967,86 +1056,58 @@ class GnssSatelliteMonitor(
         processSatelliteFrame(satelliteList, usedInFix)
     }
 
-    /**
-     * Analyse one GnssStatus frame (already converted from the platform object).
-     */
-    @androidx.annotation.VisibleForTesting
-    internal fun processSatelliteFrame(satelliteList: List<SatelliteInfo>, usedInFix: Int) {
-        satelliteList.forEach { if (it.constellation != ConstellationType.UNKNOWN) reportedConstellations.add(it.constellation) }
-
-        // Statistics use only satellites the receiver is actually tracking (C/N0 > 0).
-        // Many chipsets keep listing almanac-predicted satellites with C/N0 = 0; counting
-        // them dragged the average C/N0 down (suppressing spoofing reports as "indoor") and
-        // kept the satellite count above the jamming ceiling even with every signal lost.
-        // The full list is still published in _satellites for display.
-        val trackedSatellites = satelliteList.filter { it.cn0DbHz > 0f }
-        val trackedConstellationCounts = trackedSatellites.groupingBy { it.constellation }.eachCount()
-        val avgCn0 = if (trackedSatellites.isNotEmpty()) {
-            trackedSatellites.sumOf { it.cn0DbHz.toDouble() } / trackedSatellites.size
-        } else 0.0
-
-        // Update history for anomaly detection - synchronized to prevent concurrent modification
-        synchronized(cn0History) {
-            cn0History.add(avgCn0)
-            while (cn0History.size > HISTORY_SIZE) cn0History.removeAt(0)
-        }
-        synchronized(satelliteCountHistory) {
-            satelliteCountHistory.add(trackedSatellites.size)
-            while (satelliteCountHistory.size > HISTORY_SIZE) satelliteCountHistory.removeAt(0)
-        }
-
-        // Analyze for anomalies
-        val spoofingRisk = analyzeSpoofingRisk(trackedSatellites, avgCn0)
-        val jammingDetected = analyzeJamming(trackedSatellites, avgCn0)
-
-        val envStatus = GnssEnvironmentStatus(
-            totalSatellites = trackedSatellites.size,
-            satellitesUsedInFix = usedInFix,
-            constellationCounts = trackedConstellationCounts,
-            averageCn0DbHz = avgCn0,
-            hasFix = usedInFix >= minSatellitesForFix,
-            spoofingRiskLevel = spoofingRisk,
-            jammingDetected = jammingDetected,
-            hasRawMeasurements = gnssMeasurementsCallback != null
+    private fun onGnssFix(location: Location) {
+        @Suppress("DEPRECATION") // isFromMockProvider: isMock needs API 31
+        val mock = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) location.isMock else location.isFromMockProvider
+        processFix(
+            GnssPositionJumpDetector.Fix(
+                timeMs = location.elapsedRealtimeNanos / 1_000_000L,
+                latitude = location.latitude,
+                longitude = location.longitude,
+                accuracyM = if (location.hasAccuracy()) location.accuracy else null,
+                speedMps = if (location.hasSpeed()) location.speed else null,
+                speedAccuracyMps = if (location.hasSpeedAccuracy()) location.speedAccuracyMetersPerSecond else null,
+                isMock = mock
+            )
         )
+        val timeMs = location.elapsedRealtimeNanos / 1_000_000L
+        if (location.hasAltitude()) {
+            processAltitude(
+                timeMs = timeMs,
+                altitudeM = location.altitude,
+                // vertical accuracy: API 26, which is the app's minimum
+                verticalAccuracyM = if (location.hasVerticalAccuracy()) location.verticalAccuracyMeters else null,
+                speedMps = if (location.hasSpeed()) location.speed else null
+            )
+        }
+    }
 
-        _satellites.value = satelliteList
-        _gnssStatus.value = envStatus
-
-        // Run anomaly detection
-        runAnomalyDetection(trackedSatellites, envStatus)
-
-        // Report successful scan
-        errorCallback?.onScanSuccess(com.flockyou.service.DetectorHealthStatus.DETECTOR_GNSS)
+    private fun onNetworkFix(location: Location) {
+        processNetworkFix(
+            GnssPositionCrossCheck.Fix(
+                timeMs = location.elapsedRealtimeNanos / 1_000_000L,
+                latitude = location.latitude,
+                longitude = location.longitude,
+                accuracyM = if (location.hasAccuracy()) location.accuracy else null
+            )
+        )
     }
 
     /**
-     * Record an AGC level. The baseline follows the level slowly, and only while reception is
-     * healthy (a fix is held), so a jammer cannot drag it down with it.
+     * Record an AGC level for one constellation/band (see [GnssAgcTracker]).
+     *
+     * @param receptionHealthy a fix is held and no loss or collapse is in progress
      */
-    @androidx.annotation.VisibleForTesting
-    internal fun recordAgcSample(levelDb: Double, nowMs: Long, receptionHealthy: Boolean) {
-        if (!levelDb.isFinite()) return
-        if (receptionHealthy) {
-            agcBaselineDb = agcBaselineDb?.let { it * 0.95 + levelDb * 0.05 } ?: levelDb
-        }
-        lastAgcDb = levelDb
-        lastAgcTimeMs = nowMs
-    }
+    internal fun recordAgcSample(band: String, levelDb: Double, nowMs: Long, receptionHealthy: Boolean) =
+        synchronized(lock) { agcTracker.record(band, levelDb, nowMs, receptionHealthy) }
 
-    // ==================== Anomaly Detection ====================
+    /** True while a fix is held and no interference episode is in progress. Call under [lock]. */
+    internal fun receptionHealthy(): Boolean = _gnssStatus.value?.hasFix == true && episode == null
 
     // ==================== Utility ====================
 
-    /**
-     * Safe variance calculation that returns null instead of 0.0 for invalid inputs.
-     * Use this when the result will be used as a divisor.
-     */
-    private fun calculateVarianceOrNull(values: List<Double>): Double? {
-        if (values.size < 2) return null
-        val mean = values.average()
-        val variance = values.map { (it - mean) * (it - mean) }.average()
-        return if (variance > 0.0) variance else null
+    internal fun reportScanSuccess() {
+        errorCallback?.onScanSuccess(com.flockyou.service.DetectorHealthStatus.DETECTOR_GNSS)
     }
 
     internal fun addTimelineEvent(
@@ -1065,151 +1126,13 @@ class GnssSatelliteMonitor(
             latitude = currentLatitude,
             longitude = currentLongitude
         )
-
-        eventHistory.add(0, event)
-        if (eventHistory.size > HISTORY_SIZE) {
-            eventHistory.removeAt(eventHistory.size - 1)
+        synchronized(eventHistory) {
+            eventHistory.add(0, event)
+            if (eventHistory.size > HISTORY_SIZE) {
+                eventHistory.removeAt(eventHistory.size - 1)
+            }
+            _events.value = eventHistory.toList()
         }
-        _events.value = eventHistory.toList()
-    }
-
-    // ==================== ENRICHMENT ANALYSIS FUNCTIONS ====================
-
-    // Expected constellations per location: see detection/gnss/GnssConstellationMatcher.
-
-    /**
-     * Cross-constellation validation for spoofing detection.
-     *
-     * Real GNSS signals from different constellations should be CONSISTENT:
-     * - GPS, GLONASS, Galileo, BeiDou should all produce the same approximate position
-     * - Signal characteristics should vary naturally between constellations
-     * - Clock offsets between constellations should be stable
-     *
-     * Spoofing typically affects all constellations identically, which is suspicious.
-     */
-    data class CrossConstellationAnalysis(
-        val constellationCount: Int,
-        val constellationsPresent: Set<ConstellationType>,
-        val signalStrengthsByConstellation: Map<ConstellationType, Double>,
-        val signalVarianceByConstellation: Map<ConstellationType, Double>,
-        val allConstellationsIdenticalSignals: Boolean,  // Strong spoofing indicator
-        val singleConstellationAnomaly: ConstellationType?,  // One constellation behaving differently
-        val constellationsConsistent: Boolean,  // Are constellations giving consistent results?
-        val spoofingIndicators: List<String>,
-        val spoofingLikelihoodAdjustment: Float  // Positive = more likely spoofing, negative = less likely
-    )
-
-    // ==================== REAL-WORLD ATTACK PATTERN DETECTION ====================
-
-    /**
-     * Detect Kremlin-Circle Pattern spoofing.
-     *
-     * REAL-WORLD CONTEXT:
-     * Russian GPS spoofing around the Kremlin and other protected sites has been
-     * documented since 2017. Ships in the Black Sea have reported being "teleported"
-     * to Vnukovo Airport, 37km from the Kremlin.
-     *
-     * KEY DETECTION INDICATOR:
-     * - GPS satellites show anomalies (signal uniformity, position errors)
-     * - GLONASS satellites remain NORMAL (Russian system, not targeted)
-     *
-     * This pattern is highly specific to state-level GPS spoofing where the
-     * operator doesn't need to (or can't easily) spoof their own GLONASS system.
-     */
-    data class KremlinPatternAnalysis(
-        val detected: Boolean,
-        val gpsAnomalyScore: Float,
-        val glonassHealthScore: Float,
-        val gpsGlonassDeviation: Double,  // dB-Hz difference
-        val description: String,
-        val confidence: Float
-    )
-
-    /**
-     * Detect gradual position drift (Iranian-style "lead-away" attack).
-     *
-     * REAL-WORLD CONTEXT:
-     * The 2011 capture of the RQ-170 drone allegedly used gradual GPS spoofing
-     * to lead the aircraft to a wrong landing site. The key characteristic is
-     * a steady drift in position that accumulates over time.
-     *
-     * DETECTION METHOD:
-     * Track position history and look for consistent drift in one direction
-     * that exceeds normal GPS error/drift patterns.
-     */
-    data class GradualDriftAnalysis(
-        val detected: Boolean,
-        val driftRateMetersPerSec: Double,
-        val driftDirectionDegrees: Double,  // 0-360, 0=North
-        val driftConsistency: Float,  // 0-1, higher = more consistent direction
-        val totalDriftMeters: Double,
-        val description: String,
-        val confidence: Float
-    )
-
-    /**
-     * Update position history for drift detection.
-     * Call this whenever a new position is obtained.
-     */
-    // No caller at present (see detectGradualDrift).
-    fun updatePositionForDriftDetection(latitude: Double, longitude: Double, accuracy: Float?) {
-        val now = System.currentTimeMillis()
-        positionHistory.add(PositionSample(now, latitude, longitude, accuracy))
-
-        // Keep history manageable
-        while (positionHistory.size > POSITION_DRIFT_WINDOW_SIZE * 2) {
-            positionHistory.removeAt(0)
-        }
-
-        // Also update standard location tracking
-        currentLatitude = latitude
-        currentLongitude = longitude
-    }
-
-    /**
-     * Assess environment context for false positive suppression.
-     *
-     * REAL-WORLD CONTEXT:
-     * Many GNSS anomalies are caused by environment, not attacks:
-     * - Urban canyons cause severe multipath (signals bounce off buildings)
-     * - Indoor locations have weak/no signal (not jamming!)
-     * - Parking garages block signals almost completely
-     * - Tunnels and underpasses cause temporary signal loss
-     */
-    data class EnvironmentAssessment(
-        val likelyIndoor: Boolean,
-        val likelyUrbanCanyon: Boolean,
-        val likelyNaturalObstruction: Boolean,
-        val signalCharacteristic: String,
-        val falsePositiveSuppression: Float,  // 0-1, how much to reduce threat score
-        val userGuidance: String
-    )
-
-    /**
-     * Detect constellation-specific targeting (selective jamming/spoofing).
-     *
-     * REAL-WORLD CONTEXT:
-     * Some interference targets specific constellations:
-     * - GPS-only jammers (most common, cheap consumer devices)
-     * - Regional systems (BeiDou, QZSS, IRNSS) may be targeted in conflicts
-     * - Galileo has OSNMA authentication - failures may indicate spoofing attempt
-     */
-    data class ConstellationTargetingAnalysis(
-        val targetedConstellation: ConstellationType?,
-        val targetingType: String,  // "JAMMING", "SPOOFING", "NONE"
-        val healthyConstellations: Set<ConstellationType>,
-        val degradedConstellations: Set<ConstellationType>,
-        val description: String
-    )
-
-    // ==================== GEOGRAPHIC/MATH UTILITIES ====================
-
-    /**
-     * Calculate angle difference (handles wraparound)
-     */
-    internal fun angleDifference(a1: Double, a2: Double): Double {
-        val diff = abs(a1 - a2)
-        return if (diff > 180) 360 - diff else diff
     }
 
     // ==================== Detection Conversion ====================
@@ -1226,6 +1149,11 @@ class GnssSatelliteMonitor(
             GnssAnomalyType.CONSTELLATION_DROPOUT -> DetectionMethod.GNSS_CONSTELLATION_ANOMALY
             GnssAnomalyType.CN0_SPIKE -> DetectionMethod.GNSS_SIGNAL_ANOMALY
             GnssAnomalyType.ELEVATION_ANOMALY -> DetectionMethod.GNSS_GEOMETRY_ANOMALY
+            GnssAnomalyType.POSITION_JUMP -> DetectionMethod.GNSS_POSITION_JUMP
+            GnssAnomalyType.POSITION_MISMATCH -> DetectionMethod.GNSS_POSITION_MISMATCH
+            GnssAnomalyType.MEASUREMENT_INCONSISTENCY -> DetectionMethod.GNSS_MEASUREMENT_INCONSISTENCY
+            GnssAnomalyType.DUAL_BAND_MISMATCH -> DetectionMethod.GNSS_DUAL_BAND_MISMATCH
+            GnssAnomalyType.ALTITUDE_MISMATCH -> DetectionMethod.GNSS_ALTITUDE_MISMATCH
         }
 
         val threatScore = when (anomaly.confidence) {
@@ -1236,7 +1164,7 @@ class GnssSatelliteMonitor(
         }
 
         return Detection(
-            deviceType = DeviceType.GNSS_SPOOFER,
+            deviceType = deviceTypeFor(anomaly.type),
             protocol = DetectionProtocol.GNSS,
             detectionMethod = detectionMethod,
             deviceName = "${anomaly.type.emoji} ${anomaly.type.displayName}",
@@ -1251,5 +1179,28 @@ class GnssSatelliteMonitor(
             manufacturer = anomaly.affectedConstellations.joinToString(", ") { it.displayName },
             matchedPatterns = anomaly.contributingFactors.joinToString(", ")
         )
+    }
+
+    /**
+     * Interference (signals denied) is a jammer; everything that points at counterfeit or
+     * manipulated signals is a spoofer. Jamming used to be stored as GNSS_SPOOFER as well,
+     * which made the cross-domain analysis score it as spoofing.
+     */
+    internal fun deviceTypeFor(type: GnssAnomalyType): DeviceType = when (type) {
+        GnssAnomalyType.JAMMING_DETECTED,
+        GnssAnomalyType.SUDDEN_SIGNAL_LOSS,
+        GnssAnomalyType.CONSTELLATION_DROPOUT,
+        GnssAnomalyType.MULTIPATH_SEVERE -> DeviceType.GNSS_JAMMER
+        GnssAnomalyType.SPOOFING_DETECTED,
+        GnssAnomalyType.SIGNAL_UNIFORMITY,
+        GnssAnomalyType.IMPOSSIBLE_GEOMETRY,
+        GnssAnomalyType.CLOCK_ANOMALY,
+        GnssAnomalyType.CN0_SPIKE,
+        GnssAnomalyType.ELEVATION_ANOMALY,
+        GnssAnomalyType.POSITION_JUMP,
+        GnssAnomalyType.POSITION_MISMATCH,
+        GnssAnomalyType.MEASUREMENT_INCONSISTENCY,
+        GnssAnomalyType.DUAL_BAND_MISMATCH,
+        GnssAnomalyType.ALTITUDE_MISMATCH -> DeviceType.GNSS_SPOOFER
     }
 }

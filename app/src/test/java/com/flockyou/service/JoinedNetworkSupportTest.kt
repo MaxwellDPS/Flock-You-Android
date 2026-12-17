@@ -239,6 +239,92 @@ class JoinedNetworkSupportTest {
     }
 
     @Test
+    fun `name-wide and joined access point keys hide what they are made from`() {
+        val name = JoinedNetworkStore.nameKeyFor("HomeNet")!!
+        assertFalse(name.contains("HomeNet"))
+        assertNotEquals(name, JoinedNetworkStore.keyFor("HomeNet", "aa:bb:cc:11:22:33"))
+        assertNotEquals(name, JoinedNetworkStore.nameKeyFor("Other"))
+        assertNull(JoinedNetworkStore.nameKeyFor(null))
+        assertNull(JoinedNetworkStore.nameKeyFor(""))
+
+        val store = JoinedNetworkStore(null)
+        val ap = store.joinedKeyFor("AA:BB:CC:11:22:33")!!
+        assertEquals(ap, store.joinedKeyFor("aa-bb-cc-11-22-33"))
+        assertFalse(ap.contains("aa:bb", ignoreCase = true))
+        assertNotEquals(ap, store.joinedKeyFor("aa:bb:cc:11:22:34"))
+        assertNull(store.joinedKeyFor(null))
+        assertNull(store.joinedKeyFor("00:00:00:00:00:00"))
+    }
+
+    @Test
+    fun `joined access point key is keyed per install, not a plain hash of the address`() {
+        val mac = "aa:bb:cc:11:22:33"
+        val plain = "b" + java.security.MessageDigest.getInstance("SHA-256")
+            .digest("ap|$mac".toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+        val file = File(tmp.root, "keyed.json")
+        val store = JoinedNetworkStore(file)
+        store.noteJoinedBssid(mac, 1_000)
+        val key = store.joinedKeyFor(mac)!!
+        assertNotEquals(plain, key)
+        assertFalse(file.readText().contains(plain.drop(1)))
+        // Another install derives another key for the same address
+        assertNotEquals(key, JoinedNetworkStore(File(tmp.root, "other.json")).joinedKeyFor(mac))
+        // The key survives a reload with the store, and goes with it
+        val keyFile = File(tmp.root, "keyed.json" + JoinedNetworkStore.KEY_FILE_SUFFIX)
+        assertTrue(keyFile.exists())
+        assertEquals(key, JoinedNetworkStore(file).joinedKeyFor(mac))
+        JoinedNetworkStore(file).clear()
+        assertFalse(keyFile.exists())
+        assertFalse(JoinedNetworkStore(file).wasJoinedBefore(mac, Long.MAX_VALUE))
+    }
+
+    @Test
+    fun `unkeyed joined access point entries of older versions are dropped on load`() {
+        val mac = "aa:bb:cc:11:22:33"
+        val plain = "b" + java.security.MessageDigest.getInstance("SHA-256")
+            .digest("ap|$mac".toByteArray(Charsets.UTF_8)).joinToString("") { "%02x".format(it) }
+        val file = File(tmp.root, "legacy.json")
+        file.writeText("""[{"key":"$plain","firstSeenMs":1000,"lastSeenMs":1000,"sessions":1},{"key":"k","gateways":[]}]""")
+        val store = JoinedNetworkStore(file)
+        assertNull(store.get(plain))
+        assertNotNull(store.get("k"))
+        assertFalse(store.wasJoinedBefore(mac, Long.MAX_VALUE))
+    }
+
+    @Test
+    fun `joined access points known before memory-only mode keep matching in it`() {
+        val file = File(tmp.root, "eph.json")
+        val store = JoinedNetworkStore(file)
+        store.noteJoinedBssid("aa:bb:cc:11:22:33", 1_000)
+        store.setPersist(false)
+        assertFalse(File(tmp.root, "eph.json" + JoinedNetworkStore.KEY_FILE_SUFFIX).exists())
+        assertTrue(store.wasJoinedBefore("aa:bb:cc:11:22:33", Long.MAX_VALUE))
+    }
+
+    @Test
+    fun `joined access points survive a reload, without the address in the file, and are cleared`() {
+        val file = File(tmp.root, "joined.json")
+        val store = JoinedNetworkStore(file)
+        store.noteJoinedBssid("AA:BB:CC:11:22:33", 1_000)
+        // Staying connected does not rewrite the entry or move its first-seen time
+        store.noteJoinedBssid("AA:BB:CC:11:22:33", 2_000)
+        store.noteJoinedBssid(null, 2_000)
+        assertEquals(1, store.size())
+        assertFalse(file.readText().contains("aa:bb:cc", ignoreCase = true))
+
+        val reloaded = JoinedNetworkStore(file)
+        assertTrue(reloaded.wasJoinedBefore("aa:bb:cc:11:22:33", Long.MAX_VALUE))
+        assertTrue(reloaded.wasJoinedBefore("aa:bb:cc:11:22:33", 1_001))
+        assertFalse("first joined at that moment is not before it", reloaded.wasJoinedBefore("aa:bb:cc:11:22:33", 1_000))
+        assertFalse(reloaded.wasJoinedBefore("aa:bb:cc:11:22:34", Long.MAX_VALUE))
+        assertFalse(reloaded.wasJoinedBefore(null, Long.MAX_VALUE))
+
+        reloaded.clear()
+        assertFalse(reloaded.wasJoinedBefore("aa:bb:cc:11:22:33", Long.MAX_VALUE))
+        assertFalse(JoinedNetworkStore(file).wasJoinedBefore("aa:bb:cc:11:22:33", Long.MAX_VALUE))
+    }
+
+    @Test
     fun `store is bounded and drops the least recently seen network`() {
         val store = JoinedNetworkStore(null)
         for (i in 0..JoinedNetworkStore.MAX_NETWORKS) {
@@ -279,7 +365,8 @@ class JoinedNetworkSupportTest {
         // Scan-based types are not touched
         assertNull(JoinedNetworkReport.detectionMethod(WifiAnomalyType.EVIL_TWIN))
         assertNull(JoinedNetworkReport.deviceType(WifiAnomalyType.EVIL_TWIN))
-        assertNull(DetectionSettingsGate.wifiAnomalyPattern("EVIL_TWIN"))
+        // ... and have their own toggle
+        assertEquals(WifiPattern.EVIL_TWIN, DetectionSettingsGate.wifiAnomalyPattern("EVIL_TWIN"))
     }
 
     @Test

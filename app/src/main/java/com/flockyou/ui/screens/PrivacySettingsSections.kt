@@ -198,15 +198,15 @@ internal fun MicrophoneConsentGroup(
         )
         if (settings.ultrasonicDetectionEnabled) {
             SettingsInlineNote(
-                text = "Audio security: audio is encrypted in memory (AES-256-GCM) and analyzed for frequencies " +
-                    "only. No audio is recorded or stored.",
+                text = "Audio security: audio is analysed in memory for its frequencies only and wiped " +
+                    "after each frame. No audio is recorded or stored.",
                 icon = Icons.Default.Security
             )
         } else {
             SettingsInlineNote(
                 text = "What is ultrasonic tracking? Some apps and ads emit inaudible sounds (18-22 kHz) to track " +
-                    "you across devices. This feature detects beacons from companies like SilverPush, Alphonso, " +
-                    "and retail tracking systems."
+                    "you across devices. This feature detects inaudible tones in that range and describes " +
+                    "them; it cannot tell which company emits one."
             )
         }
         SettingsDivider()

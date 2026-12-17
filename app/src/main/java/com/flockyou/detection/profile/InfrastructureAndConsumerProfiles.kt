@@ -596,6 +596,34 @@ internal fun infrastructureAndConsumerProfiles(): Map<DeviceType, DeviceTypeProf
             simplePrivacyImpact = "If this isn't yours, someone may be tracking your location"
         ),
 
+        DeviceType.APPLE_FIND_MY_DEVICE to DeviceTypeProfile(
+            deviceType = DeviceType.APPLE_FIND_MY_DEVICE,
+            description = "Device of Apple's Find My network that is not an AirTag: AirPods, a third-party Find My tag, or an iPhone / iPad / Mac / Watch that is offline. A third-party tag tracks like an AirTag; AirPods and offline Apple devices are usually someone's own belongings. If you don't own it and see it repeatedly, it may be tracking you.",
+            category = "Personal Tracker",
+            surveillanceType = "Location Tracking",
+            typicalOperator = "Private individuals",
+            legalFramework = "Apple added anti-stalking alerts; illegal to track without consent",
+            dataCollected = listOf(
+                "Real-time location via network",
+                "Location history and movement patterns",
+                "Timestamps of all location updates"
+            ),
+            privacyImpact = PrivacyImpact.HIGH,
+            recommendations = listOf(
+                Recommendation(1, "Check your belongings, vehicle, and clothing for hidden trackers", RecommendationUrgency.IMMEDIATE),
+                Recommendation(2, "If it persists, contact local authorities", RecommendationUrgency.HIGH),
+                Recommendation(3, "Document repeated detections with timestamps", RecommendationUrgency.MEDIUM)
+            ),
+            aiPromptTemplate = "Analyze this Apple Find My network device that is not an AirTag (the row name gives the class its advertisement states: AirPods, Find My accessory or offline Apple device). Consider: a third-party Find My tag tracks like an AirTag, AirPods and offline Apple devices are usually belongings of people nearby, and detection patterns suggesting following behavior.",
+            threatScoreBase = 55,
+            threatModifiers = listOf(
+                ThreatModifier("Detected multiple times", 20, "Possible stalking"),
+                ThreatModifier("At multiple locations", 25, "Following pattern detected")
+            ),
+            simpleDescription = "A device on Apple's Find My network (AirPods, a tag or an offline Apple device)",
+            simplePrivacyImpact = "If this isn't yours and it keeps turning up, someone may be tracking your location"
+        ),
+
         DeviceType.TILE_TRACKER to DeviceTypeProfile(
             deviceType = DeviceType.TILE_TRACKER,
             description = "Tile Bluetooth tracker. Uses Tile's network for location tracking. Check your belongings if you see this repeatedly and don't own a Tile.",

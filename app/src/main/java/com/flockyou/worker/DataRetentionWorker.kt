@@ -34,7 +34,8 @@ import java.util.concurrent.TimeUnit
  *    "familiar area" checks). Expiring it with a short retention period would reset trust
  *    in the user's home/work cells and cause false IMSI-catcher alarms.
  *  - `own_devices` (user configuration) and `oui_entries` (reference data).
- * Tracker sightings (TrackerDatabase) are not persisted.
+ * `tracker_sightings` (the BLE following history, at most 24 hours of it) is pruned with the
+ * detections, in DetectionRepository.deleteOldDetections.
  */
 @HiltWorker
 class DataRetentionWorker @AssistedInject constructor(

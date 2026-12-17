@@ -52,10 +52,14 @@ internal object ThreatAdvice {
 
     private const val SIGNAL_LEAD = "Do not rely on GPS or the affected wireless link here"
 
-    /** Detection methods that mean "this device has been following you". */
+    /**
+     * Detection methods that mean "this device has been following you". UNKNOWN_TRACKER is not
+     * one: it is a tracker of another kind that was heard (a Find My accessory, a Find My
+     * Device network or unwanted-tracking standard advert, a Flipper-relayed generic tracker).
+     * One that does follow is stored as TRACKER_FOLLOWING like every other tracker.
+     */
     private val trackerFollowingMethods = setOf(
-        DetectionMethod.TRACKER_FOLLOWING,
-        DetectionMethod.UNKNOWN_TRACKER
+        DetectionMethod.TRACKER_FOLLOWING
     )
 
     fun isFollowingMethod(method: DetectionMethod): Boolean =
@@ -63,6 +67,7 @@ internal object ThreatAdvice {
 
     fun categoryOf(deviceType: DeviceType): Category = when (deviceType) {
         DeviceType.AIRTAG,
+        DeviceType.APPLE_FIND_MY_DEVICE,
         DeviceType.TILE_TRACKER,
         DeviceType.SAMSUNG_SMARTTAG,
         DeviceType.GENERIC_BLE_TRACKER,
@@ -145,6 +150,8 @@ internal object ThreatAdvice {
         // A vehicle near the user, not a device on the user: "search your belongings" does
         // not apply, so it gets the threat-level wording (its own steps are in DeviceTypeInfo)
         DeviceType.VEHICLE_TPMS,
+        // Degrades recordings; it neither tracks nor intercepts, and the radio-denial wording does not apply
+        DeviceType.ULTRASONIC_JAMMER,
         DeviceType.UNKNOWN_SURVEILLANCE -> Category.UNCLASSIFIED
     }
 

@@ -245,8 +245,11 @@ private const val COMPANY_APPLE = 0x004C
 /** SIG company identifier of Tile, Inc. (Bluetooth SIG assigned numbers, company identifiers: 0x067C). */
 private const val COMPANY_TILE = 0x067C
 
-/** Tile service UUIDs, as in TrackerDatabase's "tile_tracker" signature. */
-private val TILE_SERVICE_UUIDS = setOf("FEED", "FE5A")
+/**
+ * Tile service UUIDs, as in TrackerDatabase's "tile_tracker" signature: the three Bluetooth SIG
+ * member UUIDs of Tile, Inc. (0xFE5A, listed before, is Cronologics Corporation's).
+ */
+private val TILE_SERVICE_UUIDS = setOf("FEED", "FEEC", "FD84")
 
 private val TILE_NAME = Regex("^Tile.*", RegexOption.IGNORE_CASE)
 
@@ -269,7 +272,8 @@ private fun hexBytes(hex: String): ByteArray? {
 
 /**
  * The quietable tracker brand of a nearby device tagged "Tracker", from its advert: an Apple Find
- * My payload is AIRTAG (every Find My advert is classified AIRTAG, third-party tags included), the
+ * My payload is AIRTAG (the switch of the whole Find My family: the AirTag switch also quiets
+ * APPLE_FIND_MY_DEVICE rows), the
  * SmartTag service SAMSUNG_SMARTTAG, the Tile company id / service / name TILE_TRACKER; otherwise
  * [patternType] when it is a tracker type, else null (generic trackers are never quieted).
  */

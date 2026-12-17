@@ -12,6 +12,8 @@ import com.flockyou.data.repository.*
 import com.flockyou.service.CellularMonitor.CellSnapshot
 import com.flockyou.service.CellularMonitor.CellStatus
 import com.flockyou.service.CellularMonitor.CellularEventType
+import com.flockyou.service.CellularMonitor.Companion.MAX_SEEN_CELL_TOWERS
+import com.flockyou.service.CellularMonitor.Companion.SEEN_TOWER_WRITE_INTERVAL_MS
 import com.flockyou.service.CellularMonitor.Companion.TAG
 import com.flockyou.service.CellularMonitor.Companion.UNAVAILABLE_INT
 import com.flockyou.service.CellularMonitor.SeenCellTower
@@ -38,20 +40,24 @@ internal fun CellularMonitor.extractCellSnapshot(cellInfoList: List<CellInfo>): 
     val registeredCells = cellInfoList.filter { it.isRegistered }
     if (registeredCells.isEmpty()) return null
 
-    // On dual-SIM devices allCellInfo lists the serving cell of every SIM. Stick to the
-    // cells of the default subscription's operator, otherwise the "serving cell" flips
-    // between SIMs and produces phantom cell and operator changes.
-    val defaultPlmn = try { telephonyManager.networkOperator } catch (e: Exception) { null }
+    // Each SIM has its own watcher (CellularMonitorSubscriptions.kt) and its own list. A
+    // combined list (getAllCellInfo, or a device that delivers it to every callback) holds
+    // the serving cell of every SIM: keep to the cells of this SIM's operator, otherwise the
+    // "serving cell" flips between SIMs and produces phantom cell and operator changes.
+    val defaultPlmn = try { simTelephony.networkOperator } catch (e: Exception) { null }
     val candidates = if (!defaultPlmn.isNullOrEmpty()) {
         registeredCells.filter { cellPlmn(it) == defaultPlmn }.ifEmpty { registeredCells }
     } else registeredCells
 
-    // Check for 5G NR first (prioritize over LTE in NSA mode)
-    val registeredCell = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-        candidates.firstOrNull { it is CellInfoNr } ?: candidates.first()
-    } else {
-        candidates.first()
-    }
+    // Check for 5G NR first (prioritize over LTE in NSA mode). Among the rest, stay on the
+    // cell that was serving last time when it is still registered: two SIMs on the same PLMN
+    // both pass the filter above, and taking whichever the modem lists first made the
+    // "serving cell" alternate between them (phantom cell changes and rapid switching).
+    val nrCell = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) candidates.firstOrNull { it is CellInfoNr } else null
+    val lastCellId = lastKnownCell?.cellId
+    val registeredCell = nrCell
+        ?: candidates.firstOrNull { lastCellId != null && registeredCellId(it) == lastCellId }
+        ?: candidates.first()
 
     var cellId: Long? = null  // Changed to Long for 5G NCI support
     var lac: Int? = null
@@ -99,8 +105,18 @@ internal fun CellularMonitor.extractCellSnapshot(cellInfoList: List<CellInfo>): 
         }
     }
 
-    // Handle NR (5G) for API 29+
+    // Handle NR (5G) and TD-SCDMA for API 29+
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        if (registeredCell is CellInfoTdscdma) {
+            // Was not handled: the cell came out with an unknown radio type, which the
+            // analysis then read as "no encryption" and reported as a downgrade.
+            cellId = registeredCell.cellIdentity.cid.toLong()
+            lac = registeredCell.cellIdentity.lac
+            mcc = registeredCell.cellIdentity.mccString
+            mnc = registeredCell.cellIdentity.mncString
+            signalDbm = registeredCell.cellSignalStrength.dbm
+            networkType = TelephonyManager.NETWORK_TYPE_TD_SCDMA
+        }
         if (registeredCell is CellInfoNr) {
             val nrIdentity = registeredCell.cellIdentity as? CellIdentityNr
             cellId = nrIdentity?.nci  // NCI is already Long, no truncation
@@ -120,6 +136,15 @@ internal fun CellularMonitor.extractCellSnapshot(cellInfoList: List<CellInfo>): 
     if (tac == UNAVAILABLE_INT) tac = null
     if (signalDbm == UNAVAILABLE_INT || signalDbm > 0) {
         signalDbm = lastKnownCell?.signalStrength ?: -100
+    }
+    // getMccString()/getMncString() exist from API 28 only, and may be null: fall back to this
+    // SIM's registered network (getNetworkOperator, API 1). Without it the test-network rule
+    // and the network-change rule could never fire on Android 8.x.
+    if (mcc == null || mnc == null) {
+        CellularScoring.splitPlmn(defaultPlmn)?.let { (opMcc, opMnc) ->
+            mcc = opMcc
+            mnc = opMnc
+        }
     }
 
     // PCI / ARFCN / band / RSRP etc. of the same cell, for the status, tower and event records
@@ -142,8 +167,27 @@ internal fun CellularMonitor.extractCellSnapshot(cellInfoList: List<CellInfo>): 
         longitude = currentLongitude,
         neighbourCount = radio.neighbourCount,
         timingAdvance = radio.timingAdvance,
-        cellInfoAgeMs = radio.infoAgeMs
+        cellInfoAgeMs = radio.infoAgeMs,
+        pci = servingRadio?.let { it.pci ?: it.psc },
+        arfcn = servingRadio?.arfcn,
+        neighbours = radio.neighbours,
+        timingAdvanceDistance = radio.timingAdvanceDistance,
+        locationAccuracyM = currentLocationAccuracyM
     )
+}
+
+/** Cell ID of a registered cell as the snapshot would report it, or null if not known. */
+private fun CellularMonitor.registeredCellId(cell: CellInfo): Long? {
+    val id = when {
+        cell is CellInfoLte -> cell.cellIdentity.ci.toLong()
+        cell is CellInfoGsm -> cell.cellIdentity.cid.toLong()
+        cell is CellInfoWcdma -> cell.cellIdentity.cid.toLong()
+        cell is CellInfoCdma -> cell.cellIdentity.basestationId.toLong()
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && cell is CellInfoTdscdma -> cell.cellIdentity.cid.toLong()
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && cell is CellInfoNr -> (cell.cellIdentity as? CellIdentityNr)?.nci
+        else -> null
+    }
+    return if (id == null || id == UNAVAILABLE_INT.toLong() || id == Long.MAX_VALUE) null else id
 }
 
 /** MCC+MNC of a cell (e.g. "310260"), or null if unknown. */
@@ -153,6 +197,8 @@ private fun CellularMonitor.cellPlmn(cell: CellInfo): String? {
         cell is CellInfoLte -> cell.cellIdentity.mccString to cell.cellIdentity.mncString
         cell is CellInfoGsm -> cell.cellIdentity.mccString to cell.cellIdentity.mncString
         cell is CellInfoWcdma -> cell.cellIdentity.mccString to cell.cellIdentity.mncString
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && cell is CellInfoTdscdma ->
+            cell.cellIdentity.mccString to cell.cellIdentity.mncString
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && cell is CellInfoNr ->
             (cell.cellIdentity as? CellIdentityNr)?.let { it.mccString to it.mncString } ?: (null to null)
         else -> null to null
@@ -196,7 +242,7 @@ internal fun CellularMonitor.updateCellStatus(snapshot: CellSnapshot) {
     }
     
     val trusted = trustedInfoFor(snapshot)
-    val trustScore = CellTrust.score(trusted?.seenCount, trustedCellThreshold)
+    val trustScore = trustScoreOf(trusted)
     val radio = radioFor(snapshot)
     
     _cellStatus.value = CellStatus(
@@ -205,14 +251,14 @@ internal fun CellularMonitor.updateCellStatus(snapshot: CellSnapshot) {
         tac = snapshot.tac,
         mcc = snapshot.mcc,
         mnc = snapshot.mnc,
-        operator = telephonyManager.networkOperatorName,
+        operator = simTelephony.networkOperatorName,
         networkType = getNetworkTypeName(effectiveNetworkType),
         networkGeneration = genName,
         signalStrength = snapshot.signalStrength,
         signalBars = signalBars,
         isTrustedCell = trustScore >= CellTrust.TRUSTED_SCORE,
         trustScore = trustScore,
-        isRoaming = telephonyManager.isNetworkRoaming,
+        isRoaming = simTelephony.isNetworkRoaming,
         latitude = snapshot.latitude,
         longitude = snapshot.longitude,
         pci = radio?.pci ?: radio?.psc,
@@ -269,7 +315,7 @@ internal fun CellularMonitor.updateSeenCellTower(snapshot: CellSnapshot) {
             lastSignal = snapshot.signalStrength,
             latitude = snapshot.latitude ?: existing.latitude,
             longitude = snapshot.longitude ?: existing.longitude,
-            isTrusted = (trusted?.seenCount ?: 0) >= trustedCellThreshold,
+            isTrusted = isTrustedInfo(trusted),
             // Radio details of this sighting; kept from earlier ones when not reported now
             pci = radio?.pci ?: existing.pci,
             psc = radio?.psc ?: existing.psc,
@@ -287,13 +333,20 @@ internal fun CellularMonitor.updateSeenCellTower(snapshot: CellSnapshot) {
             rat = radio?.rat ?: existing.rat
         )
         seenCellTowerMap[cellId] = updatedTower
-        persistSeenCellTower(updatedTower)
+        // A camped cell is re-written at most once a minute; the cell info poll would
+        // otherwise mean a database write every few seconds
+        val elapsedNow = elapsedClock()
+        val writtenAt = seenTowerWrittenAt[cellId]
+        if (writtenAt == null || elapsedNow - writtenAt >= SEEN_TOWER_WRITE_INTERVAL_MS) {
+            seenTowerWrittenAt[cellId] = elapsedNow
+            persistSeenCellTower(updatedTower)
+        }
     } else {
         // New cell discovered - add to timeline
         addTimelineEvent(
             type = CellularEventType.NEW_CELL_DISCOVERED,
             title = "New Cell Tower",
-            description = "Cell $cellId (${getNetworkTypeName(effectiveNetworkType)}) - ${telephonyManager.networkOperatorName ?: "Unknown operator"}",
+            description = "Cell $cellId (${getNetworkTypeName(effectiveNetworkType)}) - ${simTelephony.networkOperatorName ?: "Unknown operator"}",
             cellId = cellId,
             networkType = getNetworkTypeName(effectiveNetworkType),
             signalStrength = snapshot.signalStrength
@@ -305,7 +358,7 @@ internal fun CellularMonitor.updateSeenCellTower(snapshot: CellSnapshot) {
             tac = snapshot.tac,
             mcc = snapshot.mcc,
             mnc = snapshot.mnc,
-            operator = telephonyManager.networkOperatorName,
+            operator = simTelephony.networkOperatorName,
             networkType = getNetworkTypeName(effectiveNetworkType),
             networkGeneration = genName,
             firstSeen = System.currentTimeMillis(),
@@ -333,7 +386,15 @@ internal fun CellularMonitor.updateSeenCellTower(snapshot: CellSnapshot) {
             rat = radio?.rat
         )
         seenCellTowerMap[cellId] = newTower
+        seenTowerWrittenAt[cellId] = elapsedClock()
         persistSeenCellTower(newTower)
+        // Keep the table bounded: the towers seen longest ago go first
+        CellTrust.overflowKeys(seenCellTowerMap.entries.map { it.key to it.value.lastSeen }, MAX_SEEN_CELL_TOWERS)
+            .forEach { old ->
+                seenCellTowerMap.remove(old)
+                seenTowerWrittenAt.remove(old)
+                deletePersistedSeenCellTower(old)
+            }
     }
 
     _seenCellTowers.value = seenCellTowerMap.values

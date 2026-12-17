@@ -117,7 +117,7 @@ Analysis:
 Device: IMSI Catcher (Cell Site Simulator)
 Signal: Strong (-45 dBm)
 Threat: CRITICAL
-Enriched: Encryption downgrade 5G→2G, IMSI Score 78%
+Enriched: Downgraded 5G→2G (cipher unknown), IMSI Score 78%
 
 Analysis:
 ## IMSI Catcher Detection
@@ -130,7 +130,7 @@ Analysis:
 - Real-time location
 - Potentially call/text content (on 2G)
 
-**Privacy Risk:** CRITICAL - Your phone has been forced to 2G with weak encryption. Communications may be intercepted.
+**Privacy Risk:** CRITICAL - Your phone was downgraded to 2G (cipher unknown). On 2G the phone cannot verify the tower and encryption can be weakened or switched off, so calls and texts could be intercepted; whether they were is not measured.
 
 **Actions:**
 1. IMMEDIATELY enable airplane mode
@@ -414,11 +414,11 @@ URGENCY: [level]"""
                 """
 === ENRICHED CELLULAR DATA ===
 IMSI Catcher Score: ${a.imsiCatcherScore}%
-Encryption: ${a.currentEncryption.displayName}
+Radio generation: ${a.currentEncryption.displayName} (cipher not measured)
 Movement: ${a.movementType.displayName} (${String.format("%.0f", a.speedKmh)} km/h)
 Cell Trust: ${a.cellTrustScore}%
 ${if (a.impossibleSpeed) "WARNING: IMPOSSIBLE MOVEMENT DETECTED" else ""}
-${if (a.encryptionDowngraded) "WARNING: ENCRYPTION DOWNGRADED" else ""}
+${if (a.encryptionDowngraded) "WARNING: RADIO GENERATION DOWNGRADED (cipher not measured)" else ""}
 ${if (a.falsePositiveLikelihood > 30f) "WARNING: FP LIKELIHOOD: ${String.format("%.0f", a.falsePositiveLikelihood)}% - MAY BE NORMAL HANDOFF" else ""}
 ${if (a.isLikelyNormalHandoff) "WARNING: LIKELY NORMAL CELL HANDOFF" else ""}
 ${if (a.isLikely5gBeamSteering) "WARNING: LIKELY 5G BEAM STEERING" else ""}"""
@@ -441,23 +441,20 @@ ${if (a.isLikelyIndoorSignalLoss) "WARNING: LIKELY INDOOR SIGNAL ATTENUATION" el
                 val a = data.analysis
                 """
 === ENRICHED ULTRASONIC DATA ===
-Beacon Type: ${a.matchedSource.displayName}
-Category: ${a.sourceCategory.displayName}
+Signal: ${a.signalType.displayName} (measured; not decoded, source not identified)
 Frequency: ${a.frequencyHz} Hz
-Amplitude: ${String.format("%.1f", a.peakAmplitudeDb)} dB peak, ${String.format("%.1f", a.avgAmplitudeDb)} dB avg
-SNR: ${String.format("%.1f", a.snrDb)} dB
-Amplitude Profile: ${a.amplitudeProfile.displayName}
-Frequency Stable: ${if (a.isFrequencyStable) "YES" else "No (${String.format("%.1f", a.frequencyStabilityHz)}Hz drift)"}
-${if (a.hasKnownModulationPattern) "Modulation: ${a.modulationPatternType}" else ""}
-Environment: ${a.environmentalContext.displayName}
-Cross-Location: ${if (a.followingUser) "YES - ${a.locationsDetected} locations" else "No"}
-${if (a.isFollowingAcrossLocations) "WARNING: FOLLOWING ACROSS HOME + OTHER LOCATIONS" else ""}
-Tracking Likelihood: ${String.format("%.0f", a.trackingLikelihood)}%
-Persistence: ${String.format("%.0f", a.persistenceScore * 100)}%
-Duration: ${a.detectionDurationMs / 1000}s, ${a.totalDetectionCount} detections
+Level: ${String.format("%.1f", a.peakAmplitudeDb)} dBFS peak, ${String.format("%.1f", a.avgAmplitudeDb)} dBFS avg
+Above Noise Floor: ${String.format("%.1f", a.snrDb)} dB
+Level Pattern: ${a.amplitudeProfile.displayName}
+Frequency Stable: ${if (a.isFrequencyStable) "YES" else "No (${String.format("%.1f", a.frequencyStabilityHz)}Hz spread)"}
+Modulation Seen: ${a.modulationPatternType ?: "None"}
+Measured On-Time: ${a.measuredActiveMs} ms (longest run ${a.longestBurstMs} ms, duty ${String.format("%.0f", a.dutyCycle * 100)}%)
+Heard At Several Places: ${if (a.followingUser) "YES - ${a.locationsDetected} places" else "No"}
+Beacon Likelihood: ${String.format("%.0f", a.trackingLikelihood)}%
+Duration: ${a.detectionDurationMs / 1000}s, heard in ${a.totalDetectionCount} scans
 ${if (a.falsePositiveLikelihood > 30f) "WARNING: FP LIKELIHOOD: ${String.format("%.0f", a.falsePositiveLikelihood)}% - MAY BE NOISE" else ""}
-${if (a.isLikelyAmbientNoise) "WARNING: LIKELY AMBIENT NOISE (${a.concurrentBeaconCount} concurrent beacons)" else ""}
-${if (a.isLikelyDeviceArtifact) "WARNING: LIKELY DEVICE ARTIFACT" else ""}"""
+${if (a.isLikelyAmbientNoise) "WARNING: WIDEBAND ENERGY WITHOUT A DISTINCT TONE (LIKELY NOISE)" else ""}
+${if (a.isLikelyDeviceArtifact) "NOTE: STEADY UNMODULATED TONE (ALSO PRODUCED BY ELECTRONICS)" else ""}"""
             }
             is EnrichedDetectorData.WifiFollowing -> {
                 val a = data.analysis
@@ -468,7 +465,7 @@ Sightings: ${a.sightingCount} times at ${a.distinctLocations} locations
 Path Correlation: ${String.format("%.0f", a.pathCorrelation * 100)}%
 ${if (a.vehicleMounted) "WARNING: VEHICLE MOUNTED DEVICE" else ""}
 ${if (a.possibleFootSurveillance) "WARNING: POSSIBLE FOOT SURVEILLANCE" else ""}
-${if (a.leadsUser) "WARNING: NETWORK LEADS USER (arrives before you)" else ""}
+${if (a.reappearedElsewhere) "WARNING: NETWORK REAPPEARED AT A DIFFERENT PLACE (a fixed access point cannot)" else ""}
 ${if (a.falsePositiveLikelihood > 30f) "WARNING: FP LIKELIHOOD: ${String.format("%.0f", a.falsePositiveLikelihood)}% - MAY BE COINCIDENCE" else ""}
 ${if (a.isLikelyNeighborNetwork) "WARNING: LIKELY NEIGHBOR/BUSINESS WIFI" else ""}
 ${if (a.isLikelyCommuterDevice) "WARNING: LIKELY COMMUTER ON SAME ROUTE" else ""}"""
@@ -480,13 +477,9 @@ Detector Type: ${data.detectorType}
 Timestamp: ${formatTimestamp(data.timestamp)}
 Provider: ${data.metadata["provider"] ?: "Unknown"}
 Anomaly: ${data.metadata["anomalyType"] ?: "Unknown"} (${data.metadata["anomalySeverity"] ?: "Unknown"})
-${data.metadata["satelliteId"]?.let { "Satellite ID: $it" } ?: ""}
 ${data.signalCharacteristics.entries.joinToString("\n") { "${it.key}: ${it.value}" }}
-${data.metadata["hasTerrestrialCoverage"]?.let { "Terrestrial Coverage: $it" } ?: ""}
-${data.metadata["isUrbanArea"]?.let { "Urban Area: $it" } ?: ""}
-${data.metadata["recentHandoffCount"]?.let { "Recent Handoffs: $it" } ?: ""}
-${if (data.riskIndicators.isNotEmpty()) "WARNING: RISK INDICATORS: ${data.riskIndicators.joinToString(", ")}" else ""}
-NOTE: T-Mobile Starlink and Skylo are legitimate NTN services
+${if (data.riskIndicators.isNotEmpty()) "INDICATORS: ${data.riskIndicators.joinToString("; ")}" else ""}
+NOTE: T-Mobile Starlink and Skylo are legitimate NTN services. Link timing, orbit and encryption are not measured.
 ${data.metadata.entries.joinToString("\n") { "${it.key}: ${it.value}" }}"""
             }
             is EnrichedDetectorData.RfEnvironment -> {
@@ -593,9 +586,9 @@ ${when (a.type) {
         "Used by law enforcement for target confirmation."
     com.flockyou.shannon.ShannonAnomalyType.FORCED_2G ->
         "DOWNGRADE ATTACK: The network sent an RRC redirect forcing the device from " +
-        "${a.details["sourceRat"] ?: "LTE/5G"} to 2G (GSM). 2G has weaker encryption (A5/1, easily " +
-        "broken) or no encryption (A5/0). This is a common IMSI catcher tactic to enable " +
-        "traffic interception."
+        "${a.details["sourceRat"] ?: "LTE/5G"} to 2G (GSM). On 2G the phone cannot verify the tower and the " +
+        "encryption is weak or can be switched off; which cipher was used after the redirect " +
+        "was not measured. This is a common IMSI catcher tactic to enable traffic interception."
     com.flockyou.shannon.ShannonAnomalyType.LEGACY_PRIORITY ->
         "DOWNGRADE BY BROADCAST: The 4G cell's system information gives ${a.details["targetRat"] ?: "2G/3G"} " +
         "reselection priority ${a.details["legacyPriority"] ?: "?"}, not below its own " +

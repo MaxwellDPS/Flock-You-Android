@@ -88,7 +88,7 @@ fun sensorBlurb(id: String): String = when (id) {
     ProtectionSensors.CELLULAR -> "Fake cell towers, 2G downgrades"
     ProtectionSensors.SATELLITE -> "Unexpected satellite handoffs"
     ProtectionSensors.ULTRASONIC -> "Inaudible ad beacons · uses microphone"
-    ProtectionSensors.GNSS -> "GPS spoofing and jamming · noisy in cities"
-    ProtectionSensors.RF -> "Jammers, drones, hidden transmitters · needs Flipper Zero or system access"
+    ProtectionSensors.GNSS -> "GPS spoofing and jamming · keeps GPS on (battery) · noisy in cities"
+    ProtectionSensors.RF -> "Jamming and drone WiFi inferred from WiFi scans · sub-GHz needs a Flipper Zero"
     else -> ""
 }

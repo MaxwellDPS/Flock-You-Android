@@ -23,8 +23,7 @@ flowchart TB
     end
 
     subgraph Processing["Processing Layer"]
-        Handlers[Detection Handlers]
-        Registry[Detection Registry]
+        Handlers[Detection Handlers and Monitors]
         Scoring[Threat Scoring Engine]
         LLM[On-Device LLM Analysis]
     end
@@ -40,10 +39,9 @@ flowchart TB
     Audio --> Handlers
     RF --> Handlers
 
-    Handlers --> Registry
-    Registry --> Scoring
-    Scoring --> LLM
-    LLM --> Alert
+    Handlers --> Scoring
+    Scoring --> Alert
+    Scoring -.-> |optional| LLM
 
     style Sensors fill:#1a1a2e,stroke:#00d4ff,color:#fff
     style Processing fill:#16213e,stroke:#e94560,color:#fff
@@ -81,7 +79,7 @@ mindmap
                 StingRay
                 Hailstorm
             Cell Anomalies
-                Encryption Downgrade
+                2G Downgrade
                 Rapid Switching
         GNSS
             Spoofing
@@ -89,11 +87,11 @@ mindmap
             Signal Manipulation
         AUDIO
             Ultrasonic Beacons
-                SilverPush
-                Alphonso
-            Retail Tracking
+                Coded Signals
+                Repeating Beacons
+            Microphone Jammers
         RF
-            Hidden Bugs
+            Sub-GHz Transmitters
             Drones/UAV
             RF Jammers
         SATELLITE
@@ -252,7 +250,7 @@ flowchart TD
         subgraph RFDevices["RF Devices"]
             Jammer[RF Jammers]
             Drone[Drones/UAV]
-            Bug[Hidden Bugs]
+            Bug[Sub-GHz Transmitters]
         end
     end
 
@@ -344,13 +342,13 @@ Flock-You is an open-source surveillance detection application that empowers ind
 
 Flock-You provides comprehensive detection across seven protocols, grouped here into eight categories:
 
-- **Cellular Surveillance**: IMSI catchers (StingRay/Hailstorm), cell site simulators, encryption downgrades
+- **Cellular Surveillance**: IMSI catchers (StingRay/Hailstorm), cell site simulators, downgrades to 2G
 - **GNSS/GPS Attacks**: GPS spoofing, jamming, signal manipulation
 - **Bluetooth Trackers**: AirTags, Tile, SmartTags, unknown trackers following you
 - **WiFi Surveillance**: Flock Safety ALPR cameras, rogue access points, hidden cameras, evil twin attacks
-- **Ultrasonic Tracking**: Cross-device tracking beacons (SilverPush, Alphonso)
+- **Ultrasonic Tracking**: Inaudible beacon carriers (17.5-22 kHz) described by measured traits, microphone jammers
 - **Satellite Anomalies**: Suspicious NTN connections, forced satellite handoffs
-- **RF Surveillance**: Jammers, drones, hidden transmitters
+- **RF Surveillance**: Jammers, drones, sub-GHz transmitters (Flipper Zero), vehicle tyre sensors
 - **Hacking Tools**: Flipper Zero, WiFi Pineapple, Hak5 devices
 
 ### Privacy-First Design Principles
@@ -378,13 +376,13 @@ Quick reference table for all detection categories:
 
 | Category | Threats Detected | Protocol | Documentation |
 |----------|------------------|----------|---------------|
-| **Cellular** | IMSI catchers, cell anomalies, encryption downgrades | CELLULAR | [CELLULAR_IMSI_DETECTION.md](CELLULAR_IMSI_DETECTION.md) |
+| **Cellular** | IMSI catchers, cell anomalies, downgrades to 2G | CELLULAR | [CELLULAR_IMSI_DETECTION.md](CELLULAR_IMSI_DETECTION.md) |
 | **GNSS** | GPS spoofing, jamming, signal manipulation | GNSS | [GNSS_SPOOFING_DETECTION.md](GNSS_SPOOFING_DETECTION.md) |
 | **BLE** | AirTags, Tile, SmartTags, unknown trackers | BLUETOOTH_LE | [BLE_TRACKER_DETECTION.md](BLE_TRACKER_DETECTION.md) |
 | **WiFi** | ALPR cameras, rogue APs, hidden cameras, evil twins | WIFI | [WIFI_SURVEILLANCE_DETECTION.md](WIFI_SURVEILLANCE_DETECTION.md) |
-| **Ultrasonic** | Cross-device tracking beacons | AUDIO | [ULTRASONIC_TRACKING_DETECTION.md](ULTRASONIC_TRACKING_DETECTION.md) |
+| **Ultrasonic** | Inaudible beacon carriers, microphone jammers | AUDIO | [ULTRASONIC_TRACKING_DETECTION.md](ULTRASONIC_TRACKING_DETECTION.md) |
 | **Satellite** | NTN anomalies, forced handoffs | SATELLITE | [SATELLITE_NTN_DETECTION.md](SATELLITE_NTN_DETECTION.md) |
-| **RF** | Jammers, drones, hidden transmitters | RF | [RF_SURVEILLANCE_DETECTION.md](RF_SURVEILLANCE_DETECTION.md) |
+| **RF** | Jammers, drones, sub-GHz transmitters | RF | [RF_SURVEILLANCE_DETECTION.md](RF_SURVEILLANCE_DETECTION.md) |
 | **Hacking Tools** | Flipper Zero, WiFi Pineapple, Hak5 devices | BLUETOOTH_LE/WIFI | [FLIPPER_HACKING_TOOL_DETECTION.md](FLIPPER_HACKING_TOOL_DETECTION.md) |
 
 ---
@@ -398,7 +396,7 @@ Flock-You uses a five-tier threat severity system based on enterprise-grade thre
 **What it means:** Confirmed active threat requiring immediate attention.
 
 **Example threats:**
-- Active IMSI catcher with encryption downgrade detected
+- Likely IMSI catcher: downgrade to 2G backed by a further indicator (very strong signal, test-equipment cell identity, impossible movement)
 - Confirmed GPS spoofing attack in progress
 - Forensic device (Cellebrite/GrayKey) nearby attempting extraction
 - Unknown tracker following you for extended period
@@ -410,7 +408,7 @@ Flock-You uses a five-tier threat severity system based on enterprise-grade thre
 **What it means:** High probability threat that should be investigated immediately.
 
 **Example threats:**
-- Encryption downgrade to 2G detected (strong IMSI catcher indicator)
+- Downgrade to 2G onto an unknown cell while standing still (cipher unknown; an IMSI catcher indicator)
 - Tracker detected at multiple locations you visited
 - Evil twin WiFi attack detected
 - Flipper Zero BLE spam attack in progress
@@ -474,32 +472,32 @@ Flock-You monitors seven distinct detection protocols:
 ### CELLULAR
 - **Display Name:** Cellular
 - **Icon:** Phone
-- **Detects:** IMSI catchers (StingRay/Hailstorm), cell site simulators, encryption downgrades
-- **Detection Methods:** Network parameter analysis, cell tower tracking, encryption monitoring
+- **Detects:** IMSI catchers (StingRay/Hailstorm), cell site simulators, downgrades to 2G
+- **Detection Methods:** Network parameter analysis, cell tower tracking, network type changes (the cipher is only known on modem-level builds)
 
 ### GNSS
 - **Display Name:** GNSS/GPS
 - **Icon:** Satellite
 - **Detects:** GPS spoofing, jamming, signal manipulation, constellation anomalies
-- **Detection Methods:** Signal strength analysis, geometry validation, timing verification
+- **Detection Methods:** Signal strength (C/N0) analysis, geometry validation, raw measurement consistency, passive cross-check against the network-derived position
 
 ### AUDIO
 - **Display Name:** Audio/Ultrasonic
 - **Icon:** Speaker
-- **Detects:** Cross-device tracking beacons (SilverPush, Alphonso), retail beacons
-- **Detection Methods:** Frequency spectrum analysis (17.5-22 kHz), pattern matching
+- **Detects:** Inaudible beacon carriers (coded, repeating, continuous, following), microphone jammers; no vendor identification
+- **Detection Methods:** Frequency spectrum analysis (17.5-22 kHz, 48 kHz capture with 44.1 kHz fallback), measured signal traits
 
 ### RF
 - **Display Name:** RF Analysis
 - **Icon:** Radio
-- **Detects:** RF jammers, drones, hidden transmitters, spectrum anomalies
-- **Detection Methods:** Signal analysis, pattern recognition, interference detection
+- **Detects:** RF jammers, drones, sub-GHz transmitters and their following, vehicle tyre sensors
+- **Detection Methods:** Inference from WiFi scans (no spectrum view), decoded Flipper Zero sub-GHz receptions, sub-GHz noise-floor jamming
 
 ### SATELLITE
 - **Display Name:** Satellite
 - **Icon:** Satellite dish
-- **Detects:** Suspicious NTN connections, forced satellite handoffs, timing anomalies
-- **Detection Methods:** Connection monitoring, timing analysis, network parameter validation
+- **Detects:** Suspicious NTN connections, forced satellite handoffs, satellite use despite strong terrestrial coverage
+- **Detection Methods:** Connection monitoring across all SIMs, network parameter validation (no link timing is measured)
 
 ---
 
@@ -541,7 +539,7 @@ When Flock-You detects a surveillance device, you receive a notification contain
 
 **Take Action When:**
 - Same tracker appears at multiple unrelated locations
-- Encryption downgrade occurs (2G forced)
+- Phone is downgraded to 2G without moving
 - Multiple high-severity alerts in quick succession
 - You are in a sensitive situation (protest, meeting, border crossing)
 - GPS spoofing detected while navigating
@@ -558,19 +556,16 @@ When Flock-You detects a surveillance device, you receive a notification contain
 
 ### Detection Handler Pattern
 
-Flock-You uses a modular handler architecture where each detection protocol has a dedicated handler class in `detection/handler/`. The BLE, WiFi, cellular and satellite classes are called by the scanning service and do detection work. The GNSS, ultrasonic and RF handler classes are not on the live path (nothing in production calls their analysis): those detections are produced by the monitors `monitoring/GnssSatelliteMonitor.kt`, `service/UltrasonicDetector.kt` and `service/RfSignalAnalyzer.kt`.
+Four protocols have a dedicated handler class in `detection/handler/`, called by the scanning service and its monitors. The other three protocols have no handler class: their detections are produced by monitors (GNSS: `monitoring/GnssSatelliteMonitor.kt` with the pure rule objects in `detection/gnss/`; ultrasonic: `service/UltrasonicDetector.kt`; RF: `service/RfSignalAnalyzer.kt` for inference from WiFi scans, and Flipper Zero sub-GHz / IR receptions through `service/FlipperIngest.kt`).
 
 ```
 BleDetectionHandler        (BLUETOOTH_LE)
 WifiDetectionHandler       (WIFI)
 CellularDetectionHandler   (CELLULAR)
-GnssDetectionHandler       (GNSS)       - not on the live path
-UltrasonicDetectionHandler (AUDIO)      - not on the live path
-RfDetectionHandler         (RF)         - not on the live path
 SatelliteDetectionHandler  (SATELLITE)
 ```
 
-For lookup by protocol or device type, each protocol also has a registry adapter that implements the common `DetectionHandler<T : DetectionContext>` interface (`RegistryHandlerAdapters.kt`):
+For lookup by protocol or device type, each protocol also has a registry adapter that implements the common `DetectionHandler<T : DetectionContext>` interface (`RegistryHandlerAdapters.kt`). The adapters declare supported device types and methods; only `WifiRegistryHandler.analyze()` does any work (it forwards to `WifiDetectionHandler`), the others return null. The GNSS, ultrasonic and RF adapters wrap no handler:
 
 ```
 DetectionHandler<T : DetectionContext>
@@ -589,7 +584,7 @@ DetectionHandler<T : DetectionContext>
 The `DetectionHandler<T>` interface declares:
 - `analyze(context: T)`: Process detection context and return results
 - `getDeviceProfile(deviceType)`: Retrieve device metadata
-- `generatePrompt(detection)`: Create prompts for LLM analysis
+- `generatePrompt(detection)`: A generic default in `BaseDetectionHandler`; no handler overrides it and nothing in production calls it (LLM prompts come from the templates in `ai/`)
 - `matchesPattern(scanResult)`: Pattern matching for initial detection
 - `getThresholds()`: Current detection thresholds
 
@@ -660,7 +655,7 @@ The `DetectionRegistry` is a lookup service over the registry adapters (scan res
 
 Optional local LLM integration for enhanced analysis:
 
-- **Prompt Generation**: Handlers generate structured prompts with detection context
+- **Prompt Generation**: Prompt templates in `ai/` (`PromptTemplates.kt`, `EnrichedPromptTemplates.kt`, `CompactPromptTemplates.kt`, `BatchPromptTemplates.kt`) build structured prompts from the detection and the detector's enriched data
 - **Local Processing**: LLM runs on-device (no cloud)
 - **Confidence Enhancement**: AI analysis can boost or reduce threat confidence
 - **False Positive Scoring**: Analysis assigns a false-positive score (`fpScore`, 0.0-1.0) to a detection
@@ -679,7 +674,7 @@ Where:
 - **impact_factor** (0.5-2.0): Potential harm if threat is real
 - **confidence** (0.1-1.0): Detection quality adjustments, starting from 0.5
 
-**This formula is not how stored scores are computed.** `ThreatScoring.calculateThreat`, which implements it, has no production caller. Each protocol sets its own score and level (a per-pattern constant for BLE / WiFi signature matches, the IMSI-catcher score for cellular, the confidence mapped to 95 / 75 / 50 / 25 for GNSS, the anomaly type's base score with the monitor's confidence as level for WiFi, RF and ultrasonic anomalies, a severity base plus context bonuses for satellite). A detection's threat level is authoritative: its stored score is kept inside the score band of its level (`ThreatScoring.reconcile`). Impact factors are used by the alert policy (loud or quiet alert) and the score breakdown in the UI. See [THREAT_SCORING_FRAMEWORK.md](THREAT_SCORING_FRAMEWORK.md) for which parts of the framework the live pipeline uses.
+**This formula is not how stored scores are computed.** `ThreatScoring.calculateThreat`, which implements it, has no production caller. Each protocol sets its own score and level (a per-pattern constant for BLE / WiFi signature matches, the IMSI-catcher score for cellular (with the downgrade and corroboration floors of `service/CellularScoring.kt`), the confidence mapped to 95 / 75 / 50 / 25 for GNSS, the anomaly type's base score with the monitor's confidence as level for WiFi, RF and ultrasonic anomalies, a severity base plus context bonuses for satellite). A detection's threat level is authoritative: its stored score is kept inside the score band of its level (`ThreatScoring.reconcile`). Impact factors are used by the alert policy (loud or quiet alert) and the score breakdown in the UI. See [THREAT_SCORING_FRAMEWORK.md](THREAT_SCORING_FRAMEWORK.md) for which parts of the framework the live pipeline uses.
 
 Confidence adjustments include:
 - `+0.3` for cross-protocol correlation
@@ -763,6 +758,7 @@ Device types by category. The complete list is the `DeviceType` enum in `data/mo
 | Device Type | Display Name | Description |
 |-------------|--------------|-------------|
 | `AIRTAG` | Apple AirTag | Apple's Bluetooth tracker |
+| `APPLE_FIND_MY_DEVICE` | Apple Find My Network Device | Find My device that is not an AirTag: AirPods, third-party Find My tag, offline iPhone / iPad / Mac / Watch |
 | `TILE_TRACKER` | Tile Tracker | Tile brand Bluetooth tracker |
 | `SAMSUNG_SMARTTAG` | Samsung SmartTag | Samsung Galaxy SmartTag tracker |
 | `GENERIC_BLE_TRACKER` | BLE Tracker | Unknown Bluetooth tracker |
@@ -776,7 +772,8 @@ Device types by category. The complete list is the `DeviceType` enum in `data/mo
 |-------------|--------------|-------------|
 | `RAVEN_GUNSHOT_DETECTOR` | Raven Gunshot Detector | Audio surveillance for gunshots |
 | `SHOTSPOTTER` | ShotSpotter Sensor | Acoustic gunshot detection system |
-| `ULTRASONIC_BEACON` | Ultrasonic Beacon | Cross-device audio tracking beacon |
+| `ULTRASONIC_BEACON` | Ultrasonic Beacon | Inaudible beacon carrier (17.5-22 kHz); the source is not identified |
+| `ULTRASONIC_JAMMER` | Ultrasonic Microphone Jammer | Ultrasonic recording blocker |
 
 ### Network Attack Devices
 
@@ -811,7 +808,11 @@ Device types by category. The complete list is the `DeviceType` enum in `data/mo
 | `DRONE` | Drone/UAV | Unmanned aerial vehicle |
 | `GNSS_SPOOFER` | GNSS Spoofer | GPS spoofing transmitter |
 | `GNSS_JAMMER` | GNSS Jammer | GPS signal jammer |
-| `HIDDEN_TRANSMITTER` | Hidden Transmitter | Covert RF bug |
+| `RF_INTERFERENCE` | RF Interference | Sustained shift of the WiFi signal environment |
+| `RF_ANOMALY` | RF Anomaly | Unusual share of hidden WiFi networks |
+| `SURVEILLANCE_INFRASTRUCTURE` | Surveillance Infrastructure | Cluster of surveillance-camera WiFi networks |
+
+`HIDDEN_TRANSMITTER` is in the enum but no detector assigns it.
 
 ### Smart Home and IoT
 
@@ -850,7 +851,8 @@ Main detection methods by protocol. The complete list is the `DetectionMethod` e
 | `SSID_PATTERN` | SSID Match | Device identified by WiFi network name pattern |
 | `MAC_PREFIX` | MAC Address | Device identified by manufacturer OUI prefix |
 | `WIFI_EVIL_TWIN` | Evil Twin AP | Same SSID broadcast from multiple different MAC addresses |
-| `WIFI_DEAUTH_ATTACK` | Deauth Attack | Rapid WiFi disconnections indicating deauth flood |
+| `WIFI_DEAUTH_ATTACK` | Deauth Attack | Deauthentication frames counted in raw frames (monitor mode, ESP32 sniffer board or Flipper Zero WIPS) |
+| `WIFI_FORCED_DISCONNECT` | Forced WiFi Disconnect | The phone was dropped from its WiFi network several times within a minute, or dropped and then rejoined the same name on another access point or with weaker security (no frames seen) |
 | `WIFI_HIDDEN_CAMERA` | Hidden Camera | WiFi network matching hidden camera patterns |
 | `WIFI_ROGUE_AP` | Rogue AP | Suspicious or unauthorized access point |
 | `WIFI_KARMA_ATTACK` | Karma Attack | AP responding to all probe requests |
@@ -875,19 +877,24 @@ Main detection methods by protocol. The complete list is the `DetectionMethod` e
 | `AIRTAG_DETECTED` | AirTag Detected | Apple AirTag tracker detected via BLE |
 | `TILE_DETECTED` | Tile Detected | Tile tracker detected via BLE |
 | `SMARTTAG_DETECTED` | SmartTag Detected | Samsung SmartTag tracker detected via BLE |
-| `UNKNOWN_TRACKER` | Unknown Tracker | Unknown BLE tracker following pattern |
+| `UNKNOWN_TRACKER` | Other Tracker | Location tracker other than an AirTag, Tile or SmartTag: Find My accessory or AirPods, Find My Device network device, or an unwanted-tracking standard advertisement |
 | `TRACKER_FOLLOWING` | Tracker Following | Tracker device detected at multiple locations |
+| `RETAIL_BEACON_DETECTED` | Proximity Beacon | iBeacon or Eddystone proximity beacon frame |
 
 ### Cellular Detection Methods
 
 | Method | Display Name | Description |
 |--------|--------------|-------------|
-| `CELL_ENCRYPTION_DOWNGRADE` | Encryption Downgrade | Network forced from 4G/5G to 2G with weak encryption |
+| `CELL_ENCRYPTION_DOWNGRADE` | Downgrade to 2G | Phone dropped from 3G/4G/5G to 2G (cipher unknown) |
 | `CELL_SUSPICIOUS_NETWORK` | Suspicious Network | Connected to test/invalid MCC-MNC identifier |
 | `CELL_TOWER_CHANGE` | Unexpected Cell Change | Cell tower changed without user movement |
 | `CELL_RAPID_SWITCHING` | Rapid Cell Switching | Phone switching towers abnormally fast |
 | `CELL_SIGNAL_ANOMALY` | Signal Anomaly | Sudden unexplained signal strength change |
 | `CELL_LAC_TAC_ANOMALY` | Location Area Anomaly | LAC/TAC changed unexpectedly |
+| `CELL_NEIGHBOUR_COLLAPSE` | Neighbour Cells Disappeared | Phone stopped seeing neighbour cells while its serving cell is strong |
+| `CELL_TIMING_ADVANCE_NEAR_ZERO` | Cell Unusually Close | Strong serving cell not yet trusted reports a distance near zero |
+| `CELL_NEIGHBOURHOOD_ANOMALY` | Cell Does Not Fit This Place | Serving cell does not match the cells this phone recorded at this place |
+| `CELL_TIMING_ADVANCE_MISMATCH` | Cell Distance Changed | Serving cell's timing advance is far from its earlier readings at this spot |
 
 The enum also has modem-reported methods (`CELL_MODEM_NULL_CIPHER`, `CELL_IDENTIFIER_DISCLOSURE`, `CELL_REGISTRATION_REJECT`, `CELL_BARRING_ANOMALY`, `CELL_NETWORK_SCAN_FINDING`, `CELL_FAKE_EMERGENCY_ALERT`) and Shannon modem methods (`SDM_*`); see [CELLULAR_IMSI_DETECTION.md](CELLULAR_IMSI_DETECTION.md).
 
@@ -895,7 +902,7 @@ The enum also has modem-reported methods (`CELL_MODEM_NULL_CIPHER`, `CELL_IDENTI
 
 | Method | Display Name | Description |
 |--------|--------------|-------------|
-| `GNSS_SPOOFING` | GNSS Spoofing | Fake satellite signals detected |
+| `GNSS_SPOOFING` | GNSS Spoofing | Fake satellite signals detected - position may be manipulated |
 | `GNSS_JAMMING` | GNSS Jamming | Satellite signals being blocked or degraded |
 | `GNSS_SIGNAL_ANOMALY` | GNSS Signal Anomaly | Unusual satellite signal characteristics |
 | `GNSS_GEOMETRY_ANOMALY` | GNSS Geometry Anomaly | Impossible satellite positions detected |
@@ -903,52 +910,69 @@ The enum also has modem-reported methods (`CELL_MODEM_NULL_CIPHER`, `CELL_IDENTI
 | `GNSS_SIGNAL_LOSS` | GNSS Signal Loss | Sudden loss of satellite signals |
 | `GNSS_MULTIPATH` | GNSS Multipath | Severe signal reflection interference |
 | `GNSS_CONSTELLATION_ANOMALY` | Constellation Anomaly | Unexpected satellite constellation behavior |
+| `GNSS_POSITION_JUMP` | GNSS Position Jump | GNSS position or speed changed faster than physically possible |
+| `GNSS_POSITION_MISMATCH` | GNSS Position Mismatch | Satellite position keeps disagreeing with the position derived from cell towers and Wi-Fi |
+| `GNSS_MEASUREMENT_INCONSISTENCY` | GNSS Measurement Inconsistency | Raw satellite measurements disagree with each other (Doppler common to all satellites, or code against carrier) |
+| `GNSS_DUAL_BAND_MISMATCH` | GNSS Frequency Bands Disagree | Satellites strong on L1 are missing or out of step on their second frequency |
+| `GNSS_ALTITUDE_MISMATCH` | GNSS Altitude Mismatch | Satellite altitude changed without the pressure sensor seeing it |
 
 ### Ultrasonic Detection Methods
 
 | Method | Display Name | Description |
 |--------|--------------|-------------|
-| `ULTRASONIC_TRACKING_BEACON` | Tracking Beacon | Ultrasonic beacon for cross-device tracking |
-| `ULTRASONIC_AD_BEACON` | Ad Beacon | Advertising/TV tracking ultrasonic signal |
-| `ULTRASONIC_RETAIL_BEACON` | Retail Beacon | Retail location tracking ultrasonic |
-| `ULTRASONIC_CROSS_DEVICE` | Cross-Device Tracking | Signal linking multiple devices |
-| `ULTRASONIC_CONTINUOUS` | Continuous Ultrasonic | Persistent ultrasonic transmission |
-| `ULTRASONIC_UNKNOWN` | Unknown Ultrasonic | Unidentified ultrasonic source |
+| `ULTRASONIC_TRACKING_BEACON` | Coded Ultrasonic Signal | Several inaudible tones that alternate, sweep or sound together |
+| `ULTRASONIC_AD_BEACON` | Short Ultrasonic Burst | Inaudible burst of a few seconds that started and stopped by itself |
+| `ULTRASONIC_RETAIL_BEACON` | Repeating Ultrasonic Beacon | Inaudible carrier that pulses or keeps returning |
+| `ULTRASONIC_CROSS_DEVICE` | Ultrasonic Source Following | Same inaudible carrier heard at several separate places |
+| `ULTRASONIC_CONTINUOUS` | Continuous Ultrasonic | Steady inaudible tone present for five minutes or more |
+| `ULTRASONIC_UNKNOWN` | Near-Ultrasonic Carrier | Inaudible tone above the noise floor, source not identified |
+| `ULTRASONIC_MIC_JAMMER` | Possible Microphone Jammer | Strong energy filling the top of the microphone's range in several scans, the pattern of an ultrasonic recording blocker |
+
+The method names describe measured traits of the signal; the app does not identify the vendor or product behind a carrier.
 
 ### Satellite Detection Methods
 
 | Method | Display Name | Description |
 |--------|--------------|-------------|
-| `SAT_UNEXPECTED_CONNECTION` | Unexpected Satellite | Satellite connection when terrestrial available |
-| `SAT_FORCED_HANDOFF` | Forced Satellite Handoff | Rapid or suspicious handoff to satellite |
-| `SAT_SUSPICIOUS_NTN` | Suspicious NTN | Unusual NTN parameters suggesting spoofing |
-| `SAT_TIMING_ANOMALY` | Satellite Timing Anomaly | NTN timing doesn't match claimed orbit |
-| `SAT_DOWNGRADE` | Downgrade to Satellite | Forced from better tech to satellite |
+| `SAT_UNEXPECTED_CONNECTION` | Unexpected Satellite | Switched to satellite shortly after a usable terrestrial signal |
+| `SAT_FORCED_HANDOFF` | Rapid Satellite Switching | Repeated switches to satellite in a short time |
+| `SAT_SUSPICIOUS_NTN` | Suspicious Satellite Network | Satellite network that is unidentified or on a terrestrial frequency |
+| `SAT_DOWNGRADE` | Satellite Despite Strong Coverage | Switched to satellite out of steady, strong terrestrial coverage |
+| `SAT_FORCED_FALLBACK` | Forced to Satellite | Switched to satellite together with other detectors' evidence that terrestrial service was disrupted |
+
+`SAT_TIMING_ANOMALY` is no longer produced (Android exposes no NTN link timing); it stays in the enum for rows stored by older versions.
 
 ### RF and Drone Detection Methods
 
 | Method | Display Name | Description |
 |--------|--------------|-------------|
-| `RF_JAMMER` | RF Jammer | Sudden drop in all wireless signals indicating jamming |
-| `RF_DRONE` | Drone Detected | Drone WiFi signal detected nearby |
+| `RF_JAMMER` | RF Jammer | Radio jamming indicator: a held sub-GHz carrier (Flipper Zero), jamming reported by a sniffer board, or nearby WiFi networks weakening together |
+| `RF_DRONE` | Drone WiFi | WiFi network of a drone maker (name or maker address) seen nearby |
 | `DRONE_REMOTE_ID` | Drone Remote ID | Drone identified by its ASTM F3411 Remote ID broadcast (Bluetooth / WiFi) |
 | `DRONE_INTERCEPT` | Drone Approaching | Remote ID drone on a closing course towards your position |
 | `DRONE_CIRCLING` | Drone Circling | Remote ID drone orbiting your position |
 | `DRONE_FOLLOWING` | Drone Following | Remote ID drone keeping station on you while you move |
-| `RF_HIDDEN_TRANSMITTER` | Hidden Transmitter | Possible covert RF transmission detected |
-| `RF_SPECTRUM_ANOMALY` | Spectrum Anomaly | Unusual RF spectrum activity |
+| `RF_SURVEILLANCE_AREA` | Camera WiFi Cluster | Several WiFi networks with surveillance-camera maker addresses in one scan |
+| `RF_UNUSUAL_ACTIVITY` | Many Hidden WiFi Networks | Unusual share of hidden WiFi networks in the scans |
+| `RF_INTERFERENCE` | WiFi Environment Change | Sustained shift of the average WiFi signal strength |
+| `RF_SUBGHZ_SIGNAL` | Sub-GHz Signal | Sub-GHz transmission received by the Flipper Zero |
+| `RF_SUBGHZ_REPLAY` | Sub-GHz Code Repeated | The same decoded sub-GHz code arrived in several separate transmissions within a minute |
+| `RF_SUBGHZ_FOLLOWING` | Sub-GHz Transmitter Following | The same decoded sub-GHz transmitter (remote, sensor) was received at three or more of your places |
+| `IR_SIGNAL` | Infrared Signal | Infrared remote-control signal decoded by the Flipper Zero |
 | `RF_TPMS_FOLLOWING` | Vehicle Following (TPMS) | Same tyre pressure sensor ID seen at several places along your route |
 | `RF_TPMS_SIGHTING` | Tyre Sensor Sighting | Tyre pressure sensor of a nearby vehicle received |
+
+The app has no spectrum view. `RF_DRONE`, `RF_SURVEILLANCE_AREA`, `RF_UNUSUAL_ACTIVITY`, `RF_INTERFERENCE` and the WiFi form of `RF_JAMMER` are inferred from the phone's WiFi scans (`service/RfSignalAnalyzer.kt`); the sub-GHz and IR methods come from decoded Flipper Zero receptions, which enter through the scanning service (`service/FlipperIngest.kt`). `RF_SPECTRUM_ANOMALY` and `RF_HIDDEN_TRANSMITTER` are no longer produced; they stay in the enum for stored rows.
 
 ### Hacking Tool Detection Methods
 
 | Method | Display Name | Description |
 |--------|--------------|-------------|
-| `FLIPPER_ZERO_DETECTED` | Flipper Zero | Flipper Zero multi-tool detected via BLE |
 | `FLIPPER_BLE_SPAM` | Flipper BLE Spam | Flipper Zero BLE spam attack detected |
 | `FLIPPER_FAST_PAIR_SPAM` | Fast Pair Spam | Android Fast Pair spam attack detected |
 | `FLIPPER_APPLE_SPAM` | Apple BLE Spam | Apple device impersonation spam attack detected |
-| `HACKING_TOOL_DETECTED` | Hacking Tool | Security testing/hacking tool detected |
+
+A Flipper Zero or other hacking tool found by its signature is stored with the method that matched (`BLE_DEVICE_NAME`, `MAC_PREFIX`, `SSID_PATTERN`); `FLIPPER_ZERO_DETECTED` and `HACKING_TOOL_DETECTED` are assigned by no detector.
 
 ---
 
@@ -983,6 +1007,8 @@ All the following data is stored locally and never transmitted:
 |-----------|---------|------------|
 | Detection history (including detection locations) | Room database | SQLCipher |
 | Cell tower history (seen and trusted cells, cellular events) | Room database | SQLCipher |
+| Tracker sightings (address, time, signal, your position; for following detection) | Room database (`tracker_sightings`) | SQLCipher |
+| WiFi access point places (one row per access point and place you were; for following detection) | Room database (`wifi_place_sightings`) | SQLCipher |
 | User preferences | Jetpack DataStore (preferences), app-private storage | Most sensitive fields only (duress PIN hash and salt, danger-zone coordinates): Android Keystore AES-GCM key |
 
 **Database Encryption:** SQLCipher with a random 32-byte passphrase. The passphrase is stored encrypted with an AES-256-GCM key held in the Android Keystore.
@@ -1075,10 +1101,14 @@ If you are concerned about being tracked or surveilled, these organizations can 
 | BleDetectionHandler.kt | `detection/handler/` | Bluetooth LE detection |
 | WifiDetectionHandler.kt | `detection/handler/` | WiFi detection |
 | CellularDetectionHandler.kt | `detection/handler/` | Cellular/IMSI detection |
-| GnssDetectionHandler.kt | `detection/handler/` | GNSS/GPS handler (not on the live path; live detection is `monitoring/GnssSatelliteMonitor.kt`) |
-| UltrasonicDetectionHandler.kt | `detection/handler/` | Ultrasonic handler (not on the live path; live detection is `service/UltrasonicDetector.kt`) |
-| RfDetectionHandler.kt | `detection/handler/` | RF handler (not on the live path; live detection is `service/RfSignalAnalyzer.kt`) |
 | SatelliteDetectionHandler.kt | `detection/handler/` | Satellite detection |
+| GnssSatelliteMonitor.kt | `monitoring/` | GNSS spoofing/jamming detection (rule objects in `detection/gnss/`) |
+| SatelliteMonitor.kt, SatelliteDetermination.kt | `monitoring/` | Satellite/NTN connection monitoring, one evaluation over all SIMs |
+| CellularMonitor.kt, CellularScoring.kt | `service/` | Cell monitoring; pure IMSI-catcher scoring |
+| UltrasonicDetector.kt | `service/` | Ultrasonic capture and beacon / microphone-jammer detection |
+| RfSignalAnalyzer.kt | `service/` | RF inference from WiFi scans |
+| FlipperIngest.kt | `service/` | Flipper Zero detections into the scanning service |
+| CrossDomainAnalyzer.kt, BroadbandJammingRule.kt | `ai/correlation/` | Cross-protocol correlations |
 
 Paths are relative to `app/src/main/java/com/flockyou/`. Several handlers are split across more files in the same directory (for example `BleDetectionModels.kt`, `BleSpamDetection.kt`, `BleSpamAttribution.kt`, `BleTrackerAnalysis.kt`, `BleSignatureChecks.kt` for BLE).
 

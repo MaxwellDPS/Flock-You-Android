@@ -2,7 +2,7 @@
 
 **Document Version:** 1.1
 **Last Updated:** January 2026
-**Implementation Reference:** `monitoring/SatelliteMonitor.kt` (+ `SatelliteMonitorConnection.kt`, `SatelliteMonitorAnomalyChecks.kt`, `SatelliteMonitorManager.kt`, `SatelliteMonitorConversion.kt`), `monitoring/SatelliteNameMatcher.kt`, `monitoring/SatelliteDetectionHeuristics.kt` (+ `...Rules.kt`, `...Environment.kt`, `...LlmText.kt`), `detection/handler/SatelliteDetectionHandler.kt`
+**Implementation Reference:** `monitoring/SatelliteMonitor.kt` (+ `SatelliteTracker.kt`, `SatelliteDetermination.kt`, `SatelliteExpectation.kt`, `SatelliteTransportWatcher.kt`, `ForcedSatelliteCorrelation.kt`, `SatelliteMonitorConnection.kt`, `SatelliteMonitorManager.kt`, `SatelliteManagerBridge.kt`, `SatelliteAnomalyKeys.kt`), `monitoring/SatelliteNameMatcher.kt`, `service/SatelliteForcedEvidence.kt`, `detection/handler/SatelliteDetectionHandler.kt`
 
 ---
 
@@ -126,7 +126,7 @@ Satellite connectivity introduces new security considerations:
 - Indoor locations (physically impossible for satellite signals)
 - Sudden switch to satellite when terrestrial signal was strong
 - Unknown or unrecognized satellite network identifiers
-- Timing characteristics inconsistent with space-based transmission
+- Timing characteristics inconsistent with space-based transmission (not observable by an Android app; see section 10)
 
 ---
 
@@ -540,104 +540,100 @@ Iridium is unique as the only satellite network providing true global coverage, 
 
 ### Implementation Status: What Runs on the Device
 
-`SatelliteDetectionHeuristics` (the reference tables, indicator data classes and the `SAT_001`-`SAT_007` rule list described below) is a reference database. The rule list is shown in the app's satellite screens, and `TimingHeuristics.analyzeRTT`, `SwitchingHeuristics.analyzeSwitchingPattern` and the `NTNBands` lookups are used when building analysis text. The indicator data classes (`UnexpectedSatelliteIndicators`, `ForcedDowngradeIndicators`, `ForcedDowngradeAttackIndicators`, `GroundSpoofingIndicators`, `TimingManipulationIndicators`) and `isSatelliteExpected()` are not called by the live pipeline.
+`SatelliteMonitor` runs one evaluation loop (`startEvaluationLoop` / `evaluate()`) over every active subscription; the evaluation itself is `monitoring/SatelliteTracker.kt` (pure, no Android types). Every satellite-attached subscription is evaluated on its own: two SIMs on satellite at once are two connections, each with its own anomalies. Device-level signals (modem link, satellite transport, satellite radio on) say nothing about which subscription they belong to and go with the primary subscription, whose state is the one published. The interval is the satellite scan interval setting (`satelliteScanIntervalSeconds`, default 5 s, clamped to 5-60 s). Telephony callbacks (API 31+), SatelliteManager modem / enabled-state changes and satellite-transport changes only wake the loop early, at most once per second; evaluations are serialized by a mutex. While a subscription is not on satellite, every evaluation adds its terrestrial signal to that subscription's baseline (`TerrestrialBaseline`).
 
-The anomalies that `SatelliteMonitor` actually raises are:
+How a satellite connection is recognised (`SatelliteClassification` in `SatelliteAnomalyKeys.kt`, state machine `SatelliteDetermination` in `SatelliteDetermination.kt`):
+
+- Known Starlink / Skylo names always count. Generic tokens (`SAT`, `SATELLITE`, `NTN`, `D2D`) count unless the platform explicitly reports the registration as terrestrial. An explicit NTN registration flag counts even with an ordinary operator name. Names are matched token by token (`SatelliteNameMatcher`), not by substring, so "INDOSAT" or "COMCAST" do not match `SAT` / `AST`.
+- Platform signals are authoritative while live: a SatelliteManager modem link (system / OEM builds), the satellite radio switched on (public enabled-state listener, Android 16+, used only where no modem-state callback exists), and a network with `TRANSPORT_SATELLITE` (`SatelliteTransportWatcher`, Android 15+, `ACCESS_NETWORK_STATE` only; it sees a link only while a data network exists on it, so Satellite SOS datagram sessions are invisible to it).
+- The evidence set is `REGISTRATION_FLAG`, `MODEM_STATE`, `NETWORK_TRANSPORT`, `SESSION_ENABLED` and `NETWORK_NAME`. The connection is **platform-confirmed** when any evidence other than the name is present. Only the subscription's own NTN registration flag (or no name being relied on) confirms the *network* (`networkConfirmed`): device-level evidence says a satellite link exists somewhere on the phone, not that this named network is it, so it does not suppress `UNKNOWN_SATELLITE_NETWORK` or the band check.
+- NR-ARFCN is never used to decide that a connection is satellite, because every NTN band overlaps a terrestrial band.
+
+The state machine reports `UNCHANGED`, `CONNECTED`, `UPDATED` or `DISCONNECTED`. Connection anomalies fire only on `CONNECTED`; the band check runs once per NR-ARFCN per connection, and the forced-to-satellite check repeats for a short while after the attach.
+
+The anomalies that `SatelliteMonitor` raises:
 
 | Anomaly (`SatelliteAnomalyType`) | Monitor severity | Trigger |
 |---|---|---|
-| `SATELLITE_SWITCHOVER` | INFO | Every new satellite connection. Informational only; `SatelliteDetectionHandler` does not store it as a detection. |
-| `UNEXPECTED_SATELLITE_CONNECTION` | MEDIUM | Last terrestrial signal was better than -100 dBm and was seen less than 5,000 ms before the switch. |
-| `UNKNOWN_SATELLITE_NETWORK` | HIGH | Provider cannot be identified, the network name is not blank, and the session is not platform-confirmed (no explicit NTN registration flag and no modem-reported satellite link). |
-| `RAPID_SATELLITE_SWITCHING` | MEDIUM | 3 or more satellite connection events in the last 60 seconds. |
-| `NRARFCN_NTN_BAND_INVALID` | MEDIUM | While connected, the registered NR cell's NR-ARFCN is outside the NTN ranges (reported once per ARFCN per connection). |
+| `SATELLITE_SWITCHOVER` | INFO | Every new satellite connection. Informational only; `SatelliteDetectionHandler` does not store it. |
+| `UNEXPECTED_SATELLITE_CONNECTION` | MEDIUM (LOW on an expected service) | The subscription's last terrestrial sample better than -100 dBm is younger than 5,000 ms plus one evaluation interval. |
+| `SATELLITE_IN_COVERED_AREA` | MEDIUM | As above, and coverage was steadily strong: at least 4 samples in the 2 minutes before the switch, all at least 10 dB above the usable level (-90 dBm by default). |
+| `UNKNOWN_SATELLITE_NETWORK` | HIGH, or MEDIUM on the SIM's own carrier | Provider cannot be identified, the network name is not blank, and the network is not confirmed by its own registration flag. |
+| `RAPID_SATELLITE_SWITCHING` | MEDIUM | 3 or more satellite connections (this one included) in the last 60 seconds. |
+| `NRARFCN_NTN_BAND_INVALID` | MEDIUM | A name-only link, not a direct-to-cell provider, whose registered NR cell's NR-ARFCN is outside the NTN ranges. |
+| `FORCED_TO_SATELLITE` | LOW, MEDIUM, HIGH or CRITICAL | Other detectors' evidence that terrestrial service was disrupted at the attach (see Forced Downgrade Attack Detection). |
 
-How a satellite connection is recognised (`SatelliteMonitorConnection.kt`): known Starlink / Skylo names always count; generic tokens (`SAT`, `SATELLITE`, `NTN`, `D2D`) count unless the platform explicitly reports the registration as terrestrial; an explicit NTN registration counts even with an ordinary operator name; a modem-reported satellite link from `SatelliteManager` is treated as authoritative. Names are matched token by token (`SatelliteNameMatcher`), not by substring, so "INDOSAT" or "COMCAST" do not match `SAT` / `AST`. NR-ARFCN is never used to decide that a connection is satellite, because every NTN band overlaps a terrestrial band.
+The -100 dBm, 5,000 ms, 3 and 60 s values are the defaults of the threshold sliders (`SatelliteThresholds`), applied in the monitor by `SatelliteMonitor.applyThresholds` via `ThresholdMapping.satellite`. The handler has no second threshold filter.
 
-`SatelliteDetectionHandler` stores HIGH and CRITICAL anomalies. MEDIUM anomalies are stored only if they pass the user thresholds (`SatelliteThresholds`: unexpected-satellite window 5,000 ms, minimum terrestrial signal -100 dBm, rapid-switching count 3, rapid-handoff window 2,000 ms; missing context never suppresses an anomaly). LOW and INFO are dropped. The other `SatelliteAnomalyType` values (timing, orbital, protocol, security, provider-specific and so on) exist only in the enum (the UI and the handler enumerate the type) and nothing produces them: the "comprehensive detection engine" that had checks for them (`SatelliteMonitorDetection.kt`, `runComprehensiveDetection()`) was never called and has been removed, because its inputs (Doppler, HARQ, timing advance, TLE, polarisation) are not available to an Android app.
+**Expected service.** Detection settings > Satellite has a "my carrier or phone has satellite service" choice (`DetectionSettings.satelliteServiceExpected`; null until the user chooses, then the phone's `android.hardware.telephony.satellite` feature decides). A link is the user's expected service (`SatelliteExpectation.linkExpected`) only when that is true, the phone is not on 2G or an unknown radio type, and the network itself is confirmed by Android (its registration flag, or a session known only from device-level signals with no network name relied on) or is the SIM's own carrier. On an expected link, `UNEXPECTED_SATELLITE_CONNECTION` is raised at LOW instead of MEDIUM and the MEDIUM "your carrier's name, not confirmed by Android" form of `UNKNOWN_SATELLITE_NETWORK` is not raised. Nothing else changes.
 
-The ESSENTIAL protection preset enables the satellite patterns behind three of these checks (`UNEXPECTED_SATELLITE`, `UNKNOWN_SATELLITE_NETWORK`, `NTN_BAND_MISMATCH`) in addition to `FORCED_HANDOFF` and `DOWNGRADE_TO_SATELLITE`, which nothing raises today (`data/ProtectionPreset.kt`). A stored, unmodified ESSENTIAL selection from an older version is updated once (`migrateEssentialSatellitePatterns` in `data/DetectionSettings.kt`). Rapid switching is not part of ESSENTIAL.
+**Pattern toggles** (`SatellitePattern`): `UNEXPECTED_SATELLITE`, `UNKNOWN_SATELLITE_NETWORK`, `SATELLITE_IN_COVERAGE`, `RAPID_SATELLITE_SWITCHING`, `NTN_BAND_MISMATCH`, `FORCED_TO_SATELLITE`. The ESSENTIAL protection preset enables all of them except `RAPID_SATELLITE_SWITCHING` (`data/ProtectionPreset.kt`). A stored, unmodified ESSENTIAL selection from an older version (the removed `FORCED_HANDOFF` and `DOWNGRADE_TO_SATELLITE`) is updated once (`migrateEssentialSatellitePatterns` in `data/DetectionSettings.kt`).
 
-**There is no RTT measurement.** The earlier network RTT probe was removed (it sent traffic off-device and did not measure the radio link), and Android exposes no radio RTT for NTN links. `measuredRttMs` is always null, `estimatedOrbit` stays `UNKNOWN`, and `RTT_ORBIT_MISMATCH` is never raised. The RTT material below describes the reference tables only.
+**There is no RTT, timing, Doppler or orbit measurement.** Android exposes none of these for NTN links to an app, and the earlier network RTT probe was removed (it sent traffic off-device and did not measure the radio link). Nothing in the monitor touches the network.
 
 ### Detection Decision Flowchart
 
-The following flowchart illustrates the conceptual decision process (see Implementation Status above for the checks that run):
+The following flowchart shows the checks run when a new satellite connection is seen:
 
 ```mermaid
 %%{init: {'theme': 'base', 'themeVariables': { 'primaryColor': '#1a365d'}}}%%
 flowchart TD
-    A[Satellite Connection Detected] --> B{Check Terrestrial Signal}
-    B --> |Signal Available| C{Good Signal Strength?}
-    B --> |No Signal| D{Check Location Context}
+    A[New Satellite Connection] --> S[SATELLITE_SWITCHOVER: INFO, not stored]
+    A --> B{Usable terrestrial sample within window?}
+    B --> |Yes| C{Expected service?}
+    C --> |Yes| C1[UNEXPECTED_SATELLITE_CONNECTION: LOW]
+    C --> |No| C2[UNEXPECTED_SATELLITE_CONNECTION: MEDIUM]
+    B --> |Yes| D{Steady strong coverage for 2 min?}
+    D --> |Yes| D1[SATELLITE_IN_COVERED_AREA: MEDIUM]
 
-    C --> |Yes: > -90 dBm| E[SUSPICIOUS: Possible Forced Downgrade]
-    C --> |No: < -100 dBm| D
+    A --> E{Provider known or network confirmed?}
+    E --> |No, SIM's own carrier, not 2G| E1{Expected service?}
+    E1 --> |No| E2[UNKNOWN_SATELLITE_NETWORK: MEDIUM]
+    E --> |No, other network| E3[UNKNOWN_SATELLITE_NETWORK: HIGH]
 
-    D --> F{Expected Location for Satellite?}
+    A --> F{Connections in rapid-switching window >= 3?}
+    F --> |Yes| F1[RAPID_SATELLITE_SWITCHING: MEDIUM]
 
-    F --> |Wilderness/Maritime/Aviation| G[NORMAL: Legitimate Use]
-    F --> |Urban/Indoor| H[INVESTIGATE: Unexpected Context]
-    F --> |Unknown| I[MONITOR: Gather More Data]
+    A --> G{Interference-type cellular finding / jamming / abrupt loss / recent trusted cells?}
+    G --> |1 sign| G1[FORCED_TO_SATELLITE: LOW, MEDIUM if jamming]
+    G --> |2 signs| G2[FORCED_TO_SATELLITE: HIGH]
+    G --> |3-4 signs| G3[FORCED_TO_SATELLITE: CRITICAL]
 
-    E --> J{User Initiated?}
-    J --> |Yes| K[LOW: User Action]
-    J --> |No| L[HIGH: Investigate Attack]
-
-    H --> M{Indoor Detection?}
-    M --> |Yes| N[CRITICAL: Physically Impossible]
-    M --> |No| O{Multiple Devices Affected?}
-
-    O --> |Yes| P[CRITICAL: Possible Jamming Attack]
-    O --> |No| Q[MEDIUM: Single Device Anomaly]
-
-    style E fill:#c53030,color:#fff
-    style N fill:#742a2a,color:#fff
-    style P fill:#742a2a,color:#fff
-    style L fill:#c53030,color:#fff
-    style G fill:#276749,color:#fff
-    style K fill:#2f855a,color:#fff
+    style E3 fill:#c53030,color:#fff
+    style G2 fill:#c53030,color:#fff
+    style G3 fill:#742a2a,color:#fff
+    style S fill:#276749,color:#fff
 ```
 
 ### Unexpected Satellite Switch Detection
 
-**Rule ID:** `SAT_001`
-**Severity:** HIGH in the rule table; the live `UNEXPECTED_SATELLITE_CONNECTION` anomaly is raised at MEDIUM
+**Anomaly:** `UNEXPECTED_SATELLITE_CONNECTION` (pattern `UNEXPECTED_SATELLITE`)
+**Severity:** MEDIUM; LOW when the link is the user's expected service
 
-This detection identifies when a device switches to satellite connectivity despite having a good terrestrial signal available.
+This detection identifies when a device switches to satellite connectivity shortly after a usable terrestrial signal.
 
-The live check (`checkForConnectionAnomaly` in `SatelliteMonitorAnomalyChecks.kt`) uses the same two numbers as the reference logic below (-100 dBm, 5,000 ms) but has no user-initiated or urban-area input.
-
-**Reference Logic (`UnexpectedSatelliteIndicators`):**
+**Live Logic (`SatelliteAnomalyRules.onConnection`, `TerrestrialBaseline.assess`):**
 
 ```kotlin
-fun isSuspicious(): Boolean {
-    return hadRecentTerrestrialSignal &&
-           (terrestrialSignalStrengthDbm ?: -120) > -100 &&
-           timesSinceGoodTerrestrialMs < 5000 &&
-           !wasUserInitiated
-}
+val lastGood = samples.lastOrNull { it.dbm > minGoodDbm }   // -100 dBm by default
+val within = age < windowMs   // unexpectedWindowMs (5,000 ms) + evaluation interval
 ```
 
 **Indicators Evaluated:**
-- Had recent terrestrial signal (within 5 seconds)
-- Terrestrial signal strength was better than -100 dBm
-- Switch was not user-initiated
-- Current location (urban areas increase severity)
+- Last terrestrial sample of the subscription that went to satellite better than -100 dBm (for a modem-only session, the most recent such sample of any subscription)
+- That sample is younger than the window at the switch
+- Whether the link is the user's expected service (lowers the level to LOW; the detection is still stored)
 
-**Severity Mapping (reference `getSeverity()`):**
-- **HIGH**: Suspicious switch in urban area
-- **MEDIUM**: Suspicious switch in non-urban area
-- **LOW**: Expected satellite usage
+There is no user-initiated or urban-area input.
 
 ---
 
 ### Forced Downgrade Attack Detection
 
-**Rule ID:** `SAT_005`
-**Severity:** HIGH
+**Anomalies:** `SATELLITE_IN_COVERED_AREA` (pattern `SATELLITE_IN_COVERAGE`), `FORCED_TO_SATELLITE` (pattern `FORCED_TO_SATELLITE`)
+**Severity:** MEDIUM; LOW to CRITICAL
 
-Describes potential jammer-based attacks that force devices from superior terrestrial networks (5G/LTE) to satellite connections. The monitor does not currently raise `FORCED_SATELLITE_HANDOFF` or `DOWNGRADE_TO_SATELLITE`; the indicators below are reference definitions.
+Describes jammer-based attacks that force devices from terrestrial networks (5G/LTE) to satellite connections. Android shows an app nothing of the satellite link itself, so both checks look at the moment of the attach: was terrestrial service disrupted rather than simply absent?
 
 #### Forced Downgrade Attack Sequence
 
@@ -653,6 +649,7 @@ sequenceDiagram
     Note over P,T: Normal Operation
     P->>T: Connected via LTE/5G
     T->>P: Strong signal (-70 dBm)
+    M->>M: Record terrestrial baseline
 
     Note over A: Attack Begins
     A->>T: Deploy RF Jammer
@@ -671,9 +668,9 @@ sequenceDiagram
     A->>A: Intercept communications
 
     Note over M: Detection Triggered
-    M->>M: Detect sudden signal loss
-    M->>M: Flag satellite fallback
-    M->>M: Alert: Forced Downgrade Pattern
+    M->>M: Compare attach with terrestrial baseline
+    M->>M: Read stored cellular / jamming detections and trusted cells
+    M->>M: Raise SATELLITE_IN_COVERED_AREA / FORCED_TO_SATELLITE
 
     rect rgb(127, 29, 29)
         Note over A,S: HIGH RISK: Communications may be compromised
@@ -686,194 +683,87 @@ sequenceDiagram
 3. Device falls back to satellite connection
 4. Attacker may intercept satellite communications or force specific routing
 
-**Detection Indicators:**
+**`SATELLITE_IN_COVERED_AREA`:** the switch came out of steady, strong terrestrial coverage: every sample in the 2 minutes before the newest one is at least 10 dB above the usable level, there are at least 4, and the newest is the last usable sample and inside the unexpected-connection window. A phone walking out of coverage shows falling samples and does not qualify.
 
-```kotlin
-data class ForcedDowngradeAttackIndicators(
-    val hadGoodTerrestrialSignalDbm: Int?,      // Was signal > -90 dBm?
-    val terrestrialSignalDroppedSuddenlyMs: Long?, // < 5000ms = sudden
-    val forcedToSatelliteWithinMs: Long?,       // < 30000ms = quick
-    val multipleDevicesAffected: Boolean,        // Broader attack
-    val locationHasKnownCoverage: Boolean        // Expected coverage exists
-)
-```
+**`FORCED_TO_SATELLITE` (`ForcedSatelliteCorrelation`, inputs from `service/SatelliteForcedEvidence.kt`):** four signs, three from other detectors' stored data on this device and one from this monitor's own terrestrial record:
+
+| Sign | Counts when |
+|------|-------------|
+| (a) Interference-type cellular finding | A `CELLULAR` detection whose kind means terrestrial service was interfered with (2G downgrade, SDM forced 2G, neighbour collapse, suspicious network ID, registration reject, cell barring) above INFO, or any cellular finding at HIGH or above; first seen within 5 minutes before the attach and no later than the last poll that still saw this subscription off satellite. Rows the user marked false positive do not count. Plain cell changes or signal steps (what a drive out of coverage produces) do not count |
+| (b) Jamming | A `GNSS_JAMMING` / `RF_JAMMER` detection (or `GNSS_JAMMER` / `RF_JAMMER` device type) from 5 minutes before to 2 minutes after the attach |
+| (c) Abrupt terrestrial loss | The subscription's last usable signal was at a good level (8 dB above the usable level) and the very next reading had no usable signal or was 15 dB or more weaker; a gradual fade does not count |
+| (d) Terrestrial service working here recently | Trusted terrestrial cells of the cellular detector within 500 m of the current position that it saw within 5 minutes before the attach; having been here before is not enough. Cells with a satellite name and cells seen at or after the attach do not count |
+
+Test-mode detections are left out.
 
 **Severity Levels:**
-- **CRITICAL**: Multiple devices affected in known coverage area
-- **HIGH**: Single device affected, pattern matches attack
-- **MEDIUM**: Suspicious but inconclusive
-- **LOW**: Normal network transition
+- **CRITICAL**: 3 or 4 signs
+- **HIGH**: 2 signs
+- **MEDIUM**: 1 sign, and it is jamming
+- **LOW**: any other single sign (an abrupt loss alone stays LOW: a tunnel, a lift or a tower going down look the same)
 
----
+An ordinary drive out of coverage fades gradually and produces no interference-type cellular finding and no jamming, so at most (d) holds: LOW.
 
-### Timing Anomaly Detection
-
-**Rule ID:** `SAT_003`
-**Severity:** HIGH
-
-Physics-based constraints that would expose a ground-based transmitter claiming to be a satellite. **Not active:** the app has no RTT source (see Implementation Status), so this rule never fires. The tables and `analyzeRTT()` remain in `SatelliteDetectionHeuristics.TimingHeuristics` as reference.
-
-#### Timing Validation Flowchart
-
-```mermaid
-%%{init: {'theme': 'base', 'themeVariables': { 'primaryColor': '#1a365d'}}}%%
-flowchart TD
-    A[RTT value - not measured by the app] --> B{RTT Value}
-
-    B --> |RTT < 10ms| C[GROUND SPOOFING DETECTED]
-    B --> |RTT 10-20ms| D{Claimed Orbit Type?}
-    B --> |RTT 20-80ms| E{Claimed Orbit Type?}
-    B --> |RTT 80-200ms| F{Claimed Orbit Type?}
-    B --> |RTT 200-600ms| G{Claimed Orbit Type?}
-    B --> |RTT > 600ms| H[ANOMALY: Excessive Latency]
-
-    C --> I[CRITICAL: Physically impossible from space]
-
-    D --> |LEO Claimed| J[WARNING: Borderline for LEO]
-    D --> |MEO/GEO Claimed| K[SUSPICIOUS: Too fast for orbit]
-
-    E --> |LEO Claimed| L[LEGITIMATE: Matches LEO]
-    E --> |MEO/GEO Claimed| M[SUSPICIOUS: Too fast for orbit]
-
-    F --> |LEO Claimed| N[WARNING: Slow for LEO]
-    F --> |MEO Claimed| O[LEGITIMATE: Matches MEO]
-    F --> |GEO Claimed| P[SUSPICIOUS: Too fast for GEO]
-
-    G --> |LEO/MEO Claimed| Q[SUSPICIOUS: Too slow]
-    G --> |GEO Claimed| R[LEGITIMATE: Matches GEO]
-
-    style C fill:#742a2a,color:#fff
-    style I fill:#c53030,color:#fff
-    style K fill:#c53030,color:#fff
-    style M fill:#c53030,color:#fff
-    style P fill:#c53030,color:#fff
-    style L fill:#276749,color:#fff
-    style O fill:#276749,color:#fff
-    style R fill:#276749,color:#fff
-```
-
-**Expected Round-Trip Times by Orbit:**
-
-| Orbit Type | Altitude | Minimum RTT | Maximum RTT |
-|-----------|----------|-------------|-------------|
-| LEO | 200-2,000 km | 20 ms | 80 ms |
-| MEO | 2,000-35,786 km | 80 ms | 200 ms |
-| GEO | 35,786 km | 200 ms | 600 ms |
-
-**Ground-Based Spoofing Threshold:** < 10 ms
-
-**Detection Logic:**
-
-```kotlin
-fun analyzeRTT(rttMs: Long, claimedOrbit: String): String {
-    return when (claimedOrbit.uppercase()) {
-        "LEO" -> when {
-            rttMs < 10 -> "SUSPICIOUS: RTT too low for LEO satellite"
-            rttMs in 20..80 -> "NORMAL: RTT consistent with LEO"
-            else -> "WARNING: RTT outside expected LEO range"
-        }
-        "MEO" -> when {
-            rttMs < 80 -> "SUSPICIOUS: RTT too low for MEO"   // LEO_MAX_RTT_MS
-            rttMs in 80..200 -> "NORMAL"
-            else -> "WARNING: RTT outside expected MEO range"
-        }
-        "GEO" -> when {
-            rttMs < 200 -> "SUSPICIOUS: RTT too low for GEO"
-            rttMs in 200..600 -> "NORMAL"
-            else -> "WARNING: RTT outside expected GEO range"
-        }
-        else -> "UNKNOWN orbit type"
-    }
-}
-```
-
-**Why This Works:**
-- Speed of light is a universal constant (~299,792 km/s)
-- Minimum RTT = (2 x altitude / speed of light) + processing time
-- No ground-based transmitter can have RTT < 10ms while claiming satellite origin
-- RTT below orbit-specific minimum indicates spoofing
+The check runs at the attach and on later evaluations until the 2-minute jamming grace period plus one interval has passed, and is raised again only when the number of signs grows. When the pattern (or satellite detection) is off, no evidence is read.
 
 ---
 
 ### Unknown Provider Detection
 
-**Rule ID:** `SAT_002`
-**Severity:** CRITICAL in the rule table; the live `UNKNOWN_SATELLITE_NETWORK` anomaly is raised at HIGH
+**Anomaly:** `UNKNOWN_SATELLITE_NETWORK` (pattern `UNKNOWN_SATELLITE_NETWORK`)
+**Severity:** HIGH; MEDIUM when the name is on the SIM's own carrier
 
 Validates satellite network identifiers against known providers.
 
-The live check does not use `isKnownSatelliteNetwork()`. Provider identification is token-based (`SatelliteNameMatcher.detectProvider`): Starlink (`STARLINK`, `SPACEX`, `T-SAT`, `TSAT`, `T-SATELLITE`, `TMO SAT`), Skylo (`SKYLO`, `SATELLITE SOS`), Globalstar, AST SpaceMobile (`AST`, `SPACEMOBILE`, or PLMN 310410), Lynk, Iridium, Inmarsat. The anomaly is raised only when the provider is unknown, the network name is not blank, and the platform has not confirmed the session (explicit NTN registration or modem-reported satellite link). MCC/MNC, frequency and coverage are not validated at this step, and no RTT check exists.
+Provider identification is token-based (`SatelliteNameMatcher.detectProvider`): Starlink (`STARLINK`, `SPACEX`, `T-SAT`, `TSAT`, `T-SATELLITE`, `TMO SAT`), Skylo (`SKYLO`, `SATELLITE SOS`), Globalstar, AST SpaceMobile (`AST`, `SPACEMOBILE`, or PLMN 310410), Lynk, Iridium, Inmarsat. The anomaly is raised only when the provider is unknown, the network name is not blank, and the network is not confirmed by its own registration flag (device-level evidence does not vouch for a named network). MCC/MNC, frequency and coverage are not validated at this step.
 
 #### Provider Validation Flowchart
 
 ```mermaid
 %%{init: {'theme': 'base', 'themeVariables': { 'primaryColor': '#1a365d'}}}%%
 flowchart TD
-    A[Satellite Connection Detected] --> B[Extract Network Name/ID]
+    A[Satellite Connection Detected] --> B[Extract Network Name]
     B --> C{Known Provider?}
 
-    C --> |Yes| D[Check Provider Database]
-    C --> |No| E[UNKNOWN PROVIDER]
+    C --> |Yes| K[No unknown-network anomaly]
+    C --> |No| D{Name blank or network confirmed?}
 
-    D --> F{Validate MCC/MNC}
-    F --> |Valid| G{Check Frequency Band}
-    F --> |Invalid| H[MISMATCH: Wrong Network Codes]
+    D --> |Yes| K
+    D --> |No| E{Registered on 2G?}
 
-    G --> |NTN Band| I{Check Expected Coverage}
-    G --> |Non-NTN Band| J[SUSPICIOUS: Wrong Frequency]
+    E --> |Yes| H[HIGH: Unknown Satellite Network]
+    E --> |No| F{SIM's own carrier?}
 
-    I --> |In Coverage Area| K[LEGITIMATE CONNECTION]
-    I --> |Outside Coverage| L[WARNING: Unexpected Coverage]
+    F --> |No| H
+    F --> |Yes| G{Expected service?}
 
-    E --> M[HIGH ALERT: Unknown Satellite Network]
-    M --> N{Check for Spoofing Indicators}
+    G --> |Yes| K
+    G --> |No| M[MEDIUM: Carrier name not confirmed by Android]
 
-    N --> |RTT Normal| O[MEDIUM: New/Unknown Provider]
-    N --> |RTT Suspicious| P[CRITICAL: Likely Spoofing]
-
-    H --> Q[INVESTIGATE: Network Mismatch]
-    J --> R[CRITICAL: Frequency Anomaly]
-
-    style E fill:#c53030,color:#fff
-    style M fill:#c53030,color:#fff
-    style P fill:#742a2a,color:#fff
-    style R fill:#742a2a,color:#fff
+    style H fill:#c53030,color:#fff
     style K fill:#276749,color:#fff
 ```
 
-**Known Satellite Networks:**
-- T-Mobile Starlink identifiers: `T-Mobile SpaceX`, `T-Sat+Starlink`, `T-Satellite`, `Starlink`
-- Skylo NTN identifiers: `Skylo`, `Skylo NTN`, `Satellite SOS`, `Emergency Satellite`
-- Apple Emergency: `Emergency SOS`, `Satellite SOS`, `Globalstar Emergency`
-- Traditional providers: `Globalstar`, `AST SpaceMobile`, `Lynk`, `Iridium`, `Inmarsat`, `Thuraya`
+"SIM's own carrier" means the registered PLMN is the SIM's home PLMN, or the network name carries the SIM operator's brand ("Rogers Satellite" on a Rogers SIM). On 4G/5G that name cannot be set by a rogue cell; on 2G it can, so 2G always gets the HIGH verdict.
 
-**Reference Function (substring match; not used by the live check):**
-
-```kotlin
-fun isKnownSatelliteNetwork(networkName: String): Boolean {
-    val knownNetworks = TMobileStarlink.NETWORK_NAMES +
-                       SkyloNTN.NETWORK_NAMES +
-                       listOf(
-                           "Globalstar", "AST SpaceMobile", "Lynk",
-                           "Iridium", "Inmarsat", "Thuraya"
-                       )
-    return knownNetworks.any { networkName.contains(it, ignoreCase = true) }
-}
-```
+**Known Satellite Networks** (names matched by the app):
+- T-Mobile Starlink: `T-Mobile SpaceX`, `T-Sat+Starlink`, `Starlink`, `T-Satellite`, `T-SAT`, `TSAT`, `TMO SAT`, `SpaceX`
+- Skylo NTN: `Skylo`, `Skylo NTN`, `Satellite SOS`
+- Other providers: `Globalstar`, `AST SpaceMobile`, `Lynk`, `Iridium`, `Inmarsat`
 
 **Alert Trigger:**
-A name-only satellite connection whose provider cannot be identified raises a HIGH anomaly. The detection is classified as `SATELLITE_NTN`; it is classified as `STINGRAY_IMSI` only when there is also band evidence (`isValidNtnBand` false).
+A name-only satellite connection whose provider cannot be identified raises a HIGH anomaly. The detection is classified as `SATELLITE_NTN`; it is classified as `STINGRAY_IMSI` (and raised one level) only when it is not on the SIM's own carrier and its NR cell is also on a terrestrial frequency.
 
 ---
 
 ### Frequency Band Validation
 
-**Rule ID:** `SAT_006`
-**Severity:** CRITICAL in the rule table; the live `NRARFCN_NTN_BAND_INVALID` anomaly is raised at MEDIUM
+**Anomaly:** `NRARFCN_NTN_BAND_INVALID` (pattern `NTN_BAND_MISMATCH`)
+**Severity:** MEDIUM
 
 Verifies that claimed satellite connections use appropriate NTN frequency bands.
 
-The live check (`performTimingAnalysis` in `SatelliteMonitorAnomalyChecks.kt`) reads the NR-ARFCN of the registered `CellInfoNr` while a satellite connection is active and compares it with these downlink ranges (`SatelliteMonitor.NTNBands`):
+While a satellite connection is active, the monitor reads the NR-ARFCN of the registered NR cell and compares it with these downlink ranges (`SatelliteMonitor.NTNBands`):
 
 | NR-ARFCN range | Band |
 |---|---|
@@ -881,91 +771,32 @@ The live check (`performTimingAnalysis` in `SatelliteMonitorAnomalyChecks.kt`) r
 | 434000-440000 | S-band (n256) |
 | 496700-500000 | S-band (n254) |
 
-An ARFCN outside all three raises the anomaly once per ARFCN per connection. Connections with no NR cell (for example NB-IoT NTN) are not checked. The frequency tables below are the reference data in `SatelliteDetectionHeuristics.NTNBands` (MHz), which the code notes treat n253/n254/n255 as equivalent L-band.
+An ARFCN outside all three is reported (once per ARFCN per connection) only for a link whose network is not confirmed by its own registration flag, not T-Mobile Starlink, and not a direct-to-cell provider (Starlink, AST SpaceMobile, Lynk), whose satellites use the carrier's terrestrial spectrum (`SatelliteClassification.shouldReportTerrestrialBand`). Connections with no NR cell (for example NB-IoT NTN) are not checked.
 
 **3GPP NTN Frequency Bands (TS 38.101-5, TS 36.102):**
 
 | Band | Uplink (MHz) | Downlink (MHz) | Description | Release |
 |------|-------------|----------------|-------------|---------|
-| n253 | 1626-1660 | 1525-1559 | MSS L-band (Standard) | Rel-17 |
-| n254 | 1626-1660 | 1525-1559 | MSS L-band (Alt Duplex) | Rel-17 |
-| n255 | 1626-1660 | 1525-1559 | MSS L-band (Alt Channel) | Rel-17 |
+| n253 | - | 1518-1525 | MSS L-band | Rel-17 |
+| n254 | - | 2483.5-2500 | MSS (S-band downlink) | Rel-17 |
+| n255 | 1626-1660 | 1525-1559 | MSS L-band | Rel-17 |
 | n256 | 1980-2010 | 2170-2200 | MSS S-band | Rel-17 |
 | n510 | 27500-29500 | 17700-20200 | Ka-band | Rel-18 |
 | n511 | 27500-30000 | 17700-21200 | Ka-band | Rel-18 |
 | n512 | 42500-43500 | (TDD) | Ka-band TDD | Rel-18 |
 
-**Provider-Specific Validation:**
-
-| Provider | Expected Frequency Ranges |
-|----------|--------------------------|
-| Starlink/T-Mobile | L-band (1525-1660 MHz), S-band (1980-2200 MHz) |
-| Skylo | L-band (1525-1660 MHz) |
-| Globalstar | L-band (1610-1618 MHz), S-band (2483-2500 MHz) |
-| Iridium | L-band (1616-1626 MHz) |
+The app checks only the n253-n256 downlink ranges; it uses no uplink range.
 
 ---
 
 ### Rapid Switching Detection
 
-**Rule ID:** `SAT_004`
+**Anomaly:** `RAPID_SATELLITE_SWITCHING` (pattern `RAPID_SATELLITE_SWITCHING`)
 **Severity:** MEDIUM
 
-Detects abnormally frequent satellite handoffs that may indicate interference or manipulation.
+Detects abnormally frequent satellite connections that may indicate interference or manipulation.
 
-The live anomaly (`RAPID_SATELLITE_SWITCHING`) fires when 3 or more satellite connection events fall inside the last 60 seconds, and is stored when the count reaches the user threshold (`rapidSwitchingCount`, default 3). The per-hour figures and `analyzeSwitchingPattern()` below are the reference heuristics, used only for analysis text.
-
-**Expected Handoff Patterns (reference constants):**
-- LEO satellites pass overhead in approximately 10-15 minutes
-- Minimum handoff interval: 60,000 ms (1 minute)
-- Expected handoff interval: 600,000 ms (~10 minutes)
-- Maximum normal handoffs per hour: 10
-
-**Detection Function:**
-
-```kotlin
-fun analyzeSwitchingPattern(
-    handoffTimestamps: List<Long>,
-    windowMs: Long = 3600000  // 1 hour
-): String {
-    val recentHandoffs = handoffTimestamps.filter {
-        System.currentTimeMillis() - it < windowMs
-    }
-
-    return when {
-        recentHandoffs.size > 20 -> "CRITICAL: Extremely rapid switching detected"
-        recentHandoffs.size > 10 -> "WARNING: Unusually frequent satellite handoffs"
-        else -> "NORMAL: Switching pattern within expected range"
-    }
-}
-```
-
----
-
-### Ground-Based Spoofing Detection
-
-Reference definition of how a terrestrial transmitter masquerading as a satellite could be identified. `GroundSpoofingIndicators` is not evaluated by the live pipeline (no RTT or Doppler source).
-
-**Physical Impossibility Indicators:**
-
-```kotlin
-data class GroundSpoofingIndicators(
-    val rttMs: Long,
-    val claimedOrbitType: String,
-    val signalStrengthDbm: Int,
-    val dopplerShiftHz: Double?
-)
-```
-
-**Detection Criteria:**
-
-| Indicator | Suspicious If |
-|-----------|---------------|
-| RTT (LEO) | < 15 ms |
-| RTT (MEO) | < 100 ms |
-| RTT (GEO) | < 200 ms |
-| Signal Strength | > -70 dBm (too strong for satellite) |
-| Doppler Shift (LEO/MEO) | < 1000 Hz (satellites move fast) |
+The anomaly fires on a new connection when the connection events inside the rapid-switching window, this one included, reach the count (`rapidSwitchingCount`, default 3; `rapidSwitchingWindowMs`, default 60,000 ms). Each switch above 3 adds to the threat score (section 5).
 
 ---
 
@@ -989,68 +820,38 @@ data class GroundSpoofingIndicators(
 
 | Indicator | Points |
 |-----------|--------|
-| Terrestrial coverage available and last terrestrial signal better than -90 dBm | +10 |
-| Urban area | +5 |
-| Frequency / ARFCN not a valid NTN band | +15 |
+| Last terrestrial signal before the switch better than -90 dBm | +10 |
 | Provider unknown | +10 |
-| Measured vs expected RTT differ by more than 50 ms | +15 (never applies: RTT is not measured) |
-| Measured RTT below 10 ms | +20 (never applies: RTT is not measured) |
-| More than 3 recent handoffs | +5 per handoff above 3, at most +20 |
+| NR cell outside the NTN bands on a name-only, non-direct-to-cell link (not added to `NRARFCN_NTN_BAND_INVALID` itself) | +15 |
+| More than 3 satellite connections in the rapid-switching window | +5 per connection above 3, at most +20 |
 
 ### Threat Level and Device Type
 
-The threat level is the higher of the severity-derived level (CRITICAL/HIGH/MEDIUM/LOW/INFO map one to one) and the level of the score above.
+The threat level is the higher of the severity-derived level (CRITICAL/HIGH/MEDIUM/LOW/INFO map one to one) and the level of the score above. INFO anomalies (`SATELLITE_SWITCHOVER`) are not stored; LOW ones are. Each stored row is keyed by anomaly type and connection episode in `macAddress` (`satellite:<TYPE>:<episode>`, a "Source key", not an address): two anomaly types of one connection are two rows, the same type re-raised in one connection (a forced finding gaining signs, a second NR-ARFCN) updates its row, and a new connection is a new row. The network name is kept in the raw data, not in `ssid` (which the store matches by name with no time window and shares with WiFi).
 
-A detection is classified as `DeviceType.SATELLITE_NTN` (impact factor 1.0) unless it shows evidence a real satellite cannot produce, in which case it is classified as `DeviceType.STINGRAY_IMSI` (impact factor 2.0) and the severity-derived level is raised one step. Of the anomalies currently raised, that applies to `NRARFCN_NTN_BAND_INVALID` and to `UNKNOWN_SATELLITE_NETWORK` with an invalid NTN band.
+A detection is classified as `DeviceType.SATELLITE_NTN` (impact factor 1.0) unless it is an `UNKNOWN_SATELLITE_NETWORK` that is not on the SIM's own carrier and whose NR cell is on a terrestrial frequency (a terrestrial transmitter calling itself a satellite). That one is classified as `DeviceType.STINGRAY_IMSI` (impact factor 2.0) and the severity-derived level is raised one step. `NRARFCN_NTN_BAND_INVALID` on its own stays `SATELLITE_NTN`.
 
-There are no environmental context multipliers in the scoring; the environmental tables in the next section are reference material.
+Stored detection method per anomaly:
+
+| Anomaly | Detection method |
+|---|---|
+| `UNEXPECTED_SATELLITE_CONNECTION` | `SAT_UNEXPECTED_CONNECTION` |
+| `SATELLITE_IN_COVERED_AREA` | `SAT_DOWNGRADE` |
+| `UNKNOWN_SATELLITE_NETWORK`, `NRARFCN_NTN_BAND_INVALID` | `SAT_SUSPICIOUS_NTN` |
+| `RAPID_SATELLITE_SWITCHING` | `SAT_FORCED_HANDOFF` |
+| `FORCED_TO_SATELLITE` | `SAT_FORCED_FALLBACK` |
+
+`SAT_TIMING_ANOMALY` remains in the enum for old records only; nothing produces it.
+
+The handler also builds `EnrichedDetectorData.Satellite` (provider, how the link was identified, whether it is an expected service, forced-to-satellite signs, last terrestrial signal, NR-ARFCN and band) for the LLM prompt, which is built by `buildSatelliteEnrichedPrompt` in `ai/EnrichedPromptTemplates.kt`.
+
+There are no environmental context multipliers in the scoring.
 
 ---
 
 ## 6. Environmental Context
 
-### Environmental Context State Diagram
-
-The following diagram shows how environmental context affects threat assessment:
-
-```mermaid
-%%{init: {'theme': 'base', 'themeVariables': { 'primaryColor': '#1a365d'}}}%%
-stateDiagram-v2
-    [*] --> LocationDetected
-
-    LocationDetected --> Urban: GPS/Cell Location
-    LocationDetected --> Wilderness: Remote Area
-    LocationDetected --> Maritime: At Sea
-    LocationDetected --> Indoor: Building Detected
-    LocationDetected --> Aviation: Altitude Check
-
-    Urban --> SatelliteSuspicious: Satellite Connected
-    Wilderness --> SatelliteExpected: Satellite Connected
-    Maritime --> SatelliteNormal: Satellite Connected
-    Indoor --> SatelliteImpossible: Satellite Connected
-    Aviation --> SatelliteNormal: Satellite Connected
-
-    SatelliteSuspicious --> Investigate: Trigger Alert
-    SatelliteExpected --> LogOnly: Normal Operation
-    SatelliteNormal --> LogOnly: Normal Operation
-    SatelliteImpossible --> CriticalAlert: Physical Impossibility
-
-    Investigate --> [*]: Resolution
-    LogOnly --> [*]: Continue Monitoring
-    CriticalAlert --> [*]: Immediate Action
-
-    note right of SatelliteSuspicious
-        Urban areas have
-        excellent terrestrial
-        coverage expected
-    end note
-
-    note right of SatelliteImpossible
-        Satellite signals cannot
-        penetrate buildings -
-        indicates spoofing
-    end note
-```
+The app has no environment input: it does not classify the place (urban, indoor, at sea, on an aircraft) and no environmental context changes a detection's level. The only place-related input is the trusted terrestrial cells within 500 m used by `FORCED_TO_SATELLITE` (section 4). The lists below are guidance for judging a detection by hand.
 
 ### Expected Satellite Locations
 
@@ -1060,35 +861,30 @@ The following environments have legitimate reasons for satellite connectivity:
 
 - **Description:** On commercial or private aircraft
 - **Examples:** In-flight, aviation, above 10,000ft
-- **Threat Level:** INFO
 - **Rationale:** Satellite is normal for aircraft environments
 
 #### Maritime
 
 - **Description:** On ships or boats at sea
 - **Examples:** Cruise ship, cargo vessel, yacht, ferry in open water
-- **Threat Level:** INFO
 - **Rationale:** Terrestrial coverage unavailable at sea
 
 #### Remote Wilderness
 
 - **Description:** Remote wilderness areas
 - **Examples:** National parks, mountain trails, desert, Arctic/Antarctic
-- **Threat Level:** INFO
 - **Rationale:** No terrestrial infrastructure exists
 
 #### Rural Areas Without Coverage
 
 - **Description:** Rural areas with no cellular coverage
 - **Examples:** Farmland, remote ranches, isolated communities
-- **Threat Level:** INFO
 - **Rationale:** Terrestrial coverage gaps are common in rural areas
 
 #### Emergency Situations
 
 - **Description:** Emergency situations with damaged infrastructure
 - **Examples:** Natural disaster zone, post-hurricane, earthquake affected area
-- **Threat Level:** INFO
 - **Rationale:** Emergency SOS via satellite is a legitimate safety feature
 
 ---
@@ -1101,65 +897,31 @@ The following environments should NOT have satellite connectivity:
 
 - **Description:** Downtown urban areas
 - **Why Suspicious:** Excellent cellular coverage expected; satellite suggests forced downgrade
-- **Threat Level:** MEDIUM to HIGH
 
 #### Shopping Mall
 
 - **Description:** Inside shopping malls or large buildings
 - **Why Suspicious:** No sky visibility for satellite; impossible to receive signal
-- **Threat Level:** HIGH (physically impossible)
 
 #### Basement/Underground
 
 - **Description:** Basements or underground locations
 - **Why Suspicious:** Physically impossible for satellite signal to reach
-- **Threat Level:** CRITICAL (physically impossible)
 
 #### Office Building
 
 - **Description:** Inside office buildings
 - **Why Suspicious:** Good indoor coverage expected; no satellite signal possible
-- **Threat Level:** HIGH
 
 #### Urban Residential
 
 - **Description:** Urban residential areas
 - **Why Suspicious:** Good coverage expected; satellite connection is unusual
-- **Threat Level:** MEDIUM
 
 #### Subway/Metro
 
 - **Description:** Subway or metro stations
 - **Why Suspicious:** Underground = no satellite possible; cellular DAS expected
-- **Threat Level:** CRITICAL (physically impossible)
-
----
-
-### Environmental Expectation Logic
-
-Defined in `SatelliteDetectionHeuristicsEnvironment.kt`; not called by the live pipeline.
-
-```kotlin
-fun isSatelliteExpected(
-    isIndoors: Boolean,
-    hasSkyClearance: Boolean,
-    isUrbanArea: Boolean,
-    hasTerrestrialSignal: Boolean,
-    isOnAircraftOrShip: Boolean,
-    isEmergencySituation: Boolean
-): SatelliteExpectation
-```
-
-**Decision Matrix:**
-
-| Condition | Expected? | Threat Level |
-|-----------|-----------|--------------|
-| On aircraft or ship | Yes | INFO |
-| Emergency situation | Yes | INFO |
-| Remote + no terrestrial + clear sky | Yes | INFO |
-| Indoors + no sky visibility | No | HIGH |
-| Urban + has terrestrial | No | MEDIUM |
-| Otherwise | Uncertain | LOW |
 
 ---
 
@@ -1314,7 +1076,7 @@ fun isSatelliteExpected(
 
 ### Physical Constraints Diagram
 
-The following diagram illustrates why certain satellite behaviors are physically impossible:
+Reference physics. The app measures none of these quantities (section 10); they help when judging a detection by hand. The following diagram illustrates why certain satellite behaviors are physically impossible:
 
 ```mermaid
 %%{init: {'theme': 'base', 'themeVariables': { 'primaryColor': '#1a365d'}}}%%
@@ -1387,8 +1149,8 @@ The speed of light in vacuum is approximately 299,792 km/s (or ~3.33 microsecond
 | MEO | 2,000-35,786 km | 13.3-238 ms | 80-100 ms | 100-150 ms | 200 ms |
 | GEO | 35,786 km | 238 ms | 200-240 ms | 280-400 ms | 600 ms |
 
-**Critical Detection Threshold:**
-- Any claimed satellite connection with RTT < 10 ms is **physically impossible** and indicates ground-based spoofing.
+**Physical Threshold:**
+- Any claimed satellite connection with RTT < 10 ms is **physically impossible** from space. The app does not measure RTT (section 10), so this is reference only.
 
 ### Why Indoor Satellite is Impossible
 
@@ -1419,7 +1181,9 @@ Satellite signals cannot penetrate:
 | Ka-band | 26.5-40 GHz | High-throughput satellite |
 
 **3GPP NTN Allocated Bands:**
-- n253/n254/n255: L-band (1525-1559 MHz DL, 1626-1660 MHz UL)
+- n253: L-band (1518-1525 MHz DL)
+- n254: 2483.5-2500 MHz DL (S-band)
+- n255: L-band (1525-1559 MHz DL, 1626-1660 MHz UL)
 - n256: S-band (2170-2200 MHz DL, 1980-2010 MHz UL)
 - n510/n511/n512: Ka-band (future VSAT/ESIM)
 
@@ -1429,7 +1193,7 @@ Satellite signals cannot penetrate:
 
 ### Limited Android API Access
 
-1. **SatelliteManager Restrictions:** The `android.telephony.satellite.SatelliteManager` API requires system-level permissions (`android.permission.SATELLITE_COMMUNICATION`) not available to third-party apps. The app declares the permission and reaches `SatelliteManager` by reflection (`SatelliteMonitorManager.kt`, `SatelliteManagerBridge.kt`); only OEM/platform builds are granted it, so sideload builds rely on operator names and the `ServiceState` NTN registration flag.
+1. **SatelliteManager Restrictions:** The `android.telephony.satellite.SatelliteManager` API requires system-level permissions (`android.permission.SATELLITE_COMMUNICATION`) not available to third-party apps. The app declares the permission and reaches `SatelliteManager` by reflection (`SatelliteMonitorManager.kt`, `SatelliteManagerBridge.kt`); only OEM/platform builds are granted it, so sideload builds rely on operator names, the `NetworkRegistrationInfo` non-terrestrial flag, the `TRANSPORT_SATELLITE` network callback (Android 15+, `ACCESS_NETWORK_STATE` only) and the public enabled-state listener (Android 16+).
 
 2. **State Change Listeners:** Only basic state change callbacks are available publicly:
    - `registerStateChangeListener`
@@ -1441,7 +1205,9 @@ Satellite signals cannot penetrate:
    - `requestCapabilities`
    - `requestNtnSignalStrength`
 
-4. **No RTT Measurement:** There is no public API to measure round-trip time to a satellite, and the app makes no network probe. `measuredRttMs` is always null and the estimated orbit stays `UNKNOWN`, so timing-based rules (`SAT_003`, ground-spoofing RTT checks) cannot fire.
+4. **No RTT Measurement:** There is no public API to measure round-trip time, timing advance, Doppler or orbit data for a satellite link, and the app makes no network probe. It has no timing-based or orbit-based check.
+
+5. **Satellite SOS Sessions:** A device emergency-messaging session exchanges datagrams through the modem without a data network, so the satellite transport callback does not see it; on sideload installs such a session is visible only through the enabled-state listener (Android 16+) or the operator name.
 
 ### Carrier-Specific Implementations
 
@@ -1544,6 +1310,8 @@ const val FEATURE = "android.hardware.telephony.satellite"
 
 ### NT Radio Technology Constants
 
+Android platform values, for reference. The app does not read them; its own `SatelliteMonitor.NTRadioTechnology` takes the radio technology from the data network type (`UNKNOWN` 0, `NR_NTN` 2, `LTE` 5).
+
 | Constant | Value | Description |
 |----------|-------|-------------|
 | UNKNOWN | 0 | Unknown technology |
@@ -1586,6 +1354,7 @@ const val FEATURE = "android.hardware.telephony.satellite"
 ```xml
 <uses-permission android:name="android.permission.READ_PHONE_STATE" />
 <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 <uses-permission android:name="android.permission.SATELLITE_COMMUNICATION" />
 ```
 
@@ -1595,18 +1364,18 @@ Note: `SATELLITE_COMMUNICATION` is a system-level permission not available to th
 
 ## Appendix B: Detection Rule Reference
 
-This is the static rule list (`SATELLITE_DETECTION_RULES` in `SatelliteDetectionHeuristicsRules.kt`) shown in the app. The check function names are labels in that table; no functions with these names exist. See "Implementation Status" in section 4 for the checks that run and their actual severities.
+The anomalies `SatelliteMonitor` raises (`SatelliteAnomalyRules` in `SatelliteDetermination.kt`, `ForcedSatelliteCorrelation.kt`) and how `SatelliteDetectionHandler` stores them. See section 4 for the triggers.
 
-| Rule ID | Name | Severity | Check Function |
-|---------|------|----------|----------------|
-| SAT_001 | Unexpected Satellite Switch | HIGH | `checkUnexpectedSatelliteSwitch` |
-| SAT_002 | Unknown Satellite Network | CRITICAL | `checkUnknownSatelliteNetwork` |
-| SAT_003 | Timing Anomaly | HIGH | `checkTimingAnomaly` |
-| SAT_004 | Rapid Switching | MEDIUM | `checkRapidSwitching` |
-| SAT_005 | Forced Downgrade | HIGH | `checkForcedDowngrade` |
-| SAT_006 | Frequency Mismatch | CRITICAL | `checkFrequencyMismatch` |
-| SAT_007 | Urban Satellite | MEDIUM | `checkUrbanSatellite` |
+| Anomaly | Severity | Pattern toggle | Detection method |
+|---------|----------|----------------|------------------|
+| `SATELLITE_SWITCHOVER` | INFO | - | not stored |
+| `UNEXPECTED_SATELLITE_CONNECTION` | MEDIUM (LOW on an expected service) | `UNEXPECTED_SATELLITE` | `SAT_UNEXPECTED_CONNECTION` |
+| `SATELLITE_IN_COVERED_AREA` | MEDIUM | `SATELLITE_IN_COVERAGE` | `SAT_DOWNGRADE` |
+| `UNKNOWN_SATELLITE_NETWORK` | HIGH, or MEDIUM on the SIM's own carrier | `UNKNOWN_SATELLITE_NETWORK` | `SAT_SUSPICIOUS_NTN` |
+| `NRARFCN_NTN_BAND_INVALID` | MEDIUM | `NTN_BAND_MISMATCH` | `SAT_SUSPICIOUS_NTN` |
+| `RAPID_SATELLITE_SWITCHING` | MEDIUM | `RAPID_SATELLITE_SWITCHING` | `SAT_FORCED_HANDOFF` |
+| `FORCED_TO_SATELLITE` | LOW, MEDIUM, HIGH or CRITICAL | `FORCED_TO_SATELLITE` | `SAT_FORCED_FALLBACK` |
 
 ---
 
-*This documentation is based on `SatelliteDetectionHeuristics.kt` (reference data) and `SatelliteMonitor.kt` / `SatelliteDetectionHandler.kt` (live detection) and reflects the state of NTN technology as of January 2026. Updates should be made as new services launch and specifications evolve.*
+*This documentation is based on `SatelliteMonitor.kt`, `SatelliteDetermination.kt`, `ForcedSatelliteCorrelation.kt` and `SatelliteDetectionHandler.kt` (live detection) and reflects the state of NTN technology as of January 2026. Updates should be made as new services launch and specifications evolve.*

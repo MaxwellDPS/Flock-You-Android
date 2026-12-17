@@ -19,6 +19,7 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import com.flockyou.data.QuietTrackerPolicy
 import com.flockyou.data.model.DeviceType
 import com.flockyou.ui.theme.FlockTheme
 
@@ -32,13 +33,21 @@ const val QUIET_TRACKERS_EXPLANATION =
     "Hide trackers that are just nearby and don't alert for them. A tracker that follows you still alerts."
 const val QUIET_TRACKERS_TILE_NOTE = "Tile has no built-in anti-stalking alert."
 
-/** One switch row: the brand it quiets, its label and an optional note under it. */
-internal data class QuietTrackerRow(val type: DeviceType, val label: String, val note: String? = null)
+const val QUIET_TRACKERS_AIRTAG_NOTE = "Also AirPods and other Apple Find My devices."
+
+/**
+ * One switch row: the type naming the switch, its label and an optional note under it.
+ * [covers] is every device type the switch quiets (QuietTrackerPolicy.switchCoverage).
+ */
+internal data class QuietTrackerRow(val type: DeviceType, val label: String, val note: String? = null) {
+    val covers: Set<DeviceType> get() = QuietTrackerPolicy.typesOfSwitch(type)
+}
 
 /** The three brands with a switch, in display order. */
 internal val quietTrackerRows: List<QuietTrackerRow> = listOf(
-    // Every Apple Find My advert is classified AIRTAG, third-party Find My tags included
-    QuietTrackerRow(DeviceType.AIRTAG, "AirTags", "Includes other Apple Find My tags."),
+    // The AirTag switch also quiets APPLE_FIND_MY_DEVICE (AirPods, Find My accessories,
+    // offline Apple devices): the note has to say so
+    QuietTrackerRow(DeviceType.AIRTAG, "AirTags", QUIET_TRACKERS_AIRTAG_NOTE),
     QuietTrackerRow(DeviceType.TILE_TRACKER, "Tile trackers", QUIET_TRACKERS_TILE_NOTE),
     QuietTrackerRow(DeviceType.SAMSUNG_SMARTTAG, "Samsung SmartTags")
 )

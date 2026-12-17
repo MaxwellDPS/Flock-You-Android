@@ -54,12 +54,14 @@ internal data class FlipperScanLoop(
     /** Periodic loop running (for on-demand loops: enabled). */
     val active: Boolean,
     val scanning: Boolean,
-    /** Null for on-demand loops (NFC, IR). */
+    /** Null for on-demand loops (NFC, IR) and for the continuous one (Sub-GHz). */
     val intervalSeconds: Int?,
     val lastScanTime: Long?,
-    val cooldownUntil: Long
+    val cooldownUntil: Long,
+    /** The Flipper scans this by itself without pause (Sub-GHz frequency hopping). */
+    val continuous: Boolean = false
 ) {
-    val onDemand: Boolean get() = intervalSeconds == null
+    val onDemand: Boolean get() = intervalSeconds == null && !continuous
 }
 
 /** The loops to show: Wi-Fi, Sub-GHz and BLE always; NFC and IR when enabled. Pure, for tests. */
@@ -69,8 +71,9 @@ internal fun flipperScanLoops(s: ScanSchedulerStatus): List<FlipperScanLoop> = b
             s.wifiScanIntervalSeconds, s.lastWifiScanTime, s.wifiScanCooldownUntil)
     )
     add(
+        // The firmware hops continuously (1 s per frequency); it has no interval to show
         FlipperScanLoop("Sub-GHz", FlipperScanType.SUB_GHZ, s.subGhzScanActive, s.isSubGhzScanning,
-            s.subGhzScanIntervalSeconds, s.lastSubGhzScanTime, s.subGhzScanCooldownUntil)
+            null, s.lastSubGhzScanTime, s.subGhzScanCooldownUntil, continuous = true)
     )
     add(
         FlipperScanLoop("BLE", FlipperScanType.BLE, s.bleScanActive, s.isBleScanning,
@@ -99,7 +102,7 @@ internal fun flipperScanAgo(timestampMs: Long?, now: Long): String {
 
 /**
  * Scan scheduler card: paused / running with the pause button, a row per loop (state and "Scan now"), the WIPS
- * chip, and a Technical details section with every loop's interval, last scan, cooldown, the Sub-GHz range and
+ * chip, and a Technical details section with every loop's interval, last scan, cooldown and
  * the heartbeat.
  */
 @Composable
@@ -184,10 +187,6 @@ internal fun FlipperSchedulerCard(
                     modifier = Modifier.headingSemantics()
                 )
                 KeyValueRow(
-                    label = "Sub-GHz range",
-                    value = "${scheduler.subGhzFrequencyStart / 1_000_000}-${scheduler.subGhzFrequencyEnd / 1_000_000} MHz"
-                )
-                KeyValueRow(
                     label = "Heartbeat",
                     value = "${if (scheduler.heartbeatActive) "Active" else "Inactive"}, every ${scheduler.heartbeatIntervalSeconds}s"
                 )
@@ -230,7 +229,12 @@ private fun ScanLoopRow(loop: FlipperScanLoop, paused: Boolean, now: Long, onSca
             Text(text = loop.label, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
             Text(
                 text = buildString {
-                    append(loop.intervalSeconds?.let { "Every ${it}s" } ?: "On-demand")
+                    append(
+                        when {
+                            loop.continuous -> "Continuous hopping"
+                            else -> loop.intervalSeconds?.let { "Every ${it}s" } ?: "On-demand"
+                        }
+                    )
                     append(" · last ")
                     append(flipperScanAgo(loop.lastScanTime, now))
                 },
@@ -273,7 +277,8 @@ private fun ScanLoopDetails(loop: FlipperScanLoop, now: Long, advanced: Boolean)
     )
     KeyValueRow(label = if (loop.onDemand) "Enabled" else "Active", value = if (loop.active) "Yes" else "No")
     KeyValueRow(label = "Scanning now", value = if (loop.scanning) "Yes" else "No")
-    if (!loop.onDemand) KeyValueRow(label = "Interval", value = "${loop.intervalSeconds}s")
+    if (loop.continuous) KeyValueRow(label = "Interval", value = "Continuous (1 s per frequency)")
+    else if (!loop.onDemand) KeyValueRow(label = "Interval", value = "${loop.intervalSeconds}s")
     KeyValueRow(
         label = "Last scan",
         value = loop.lastScanTime?.let { "${flipperScanAgo(it, now)} (${diagnosticsTime(it)})" } ?: "Never"

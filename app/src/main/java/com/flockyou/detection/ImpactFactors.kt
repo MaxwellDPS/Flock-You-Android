@@ -51,6 +51,8 @@ object ImpactFactors {
 
         // Significant impact - stalking/tracking concern
         DeviceType.AIRTAG to 1.5,
+        // Same Find My network and the same stalking use as an AirTag
+        DeviceType.APPLE_FIND_MY_DEVICE to 1.5,
         DeviceType.TILE_TRACKER to 1.5,
         DeviceType.SAMSUNG_SMARTTAG to 1.5,
         DeviceType.GENERIC_BLE_TRACKER to 1.5,
@@ -87,6 +89,8 @@ object ImpactFactors {
         DeviceType.THERMAL_CAMERA to 1.0,
         DeviceType.NIGHT_VISION to 1.0,
         DeviceType.ULTRASONIC_BEACON to 1.0,
+        // Degrades recordings nearby; it does not collect anything. Same weight as other audio findings.
+        DeviceType.ULTRASONIC_JAMMER to 1.0,
         DeviceType.SATELLITE_NTN to 1.0,
         DeviceType.UNKNOWN_SURVEILLANCE to 1.0,
         DeviceType.PENGUIN_SURVEILLANCE to 1.0,

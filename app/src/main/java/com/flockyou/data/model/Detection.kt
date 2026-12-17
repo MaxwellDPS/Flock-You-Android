@@ -88,11 +88,12 @@ enum class DetectionMethod(val displayName: String, val description: String) {
     BEHAVIOR_ANALYSIS("Behavior Analysis", "Device identified through behavioral pattern analysis"),
     BLE_DEVICE_NAME("BLE Name", "Device identified by Bluetooth advertised name"),
     BLE_SERVICE_UUID("BLE Service", "Device identified by Bluetooth service UUIDs"),
+    AXON_SIGNAL_ACTIVATION("Axon Signal Activation", "Burst in a device's Bluetooth advertising rate, as an Axon Signal unit shows when triggered"),
     RAVEN_SERVICE_UUID("Raven Services", "Raven gunshot detector identified by specific BLE services"),
     PROBE_REQUEST("Probe Request", "Device detected via WiFi probe request"),
     BEACON_FRAME("Beacon Frame", "Device detected via WiFi beacon broadcast"),
     // Cellular anomaly detection methods
-    CELL_ENCRYPTION_DOWNGRADE("Encryption Downgrade", "Network forced from 4G/5G to 2G with weak encryption"),
+    CELL_ENCRYPTION_DOWNGRADE("Downgrade to 2G", "Phone dropped from 3G/4G/5G to 2G (cipher unknown)"),
     CELL_SUSPICIOUS_NETWORK("Suspicious Network", "Connected to test/invalid MCC-MNC identifier"),
     CELL_TOWER_CHANGE("Unexpected Cell Change", "Cell tower changed without user movement"),
     CELL_RAPID_SWITCHING("Rapid Cell Switching", "Phone switching towers abnormally fast"),
@@ -100,6 +101,8 @@ enum class DetectionMethod(val displayName: String, val description: String) {
     CELL_LAC_TAC_ANOMALY("Location Area Anomaly", "LAC/TAC changed unexpectedly"),
     CELL_NEIGHBOUR_COLLAPSE("Neighbour Cells Disappeared", "Phone stopped seeing neighbour cells while its serving cell is strong"),
     CELL_TIMING_ADVANCE_NEAR_ZERO("Cell Unusually Close", "Strong serving cell not yet trusted reports a distance near zero"),
+    CELL_NEIGHBOURHOOD_ANOMALY("Cell Does Not Fit This Place", "Serving cell does not match the cells this phone recorded at this place"),
+    CELL_TIMING_ADVANCE_MISMATCH("Cell Distance Changed", "Serving cell's timing advance is far from its earlier readings at this spot"),
     // Privileged telephony sources (system / OEM builds, service/telephony/)
     CELL_MODEM_NULL_CIPHER("Modem Null/Weak Cipher", "Modem reported an unencrypted or broken-cipher connection"),
     CELL_IDENTIFIER_DISCLOSURE("Identifier Disclosure", "Modem reported IMSI/IMEI sent to the network unencrypted"),
@@ -114,14 +117,19 @@ enum class DetectionMethod(val displayName: String, val description: String) {
     SDM_FORCED_2G_DETECTED("SDM Forced 2G", "Modem-level: forced redirect to 2G for interception"),
     SDM_AUTHENTICATION_ANOMALY("SDM Auth Anomaly", "Modem-level: malformed authentication parameters"),
     // Satellite anomaly detection methods
-    SAT_UNEXPECTED_CONNECTION("Unexpected Satellite", "Satellite connection when terrestrial available"),
-    SAT_FORCED_HANDOFF("Forced Satellite Handoff", "Rapid or suspicious handoff to satellite"),
-    SAT_SUSPICIOUS_NTN("Suspicious NTN", "Unusual NTN parameters suggesting spoofing"),
-    SAT_TIMING_ANOMALY("Satellite Timing Anomaly", "NTN timing doesn't match claimed orbit"),
-    SAT_DOWNGRADE("Downgrade to Satellite", "Forced from better tech to satellite"),
+    // Constant names are stored in the database, so they are kept; the texts say what
+    // SatelliteMonitor actually observes.
+    SAT_UNEXPECTED_CONNECTION("Unexpected Satellite", "Switched to satellite shortly after a usable terrestrial signal"),
+    SAT_FORCED_HANDOFF("Rapid Satellite Switching", "Repeated switches to satellite in a short time"),
+    SAT_SUSPICIOUS_NTN("Suspicious Satellite Network", "Satellite network that is unidentified or on a terrestrial frequency"),
+    // Not produced: Android exposes no NTN link timing. Kept only for rows stored by older versions.
+    SAT_TIMING_ANOMALY("Satellite Timing Anomaly", "Legacy record; satellite link timing is not measured"),
+    SAT_DOWNGRADE("Satellite Despite Strong Coverage", "Switched to satellite out of steady, strong terrestrial coverage"),
+    SAT_FORCED_FALLBACK("Forced to Satellite", "Switched to satellite together with other detectors' evidence that terrestrial service was disrupted"),
     // WiFi rogue AP detection methods
     WIFI_EVIL_TWIN("Evil Twin AP", "Same SSID broadcast from multiple different MAC addresses"),
-    WIFI_DEAUTH_ATTACK("Deauth Attack", "Rapid WiFi disconnections indicating deauth flood"),
+    WIFI_DEAUTH_ATTACK("Deauth Attack", "Deauthentication frames observed by a monitor-mode receiver"),
+    WIFI_FORCED_DISCONNECT("Forced WiFi Disconnect", "The phone was dropped from its WiFi network several times within a minute, or dropped and then rejoined the same name on another access point or with weaker security"),
     WIFI_HIDDEN_CAMERA("Hidden Camera", "WiFi network matching hidden camera patterns"),
     WIFI_ROGUE_AP("Rogue AP", "Suspicious or unauthorized access point"),
     WIFI_SIGNAL_ANOMALY("WiFi Signal Anomaly", "Unusual WiFi signal behavior"),
@@ -138,28 +146,35 @@ enum class DetectionMethod(val displayName: String, val description: String) {
     WIFI_SECURITY_DOWNGRADE("WiFi Security Downgrade", "Joined network name reappeared with weaker or no encryption"),
     WIFI_LINK_STATE_ANOMALY("Connectivity State Anomaly", "Captive portal, validation loss or proxy appeared on an established connection"),
     // RF signal analysis methods
-    RF_JAMMER("RF Jammer", "Sudden drop in all wireless signals indicating jamming"),
-    RF_DRONE("Drone Detected", "Drone WiFi signal detected nearby"),
+    RF_JAMMER("RF Jammer", "Radio jamming indicator: a held sub-GHz carrier (Flipper Zero), jamming reported by a sniffer board, or nearby WiFi networks weakening together"),
+    RF_DRONE("Drone WiFi", "WiFi network of a drone maker (name or maker address) seen nearby"),
     DRONE_REMOTE_ID("Drone Remote ID", "Drone identified by its ASTM F3411 Remote ID broadcast (Bluetooth / WiFi)"),
     // Flight patterns of a Remote ID drone relative to this phone (detection/remoteid/DroneFlightPatternAnalyzer.kt)
     DRONE_INTERCEPT("Drone Approaching", "Remote ID drone on a closing course towards your position"),
     DRONE_CIRCLING("Drone Circling", "Remote ID drone orbiting your position"),
     DRONE_FOLLOWING("Drone Following", "Remote ID drone keeping station on you while you move"),
-    RF_SURVEILLANCE_AREA("Surveillance Area", "High concentration of surveillance cameras"),
+    RF_SURVEILLANCE_AREA("Camera WiFi Cluster", "Several WiFi networks with surveillance-camera maker addresses in one scan"),
     KNOWN_CAMERA_LOCATION("Known Camera Location", "Location listed in a camera dataset the user imported"),
     RF_SPECTRUM_ANOMALY("Spectrum Anomaly", "Unusual RF spectrum activity"),
-    RF_UNUSUAL_ACTIVITY("Unusual RF Activity", "Abnormal wireless activity patterns"),
-    RF_INTERFERENCE("RF Interference", "Significant change in RF environment"),
+    RF_UNUSUAL_ACTIVITY("Many Hidden WiFi Networks", "Unusual share of hidden WiFi networks in the scans"),
+    RF_INTERFERENCE("WiFi Environment Change", "Sustained shift of the average WiFi signal strength"),
     RF_HIDDEN_TRANSMITTER("Hidden Transmitter", "Possible covert RF transmission detected"),
     RF_TPMS_FOLLOWING("Vehicle Following (TPMS)", "Same tyre pressure sensor ID seen at several places along your route"),
     RF_TPMS_SIGHTING("Tyre Sensor Sighting", "Tyre pressure sensor of a nearby vehicle received"),
+    // Flipper Zero receivers (scanner/flipper/FlipperDetectionAdapter.kt). RF_SPECTRUM_ANOMALY and
+    // RF_HIDDEN_TRANSMITTER above are what these were stored as before; kept for stored rows.
+    RF_SUBGHZ_SIGNAL("Sub-GHz Signal", "Sub-GHz transmission received by the Flipper Zero"),
+    RF_SUBGHZ_REPLAY("Sub-GHz Code Repeated", "The same decoded sub-GHz code arrived in several separate transmissions within a minute"),
+    RF_SUBGHZ_FOLLOWING("Sub-GHz Transmitter Following", "The same decoded sub-GHz transmitter (remote, sensor) was received at three or more of your places"),
+    IR_SIGNAL("Infrared Signal", "Infrared remote-control signal decoded by the Flipper Zero"),
     // Ultrasonic detection methods
-    ULTRASONIC_TRACKING_BEACON("Tracking Beacon", "Ultrasonic beacon for cross-device tracking"),
-    ULTRASONIC_AD_BEACON("Ad Beacon", "Advertising/TV tracking ultrasonic signal"),
-    ULTRASONIC_RETAIL_BEACON("Retail Beacon", "Retail location tracking ultrasonic"),
-    ULTRASONIC_CONTINUOUS("Continuous Ultrasonic", "Persistent ultrasonic transmission"),
-    ULTRASONIC_CROSS_DEVICE("Cross-Device Tracking", "Signal linking multiple devices"),
-    ULTRASONIC_UNKNOWN("Unknown Ultrasonic", "Unidentified ultrasonic source"),
+    ULTRASONIC_TRACKING_BEACON("Coded Ultrasonic Signal", "Several inaudible tones that alternate, sweep or sound together"),
+    ULTRASONIC_AD_BEACON("Short Ultrasonic Burst", "Inaudible burst of a few seconds that started and stopped by itself"),
+    ULTRASONIC_RETAIL_BEACON("Repeating Ultrasonic Beacon", "Inaudible carrier that pulses or keeps returning"),
+    ULTRASONIC_CONTINUOUS("Continuous Ultrasonic", "Steady inaudible tone present for five minutes or more"),
+    ULTRASONIC_CROSS_DEVICE("Ultrasonic Source Following", "Same inaudible carrier heard at several separate places"),
+    ULTRASONIC_UNKNOWN("Near-Ultrasonic Carrier", "Inaudible tone above the noise floor, source not identified"),
+    ULTRASONIC_MIC_JAMMER("Possible Microphone Jammer", "Strong energy filling the top of the microphone's range in several scans, the pattern of an ultrasonic recording blocker"),
     // GNSS satellite detection methods
     GNSS_SPOOFING("GNSS Spoofing", "Fake satellite signals detected - position may be manipulated"),
     GNSS_JAMMING("GNSS Jamming", "Satellite signals being blocked or degraded"),
@@ -169,6 +184,11 @@ enum class DetectionMethod(val displayName: String, val description: String) {
     GNSS_CLOCK_ANOMALY("GNSS Clock Anomaly", "Satellite timing discontinuity detected"),
     GNSS_MULTIPATH("GNSS Multipath", "Severe signal reflection interference"),
     GNSS_CONSTELLATION_ANOMALY("Constellation Anomaly", "Unexpected satellite constellation behavior"),
+    GNSS_POSITION_JUMP("GNSS Position Jump", "GNSS position or speed changed faster than physically possible"),
+    GNSS_POSITION_MISMATCH("GNSS Position Mismatch", "Satellite position keeps disagreeing with the position derived from cell towers and Wi-Fi"),
+    GNSS_MEASUREMENT_INCONSISTENCY("GNSS Measurement Inconsistency", "Raw satellite measurements disagree with each other (Doppler common to all satellites, or code against carrier)"),
+    GNSS_DUAL_BAND_MISMATCH("GNSS Frequency Bands Disagree", "Satellites strong on L1 are missing or out of step on their second frequency"),
+    GNSS_ALTITUDE_MISMATCH("GNSS Altitude Mismatch", "Satellite altitude changed without the pressure sensor seeing it"),
     // Smart home/IoT detection methods
     IOT_DOORBELL("Smart Doorbell", "Smart doorbell device detected via WiFi/BLE"),
     IOT_CAMERA("Smart Camera", "Smart home camera detected via WiFi/BLE"),
@@ -178,10 +198,10 @@ enum class DetectionMethod(val displayName: String, val description: String) {
     AIRTAG_DETECTED("AirTag Detected", "Apple AirTag tracker detected via BLE"),
     TILE_DETECTED("Tile Detected", "Tile tracker detected via BLE"),
     SMARTTAG_DETECTED("SmartTag Detected", "Samsung SmartTag tracker detected via BLE"),
-    UNKNOWN_TRACKER("Unknown Tracker", "Unknown BLE tracker following pattern"),
+    UNKNOWN_TRACKER("Other Tracker", "Location tracker other than an AirTag, Tile or SmartTag: Find My accessory or AirPods, Find My Device network device, or an unwanted-tracking standard advertisement"),
     TRACKER_FOLLOWING("Tracker Following", "Tracker device detected at multiple locations"),
     // Retail/commercial detection methods
-    RETAIL_BEACON_DETECTED("Retail Beacon", "Retail tracking beacon detected"),
+    RETAIL_BEACON_DETECTED("Proximity Beacon", "iBeacon or Eddystone proximity beacon frame"),
     CROWD_SENSOR("Crowd Sensor", "Crowd analytics or people counting sensor"),
     FACIAL_REC_SYSTEM("Facial Recognition", "Facial recognition camera system detected"),
     // Traffic enforcement detection methods
@@ -242,6 +262,7 @@ enum class DeviceType(val displayName: String, val emoji: String) {
     VEHICLE_TPMS("Vehicle Tyre Sensor (TPMS)", "🚗"),
     // Audio device types
     ULTRASONIC_BEACON("Ultrasonic Beacon", "🔊"),
+    ULTRASONIC_JAMMER("Ultrasonic Microphone Jammer", "🔇"),
     // Satellite device types
     SATELLITE_NTN("Satellite NTN Device", "🛰️"),
     // GNSS device types
@@ -265,6 +286,13 @@ enum class DeviceType(val displayName: String, val emoji: String) {
     FACIAL_RECOGNITION("Facial Recognition System", "🤖"),
     // AirTag/tracker devices
     AIRTAG("Apple AirTag", "🍎"),
+    /**
+     * A device of Apple's Find My network whose frame says it is not an AirTag: AirPods, a
+     * Find My accessory (third-party tag; possibly a second-generation AirTag) or an offline
+     * iPhone / iPad / Mac / Watch (BleTrackerAnalysis.createFindMyDetection). Same tracker
+     * family as AIRTAG everywhere the family matters (toggle, quiet switch, following).
+     */
+    APPLE_FIND_MY_DEVICE("Apple Find My Network Device", "🍏"),
     TILE_TRACKER("Tile Tracker", "🔲"),
     SAMSUNG_SMARTTAG("Samsung SmartTag", "📱"),
     GENERIC_BLE_TRACKER("BLE Tracker", "📡"),

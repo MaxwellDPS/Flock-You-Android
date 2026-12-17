@@ -19,8 +19,11 @@ internal object JoinedNetworkReport {
         WifiAnomalyType.GATEWAY_CHANGE,
         WifiAnomalyType.DNS_TAMPERING,
         WifiAnomalyType.SECURITY_DOWNGRADE,
+        WifiAnomalyType.ACCESS_POINT_CHANGE,
         WifiAnomalyType.LINK_STATE_ANOMALY
     )
+
+    private val SECURITY_INDICATORS = setOf(LinkIndicatorType.SECURITY_DOWNGRADE, LinkIndicatorType.SECURITY_WEAKENED)
 
     /** Independent kinds of evidence make it an interception finding; one kind keeps its own name. */
     fun anomalyType(a: LinkAssessment): WifiAnomalyType {
@@ -29,7 +32,11 @@ internal object JoinedNetworkReport {
         return when (categories.firstOrNull()) {
             LinkIndicatorCategory.GATEWAY -> WifiAnomalyType.GATEWAY_CHANGE
             LinkIndicatorCategory.DNS -> WifiAnomalyType.DNS_TAMPERING
-            LinkIndicatorCategory.ACCESS_POINT -> WifiAnomalyType.SECURITY_DOWNGRADE
+            // "Security downgrade" only when the security was measured as weaker; a move to
+            // unfamiliar hardware with the same security is named for what it is
+            LinkIndicatorCategory.ACCESS_POINT ->
+                if (a.indicators.any { it.type in SECURITY_INDICATORS }) WifiAnomalyType.SECURITY_DOWNGRADE
+                else WifiAnomalyType.ACCESS_POINT_CHANGE
             else -> WifiAnomalyType.LINK_STATE_ANOMALY
         }
     }
@@ -39,6 +46,8 @@ internal object JoinedNetworkReport {
         WifiAnomalyType.GATEWAY_CHANGE -> DetectionMethod.WIFI_GATEWAY_CHANGE
         WifiAnomalyType.DNS_TAMPERING -> DetectionMethod.WIFI_DNS_TAMPERING
         WifiAnomalyType.SECURITY_DOWNGRADE -> DetectionMethod.WIFI_SECURITY_DOWNGRADE
+        // No method of its own: an unfamiliar access point under a known name is a rogue-AP suspect
+        WifiAnomalyType.ACCESS_POINT_CHANGE -> DetectionMethod.WIFI_ROGUE_AP
         WifiAnomalyType.LINK_STATE_ANOMALY -> DetectionMethod.WIFI_LINK_STATE_ANOMALY
         else -> null
     }
@@ -48,7 +57,7 @@ internal object JoinedNetworkReport {
      * something on the path between the phone and the internet.
      */
     fun deviceType(type: WifiAnomalyType): DeviceType? = when (type) {
-        WifiAnomalyType.SECURITY_DOWNGRADE -> DeviceType.ROGUE_AP
+        WifiAnomalyType.SECURITY_DOWNGRADE, WifiAnomalyType.ACCESS_POINT_CHANGE -> DeviceType.ROGUE_AP
         in ANOMALY_TYPES -> DeviceType.MAN_IN_MIDDLE
         else -> null
     }
@@ -70,9 +79,13 @@ internal object JoinedNetworkReport {
                     "Strongest: $strongest."
             ThreatLevel.MEDIUM ->
                 "$network changed in a way that an on-path attacker would cause. $strongest."
-            else ->
+            else -> if (anomalyType(a) == WifiAnomalyType.ACCESS_POINT_CHANGE) {
+                "$network is now served by access point hardware not seen on it before. $strongest. " +
+                    "An added extender or a replaced router looks the same; it matters if more changes follow."
+            } else {
                 "$network changed while in use. $strongest. On its own this is usually routine " +
                     "(DHCP renewal, router restart); it matters if more changes follow."
+            }
         }
     }
 

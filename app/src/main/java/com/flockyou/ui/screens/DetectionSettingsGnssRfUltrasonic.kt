@@ -41,6 +41,16 @@ private val GNSS_GROUPS = patternGroups(
         GnssPattern.GEOMETRY_ANOMALY,
         GnssPattern.CLOCK_ANOMALY,
         GnssPattern.MULTIPATH
+    ),
+    "Position and constellations" to listOf(
+        GnssPattern.POSITION_JUMP,
+        GnssPattern.CONSTELLATION_CROSSCHECK
+    ),
+    "Independent cross-checks" to listOf(
+        GnssPattern.NETWORK_POSITION_CROSSCHECK,
+        GnssPattern.RAW_MEASUREMENT_CONSISTENCY,
+        GnssPattern.DUAL_FREQUENCY,
+        GnssPattern.BARO_ALTITUDE
     )
 )
 
@@ -68,6 +78,7 @@ internal fun GnssSettingsContent(
     onUpdateCn0Deviation: (Double) -> Unit,
     onUpdateClockDrift: (Double) -> Unit,
     onUpdateMinSatellites: (Int) -> Unit,
+    onUpdatePositionJump: (Double) -> Unit,
     showMasterSwitch: Boolean = true
 ) {
     val feasibility = remember(privilegeMode) {
@@ -76,7 +87,7 @@ internal fun GnssSettingsContent(
     SensorSettingsList(
         showMasterSwitch = showMasterSwitch,
         masterTitle = "GNSS/GPS Detection",
-        masterDescription = "Monitor for GPS spoofing and jamming",
+        masterDescription = "Monitor for GPS spoofing and jamming. While on, keeps the GPS receiver running (a fix every few seconds), which uses noticeably more battery",
         masterIcon = Icons.Default.GpsFixed,
         sensorEnabled = settings.enableGnssDetection,
         onToggleGlobal = onToggleGlobal,
@@ -95,7 +106,8 @@ internal fun GnssSettingsContent(
             thresholds = settings.gnssThresholds,
             onUpdateCn0Deviation = onUpdateCn0Deviation,
             onUpdateClockDrift = onUpdateClockDrift,
-            onUpdateMinSatellites = onUpdateMinSatellites
+            onUpdateMinSatellites = onUpdateMinSatellites,
+            onUpdatePositionJump = onUpdatePositionJump
         )
     }
 }
@@ -105,29 +117,31 @@ private fun GnssThresholdsContent(
     thresholds: GnssThresholds,
     onUpdateCn0Deviation: (Double) -> Unit,
     onUpdateClockDrift: (Double) -> Unit,
-    onUpdateMinSatellites: (Int) -> Unit
+    onUpdateMinSatellites: (Int) -> Unit,
+    onUpdatePositionJump: (Double) -> Unit
 ) {
+    var positionJump by remember(thresholds.positionJumpThreshold) { mutableStateOf(thresholds.positionJumpThreshold.toFloat()) }
     var cn0Deviation by remember(thresholds.cn0DeviationThreshold) { mutableStateOf(thresholds.cn0DeviationThreshold.toFloat()) }
     var clockDrift by remember(thresholds.clockDriftThreshold) { mutableStateOf(thresholds.clockDriftThreshold.toFloat()) }
     var minSatellites by remember(thresholds.minSatellites) { mutableStateOf(thresholds.minSatellites.toFloat()) }
 
     ThresholdSlider(
-        label = "C/N0 Deviation Threshold",
+        label = "Signal Drop Threshold",
         value = cn0Deviation,
         valueRange = 5f..20f,
-        unit = "dB-Hz",
-        description = "Signal quality deviation to trigger spoofing alert",
+        unit = "dB",
+        description = "Sudden drop in satellite signal strength that counts as signal loss or collapse (jamming check)",
         onValueChange = { cn0Deviation = it },
         onValueChangeFinished = { onUpdateCn0Deviation(cn0Deviation.toDouble()) },
         defaultValue = GNSS_DEFAULTS.cn0DeviationThreshold.toFloat()
     )
 
     ThresholdSlider(
-        label = "Clock Drift Threshold",
+        label = "Clock Step Threshold",
         value = clockDrift,
         valueRange = 50f..500f,
-        unit = "ns",
-        description = "Clock drift threshold for anomaly detection",
+        unit = "µs",
+        description = "Smallest unexplained receiver clock step that counts as evidence; a step ten times this size is reported on its own",
         onValueChange = { clockDrift = it },
         onValueChangeFinished = { onUpdateClockDrift(clockDrift.toDouble()) },
         defaultValue = GNSS_DEFAULTS.clockDriftThreshold.toFloat()
@@ -145,28 +159,39 @@ private fun GnssThresholdsContent(
         defaultValue = GNSS_DEFAULTS.minSatellites.toFloat()
     )
 
-    // No position-jump slider: GnssSatelliteMonitor has no position-jump check to
-    // apply it to, so the stored value reached nothing. The stored value is still listed
-    // in Technical details (raw thresholds) in advanced mode.
+    ThresholdSlider(
+        label = "Position Jump Threshold",
+        value = positionJump,
+        valueRange = 25f..500f,
+        unit = "m",
+        description = "Distance beyond what speed and elapsed time allow that counts as a position jump",
+        onValueChange = { positionJump = it },
+        onValueChangeFinished = { onUpdatePositionJump(positionJump.toDouble()) },
+        defaultValue = GNSS_DEFAULTS.positionJumpThreshold.toFloat()
+    )
 }
 
 // ==================== RF Settings ====================
 
 private val RF_PATTERNS: Array<RfPattern> = RfPattern.values()
 
+// Grouped by where the evidence comes from, so a toggle never reads as a phone-side radio
+// measurement: the phone has no sub-GHz receiver and infers the first group from WiFi scans.
 private val RF_GROUPS = patternGroups(
     RF_PATTERNS,
-    "Jammers and transmitters" to listOf(
+    "Inferred from WiFi scans" to listOf(
         RfPattern.JAMMER,
-        RfPattern.HIDDEN_TRANSMITTER,
-        RfPattern.INTERFERENCE,
-        RfPattern.SPECTRUM_ANOMALY
-    ),
-    "Surveillance activity" to listOf(
         RfPattern.DRONE,
         RfPattern.SURVEILLANCE_AREA,
-        RfPattern.TPMS_FOLLOWING,
+        RfPattern.INTERFERENCE,
         RfPattern.HIDDEN_NETWORK
+    ),
+    "Flipper Zero receivers" to listOf(
+        RfPattern.SUBGHZ_SIGNAL,
+        RfPattern.SUBGHZ_REPLAY,
+        RfPattern.SUBGHZ_FOLLOWING,
+        RfPattern.TPMS_FOLLOWING,
+        RfPattern.HIDDEN_TRANSMITTER
     )
 )
 
@@ -200,8 +225,11 @@ internal fun RfSettingsContent(
     }
     SensorSettingsList(
         showMasterSwitch = showMasterSwitch,
-        masterTitle = "RF Analysis Detection",
-        masterDescription = "Monitor for RF jammers, drones, and surveillance",
+        // What the switch starts: the WiFi-scan analyser only. Flipper Zero results (sub-GHz,
+        // replays, jamming, tyre sensors, infrared) follow their own toggles below and the
+        // Flipper's scan switches, whether or not this is on (DetectionSettingsGate.allows).
+        masterTitle = "RF Analysis (WiFi-derived)",
+        masterDescription = "Infers jamming, drone WiFi and camera clusters from the phone's WiFi scans. The phone measures no radio spectrum itself. Flipper Zero findings do not need this switch: they follow their own toggles below while a Flipper is connected",
         masterIcon = Icons.Default.Radio,
         sensorEnabled = settings.enableRfDetection,
         onToggleGlobal = onToggleGlobal,
@@ -234,31 +262,32 @@ private fun RfThresholdsContent(
     var jammerDetection by remember(thresholds.jammerDetectionThreshold) { mutableStateOf(thresholds.jammerDetectionThreshold.toFloat()) }
 
     ThresholdSlider(
-        label = "Hidden Network Threshold",
+        label = "Hidden WiFi Network Count",
         value = hiddenNetwork,
         valueRange = 2f..15f,
         unit = "networks",
         steps = 12,
-        description = "Number of hidden networks to trigger alert",
+        description = "Hidden WiFi networks in one scan before it is flagged (needs the Hidden WiFi Networks toggle)",
         onValueChange = { hiddenNetwork = it },
         onValueChangeFinished = { onUpdateHiddenNetworkThreshold(hiddenNetwork.toInt()) },
         defaultValue = RF_DEFAULTS.hiddenNetworkThreshold.toFloat()
     )
 
     ThresholdSlider(
-        label = "Jammer Detection Threshold",
+        label = "WiFi Signal Drop (one jamming check)",
         value = jammerDetection,
         valueRange = 10f..60f,
-        unit = "dB",
-        description = "Signal drop threshold for jammer detection",
+        unit = "",
+        // What the slider moves (ThresholdMapping.rf, JammerRule.looksLikeJamming): only the
+        // average-signal check, and the drop is the value minus 5 dB
+        description = "Once nearby WiFi networks have fallen to a third, a scan counts as a jamming reading if strong steady networks vanished, if none are left, or if the average signal of those left fell by this value minus 5 dB (default 30 = 25 dB). Only that last check moves with the slider",
         onValueChange = { jammerDetection = it },
         onValueChangeFinished = { onUpdateJammerDetectionThreshold(jammerDetection.toInt()) },
         defaultValue = RF_DEFAULTS.jammerDetectionThreshold.toFloat()
     )
 
-    // No sub-GHz frequency list: the RF analyser never read it (the Flipper decides
-    // which frequencies are scanned), so the stored value reached nothing. It is still
-    // listed in Technical details (raw thresholds) in advanced mode.
+    // No sub-GHz frequency list: nothing read it (the Flipper firmware has its own hop list),
+    // so the setting was removed.
 }
 
 // ==================== Ultrasonic Settings ====================
@@ -267,13 +296,16 @@ private val ULTRASONIC_PATTERNS: Array<UltrasonicPattern> = UltrasonicPattern.va
 
 private val ULTRASONIC_GROUPS = patternGroups(
     ULTRASONIC_PATTERNS,
-    "Advertising beacons" to listOf(
+    "Bursts and following" to listOf(
         UltrasonicPattern.AD_TRACKING,
         UltrasonicPattern.CROSS_DEVICE_LINKING
     ),
-    "Location and monitoring" to listOf(
+    "Repeating and continuous carriers" to listOf(
         UltrasonicPattern.RETAIL_ANALYTICS,
         UltrasonicPattern.CONTINUOUS_MONITORING
+    ),
+    "Interference with the microphone" to listOf(
+        UltrasonicPattern.MIC_JAMMER
     )
 )
 
@@ -350,11 +382,14 @@ private fun UltrasonicThresholdsContent(
     var freqEnd by remember(thresholds.frequencyRangeEnd) { mutableStateOf(thresholds.frequencyRangeEnd.toFloat()) }
 
     ThresholdSlider(
-        label = "Minimum Amplitude",
+        label = "Detection Sensitivity",
         value = minAmplitude,
         valueRange = -50f..-20f,
         unit = "dB",
-        description = "Minimum signal amplitude for detection",
+        // What it does (ThresholdMapping.ultrasonic): shifts how far a tone must stand above the
+        // noise floor. -35 = 20 dB above the floor; each dB on the slider moves that by one dB.
+        description = "How far a tone must stand above the background noise to count. " +
+            "-35 is the default (20 dB above the noise floor); lower values are more sensitive.",
         onValueChange = { minAmplitude = it },
         onValueChangeFinished = { onUpdateMinAmplitude(minAmplitude.toDouble()) },
         defaultValue = ULTRASONIC_DEFAULTS.minAmplitude.toFloat()
@@ -420,7 +455,8 @@ private fun GnssSettingsContentPreview() {
                 onToggleGlobal = {},
                 onUpdateCn0Deviation = {},
                 onUpdateClockDrift = {},
-                onUpdateMinSatellites = {}
+                onUpdateMinSatellites = {},
+                onUpdatePositionJump = {}
             )
         }
     }

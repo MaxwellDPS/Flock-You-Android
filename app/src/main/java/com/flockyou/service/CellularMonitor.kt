@@ -18,7 +18,6 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import org.json.JSONArray
 import java.util.UUID
 
 /**
@@ -42,7 +41,7 @@ import java.util.UUID
  */
 class CellularMonitor(
     internal val context: Context,
-    private val errorCallback: DetectorCallback? = null
+    internal val errorCallback: DetectorCallback? = null
 ) {
     
     companion object {
@@ -51,21 +50,33 @@ class CellularMonitor(
         // Thresholds - tuned to reduce false positives
         internal const val SIGNAL_SPIKE_THRESHOLD = 25 // dBm - increased from 20
         internal const val SIGNAL_SPIKE_TIME_WINDOW = 5_000L // Must occur within 5 seconds
-        private const val DEFAULT_MIN_ANOMALY_INTERVAL_MS = 60_000L // 1 minute between same anomaly type
-        private const val DEFAULT_GLOBAL_ANOMALY_COOLDOWN_MS = 30_000L // 30 seconds between ANY anomaly
+        // Rate limits of the monitor's own anomaly list. These are the values that were in
+        // effect before (the old "scan interval" setter overwrote 60 s / 30 s with 3 s / 1.5 s
+        // at its default on every start); the user-facing "Anomaly Cooldown" is applied later,
+        // by CellularDetectionHandler's report rate limiter.
+        internal const val MIN_ANOMALY_INTERVAL_MS = 3_000L // between anomalies of the same type
+        internal const val GLOBAL_ANOMALY_COOLDOWN_MS = 1_500L // between low-priority anomalies of any type
+        // How often the modem is asked for fresh cell info (requestCellInfoUpdate, Android 10+)
+        internal const val DEFAULT_CELL_INFO_POLL_INTERVAL_MS = 3_000L
         private const val CELL_HISTORY_SIZE = 100
         // Longest the first evaluation waits for the persisted baseline (database open + three queries)
         private const val BASELINE_LOAD_TIMEOUT_MS = 10_000L
         internal const val TRUSTED_CELL_THRESHOLD = 5 // Seen 5+ times = trusted
-        internal const val TRUSTED_CELL_RECOUNT_INTERVAL_MS = 10 * 60_000L // Re-count a camped cell every 10 min
+        internal const val TRUSTED_CELL_RECOUNT_INTERVAL_MS = 10 * 60_000L // Shortest time between two counted sightings of a cell
+        // A cell is trusted only when its first sighting is at least this old as well: five
+        // visits spread over a day, not five ping-pongs in an hour (CellTrust.score)
+        internal const val TRUSTED_CELL_MIN_AGE_MS = 24 * 60 * 60_000L
+        // Bounds of the learned tables (least recently seen entries are dropped first)
+        internal const val MAX_TRUSTED_CELLS = 5_000
+        internal const val MAX_SEEN_CELL_TOWERS = 2_000
+        // A camped cell's tower row is rewritten at most this often
+        internal const val SEEN_TOWER_WRITE_INTERVAL_MS = 60_000L
         internal const val MIN_SPEED_SAMPLE_INTERVAL_MS = 5_000L // Shortest baseline for a GPS speed estimate
-        internal const val EDGE_TRIGGERED_ANOMALY_INTERVAL_MS = 10_000L // Rate limit for one-shot events
         internal const val TRUSTED_CELL_LOCATION_RADIUS = 0.002 // ~200m in lat/lon (was 500m - too broad)
 
         // Rapid switching thresholds - more lenient
         internal const val RAPID_SWITCH_COUNT_WALKING = 5 // 5 changes/min while stationary (was 3)
         internal const val RAPID_SWITCH_COUNT_DRIVING = 12 // 12 changes/min while moving fast (was 8)
-        private const val MOVEMENT_SPEED_THRESHOLD = 0.0005 // ~50m in lat/lon per minute
 
         // How stale location data can be before we consider movement unknown
         private const val LOCATION_STALENESS_THRESHOLD_MS = 30_000L // 30 seconds
@@ -125,47 +136,14 @@ class CellularMonitor(
             "000-00", "000-01",
             // Additional test codes sometimes seen
             "002-01", "002-02",
-            // Codes that should never be broadcast
-            "901-01", "901-18"  // International networks - shouldn't appear as primary
+            // MCC 901 (901-01, 901-18, ...) is NOT here: it is the shared international range
+            // used by real satellite, maritime and global operators. It is unusual-network
+            // evidence, not definitive (CellularScoring.isSharedInternationalMcc).
         )
 
-        // ==================== US CARRIER MCC-MNC CODES ====================
-        // Legitimate US carrier codes - if connected to US but NOT one of these, suspicious
-
-        // T-Mobile USA and subsidiaries
-        private val TMOBILE_MNC_CODES = setOf(
-            "260", "200", "210", "220", "230", "240", "250", "260", "270",
-            "310", "490", "660", "800", "160", "026"
-        )
-
-        // AT&T USA
-        private val ATT_MNC_CODES = setOf(
-            "410", "150", "170", "380", "560", "680", "980", "070"
-        )
-
-        // Verizon Wireless
-        private val VERIZON_MNC_CODES = setOf(
-            "480", "481", "482", "483", "484", "485", "486", "487", "488", "489",
-            "012", "110"
-        )
-
-        // US Cellular
-        private val US_CELLULAR_MNC_CODES = setOf(
-            "580", "581", "582", "583", "584", "585", "586", "587", "588"
-        )
-
-        // All known legitimate US MNCs (MCC 310 and 311)
-        internal val KNOWN_US_MNC_CODES_310 = TMOBILE_MNC_CODES + ATT_MNC_CODES + setOf(
-            // Sprint (now T-Mobile)
-            "120", "130", "140", "150", "160", "170", "180", "190",
-            // Other legitimate carriers
-            "030", "032", "033", "034", "040", "050", "060", "070", "080", "090"
-        )
-
-        internal val KNOWN_US_MNC_CODES_311 = VERIZON_MNC_CODES + US_CELLULAR_MNC_CODES + setOf(
-            // Other legitimate carriers
-            "040", "050", "060", "070", "080", "090", "100", "110", "120", "220"
-        )
+        // There is deliberately no list of "legitimate" US MNCs here. The former lists were
+        // written from memory, could not be sourced from anything in the repository and missed
+        // real operators; "MNC not in the list" is therefore not treated as evidence.
 
         // ==================== IMSI CATCHER CELL ID PATTERNS ====================
 
@@ -199,10 +177,7 @@ class CellularMonitor(
             return false
         }
 
-        // Very strong signal threshold - signals stronger than this are suspicious
-        // especially if they appear suddenly or are from an unknown cell
-        // DRTbox (airplane-mounted) often produces -50 dBm or stronger
-        internal const val SUSPICIOUSLY_STRONG_SIGNAL_DBM = -55
+        // "Very strong signal" is judged per radio technology: CellularScoring.unusuallyStrongThresholdDbm
         internal const val UNAVAILABLE_INT = Int.MAX_VALUE // CellInfo.UNAVAILABLE
 
         // Carriers known to have aggressive handoffs (reduce FPs)
@@ -271,9 +246,12 @@ class CellularMonitor(
         }
     }
 
-    // Configurable timing
-    internal var minAnomalyIntervalMs: Long = DEFAULT_MIN_ANOMALY_INTERVAL_MS
-    internal var globalAnomalyCooldownMs: Long = DEFAULT_GLOBAL_ANOMALY_COOLDOWN_MS
+    internal val minAnomalyIntervalMs: Long = MIN_ANOMALY_INTERVAL_MS
+    internal val globalAnomalyCooldownMs: Long = GLOBAL_ANOMALY_COOLDOWN_MS
+
+    // Cell info polling (CellularMonitorPolling.kt). The user's "cellular scan interval".
+    @Volatile internal var cellInfoPollIntervalMs: Long = DEFAULT_CELL_INFO_POLL_INTERVAL_MS
+    @Volatile internal var cellInfoPollJob: Job? = null
 
     // User-tunable thresholds (applyThresholds() in CellularMonitorSupport.kt, mapped by
     // ThresholdMapping.cellular()). The defaults are the built-in constants.
@@ -283,16 +261,32 @@ class CellularMonitor(
     @Volatile internal var trustedCellThreshold: Int = TRUSTED_CELL_THRESHOLD
 
     // Monitoring state - use volatile for thread visibility
-    @Volatile private var isMonitoring = false
+    @Volatile internal var isMonitoring = false
     @Volatile internal var currentLatitude: Double? = null
     @Volatile internal var currentLongitude: Double? = null
 
+    // ---- Per-SIM analysis state (CellularMonitorSubscriptions.kt). One SimTrack per active
+    // subscription; the properties below read the track of the SIM under analysis, which is
+    // the primary (default data) SIM unless a callback of another SIM is being processed.
+    @Volatile internal var primarySim = SimTrack(DEFAULT_SIM)
+    internal val secondarySims = java.util.concurrent.ConcurrentHashMap<Int, SimTrack>()
+    @Volatile internal var processingSim: SimTrack? = null
+    internal val sim: SimTrack get() = processingSim ?: primarySim
+    @Volatile internal var watchedPlan: SimWatchPlan.Plan? = null
+    @Volatile internal var subscriptionListener: Any? = null
+    // Latest cell list per SIM, merged for the Cell info page
+    internal val latestCellInfoBySim = java.util.concurrent.ConcurrentHashMap<Int, List<CellInfo>>()
+    // Snapshots held by baselineGate, with the SIM they belong to
+    private val heldSnapshotSims = java.util.Collections.synchronizedMap(java.util.IdentityHashMap<CellSnapshot, SimTrack>())
+
     // Cell history for pattern detection - synchronized access required
-    internal val cellHistory = mutableListOf<CellSnapshot>()
-    internal val cellHistoryLock = Any()
-    @Volatile internal var lastKnownCell: CellSnapshot? = null
-    internal val lastAnomalyTimes = mutableMapOf<AnomalyType, Long>()
-    internal val anomalyTimesLock = Any()
+    internal val cellHistory: MutableList<CellSnapshot> get() = sim.cellHistory
+    internal val cellHistoryLock: Any get() = sim.cellHistoryLock
+    internal var lastKnownCell: CellSnapshot?
+        get() = sim.lastKnownCell
+        set(value) { sim.lastKnownCell = value }
+    internal val lastAnomalyTimes: MutableMap<AnomalyType, Long> get() = sim.lastAnomalyTimes
+    internal val anomalyTimesLock: Any get() = sim.anomalyTimesLock
     
     // Anomalies flow
     private val _anomalies = MutableStateFlow<List<CellularAnomaly>>(emptyList())
@@ -316,16 +310,22 @@ class CellularMonitor(
     internal val maxPersistedEvents = 10_000
 
     // Radio details of the serving cell from the latest CellInfo list (CellularMonitorCellInfo.kt)
-    @Volatile internal var servingRadio: ServingRadio? = null
+    internal var servingRadio: ServingRadio?
+        get() = sim.servingRadio
+        set(value) { sim.servingRadio = value }
     // Snapshot being processed: timeline events written during its analysis describe it
-    @Volatile internal var processingCell: CellSnapshot? = null
+    internal var processingCell: CellSnapshot?
+        get() = sim.processingCell
+        set(value) { sim.processingCell = value }
     // Accuracy of the newest location fix, metres (null when the caller does not supply it)
     @Volatile internal var currentLocationAccuracyM: Float? = null
     // Last modem cipher report (MODEM_NULL_CIPHER, system / OEM builds only): cell id to text
     @Volatile internal var lastModemCipherReport: Pair<Long?, String>? = null
     // Last recorded sighting per cell, for CellSightingPolicy
     internal val lastSightings = java.util.concurrent.ConcurrentHashMap<String, LastSighting>()
-    @Volatile internal var lastSightingCellId: String? = null
+    internal var lastSightingCellId: String?
+        get() = sim.lastSightingCellId
+        set(value) { sim.lastSightingCellId = value }
     // Writes the sighting history to the database (cell_sightings); opened on first use
     internal val sightingWriter = CellSightingWriter { CellSightingRepository(database.cellSightingDao()) }
     // PrivacySettings.storeLocationWithDetections, for cell_sightings, seen_cell_towers and
@@ -348,7 +348,8 @@ class CellularMonitor(
     // service/telephony/; this class only hosts it. Inert on sideload builds.
     private val oemTelephonyHost = object : com.flockyou.service.telephony.OemTelephonyHost {
         override fun servingCell(): com.flockyou.service.telephony.OemTelephonyHost.ServingCell? =
-            lastKnownCell?.let { cell ->
+            // The primary SIM's cell, also while another SIM's callback is being analysed
+            primarySim.lastKnownCell?.let { cell ->
                 com.flockyou.service.telephony.OemTelephonyHost.ServingCell(
                     cellId = cell.cellId,
                     mcc = cell.mcc,
@@ -383,7 +384,7 @@ class CellularMonitor(
                 type = CellularEventType.NETWORK_CHANGE,
                 title = title,
                 description = description,
-                cellId = lastKnownCell?.cellId?.toString()
+                cellId = primarySim.lastKnownCell?.cellId?.toString()
             )
         }
     }
@@ -398,12 +399,27 @@ class CellularMonitor(
     
     // Track movement for context: newest location fix, by the fix's own time
     private val locationFixes = LocationFixTracker(LOCATION_STALENESS_THRESHOLD_MS)
-    internal var lastAnyAnomalyTime: Long = 0L // Global cooldown for all anomalies
+    internal var lastAnyAnomalyTime: Long // Global cooldown for all anomalies (per SIM)
+        get() = sim.lastAnyAnomalyTime
+        set(value) { sim.lastAnyAnomalyTime = value }
 
     // Downgrade chain tracking for IMSI catcher signature detection
-    internal val downgradeHistory = java.util.concurrent.CopyOnWriteArrayList<Pair<Long, String>>() // timestamp to network generation
+    internal val downgradeHistory: java.util.concurrent.CopyOnWriteArrayList<Pair<Long, String>> // timestamp to network generation
+        get() = sim.downgradeHistory
     internal val maxDowngradeHistorySize = 20
-    internal var lastOperator: String? = null
+
+    // Trust key of the untrusted cell whose "unknown cell in familiar area" finding has
+    // already started a report during this visit (CellularMonitorAnalysis.kt)
+    internal var unknownCellNotedKey: String?
+        get() = sim.unknownCellNotedKey
+        set(value) { sim.unknownCellNotedKey = value }
+
+    /** Wall clock, for the age of a trust record (stored across restarts). Replaced in tests. */
+    internal var wallClock: () -> Long = { System.currentTimeMillis() }
+    // Trust rows saved under the previous key format, adopted on the cell's next sighting
+    internal val legacyTrustedCells = java.util.concurrent.ConcurrentHashMap<String, TrustedCellInfo>()
+    // Last write of a camped cell's tower row (elapsedRealtime), per cell ID
+    internal val seenTowerWrittenAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     // Stationary cell change pattern tracking for improved heuristics
     internal data class StationaryCellChangeEvent(
@@ -412,28 +428,43 @@ class CellularMonitor(
         val toCellId: Long?,
         val returnedToOriginal: Boolean = false
     )
-    internal val stationaryCellChanges = java.util.concurrent.CopyOnWriteArrayList<StationaryCellChangeEvent>()
+    internal val stationaryCellChanges: java.util.concurrent.CopyOnWriteArrayList<StationaryCellChangeEvent>
+        get() = sim.stationaryCellChanges
     internal val maxStationaryCellChangeHistory = 20
     // Neighbour list collapse / timing advance near zero (CellularMonitorRadioWatch.kt)
-    internal val radioWatch = CellularNeighbourWatch()
+    internal val radioWatch: CellularNeighbourWatch get() = sim.radioWatch
     @Volatile internal var neighbourCollapseRuleEnabled = true
     @Volatile internal var timingAdvanceRuleEnabled = true
-    @Volatile internal var pendingNeighbourCollapseReport = false
-    @Volatile internal var pendingTimingAdvanceReport = false
+    // Place-based neighbour rules and timing advance history (CellularMonitorNeighbourhood.kt)
+    @Volatile internal var neighbourhoodRuleEnabled = true
+    @Volatile internal var timingAdvanceMismatchRuleEnabled = true
+    // The user's cellular pattern toggles; null = all on (replay, before settings arrive).
+    // Indicators of a disabled pattern add nothing to a report (CellularMonitorEvidence.kt).
+    @Volatile internal var enabledCellularPatterns: Set<com.flockyou.data.CellularPattern>? = null
+    // Cell listeners registered (CellularMonitorSubscriptions.kt); false after a failed registration
+    internal val _listenersRegistered = MutableStateFlow(true)
+    val listenersRegistered: StateFlow<Boolean> = _listenersRegistered.asStateFlow()
+    /** Unit tests only: replaces the platform listener registration. */
+    internal var registerListenerHook: ((SimTrack) -> Unit)? = null
+    internal var pendingNeighbourCollapseReport: Boolean
+        get() = sim.pendingNeighbourCollapseReport
+        set(value) { sim.pendingNeighbourCollapseReport = value }
+    internal var pendingTimingAdvanceReport: Boolean
+        get() = sim.pendingTimingAdvanceReport
+        set(value) { sim.pendingTimingAdvanceReport = value }
     /** Registered for normal cellular service; null until the first ServiceState arrives. */
-    @Volatile internal var normalCellularService: Boolean? = null
+    internal var normalCellularService: Boolean?
+        get() = sim.normalCellularService
+        set(value) { sim.normalCellularService = value }
 
     internal val stationaryChangeWindowMs = 300_000L // 5 minute window for pattern analysis
     internal val quickReturnThresholdMs = 60_000L // If we return to original cell within 1 minute, likely network optimization
 
-    // Callback for cell info changes
-    @Suppress("DEPRECATION")
-    private var phoneStateListener: PhoneStateListener? = null
-    private var telephonyCallback: Any? = null // TelephonyCallback for API 31+
-
     // 5G NSA detection: In NSA mode, CellInfo only shows LTE anchor but TelephonyDisplayInfo shows 5G
     // This tracks the override network type from TelephonyDisplayInfo
-    internal var displayInfoOverrideType: Int = TelephonyDisplayInfo.OVERRIDE_NETWORK_TYPE_NONE
+    internal var displayInfoOverrideType: Int
+        get() = sim.displayInfoOverrideType
+        set(value) { sim.displayInfoOverrideType = value }
     
     data class CellSnapshot(
         val timestamp: Long,
@@ -450,7 +481,18 @@ class CellularMonitor(
         // not known, e.g. for snapshots replayed from a capture.
         val neighbourCount: Int? = null,   // non-serving cells of the serving technology
         val timingAdvance: Int? = null,    // LTE only, 0..1282
-        val cellInfoAgeMs: Long? = null    // age of the CellInfo when the snapshot was taken
+        val cellInfoAgeMs: Long? = null,   // age of the CellInfo when the snapshot was taken
+        // Physical identity of the cell, part of its trust key (CellTrust.key): PCI (LTE / NR)
+        // or PSC (WCDMA), and the channel number. Null when the modem does not report them.
+        val pci: Int? = null,
+        val arfcn: Int? = null,
+        // Inputs of the place-based rules (CellularNeighbourhoodWatch.kt): every other cell
+        // of the same operator in the list (null = list not readable), and the serving
+        // cell's timing advance as a distance (LTE and GSM; null when not reported).
+        val neighbours: List<CellSight>? = null,
+        val timingAdvanceDistance: TimingAdvanceDistance? = null,
+        // Accuracy (metres) of the location fix in latitude / longitude; null when not known
+        val locationAccuracyM: Float? = null
     )
     
     /** This snapshot as a scan-capture event at capture time [t] (ms since recording start). */
@@ -470,7 +512,9 @@ class CellularMonitor(
         var seenCount: Int = 0,
         var firstSeen: Long = System.currentTimeMillis(),
         var lastSeen: Long = System.currentTimeMillis(),
-        val locations: MutableList<Pair<Double, Double>> = mutableListOf(), // lat/lon pairs
+        // lat/lon pairs. Appended on the telephony callback thread and read on the IO
+        // dispatcher (persistence), hence copy-on-write.
+        val locations: MutableList<Pair<Double, Double>> = java.util.concurrent.CopyOnWriteArrayList(),
         var operator: String? = null,
         var networkType: String? = null,
         // When seenCount was last incremented (sightings are counted per visit, not per
@@ -494,11 +538,19 @@ class CellularMonitor(
     /**
      * Encryption strength classification
      */
+    /**
+     * What the radio generation implies for link security. The app cannot read the cipher in
+     * use on a stock phone, so these are classes of radio technology, not measured ciphers.
+     * Compare with [CellularScoring], not by ordinal.
+     */
     enum class EncryptionStrength(val displayName: String, val description: String) {
-        STRONG("Strong", "5G/LTE with modern encryption (AES-256)"),
-        MODERATE("Moderate", "3G UMTS encryption (KASUMI)"),
-        WEAK("Weak", "2G with A5/1 cipher (crackable)"),
-        NONE("None/Broken", "2G with A5/0 or no encryption")
+        STRONG("4G/5G", "4G/5G radio: phone and network authenticate each other. Cipher in use not readable by the app"),
+        MODERATE("3G", "3G radio: phone and network authenticate each other. Cipher in use not readable by the app"),
+        WEAK("2G (cipher unknown)", "2G radio: the phone cannot verify the tower and 2G ciphers are weak or can be switched off. Cipher in use not readable by the app"),
+        // Not produced by the heuristics (they cannot tell "no cipher" from a weak one); kept
+        // because analyses serialised by earlier builds may carry it.
+        NONE("None", "No encryption"),
+        UNKNOWN("Unknown", "Radio technology not reported")
     }
 
     /**
@@ -564,7 +616,7 @@ class CellularMonitor(
         NETWORK_UPGRADE("Network Upgrade", "⏫"),
         LAC_TAC_CHANGE("Location Area Change", "📍"),
         SIGNAL_CHANGE("Signal Change", "📊"),
-        ENCRYPTION_DOWNGRADE("Encryption Downgrade", "🔓"),
+        ENCRYPTION_DOWNGRADE("Downgrade to 2G", "🔓"),
         MONITORING_STARTED("Monitoring Started", "▶️"),
         MONITORING_STOPPED("Monitoring Stopped", "⏹️"),
         ANOMALY_DETECTED("Anomaly Detected", "⚠️"),
@@ -626,7 +678,20 @@ class CellularMonitor(
         val longitude: Double?,
         val contributingFactors: List<String> = emptyList(),
         // Full heuristics analysis for LLM processing
-        val analysis: CellularAnomalyAnalysis? = null
+        val analysis: CellularAnomalyAnalysis? = null,
+        // Area code of the cell the anomaly was raised on (null when not reported)
+        val lac: Int? = null,
+        val tac: Int? = null,
+        // Downgrades to 2G: what is known about the system "Allow 2G" setting and where it
+        // is (TwoGGuidance). Null for every other anomaly and when there is nothing to say.
+        val twoGGuidance: String? = null,
+        // Anomaly types of every indicator the report combines (ServingCellEvidence). The
+        // handler accepts the report when any of their patterns is enabled. Nullable: anomalies
+        // restored or received from older builds carry none.
+        val contributingTypes: List<AnomalyType>? = null,
+        // A re-sighting of the anomaly with this id (same camped test-network cell): it updates
+        // that anomaly's stored detection and raises no new alert
+        val resightingOf: String? = null
     )
     
     /**
@@ -662,8 +727,8 @@ class CellularMonitor(
             "Your phone's signal strength jumped unusually high, which can indicate a nearby fake cell tower broadcasting a strong signal to attract your phone."),
         CELL_TOWER_CHANGE("Cell Tower Change", 10, "🗼", true,
             "Your phone switched to a different cell tower. This is usually normal, but can be suspicious if combined with other indicators."),
-        ENCRYPTION_DOWNGRADE("Encryption Downgrade", 60, "🔓", false,
-            "Your phone was forced to use an older, weaker network (like 2G) that has known encryption vulnerabilities. IMSI catchers often force this downgrade to intercept communications."),
+        ENCRYPTION_DOWNGRADE("Downgraded to 2G (cipher unknown)", 60, "🔓", false,
+            "Your phone dropped from 3G/4G/5G to 2G. On 2G the phone cannot verify the tower and the encryption is weak or can be switched off; the app cannot see which cipher is in use. IMSI catchers often force this downgrade, but it also happens where only 2G coverage is left."),
         SUSPICIOUS_NETWORK("Suspicious Network ID", 90, "⚠️", false,
             "Your phone connected to a network using test/invalid identifiers. Legitimate networks never use these codes. This is a strong indicator of surveillance equipment."),
         UNKNOWN_CELL_FAMILIAR_AREA("Unknown Cell in Familiar Area", 25, "❓", true,
@@ -679,6 +744,11 @@ class CellularMonitor(
             "Your phone normally sees several nearby cells but now reports none, although the cell it is using is strong. Fake cell towers often announce no neighbours so that phones stay on them. This can also be normal right next to a real tower or indoors."),
         TIMING_ADVANCE_NEAR_ZERO("Cell Unusually Close", 10, "📏", true,
             "The cell your phone is using is strong and reports a distance of at most about 150 metres, and it is not a cell this phone knows. That fits a portable cell placed close by. It can also be normal indoors or with a small cell nearby."),
+        // Place-based rules (CellularNeighbourhoodWatch.kt); weak on their own
+        NEIGHBOURHOOD_ANOMALY("Cell Does Not Fit This Place", 15, "🧭", true,
+            "The cell your phone is using does not match what this phone has recorded at this place: a cell that is not in its record of the place on a channel it measures there, a known radio identity that now carries a different cell ID, or only 2G cells where 4G/5G was normally present. Cell-site simulators produce these patterns. A new or reconfigured tower, or an outage of the usual cell, can too."),
+        TIMING_ADVANCE_MISMATCH("Cell Distance Changed", 15, "📐", true,
+            "The distance this cell reports (timing advance) is far from what the same cell reported at this spot before. A cell does not move, so this fits another transmitter using the same identity. Networks that serve one cell from several antenna sites can also cause it."),
 
         // ---- Privileged (system / OEM build) sources, raised by service/telephony/OemTelephonyMonitor.
         // These carry their own severity; they are not scored by the IMSI heuristics above.
@@ -799,7 +869,7 @@ class CellularMonitor(
         )
 
         try {
-            registerCellListener()
+            registerSimWatchers()
             errorCallback?.onDetectorStarted(DetectorHealthStatus.DETECTOR_CELLULAR)
         } catch (e: Exception) {
             Log.e(TAG, "Failed to register cell listener", e)
@@ -813,6 +883,8 @@ class CellularMonitor(
         // Load the persisted baseline, then judge the serving cell. Cell callbacks that
         // arrive in between are held by baselineGate and replayed in order.
         loadPersistedData { takeInitialSnapshot() }
+
+        startCellInfoPolling()
 
         // Privileged extras (no-op without system/OEM privileges)
         try {
@@ -850,13 +922,14 @@ class CellularMonitor(
 
     fun stopMonitoring() {
         isMonitoring = false
+        stopCellInfoPolling()
         try {
             oemTelephonyMonitor.stop()
         } catch (e: Exception) {
             Log.w(TAG, "OEM telephony monitor failed to stop", e)
         }
         try {
-            unregisterCellListener()
+            unregisterSimWatchers()
         } catch (e: Exception) {
             Log.e(TAG, "Error unregistering cell listener", e)
         }
@@ -867,8 +940,10 @@ class CellularMonitor(
             description = "IMSI catcher detection paused"
         )
 
-        servingRadio = null
-        processingCell = null
+        allSims().forEach {
+            it.servingRadio = null
+            it.processingCell = null
+        }
         _cellInfoReport.value = null
 
         errorCallback?.onDetectorStopped(DetectorHealthStatus.DETECTOR_CELLULAR)
@@ -876,13 +951,16 @@ class CellularMonitor(
     }
 
     /**
-     * Update scan timing configuration.
-     * @param intervalSeconds Cooldown time between anomaly reports (1-30 seconds)
+     * The user's cellular scan interval: how often the modem is asked for fresh cell info
+     * (CellularMonitorPolling.kt). Without polling the monitor only saw what the modem chose
+     * to push, which is little with the screen off.
      */
     fun updateScanTiming(intervalSeconds: Int) {
-        minAnomalyIntervalMs = (intervalSeconds.coerceIn(1, 30) * 1000L)
-        globalAnomalyCooldownMs = (intervalSeconds.coerceIn(1, 30) * 500L) // Half the min interval
-        Log.d(TAG, "Updated anomaly cooldown: min=${minAnomalyIntervalMs}ms, global=${globalAnomalyCooldownMs}ms")
+        val intervalMs = intervalSeconds.coerceIn(1, 300) * 1000L
+        if (intervalMs == cellInfoPollIntervalMs) return
+        cellInfoPollIntervalMs = intervalMs
+        if (isMonitoring) startCellInfoPolling()
+        Log.d(TAG, "Cell info poll interval: ${intervalMs}ms")
     }
 
     /**
@@ -975,17 +1053,21 @@ class CellularMonitor(
      * baseline the detection relies on, and are wiped only through [clearPersistedData].
      */
     fun clearHistory() {
-        synchronized(cellHistoryLock) {
-            cellHistory.clear()
+        allSims().forEach { track ->
+            synchronized(track.cellHistoryLock) { track.cellHistory.clear() }
+            track.downgradeHistory.clear()
+            track.lastSightingCellId = null
+            // Learned from where the user was: goes with the history
+            track.neighbourhood.clear()
+            track.timingAdvanceHistory.clear()
+            track.cellEvidence.clear()
         }
         seenCellTowerMap.clear()
         _seenCellTowers.value = emptyList()
         eventHistory.clear()
         _cellularEvents.value = emptyList()
-        downgradeHistory.clear()
-        lastOperator = null
+        seenTowerWrittenAt.clear()
         lastSightings.clear()
-        lastSightingCellId = null
         persistenceScope.launch {
             try {
                 cellularDao.deleteAllSeenCellTowers()
@@ -1020,11 +1102,9 @@ class CellularMonitor(
         // Clear anomaly data
         clearAnomalies()
 
-        // Clear cell history
-        synchronized(cellHistoryLock) {
-            cellHistory.clear()
-        }
-        lastKnownCell = null
+        // Clear everything kept per SIM: cell history, last cell, generation chain,
+        // stationary changes, neighbour / timing advance records, rate-limit times
+        allSims().forEach { it.clearObservations() }
 
         // Clear event history
         eventHistory.clear()
@@ -1032,38 +1112,26 @@ class CellularMonitor(
 
         // Clear trusted cells (contains location correlations)
         trustedCells.clear()
+        legacyTrustedCells.clear()
         trustHold.clear()
 
         // Clear seen cell towers
         seenCellTowerMap.clear()
         _seenCellTowers.value = emptyList()
+        seenTowerWrittenAt.clear()
 
         // Clear location tracking
         locationFixes.clear()
         currentLatitude = null
         currentLongitude = null
 
-        // Clear downgrade tracking
-        downgradeHistory.clear()
-        lastOperator = null
-
-        // Clear stationary cell change tracking
-        stationaryCellChanges.clear()
-        resetRadioWatch()
-
         // Clear status and radio details
         _cellStatus.value = null
-        servingRadio = null
-        processingCell = null
         _cellInfoReport.value = null
+        latestCellInfoBySim.clear()
         lastModemCipherReport = null
         currentLocationAccuracyM = null
         lastSightings.clear()
-        lastSightingCellId = null
-
-        // Clear anomaly timestamps
-        lastAnomalyTimes.clear()
-        lastAnyAnomalyTime = 0L
 
         Log.d(TAG, "Cleared all sensitive cellular data from memory")
     }
@@ -1080,95 +1148,27 @@ class CellularMonitor(
             ) == PackageManager.PERMISSION_GRANTED
     }
     
-    private fun registerCellListener() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            // API 31+ uses TelephonyCallback with DisplayInfoListener for 5G NSA detection
-            try {
-                val callback = object : TelephonyCallback(),
-                    TelephonyCallback.CellInfoListener,
-                    TelephonyCallback.ServiceStateListener,
-                    TelephonyCallback.DisplayInfoListener {
-                    override fun onServiceStateChanged(serviceState: ServiceState) {
-                        onServiceStateForRadioWatch(serviceState)
-                    }
-
-                    override fun onCellInfoChanged(cellInfo: MutableList<CellInfo>) {
-                        processCellInfoChange(cellInfo)
-                    }
-
-                    override fun onDisplayInfoChanged(telephonyDisplayInfo: TelephonyDisplayInfo) {
-                        // Track the override type for 5G NSA detection
-                        // In 5G NSA mode, CellInfo shows LTE but DisplayInfo shows NR_NSA
-                        displayInfoOverrideType = telephonyDisplayInfo.overrideNetworkType
-                        Log.d(TAG, "DisplayInfo changed: override=${getOverrideTypeName(displayInfoOverrideType)}")
-
-                        // Re-update cell status if we have a current snapshot to reflect 5G NSA
-                        lastKnownCell?.let { updateCellStatus(it) }
-                    }
-                }
-                telephonyManager.registerTelephonyCallback(
-                    context.mainExecutor,
-                    callback
-                )
-                telephonyCallback = callback
-            } catch (e: SecurityException) {
-                // Rethrow so startMonitoring reports the failure instead of showing "active"
-                Log.e(TAG, "Security exception registering callback", e)
-                throw e
-            }
-        } else {
-            // Legacy PhoneStateListener
-            @Suppress("DEPRECATION")
-            val listener = object : PhoneStateListener() {
-                @Deprecated("Deprecated in API 31")
-                override fun onCellInfoChanged(cellInfo: MutableList<CellInfo>?) {
-                    cellInfo?.let { processCellInfoChange(it) }
-                }
-
-                @Deprecated("Deprecated in API 31")
-                override fun onServiceStateChanged(serviceState: ServiceState?) {
-                    onServiceStateForRadioWatch(serviceState)
-                }
-            }
-            @Suppress("DEPRECATION")
-            telephonyManager.listen(
-                listener,
-                PhoneStateListener.LISTEN_CELL_INFO or PhoneStateListener.LISTEN_SERVICE_STATE
-            )
-            phoneStateListener = listener
-        }
-    }
-    
-    private fun unregisterCellListener() {
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                (telephonyCallback as? TelephonyCallback)?.let {
-                    telephonyManager.unregisterTelephonyCallback(it)
-                }
-            } else {
-                @Suppress("DEPRECATION")
-                phoneStateListener?.let {
-                    telephonyManager.listen(it, PhoneStateListener.LISTEN_NONE)
-                }
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "Error unregistering cell listener", e)
-        }
-    }
-    
-    private fun processCellInfoChange(cellInfoList: List<CellInfo>) {
+    /** A cell list for [track]'s SIM arrived (pushed by the modem or answered to a request). */
+    internal fun processCellInfoChange(cellInfoList: List<CellInfo>, track: SimTrack = primarySim) {
         if (!isMonitoring) return
 
-        publishCellInfoReport(cellInfoList)
-        val snapshot = extractCellSnapshot(cellInfoList) ?: run {
-            // No registered cell (airplane mode, no SIM, no coverage): earlier neighbour and
-            // timing advance observations no longer describe the situation
-            resetRadioWatch()
-            return
+        latestCellInfoBySim[track.subscriptionId] = cellInfoList
+        publishCellInfoReport(latestCellInfoBySim.values.flatten())
+        withSim(track) {
+            val snapshot = extractCellSnapshot(cellInfoList)
+            if (snapshot == null) {
+                // No registered cell (airplane mode, no SIM, no coverage): earlier neighbour and
+                // timing advance observations no longer describe the situation
+                resetRadioWatch()
+            } else {
+                // Scan capture tap (capture/ScanCaptureRecorder): one volatile read when not
+                // recording. The capture format has no SIM field: primary SIM only.
+                if (track === primarySim) {
+                    com.flockyou.capture.CaptureTaps.recorder?.record { t -> snapshot.toCaptureEvent(t) }
+                }
+                processSnapshot(snapshot)
+            }
         }
-        // Scan capture tap (capture/ScanCaptureRecorder): one volatile read when not recording
-        com.flockyou.capture.CaptureTaps.recorder?.record { t -> snapshot.toCaptureEvent(t) }
-        processSnapshot(snapshot)
     }
 
     /**
@@ -1181,6 +1181,8 @@ class CellularMonitor(
         isDataLoaded = true
         baselineGate.open()
         elapsedClock = clock
+        // Capture time for the trust age too, so a replay gives the same result whenever it runs
+        wallClock = clock
         isMonitoring = true
     }
 
@@ -1188,7 +1190,10 @@ class CellularMonitor(
     internal fun processSnapshot(snapshot: CellSnapshot) {
         if (!isMonitoring) return
         // Not before the persisted baseline is loaded: held and replayed by openBaselineGate()
-        if (!baselineGate.offer(snapshot)) return
+        if (!baselineGate.offer(snapshot)) {
+            heldSnapshotSims[snapshot] = sim
+            return
+        }
         val previous = lastKnownCell
         processingCell = snapshot
 
@@ -1208,11 +1213,12 @@ class CellularMonitor(
         val passStartedAt = elapsedClock()
         val trustCounted = countTrustSighting(snapshot, previous)
 
-        // Update current status
-        updateCellStatus(snapshot)
+        // Update current status (the status card follows the primary SIM)
+        if (sim === primarySim) updateCellStatus(snapshot)
 
         // Neighbour list / timing advance rules; their verdict is read by the analysis below
         feedRadioWatch(snapshot)
+        feedNeighbourhood(snapshot)
         
         // Sighting history (user location per cell over time); nothing on disk in ephemeral mode
         recordSightingIfDue(snapshot)
@@ -1226,6 +1232,8 @@ class CellularMonitor(
         if (previous != null) {
             analyzeForAnomaliesImproved(previous, snapshot)
         }
+        // The generation to compare the next snapshot with when its predecessor has none
+        if (getNetworkGeneration(snapshot.networkType) > 0) sim.lastKnownNetworkType = snapshot.networkType
         settleTrustSighting(snapshot, trustCounted, passStartedAt)
 
         lastKnownCell = snapshot
@@ -1277,11 +1285,14 @@ class CellularMonitor(
     }
 
     internal fun getOrCreateTrustedCellInfo(cellId: String): TrustedCellInfo {
-        return trustedCells.computeIfAbsent(cellId) { TrustedCellInfo(cellId = it) }
+        return trustedCells.computeIfAbsent(cellId) {
+            val now = wallClock()
+            TrustedCellInfo(cellId = it, firstSeen = now, lastSeen = now)
+        }
     }
-    
-    internal fun isCellTrusted(cell: CellSnapshot): Boolean =
-        (trustedInfoFor(cell)?.seenCount ?: 0) >= trustedCellThreshold
+
+    /** Enough counted sightings, spread over enough time (CellularMonitorTrust.kt). */
+    internal fun isCellTrusted(cell: CellSnapshot): Boolean = isTrustedInfo(trustedInfoFor(cell))
     
     // ==================== STATIONARY CELL CHANGE PATTERN ANALYSIS ====================
 
@@ -1295,61 +1306,6 @@ class CellularMonitor(
         val uniqueCellsCount: Int,             // Number of unique cells seen recently
         val timeSinceFirstChange: Long         // Time since first change in window
     )
-
-    // ==================== RICH DESCRIPTION GENERATION ====================
-
-    // ==================== ENRICHMENT ANALYSIS FUNCTIONS ====================
-
-    /**
-     * Convert a cellular anomaly to a Detection for storage
-     */
-    fun anomalyToDetection(anomaly: CellularAnomaly): Detection {
-        val detectionMethod = when (anomaly.type) {
-            AnomalyType.ENCRYPTION_DOWNGRADE -> DetectionMethod.CELL_ENCRYPTION_DOWNGRADE
-            AnomalyType.SUSPICIOUS_NETWORK -> DetectionMethod.CELL_SUSPICIOUS_NETWORK
-            AnomalyType.CELL_TOWER_CHANGE -> DetectionMethod.CELL_TOWER_CHANGE
-            AnomalyType.STATIONARY_CELL_CHANGE -> DetectionMethod.CELL_TOWER_CHANGE
-            AnomalyType.RAPID_CELL_SWITCHING -> DetectionMethod.CELL_RAPID_SWITCHING
-            AnomalyType.SIGNAL_SPIKE -> DetectionMethod.CELL_SIGNAL_ANOMALY
-            AnomalyType.LAC_TAC_ANOMALY -> DetectionMethod.CELL_LAC_TAC_ANOMALY
-            AnomalyType.UNKNOWN_CELL_FAMILIAR_AREA -> DetectionMethod.CELL_TOWER_CHANGE
-            AnomalyType.NEIGHBOUR_LIST_COLLAPSE -> DetectionMethod.CELL_NEIGHBOUR_COLLAPSE
-            AnomalyType.TIMING_ADVANCE_NEAR_ZERO -> DetectionMethod.CELL_TIMING_ADVANCE_NEAR_ZERO
-            AnomalyType.MODEM_NULL_CIPHER -> DetectionMethod.CELL_MODEM_NULL_CIPHER
-            AnomalyType.IDENTIFIER_DISCLOSURE -> DetectionMethod.CELL_IDENTIFIER_DISCLOSURE
-            AnomalyType.REGISTRATION_REJECT -> DetectionMethod.CELL_REGISTRATION_REJECT
-            AnomalyType.CELL_BARRING_ANOMALY -> DetectionMethod.CELL_BARRING_ANOMALY
-            AnomalyType.NETWORK_SCAN_FINDING -> DetectionMethod.CELL_NETWORK_SCAN_FINDING
-            AnomalyType.SUSPICIOUS_EMERGENCY_ALERT -> DetectionMethod.CELL_FAKE_EMERGENCY_ALERT
-        }
-        
-        val deviceName = "${anomaly.type.emoji} ${anomaly.type.displayName}"
-        
-        return Detection(
-            deviceType = DeviceType.STINGRAY_IMSI,
-            protocol = DetectionProtocol.CELLULAR,
-            detectionMethod = detectionMethod,
-            deviceName = deviceName,
-            macAddress = null,
-            ssid = null,
-            rssi = anomaly.signalStrength,
-            signalStrength = cellularDbmToSignalStrength(anomaly.signalStrength),
-            latitude = anomaly.latitude,
-            longitude = anomaly.longitude,
-            threatLevel = anomaly.severity,
-            threatScore = when (anomaly.confidence) {
-                AnomalyConfidence.CRITICAL -> 95
-                AnomalyConfidence.HIGH -> 75
-                AnomalyConfidence.MEDIUM -> 50
-                AnomalyConfidence.LOW -> 25
-            },
-            manufacturer = "Cell: ${anomaly.cellId ?: "Unknown"}",
-            firmwareVersion = null,
-            serviceUuids = null,
-            matchedPatterns = anomaly.contributingFactors.joinToString(", "),
-            detectionSource = com.flockyou.data.model.DetectionSource.CELLULAR
-        )
-    }
 
     // ==================== Persistence ====================
 
@@ -1403,7 +1359,10 @@ class CellularMonitor(
             baselineReadyActions.clear()
             baselineGate.open() to waiting
         }
-        held.forEach { processSnapshot(it) }
+        held.forEach { snapshot ->
+            withSim(heldSnapshotSims.remove(snapshot) ?: primarySim) { processSnapshot(snapshot) }
+        }
+        heldSnapshotSims.clear()
         actions.forEach { it() }
     }
 
@@ -1423,8 +1382,6 @@ class CellularMonitor(
             }
         }
     }
-
-    // ==================== Entity Conversions ====================
 
     /**
      * Cancel persistence operations on cleanup.

@@ -27,10 +27,16 @@ import java.util.UUID
 class FlipperDetectionAdapter {
 
     private companion object {
-        // protocol_name of an undecoded capture from the external (ESP32) CC1101,
-        // set by scheduler_external_radio_callback in sched_callbacks.c
-        const val EXTERNAL_RAW_PROTOCOL_NAME = "EXT RAW"
-
+        /**
+         * Longest a Flipper BLE sighting is kept by the unwanted-tracking detector: 4 hours, the
+         * shortest retention period the user can choose (RetentionPeriod.FOUR_HOURS), so no
+         * retention setting is outlived. The address tracker and the correlator already forget
+         * after 2 hours. Its analysis looks back 1 hour at most (FOLLOWING_TIME_THRESHOLD_MS,
+         * presence restarts after a 20-minute gap, sightings capped at 100 per device), so
+         * nothing it reports is lost by this; only devices silent for 4 hours are forgotten.
+         */
+        const val MAX_TRACKER_HISTORY_MS = 4 * 60 * 60 * 1000L
+        const val APPLE_COMPANY_ID = com.flockyou.detection.config.DetectionConstants.Ble.MANUFACTURER_ID_APPLE
         val BEACON_PROTOCOLS = setOf(
             BeaconProtocolType.IBEACON,
             BeaconProtocolType.EDDYSTONE_UID,
@@ -42,6 +48,36 @@ class FlipperDetectionAdapter {
     private val bleAddressTracker = BleAddressTracker()
     private val unwantedTrackingDetector = UnwantedTrackingDetector()
     private val crossDomainCorrelator = CrossDomainCorrelator()
+
+    /**
+     * The trackers toggle (BlePattern.CONSUMER_TRACKERS), set by [FlipperScannerManager] from
+     * the detection settings. The toggle promises that no tracker sightings are kept while it is
+     * off; the address tracker and the unwanted-tracking detector above keep per-device sighting
+     * history (address, time, signal) of every BLE device the Flipper reports. While it is off,
+     * or not yet known (false until the settings were read), each advert is classified by a
+     * fresh, throw-away instance of both, so the advert is still recognised (tracker type,
+     * beacon signatures) but nothing about it is remembered.
+     */
+    @Volatile
+    var trackerHistoryEnabled: Boolean = false
+        private set
+
+    /** Apply the trackers toggle; switching it off drops what was kept. */
+    fun setTrackerHistoryEnabled(enabled: Boolean) {
+        val was = trackerHistoryEnabled
+        trackerHistoryEnabled = enabled
+        if (was && !enabled) clearTrackerHistory()
+    }
+
+    /**
+     * Forget every BLE sighting held here: address tracker, unwanted-tracking detector and the
+     * correlator's BLE/WiFi/RF registrations. Called on every wipe of the detection history
+     * (TrackerHistoryWipeSignal) and when the trackers toggle goes off.
+     */
+    fun clearTrackerHistory() = clearFrameworkState()
+
+    /** Devices the unwanted-tracking detector remembers; for tests. */
+    internal val rememberedDeviceCount: Int get() = unwantedTrackingDetector.trackedDeviceCount
 
     fun wifiNetworkToDetection(
         network: FlipperWifiNetwork,
@@ -132,59 +168,40 @@ class FlipperDetectionAdapter {
         return null
     }
 
+    /**
+     * A Sub-GHz record of the Flipper as a detection. What it is and how serious comes from
+     * [FlipperSubGhzClassifier]: the firmware's own verdict (jamming, repeated code), the
+     * decoder that produced the frame, or neither.
+     */
     fun subGhzDetectionToDetection(
         detection: FlipperSubGhzDetection,
         timestamp: Long,
         latitude: Double?,
-        longitude: Double?
+        longitude: Double?,
+        /** The episode of a jamming report ([HeldCarrierEpisodeTracker]); null for other records. */
+        heldCarrier: HeldCarrierEpisode? = null
     ): Detection {
-        val threatLevel = assessEnhancedSubGhzThreat(detection)
-        val freqDesc = SubGhzFrequencies.formatFrequency(detection.frequency)
+        val assessment = FlipperSubGhzClassifier.assess(detection, heldCarrier)
 
-        // Look up matching RF tracker signatures. Band-wide entries (a whole ISM band) are
-        // not an identification, so only a specific entry names the device.
-        val matchedSignatures = TrackerDatabase.findRfByFrequency(detection.frequency, detection.protocolId)
-        val primaryMatch = matchedSignatures.firstOrNull { !it.bandWide }
-
-        // Build enhanced metadata
-        val metadata = mutableMapOf(
+        // Only what was measured goes into the raw data: the firmware never measures a
+        // bandwidth, and a duration only for a held carrier (0 = not measured).
+        val metadata = linkedMapOf(
             "frequency" to detection.frequency.toString(),
+            "kind" to assessment.kind.name,
+            "signal_type" to detection.signalType.name,
             "modulation" to detection.modulation.name,
-            "duration_ms" to detection.durationMs.toString(),
             "protocol_id" to detection.protocolId.toString(),
             "protocol_name" to detection.protocolName
         )
-
-        // Add tracker signature info if matched
-        primaryMatch?.let { sig ->
-            metadata["tracker_category"] = sig.category.displayName
-            metadata["matched_signature"] = sig.name
-            metadata["signature_threat"] = sig.threatLevel.name
+        if (detection.durationMs > 0) metadata["duration_ms"] = detection.durationMs.toString()
+        // The transmitter's identity hash (never its code), read back by the scanning service
+        // for recurrence (service/SubGhzIdentityRecurrence.kt)
+        FlipperSubGhzClassifier.rowIdentity(detection)?.let {
+            metadata[SubGhzIdentityFields.KEY_IDENTITY] = it.hex
+            metadata[SubGhzIdentityFields.KEY_FLAGS] = it.flags.toString()
         }
 
-        // Determine device name
-        val deviceName = when {
-            primaryMatch != null -> "${primaryMatch.name} @ $freqDesc"
-            detection.protocolName.isNotEmpty() && detection.protocolName != "Unknown" ->
-                "${detection.protocolName} @ $freqDesc"
-            else -> "RF Signal @ $freqDesc"
-        }
-
-        // Register with cross-domain correlator
         val detectionId = UUID.randomUUID().toString()
-        val indicators = mutableListOf<String>()
-
-        if (primaryMatch != null) {
-            indicators.add("Matches ${primaryMatch.name} signature")
-            if (primaryMatch.category == TrackerCategory.GPS_TRACKER) {
-                indicators.add("GPS tracker frequency band")
-            }
-        }
-
-        if (isTrackerFrequency(detection.frequency)) {
-            indicators.add("Known tracker frequency range")
-        }
-
         crossDomainCorrelator.registerRfDetection(
             id = detectionId,
             frequency = detection.frequency,
@@ -193,72 +210,28 @@ class FlipperDetectionAdapter {
             rssi = detection.rssi,
             latitude = latitude,
             longitude = longitude,
-            threatLevel = threatLevel,
-            indicators = indicators
+            threatLevel = assessment.threatLevel,
+            indicators = assessment.reasons
         )
 
         return Detection(
             id = detectionId,
             timestamp = timestamp,
             protocol = DetectionProtocol.RF,
-            detectionMethod = DetectionMethod.RF_SPECTRUM_ANOMALY,
-            deviceType = if (primaryMatch?.category == TrackerCategory.GPS_TRACKER) DeviceType.TRACKING_DEVICE else DeviceType.RF_ANOMALY,
-            deviceName = deviceName,
-            macAddress = "subghz_${detection.frequency}_${detection.protocolId}",
+            detectionMethod = assessment.method,
+            deviceType = assessment.deviceType,
+            deviceName = assessment.deviceName,
+            macAddress = assessment.rowKey,
             rssi = detection.rssi,
             signalStrength = rssiToSignalStrength(detection.rssi),
             latitude = latitude,
             longitude = longitude,
-            threatLevel = threatLevel,
+            threatLevel = assessment.threatLevel,
+            matchedPatterns = assessment.reasons.joinToString("; "),
             detectionSource = DetectionSource.FLIPPER_SUBGHZ,
             rawData = metadata.entries.joinToString(",") { "${it.key}:${it.value}" },
             lastSeenTimestamp = timestamp
         )
-    }
-
-    /**
-     * Enhanced Sub-GHz threat assessment using tracker database
-     */
-    private fun assessEnhancedSubGhzThreat(detection: FlipperSubGhzDetection): ThreatLevel {
-        // Check against tracker database. Band-wide entries match every key fob, tyre sensor
-        // and doorbell in the band, so only protocol/channel-specific entries count here.
-        val specificMatches = TrackerDatabase.findRfByFrequency(detection.frequency, detection.protocolId)
-            .filterNot { it.bandWide }
-
-        // High threat if matches known GPS tracker signature with strong signal
-        if (specificMatches.any { it.category == TrackerCategory.GPS_TRACKER } && detection.rssi > -60) {
-            return ThreatLevel.HIGH
-        }
-
-        // Specific tracker signature: its own level if LOW (e.g. a decoded key fob), else MEDIUM
-        if (specificMatches.isNotEmpty()) {
-            return if (specificMatches.all { it.threatLevel == ThreatLevel.LOW }) ThreatLevel.LOW else ThreatLevel.MEDIUM
-        }
-
-        // "EXT RAW" is the external (ESP32) CC1101 reporting that some carrier crossed its
-        // carrier-sense threshold: no decoder ran, and its RSSI is read after the radio has
-        // left RX. That is evidence of RF activity, not of a device, so it is stored at LOW
-        // and never promoted by the strong-unknown-signal rule below. (Jamming is reported
-        // separately under its own protocol name.)
-        if (detection.protocolName == EXTERNAL_RAW_PROTOCOL_NAME) {
-            return ThreatLevel.LOW
-        }
-
-        // Check for unknown protocol on tracker frequencies
-        if (detection.protocolId == 0) {
-            // Strong unknown signal at known tracker frequencies
-            if (detection.rssi > -50 && isTrackerFrequency(detection.frequency)) {
-                return ThreatLevel.HIGH
-            }
-            return ThreatLevel.MEDIUM
-        }
-
-        // Known rolling code protocols (car remotes) - informational
-        if (detection.protocolId == SubGhzProtocols.KEELOQ) {
-            return ThreatLevel.LOW
-        }
-
-        return ThreatLevel.LOW
     }
 
     fun bleDeviceToDetection(
@@ -267,8 +240,16 @@ class FlipperDetectionAdapter {
         latitude: Double?,
         longitude: Double?
     ): Detection? {
+        // With the trackers toggle off (or not yet known) nothing is remembered: see
+        // [trackerHistoryEnabled]. A fresh instance sees each advert as the first one.
+        val keepHistory = trackerHistoryEnabled
+        val addressTracker = if (keepHistory) bleAddressTracker else BleAddressTracker()
+        val unwantedDetector = if (keepHistory) unwantedTrackingDetector else UnwantedTrackingDetector()
+        // The shortest retention period (4 h) bounds what is kept here; see MAX_TRACKER_HISTORY_MS
+        if (keepHistory) unwantedTrackingDetector.pruneOlderThan(timestamp - MAX_TRACKER_HISTORY_MS)
+
         // Process through enhanced detection framework
-        val trackingAnalysis = bleAddressTracker.processAdvertisement(
+        val trackingAnalysis = addressTracker.processAdvertisement(
             macAddress = device.macAddress,
             deviceName = device.name.takeIf { it.isNotEmpty() },
             manufacturerId = device.manufacturerId.takeIf { it != 0 },
@@ -283,7 +264,7 @@ class FlipperDetectionAdapter {
         )
 
         // Process for unwanted tracking (AirTag stalking detection)
-        val unwantedResult = unwantedTrackingDetector.processAdvertisement(
+        val unwantedResult = unwantedDetector.processAdvertisement(
             macAddress = device.macAddress,
             deviceName = device.name.takeIf { it.isNotEmpty() },
             manufacturerId = device.manufacturerId.takeIf { it != 0 },
@@ -372,9 +353,9 @@ class FlipperDetectionAdapter {
             else -> "[Unknown BLE Device]"
         }
 
-        // Register with cross-domain correlator
+        // Register with cross-domain correlator; a tracker only while its sightings may be kept
         val detectionId = UUID.randomUUID().toString()
-        crossDomainCorrelator.registerBleDetection(
+        if (keepHistory || deviceType !in com.flockyou.detection.handler.BleDetectionHandler.CONSUMER_TRACKER_TYPES) crossDomainCorrelator.registerBleDetection(
             id = detectionId,
             macAddress = device.macAddress,
             deviceName = deviceName,
@@ -395,6 +376,7 @@ class FlipperDetectionAdapter {
                 unwantedResult.isUnwantedTracking || trackingAnalysis.isFollowing -> DetectionMethod.TRACKER_FOLLOWING
                 namePattern != null -> DetectionMethod.BLE_DEVICE_NAME
                 deviceType == DeviceType.AIRTAG -> DetectionMethod.AIRTAG_DETECTED
+                deviceType == DeviceType.APPLE_FIND_MY_DEVICE -> DetectionMethod.UNKNOWN_TRACKER
                 deviceType == DeviceType.TILE_TRACKER -> DetectionMethod.TILE_DETECTED
                 deviceType == DeviceType.SAMSUNG_SMARTTAG -> DetectionMethod.SMARTTAG_DETECTED
                 deviceType == DeviceType.BLUETOOTH_BEACON -> DetectionMethod.RETAIL_BEACON_DETECTED
@@ -429,13 +411,13 @@ class FlipperDetectionAdapter {
     ): DeviceType? {
         when (unwantedResult.trackerType) {
             UnwantedTrackerType.APPLE_AIRTAG_SEPARATED,
-            UnwantedTrackerType.APPLE_FINDMY_ACCESSORY -> return DeviceType.AIRTAG
+            UnwantedTrackerType.APPLE_FINDMY_ACCESSORY -> return findMyDeviceType(device)
             UnwantedTrackerType.SAMSUNG_SMARTTAG -> return DeviceType.SAMSUNG_SMARTTAG
             UnwantedTrackerType.TILE_TRACKER -> return DeviceType.TILE_TRACKER
             UnwantedTrackerType.UNKNOWN_TRACKER -> return DeviceType.GENERIC_BLE_TRACKER
             UnwantedTrackerType.NONE -> Unit
         }
-        if (unwantedResult.hasSeparationAlert) return DeviceType.AIRTAG
+        if (unwantedResult.hasSeparationAlert) return findMyDeviceType(device)
         namePattern?.let { return it.deviceType }
         if (trackingAnalysis.matchedSignatures.isNotEmpty()) {
             val beaconCategories = setOf(
@@ -454,6 +436,25 @@ class FlipperDetectionAdapter {
                 device.manufacturerData.takeIf { it.isNotEmpty() }, device.serviceUuids)
         ) return DeviceType.GENERIC_BLE_TRACKER
         return null
+    }
+
+    /**
+     * AIRTAG or APPLE_FIND_MY_DEVICE for a Find My advert, by the device class in its frame
+     * (com.flockyou.detection.handler.FindMyFrame), as the phone's own BLE path decides: an
+     * AirTag (or a frame too short to carry the class) is AIRTAG; AirPods, a Find My accessory,
+     * an offline Apple device, or a Find My service without a readable frame are not called AirTags.
+     */
+    private fun findMyDeviceType(device: FlipperBleDevice): DeviceType {
+        if (device.manufacturerId != APPLE_COMPANY_ID) return DeviceType.APPLE_FIND_MY_DEVICE
+        val data = device.manufacturerData
+        // The Flipper may or may not leave the company ID (4C 00) in front of the payload
+        val offset = if (data.size >= 2 && data[0] == 0x4C.toByte() && data[1] == 0x00.toByte()) 2 else 0
+        val hex = data.copyOfRange(offset, data.size).joinToString("") { "%02X".format(it) }
+        val frame = com.flockyou.detection.handler.FindMyFrame.parse(hex) ?: return DeviceType.APPLE_FIND_MY_DEVICE
+        return when (frame.deviceClass) {
+            null, com.flockyou.detection.handler.FindMyFrame.DeviceClass.AIRTAG -> DeviceType.AIRTAG
+            else -> DeviceType.APPLE_FIND_MY_DEVICE
+        }
     }
 
     /**
@@ -522,9 +523,11 @@ class FlipperDetectionAdapter {
             id = UUID.randomUUID().toString(),
             timestamp = timestamp,
             protocol = DetectionProtocol.RF,
-            detectionMethod = DetectionMethod.RF_HIDDEN_TRANSMITTER,
-            deviceType = DeviceType.HIDDEN_TRANSMITTER,
-            deviceName = "${detection.protocolName} IR Signal",
+            // A decoded remote-control frame. It was stored as a "Hidden Transmitter" found by
+            // "covert RF transmission" detection; nothing measures either, and IR is not RF.
+            detectionMethod = DetectionMethod.IR_SIGNAL,
+            deviceType = DeviceType.RF_ANOMALY,
+            deviceName = "${detection.protocolName} infrared signal",
             macAddress = "ir_${detection.address}_${detection.command}",
             // IR has no RSSI: the firmware always sends 0 (scanners/ir/ir_scanner.c), which
             // would read as an excellent signal. Same "unknown" as the WIPS path.
@@ -593,12 +596,6 @@ class FlipperDetectionAdapter {
             rawData = "alert_type:${event.type.name},ssid:${event.ssid},bssid:${event.bssid},description:${event.description},severity:${event.severity.name}",
             lastSeenTimestamp = now
         )
-    }
-
-    private fun isTrackerFrequency(frequency: Long): Boolean {
-        // Use expanded tracker database
-        val allTrackerRanges = TrackerDatabase.getAllRfTrackerFrequencies()
-        return allTrackerRanges.any { range -> range.contains(frequency) }
     }
 
     // ============================================================================

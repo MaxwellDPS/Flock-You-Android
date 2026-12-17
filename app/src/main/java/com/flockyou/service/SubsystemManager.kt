@@ -13,7 +13,6 @@ import com.flockyou.BuildConfig
 import com.flockyou.MainActivity
 import com.flockyou.R
 import com.flockyou.data.model.*
-import com.flockyou.detection.handler.SatelliteDetectionContext
 import com.flockyou.detection.handler.SatelliteDetectionHandler
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.combine
@@ -44,10 +43,24 @@ import java.util.*
 
 private const val TAG = "ScanningService"
 
-/** A stored joined-network finding suppresses an equal one for the same network this long. */
-private const val JOINED_NETWORK_REPEAT_MS = 60 * 60_000L
-
 // ==================== Cellular Monitoring ====================
+
+/** How long a rate-limited cellular anomaly waits before it is evaluated again. */
+private const val CELLULAR_DEFERRED_RETRY_MS = 10_000L
+
+/** SubsystemStatus.Error code: the cellular monitor has no cell listener registered. */
+internal const val CELLULAR_NO_LISTENER_ERROR = 1
+
+/** Cellular status right after start: Paused when location services are off. */
+internal fun cellularStatusForLocationState(locationServicesOn: Boolean): SubsystemStatus =
+    if (locationServicesOn) SubsystemStatus.Active
+    else SubsystemStatus.Paused("Location services are off: Android reports no cell information")
+
+internal fun ScanningService.isLocationServiceOn(): Boolean {
+    val manager = getSystemService(android.content.Context.LOCATION_SERVICE) as? android.location.LocationManager
+        ?: return true
+    return androidx.core.location.LocationManagerCompat.isLocationEnabled(manager)
+}
 
 internal fun ScanningService.startCellularMonitoring() {
     if (!hasTelephonyPermissions()) {
@@ -55,9 +68,20 @@ internal fun ScanningService.startCellularMonitoring() {
         Log.w(TAG, "Missing telephony permissions for cellular monitoring")
         return
     }
+    // Cell info also needs precise location: without it CellularMonitor.startMonitoring()
+    // returns early, and the status used to say Active all the same.
+    if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) !=
+        PackageManager.PERMISSION_GRANTED) {
+        ScanningServiceState.cellularStatus.value = SubsystemStatus.PermissionDenied("ACCESS_FINE_LOCATION")
+        broadcastSubsystemStatus()
+        Log.w(TAG, "Missing precise location permission for cellular monitoring")
+        return
+    }
 
     cellularMonitor?.startMonitoring()
-    ScanningServiceState.cellularStatus.value = SubsystemStatus.Active
+    // With location services switched off Android hands out no cell info at all: the monitor
+    // is registered and resumes by itself, but it sees nothing until location is back on.
+    ScanningServiceState.cellularStatus.value = cellularStatusForLocationState(isLocationServiceOn())
     broadcastSubsystemStatus()
     Log.d(TAG, "Cellular monitoring started")
 
@@ -71,8 +95,28 @@ internal fun ScanningService.startCellularMonitoring() {
                 broadcastCellularData()
             }
         }
+        // No cell listener registered (a re-registration after a SIM change failed and is
+        // being retried): the status must not keep saying Active
+        launch {
+            cellularMonitor?.listenersRegistered?.collect { registered ->
+                val current = ScanningServiceState.cellularStatus.value
+                if (!registered && current !is SubsystemStatus.Error) {
+                    ScanningServiceState.cellularStatus.value =
+                        SubsystemStatus.Error(CELLULAR_NO_LISTENER_ERROR, "No cell listener registered; retrying")
+                    broadcastSubsystemStatus()
+                } else if (registered && current is SubsystemStatus.Error && current.code == CELLULAR_NO_LISTENER_ERROR) {
+                    ScanningServiceState.cellularStatus.value = cellularStatusForLocationState(isLocationServiceOn())
+                    broadcastSubsystemStatus()
+                }
+            }
+        }
         cellularMonitor?.cellStatus?.collect { status ->
             ScanningServiceState.cellStatus.value = status
+            // A serving cell arrived: cell info is flowing (again)
+            if (status != null && ScanningServiceState.cellularStatus.value is SubsystemStatus.Paused) {
+                ScanningServiceState.cellularStatus.value = SubsystemStatus.Active
+                broadcastSubsystemStatus()
+            }
             broadcastCellularData()
         }
     }
@@ -105,10 +149,17 @@ internal fun ScanningService.startCellularMonitoring() {
         // Ids whose automation broadcast has been sent, so a deferred anomaly that is
         // evaluated again on a later emission is broadcast only once.
         val broadcastIds = HashSet<String>()
-        cellularMonitor?.anomalies?.collect { anomalies ->
+        // A deferred (rate limited) anomaly used to wait for the next change of the anomaly
+        // list, which on a quiet network may never come. The retry tick runs the same pass
+        // again a little later; passes never overlap because they share this collector.
+        val retryTick = kotlinx.coroutines.flow.MutableStateFlow(0)
+        var retryJob: kotlinx.coroutines.Job? = null
+        val monitorAnomalies = cellularMonitor?.anomalies ?: return@launch
+        kotlinx.coroutines.flow.combine(monitorAnomalies, retryTick) { list, _ -> list }.collect { anomalies ->
             ScanningServiceState.cellularAnomalies.value = anomalies
             broadcastCellularData()
 
+            var anyDeferred = false
             for (anomaly in anomalies) {
                 // Skip if already evaluated for good in this session
                 if (anomaly.id in processedCellularAnomalyIds) {
@@ -121,8 +172,10 @@ internal fun ScanningService.startCellularMonitoring() {
                     continue
                 }
 
-                // Send broadcast for automation apps, once per anomaly
-                if (anomalyAllowed(cellularDetectionHandler.mapAnomalyToPattern(anomaly.type)) && broadcastIds.add(anomaly.id)) {
+                // Send broadcast for automation apps, once per anomaly (not for re-sightings
+                // of a camped test-network cell, which only refresh the stored detection)
+                if (anomaly.resightingOf == null &&
+                    anomalyAllowed(cellularDetectionHandler.mapAnomalyToPattern(anomaly.type)) && broadcastIds.add(anomaly.id)) {
                     sendCellularAnomalyBroadcast(anomaly)
                 }
 
@@ -130,14 +183,17 @@ internal fun ScanningService.startCellularMonitoring() {
                 // anomaly (pattern disabled, severity too low) is final and marked processed;
                 // a deferred one (rate limited) is evaluated again on the next emission.
                 val evaluation = cellularDetectionHandler.evaluateAnomaly(anomaly)
+                if (evaluation is com.flockyou.detection.handler.CellularEvaluation.Deferred) anyDeferred = true
                 if (evaluation is com.flockyou.detection.handler.CellularEvaluation.Rejected) {
                     processedCellularAnomalyIds.add(anomaly.id)
                     cellularMonitor?.markAnomalyHandled(anomaly.id)
                 }
                 evaluation.detectionOrNull?.let { det ->
-                    // Check if we already have this detection (use anomaly ID)
-                    val detWithId = det.copy(macAddress = anomaly.id)
-                    val existing = findStoredDetection(anomaly.id, null)
+                    // Check if we already have this detection (stored under the anomaly id, or
+                    // under the id of the anomaly a re-sighting refers to)
+                    val storeKey = com.flockyou.detection.handler.cellularStoreKey(anomaly)
+                    val detWithId = det.copy(macAddress = storeKey)
+                    val existing = findStoredDetection(storeKey, null)
                     if (existing == null) {
                         try {
                             // Store enriched heuristics data for LLM analysis
@@ -150,9 +206,8 @@ internal fun ScanningService.startCellularMonitoring() {
                             processedCellularAnomalyIds.add(anomaly.id)
                             cellularMonitor?.markAnomalyHandled(anomaly.id)
 
-                            // Alert and vibrate for high-severity anomalies
-                            if (det.threatLevel == ThreatLevel.CRITICAL ||
-                                det.threatLevel == ThreatLevel.HIGH) {
+                            // Alert and vibrate for high-severity anomalies (new rows only)
+                            if (com.flockyou.detection.handler.cellularDetectionAlerts(isNew = true, level = det.threatLevel)) {
                                 alertUser(det)
                             }
 
@@ -183,6 +238,13 @@ internal fun ScanningService.startCellularMonitoring() {
             val currentIds = anomalies.map { it.id }.toSet()
             processedCellularAnomalyIds.retainAll(currentIds)
             broadcastIds.retainAll(currentIds)
+
+            if (anyDeferred && retryJob?.isActive != true) {
+                retryJob = launch {
+                    kotlinx.coroutines.delay(CELLULAR_DEFERRED_RETRY_MS)
+                    retryTick.value = retryTick.value + 1
+                }
+            }
         }
     }
 
@@ -190,7 +252,10 @@ internal fun ScanningService.startCellularMonitoring() {
     // (LocationFanout.kt). The fix's own time is passed, so the replay of a cached fix does
     // not make it fresh. Registering again (watchdog restart) replaces the listener.
     registerLocationListener(LocationFanout.KEY_CELLULAR) { loc ->
-        cellularMonitor?.updateLocation(loc.latitude, loc.longitude, loc.fixElapsedRealtimeMs())
+        cellularMonitor?.updateLocation(
+            loc.latitude, loc.longitude, loc.fixElapsedRealtimeMs(),
+            accuracyM = if (loc.hasAccuracy()) loc.accuracy else null
+        )
     }
 }
 
@@ -223,8 +288,18 @@ internal fun ScanningService.stopCellularMonitoring() {
 
 @SuppressLint("MissingPermission")
 internal fun ScanningService.startSatelliteMonitoring() {
+    // The master switch really stops the monitor: no polling, no connection notification,
+    // no anomalies. Started (and restarted on a toggle) by the detection settings collector.
+    if (!currentDetectionSettings.enableSatelliteDetection) {
+        Log.d(TAG, "Satellite monitoring disabled by settings, skipping")
+        ScanningServiceState.satelliteStatus.value = SubsystemStatus.Disabled
+        broadcastSubsystemStatus()
+        return
+    }
+
     if (!hasTelephonyPermissions()) {
         ScanningServiceState.satelliteStatus.value = SubsystemStatus.PermissionDenied("READ_PHONE_STATE")
+        broadcastSubsystemStatus()
         Log.w(TAG, "Missing telephony permissions for satellite monitoring")
         return
     }
@@ -239,6 +314,13 @@ internal fun ScanningService.startSatelliteMonitoring() {
 
     // Collect satellite state updates
     satelliteStateJob = serviceScope.launch {
+        // Connection history shown on the satellite screen (was never filled)
+        launch {
+            satelliteMonitor?.connectionHistory?.collect { history ->
+                ScanningServiceState.satelliteHistory.value = history
+                broadcastSatelliteData()
+            }
+        }
         var wasSatelliteConnected = false
         satelliteMonitor?.satelliteState?.collect { state ->
             ScanningServiceState.satelliteState.value = state
@@ -255,23 +337,21 @@ internal fun ScanningService.startSatelliteMonitoring() {
         }
     }
 
-    // Collect satellite anomalies
-    // ==================== Handler-Based Satellite Detection ====================
-    // Delegate anomaly-to-detection conversion to SatelliteDetectionHandler for:
-    // - Settings-based filtering (enabled patterns, thresholds)
-    // - NTN parameter analysis and timing validation
-    // - Device type classification (SATELLITE_NTN vs STINGRAY_IMSI)
-    // - AI prompt generation for satellite anomalies
+    // Collect satellite anomalies. SatelliteDetectionHandler applies the pattern toggles and
+    // classifies the anomaly (SATELLITE_NTN vs STINGRAY_IMSI).
     // UNDISPATCHED: runs up to the collect() subscription before launch() returns
     satelliteAnomalyJob = serviceScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
         satelliteMonitor?.anomalies?.collect { anomaly ->
             Log.d(TAG, "Satellite anomaly detected: ${anomaly.type} - ${anomaly.severity}")
 
-            // Send broadcast for automation apps (not for a switched-off pattern / protocol)
-            if (currentDetectionSettings.enableSatelliteDetection &&
-                anomalyAllowed(satelliteDetectionHandler.mapAnomalyTypeToPattern(anomaly.type))) {
-                sendSatelliteAnomalyBroadcast(anomaly)
+            // A switched-off protocol / pattern is neither listed, broadcast nor stored
+            if (!currentDetectionSettings.enableSatelliteDetection ||
+                !anomalyAllowed(satelliteDetectionHandler.mapAnomalyTypeToPattern(anomaly.type))) {
+                return@collect
             }
+
+            // Broadcast for automation apps
+            sendSatelliteAnomalyBroadcast(anomaly)
 
             // Add to anomaly list
             val currentAnomalies = ScanningServiceState.satelliteAnomalies.value.toMutableList()
@@ -282,18 +362,40 @@ internal fun ScanningService.startSatelliteMonitoring() {
             ScanningServiceState.satelliteAnomalies.value = currentAnomalies
             broadcastSatelliteData()
 
-            // Convert anomaly to detection using the handler
-            // The handler implements settings-based filtering, NTN analysis,
-            // and proper device type classification (SATELLITE_NTN vs STINGRAY_IMSI)
-            val connectionState = satelliteMonitor?.satelliteState?.value
+            // The connection the anomaly was raised for (with two SIMs on satellite it is not
+            // necessarily the published one, and the published one may have moved on)
+            val connectionState = anomaly.connection
+                ?: satelliteMonitor?.satelliteState?.value
                 ?: com.flockyou.monitoring.SatelliteMonitor.SatelliteConnectionState()
 
             val detection = processSatelliteWithHandler(anomaly, connectionState)
             if (detection != null) {
-                handleDetection(detection)
+                // Observed facts for the LLM prompt and the detail sheet, keyed by the row
+                // actually stored (an existing row keeps its id). A plain re-sighting keeps
+                // the facts of the sighting the row's level came from, unless none are cached.
+                val enriched = satelliteDetectionHandler.buildEnrichedData(anomaly, connectionState)
+                handleDetection(detection) { stored, outcome ->
+                    if (outcome != com.flockyou.data.repository.UpsertResult.Outcome.SEEN_AGAIN ||
+                        enrichedDataCache.get(stored.id) == null
+                    ) {
+                        enrichedDataCache.putSatellite(
+                            detectionId = stored.id,
+                            detectorType = enriched.detectorType,
+                            metadata = enriched.metadata,
+                            signalCharacteristics = enriched.signalCharacteristics,
+                            riskIndicators = enriched.riskIndicators,
+                            timestamp = enriched.timestamp
+                        )
+                    }
+                }
             }
         }
     }
+
+    // What the other detectors know around a satellite attach (forced-to-satellite
+    // correlation), and the user's "I have satellite service" choice
+    satelliteMonitor?.forcedEvidenceProvider = { attachWallMs -> collectForcedSatelliteEvidence(attachWallMs) }
+    satelliteMonitor?.setServiceExpected(currentDetectionSettings.satelliteServiceExpected)
 
     // Collectors are subscribed - now start the monitor
     satelliteMonitor?.startMonitoring()
@@ -305,68 +407,15 @@ internal fun ScanningService.stopSatelliteMonitoring() {
     satelliteAnomalyJob?.cancel()
     satelliteAnomalyJob = null
     satelliteMonitor?.stopMonitoring()
+    // The state collector is gone, so clear what it owned: the ongoing "satellite
+    // connection active" notification and the connection state the UI shows (the stopped
+    // monitor's state is "not connected"; null would not be sent to the UI process)
+    cancelSatelliteConnectionNotification()
+    ScanningServiceState.satelliteState.value = satelliteMonitor?.satelliteState?.value
+    ScanningServiceState.satelliteStatus.value = SubsystemStatus.Idle
+    broadcastSatelliteData()
+    broadcastSubsystemStatus()
     Log.d(TAG, "Satellite monitoring stopped")
-}
-
-/**
- * Legacy method for converting satellite anomalies to detections.
- *
- * @deprecated Use [processSatelliteWithHandler] instead, which delegates to
- * [SatelliteDetectionHandler] for more comprehensive analysis including:
- * - Settings-based pattern filtering
- * - NTN parameter validation
- * - Proper device type classification (SATELLITE_NTN vs STINGRAY_IMSI)
- * - AI prompt generation
- *
- * TODO: Remove this method once all callers are migrated to the handler.
- */
-@Deprecated(
-    message = "Use processSatelliteWithHandler for handler-based detection",
-    replaceWith = ReplaceWith("processSatelliteWithHandler(anomaly, connectionState)")
-)
-internal fun ScanningService.satelliteAnomalyToDetection(anomaly: com.flockyou.monitoring.SatelliteMonitor.SatelliteAnomaly): Detection? {
-    val threatLevel = when (anomaly.severity) {
-        com.flockyou.monitoring.SatelliteMonitor.AnomalySeverity.CRITICAL -> ThreatLevel.CRITICAL
-        com.flockyou.monitoring.SatelliteMonitor.AnomalySeverity.HIGH -> ThreatLevel.HIGH
-        com.flockyou.monitoring.SatelliteMonitor.AnomalySeverity.MEDIUM -> ThreatLevel.MEDIUM
-        com.flockyou.monitoring.SatelliteMonitor.AnomalySeverity.LOW -> ThreatLevel.LOW
-        com.flockyou.monitoring.SatelliteMonitor.AnomalySeverity.INFO -> ThreatLevel.LOW
-    }
-
-    val detectionMethod = when (anomaly.type) {
-        com.flockyou.monitoring.SatelliteMonitor.SatelliteAnomalyType.UNEXPECTED_SATELLITE_CONNECTION,
-        com.flockyou.monitoring.SatelliteMonitor.SatelliteAnomalyType.SATELLITE_IN_COVERED_AREA -> DetectionMethod.SAT_UNEXPECTED_CONNECTION
-        com.flockyou.monitoring.SatelliteMonitor.SatelliteAnomalyType.FORCED_SATELLITE_HANDOFF -> DetectionMethod.SAT_FORCED_HANDOFF
-        com.flockyou.monitoring.SatelliteMonitor.SatelliteAnomalyType.DOWNGRADE_TO_SATELLITE -> DetectionMethod.SAT_DOWNGRADE
-        com.flockyou.monitoring.SatelliteMonitor.SatelliteAnomalyType.SUSPICIOUS_NTN_PARAMETERS,
-        com.flockyou.monitoring.SatelliteMonitor.SatelliteAnomalyType.NTN_BAND_MISMATCH -> DetectionMethod.SAT_SUSPICIOUS_NTN
-        com.flockyou.monitoring.SatelliteMonitor.SatelliteAnomalyType.TIMING_ADVANCE_ANOMALY,
-        com.flockyou.monitoring.SatelliteMonitor.SatelliteAnomalyType.EPHEMERIS_MISMATCH -> DetectionMethod.SAT_TIMING_ANOMALY
-        else -> DetectionMethod.SAT_UNEXPECTED_CONNECTION
-    }
-
-    return Detection(
-        id = UUID.randomUUID().toString(),
-        timestamp = anomaly.timestamp,
-        protocol = DetectionProtocol.CELLULAR,
-        detectionMethod = detectionMethod,
-        deviceType = DeviceType.STINGRAY_IMSI,
-        deviceName = "\uD83D\uDEF0\uFE0F ${anomaly.type.name.replace("_", " ")}",
-        rssi = -100, // Unknown for satellite
-        signalStrength = SignalStrength.UNKNOWN,
-        latitude = currentLocation?.latitude,
-        longitude = currentLocation?.longitude,
-        threatLevel = threatLevel,
-        threatScore = when (anomaly.severity) {
-            com.flockyou.monitoring.SatelliteMonitor.AnomalySeverity.CRITICAL -> 100
-            com.flockyou.monitoring.SatelliteMonitor.AnomalySeverity.HIGH -> 80
-            com.flockyou.monitoring.SatelliteMonitor.AnomalySeverity.MEDIUM -> 50
-            com.flockyou.monitoring.SatelliteMonitor.AnomalySeverity.LOW -> 30
-            com.flockyou.monitoring.SatelliteMonitor.AnomalySeverity.INFO -> 10
-        },
-        manufacturer = "Satellite Network",
-        matchedPatterns = anomaly.description
-    )
 }
 
 // ==================== Rogue WiFi Monitoring ====================
@@ -375,6 +424,8 @@ internal fun ScanningService.startRogueWifiMonitoring() {
     Log.d(TAG, "Starting rogue WiFi monitoring")
 
     rogueWifiMonitor?.startMonitoring()
+    // Fleet-router matches of the WiFi handler use the monitor's place memory as movement evidence
+    wifiDetectionHandler.placeSpreadProvider = { bssid -> rogueWifiMonitor?.placeSpreadMeters(bssid) ?: 0.0 }
     // Network-layer checks of the joined network; reports through rogueWifiMonitor's anomalies
     startJoinedNetworkMonitoring()
 
@@ -414,62 +465,9 @@ internal fun ScanningService.startRogueWifiMonitoring() {
                 // them and re-ran the storage lookup.
                 if (!processedWifiAnomalyIds.add(anomaly.id)) continue
                 rogueWifiMonitor?.markAnomalyHandled(anomaly.id)
-                if (!anomalyAllowed(DetectionSettingsGate.wifiAnomalyPattern(anomaly.type.name))) continue
-
-                // Send broadcast for automation apps
-                sendWifiAnomalyBroadcast(anomaly)
-
-                val detection = rogueWifiMonitor?.anomalyToDetection(anomaly)
-                detection?.let { det ->
-                    // Check if we already have this detection. A row that merely shares the
-                    // SSID/BSSID but records a different anomaly kind, or a lower severity,
-                    // must not swallow this one (e.g. an evil twin of a stored network).
-                    val existing = findStoredDetection(det.macAddress, det.ssid)
-                        ?.takeIf {
-                            it.detectionMethod == det.detectionMethod &&
-                                it.threatLevel.severity >= det.threatLevel.severity &&
-                                // A joined-network finding is an event on a network the user
-                                // keeps returning to (their own router): an old row for the
-                                // same BSSID must not swallow a new incident
-                                (anomaly.type !in JoinedNetworkReport.ANOMALY_TYPES ||
-                                    det.timestamp - it.timestamp < JOINED_NETWORK_REPEAT_MS)
-                        }
-
-                    if (existing == null) {
-                        try {
-                            // Store enriched heuristics data for LLM analysis
-                            anomaly.followingAnalysis?.let { analysis ->
-                                enrichedDataCache.putWifiFollowing(det.id, analysis)
-                                Log.d(TAG, "Stored WiFi following heuristics for detection ${det.id} (confidence: ${analysis.followingConfidence}%)")
-                            }
-
-                            insertDetectionWithAnalysis(det)
-
-                            if (anomaly.severity == ThreatLevel.CRITICAL ||
-                                anomaly.severity == ThreatLevel.HIGH) {
-                                alertUser(det)
-                            }
-
-                            ScanningServiceState.lastDetection.value = det
-                            ScanningServiceState.detectionCount.value = storedDetectionCount()
-                            broadcastLastDetection()
-                            broadcastStateToClients()
-                            broadcastDetectionRefresh()
-
-                            if (BuildConfig.DEBUG) {
-                                Log.w(TAG, "WIFI ANOMALY: ${anomaly.type.displayName} - ${anomaly.description}")
-                            }
-                        } catch (e: kotlinx.coroutines.CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            Log.e(TAG, "Error saving WiFi detection: ${e.message}", e)
-                        }
-                    } else {
-                        // A repeat report of a stored anomaly is a re-sighting: refresh last
-                        // seen / seen count (RogueWifiResighting.kt) instead of dropping it
-                        recordWifiAnomalyResighting(existing, det)
-                    }
-                }
+                // Pattern gate, storage (one row per finding, raised or refreshed on a
+                // repeat), false-positive check, correlation and alert: RogueWifiAnomalyPipeline.kt
+                handleWifiAnomaly(anomaly)
             }
             // Keep the processed set bounded to the anomalies still in the list
             processedWifiAnomalyIds.retainAll(anomalies.map { it.id }.toSet())
@@ -531,7 +529,8 @@ internal fun ScanningService.startRfSignalAnalysis() {
             ScanningServiceState.detectedDrones.value = drones
             broadcastRfData()
 
-            // Convert new drones to detections
+            // Convert new drones to detections. patternAllows applies the RF "Drone WiFi"
+            // toggle (the row's method is RF_DRONE, DetectionSettingsGate.patternFor).
             for (drone in drones) {
                 val detection = rfSignalAnalyzer?.droneToDetection(drone)?.takeIf { patternAllows(it) }
                 detection?.let { det ->
@@ -575,12 +574,15 @@ internal fun ScanningService.startRfSignalAnalysis() {
                 // Send broadcast for automation apps
                 sendRfAnomalyBroadcast(anomaly)
 
-                val detection = rfSignalAnalyzer?.anomalyToDetection(anomaly)?.let { raw ->
-                    // RF detections carry no MAC/SSID, so the old lookup (SSID == device name)
-                    // never matched and every emission inserted every anomaly again. Key the
-                    // detection on the anomaly ID, like cellular and GNSS anomalies.
-                    if (raw.macAddress == null) raw.copy(macAddress = anomaly.id) else raw
-                }
+                // A drone is stored once, as the network itself (rfDronesJob above, keyed by
+                // its BSSID). Converting its anomaly as well stored every drone a second
+                // time under the anomaly id, with no address or signal.
+                if (anomaly.type == RfSignalAnalyzer.RfAnomalyType.DRONE_DETECTED) continue
+
+                // RF detections carry no MAC/SSID, so the old lookup (SSID == device name)
+                // never matched and every emission inserted every anomaly again. Keyed on the
+                // anomaly's row (one per jamming episode) or its ID (RfAnomalyRows.kt).
+                val detection = rfSignalAnalyzer?.anomalyToDetection(anomaly)?.let { rfAnomalyRow(anomaly, it) }
                 detection?.let { det ->
                     val existing = findStoredDetection(det.macAddress, null)
                     if (existing == null) {
@@ -606,6 +608,9 @@ internal fun ScanningService.startRfSignalAnalysis() {
                         } catch (e: Exception) {
                             Log.e(TAG, "Error saving RF detection: ${e.message}", e)
                         }
+                    } else if (existing.threatLevel.severity < det.threatLevel.severity) {
+                        // The same episode confirmed: raise its row and alert (RfAnomalyRows.kt)
+                        raiseRfAnomalyRow(existing, det)
                     } else {
                         recordSubsystemResighting(existing, det)
                     }
@@ -655,7 +660,7 @@ internal fun ScanningService.startUltrasonicDetection() {
         return
     }
 
-    Log.d(TAG, "Starting ultrasonic beacon detection (user consented, audio encrypted in memory)")
+    Log.d(TAG, "Starting ultrasonic beacon detection (user consented; audio analysed in memory only)")
 
     ultrasonicDetector?.startMonitoring()
 
@@ -692,7 +697,12 @@ internal fun ScanningService.startUltrasonicDetection() {
             for (anomaly in anomalies) {
                 // Handle each anomaly once (the StateFlow re-emits the whole list)
                 if (!processedUltrasonicAnomalyIds.add(anomaly.id)) continue
-                if (!anomalyAllowed(DetectionSettingsGate.ultrasonicAnomalyPattern(anomaly.type.name))) continue
+                if (!anomalyAllowed(DetectionSettingsGate.ultrasonicAnomalyPattern(anomaly.type.name))) {
+                    // Dropped by its toggle is processed for good too. Left unmarked it could
+                    // never be trimmed, and such reports filled the detector's bounded list.
+                    ultrasonicDetector?.markAnomalyHandled(anomaly.id)
+                    continue
+                }
 
                 // Send broadcast for automation apps
                 sendUltrasonicAnomalyBroadcast(anomaly)
@@ -703,8 +713,18 @@ internal fun ScanningService.startUltrasonicDetection() {
                     if (raw.ssid == null && raw.macAddress == null) raw.copy(macAddress = anomaly.id) else raw
                 }
                 detection?.let { det ->
-                    // Use frequency (or anomaly ID) as unique identifier
-                    val existing = findStoredDetection(det.macAddress, det.ssid)
+                    // The row key (fingerprint, bucket or jammer finding; else the anomaly ID)
+                    // identifies the stored row. Only a plain carrier falls back to a row
+                    // stored by frequency before row keys existed (such a row has no key).
+                    val existing = det.macAddress?.let { findStoredDetection(it, null) }
+                        ?: det.ssid
+                            ?.takeIf { UltrasonicRecurrencePolicy.mayAdoptFrequencyRow(det) }
+                            ?.let { findStoredDetection(null, it) }
+                            ?.takeIf { it.macAddress == null }
+                    // Silence is measured from when the carrier was last heard, not reported
+                    val recurrence = UltrasonicRecurrencePolicy.decide(
+                        existing, det, anomaly.trackStartedAt, anomaly.heardBeforeAt
+                    )
                     if (existing == null) {
                         try {
                             // Store enriched heuristics data for LLM analysis
@@ -715,8 +735,7 @@ internal fun ScanningService.startUltrasonicDetection() {
 
                             insertDetectionWithAnalysis(det)
 
-                            if (anomaly.severity == ThreatLevel.CRITICAL ||
-                                anomaly.severity == ThreatLevel.HIGH) {
+                            if (UltrasonicRecurrencePolicy.alerts(anomaly.severity)) {
                                 alertUser(det)
                             }
 
@@ -732,9 +751,38 @@ internal fun ScanningService.startUltrasonicDetection() {
                         } catch (e: Exception) {
                             Log.e(TAG, "Error saving ultrasonic detection: ${e.message}", e)
                         }
+                    } else if (recurrence == UltrasonicRecurrencePolicy.Action.ESCALATE) {
+                        // The stored carrier is now a stronger finding (heard at several
+                        // places, continuous, or a higher level): raise its row and alert
+                        try {
+                            val raised = UltrasonicRecurrencePolicy.escalated(existing, applyPrivacySettings(det))
+                            anomaly.analysis?.let { enrichedDataCache.putUltrasonic(raised.id, it) }
+                            if (useEphemeralStorage) {
+                                ephemeralRepository.updateDetection(raised)
+                                broadcastEphemeralDetections()
+                            } else {
+                                repository.updateDetection(raised)
+                            }
+                            if (UltrasonicRecurrencePolicy.alerts(raised.threatLevel)) alertUser(raised)
+                            ScanningServiceState.lastDetection.value = raised
+                            broadcastLastDetection()
+                            broadcastDetectionRefresh()
+                            Log.w(TAG, "ULTRASONIC escalated: ${anomaly.type.displayName} - ${anomaly.frequency}Hz")
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            Log.e(TAG, "Error escalating ultrasonic detection: ${e.message}", e)
+                        }
                     } else {
-                        // Same beacon frequency heard again: refresh last seen / count / analysis
+                        // Same carrier heard again: refresh last seen / count / analysis
+                        anomaly.analysis?.let { enrichedDataCache.putUltrasonic(existing.id, it) }
                         recordSubsystemResighting(existing, det)
+                        // Back after a long silence: tell the user again, at the stored level
+                        if (recurrence == UltrasonicRecurrencePolicy.Action.RESIGHT_AND_ALERT &&
+                            UltrasonicRecurrencePolicy.alerts(existing.threatLevel)
+                        ) {
+                            alertUser(existing.copy(lastSeenTimestamp = det.timestamp))
+                        }
                     }
                 }
                 // Processed for good: the detector may now trim it from its bounded list
@@ -825,6 +873,19 @@ internal fun ScanningService.startGnssMonitoring() {
     // Note: processedGnssAnomalyIds is now a class-level property to persist across restarts
 
     gnssAnomalyJob = serviceScope.launch {
+        // While a reported loss / jamming episode lasts, keep its stored row's last-seen time
+        // current (about once a minute), so the cross-domain analysis sees the interference
+        // as present for the whole episode and not only at the moment it was first reported
+        launch {
+            gnssSatelliteMonitor?.interferenceEpisode?.collect { info ->
+                if (info == null) return@collect
+                val existing = findStoredDetection(info.anomalyId, null) ?: return@collect
+                if (info.lastSeenAt > maxOf(existing.timestamp, existing.lastSeenTimestamp)) {
+                    // Last seen only: the row's first-seen timestamp stays the episode's start
+                    recordSubsystemResighting(existing, existing.copy(lastSeenTimestamp = info.lastSeenAt))
+                }
+            }
+        }
         gnssSatelliteMonitor?.anomalies?.collect { anomalies ->
             ScanningServiceState.gnssAnomalies.value = anomalies
             broadcastGnssData()
@@ -840,10 +901,31 @@ internal fun ScanningService.startGnssMonitoring() {
 
                 val detection = gnssSatelliteMonitor?.anomalyToDetection(anomaly)
                 detection?.let { det ->
-                    // Use anomaly ID as unique identifier
-                    val detWithId = det.copy(macAddress = anomaly.id)
-                    val existing = findStoredDetection(anomaly.id, null)
-                    if (existing == null) {
+                    // The row's address: the anomaly's own id, or for a later report of an
+                    // interference episode the id of its first report (one row per episode)
+                    val detWithId = det.copy(macAddress = anomaly.storedRowKey)
+                    val existing = findStoredDetection(anomaly.storedRowKey, null)
+                    if (existing != null && GnssEpisodeRowPolicy.escalates(existing, detWithId)) {
+                        try {
+                            val raised = GnssEpisodeRowPolicy.escalated(existing, applyPrivacySettings(detWithId))
+                            anomaly.analysis?.let { enrichedDataCache.putGnss(raised.id, it) }
+                            if (useEphemeralStorage) {
+                                ephemeralRepository.updateDetection(raised)
+                                broadcastEphemeralDetections()
+                            } else {
+                                repository.updateDetection(raised)
+                            }
+                            if (GnssEpisodeRowPolicy.alerts(raised.threatLevel)) alertUser(raised)
+                            ScanningServiceState.lastDetection.value = raised
+                            broadcastLastDetection()
+                            broadcastDetectionRefresh()
+                            Log.w(TAG, "GNSS escalated: ${anomaly.type.displayName} - ${anomaly.description}")
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            Log.e(TAG, "Error escalating GNSS detection: ${e.message}", e)
+                        }
+                    } else if (existing == null) {
                         try {
                             // Store enriched heuristics data for LLM analysis
                             anomaly.analysis?.let { analysis ->
@@ -884,6 +966,21 @@ internal fun ScanningService.startGnssMonitoring() {
     registerLocationListener(LocationFanout.KEY_GNSS) { loc ->
         gnssSatelliteMonitor?.updateLocation(loc.latitude, loc.longitude)
     }
+}
+
+/**
+ * Clear the GNSS anomaly and event lists (they carry latitude / longitude and are not in the
+ * database) and the monitor's fix buffers, in the monitor and in the mirrored cross-process
+ * state. Part of clear history and of every purge path (ServiceDataPurge.kt).
+ */
+internal fun ScanningService.clearGnssMemory() {
+    gnssSatelliteMonitor?.clearHistory()
+    processedGnssAnomalyIds.clear()
+    // clearHistory() also dropped the monitor's location: hand the current one back
+    locationFanout.replay(LocationFanout.KEY_GNSS)
+    ScanningServiceState.gnssAnomalies.value = emptyList()
+    ScanningServiceState.gnssEvents.value = emptyList()
+    broadcastGnssData()
 }
 
 internal fun ScanningService.stopGnssMonitoring() {

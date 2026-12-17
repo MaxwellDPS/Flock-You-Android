@@ -16,6 +16,7 @@ import com.flockyou.privilege.PrivilegeMode
 import com.flockyou.service.CellularMonitor
 import com.flockyou.service.ScanningService
 import com.flockyou.service.handleDetection
+import com.flockyou.service.restoreTrackerSightings
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -37,7 +38,7 @@ import java.io.File
  * process restart.
  *
  * Replay feeds a capture through the real detection path: `BleDetectionHandler.handleDetection`
- * and `WifiDetectionHandler.processData` (which includes its rogue-AP monitor), a private
+ * and `WifiDetectionHandler.processData` (signature matching only), a private
  * `CellularMonitor` + `CellularDetectionHandler.evaluateAnomaly`, then the service's
  * `handleDetection` (pattern gate, privacy, FP check, dedup/upsert, storage). Results are
  * marked with [ReplayMarker] so they are test data everywhere: no alert, no automation
@@ -344,6 +345,8 @@ internal class ServiceCaptureController(private val service: ScanningService) {
                 service.bleDetectionHandler.clearHistory()
                 service.wifiDetectionHandler.clearHistory()
                 CaptureTaps.replayActive = false
+                // The live tracker following history was cleared for the replay: load it back
+                service.restoreTrackerSightings()
             }
         }
     }

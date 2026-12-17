@@ -214,6 +214,9 @@ class CrossDomainAnalyzer @Inject constructor(
             val spatialClusters = detectSpatialClustering(windowedDetections)
             correlations.addAll(spatialClusters)
 
+            // 7. Jamming evidence on several radios (BroadbandJammingRule.kt; one finding at most)
+            correlations.addAll(BroadbandJammingRule.correlate(windowedDetections))
+
             // Filter by minimum correlation score (ids are stable, keep one per id)
             val significantCorrelations = correlations.filter {
                 it.correlationScore >= config.minCorrelationScore
@@ -304,7 +307,7 @@ class CrossDomainAnalyzer @Inject constructor(
                             confidenceFactors = buildList {
                                 add("Cell anomaly within ${timeDiff / 1000}s of GNSS anomaly")
                                 if (cellular.detectionMethod == DetectionMethod.CELL_ENCRYPTION_DOWNGRADE) {
-                                    add("Encryption downgrade detected (classic IMSI catcher signature)")
+                                    add("Downgraded to 2G (cipher unknown); forcing phones onto 2G is a classic IMSI catcher technique")
                                 }
                                 if (gnss.deviceType == DeviceType.GNSS_JAMMER) {
                                     add("GPS jamming detected (common StingRay deployment pattern)")
@@ -871,6 +874,7 @@ class CrossDomainAnalyzer @Inject constructor(
     private fun isTracker(detection: Detection): Boolean {
         return detection.deviceType in setOf(
             DeviceType.AIRTAG,
+            DeviceType.APPLE_FIND_MY_DEVICE,
             DeviceType.TILE_TRACKER,
             DeviceType.SAMSUNG_SMARTTAG,
             DeviceType.GENERIC_BLE_TRACKER,
@@ -921,7 +925,7 @@ class CrossDomainAnalyzer @Inject constructor(
             appendLine()
             appendLine("### Why This Is Serious")
             if (metadata.encryptionDowngradeDetected == true) {
-                appendLine("- Your phone's encryption was DOWNGRADED, meaning calls and texts can be intercepted")
+                appendLine("- Your phone was downgraded to 2G (cipher unknown). On 2G the phone cannot verify the tower and the network can weaken or switch off encryption, which makes interception of calls and texts possible; the app cannot see whether that happened")
             }
             if (metadata.gnssJammingScore != null && metadata.gnssJammingScore > 0.5f) {
                 appendLine("- GPS jamming detected - this prevents your phone from logging its location")

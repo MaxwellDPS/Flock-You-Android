@@ -72,7 +72,7 @@ class DetectionFlagReasonsTest {
         assertEquals("Moved from 5G to 2G while you were not moving", labels.first())
         assertTrue(labels.contains("Tower your phone had not seen before"))
         assertTrue(labels.contains("Signal jumped 28 dB"))
-        assertTrue(labels.contains("Encryption weakened from Strong to Weak"))
+        assertTrue(labels.contains("Radio generation dropped from 4G/5G to 2G (cipher unknown)"))
         assertTrue(labels.contains(DetectionMethod.CELL_ENCRYPTION_DOWNGRADE.description))
     }
 

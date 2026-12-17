@@ -64,7 +64,7 @@ internal fun RfSignalAnalyzer.exportDebugInfoLocked(): String {
     sb.appendLine("Signal Interference Threshold: ${SIGNAL_INTERFERENCE_THRESHOLD_DBM}dBm")
     sb.appendLine("Hidden Network Suspicious Ratio: $HIDDEN_NETWORK_SUSPICIOUS_RATIO")
     sb.appendLine("Min Surveillance Cameras: $MIN_SURVEILLANCE_CAMERAS")
-    sb.appendLine("Enable Hidden Network RF Anomaly: $enableHiddenNetworkRfAnomaly")
+    sb.appendLine("Hidden WiFi network check (pattern toggle): $hiddenNetworkCheckEnabled")
     sb.appendLine()
 
     // Last anomaly times

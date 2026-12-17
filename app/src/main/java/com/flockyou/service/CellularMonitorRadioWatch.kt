@@ -32,7 +32,15 @@ internal const val TIMING_ADVANCE_NEAR_FACTOR =
     "Timing advance near zero on a strong cell not yet trusted (cell within about 150 m)"
 
 /** Radio inputs read from one `getAllCellInfo` / `onCellInfoChanged` list. */
-internal data class RadioInputs(val neighbourCount: Int?, val timingAdvance: Int?, val infoAgeMs: Long?)
+internal data class RadioInputs(
+    val neighbourCount: Int?,
+    val timingAdvance: Int?,
+    val infoAgeMs: Long?,
+    /** Every other cell of the serving operator in the list, any technology; null when not readable. */
+    val neighbours: List<CellSight>? = null,
+    /** Serving-cell timing advance as a distance: LTE and GSM. */
+    val timingAdvanceDistance: TimingAdvanceDistance? = null
+)
 
 /**
  * Neighbour count, serving-cell timing advance and age of the cell info.
@@ -56,7 +64,7 @@ internal fun CellularMonitor.readRadioInputs(
     servingCell: CellInfo,
     servingPlmn: String?
 ): RadioInputs {
-    val neighbours = try {
+    val neighbourCount = try {
         cellInfoList.count { cell ->
             // Same technology only: a phone on LTE that also lists 2G/3G cells from another
             // SIM or an inter-RAT measurement has still lost its LTE neighbours.
@@ -79,7 +87,59 @@ internal fun CellularMonitor.readRadioInputs(
         servingCell.timeStamp / 1_000_000L
     }
     val age = (SystemClock.elapsedRealtime() - receivedAtMs).takeIf { receivedAtMs > 0 && it >= 0 }
-    return RadioInputs(neighbours, timingAdvance, age)
+    return RadioInputs(
+        neighbourCount = neighbourCount,
+        timingAdvance = timingAdvance,
+        infoAgeMs = age,
+        neighbours = readNeighbourSights(cellInfoList, servingCell, servingPlmn),
+        timingAdvanceDistance = readTimingAdvanceDistance(servingCell)
+    )
+}
+
+/**
+ * Every other cell in the list as a [CellSight], for the place-based rules. Unlike the
+ * neighbour count above this keeps cells of other technologies (a 4G cell listed while the
+ * phone is on 2G matters) and secondary serving cells (they are real cells at this place).
+ * Cells that name another operator belong to the other SIM and are left out.
+ */
+private fun readNeighbourSights(cellInfoList: List<CellInfo>, servingCell: CellInfo, servingPlmn: String?): List<CellSight>? = try {
+    cellInfoList.filter { cell ->
+        cell !== servingCell && radioPlmn(cell).let { it == null || servingPlmn == null || it == servingPlmn }
+    }.map { cellSightOf(it) }
+} catch (e: Exception) {
+    null
+}
+
+private fun Int.known(): Int? = takeIf { it != Int.MAX_VALUE && it != Int.MIN_VALUE && it >= 0 }
+
+/** Generation, physical identity (PCI / PSC / BSIC) and channel number of a listed cell. */
+internal fun cellSightOf(cell: CellInfo): CellSight = when {
+    Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && cell is CellInfoNr -> {
+        val id = cell.cellIdentity as? CellIdentityNr
+        CellSight(5, id?.pci?.known(), id?.nrarfcn?.known())
+    }
+    cell is CellInfoLte -> CellSight(4, cell.cellIdentity.pci.known(), cell.cellIdentity.earfcn.known())
+    cell is CellInfoWcdma -> CellSight(3, cell.cellIdentity.psc.known(), cell.cellIdentity.uarfcn.known())
+    cell is CellInfoGsm -> CellSight(2, cell.cellIdentity.bsic.known(), cell.cellIdentity.arfcn.known())
+    Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && cell is android.telephony.CellInfoTdscdma -> CellSight(3, null, null)
+    cell is android.telephony.CellInfoCdma -> CellSight(2, null, null)
+    else -> CellSight(0, null, null)
+}
+
+/**
+ * Timing advance of the serving cell as a distance (see [TimingAdvanceDistance] for the
+ * accessors, API levels and units): LTE and GSM only. NR is left out for the reason given on
+ * [readRadioInputs]: the unit of CellSignalStrengthNr.getTimingAdvanceMicros() (API 34) could
+ * not be confirmed, and a wrong unit would turn every NR reading into a "mismatch".
+ */
+private fun readTimingAdvanceDistance(servingCell: CellInfo): TimingAdvanceDistance? = try {
+    when (servingCell) {
+        is CellInfoLte -> TimingAdvanceDistance.lte(servingCell.cellSignalStrength.timingAdvance)
+        is CellInfoGsm -> TimingAdvanceDistance.gsm(servingCell.cellSignalStrength.timingAdvance)
+        else -> null
+    }
+} catch (e: Exception) {
+    null
 }
 
 private fun isSecondaryServing(cell: CellInfo): Boolean =
@@ -120,8 +180,8 @@ internal fun CellularMonitor.feedRadioWatch(snapshot: CellSnapshot) {
             signalDbm = snapshot.signalStrength,
             neighbourCount = snapshot.neighbourCount,
             timingAdvance = snapshot.timingAdvance,
-            // Same test as the analysis ("trusted" from 5 sightings, CellTrust)
-            cellTrusted = CellTrust.isTrusted(trustedInfoFor(snapshot)?.seenCount, trustedCellThreshold)
+            // Same test as the analysis (CellTrust: counted sightings spread over time)
+            cellTrusted = isTrustedInfo(trustedInfoFor(snapshot))
         )
     )
     // Release builds strip Log.d/i; these are what a tester needs, so Log.w. No cell
@@ -219,4 +279,5 @@ internal fun CellularMonitor.onServiceStateForRadioWatch(state: ServiceState?) {
 internal fun CellularMonitor.resetRadioWatch() {
     radioWatch.reset()
     radioWatchReported()
+    resetNeighbourhoodStreaks()
 }

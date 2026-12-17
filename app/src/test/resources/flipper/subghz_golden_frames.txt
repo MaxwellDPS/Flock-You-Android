@@ -1,0 +1,18 @@
+# Golden Sub-GHz frames of the Flock Bridge firmware: one frame per line, "<name> <hex bytes>".
+# Written by the firmware's real serializers (flipper_app/flock_bridge/protocol/proto_serialize.c)
+# from the values set in flipper_app/flock_bridge/tests/unit/test_golden_frames.c.
+# Do not edit by hand. Regenerate from the repository root with
+#   cc -std=c11 -Iflipper_app/flock_bridge/protocol -o golden_frames \
+#     flipper_app/flock_bridge/tests/unit/test_golden_frames.c \
+#     flipper_app/flock_bridge/protocol/proto_serialize.c
+#   ./golden_frames --write app/src/test/resources/flipper/subghz_golden_frames.txt
+# Checked on both sides: tests/unit/test_golden_frames.py (firmware; the C serializers must
+# produce these bytes) and SubGhzGoldenFramesTest (app; the Kotlin parser must read back the
+# values the C test put in).
+result_two_records 0104470045230100c084c6120018dd19020018dd19bd05b40010eb0900025072696e6365746f6e00000000000000c084c612d6ffdc0500000000004a414d4d494e47000000000000000000
+single_identity 0104350040e201000018dd190018dd19010018dd19c605000000000000014b65654c6f71000000000000000000000401258897a6b5c4d3e2f1
+single_no_identity 01042b0040e201000018dd190018dd19010018dd19c605000000000000014b65654c6f710000000000000000000004
+single_rolling_only 0104350092100000e076d519e076d51901e076d519b70500000000000000536f6d66792054656c697300000000000101200000000000000000
+single_jamming 01042b00cd810100c084c612c084c61201c084c612d6ffdc0500000000004a414d4d494e4700000000000000000005
+status_floor 01402500100e000030f8c13302030a010001b900452301002a000000fa000000010018dd199f140301
+status_no_floor 01401c00100e000030f8c13302030a010001b900452301002a000000fa000000

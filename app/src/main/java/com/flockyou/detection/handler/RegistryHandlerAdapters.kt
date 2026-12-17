@@ -29,6 +29,7 @@ class BleRegistryHandler @Inject constructor(
 
     override val supportedDeviceTypes: Set<DeviceType> = setOf(
         DeviceType.AIRTAG,
+        DeviceType.APPLE_FIND_MY_DEVICE,
         DeviceType.TILE_TRACKER,
         DeviceType.SAMSUNG_SMARTTAG,
         DeviceType.GENERIC_BLE_TRACKER,
@@ -171,7 +172,6 @@ class WifiRegistryHandler @Inject constructor(
                 detection = wifiResult.detection,
                 confidence = wifiResult.confidence,
                 rawScore = wifiResult.detection.threatScore,
-                metadata = mapOf("aiPrompt" to wifiResult.aiPrompt),
                 matchedPatterns = emptyList(), // Patterns are in the detection
                 analysisTimeMs = 0,
                 handlerId = handlerId
@@ -227,7 +227,9 @@ class CellularRegistryHandler @Inject constructor(
         DetectionMethod.CELL_RAPID_SWITCHING,
         DetectionMethod.CELL_SIGNAL_ANOMALY,
         DetectionMethod.CELL_NEIGHBOUR_COLLAPSE,
-        DetectionMethod.CELL_TIMING_ADVANCE_NEAR_ZERO
+        DetectionMethod.CELL_TIMING_ADVANCE_NEAR_ZERO,
+        DetectionMethod.CELL_NEIGHBOURHOOD_ANOMALY,
+        DetectionMethod.CELL_TIMING_ADVANCE_MISMATCH
     )
 
     override val displayName: String = "Cellular Detection Handler"
@@ -263,7 +265,8 @@ class SatelliteRegistryHandler @Inject constructor(
         DetectionMethod.SAT_UNEXPECTED_CONNECTION,
         DetectionMethod.SAT_FORCED_HANDOFF,
         DetectionMethod.SAT_SUSPICIOUS_NTN,
-        DetectionMethod.SAT_TIMING_ANOMALY
+        DetectionMethod.SAT_DOWNGRADE,
+        DetectionMethod.SAT_FORCED_FALLBACK
     )
 
     override val displayName: String = "Satellite Detection Handler"
@@ -280,30 +283,32 @@ class SatelliteRegistryHandler @Inject constructor(
 }
 
 /**
- * Registry adapter for Ultrasonic detection.
+ * Registry entry for ultrasonic detection. Detection itself runs in
+ * [com.flockyou.service.UltrasonicDetector], which is started by the scanning service.
  */
 @Singleton
 class UltrasonicRegistryHandler @Inject constructor(
-    @ApplicationContext private val context: Context,
-    private val ultrasonicDetectionHandler: UltrasonicDetectionHandler
+    @ApplicationContext private val context: Context
 ) : BaseDetectionHandler<DetectionContext.Audio>() {
 
     override val protocol: DetectionProtocol = DetectionProtocol.AUDIO
 
     override val supportedDeviceTypes: Set<DeviceType> = setOf(
-        DeviceType.ULTRASONIC_BEACON
+        DeviceType.ULTRASONIC_BEACON,
+        DeviceType.ULTRASONIC_JAMMER
     )
 
     override val supportedMethods: Set<DetectionMethod> = setOf(
         DetectionMethod.ULTRASONIC_TRACKING_BEACON,
         DetectionMethod.ULTRASONIC_AD_BEACON,
         DetectionMethod.ULTRASONIC_RETAIL_BEACON,
-        DetectionMethod.ULTRASONIC_CROSS_DEVICE
+        DetectionMethod.ULTRASONIC_CONTINUOUS,
+        DetectionMethod.ULTRASONIC_CROSS_DEVICE,
+        DetectionMethod.ULTRASONIC_UNKNOWN,
+        DetectionMethod.ULTRASONIC_MIC_JAMMER
     )
 
     override val displayName: String = "Ultrasonic Detection Handler"
-
-    fun getHandler(): UltrasonicDetectionHandler = ultrasonicDetectionHandler
 
     override fun analyze(context: DetectionContext.Audio): DetectionResult? {
         return null
@@ -315,12 +320,13 @@ class UltrasonicRegistryHandler @Inject constructor(
 }
 
 /**
- * Registry adapter for GNSS spoofing/jamming detection.
+ * Registry entry for GNSS spoofing/jamming detection. It only declares what the protocol
+ * covers: the detection itself runs in [com.flockyou.monitoring.GnssSatelliteMonitor], which
+ * turns its anomalies into detections (anomalyToDetection).
  */
 @Singleton
 class GnssRegistryHandler @Inject constructor(
-    @ApplicationContext private val context: Context,
-    private val gnssDetectionHandler: GnssDetectionHandler
+    @ApplicationContext private val context: Context
 ) : BaseDetectionHandler<DetectionContext.Gnss>() {
 
     override val protocol: DetectionProtocol = DetectionProtocol.GNSS
@@ -334,12 +340,19 @@ class GnssRegistryHandler @Inject constructor(
         DetectionMethod.GNSS_SPOOFING,
         DetectionMethod.GNSS_JAMMING,
         DetectionMethod.GNSS_SIGNAL_ANOMALY,
-        DetectionMethod.GNSS_GEOMETRY_ANOMALY
+        DetectionMethod.GNSS_GEOMETRY_ANOMALY,
+        DetectionMethod.GNSS_SIGNAL_LOSS,
+        DetectionMethod.GNSS_CLOCK_ANOMALY,
+        DetectionMethod.GNSS_MULTIPATH,
+        DetectionMethod.GNSS_CONSTELLATION_ANOMALY,
+        DetectionMethod.GNSS_POSITION_JUMP,
+        DetectionMethod.GNSS_POSITION_MISMATCH,
+        DetectionMethod.GNSS_MEASUREMENT_INCONSISTENCY,
+        DetectionMethod.GNSS_DUAL_BAND_MISMATCH,
+        DetectionMethod.GNSS_ALTITUDE_MISMATCH
     )
 
     override val displayName: String = "GNSS Detection Handler"
-
-    fun getHandler(): GnssDetectionHandler = gnssDetectionHandler
 
     override fun analyze(context: DetectionContext.Gnss): DetectionResult? {
         return null
@@ -351,12 +364,14 @@ class GnssRegistryHandler @Inject constructor(
 }
 
 /**
- * Registry adapter for RF signal analysis.
+ * Registry entry for the RF protocol. It analyses nothing: stored RF detections come from
+ * `service/RfSignalAnalyzer.kt` (inference from WiFi scans) and from the Flipper Zero
+ * (`scanner/flipper/FlipperDetectionAdapter.kt` through `service/FlipperIngest.kt`). The
+ * `RfDetectionHandler` it used to wrap was never called and has been removed.
  */
 @Singleton
 class RfRegistryHandler @Inject constructor(
-    @ApplicationContext private val context: Context,
-    private val rfDetectionHandler: RfDetectionHandler
+    @ApplicationContext private val context: Context
 ) : BaseDetectionHandler<DetectionContext.RfSpectrum>() {
 
     override val protocol: DetectionProtocol = DetectionProtocol.RF
@@ -367,20 +382,24 @@ class RfRegistryHandler @Inject constructor(
         DeviceType.SURVEILLANCE_INFRASTRUCTURE,
         DeviceType.RF_INTERFERENCE,
         DeviceType.RF_ANOMALY,
-        DeviceType.HIDDEN_TRANSMITTER
+        DeviceType.VEHICLE_TPMS
     )
 
     override val supportedMethods: Set<DetectionMethod> = setOf(
         DetectionMethod.RF_JAMMER,
         DetectionMethod.RF_DRONE,
         DetectionMethod.RF_SURVEILLANCE_AREA,
-        DetectionMethod.RF_SPECTRUM_ANOMALY,
-        DetectionMethod.RF_HIDDEN_TRANSMITTER
+        DetectionMethod.RF_UNUSUAL_ACTIVITY,
+        DetectionMethod.RF_INTERFERENCE,
+        DetectionMethod.RF_SUBGHZ_SIGNAL,
+        DetectionMethod.RF_SUBGHZ_REPLAY,
+        DetectionMethod.RF_SUBGHZ_FOLLOWING,
+        DetectionMethod.IR_SIGNAL,
+        DetectionMethod.RF_TPMS_FOLLOWING,
+        DetectionMethod.RF_TPMS_SIGHTING
     )
 
     override val displayName: String = "RF Detection Handler"
-
-    fun getHandler(): RfDetectionHandler = rfDetectionHandler
 
     override fun analyze(context: DetectionContext.RfSpectrum): DetectionResult? {
         return null

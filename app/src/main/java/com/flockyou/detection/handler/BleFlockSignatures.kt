@@ -99,16 +99,5 @@ internal fun BleDetectionHandler.checkFlockHardware(context: BleDetectionContext
         rawData = formatRawBleData(context)
     )
 
-    return BleDetectionResult(
-        detection = detection,
-        aiPrompt = """Flock Safety camera hardware detected over Bluetooth LE.
-
-Matched signature: ${match.description}
-Signal: ${context.rssi} dBm
-
-Flock Safety cameras are automated license plate readers. The battery pack and accessory
-service advertise next to the camera they belong to, so one is very likely within Bluetooth
-range. Explain what the camera records, who can query it, and what the user can do.""",
-        confidence = calculateConfidence(context, if (match.threatScore >= 90) 0.9f else 0.6f)
-    )
+    return BleDetectionResult(detection)
 }

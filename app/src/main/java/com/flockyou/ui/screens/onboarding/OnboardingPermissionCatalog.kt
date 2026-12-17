@@ -381,42 +381,37 @@ private val phoneStateMethods: List<DetectionMethodInfo> = listOf(
 private val microphoneMethods: List<DetectionMethodInfo> = listOf(
     DetectionMethodInfo(
         name = "Ultrasonic Beacon Detection",
-        description = "Detects inaudible ultrasonic signals (18-22 kHz) used for cross-device tracking",
+        description = "Detects inaudible tones (about 17.5-22 kHz) of the kind used as audio beacons. " +
+            "It measures a tone; it cannot tell who emits it.",
         devicesDetected = listOf(
-            "Silverpush/Alphonso TV beacons (in ads)",
-            "Shopkick retail tracking beacons",
-            "Cross-device tracking infrastructure",
-            "Continuous surveillance audio beacons"
+            "Short inaudible bursts, like beacons embedded in adverts and broadcasts",
+            "Pulsing or repeating beacons that mark a place",
+            "Signals made of several tones (the form that carries data)",
+            "Continuous inaudible carriers"
         ),
-        historyInfo = "Ultrasonic detections logged with frequency analysis. Shows pattern of beacon encounters over time.",
-        nearbyInfo = "Real-time frequency spectrum display for 18-22kHz range. Alert when persistent ultrasonic signals detected.",
+        historyInfo = "Each detection is logged with its measured frequency, level, duration and on/off pattern.",
+        nearbyInfo = "Shows the carriers heard in the last minutes and the noise floor of the band.",
         evidenceCollected = listOf(
-            "Detected frequency (Hz)",
-            "Signal strength above noise floor",
-            "Duration of transmission",
-            "Modulation pattern (if determinable)",
-            "GPS location",
-            "Correlation with TV/retail environments",
-            "Time patterns (continuous vs intermittent)"
+            "Measured frequency (Hz)",
+            "Level above the noise floor",
+            "Measured on-time, duty cycle and on/off timing",
+            "Modulation seen across frames (alternating, swept or simultaneous tones)",
+            "GPS location"
         )
     ),
     DetectionMethodInfo(
-        name = "Cross-Device Tracking Detection",
-        description = "Identifies when ultrasonic beacons are being used to link your devices together",
+        name = "Following Carrier Detection",
+        description = "Notices when the same inaudible carrier stays audible while you move between places",
         devicesDetected = listOf(
-            "Advertising SDK tracking (SilverPush, Signal360)",
-            "Smart TV tracking beacons",
-            "Retail location analytics",
-            "Multi-device fingerprinting systems"
+            "An emitter that travels with you (including your own devices)",
+            "The same kind of emitter at several places"
         ),
-        historyInfo = "Links detected beacons to apps/content that may be emitting them. Timeline correlates with media consumption.",
-        nearbyInfo = "Alert when same beacon frequency detected repeatedly, indicating intentional tracking vs random noise.",
+        historyInfo = "Records the separate places a carrier was heard at.",
+        nearbyInfo = "Alerts when one carrier has been heard at three or more places at least 100 m apart.",
         evidenceCollected = listOf(
-            "Beacon signature/pattern",
-            "Apps active during detection",
-            "Media playing during detection",
-            "Duration and repetition",
-            "Other devices potentially affected"
+            "Carrier frequency",
+            "Places and times it was heard",
+            "Duration and repetition"
         )
     )
 )

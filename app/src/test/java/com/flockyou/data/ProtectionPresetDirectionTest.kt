@@ -35,9 +35,8 @@ class ProtectionPresetDirectionTest {
         Check("cell effective rapidSwitchCountMoving", MoreSensitiveWhen.LOWER) { ThresholdMapping.cellular(it.getCellularThresholds()).rapidSwitchCountMoving.toDouble() },
         Check("cell effective trustedCellVisits", MoreSensitiveWhen.HIGHER) { ThresholdMapping.cellular(it.getCellularThresholds()).trustedCellVisits.toDouble() },
 
-        // ---- Satellite (SatelliteThresholds, read by SatelliteDetectionHandler.meetsThresholds) ----
+        // ---- Satellite (SatelliteThresholds, applied by SatelliteMonitor through ThresholdMapping.satellite) ----
         Check("sat.unexpectedSatelliteThresholdMs (timeSince < window)", MoreSensitiveWhen.HIGHER) { it.getSatelliteThresholds().unexpectedSatelliteThresholdMs.toDouble() },
-        Check("sat.rapidHandoffThresholdMs (timeSince < window)", MoreSensitiveWhen.HIGHER) { it.getSatelliteThresholds().rapidHandoffThresholdMs.toDouble() },
         Check("sat.rapidSwitchingWindowMs (events counted within window)", MoreSensitiveWhen.HIGHER) { it.getSatelliteThresholds().rapidSwitchingWindowMs.toDouble() },
         Check("sat.rapidSwitchingCount (count >= threshold)", MoreSensitiveWhen.LOWER) { it.getSatelliteThresholds().rapidSwitchingCount.toDouble() },
         Check("sat.minSignalForTerrestrial (signal > min)", MoreSensitiveWhen.LOWER) { it.getSatelliteThresholds().minSignalForTerrestrial.toDouble() },
@@ -48,7 +47,6 @@ class ProtectionPresetDirectionTest {
         Check("ble.trackingDurationMs (duration >= threshold)", MoreSensitiveWhen.LOWER) { it.getBleThresholds().trackingDurationMs.toDouble() },
         Check("ble.minSeenCountForTracking (count >= threshold)", MoreSensitiveWhen.LOWER) { it.getBleThresholds().minSeenCountForTracking.toDouble() },
         Check("ble effective rssiThreshold", MoreSensitiveWhen.LOWER) { ThresholdMapping.ble(it.getBleThresholds()).rssiThreshold.toDouble() },
-        Check("ble effective strongSignalRssi", MoreSensitiveWhen.LOWER) { ThresholdMapping.ble(it.getBleThresholds()).strongSignalRssi.toDouble() },
         Check("ble effective trackerPossessionRssi", MoreSensitiveWhen.LOWER) { ThresholdMapping.ble(it.getBleThresholds()).trackerPossessionRssi.toDouble() },
         Check("ble effective suspiciousDurationMinutes", MoreSensitiveWhen.LOWER) { ThresholdMapping.ble(it.getBleThresholds()).suspiciousDurationMinutes.toDouble() },
         Check("ble effective minLocationsForFollowing", MoreSensitiveWhen.LOWER) { ThresholdMapping.ble(it.getBleThresholds()).minLocationsForFollowing.toDouble() },
@@ -110,7 +108,6 @@ class ProtectionPresetDirectionTest {
         val paranoid = ProtectionPreset.PARANOID.getSatelliteThresholds()
         val balanced = ProtectionPreset.BALANCED.getSatelliteThresholds()
         assertTrue(paranoid.unexpectedSatelliteThresholdMs > balanced.unexpectedSatelliteThresholdMs)
-        assertTrue(paranoid.rapidHandoffThresholdMs > balanced.rapidHandoffThresholdMs)
         assertTrue(paranoid.rapidSwitchingWindowMs > balanced.rapidSwitchingWindowMs)
         assertTrue(
             ProtectionPreset.PARANOID.getCellularThresholds().trustedCellThreshold >

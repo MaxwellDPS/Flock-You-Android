@@ -41,10 +41,11 @@ Consider these FP indicators when analyzing. If FP likelihood > 50%, lean toward
 
 === IMSI CATCHER ANALYSIS ===
 IMSI Catcher Likelihood: ${analysis.imsiCatcherScore}%
-Encryption Chain: ${analysis.encryptionDowngradeChain.joinToString(" -> ")}
-Current Encryption: ${analysis.currentEncryption.displayName}
-Encryption Downgraded: ${if (analysis.encryptionDowngraded) "YES - from ${analysis.previousEncryption?.displayName}" else "No"}
-${analysis.vulnerabilityNote?.let { "Warning: $it" } ?: ""}
+Radio Generation Chain: ${analysis.encryptionDowngradeChain.joinToString(" -> ")}
+Current Radio Generation: ${analysis.currentEncryption.displayName}
+Generation Downgraded: ${if (analysis.encryptionDowngraded) "YES - from ${analysis.previousEncryption?.displayName}" else "No"}
+Cipher In Use: not measured (the app can only see the radio generation, never the cipher)
+${analysis.vulnerabilityNote?.let { "Note: $it" } ?: ""}
 
 === MOVEMENT CONTEXT ===
 Movement Type: ${analysis.movementType.displayName}
@@ -135,7 +136,7 @@ Consider these FP indicators when analyzing. If FP likelihood > 50%, lean toward
                     else -> "(Poor)"
                 }}")
             } else {
-                appendLine("HDOP: Unavailable (chipset limitation)")
+                appendLine("HDOP: Unavailable (no fix)")
             }
             if (analysis.pdop != null) {
                 appendLine("PDOP: ${String.format("%.1f", analysis.pdop)} ${when {
@@ -146,7 +147,7 @@ Consider these FP indicators when analyzing. If FP likelihood > 50%, lean toward
                     else -> "(Poor)"
                 }}")
             } else {
-                appendLine("PDOP: Unavailable (chipset limitation)")
+                appendLine("PDOP: Unavailable (no fix)")
             }
         }.trimEnd()
 
@@ -192,6 +193,9 @@ Current C/N0: ${String.format("%.1f", analysis.currentCn0Mean)} dB-Hz
 Deviation: ${String.format("%.1f", analysis.cn0DeviationSigmas)}s from baseline
 Signal Uniformity: ${if (analysis.cn0TooUniform) "TOO UNIFORM - Spoofing indicator" else "Normal variance"}
 Variance: ${String.format("%.2f", analysis.cn0Variance)}
+Spread Across Satellites: ${String.format("%.1f", analysis.cn0StdDevDb)} dB standard deviation (open sky is typically 3-6 dB)
+Receiver Gain (AGC) Fall: ${analysis.agcDropDb?.let { String.format("%.1f dB", it) } ?: "Not available on this device"}
+Recent Position Discontinuity: ${analysis.positionJumpMeters?.let { String.format("%.0f m", it) } ?: "None"}
 
 === SATELLITE GEOMETRY ===
 Geometry Score: ${String.format("%.0f", analysis.geometryScore * 100)}%
@@ -238,7 +242,7 @@ Format as:
 3. [Action 3]
 
 ## Location Trustworthiness
-[Can they trust their GPS right now? Reference fix quality and satellite count.]"""
+[Can they trust their GPS right now? A healthy fix with many satellites does not rule out spoofing - a spoofer provides exactly that. The app did not compare the position with cell towers or Wi-Fi.]"""
 
         return wrapGemmaPrompt(content)
     }
@@ -254,9 +258,9 @@ Format as:
             """
 === FALSE POSITIVE ANALYSIS ===
 FP Likelihood: ${String.format("%.0f", analysis.falsePositiveLikelihood)}%
-Concurrent Beacons: ${analysis.concurrentBeaconCount} (detected at same time)
-Likely Ambient Noise: ${if (analysis.isLikelyAmbientNoise) "YES" else "No"}
-Likely Device Artifact: ${if (analysis.isLikelyDeviceArtifact) "YES" else "No"}
+Other signals in the same scan: ${analysis.concurrentBeaconCount}
+Wideband energy without a distinct tone: ${if (analysis.isLikelyAmbientNoise) "YES" else "No"}
+Steady unmodulated tone: ${if (analysis.isLikelyDeviceArtifact) "YES" else "No"}
 FP Indicators:
 ${analysis.fpIndicators.joinToString("\n") { "- $it" }.ifEmpty { "- None" }}
 
@@ -264,67 +268,68 @@ IMPORTANT: This detection has a ${String.format("%.0f", analysis.falsePositiveLi
 Consider these FP indicators when analyzing. If FP likelihood > 50%, lean toward dismissing as noise."""
         } else ""
 
-        val content = """Analyze this ultrasonic tracking beacon detection.
+        val content = """Analyze this near-ultrasonic carrier detection. The app measured an inaudible tone with the
+microphone. It did NOT decode it and does NOT know who emits it. Use only the data below.
 
-=== BEACON FINGERPRINT ===
+=== MEASURED SIGNAL ===
+Kind: ${analysis.signalType.displayName}
 Frequency: ${analysis.frequencyHz} Hz
-Beacon Type: ${analysis.matchedSource.displayName}
-Category: ${analysis.sourceCategory.displayName}
-Source Confidence: ${String.format("%.0f", analysis.sourceConfidence)}%
-Frequency Stable: ${if (analysis.isFrequencyStable) "YES (within +/-10Hz - beacon characteristic)" else "No (drifting - may be environmental noise)"}
-Frequency Stability: ${String.format("%.1f", analysis.frequencyStabilityHz)} Hz variance
-${if (analysis.hasKnownModulationPattern) "Modulation Pattern: ${analysis.modulationPatternType} (data encoding detected)" else "Modulation Pattern: None detected"}
+Tones: ${analysis.toneFrequenciesHz.joinToString(", ").ifEmpty { analysis.frequencyHz.toString() }} Hz
+Frequency Stable: ${if (analysis.isFrequencyStable) "YES" else "No"} (spread ${String.format("%.1f", analysis.frequencyStabilityHz)} Hz)
+Modulation seen across frames: ${analysis.modulationPatternType ?: "None"}
+Signal fingerprint (a hash of tone set, symbol duration and repeating sequence; NOT a decoded ID): ${analysis.fingerprintId ?: "none"}
+Symbol duration: ${analysis.symbolMs?.let { "$it ms" } ?: "not resolved"}
+Repeating symbol sequence seen: ${if (analysis.repeatingUnitHz.isNotEmpty()) "${analysis.repeatingUnitHz.size} symbols" else "No"}
+${analysis.sweepRateHzPerSec?.let { "Sweep rate: ${String.format("%.0f", it)} Hz/s" } ?: ""}
 
-=== AMPLITUDE ANALYSIS ===
-Peak Amplitude: ${String.format("%.1f", analysis.peakAmplitudeDb)} dB
-Average Amplitude: ${String.format("%.1f", analysis.avgAmplitudeDb)} dB
-Amplitude Variance: ${String.format("%.2f", analysis.amplitudeVariance)}
-Amplitude Profile: ${analysis.amplitudeProfile.displayName}
-SNR: ${String.format("%.1f", analysis.snrDb)} dB
+=== LEVEL ===
+Peak: ${String.format("%.1f", analysis.peakAmplitudeDb)} dBFS
+Average: ${String.format("%.1f", analysis.avgAmplitudeDb)} dBFS
+Noise Floor: ${String.format("%.1f", analysis.noiseFloorDb)} dBFS
+Above Noise Floor: ${String.format("%.1f", analysis.snrDb)} dB
+Level Pattern: ${analysis.amplitudeProfile.displayName}
 
-=== CROSS-LOCATION TRACKING ===
-Following User: ${if (analysis.followingUser) "YES - Detected at multiple of your locations" else "No"}
-Cross-Location Following: ${if (analysis.isFollowingAcrossLocations) "YES - Same beacon seen at home and other locations" else "No"}
-Locations Detected: ${analysis.locationsDetected}
-Total Detections: ${analysis.totalDetectionCount}
-Detection Duration: ${analysis.detectionDurationMs / 60000} minutes
-Persistence Score: ${String.format("%.0f", analysis.persistenceScore * 100)}%
+=== TIMING (measured on audio frames of about 90 ms) ===
+Measured On-Time: ${analysis.measuredActiveMs} ms
+Longest Uninterrupted Run: ${analysis.longestBurstMs} ms
+Duty Cycle (last scan): ${String.format("%.0f", analysis.dutyCycle * 100)}%
+On-Runs (last scan): ${analysis.burstCount}
+Typical On / Off: ${analysis.medianOnMs?.let { "$it ms" } ?: "n/a"} / ${analysis.medianOffMs?.let { "$it ms" } ?: "n/a"}
+Scans Heard In: ${analysis.totalDetectionCount}
+First To Last Heard: ${analysis.detectionDurationMs / 1000} s
 
-=== ENVIRONMENT CONTEXT ===
-Environment: ${analysis.environmentalContext.displayName}
-Noise Floor: ${String.format("%.1f", analysis.noiseFloorDb)} dB
+=== PLACES ===
+Separate Places Heard At: ${analysis.locationsDetected}
+Heard At Several Places: ${if (analysis.followingUser) "YES" else "No"}
+Places Linked By Fingerprint Across Separate Sightings: ${if (analysis.placesByFingerprint) "YES (same emitter, same broadcast or same kind of installed system)" else "No"}
 $fpSection
 
-=== SOURCE INTELLIGENCE ===
-Probable Source: ${analysis.probableSourceDescription.ifEmpty { "Unknown" }}
-What It Does: ${analysis.whatItDoes.ifEmpty { "Unknown" }}
-Recommended Action: ${analysis.recommendedAction.ifEmpty { "Monitor and verify" }}
+=== APP'S READING ===
+Measured: ${analysis.probableSourceDescription.ifEmpty { "Near-ultrasonic carrier" }}
+What It Can Mean: ${analysis.whatItDoes.ifEmpty { "Not determined" }}
+Suggested Action: ${analysis.recommendedAction.ifEmpty { "Monitor" }}
 
-=== RISK ASSESSMENT ===
-Tracking Likelihood: ${String.format("%.0f", analysis.trackingLikelihood)}%
-Risk Indicators:
+=== ASSESSMENT ===
+Beacon Likelihood: ${String.format("%.0f", analysis.trackingLikelihood)}%
+Indicators:
 ${analysis.riskIndicators.joinToString("\n") { "- $it" }.ifEmpty { "- None" }}
 
-Based on this enriched data, explain:
-1. What this ultrasonic beacon is doing (in plain English) - OR explain why this is likely a false positive
-2. How it tracks users across devices (if applicable)
-3. What company/technology is likely behind it (or "Likely not a real beacon" if FP)
-4. How to stop or avoid this tracking (or "No action needed" if FP)
+Explain in plain English:
+1. What was measured
+2. What such a signal can be, including harmless sources (electronics, sensors)
+3. What the user can do
 
-CRITICAL: If FP Likelihood > 50%, you MUST conclude this is likely NOT a real tracking beacon.
-Common false positives include: ambient ultrasonic noise, electronic interference, device speaker/microphone artifacts.
+RULES: Do not name any company or product. Do not say the signal is tracking the user; say what it could be.
+If FP Likelihood > 50%, conclude it is probably not a beacon.
 
 Format as:
-## What's Happening
-[Explanation of the beacon OR why it's a false positive]
+## What Was Measured
+[The measurements in plain words]
 
-## How It Tracks You
-[Tracking mechanism OR "Not applicable - likely false positive"]
+## What It Could Be
+[Possibilities, harmless ones included]
 
-## Likely Source
-[Who is behind this OR "Environmental noise / device artifact"]
-
-## Protection Steps
+## What You Can Do
 1. [Step 1 OR "No action needed"]
 2. [Step 2]
 3. [Step 3]"""
@@ -371,8 +376,7 @@ Following Duration: ${analysis.followingDurationMs / 60000} minutes
 
 === MOVEMENT CORRELATION ===
 Path Correlation: ${String.format("%.0f", analysis.pathCorrelation * 100)}%
-Leads User: ${if (analysis.leadsUser) "YES - Appears BEFORE you arrive (very suspicious)" else "No"}
-${analysis.lagTimeMs?.let { "Lag Time: ${it / 1000} seconds behind you" } ?: ""}
+Reappeared Elsewhere: ${if (analysis.reappearedElsewhere) "YES - lost for a while, then heard again at least 500 m away" else "No"}
 
 === SIGNAL ANALYSIS ===
 Signal Consistency: ${String.format("%.0f", analysis.signalConsistency * 100)}%
@@ -417,51 +421,74 @@ Format as:
     }
 
     /**
+     * Analysis guidance for a forced-to-satellite finding, built only from the signs that were
+     * found (SatelliteDetectionHandler.buildEnrichedData metadata). Says what each sign is
+     * worth and nothing about the satellite link itself, which is not measured.
+     */
+    internal fun forcedToSatelliteGuidance(metadata: Map<String, String>): String {
+        val signs = buildList {
+            metadata["cellularAnomalyBefore"]?.let {
+                add("a cellular finding that indicates interference with terrestrial service ($it) shortly before the switch")
+            }
+            metadata["jammingReported"]?.let {
+                add("a jamming report from another detector ($it) around the switch")
+            }
+            metadata["terrestrialLostAbruptly"]?.let {
+                add("$it before the switch, rather than fading out")
+            }
+            metadata["trustedCellsNearby"]?.let {
+                add("$it trusted mobile cell(s) near here that the phone used in the last few minutes")
+            }
+        }
+        val count = metadata["disruptionSignsOf4"] ?: signs.size.toString()
+        val found = if (signs.isEmpty()) "No individual signs were recorded." else "Signs found: " + signs.joinToString("; ") + "."
+        val weight = when (signs.size) {
+            0, 1 -> "One sign alone is weak: a mobile network outage, a tunnel or building, or a coverage edge look the same from the phone."
+            2 -> "Two independent signs agree; an outage combined with an unrelated finding is still possible, so say what would tell them apart."
+            else -> "Several independent signs agree, which is what deliberate disruption of the mobile network would look like."
+        }
+        val absent = buildList {
+            if (metadata["jammingReported"] == null) add("no jamming was reported")
+            if (metadata["cellularAnomalyBefore"] == null) add("no interference-type cellular finding was recorded")
+        }.takeIf { it.isNotEmpty() }?.joinToString(" and ", prefix = " Note that ", postfix = ".") ?: ""
+        return "The phone switched to satellite with $count of 4 signs that terrestrial service was disrupted rather " +
+            "than simply absent. $found $weight$absent Base the assessment only on these signs; nothing about the " +
+            "satellite link itself was measured."
+    }
+
+    /**
      * Build a prompt for satellite/NTN detection analysis with enriched data.
      *
-     * The enriched data covers all 9 SatellitePattern types:
-     * - UNEXPECTED_SATELLITE: hasTerrestrialCoverage, isUrbanArea, lastTerrestrialSignalDbm
-     * - FORCED_HANDOFF: recentHandoffCount, timeSinceGoodTerrestrialMs
-     * - SUSPICIOUS_NTN_PARAMS: orbitalType, expectedRtt, measuredRtt, ntnBand, harqProcessCount
-     * - UNKNOWN_SATELLITE_NETWORK: provider identification
-     * - SATELLITE_IN_COVERAGE: hasTerrestrialCoverage, lastTerrestrialSignalDbm
-     * - RAPID_SATELLITE_SWITCHING: recentHandoffCount
-     * - NTN_BAND_MISMATCH: isValidNtnBand, frequency, ntnBand
-     * - TIMING_ANOMALY: measuredRtt, expectedRtt, orbitalType
-     * - DOWNGRADE_TO_SATELLITE: detectionMethod, hasTerrestrialCoverage
+     * The enriched data (SatelliteDetectionHandler.buildEnrichedData) holds only what the
+     * monitor observed: provider / network name, whether Android confirmed the satellite
+     * registration, the terrestrial signal before the switch, the number of satellite
+     * connections in the window, and the NR-ARFCN of the registered 5G cell. There is no
+     * round-trip time, orbit, Doppler or cipher information, and the prompt says so.
      */
     fun buildSatelliteEnrichedPrompt(
         detection: Detection,
         enrichedData: EnrichedDetectorData.Satellite
     ): String {
-        // Extract key context fields for targeted analysis guidance
         val provider = enrichedData.metadata["provider"] ?: "Unknown"
         val anomalyType = enrichedData.metadata["anomalyType"] ?: "Unknown"
-        val hasTerrestrial = enrichedData.metadata["hasTerrestrialCoverage"] == "true"
-        val isUrban = enrichedData.metadata["isUrbanArea"] == "true"
-        val isValidBand = enrichedData.metadata["isValidNtnBand"] != "false"
-        val measuredRtt = enrichedData.signalCharacteristics["measuredRtt"]
-        val orbitalType = enrichedData.signalCharacteristics["orbitalType"]
 
-        // Build context-specific analysis guidance based on the anomaly type
         val contextGuidance = when {
-            anomalyType.contains("TIMING") || anomalyType.contains("RTT") ->
-                "Focus on timing analysis: compare measured RTT against expected range for the claimed orbit type. RTT <15ms is physically impossible from space."
+            anomalyType == "FORCED_TO_SATELLITE" -> forcedToSatelliteGuidance(enrichedData.metadata)
             anomalyType.contains("BAND") || anomalyType.contains("NRARFCN") ->
-                "Focus on frequency analysis: verify whether the reported frequency/ARFCN falls within valid 3GPP NTN bands (L-band n253-n255: 1525-1660MHz, S-band n256: 1980-2200MHz)."
-            anomalyType.contains("FORCED") || anomalyType.contains("HANDOFF") || anomalyType.contains("DOWNGRADE") ->
-                "Focus on handoff analysis: assess whether the satellite transition was justified given terrestrial coverage availability."
+                "The network is named as a satellite service but its 5G cell is on a terrestrial frequency. Direct-to-cell services in carrier spectrum are excluded before this is reported. Consider a mislabelled network first, a transmitter imitating a satellite service second."
+            anomalyType.contains("COVERED") ->
+                "The phone moved to satellite although terrestrial coverage had been steady and strong. Consider a user-started satellite session, a network outage, and jamming of terrestrial bands."
+            anomalyType.contains("UNEXPECTED") ->
+                "The phone moved to satellite shortly after a usable terrestrial signal. Consider coverage edges and outages before interference."
             anomalyType.contains("UNKNOWN") ->
-                "Focus on provider identification: unknown satellite networks are high-priority since legitimate providers are well-documented."
+                "The satellite claim rests on the network name and no known provider matches. Consider an unlisted carrier satellite partner before a spoofed network name."
             anomalyType.contains("SWITCHING") || anomalyType.contains("RAPID") ->
-                "Focus on switching pattern: frequent handoffs may indicate interference, jamming, or cell site simulator activity."
-            hasTerrestrial && isUrban ->
-                "Focus on coverage context: satellite in urban area with terrestrial coverage is unusual and warrants investigation."
+                "The phone connected to satellite repeatedly in a short time. This is typical at the edge of coverage; intermittent interference is the less likely cause."
             else ->
-                "Provide a balanced analysis considering both legitimate NTN usage and potential surveillance indicators."
+                "Weigh ordinary satellite use against the listed indicators."
         }
 
-        val content = """Analyze this satellite/NTN (Non-Terrestrial Network) detection for potential surveillance.
+        val content = """Analyze this satellite/NTN (Non-Terrestrial Network) detection.
 
 === DETECTION INFO ===
 Device Type: ${detection.deviceType.displayName}
@@ -470,45 +497,34 @@ Threat Score: ${detection.threatScore}
 First Detected: ${formatTimestamp(detection.timestamp)}
 ${if (detection.latitude != null && detection.longitude != null) "Location: ${String.format("%.4f", detection.latitude)}, ${String.format("%.4f", detection.longitude)}" else "Location: Unknown"}
 
-=== SATELLITE/NTN CHARACTERISTICS ===
-Detector Type: ${enrichedData.detectorType}
+=== OBSERVED ===
+Provider: $provider
+${enrichedData.metadata.entries.joinToString("\n") { "${it.key}: ${it.value}" }}
 ${enrichedData.signalCharacteristics.entries.joinToString("\n") { "${it.key}: ${it.value}" }}
 
-=== NTN CONTEXT ===
-Provider: $provider
-${if (orbitalType != null && orbitalType != "unknown") "Orbital Type: $orbitalType" else ""}
-${if (measuredRtt != null && measuredRtt != "unknown") "Measured RTT: ${measuredRtt}ms" else ""}
-Terrestrial Coverage Available: $hasTerrestrial
-Urban Area: $isUrban
-Valid NTN Band: $isValidBand
-
-=== METADATA ===
-${enrichedData.metadata.entries.joinToString("\n") { "${it.key}: ${it.value}" }}
-
-=== RISK INDICATORS ===
+=== INDICATORS ===
 ${enrichedData.riskIndicators.joinToString("\n") { "- $it" }.ifEmpty { "- None identified" }}
+
+=== LIMITS OF THE DATA ===
+Only the items above were observed. The phone cannot measure satellite link timing, orbit, Doppler shift or encryption, so do not infer or mention them.
 
 === ANALYSIS GUIDANCE ===
 $contextGuidance
 
-IMPORTANT CONTEXT: T-Mobile Starlink and Skylo NTN are legitimate commercial satellite services. A satellite connection from a known provider is NOT inherently suspicious. Focus on WHY the satellite connection occurred (forced handoff? good terrestrial coverage available? timing anomalies?) rather than the mere presence of satellite connectivity.
+T-Mobile Starlink and Skylo are legitimate commercial satellite services; a satellite connection from a known provider is not suspicious in itself.
 
-Based on this enriched satellite/NTN data, provide:
-1. Assessment of whether this indicates unauthorized satellite tracking or interception
-2. The likely origin and purpose of this satellite signal
-3. Whether this is consistent with legitimate NTN usage or anomalous behavior
-4. Risk level for the user
-5. Recommended actions
+Provide:
+1. What most likely happened
+2. Whether it is consistent with ordinary satellite use
+3. Risk level for the user
+4. Recommended actions
 
 Format as:
 ## Assessment
-[Is this satellite signal indicative of surveillance?]
-
-## Signal Analysis
-[Technical analysis of the satellite characteristics]
+[What most likely happened]
 
 ## Legitimate vs Anomalous
-[Is this consistent with normal satellite connectivity, or are there anomalies?]
+[Is this consistent with normal satellite connectivity?]
 
 ## Risk Level
 [Overall risk assessment]

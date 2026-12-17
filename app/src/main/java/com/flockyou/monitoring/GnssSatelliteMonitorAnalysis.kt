@@ -1,478 +1,767 @@
 package com.flockyou.monitoring
 
-import android.location.GnssClock
 import android.location.GnssStatus
-import android.os.Build
 import android.util.Log
+import com.flockyou.data.GnssPattern
 import com.flockyou.data.model.ThreatLevel
+import com.flockyou.detection.gnss.GnssAgcTracker
+import com.flockyou.detection.gnss.GnssCn0Flatness
+import com.flockyou.detection.gnss.GnssConstellationDropout
+import com.flockyou.detection.gnss.GnssConstellationMatcher
+import com.flockyou.detection.gnss.GnssClockAnalyzer
+import com.flockyou.detection.gnss.GnssDop
+import com.flockyou.detection.gnss.GnssDualBandCheck
+import com.flockyou.detection.gnss.GnssPositionCrossCheck
+import com.flockyou.detection.gnss.GnssPositionJumpDetector
+import com.flockyou.detection.gnss.GnssSignalLossClassifier
+import com.flockyou.detection.gnss.GnssSignalTimeline
+import com.flockyou.detection.gnss.GnssSpoofingScorer
 import com.flockyou.monitoring.GnssSatelliteMonitor.AnomalyConfidence
-import com.flockyou.monitoring.GnssSatelliteMonitor.Companion.CN0_UNIFORMITY_WARNING_THRESHOLD
-import com.flockyou.monitoring.GnssSatelliteMonitor.Companion.DEFAULT_ANOMALY_COOLDOWN_MS
-import com.flockyou.monitoring.GnssSatelliteMonitor.Companion.EXCELLENT_FIX_SATELLITES
-import com.flockyou.monitoring.GnssSatelliteMonitor.Companion.GOOD_FIX_SATELLITES
+import com.flockyou.monitoring.GnssSatelliteMonitor.Companion.BELOW_HORIZON_ELEVATION
+import com.flockyou.monitoring.GnssSatelliteMonitor.Companion.BELOW_HORIZON_MIN_CN0
+import com.flockyou.monitoring.GnssSatelliteMonitor.Companion.CORROBORATION_WINDOW_MS
+import com.flockyou.monitoring.GnssSatelliteMonitor.Companion.FIX_FRESH_MS
 import com.flockyou.monitoring.GnssSatelliteMonitor.Companion.HISTORY_SIZE
-import com.flockyou.monitoring.GnssSatelliteMonitor.Companion.JAMMING_MAX_SATELLITES_FOR_DETECTION
-import com.flockyou.monitoring.GnssSatelliteMonitor.Companion.JAMMING_MIN_SATELLITE_LOSS
+import com.flockyou.monitoring.GnssSatelliteMonitor.Companion.LOW_ELEVATION_HIGH_SIGNAL_CN0
 import com.flockyou.monitoring.GnssSatelliteMonitor.Companion.MAX_VALID_CN0_DBH
 import com.flockyou.monitoring.GnssSatelliteMonitor.Companion.SPOOFING_ELEVATION_THRESHOLD
-import com.flockyou.monitoring.GnssSatelliteMonitor.Companion.STRONG_FIX_SATELLITES
-import com.flockyou.monitoring.GnssSatelliteMonitor.Companion.SUSPICIOUS_CN0_UNIFORMITY_THRESHOLD
 import com.flockyou.monitoring.GnssSatelliteMonitor.Companion.TAG
-import com.flockyou.monitoring.GnssSatelliteMonitor.ConfirmationState
 import com.flockyou.monitoring.GnssSatelliteMonitor.ConstellationType
-import com.flockyou.monitoring.GnssSatelliteMonitor.DriftTrend
 import com.flockyou.monitoring.GnssSatelliteMonitor.GnssAnomaly
 import com.flockyou.monitoring.GnssSatelliteMonitor.GnssAnomalyAnalysis
 import com.flockyou.monitoring.GnssSatelliteMonitor.GnssAnomalyType
 import com.flockyou.monitoring.GnssSatelliteMonitor.GnssEnvironmentStatus
 import com.flockyou.monitoring.GnssSatelliteMonitor.GnssEventType
+import com.flockyou.monitoring.GnssSatelliteMonitor.InterferenceEpisode
 import com.flockyou.monitoring.GnssSatelliteMonitor.SatelliteInfo
-import com.flockyou.monitoring.GnssSatelliteMonitor.SpoofingRiskLevel
-import kotlin.math.abs
-import kotlinx.coroutines.*
-import kotlinx.coroutines.flow.*
+import java.util.Locale
 
-// Anomaly detection of GnssSatelliteMonitor: spoofing/jamming analysis, C/N0 baseline, clock drift and anomaly reporting.
+// Frame and fix analysis of GnssSatelliteMonitor: interference episodes, spoofing evidence and anomaly reporting.
 
 /**
- * Check if an anomaly should be reported based on confirmation requirements.
- *
- * Critical confidence needs fewer detections ([CRITICAL_CONFIRMATION_COUNT]) but no longer
- * bypasses confirmation: spoofing and jamming are only ever reported at CRITICAL
- * confidence, so a bypass meant one transient GnssStatus frame raised an immediate
- * CRITICAL alert and the documented confirmation period never applied to them.
- * Returns true if the anomaly is confirmed and should be reported.
+ * An episode opens once every frame of the recent window shows the loss, i.e. at least
+ * RECENT_WINDOW_MS after the signals went, and an AGC sample counts as fresh for
+ * SAMPLE_MAX_AGE_MS. This long after the onset every fresh sample was taken during the loss.
  */
-private fun GnssSatelliteMonitor.shouldReportAnomaly(type: GnssAnomalyType, confidence: AnomalyConfidence): Boolean {
-    val now = System.currentTimeMillis()
-    val (configuredCount, windowMs) = ANOMALY_CONFIRMATION_REQUIREMENTS[type] ?: Pair(2, 30_000L)
-    val requiredCount = if (confidence == AnomalyConfidence.CRITICAL) {
-        minOf(configuredCount, CRITICAL_CONFIRMATION_COUNT)
-    } else {
-        configuredCount
-    }
-    val currentState = pendingConfirmations[type]
+private const val AGC_SETTLE_MS = GnssAgcTracker.SAMPLE_MAX_AGE_MS - GnssSignalTimeline.RECENT_WINDOW_MS
 
-    if (currentState == null || (now - currentState.firstDetectionTime) > windowMs) {
-        // Start new confirmation window
-        pendingConfirmations[type] = ConfirmationState(
-            firstDetectionTime = now,
-            detectionCount = 1,
-            requiredCount = requiredCount,
-            windowMs = windowMs
+/** Everything one frame says about spoofing. */
+internal data class SpoofingEvaluation(
+    val flatness: GnssCn0Flatness.Result,
+    val evidence: GnssSpoofingScorer.Evidence,
+    val score: Float,
+    val indicators: List<String>,
+    val lowElevHighSignal: List<SatelliteInfo>,
+    val overCeiling: List<SatelliteInfo>,
+    val belowHorizon: List<SatelliteInfo>,
+    val constellationMatch: GnssConstellationMatcher.Result,
+    val agcDropDb: Double?,
+    /** Network position, raw measurements, dual band, barometer (GnssSatelliteMonitorCrossChecks.kt). */
+    val crossChecks: CrossCheckSnapshot = CrossCheckSnapshot()
+)
+
+/** The interference episode in progress, with its grading for this frame. */
+internal data class InterferenceState(
+    val episode: InterferenceEpisode,
+    val assessment: GnssSignalLossClassifier.Assessment,
+    val agcDropDb: Double?,
+    /** AGC is reported but its post-onset samples are not in yet: grade, do not report. */
+    val awaitingAgc: Boolean
+)
+
+private fun fmt(format: String, vararg args: Any?): String = String.format(Locale.US, format, *args)
+
+/**
+ * Analyse one GnssStatus frame (already converted from the platform object).
+ *
+ * @param nowMs monotonic time of the frame
+ */
+internal fun GnssSatelliteMonitor.processSatelliteFrame(
+    satelliteList: List<SatelliteInfo>,
+    usedInFix: Int,
+    nowMs: Long = clock()
+) {
+    synchronized(lock) {
+        satelliteList.forEach { if (it.constellation != ConstellationType.UNKNOWN) reportedConstellations.add(it.constellation) }
+
+        // Statistics use only satellites the receiver is actually tracking (C/N0 > 0).
+        // Many chipsets keep listing almanac-predicted satellites with C/N0 = 0; counting
+        // them dragged the average C/N0 down and kept the satellite count up even with
+        // every signal lost. The full list is still published in _satellites for display.
+        val tracked = satelliteList.filter { it.cn0DbHz > 0f }
+        val cn0Values = tracked.map { it.cn0DbHz.toDouble() }
+        val avgCn0 = if (cn0Values.isNotEmpty()) cn0Values.average() else 0.0
+        val byConstellation = tracked.groupBy { it.constellation }
+
+        val frame = GnssSignalTimeline.Frame(
+            timeMs = nowMs,
+            tracked = tracked.size,
+            usedInFix = usedInFix,
+            meanCn0DbHz = avgCn0,
+            strongCn0DbHz = GnssSignalTimeline.strongCn0(cn0Values),
+            constellations = byConstellation.mapValues { (_, sats) ->
+                GnssSignalTimeline.ConstellationState(sats.size, sats.map { it.cn0DbHz.toDouble() }.average())
+            },
+            // Keeps a slowly ramping jammer out of the C/N0 baseline (GnssSignalTimeline)
+            agcDepressed = (agcTracker.evidence(nowMs).maxDropDb ?: 0.0) >= GnssSignalLossClassifier.AGC_JAMMING_DROP_DB
         )
-        Log.d(TAG, "Started confirmation window for $type: 1/$requiredCount")
-        return false  // Don't report yet - first detection
+        timeline.add(frame)
+
+        val hasFix = usedInFix >= minSatellitesForFix
+        val interference = if (patternEnabled(GnssPattern.JAMMING)) {
+            updateInterferenceEpisode(frame, nowMs)
+        } else {
+            episode = null
+            null
+        }
+        val spoofing = evaluateSpoofing(tracked, usedInFix, hasFix, nowMs)
+        val dop = if (hasFix) {
+            GnssDop.compute(
+                satelliteList.filter { it.usedInFix }
+                    .distinctBy { it.constellation to it.svid }
+                    .map { it.azimuthDegrees.toDouble() to it.elevationDegrees.toDouble() }
+            )
+        } else null
+        val fixAge = lastFixTimeMs?.let { nowMs - it }
+
+        val envStatus = GnssEnvironmentStatus(
+            totalSatellites = tracked.size,
+            satellitesUsedInFix = usedInFix,
+            constellationCounts = byConstellation.mapValues { it.value.size },
+            averageCn0DbHz = avgCn0,
+            hasFix = hasFix,
+            fixAccuracyMeters = if (fixAge != null && fixAge in 0..FIX_FRESH_MS) lastFixAccuracyM else null,
+            hdop = dop?.hdop,
+            vdop = dop?.vdop,
+            pdop = dop?.pdop,
+            spoofingRiskLevel = GnssSpoofingScorer.riskLevel(spoofing.score, tracked.size >= minSatellitesForFix),
+            jammingDetected = interference?.assessment?.type == GnssAnomalyType.JAMMING_DETECTED,
+            hasRawMeasurements = rawMeasurementsSupported,
+            detectorState = buildDetectorState(spoofing, interference, nowMs)
+        )
+
+        _satellites.value = satelliteList
+        _gnssStatus.value = envStatus
+
+        runAnomalyDetection(tracked, envStatus, spoofing, interference, nowMs)
+        publishInterferenceEpisode(nowMs)
     }
 
-    // Increment count within existing window
-    val newCount = currentState.detectionCount + 1
-    pendingConfirmations[type] = currentState.copy(detectionCount = newCount)
-    Log.d(TAG, "Confirmation for $type: $newCount/$requiredCount")
-
-    if (newCount >= requiredCount) {
-        // Confirmed! Clear state and allow report
-        pendingConfirmations.remove(type)
-        Log.i(TAG, "Anomaly $type CONFIRMED after $newCount detections")
-        return true
-    }
-
-    return false  // Not yet confirmed
+    // Report successful scan
+    reportScanSuccess()
 }
 
-internal fun GnssSatelliteMonitor.analyzeSpoofingRisk(satellites: List<SatelliteInfo>, avgCn0: Double): SpoofingRiskLevel {
-    if (satellites.isEmpty()) return SpoofingRiskLevel.UNKNOWN
+/**
+ * Take one fix from the satellite receiver: remember its accuracy, and check it against the
+ * previous fixes for a physically impossible jump (the POSITION_JUMP pattern).
+ */
+internal fun GnssSatelliteMonitor.processFix(fix: GnssPositionJumpDetector.Fix) {
+    synchronized(lock) {
+        lastFixAccuracyM = fix.accuracyM
+        lastFixTimeMs = fix.timeMs
+        if (fix.isMock) lastMockFixMs = fix.timeMs
+        // A mock fix is not compared: it is software location spoofing, already counted as its
+        // own indicator (mockProvider), and comparing it would blame counterfeit satellite signals
+        if (patternEnabled(GnssPattern.NETWORK_POSITION_CROSSCHECK) && !fix.isMock) {
+            positionCrossCheck.onGnssFix(
+                GnssPositionCrossCheck.Fix(fix.timeMs, fix.latitude, fix.longitude, fix.accuracyM, fix.speedMps)
+            )
+        }
 
-    var riskFactors = 0
+        // The fix history is always kept (the jamming grading asks it whether the device was
+        // moving); the jump checks only count when the pattern is on.
+        val checkJumps = patternEnabled(GnssPattern.POSITION_JUMP)
+        val jump = jumpDetector.onFix(fix, if (checkJumps) stillness.stillSinceMs(fix.timeMs) else null)
+        if (jump == null || !checkJumps) return
+        lastJump = jump
 
-    // Check 1: Too uniform C/N0 values (spoofing signature)
-    val cn0Values = satellites.map { it.cn0DbHz.toDouble() }
-    val cn0Variance = calculateVariance(cn0Values)
-    if (cn0Variance < SUSPICIOUS_CN0_UNIFORMITY_THRESHOLD && satellites.size >= minSatellitesForFix) {
-        riskFactors += 2
-    }
-
-    // Check 2: Abnormally high C/N0 values
-    val highCn0Count = satellites.count { it.cn0DbHz > MAX_VALID_CN0_DBH }
-    if (highCn0Count > 0) riskFactors++
-
-    // Check 3: Low elevation satellites with high signal strength
-    // Elevation is only meaningful once the receiver has almanac/ephemeris for the
-    // satellite; before that it is reported as 0 degrees.
-    val suspiciousElevation = satellites.count {
-        (it.hasEphemeris || it.hasAlmanac) &&
-            it.elevationDegrees < SPOOFING_ELEVATION_THRESHOLD && it.cn0DbHz > 40
-    }
-    if (suspiciousElevation > 2) riskFactors += 2
-
-    // Check 4: All satellites from single constellation (unusual)
-    val constellations = satellites.map { it.constellation }.distinct()
-    if (constellations.size == 1 && satellites.size >= 6) riskFactors++
-
-    // Check 5: No satellites have ephemeris (unusual for a good fix)
-    val withEphemeris = satellites.count { it.hasEphemeris }
-    if (withEphemeris == 0 && satellites.size >= minSatellitesForFix) riskFactors++
-
-    return when {
-        riskFactors >= 5 -> SpoofingRiskLevel.CRITICAL
-        riskFactors >= 4 -> SpoofingRiskLevel.HIGH
-        riskFactors >= 3 -> SpoofingRiskLevel.MEDIUM
-        riskFactors >= 1 -> SpoofingRiskLevel.LOW
-        else -> SpoofingRiskLevel.NONE
+        val mockNote = if (jump.fromMock) " The fix came from a mock location provider." else ""
+        val (confidence, description) = when (jump.kind) {
+            GnssPositionJumpDetector.JumpKind.TELEPORT -> AnomalyConfidence.HIGH to
+                fmt(
+                    "Position jumped %.0f m in %.1f s - %.0f m further than the receiver could have travelled.",
+                    jump.magnitude, jump.intervalS, jump.excess
+                )
+            GnssPositionJumpDetector.JumpKind.SPEED_STEP -> AnomalyConfidence.MEDIUM to
+                fmt(
+                    "Receiver speed changed by %.0f m/s in %.1f s - more than any vehicle can accelerate.",
+                    jump.magnitude, jump.intervalS
+                )
+            GnssPositionJumpDetector.JumpKind.MOVING_WHILE_AT_REST -> AnomalyConfidence.MEDIUM to
+                fmt(
+                    "Position moved %.0f m in %.0f s while the accelerometer shows the device lying still.",
+                    jump.magnitude, jump.intervalS
+                )
+        }
+        reportAnomaly(
+            type = GnssAnomalyType.POSITION_JUMP,
+            description = description + mockNote,
+            technicalDetails = buildString {
+                appendLine("=== Position Jump ===")
+                appendLine("Kind: ${jump.kind.name}")
+                appendLine(fmt("Magnitude: %.1f", jump.magnitude))
+                appendLine(fmt("Beyond the physically possible by: %.1f", jump.excess))
+                appendLine(fmt("Interval: %.1f s", jump.intervalS))
+                appendLine(fmt("Threshold: %.0f m", jumpDetector.thresholdM))
+                appendLine("Fix accuracy: ${fix.accuracyM?.let { fmt("%.0f m", it) } ?: "not reported"}")
+                appendLine("Reported speed: ${fix.speedMps?.let { fmt("%.1f m/s", it) } ?: "not reported"}")
+                appendLine("Mock provider: ${if (jump.fromMock) "yes" else "no"}")
+            },
+            confidence = confidence,
+            contributingFactors = listOfNotNull(
+                when (jump.kind) {
+                    GnssPositionJumpDetector.JumpKind.TELEPORT ->
+                        "Distance between consecutive GNSS fixes exceeds what speed and elapsed time allow, " +
+                            "after allowing for the stated accuracy of both fixes"
+                    GnssPositionJumpDetector.JumpKind.SPEED_STEP ->
+                        "Doppler-derived speed stepped by more than 4 g between consecutive fixes"
+                    GnssPositionJumpDetector.JumpKind.MOVING_WHILE_AT_REST ->
+                        "GNSS position left the place where the device has been lying still"
+                },
+                if (jump.fromMock) "A mock location provider is supplying the fixes (software location spoofing)" else null,
+                "A weak-signal fix can also jump: check whether the map position matches where you are"
+            ),
+            nowMs = fix.timeMs
+        )
     }
 }
 
 /**
- * Analyze for GNSS jamming indicators.
+ * Open, continue or close the interference episode for this frame and grade it.
  *
- * TRUE jamming characteristics:
- * 1. Satellite count drops DRAMATICALLY (not just slightly)
- * 2. Signal strength degrades across ALL satellites simultaneously
- * 3. Loss of position fix
- * 4. Cannot have 30+ satellites and claim jamming - that's impossible
- *
- * FALSE POSITIVE indicators (do NOT flag as jamming):
- * - Many satellites visible (30+) with good signals
- * - Good position fix maintained
- * - Only one constellation affected (likely just bad geometry)
- * - Minor signal fluctuations
+ * An episode opens when the frame history shows a sudden total loss or collapse
+ * ([GnssSignalTimeline.assessChange]) and lasts while the signals stay lost or weak, so its
+ * duration is real elapsed time and one episode is one report (plus escalations).
  */
-internal fun GnssSatelliteMonitor.analyzeJamming(satellites: List<SatelliteInfo>, avgCn0: Double): Boolean {
-    // Thread-safe access to history
-    val cn0HistorySnapshot = synchronized(cn0History) { cn0History.toList() }
-    val satCountHistorySnapshot = synchronized(satelliteCountHistory) { satelliteCountHistory.toList() }
-
-    if (cn0HistorySnapshot.size < 5) return false
-
-    // CRITICAL CHECK: Cannot claim jamming if we have many satellites
-    // True jamming would prevent satellite acquisition entirely
-    val currentSatelliteCount = satellites.size
-    val satellitesUsedInFix = satellites.count { it.usedInFix }
-
-    if (currentSatelliteCount > JAMMING_MAX_SATELLITES_FOR_DETECTION) {
-        // Having 8+ visible satellites is incompatible with jamming
-        return false
-    }
-
-    if (satellitesUsedInFix >= minSatellitesForFix) {
-        // If we can maintain a fix, we're not being jammed
-        return false
-    }
-
-    // Check for sudden SIGNIFICANT drop in signal strength (not minor fluctuation)
-    // Safe bounds checking before accessing history
-    val recentCn0 = cn0HistorySnapshot.takeLast(3)
-    if (recentCn0.isEmpty()) return false
-    val recentAvg = recentCn0.average()
-
-    val previousList = if (cn0HistorySnapshot.size > 3) {
-        cn0HistorySnapshot.dropLast(3).takeLast(5)
+private fun GnssSatelliteMonitor.updateInterferenceEpisode(
+    frame: GnssSignalTimeline.Frame,
+    nowMs: Long
+): InterferenceState? {
+    var current = episode
+    if (current == null) {
+        var change = timeline.assessChange(nowMs, minSatellitesForFix, jammingMinSignalDropDb)
+        var agcOpened = false
+        if (change.kind == GnssSignalTimeline.ChangeKind.NONE &&
+            jammingMinSignalDropDb > GnssSignalLossClassifier.AGC_CORROBORATED_MIN_DROP_DB &&
+            (agcTracker.evidence(nowMs).maxDropDb ?: 0.0) >= GnssSignalLossClassifier.AGC_JAMMING_DROP_DB
+        ) {
+            // Receiver gain fell and signals weakened together: direct interference evidence
+            // even when the C/N0 fall is below the collapse threshold
+            val moderate = timeline.assessChange(
+                nowMs, minSatellitesForFix, GnssSignalLossClassifier.AGC_CORROBORATED_MIN_DROP_DB
+            )
+            if (moderate.kind != GnssSignalTimeline.ChangeKind.NONE) {
+                change = moderate
+                agcOpened = true
+            }
+        }
+        if (change.kind == GnssSignalTimeline.ChangeKind.NONE) return null
+        current = InterferenceEpisode(
+            id = nowMs,
+            kind = if (change.kind == GnssSignalTimeline.ChangeKind.TOTAL_LOSS) {
+                GnssSignalLossClassifier.Kind.TOTAL_LOSS
+            } else GnssSignalLossClassifier.Kind.PARTIAL_COLLAPSE,
+            onsetMs = nowMs,
+            baselineStrongCn0 = change.baselineStrongCn0,
+            signalDropDb = change.dropDb,
+            stationaryAtOnset = stationaryBefore(nowMs),
+            agcOpened = agcOpened
+        )
+        episode = current
+        addTimelineEvent(
+            type = GnssEventType.FIX_LOST,
+            title = if (current.kind == GnssSignalLossClassifier.Kind.TOTAL_LOSS) "GNSS Signals Lost" else "GNSS Signals Weakened",
+            description = fmt("Signal strength fell %.0f dB within seconds", change.dropDb)
+        )
     } else {
-        emptyList()
-    }
-
-    if (previousList.isEmpty()) return false
-    val previousAvg = previousList.average()
-
-    val signalDropDb = previousAvg - recentAvg
-    val hasSignificantSignalDrop = signalDropDb > jammingMinSignalDropDb
-
-    // Check for sudden DRAMATIC loss of satellites (not just a few)
-    var hasDramaticSatelliteLoss = false
-    if (satCountHistorySnapshot.size >= 8) {
-        val recentCount = satCountHistorySnapshot.takeLast(3).average()
-        val previousCountList = if (satCountHistorySnapshot.size > 3) {
-            satCountHistorySnapshot.dropLast(3).takeLast(5)
-        } else {
-            emptyList()
+        val lost = frame.tracked < minSatellitesForFix
+        val openedAt = if (current.agcOpened) GnssSignalLossClassifier.AGC_CORROBORATED_MIN_DROP_DB else jammingMinSignalDropDb
+        val weak = frame.strongCn0DbHz <= current.baselineStrongCn0 - openedAt / 2
+        // An episode opened by the gain fall lasts while the gain stays down
+        val gainStillDown = current.agcOpened && frame.agcDepressed
+        when {
+            lost -> current.kind = GnssSignalLossClassifier.Kind.TOTAL_LOSS
+            weak || gainStillDown -> current.kind = GnssSignalLossClassifier.Kind.PARTIAL_COLLAPSE
+            else -> {
+                episode = null
+                return null
+            }
         }
-
-        if (previousCountList.isNotEmpty()) {
-            val previousCount = previousCountList.average()
-            val satelliteLoss = previousCount - recentCount
-
-            // Must lose at least JAMMING_MIN_SATELLITE_LOSS satellites
-            hasDramaticSatelliteLoss = satelliteLoss >= JAMMING_MIN_SATELLITE_LOSS &&
-                recentCount < minSatellitesForFix
+        // An episode opened below the collapse threshold is graded on how far it has fallen
+        // since (median of the recent frames against the baseline held under the gain drop)
+        if (current.agcOpened && !lost) {
+            val deeper = timeline.assessChange(nowMs, minSatellitesForFix, 0.0).dropDb
+            if (deeper > current.signalDropDb) current.signalDropDb = deeper
         }
     }
 
-    // Check if signal drop affects ALL constellations (true jamming)
-    // vs. just one constellation (likely obstruction or geometry)
-    val constellationSignals = satellites.groupBy { it.constellation }
-        .mapValues { it.value.map { sat -> sat.cn0DbHz.toDouble() }.average() }
+    // Receiver gain. A fall seen at any time in the episode is kept. "Gain did not fall" is
+    // only accepted once every fresh sample must have been taken after the signals went:
+    // before API 33 AGC comes with tracked signals only, so the last sample before a total
+    // loss can predate the interference. Until then the episode is graded but not reported
+    // (a delay of AGC_SETTLE_MS at most, and only on devices that report AGC).
+    val agc = agcTracker.evidence(nowMs)
+    val drop = agc.maxDropDb
+    if (drop != null) {
+        val previous = current.maxAgcDropDb
+        if (previous == null || drop > previous) current.maxAgcDropDb = drop
+        if (agc.responsive) current.agcResponsive = true
+        if (nowMs - current.onsetMs >= AGC_SETTLE_MS) current.postOnsetAgcDropDb = drop
+    } else {
+        current.postOnsetAgcDropDb = null
+    }
+    val latched = current.maxAgcDropDb
+    val agcDropForGrading = if (latched != null && latched >= GnssSignalLossClassifier.AGC_JAMMING_DROP_DB) {
+        latched
+    } else current.postOnsetAgcDropDb
+    val awaitingAgc = drop != null && agcDropForGrading == null
 
-    // All constellations below 25 dB-Hz. Vacuously true when nothing is tracked at all:
-    // total signal loss is the strongest form of this indicator (the other indicators
-    // still have to agree, so an empty sky at startup does not qualify on its own).
-    val allConstellationsWeakSignal = constellationSignals.values.all { it < 25.0 }
+    // Motion through the loss: a device carried or driven in is not "stationary"
+    if (!current.movedDuringLoss && GnssSignalLossClassifier.movedDuringLoss(
+            accelerometerReporting = stillness.isReporting(nowMs),
+            stillSinceMs = stillness.stillSinceMs(nowMs),
+            onsetMs = current.onsetMs - GnssSignalTimeline.RECENT_WINDOW_MS
+        )
+    ) current.movedDuringLoss = true
+    val stationary = if (current.movedDuringLoss) false else current.stationaryAtOnset
 
-    // Only report jamming if we have MULTIPLE strong indicators
-    val jammingIndicatorCount = listOf(
-        hasSignificantSignalDrop,
-        hasDramaticSatelliteLoss,
-        allConstellationsWeakSignal,
-        currentSatelliteCount < minSatellitesForFix
-    ).count { it }
-
-    // Need at least 3 indicators for jamming determination
-    return jammingIndicatorCount >= 3
+    val assessment = GnssSignalLossClassifier.assess(
+        GnssSignalLossClassifier.Evidence(
+            kind = current.kind,
+            durationMs = nowMs - current.onsetMs,
+            signalDropDb = current.signalDropDb,
+            agcDropDb = agcDropForGrading,
+            agcResponsive = current.agcResponsive,
+            stationaryAtOnset = stationary,
+            belowCollapseThreshold = current.agcOpened && current.signalDropDb < jammingMinSignalDropDb
+        )
+    )
+    return InterferenceState(current, assessment, agcDropForGrading, awaitingAgc)
 }
 
-internal fun GnssSatelliteMonitor.runAnomalyDetection(satellites: List<SatelliteInfo>, status: GnssEnvironmentStatus) {
-    // Build comprehensive enriched analysis
-    val analysis = buildGnssAnalysis(satellites, status)
+/**
+ * Whether the device was not moving when the signals went (episode opening at [nowMs]): from
+ * the receiver's speed in the last few fixes, otherwise from the accelerometer; null when
+ * neither knows. See [GnssSignalLossClassifier.stationaryAtOnset].
+ */
+private fun GnssSatelliteMonitor.stationaryBefore(nowMs: Long): Boolean? =
+    GnssSignalLossClassifier.stationaryAtOnset(
+        recentSpeedsMps = jumpDetector.recentSpeeds(
+            nowMs, GnssSignalLossClassifier.ONSET_SPEED_LOOKBACK_MS, GnssSignalLossClassifier.ONSET_SPEED_FIXES
+        ),
+        stillSinceMs = stillness.stillSinceMs(nowMs),
+        onsetMs = nowMs
+    )
 
-    // Spoofing detection with enriched analysis
-    // IMPORTANT: Do not report spoofing if indoor attenuation is detected
-    // Indoor environments cause uniform low signals which can look like spoofing,
-    // but real spoofing has uniform NORMAL/HIGH signals
-    val canReportSpoofing = !analysis.isLikelyIndoorSignalLoss
+/**
+ * Publish the reported interference episode while it lasts (see
+ * [GnssSatelliteMonitor.interferenceEpisode]): on the first report, when a later report
+ * changes its type, and then every EPISODE_KEEPALIVE_MS. Call under the lock.
+ */
+private fun GnssSatelliteMonitor.publishInterferenceEpisode(nowMs: Long) {
+    val ep = episode
+    val anomalyId = ep?.reportedAnomalyId
+    val type = ep?.reportedType
+    if (ep == null || anomalyId == null || type == null) {
+        if (_interferenceEpisode.value != null) _interferenceEpisode.value = null
+        return
+    }
+    val published = _interferenceEpisode.value
+    val wallNow = System.currentTimeMillis()
+    if (published != null && published.anomalyId == anomalyId && published.type == type &&
+        wallNow - published.lastSeenAt in 0 until GnssSatelliteMonitor.EPISODE_KEEPALIVE_MS
+    ) return
+    _interferenceEpisode.value = GnssSatelliteMonitor.InterferenceEpisodeInfo(
+        anomalyId = anomalyId,
+        type = type,
+        startedAt = wallNow - (nowMs - ep.onsetMs),
+        lastSeenAt = wallNow
+    )
+}
 
-    if (canReportSpoofing && (status.spoofingRiskLevel == SpoofingRiskLevel.CRITICAL ||
-        analysis.spoofingLikelihood >= 80)) {
+/** Gather the spoofing evidence of one frame and score it. */
+private fun GnssSatelliteMonitor.evaluateSpoofing(
+    tracked: List<SatelliteInfo>,
+    usedInFix: Int,
+    hasFix: Boolean,
+    nowMs: Long
+): SpoofingEvaluation {
+    val crossCheck = patternEnabled(GnssPattern.CONSTELLATION_CROSSCHECK)
+    val uniformityWanted = patternEnabled(GnssPattern.SPOOFING) || patternEnabled(GnssPattern.SIGNAL_ANOMALY)
+    val geometryWanted = patternEnabled(GnssPattern.SPOOFING) || patternEnabled(GnssPattern.GEOMETRY_ANOMALY)
+    val indicators = mutableListOf<String>()
 
-        val enrichedFactors = buildGnssContributingFactors(analysis)
+    // Signal strength across the sky. Elevation is only meaningful once the receiver has
+    // almanac or ephemeris for the satellite; before that it is reported as 0 degrees.
+    val flatness = if (uniformityWanted) {
+        GnssCn0Flatness.assess(
+            tracked.filter { it.hasEphemeris || it.hasAlmanac }.map {
+                GnssCn0Flatness.Sample(
+                    cn0DbHz = it.cn0DbHz.toDouble(),
+                    elevationDeg = it.elevationDegrees.toDouble(),
+                    band = GnssAgcTracker.bandOf(it.carrierFrequencyHz?.toDouble()),
+                    constellation = it.constellation.displayName
+                )
+            }
+        )
+    } else GnssCn0Flatness.assess(emptyList())
+    when (flatness.verdict) {
+        GnssCn0Flatness.Verdict.FLAT -> indicators.add(
+            fmt(
+                "Signal strength is flat across the sky: %d %s signals within %.1f dB (standard deviation) over %.0f° of elevation",
+                flatness.satellites, flatness.group, flatness.stdDevDb, flatness.elevationSpanDeg
+            )
+        )
+        GnssCn0Flatness.Verdict.NEAR_FLAT -> indicators.add(
+            fmt(
+                "Signal strength barely varies with elevation: %d %s signals, standard deviation %.1f dB",
+                flatness.satellites, flatness.group, flatness.stdDevDb
+            )
+        )
+        else -> {}
+    }
+    val flatConstellations = if (crossCheck) flatness.flatConstellations.size else 0
+    if (flatConstellations >= 2) {
+        indicators.add("Flat signal strength on each of ${flatness.flatConstellations.joinToString()}")
+    }
 
-        val confidence = when {
-            analysis.spoofingLikelihood >= 80 -> AnomalyConfidence.CRITICAL
-            status.spoofingRiskLevel == SpoofingRiskLevel.CRITICAL -> AnomalyConfidence.CRITICAL
-            analysis.spoofingLikelihood >= 60 -> AnomalyConfidence.HIGH
-            status.spoofingRiskLevel == SpoofingRiskLevel.HIGH -> AnomalyConfidence.HIGH
-            analysis.spoofingLikelihood >= 40 -> AnomalyConfidence.MEDIUM
-            else -> AnomalyConfidence.LOW
+    val lowElevHighSignal = if (geometryWanted) {
+        tracked.filter {
+            (it.hasEphemeris || it.hasAlmanac) &&
+                it.elevationDegrees < SPOOFING_ELEVATION_THRESHOLD &&
+                it.elevationDegrees >= BELOW_HORIZON_ELEVATION &&
+                it.cn0DbHz > LOW_ELEVATION_HIGH_SIGNAL_CN0
         }
+    } else emptyList()
+    if (lowElevHighSignal.size > GnssSpoofingScorer.LOW_ELEV_HIGH_SIGNAL_MIN_COUNT) {
+        indicators.add("${lowElevHighSignal.size} satellites at the horizon with strong signals (over ${LOW_ELEVATION_HIGH_SIGNAL_CN0.toInt()} dB-Hz)")
+    }
+    val belowHorizon = if (geometryWanted) {
+        tracked.filter {
+            it.hasEphemeris && it.elevationDegrees < BELOW_HORIZON_ELEVATION && it.cn0DbHz >= BELOW_HORIZON_MIN_CN0
+        }
+    } else emptyList()
 
+    val overCeiling = if (uniformityWanted) tracked.filter { it.cn0DbHz > MAX_VALID_CN0_DBH } else emptyList()
+    if (overCeiling.isNotEmpty()) {
+        indicators.add("${overCeiling.size} signals stronger than a satellite can deliver (over ${MAX_VALID_CN0_DBH.toInt()} dB-Hz)")
+    }
+
+    val noEphemeris = hasFix && tracked.size >= minSatellitesForFix && tracked.none { it.hasEphemeris }
+    if (noEphemeris) indicators.add("A fix is held but no tracked satellite has ephemeris data")
+
+    // An observation with too few tracked satellites is not scored: "nothing tracked" used
+    // to come out as "0% match" and was listed as a spoofing indicator (issue #21).
+    val constellationMatch = GnssConstellationMatcher.match(
+        observedConstellations = tracked.map { it.constellation },
+        trackedSatelliteCount = tracked.size,
+        lat = currentLatitude,
+        lon = currentLongitude,
+        deviceReportedConstellations = reportedConstellations.toSet()
+    )
+    val missingConstellations = crossCheck && constellationMatch.isMissingExpected
+    if (missingConstellations) {
+        indicators.add(
+            "Missing expected constellations (only ${constellationMatch.matchScore}% match; " +
+                "missing ${constellationMatch.missing.joinToString { it.code }})"
+        )
+    }
+
+    val jump = lastJump
+    val recentJump = patternEnabled(GnssPattern.POSITION_JUMP) && jump != null &&
+        nowMs - jump.timeMs in 0..CORROBORATION_WINDOW_MS
+    if (recentJump && jump != null) indicators.add(fmt("Position discontinuity %.0f s ago", (nowMs - jump.timeMs) / 1000.0))
+
+    val clockSteps = if (patternEnabled(GnssPattern.CLOCK_ANOMALY)) {
+        clockAnalyzer.stepsWithin(nowMs, CORROBORATION_WINDOW_MS)
+    } else emptyList()
+    val timeStep = clockSteps.any { it.kind == GnssClockAnalyzer.StepKind.GNSS_TIME_STEP }
+    val biasStep = clockSteps.any { it.kind == GnssClockAnalyzer.StepKind.BIAS_STEP }
+    if (timeStep) indicators.add("GNSS time jumped against the phone's own clock")
+    else if (biasStep) indicators.add("Receiver clock stepped without its oscillator changing")
+
+    // Receiver gain falling while the fix stays healthy: something is overpowering the sky
+    val agc = agcTracker.evidence(nowMs)
+    val agcDrop = agc.maxDropDb
+    val agcDropHealthy = hasFix && episode == null && agcDrop != null &&
+        agcDrop >= GnssSignalLossClassifier.AGC_JAMMING_DROP_DB
+    if (agcDropHealthy && agcDrop != null) {
+        indicators.add(fmt("Receiver gain fell %.1f dB (%s) while the fix stayed healthy", agcDrop, agc.droppedBand ?: "?"))
+    }
+
+    val mockAge = lastMockFixMs?.let { nowMs - it }
+    val mock = mockAge != null && mockAge in 0..FIX_FRESH_MS
+    if (mock) indicators.add("Fixes are coming from a mock location provider")
+
+    val crossChecks = evaluateCrossChecks(tracked, nowMs, indicators)
+
+    val evidence = GnssSpoofingScorer.Evidence(
+        flatness = flatness.verdict,
+        flatConstellations = flatConstellations,
+        lowElevHighSignalCount = lowElevHighSignal.size,
+        overCeilingCount = overCeiling.size,
+        recentPositionJump = recentJump,
+        recentClockStep = biasStep,
+        recentGnssTimeStep = timeStep,
+        agcDropWithHealthyFix = agcDropHealthy,
+        noEphemeris = noEphemeris,
+        missingExpectedConstellations = missingConstellations,
+        mockProvider = mock,
+        networkPosition = crossChecks.position?.state ?: GnssPositionCrossCheck.State.NOT_ASSESSABLE,
+        networkAgreedBefore = crossChecks.position?.agreedBefore == true,
+        dopplerCommonMode = crossChecks.dopplerCommonMode,
+        codeCarrierMismatch = crossChecks.codeCarrierMismatch,
+        dualBand = crossChecks.dualBand?.verdict ?: GnssDualBandCheck.Verdict.NOT_ASSESSABLE,
+        altitudeMismatch = crossChecks.altitudeMismatch
+    )
+    return SpoofingEvaluation(
+        flatness = flatness,
+        evidence = evidence,
+        score = GnssSpoofingScorer.score(evidence),
+        indicators = indicators,
+        lowElevHighSignal = lowElevHighSignal,
+        overCeiling = overCeiling,
+        belowHorizon = belowHorizon,
+        constellationMatch = constellationMatch,
+        agcDropDb = agcDrop,
+        crossChecks = crossChecks
+    )
+}
+
+/**
+ * Decide what this frame reports. Each block is gated by its pattern toggle; a block whose
+ * pattern is off does not run.
+ */
+private fun GnssSatelliteMonitor.runAnomalyDetection(
+    satellites: List<SatelliteInfo>,
+    status: GnssEnvironmentStatus,
+    spoofing: SpoofingEvaluation,
+    interference: InterferenceState?,
+    nowMs: Long
+) {
+    // The enriched analysis is only built when something is about to be reported
+    val analysis by lazy { buildGnssAnalysis(satellites, status, spoofing, interference, nowMs) }
+    val affected = satellites.map { it.constellation }.distinct()
+
+    // ---- Spoofing ----
+    val reportSpoofing = patternEnabled(GnssPattern.SPOOFING) && spoofing.score >= GnssSpoofingScorer.HIGH_THRESHOLD
+    if (reportSpoofing) {
         reportAnomaly(
             type = GnssAnomalyType.SPOOFING_DETECTED,
-            description = "GNSS spoofing indicators - likelihood: ${String.format("%.0f", analysis.spoofingLikelihood)}%",
+            description = fmt("GNSS spoofing indicators - likelihood: %.0f%%", spoofing.score),
             technicalDetails = buildGnssTechnicalDetails(analysis),
-            confidence = confidence,
-            contributingFactors = enrichedFactors,
-            affectedConstellations = satellites.map { it.constellation }.distinct(),
-            analysis = analysis  // Include full heuristics for LLM
+            confidence = if (spoofing.score >= GnssSpoofingScorer.CRITICAL_THRESHOLD) {
+                AnomalyConfidence.CRITICAL
+            } else AnomalyConfidence.HIGH,
+            contributingFactors = buildGnssContributingFactors(analysis),
+            affectedConstellations = affected,
+            analysis = analysis,
+            nowMs = nowMs
         )
     }
 
-    // Jamming detection with enriched analysis
-    // CRITICAL: Do NOT report jamming if we have many satellites with good signals
-    // True jamming would prevent satellite acquisition
-    val canReportJamming = status.totalSatellites <= JAMMING_MAX_SATELLITES_FOR_DETECTION &&
-        status.satellitesUsedInFix < GOOD_FIX_SATELLITES &&
-        !(status.hasFix && status.averageCn0DbHz > 30.0)
+    // A frame without the condition breaks the run the gate counts (GnssReportGate.SUSTAINED_TYPES)
+    if (!reportSpoofing) reportGate.miss(GnssAnomalyType.SPOOFING_DETECTED)
 
-    // A sudden total loss starts an episode that lasts while the signals stay lost. The
-    // loss alone is graded MEDIUM (a tunnel, car park or lift produces exactly the same
-    // picture); AGC evidence or persistence raises it (see GnssSignalLossClassifier).
-    val now = System.currentTimeMillis()
-    val lossOnsetNow = canReportJamming && status.jammingDetected && analysis.jammingLikelihood >= 80
-    val lossOngoing = !status.hasFix && status.totalSatellites < minSatellitesForFix
-    if (lossOnsetNow && signalLossOnsetMs == null) signalLossOnsetMs = now
-    if (!lossOnsetNow && !lossOngoing) signalLossOnsetMs = null
-    val lossOnset = signalLossOnsetMs
+    // ---- Independent cross-checks (listed in the spoofing report when that goes out) ----
+    if (!reportSpoofing) reportCrossChecks(spoofing.crossChecks, { analysis }, affected, nowMs)
 
-    if (lossOnset != null) {
-        val enrichedFactors = buildGnssContributingFactors(analysis)
-        val agcDrop = com.flockyou.detection.gnss.GnssSignalLossClassifier.agcDropDb(
-            agcBaselineDb, lastAgcDb, now - lastAgcTimeMs
-        )
-        val lossAssessment = com.flockyou.detection.gnss.GnssSignalLossClassifier.assess(
-            agcDropDb = agcDrop,
-            lossDurationMs = now - lossOnset
-        )
-        val confidence = lossAssessment.confidence
-
-        val jammingDescription = buildString {
-            append(lossAssessment.description)
-            append(" (likelihood: ${String.format("%.0f", analysis.jammingLikelihood)}%)")
-        }
-
+    // ---- Jamming / signal loss ----
+    val lossType = interference?.assessment?.type
+    if (interference != null && lossType != null && !interference.awaitingAgc) {
+        val assessment = interference.assessment
+        val ep = interference.episode
         reportAnomaly(
-            type = GnssAnomalyType.JAMMING_DETECTED,
-            description = jammingDescription,
+            type = lossType,
+            description = assessment.description,
             technicalDetails = buildString {
                 appendLine(buildGnssTechnicalDetails(analysis))
                 appendLine()
-                appendLine("=== Jamming Analysis ===")
-                appendLine("Visible satellites: ${status.totalSatellites}")
+                appendLine("=== Interference Analysis ===")
+                appendLine("Kind: ${if (ep.kind == GnssSignalLossClassifier.Kind.TOTAL_LOSS) "total loss" else "partial collapse"}")
+                appendLine("Tracked satellites: ${status.totalSatellites}")
                 appendLine("Satellites used in fix: ${status.satellitesUsedInFix}")
-                appendLine("Has position fix: ${status.hasFix}")
-                appendLine("Average signal strength: ${String.format("%.1f", status.averageCn0DbHz)} dB-Hz")
-                appendLine("Signal lost for: ${(now - lossOnset) / 1000}s")
-                appendLine("Receiver gain change: ${agcDrop?.let { String.format("%.1f dB", -it) } ?: "not reported"}")
-                if (satelliteCountHistory.size >= 5) {
-                    val recentCount = satelliteCountHistory.takeLast(3).average()
-                    val previousCount = satelliteCountHistory.dropLast(3).takeLast(3).let {
-                        if (it.isEmpty()) 0.0 else it.average()
+                appendLine(fmt("Signal strength before: %.1f dB-Hz (strongest four)", ep.baselineStrongCn0))
+                appendLine(fmt("Signal strength fell: %.1f dB", ep.signalDropDb))
+                appendLine("Lasting: ${(nowMs - ep.onsetMs) / 1000} s")
+                appendLine("Receiver gain change: ${interference.agcDropDb?.let { fmt("%.1f dB", -it) } ?: "not available"}")
+                appendLine(
+                    "Device moving at onset: " + when (ep.stationaryAtOnset) {
+                        true -> "no"
+                        false -> "yes"
+                        null -> "unknown"
                     }
-                    appendLine("Recent satellite trend: ${String.format("%.1f", previousCount)} -> ${String.format("%.1f", recentCount)}")
-                }
+                )
             },
-            confidence = confidence,
-            contributingFactors = lossAssessment.factors + enrichedFactors + listOfNotNull(
+            confidence = assessment.confidence,
+            contributingFactors = assessment.factors + listOfNotNull(
                 if (!status.hasFix) "Position fix lost" else null,
-                if (status.totalSatellites < minSatellitesForFix) "Very few satellites visible (${status.totalSatellites})" else null,
-                "Recommendation: Move to open sky area if possible"
+                "Recommendation: move to open sky if possible and see whether the signals return"
             ),
-            analysis = analysis  // Include full heuristics for LLM
+            affectedConstellations = affected,
+            analysis = analysis,
+            nowMs = nowMs,
+            episodeId = ep.id
         )
     }
 
-    // Signal uniformity anomaly (spoofing indicator) - enriched
-    //
-    // IMPORTANT: Signal variance explained:
-    // - Real GNSS signals have variance due to: different elevation angles, atmospheric conditions,
-    //   multipath, different satellite transmit powers, antenna gain patterns, etc.
-    // - Variance of 0.5-5.0 is NORMAL and EXPECTED
-    // - Only variance < 0.15 is truly suspicious (indicates all signals are artificially identical)
-    // - Variance < 0.5 is noteworthy only if OTHER spoofing indicators are present
-    //
-    // A variance of 0.53 (as seen in debug data) is COMPLETELY NORMAL and should NOT be flagged
-    val hasStrongFix = status.satellitesUsedInFix >= STRONG_FIX_SATELLITES  // 30+ satellites
-    val hasExcellentFix = status.satellitesUsedInFix >= EXCELLENT_FIX_SATELLITES  // 20+ satellites
-    val hasGoodFix = status.satellitesUsedInFix >= GOOD_FIX_SATELLITES  // 10+ satellites
-
-    // Only flag uniformity if variance is EXTREMELY low (clear spoofing indicator)
-    // The spread of signal strengths says something only when there are enough signals to compare.
-    // With none or one tracked satellite calculateVariance() is 0.0, and two or three can agree by
-    // chance; a receiver that has just started, or sits indoors, tracks that few for many seconds.
-    // A spoofer has to present at least minSatellitesForFix signals to produce a position at all,
-    // so this guard cannot hide one. Same condition as cn0TooUniform and analyzeSpoofingRisk().
-    val enoughSatellitesToCompare = satellites.size >= minSatellitesForFix
-    val isExtremelyUniform = enoughSatellitesToCompare &&
-        analysis.cn0Variance < SUSPICIOUS_CN0_UNIFORMITY_THRESHOLD  // < 0.15
-    val isSomewhatUniform = enoughSatellitesToCompare &&
-        analysis.cn0Variance < CN0_UNIFORMITY_WARNING_THRESHOLD  // < 0.5
-
-    // Count other spoofing indicators (excluding uniformity-related ones)
-    val otherSpoofingIndicators = analysis.spoofingIndicators.filter {
-        !it.contains("uniformity", ignoreCase = true) && !it.contains("variance", ignoreCase = true)
-    }
-    val hasStrongSpoofingIndicators = otherSpoofingIndicators.size >= 2 ||
-        analysis.lowElevHighSignalCount > 2 ||
-        status.spoofingRiskLevel == SpoofingRiskLevel.HIGH ||
-        status.spoofingRiskLevel == SpoofingRiskLevel.CRITICAL
-
-    // Decision matrix for reporting signal uniformity:
-    // - Extremely uniform (< 0.15) AND not good fix -> Report with MEDIUM confidence
-    // - Extremely uniform (< 0.15) AND good fix -> Only report if other strong indicators
-    // - Somewhat uniform (< 0.5) -> Only report if multiple other strong spoofing indicators
-    // - Normal variance (>= 0.5) -> NEVER report (this is the debug data case: 0.53)
-    // - Indoor attenuation detected -> NEVER report (low variance + low signal = building, not spoofing)
-    val shouldReportUniformity = when {
-        analysis.isLikelyIndoorSignalLoss -> false  // Indoor attenuation - uniform low signals are normal
-        !isExtremelyUniform && !isSomewhatUniform -> false  // Normal variance - don't report
-        hasStrongFix -> false  // 30+ satellites - don't report uniformity at all
-        isExtremelyUniform && !hasGoodFix -> true  // Very suspicious
-        isExtremelyUniform && hasStrongSpoofingIndicators -> true  // Multiple indicators
-        isSomewhatUniform && !hasExcellentFix && hasStrongSpoofingIndicators -> true  // Combined evidence
-        else -> false
-    }
-
-    if (shouldReportUniformity && !status.jammingDetected) {
-        val uniformityContext = when {
-            isExtremelyUniform -> "All satellite signals have nearly identical strength - strong spoofing indicator"
-            isSomewhatUniform -> "Signal variance is low - combined with other indicators, may suggest spoofing"
-            else -> "Signal uniformity detected"
+    // ---- Signal anomalies ----
+    if (patternEnabled(GnssPattern.SIGNAL_ANOMALY)) {
+        val flat = spoofing.flatness
+        val reportUniformity = !reportSpoofing && !status.jammingDetected && when (flat.verdict) {
+            GnssCn0Flatness.Verdict.FLAT -> true
+            // Near-flat alone is within what a real sky occasionally shows: needs a second indicator
+            GnssCn0Flatness.Verdict.NEAR_FLAT -> spoofing.score >= GnssSpoofingScorer.MEDIUM_THRESHOLD
+            else -> false
         }
-
-        reportAnomaly(
-            type = GnssAnomalyType.SIGNAL_UNIFORMITY,
-            description = if (isExtremelyUniform) {
-                "Signal uniformity highly suspicious - variance: ${String.format("%.3f", analysis.cn0Variance)} dB-Hz"
+        if (!reportUniformity) reportGate.miss(GnssAnomalyType.SIGNAL_UNIFORMITY)
+        if (reportUniformity) {
+            val isFlat = flat.verdict == GnssCn0Flatness.Verdict.FLAT
+            val context = if (isFlat) {
+                "Satellites at very different elevations arrive at almost the same strength - what one transmitter produces, not a sky"
             } else {
-                "Signal uniformity elevated - variance: ${String.format("%.2f", analysis.cn0Variance)} dB-Hz (corroborating indicator)"
-            },
-            technicalDetails = buildString {
-                appendLine(buildGnssTechnicalDetails(analysis))
-                appendLine()
-                appendLine("=== Signal Uniformity Analysis ===")
-                appendLine("Signal variance: ${String.format("%.3f", analysis.cn0Variance)} dB-Hz")
-                appendLine("Normal range: 0.5-5.0 dB-Hz")
-                appendLine("Suspicious threshold: < ${SUSPICIOUS_CN0_UNIFORMITY_THRESHOLD} dB-Hz")
-                appendLine()
-                appendLine(uniformityContext)
-                if (otherSpoofingIndicators.isNotEmpty()) {
+                "Signal strength does not rise with elevation - with the other indicators this may point to one transmitter"
+            }
+            reportAnomaly(
+                type = GnssAnomalyType.SIGNAL_UNIFORMITY,
+                description = fmt(
+                    "Signal strength %s across the sky - standard deviation %.1f dB over %d %s signals",
+                    if (isFlat) "flat" else "nearly flat", flat.stdDevDb, flat.satellites, flat.group
+                ),
+                technicalDetails = buildString {
+                    appendLine(buildGnssTechnicalDetails(analysis))
                     appendLine()
-                    appendLine("Corroborating indicators: ${otherSpoofingIndicators.joinToString(", ")}")
-                }
-            },
-            confidence = if (isExtremelyUniform) AnomalyConfidence.MEDIUM else AnomalyConfidence.LOW,
-            contributingFactors = listOf(uniformityContext) + otherSpoofingIndicators
-        )
-    }
-
-    // Clock drift anomaly - only report if extremely severe (many jumps + erratic)
-    if (analysis.driftAnomalous && analysis.driftJumpCount > 10 && analysis.driftTrend == DriftTrend.ERRATIC) {
-        reportAnomaly(
-            type = GnssAnomalyType.CLOCK_ANOMALY,
-            description = "Clock drift anomaly - ${analysis.driftTrend.displayName}, ${analysis.driftJumpCount} jumps",
-            technicalDetails = buildGnssTechnicalDetails(analysis),
-            confidence = AnomalyConfidence.HIGH,
-            contributingFactors = listOf(
-                "Drift trend: ${analysis.driftTrend.displayName}",
-                "Jump count: ${analysis.driftJumpCount}",
-                "Max drift: ${analysis.maxDriftInWindowNs / 1000} µs"
+                    appendLine("=== Signal Uniformity Analysis ===")
+                    appendLine(fmt("Standard deviation: %.2f dB (%s, %d signals)", flat.stdDevDb, flat.group, flat.satellites))
+                    appendLine(fmt("Elevation span: %.0f°", flat.elevationSpanDeg))
+                    appendLine(fmt("Change with elevation: %+.1f dB over that span", flat.elevationEffectDb))
+                    appendLine(fmt("Open sky is typically 3-6 dB; flat is at most %.1f dB", GnssCn0Flatness.FLAT_STDDEV_DB))
+                    appendLine()
+                    appendLine(context)
+                },
+                confidence = if (isFlat) AnomalyConfidence.MEDIUM else AnomalyConfidence.LOW,
+                contributingFactors = listOf(context) + spoofing.indicators,
+                affectedConstellations = affected,
+                analysis = analysis,
+                nowMs = nowMs
             )
-        )
-    }
-
-    // Elevation anomaly (low elevation + high signal = spoofing) - only report with many anomalous sats
-    if (analysis.lowElevHighSignalCount > 5 && analysis.spoofingLikelihood >= 50) {
-        // Log which satellites triggered this for debugging
-        val triggeringSats = satellites.filter {
-            it.elevationDegrees < SPOOFING_ELEVATION_THRESHOLD && it.cn0DbHz > 40
-        }
-        Log.w(TAG, "ELEVATION_ANOMALY: ${analysis.lowElevHighSignalCount} satellites with low elev (<${SPOOFING_ELEVATION_THRESHOLD}°) + high signal (>40 dB-Hz)")
-        triggeringSats.forEach { sat ->
-            Log.w(TAG, "  - ${sat.constellation.code} PRN ${sat.svid}: elev=${String.format("%.1f", sat.elevationDegrees)}°, signal=${String.format("%.1f", sat.cn0DbHz)} dB-Hz")
         }
 
-        reportAnomaly(
-            type = GnssAnomalyType.ELEVATION_ANOMALY,
-            description = "${analysis.lowElevHighSignalCount} low-elevation satellites with suspiciously high signal",
-            technicalDetails = buildGnssTechnicalDetails(analysis),
-            confidence = AnomalyConfidence.HIGH,
-            contributingFactors = listOf(
-                "Low elevation (<${SPOOFING_ELEVATION_THRESHOLD}°) satellites with C/N0 > 40 dB-Hz",
-                "Triggering: ${triggeringSats.take(3).joinToString { "${it.constellation.code}${it.svid}" }}",
-                "This pattern is physically implausible without spoofing",
-                "Geometry score: ${String.format("%.0f", analysis.geometryScore * 100)}%"
+        // Two or more signals above what a satellite can deliver: a nearby transmitter
+        if (spoofing.overCeiling.size >= 2) {
+            reportAnomaly(
+                type = GnssAnomalyType.CN0_SPIKE,
+                description = "${spoofing.overCeiling.size} signals stronger than a satellite can deliver " +
+                    "(over ${MAX_VALID_CN0_DBH.toInt()} dB-Hz)",
+                technicalDetails = buildGnssTechnicalDetails(analysis),
+                confidence = AnomalyConfidence.MEDIUM,
+                contributingFactors = listOf(
+                    "Strongest: " + spoofing.overCeiling.sortedByDescending { it.cn0DbHz }.take(3)
+                        .joinToString { fmt("%s%d %.0f dB-Hz", it.constellation.code, it.svid, it.cn0DbHz) },
+                    "Satellite signals reach a phone at no more than about ${MAX_VALID_CN0_DBH.toInt()} dB-Hz; " +
+                        "stronger suggests a transmitter nearby"
+                ),
+                affectedConstellations = spoofing.overCeiling.map { it.constellation }.distinct(),
+                analysis = analysis,
+                nowMs = nowMs
             )
-        )
+        }
     }
 
-    // Constellation dropout - suppressed: single constellation visible is almost always
-    // normal receiver/environment behavior, not an attack indicator
+    // ---- Geometry ----
+    if (patternEnabled(GnssPattern.GEOMETRY_ANOMALY)) {
+        val lowStrong = spoofing.lowElevHighSignal
+        if (lowStrong.size > 5) {
+            reportAnomaly(
+                type = GnssAnomalyType.ELEVATION_ANOMALY,
+                description = "${lowStrong.size} low-elevation satellites with suspiciously high signal",
+                technicalDetails = buildGnssTechnicalDetails(analysis),
+                confidence = AnomalyConfidence.HIGH,
+                contributingFactors = listOf(
+                    "Satellites below ${SPOOFING_ELEVATION_THRESHOLD.toInt()}° elevation with C/N0 over ${LOW_ELEVATION_HIGH_SIGNAL_CN0.toInt()} dB-Hz",
+                    "Triggering: ${lowStrong.take(3).joinToString { "${it.constellation.code}${it.svid}" }}",
+                    "Signals from the horizon pass through the most atmosphere and the weakest part of the antenna pattern"
+                ),
+                affectedConstellations = lowStrong.map { it.constellation }.distinct(),
+                analysis = analysis,
+                nowMs = nowMs
+            )
+        }
+        val below = spoofing.belowHorizon
+        if (below.size >= 2) {
+            reportAnomaly(
+                type = GnssAnomalyType.IMPOSSIBLE_GEOMETRY,
+                description = "${below.size} satellites tracked that the receiver's own orbit data places below the horizon",
+                technicalDetails = buildGnssTechnicalDetails(analysis),
+                confidence = AnomalyConfidence.HIGH,
+                contributingFactors = listOf(
+                    "Tracked: " + below.take(4).joinToString {
+                        fmt("%s%d at %.0f° with %.0f dB-Hz", it.constellation.code, it.svid, it.elevationDegrees, it.cn0DbHz)
+                    },
+                    "A satellite below the horizon cannot be received at ground level; " +
+                        "the signals and the orbit data do not belong together"
+                ),
+                affectedConstellations = below.map { it.constellation }.distinct(),
+                analysis = analysis,
+                nowMs = nowMs
+            )
+        }
+    }
+
+    // ---- One constellation gone while another carries on ----
+    if (patternEnabled(GnssPattern.CONSTELLATION_CROSSCHECK) && interference == null) {
+        val change = timeline.constellationChange(nowMs)
+        val dropouts = if (change != null) GnssConstellationDropout.detect(change.first, change.second) else emptyList()
+        if (dropouts.isNotEmpty()) {
+            val agcDrop = spoofing.agcDropDb
+            val gainFell = agcDrop != null && agcDrop >= GnssSignalLossClassifier.AGC_JAMMING_DROP_DB
+            val names = dropouts.joinToString { it.constellation.displayName }
+            val witnesses = dropouts.first().witnesses.joinToString { it.displayName }
+            reportAnomaly(
+                type = GnssAnomalyType.CONSTELLATION_DROPOUT,
+                description = "$names stopped being received while $witnesses carried on unchanged",
+                technicalDetails = buildString {
+                    appendLine(buildGnssTechnicalDetails(analysis))
+                    appendLine()
+                    appendLine("=== Constellation Dropout ===")
+                    dropouts.forEach {
+                        appendLine(
+                            fmt(
+                                "%s: %d satellites at %.1f dB-Hz -> %d",
+                                it.constellation.displayName, it.trackedBefore, it.cn0Before, it.trackedAfter
+                            )
+                        )
+                    }
+                    appendLine("Unaffected: $witnesses")
+                    appendLine("Receiver gain change: ${agcDrop?.let { fmt("%.1f dB", -it) } ?: "not available"}")
+                },
+                confidence = if (gainFell) AnomalyConfidence.HIGH else AnomalyConfidence.MEDIUM,
+                contributingFactors = listOfNotNull(
+                    "An obstruction removes satellites of every system alike; losing one system only points to " +
+                        "interference on its frequency or a receiver captured on another system",
+                    if (gainFell) fmt("Receiver gain fell %.1f dB at the same time", agcDrop) else null,
+                    "A receiver saving power can also stop using a constellation by itself"
+                ),
+                affectedConstellations = dropouts.map { it.constellation },
+                analysis = analysis,
+                nowMs = nowMs
+            )
+        }
+    }
 }
 
 /**
- * Report a GNSS anomaly after two-stage gating:
+ * Report a GNSS anomaly through the two-stage gate ([com.flockyou.detection.gnss.GnssReportGate]):
+ * confirmation (the condition has to be seen repeatedly within a window), then a per-type
+ * cooldown of [GnssSatelliteMonitor.DEFAULT_ANOMALY_COOLDOWN_MS], which a more severe report
+ * passes. Call under the monitor's lock.
  *
- * STAGE 1 - Confirmation Period:
- * Each anomaly type has its own confirmation requirement (see [ANOMALY_CONFIRMATION_REQUIREMENTS]).
- * Multiple detections within a time window are required before an anomaly is reported.
- * This prevents transient conditions (cold start, brief obstruction) from generating alerts.
- * Confirmation requirements by type:
- *   - SPOOFING_DETECTED:     6 detections in 2 minutes
- *   - JAMMING_DETECTED:      6 detections in 2 minutes
- *   - SIGNAL_UNIFORMITY:     8 detections in 5 minutes
- *   - CLOCK_ANOMALY:        10 detections in 5 minutes
- *   - MULTIPATH_SEVERE:     10 detections in 10 minutes
- *   - IMPOSSIBLE_GEOMETRY:   6 detections in 2 minutes
- *   - SUDDEN_SIGNAL_LOSS:    4 detections in 60 seconds
- *   - CONSTELLATION_DROPOUT: 8 detections in 5 minutes
- *   - CN0_SPIKE:             6 detections in 2 minutes
- *   - ELEVATION_ANOMALY:     8 detections in 5 minutes
- * CRITICAL confidence needs only [CRITICAL_CONFIRMATION_COUNT] detections in the window.
- *
- * STAGE 2 - Rate Limiting (Cooldown):
- * After confirmation, a per-type cooldown prevents duplicate alerts.
- * Default cooldown: [DEFAULT_ANOMALY_COOLDOWN_MS] = 5 minutes (300,000 ms).
- * This cooldown applies uniformly across ALL anomaly types; a report more severe than
- * the last one of its type is let through.
- * The cooldown can be adjusted via [updateScanTiming] but should not be set
- * below 60 seconds to avoid alert flooding.
+ * @param nowMs monotonic time of the observation
+ * @param episodeId the ongoing episode this observation belongs to, if any: an episode is
+ *        reported once, plus once per escalation
+ * @param confirmed the observation is a discrete event that the caller has already
+ *        validated (a clock step), so it skips the repeat-confirmation and goes straight to
+ *        the cooldown
  */
 internal fun GnssSatelliteMonitor.reportAnomaly(
     type: GnssAnomalyType,
@@ -481,13 +770,12 @@ internal fun GnssSatelliteMonitor.reportAnomaly(
     confidence: AnomalyConfidence,
     contributingFactors: List<String>,
     affectedConstellations: List<ConstellationType> = emptyList(),
-    analysis: GnssAnomalyAnalysis? = null
+    analysis: GnssAnomalyAnalysis? = null,
+    nowMs: Long = clock(),
+    episodeId: Long? = null,
+    confirmed: Boolean = false
 ) {
-    // STAGE 1: Confirmation check - require multiple sustained detections before alerting
-    // This prevents false positives from transient conditions
-    if (!shouldReportAnomaly(type, confidence)) {
-        return  // Not yet confirmed - waiting for more detections
-    }
+    if (!confirmed && !reportGate.confirm(type, confidence == AnomalyConfidence.CRITICAL, nowMs)) return
 
     val severity = when (confidence) {
         AnomalyConfidence.CRITICAL -> ThreatLevel.CRITICAL
@@ -495,19 +783,15 @@ internal fun GnssSatelliteMonitor.reportAnomaly(
         AnomalyConfidence.MEDIUM -> ThreatLevel.MEDIUM
         AnomalyConfidence.LOW -> ThreatLevel.LOW
     }
+    if (!reportGate.allow(type, severity, nowMs, episodeId)) return
 
-    // STAGE 2: Rate limiting cooldown (after confirmation)
-    // Prevents the same anomaly type from generating alerts more than once per cooldown
-    // period, unless the new report is more severe (e.g. a signal loss first graded as
-    // possibly environmental that later shows jamming evidence).
-    val now = System.currentTimeMillis()
-    val lastTime = lastAnomalyTimes[type] ?: 0L
-    val escalation = lastAnomalySeverities[type]?.let { severity.severity > it.severity } ?: false
-    if (now - lastTime < anomalyCooldownMs && !escalation) return
-    lastAnomalyTimes[type] = now
-    lastAnomalySeverities[type] = severity
+    // Every report of one interference episode belongs to the row of its first report
+    val current = episode
+    val inEpisode = episodeId != null && current != null && current.id == episodeId
+    val rowKey = if (inEpisode) current?.reportedAnomalyId else null
 
     val anomaly = GnssAnomaly(
+        rowKey = rowKey,
         type = type,
         severity = severity,
         confidence = confidence,
@@ -520,6 +804,13 @@ internal fun GnssSatelliteMonitor.reportAnomaly(
         analysis = analysis
     )
 
+    if (inEpisode && current != null) {
+        if (current.reportedAnomalyId == null) current.reportedAnomalyId = anomaly.id
+        current.reportedType = type
+    }
+
+    // An escalation replaces the episode's earlier report in the list (one entry, one row)
+    if (rowKey != null) detectedAnomalies.removeAll { it.storedRowKey == rowKey }
     detectedAnomalies.add(0, anomaly)
     if (detectedAnomalies.size > HISTORY_SIZE) {
         detectedAnomalies.removeAt(detectedAnomalies.size - 1)
@@ -550,128 +841,9 @@ internal fun GnssSatelliteMonitor.mapConstellationType(type: Int): Constellation
     }
 }
 
-/**
- * Calculate variance of a list of values.
- * Returns 0.0 for empty or single-element lists.
- * Callers should check for empty/single-element input to avoid
- * using 0.0 variance in division operations.
- */
-internal fun GnssSatelliteMonitor.calculateVariance(values: List<Double>): Double {
-    if (values.size < 2) return 0.0 // Need at least 2 values for meaningful variance
+/** Population variance; 0.0 for fewer than two values. */
+internal fun calculateVariance(values: List<Double>): Double {
+    if (values.size < 2) return 0.0
     val mean = values.average()
-    return values.map { (it - mean) * (it - mean) }.average()
-}
-
-/**
- * Update C/N0 baseline from history - creates adaptive thresholds
- */
-internal fun GnssSatelliteMonitor.updateCn0Baseline() {
-    // Thread-safe snapshot of cn0 history
-    val historySnapshot = synchronized(cn0History) { cn0History.toList() }
-
-    if (historySnapshot.size < 20) return
-
-    // Use the middle 80% of samples to exclude outliers
-    val sorted = historySnapshot.sorted()
-    val trimStart = (sorted.size * 0.1).toInt()
-    val trimEnd = (sorted.size * 0.9).toInt()
-
-    // Ensure we have a valid range (at least 2 elements for variance calculation)
-    if (trimEnd <= trimStart + 1) return
-
-    // Safe subList access with bounds checking
-    val safeStart = trimStart.coerceIn(0, sorted.size)
-    val safeEnd = trimEnd.coerceIn(safeStart, sorted.size)
-
-    if (safeEnd <= safeStart + 1) return
-
-    val trimmed = sorted.subList(safeStart, safeEnd)
-
-    if (trimmed.size >= 2) {
-        cn0BaselineMean = trimmed.average()
-        val variance = calculateVariance(trimmed)
-        // Only update stdDev if variance is positive (avoid NaN from sqrt of 0)
-        cn0BaselineStdDev = if (variance > 0.0) kotlin.math.sqrt(variance) else 0.0
-        cn0BaselineCalculated = true
-    }
-}
-
-/**
- * Track clock drift accumulation and detect anomalies.
- * Handles hardware clock discontinuities properly by resetting
- * cumulative tracking when a discontinuity is detected.
- *
- * @param biasNs Current clock bias in nanoseconds
- * @param discontinuityCount Hardware clock discontinuity count (from GnssClock)
- */
-internal fun GnssSatelliteMonitor.trackClockDriftAccumulation(biasNs: Long, discontinuityCount: Int? = null) {
-    // Check for hardware clock discontinuity - reset tracking if detected
-    discontinuityCount?.let { currentCount ->
-        lastDiscontinuityCount?.let { lastCount ->
-            if (currentCount != lastCount) {
-                Log.d(TAG, "Clock discontinuity detected ($lastCount -> $currentCount), resetting drift tracking")
-                lastClockBiasNs = null
-                cumulativeClockDriftNs = 0L
-                synchronized(clockDriftHistory) {
-                    clockDriftHistory.clear()
-                }
-            }
-        }
-        lastDiscontinuityCount = currentCount
-    }
-
-    lastClockBiasNs?.let { prevBias ->
-        val drift = biasNs - prevBias
-        cumulativeClockDriftNs += drift
-
-        synchronized(clockDriftHistory) {
-            clockDriftHistory.add(drift)
-            while (clockDriftHistory.size > maxDriftHistorySize) {
-                clockDriftHistory.removeAt(0)
-            }
-        }
-    }
-    lastClockBiasNs = biasNs
-}
-
-/**
- * Analyze clock drift trend
- */
-internal fun GnssSatelliteMonitor.analyzeDriftTrend(): DriftTrend {
-    // Thread-safe snapshot of drift history
-    val driftSnapshot = synchronized(clockDriftHistory) { clockDriftHistory.toList() }
-
-    if (driftSnapshot.size < 5) return DriftTrend.STABLE
-
-    val recent = driftSnapshot.takeLast(5)
-    val older = if (driftSnapshot.size > 5) {
-        driftSnapshot.dropLast(5).takeLast(5)
-    } else {
-        emptyList()
-    }
-
-    if (older.isEmpty()) return DriftTrend.STABLE
-
-    val recentAvg = recent.average()
-    val olderAvg = older.average()
-
-    // Check for erratic behavior (high variance)
-    val variance = calculateVariance(recent.map { it.toDouble() })
-    if (variance > driftJumpThresholdNs * driftJumpThresholdNs) {
-        return DriftTrend.ERRATIC
-    }
-
-    return when {
-        olderAvg != 0.0 && recentAvg > olderAvg * 1.5 -> DriftTrend.INCREASING
-        olderAvg != 0.0 && recentAvg < olderAvg * 0.5 -> DriftTrend.DECREASING
-        else -> DriftTrend.STABLE
-    }
-}
-
-/**
- * Count significant drift jumps
- */
-internal fun GnssSatelliteMonitor.countDriftJumps(): Int {
-    val driftSnapshot = synchronized(clockDriftHistory) { clockDriftHistory.toList() }
-    return driftSnapshot.count { abs(it) > driftJumpThresholdNs }
+    return values.sumOf { (it - mean) * (it - mean) } / values.size
 }

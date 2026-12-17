@@ -595,6 +595,7 @@ class FalsePositiveAnalyzer @Inject constructor(
      */
     private val trackerDeviceTypes = setOf(
         DeviceType.AIRTAG,
+        DeviceType.APPLE_FIND_MY_DEVICE,
         DeviceType.TILE_TRACKER,
         DeviceType.SAMSUNG_SMARTTAG,
         DeviceType.GENERIC_BLE_TRACKER,
@@ -605,6 +606,8 @@ class FalsePositiveAnalyzer @Inject constructor(
     private val behaviouralWifiMethods = setOf(
         DetectionMethod.WIFI_EVIL_TWIN,
         DetectionMethod.WIFI_ROGUE_AP,
+        DetectionMethod.WIFI_FOLLOWING,
+        DetectionMethod.WIFI_FORCED_DISCONNECT,
         DetectionMethod.WIFI_NETWORK_MITM,
         DetectionMethod.WIFI_GATEWAY_CHANGE,
         DetectionMethod.WIFI_DNS_TAMPERING,

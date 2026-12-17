@@ -10,20 +10,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Emergency
-import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Map
-import androidx.compose.material.icons.filled.Psychology
-import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Router
-import androidx.compose.material.icons.filled.SatelliteAlt
-import androidx.compose.material.icons.filled.Security
-import androidx.compose.material.icons.filled.SignalCellular4Bar
-import androidx.compose.material.icons.filled.Sms
-import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.SyncAlt
 import androidx.compose.material.icons.filled.VerifiedUser
-import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -118,7 +108,8 @@ internal fun LazyListScope.satelliteAnomalyItems(
             SensorEmptyState(
                 icon = Icons.Filled.VerifiedUser,
                 title = "No satellite anomalies",
-                body = "Monitoring 70+ anomaly types across ${SatelliteAnomalyCategory.entries.size} categories."
+                body = "Checked on every connection to satellite: ${SatelliteAnomalyType.entries.size - 1} checks in " +
+                    "${SatelliteAnomalyCategory.entries.size} categories."
             )
         }
         sensorSection(key = "sat-anomaly-categories", contentType = "sat-card") { DetectionCategoriesCard() }
@@ -165,8 +156,9 @@ private fun DetectionCategoriesCard() {
             }
         }
         Text(
-            text = "Detection includes Doppler shift analysis, orbital (TLE) tracking, signal strength analysis, " +
-                "protocol validation, encryption monitoring, location correlation, behavioural patterns, and more.",
+            text = "Checks use what Android reports: the network name, the registration's satellite flag, the " +
+                "terrestrial signal before the switch and the frequency of the registered 5G cell. The satellite " +
+                "link itself (timing, orbit, encryption) cannot be measured by an app.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = FlockTheme.spacing.sm)
@@ -223,208 +215,29 @@ private fun CategorySummaryCard(summary: List<SatelliteCategoryCount>) {
 
 /** Satellite anomaly categories, for grouping and the empty state. Icons only; colour comes from severity. */
 internal enum class SatelliteAnomalyCategory(val displayName: String, val icon: ImageVector) {
-    TIMING("Timing & latency", Icons.Filled.Speed),
-    ORBITAL("Orbital & ephemeris", Icons.Filled.Public),
-    SIGNAL("Signal & RF", Icons.Filled.SignalCellular4Bar),
-    PROTOCOL("Protocol & network", Icons.Filled.Router),
-    SECURITY("Security", Icons.Filled.Security),
-    COVERAGE("Coverage & location", Icons.Filled.Map),
-    CORRELATION("Cross-system", Icons.Filled.SyncAlt),
-    BEHAVIORAL("Behavioural", Icons.Filled.Psychology),
-    HARDWARE("Hardware / modem", Icons.Filled.Memory),
-    PROVIDER("Provider-specific", Icons.Filled.SatelliteAlt),
-    MESSAGE("Message / data", Icons.Filled.Sms),
-    EMERGENCY("Emergency services", Icons.Filled.Emergency),
-    CORE("Core detection", Icons.Filled.Warning)
+    CONNECTION("Connection", Icons.Filled.SyncAlt),
+    COVERAGE("Coverage", Icons.Filled.Map),
+    NETWORK("Network identity", Icons.Filled.Router)
 }
 
 internal fun satelliteAnomalyCategory(type: SatelliteAnomalyType): SatelliteAnomalyCategory = when (type) {
-    SatelliteAnomalyType.SATELLITE_SWITCHOVER -> SatelliteAnomalyCategory.CORE
-
-    SatelliteAnomalyType.RTT_ORBIT_MISMATCH,
-    SatelliteAnomalyType.DOPPLER_SHIFT_MISMATCH,
-    SatelliteAnomalyType.PROPAGATION_DELAY_VARIANCE_WRONG,
-    SatelliteAnomalyType.TIMING_ADVANCE_TOO_SMALL,
-    SatelliteAnomalyType.HARQ_RETRANSMISSION_TIMING_WRONG,
-    SatelliteAnomalyType.HANDOVER_TIMING_IMPOSSIBLE,
-    SatelliteAnomalyType.MESSAGE_LATENCY_WRONG,
-    SatelliteAnomalyType.ACK_TIMING_TERRESTRIAL,
-    SatelliteAnomalyType.TIMING_ADVANCE_ANOMALY -> SatelliteAnomalyCategory.TIMING
-
-    SatelliteAnomalyType.EPHEMERIS_MISMATCH,
-    SatelliteAnomalyType.SATELLITE_BELOW_HORIZON,
-    SatelliteAnomalyType.WRONG_ORBITAL_PLANE,
-    SatelliteAnomalyType.PASS_DURATION_EXCEEDED,
-    SatelliteAnomalyType.ELEVATION_ANGLE_IMPOSSIBLE,
-    SatelliteAnomalyType.TLE_POSITION_MISMATCH,
-    SatelliteAnomalyType.CARRIER_FREQUENCY_DRIFT_WRONG,
-    SatelliteAnomalyType.GNSS_NTN_TIME_CONFLICT,
-    SatelliteAnomalyType.TIME_OF_DAY_VISIBILITY_ANOMALY -> SatelliteAnomalyCategory.ORBITAL
-
-    SatelliteAnomalyType.SIGNAL_TOO_STRONG,
-    SatelliteAnomalyType.WRONG_POLARIZATION,
-    SatelliteAnomalyType.BANDWIDTH_MISMATCH,
-    SatelliteAnomalyType.MULTIPATH_IN_CLEAR_SKY,
-    SatelliteAnomalyType.SUBCARRIER_SPACING_WRONG,
-    SatelliteAnomalyType.NTN_BAND_MISMATCH,
-    SatelliteAnomalyType.NRARFCN_NTN_BAND_INVALID -> SatelliteAnomalyCategory.SIGNAL
-
-    SatelliteAnomalyType.SUSPICIOUS_NTN_PARAMETERS,
-    SatelliteAnomalyType.MIB_SIB_INCONSISTENT,
-    SatelliteAnomalyType.PLMN_NOT_NTN_REGISTERED,
-    SatelliteAnomalyType.CELL_ID_FORMAT_WRONG,
-    SatelliteAnomalyType.PAGING_CYCLE_TERRESTRIAL,
-    SatelliteAnomalyType.DRX_TOO_SHORT,
-    SatelliteAnomalyType.RACH_PROCEDURE_WRONG,
-    SatelliteAnomalyType.MEASUREMENT_GAP_MISSING,
-    SatelliteAnomalyType.GNSS_ASSISTANCE_REJECTED -> SatelliteAnomalyCategory.PROTOCOL
-
-    SatelliteAnomalyType.ENCRYPTION_DOWNGRADE,
-    SatelliteAnomalyType.IDENTITY_REQUEST_FLOOD,
-    SatelliteAnomalyType.REPLAY_ATTACK_DETECTED,
-    SatelliteAnomalyType.CERTIFICATE_MISMATCH,
-    SatelliteAnomalyType.NULL_CIPHER_OFFERED,
-    SatelliteAnomalyType.AUTH_REJECT_LOOP,
-    SatelliteAnomalyType.SUPI_CONCEALMENT_DISABLED -> SatelliteAnomalyCategory.SECURITY
-
-    SatelliteAnomalyType.SATELLITE_IN_COVERED_AREA,
-    SatelliteAnomalyType.NTN_IN_FULL_TERRESTRIAL_COVERAGE,
-    SatelliteAnomalyType.COVERAGE_HOLE_IMPOSSIBLE,
-    SatelliteAnomalyType.GEOFENCE_VIOLATION,
-    SatelliteAnomalyType.INDOOR_SATELLITE_CONNECTION,
-    SatelliteAnomalyType.ALTITUDE_INCOMPATIBLE,
-    SatelliteAnomalyType.URBAN_CANYON_SATELLITE,
-    SatelliteAnomalyType.GNSS_POSITION_COVERAGE_MISMATCH -> SatelliteAnomalyCategory.COVERAGE
-
-    SatelliteAnomalyType.SIMULTANEOUS_GNSS_JAMMING,
-    SatelliteAnomalyType.CELLULAR_NTN_GEOMETRY_IMPOSSIBLE,
-    SatelliteAnomalyType.WIFI_SATELLITE_CONFLICT -> SatelliteAnomalyCategory.CORRELATION
-
-    SatelliteAnomalyType.NTN_CAMPING_PERSISTENT,
-    SatelliteAnomalyType.FORCED_NTN_AFTER_CALL,
-    SatelliteAnomalyType.HANDOVER_BACK_BLOCKED,
-    SatelliteAnomalyType.NTN_TRACKING_PATTERN,
-    SatelliteAnomalyType.SELECTIVE_NTN_ROUTING,
-    SatelliteAnomalyType.PEER_DEVICE_DIVERGENCE,
-    SatelliteAnomalyType.RAPID_SATELLITE_SWITCHING -> SatelliteAnomalyCategory.BEHAVIORAL
-
-    SatelliteAnomalyType.UNEXPECTED_MODEM_STATE,
-    SatelliteAnomalyType.MODEM_STATE_TRANSITION_IMPOSSIBLE,
-    SatelliteAnomalyType.CAPABILITY_ANNOUNCEMENT_WRONG,
-    SatelliteAnomalyType.BASEBAND_FIRMWARE_TAMPERED,
-    SatelliteAnomalyType.ANTENNA_CONFIGURATION_WRONG,
-    SatelliteAnomalyType.POWER_CLASS_MISMATCH,
-    SatelliteAnomalyType.SIMULTANEOUS_BAND_CONFLICT,
-    SatelliteAnomalyType.CAPABILITY_MISMATCH -> SatelliteAnomalyCategory.HARDWARE
-
-    SatelliteAnomalyType.UNKNOWN_SATELLITE_NETWORK,
-    SatelliteAnomalyType.STARLINK_ORBITAL_PARAMS_WRONG,
-    SatelliteAnomalyType.SKYLO_MODEM_MISSING,
-    SatelliteAnomalyType.IRIDIUM_CONSTELLATION_MISMATCH,
-    SatelliteAnomalyType.GLOBALSTAR_BAND_WRONG,
-    SatelliteAnomalyType.AST_SPACEMOBILE_PREMATURE,
-    SatelliteAnomalyType.PROVIDER_CAPABILITY_MISMATCH -> SatelliteAnomalyCategory.PROVIDER
-
-    SatelliteAnomalyType.SMS_ROUTING_SUSPICIOUS,
-    SatelliteAnomalyType.DATAGRAM_SIZE_EXCEEDED,
-    SatelliteAnomalyType.STORE_FORWARD_MISSING,
-    SatelliteAnomalyType.SATELLITE_ID_REUSE -> SatelliteAnomalyCategory.MESSAGE
-
-    SatelliteAnomalyType.SOS_REDIRECT_SUSPICIOUS,
-    SatelliteAnomalyType.E911_LOCATION_INJECTION,
-    SatelliteAnomalyType.EMERGENCY_CALL_BLOCKED,
-    SatelliteAnomalyType.FAKE_EMERGENCY_ALERT -> SatelliteAnomalyCategory.EMERGENCY
+    SatelliteAnomalyType.SATELLITE_SWITCHOVER,
+    SatelliteAnomalyType.RAPID_SATELLITE_SWITCHING -> SatelliteAnomalyCategory.CONNECTION
 
     SatelliteAnomalyType.UNEXPECTED_SATELLITE_CONNECTION,
-    SatelliteAnomalyType.FORCED_SATELLITE_HANDOFF,
-    SatelliteAnomalyType.DOWNGRADE_TO_SATELLITE -> SatelliteAnomalyCategory.CORE
+    SatelliteAnomalyType.SATELLITE_IN_COVERED_AREA,
+    SatelliteAnomalyType.FORCED_TO_SATELLITE -> SatelliteAnomalyCategory.COVERAGE
+
+    SatelliteAnomalyType.UNKNOWN_SATELLITE_NETWORK,
+    SatelliteAnomalyType.NRARFCN_NTN_BAND_INVALID -> SatelliteAnomalyCategory.NETWORK
 }
 
 internal fun satelliteAnomalyTypeLabel(type: SatelliteAnomalyType): String = when (type) {
     SatelliteAnomalyType.SATELLITE_SWITCHOVER -> "Satellite switchover"
     SatelliteAnomalyType.UNEXPECTED_SATELLITE_CONNECTION -> "Unexpected satellite"
-    SatelliteAnomalyType.FORCED_SATELLITE_HANDOFF -> "Forced handoff"
-    SatelliteAnomalyType.SUSPICIOUS_NTN_PARAMETERS -> "Suspicious parameters"
     SatelliteAnomalyType.UNKNOWN_SATELLITE_NETWORK -> "Unknown network"
-    SatelliteAnomalyType.SATELLITE_IN_COVERED_AREA -> "Satellite in coverage"
+    SatelliteAnomalyType.SATELLITE_IN_COVERED_AREA -> "Satellite despite strong coverage"
     SatelliteAnomalyType.RAPID_SATELLITE_SWITCHING -> "Rapid switching"
-    SatelliteAnomalyType.NTN_BAND_MISMATCH -> "Band mismatch"
-    SatelliteAnomalyType.TIMING_ADVANCE_ANOMALY -> "Timing anomaly"
-    SatelliteAnomalyType.EPHEMERIS_MISMATCH -> "Ephemeris mismatch"
-    SatelliteAnomalyType.DOWNGRADE_TO_SATELLITE -> "Network downgrade"
-    SatelliteAnomalyType.RTT_ORBIT_MISMATCH -> "RTT / orbit mismatch"
-    SatelliteAnomalyType.UNEXPECTED_MODEM_STATE -> "Modem state anomaly"
-    SatelliteAnomalyType.CAPABILITY_MISMATCH -> "Capability mismatch"
-    SatelliteAnomalyType.NRARFCN_NTN_BAND_INVALID -> "Invalid NTN band"
-    SatelliteAnomalyType.DOPPLER_SHIFT_MISMATCH -> "Doppler mismatch"
-    SatelliteAnomalyType.PROPAGATION_DELAY_VARIANCE_WRONG -> "Propagation delay"
-    SatelliteAnomalyType.TIMING_ADVANCE_TOO_SMALL -> "Timing advance too small"
-    SatelliteAnomalyType.HARQ_RETRANSMISSION_TIMING_WRONG -> "HARQ timing"
-    SatelliteAnomalyType.HANDOVER_TIMING_IMPOSSIBLE -> "Handover timing"
-    SatelliteAnomalyType.MESSAGE_LATENCY_WRONG -> "Message latency"
-    SatelliteAnomalyType.ACK_TIMING_TERRESTRIAL -> "ACK timing"
-    SatelliteAnomalyType.SATELLITE_BELOW_HORIZON -> "Below horizon"
-    SatelliteAnomalyType.WRONG_ORBITAL_PLANE -> "Orbital plane"
-    SatelliteAnomalyType.PASS_DURATION_EXCEEDED -> "Pass duration"
-    SatelliteAnomalyType.ELEVATION_ANGLE_IMPOSSIBLE -> "Elevation angle"
-    SatelliteAnomalyType.TLE_POSITION_MISMATCH -> "TLE position"
-    SatelliteAnomalyType.CARRIER_FREQUENCY_DRIFT_WRONG -> "Frequency drift"
-    SatelliteAnomalyType.GNSS_NTN_TIME_CONFLICT -> "Time conflict"
-    SatelliteAnomalyType.TIME_OF_DAY_VISIBILITY_ANOMALY -> "Visibility"
-    SatelliteAnomalyType.SIGNAL_TOO_STRONG -> "Signal too strong"
-    SatelliteAnomalyType.WRONG_POLARIZATION -> "Polarization"
-    SatelliteAnomalyType.BANDWIDTH_MISMATCH -> "Bandwidth"
-    SatelliteAnomalyType.MULTIPATH_IN_CLEAR_SKY -> "Multipath"
-    SatelliteAnomalyType.SUBCARRIER_SPACING_WRONG -> "Subcarrier spacing"
-    SatelliteAnomalyType.MIB_SIB_INCONSISTENT -> "MIB / SIB"
-    SatelliteAnomalyType.PLMN_NOT_NTN_REGISTERED -> "PLMN invalid"
-    SatelliteAnomalyType.CELL_ID_FORMAT_WRONG -> "Cell ID format"
-    SatelliteAnomalyType.PAGING_CYCLE_TERRESTRIAL -> "Paging cycle"
-    SatelliteAnomalyType.DRX_TOO_SHORT -> "DRX too short"
-    SatelliteAnomalyType.RACH_PROCEDURE_WRONG -> "RACH procedure"
-    SatelliteAnomalyType.MEASUREMENT_GAP_MISSING -> "Measurement gap"
-    SatelliteAnomalyType.GNSS_ASSISTANCE_REJECTED -> "GNSS rejected"
-    SatelliteAnomalyType.ENCRYPTION_DOWNGRADE -> "Encryption downgrade"
-    SatelliteAnomalyType.IDENTITY_REQUEST_FLOOD -> "Identity flood"
-    SatelliteAnomalyType.REPLAY_ATTACK_DETECTED -> "Replay attack"
-    SatelliteAnomalyType.CERTIFICATE_MISMATCH -> "Certificate"
-    SatelliteAnomalyType.NULL_CIPHER_OFFERED -> "Null cipher"
-    SatelliteAnomalyType.AUTH_REJECT_LOOP -> "Auth reject loop"
-    SatelliteAnomalyType.SUPI_CONCEALMENT_DISABLED -> "SUPI exposed"
-    SatelliteAnomalyType.NTN_IN_FULL_TERRESTRIAL_COVERAGE -> "NTN in coverage"
-    SatelliteAnomalyType.COVERAGE_HOLE_IMPOSSIBLE -> "Coverage hole"
-    SatelliteAnomalyType.GEOFENCE_VIOLATION -> "Geofence"
-    SatelliteAnomalyType.INDOOR_SATELLITE_CONNECTION -> "Indoor connection"
-    SatelliteAnomalyType.ALTITUDE_INCOMPATIBLE -> "Altitude"
-    SatelliteAnomalyType.URBAN_CANYON_SATELLITE -> "Urban canyon"
-    SatelliteAnomalyType.GNSS_POSITION_COVERAGE_MISMATCH -> "Position mismatch"
-    SatelliteAnomalyType.SIMULTANEOUS_GNSS_JAMMING -> "GNSS jamming"
-    SatelliteAnomalyType.CELLULAR_NTN_GEOMETRY_IMPOSSIBLE -> "Cell geometry"
-    SatelliteAnomalyType.WIFI_SATELLITE_CONFLICT -> "Wi-Fi conflict"
-    SatelliteAnomalyType.NTN_CAMPING_PERSISTENT -> "Persistent camping"
-    SatelliteAnomalyType.FORCED_NTN_AFTER_CALL -> "Forced after call"
-    SatelliteAnomalyType.HANDOVER_BACK_BLOCKED -> "Handover blocked"
-    SatelliteAnomalyType.NTN_TRACKING_PATTERN -> "Tracking pattern"
-    SatelliteAnomalyType.SELECTIVE_NTN_ROUTING -> "Selective routing"
-    SatelliteAnomalyType.PEER_DEVICE_DIVERGENCE -> "Peer divergence"
-    SatelliteAnomalyType.MODEM_STATE_TRANSITION_IMPOSSIBLE -> "Modem transition"
-    SatelliteAnomalyType.CAPABILITY_ANNOUNCEMENT_WRONG -> "Capability wrong"
-    SatelliteAnomalyType.BASEBAND_FIRMWARE_TAMPERED -> "Firmware tampered"
-    SatelliteAnomalyType.ANTENNA_CONFIGURATION_WRONG -> "Antenna config"
-    SatelliteAnomalyType.POWER_CLASS_MISMATCH -> "Power class"
-    SatelliteAnomalyType.SIMULTANEOUS_BAND_CONFLICT -> "Band conflict"
-    SatelliteAnomalyType.STARLINK_ORBITAL_PARAMS_WRONG -> "Starlink parameters"
-    SatelliteAnomalyType.SKYLO_MODEM_MISSING -> "Skylo modem missing"
-    SatelliteAnomalyType.IRIDIUM_CONSTELLATION_MISMATCH -> "Iridium mismatch"
-    SatelliteAnomalyType.GLOBALSTAR_BAND_WRONG -> "Globalstar band"
-    SatelliteAnomalyType.AST_SPACEMOBILE_PREMATURE -> "AST premature"
-    SatelliteAnomalyType.PROVIDER_CAPABILITY_MISMATCH -> "Provider capability"
-    SatelliteAnomalyType.SMS_ROUTING_SUSPICIOUS -> "SMS routing"
-    SatelliteAnomalyType.DATAGRAM_SIZE_EXCEEDED -> "Datagram size"
-    SatelliteAnomalyType.STORE_FORWARD_MISSING -> "Store and forward"
-    SatelliteAnomalyType.SATELLITE_ID_REUSE -> "Satellite ID reuse"
-    SatelliteAnomalyType.SOS_REDIRECT_SUSPICIOUS -> "SOS redirect"
-    SatelliteAnomalyType.E911_LOCATION_INJECTION -> "E911 injection"
-    SatelliteAnomalyType.EMERGENCY_CALL_BLOCKED -> "Emergency blocked"
-    SatelliteAnomalyType.FAKE_EMERGENCY_ALERT -> "Fake alert"
+    SatelliteAnomalyType.NRARFCN_NTN_BAND_INVALID -> "Satellite name on terrestrial band"
+    SatelliteAnomalyType.FORCED_TO_SATELLITE -> "Forced to satellite"
 }

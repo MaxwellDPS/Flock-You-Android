@@ -588,6 +588,12 @@ private fun getComprehensiveDeviceInfoLegacy(deviceType: DeviceType): DeviceInfo
             typicalOperator = "Private individuals",
             legalFramework = "Apple added anti-stalking alerts; illegal to track without consent"
         )
+        DeviceType.APPLE_FIND_MY_DEVICE -> DeviceInfo(
+            description = "Device of Apple's Find My network that is not an AirTag: AirPods, a third-party Find My tag, or an iPhone / iPad / Mac / Watch that is offline. A third-party tag can track like an AirTag; AirPods and offline Apple devices are usually someone's own belongings. If you don't own it and see it repeatedly, check your belongings.",
+            category = "Personal Tracker",
+            surveillanceType = "Location Tracking",
+            typicalOperator = "Private individuals"
+        )
         DeviceType.TILE_TRACKER -> DeviceInfo(
             description = "Tile Bluetooth tracker. Uses Tile's network for location tracking. Check your belongings if you see this repeatedly and don't own a Tile.",
             category = "Personal Tracker",
@@ -756,17 +762,16 @@ private fun getComprehensiveDeviceInfoLegacy(deviceType: DeviceType): DeviceInfo
 
         // Ultrasonic
         DeviceType.ULTRASONIC_BEACON -> DeviceInfo(
-            description = "Ultrasonic tracking beacon detected. Uses inaudible sound (18-22 kHz) to track users across devices. " +
-                "Detection analysis includes: amplitude fingerprinting (steady vs pulsing vs modulated patterns), " +
-                "source attribution against known beacon types (SilverPush, Alphonso, Signal360, LISNR, Shopkick), " +
-                "cross-location correlation to detect beacons following the user across multiple locations, " +
-                "signal-to-noise ratio analysis, and tracking likelihood scoring (0-100%). Key indicators: " +
-                "same frequency/amplitude profile detected at multiple distinct locations, pulsing amplitude " +
-                "patterns matching known ad-tech signatures, and persistence score indicating dedicated tracking. " +
-                "Often used for advertising attribution and cross-device identity resolution.",
+            description = "Near-ultrasonic carrier detected: an inaudible tone (about 17.5-22 kHz) above the noise floor. Such tones are used as audio beacons that apps with microphone access can pick up, and they are also produced by ordinary electronics. The detector measures frequency, level above the noise floor, on-time, duty cycle and on/off timing, whether several tones alternate, sweep or sound together, and whether the same carrier is heard at several separate places. It does not decode the signal and cannot identify who emits it.",
             category = "Cross-Device Tracking",
             surveillanceType = "Ultrasonic Tracking",
             legalFramework = "FTC has taken action against undisclosed tracking"
+        )
+
+        DeviceType.ULTRASONIC_JAMMER -> DeviceInfo(
+            description = "Possible ultrasonic microphone jammer: strong energy filling the very top of the microphone's range (22-24 kHz at 48 kHz capture) in several scans, well above the band below it. A recording blocker leaves this pattern when part of its output falls inside what the phone captures; steady added noise in the audible range at the same time corroborates it. The source is not identified: any strong emitter filling that band reads the same, and an emitter wholly above 24 kHz is not seen at all.",
+            category = "Audio Interference",
+            surveillanceType = "Recording Denial"
         )
 
         // Satellite
@@ -1228,7 +1233,7 @@ internal fun detectAnomalies(detections: List<Detection>): List<String> {
     }
 
     val trackers = recentDetections.filter {
-        it.deviceType in listOf(DeviceType.AIRTAG, DeviceType.TILE_TRACKER, DeviceType.SAMSUNG_SMARTTAG)
+        it.deviceType in listOf(DeviceType.AIRTAG, DeviceType.APPLE_FIND_MY_DEVICE, DeviceType.TILE_TRACKER, DeviceType.SAMSUNG_SMARTTAG)
     }
     if (trackers.size > 1) {
         anomalies.add("Multiple personal trackers detected - possible tracking attempt")

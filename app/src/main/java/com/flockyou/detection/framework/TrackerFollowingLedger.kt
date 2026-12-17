@@ -172,7 +172,75 @@ class TrackerFollowingLedger(
         byMac.entries.removeIf { it.value in dead }
     }
 
+    /**
+     * The user's retention period: drop every sighting before [cutoff], including the newest
+     * counted place that [prune] keeps past the age limit, and every address last heard before
+     * it. Devices left without a sighting are forgotten. Unlike the age limit this keeps
+     * nothing older than the cutoff: what the retention period promises is gone.
+     */
+    fun pruneOlderThan(cutoff: Long) = synchronized(lock) {
+        byMac.values.toSet().forEach { device ->
+            device.sightings.removeAll { it.timestamp < cutoff }
+            // Older addresses of the device that were last heard before the cutoff; the
+            // newest stays while the device has sightings (it is the one being heard)
+            val stale = device.chain.dropLast(1).filter { it.lastSeen < cutoff }
+            if (stale.isNotEmpty()) {
+                device.chain.removeAll(stale)
+                stale.forEach { byMac.remove(it.mac) }
+            }
+        }
+        byMac.entries.removeIf { it.value.sightings.isEmpty() }
+    }
+
     fun clear() = synchronized(lock) { byMac.clear() }
+
+    /**
+     * One [record] call, as it has to be given again to rebuild the ledger: what is stored for
+     * a sighting so the history survives a restart of the scanning process.
+     */
+    data class SightingRecord(
+        val mac: String,
+        val type: String,
+        val family: String,
+        val rssi: Int,
+        val latitude: Double?,
+        val longitude: Double?,
+        val timestamp: Long,
+        val accuracyMeters: Float? = null,
+        val lastMotionAt: Long? = null
+    )
+
+    /** Every retained sighting as the [SightingRecord] that produced it, oldest first. */
+    fun records(): List<SightingRecord> = synchronized(lock) {
+        byMac.values.toSet().flatMap { device ->
+            device.sightings.map {
+                SightingRecord(it.mac, device.type, device.family, it.rssi, it.latitude, it.longitude,
+                    it.timestamp, it.accuracyMeters, it.lastMotionAt)
+            }
+        }.sortedBy { it.timestamp }
+    }
+
+    /**
+     * Rebuild the ledger from [stored] records (plus whatever it already holds). The ledger's
+     * state is a function of its [record] calls in time order: hand-over links, splits and
+     * place counts are derived again by replaying them, so no device key or link has to be
+     * stored. Records older than the age limit at [now] are ignored.
+     *
+     * @return the number of sightings replayed
+     */
+    fun restore(stored: List<SightingRecord>, now: Long): Int = synchronized(lock) {
+        val cutoff = now - maxAgeMs
+        val merged = (records() + stored.map { it.copy(mac = it.mac.trim().uppercase()) })
+            .filter { it.timestamp >= cutoff }
+            .distinctBy { Triple(it.mac, it.timestamp, it.rssi) }
+            .sortedBy { it.timestamp }
+        byMac.clear()
+        merged.forEach {
+            record(it.mac, it.type, it.family, it.rssi, it.latitude, it.longitude, it.timestamp,
+                it.accuracyMeters, it.lastMotionAt)
+        }
+        merged.size
+    }
 
     // ---------------------------------------------------------------- internals
 
@@ -285,7 +353,7 @@ class TrackerFollowingLedger(
         /** Largest RSSI jump across a hand-over (same tag, same place, seconds apart). */
         const val DEFAULT_HANDOVER_MAX_RSSI_DELTA_DB = 12
         const val DEFAULT_MAX_AGE_MS = 24 * 60 * 60 * 1000L
-        /** Same as BleDetectionHandler.TRACKER_PRESENCE_GAP_MS. */
+        /** Silence after which a tracker's "continuous presence" starts again. */
         const val DEFAULT_PRESENCE_GAP_MS = 20 * 60 * 1000L
         const val DEFAULT_MAX_SIGHTINGS = 2_000
     }
@@ -311,7 +379,7 @@ class TrackerFollowingLedger(
 object DistinctPlaces {
     /** Same as BleDetectionHandler.SAME_LOCATION_RADIUS_METERS. */
     const val DEFAULT_RADIUS_METERS = 50.0
-    /** Same as BleDetectionHandler.MIN_TIME_BETWEEN_LOCATIONS_MINUTES (5 min). */
+    /** Least time between two counted places (5 min). */
     const val DEFAULT_MIN_INTERVAL_MS = 5 * 60 * 1000L
 
     private const val EARTH_RADIUS_METERS = 6371000.0

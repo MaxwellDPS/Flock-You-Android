@@ -9,6 +9,7 @@
  */
 
 #include "subghz_internal.h"
+#include "subghz_identity.h"
 #include "protocols/flock_subghz_decoders.h"
 
 // ============================================================================
@@ -210,6 +211,20 @@ void subghz_decoder_check_jamming(SubGhzScanner* scanner) {
         scanner->decode_in_progress = true;
     }
 
+    // --- Noise floor of this visit ---
+    // The lowest reading of the visit. The first sample after a retune is
+    // skipped (the AGC may still be settling), and -128 is "no reading".
+    if (rssi > -128) {
+        if (!scanner->visit_settled) {
+            scanner->visit_settled = true;
+        } else {
+            if (scanner->visit_samples == 0 || rssi < scanner->visit_floor_dbm) {
+                scanner->visit_floor_dbm = rssi;
+            }
+            if (scanner->visit_samples < UINT8_MAX) scanner->visit_samples++;
+        }
+    }
+
     // --- Jamming ---
     // Not while an activity profile is measuring: a continuous strong carrier
     // is what such a profile looks for, and it must not hold the hop either.
@@ -254,8 +269,26 @@ void subghz_decoder_check_jamming(SubGhzScanner* scanner) {
 
     // Callback outside the mutex (it takes the scheduler's and the app's locks)
     if (report && callback) {
-        callback(&detection, SubGhzSignalJamming, callback_context);
+        callback(&detection, SubGhzSignalJamming, NULL, callback_context);
     }
+}
+
+bool subghz_scanner_get_visit_floor(SubGhzScanner* scanner, FlockSubGhzFloor* out) {
+    if (!scanner || !out || !scanner->running) return false;
+
+    bool valid = false;
+    furi_mutex_acquire(scanner->mutex, FuriWaitForever);
+    if (scanner->visit_samples > 0 && !scanner->listener_active && !scanner->activity &&
+        !scanner->custom_preset_data) {
+        out->frequency = scanner->current_frequency;
+        out->floor_dbm = scanner->visit_floor_dbm;
+        out->samples = scanner->visit_samples;
+        out->decodes = scanner->visit_decodes;
+        out->preset = (uint8_t)scanner->current_preset;
+        valid = true;
+    }
+    furi_mutex_release(scanner->mutex);
+    return valid;
 }
 
 bool subghz_scanner_hop_hold_requested(SubGhzScanner* scanner) {
@@ -286,6 +319,47 @@ void subghz_decoder_reset_signal_state(SubGhzScanner* scanner) {
     scanner->decode_in_progress = false;
     scanner->decode_start_time = 0;
     scanner->decode_defer_exhausted = false;
+
+    scanner->visit_floor_dbm = 0;
+    scanner->visit_samples = 0;
+    scanner->visit_decodes = 0;
+    scanner->visit_settled = false;
+}
+
+// ============================================================================
+// Transmitter identity
+// ============================================================================
+
+// Static or rolling code, for subghz_identity_compute(): from the id table
+// first (the SDK marks some rolling-code decoders "static"), then from the
+// decoder's own type. A pager has no transmitter identity at all: its text
+// carries the address of the receiver being called.
+static bool identity_code_kind(
+    const SubGhzProtocol* protocol,
+    SubGhzProtocolId protocol_id,
+    SubGhzIdentityCodeKind* kind) {
+    if (protocol && (protocol->flag & FLOCK_SUBGHZ_FLAG_POCSAG)) return false;
+
+    switch (protocol_id) {
+    case SubGhzProtoKeeloq:
+    case SubGhzProtoNiceFlorS:
+    case SubGhzProtoFaacSlh:
+    case SubGhzProtoSecuritPlus:
+    case SubGhzProtoCameTwee:
+        *kind = SubGhzIdentityCodeRolling;
+        return true;
+    default:
+        break;
+    }
+
+    if (protocol && protocol->type == SubGhzProtocolTypeDynamic) {
+        *kind = SubGhzIdentityCodeRolling;
+    } else if (protocol && protocol->type == SubGhzProtocolTypeStatic) {
+        *kind = SubGhzIdentityCodeStatic;
+    } else {
+        *kind = SubGhzIdentityCodeUnknown;
+    }
+    return true;
 }
 
 // ============================================================================
@@ -354,6 +428,26 @@ static bool signal_repeats_by_design(const SubGhzProtocol* protocol) {
 }
 
 // ============================================================================
+// Modulation of the active receiver preset
+// ============================================================================
+
+// A profile's custom register table (custom_preset_data) is not one of the
+// four presets, so its modulation is not known here.
+static uint8_t subghz_decoder_preset_modulation(const SubGhzScanner* scanner) {
+    if (scanner->custom_preset_data) return ModulationUnknown;
+    switch (scanner->current_preset) {
+    case SubGhzPresetOok650:
+    case SubGhzPresetOok270:
+        return ModulationOOK;
+    case SubGhzPreset2FSKDev238:
+    case SubGhzPreset2FSKDev476:
+        return ModulationFSK;
+    default:
+        return ModulationUnknown;
+    }
+}
+
+// ============================================================================
 // Receiver Callback - called when protocol is decoded
 // ============================================================================
 
@@ -381,10 +475,13 @@ void subghz_decoder_receiver_callback(
 
     // Create detection
     SubGhzProtocolId protocol_id = subghz_decoder_identify_protocol(name);
+    // modulation: that of the receiver preset the frame was decoded with (a
+    // decoder only produces a frame from the demodulator that is running).
+    // duration_ms and bandwidth are not measured for a decoded frame: 0.
     FlockSubGhzDetection detection = {
         .frequency = scanner->current_frequency,
         .rssi = rssi,
-        .modulation = ModulationUnknown,
+        .modulation = subghz_decoder_preset_modulation(scanner),
         .duration_ms = 0,
         .bandwidth = 0,
         .protocol_id = protocol_id,
@@ -414,7 +511,28 @@ void subghz_decoder_receiver_callback(
     bool forward_text = scanner->forward_all_text ||
                         classify_signal_type(protocol, protocol_id) != SubGhzSignalRemote;
 
+    // Stable identity of the transmitter: a hash of the decoder name and the
+    // part of the frame that does not change between transmissions. Computed
+    // here because a remote's text never leaves the Flipper (see below); only
+    // the hash is sent.
+    FlockSubGhzIdentity identity = {0};
+    SubGhzIdentityCodeKind code_kind = SubGhzIdentityCodeUnknown;
+    if (name && identity_code_kind(protocol, protocol_id, &code_kind)) {
+        SubGhzIdentity computed;
+        if (subghz_identity_compute(
+                name, furi_string_get_cstr(protocol_data), code_kind, &computed)) {
+            identity.flags = computed.flags;
+            identity.hash = computed.hash;
+        } else if (code_kind == SubGhzIdentityCodeRolling) {
+            // No stable part to hash, but the phone still needs to know the
+            // code rolls: a repeated rolling code is a replay, a repeated
+            // fixed code is normal use. Flag only, no PRESENT bit, hash 0.
+            identity.flags = SUBGHZ_IDENTITY_FLAG_ROLLING;
+        }
+    }
+
     scanner->detection_count++;
+    if (scanner->visit_decodes < UINT8_MAX) scanner->visit_decodes++;
 
     // Mark decode as complete - we successfully decoded a signal
     // This allows frequency hopping to proceed
@@ -437,7 +555,7 @@ void subghz_decoder_receiver_callback(
 
     // Now invoke callback outside of mutex protection
     if (callback) {
-        callback(&detection, signal_type, callback_context);
+        callback(&detection, signal_type, identity.flags ? &identity : NULL, callback_context);
     }
 
     // Pass the decoder's text on for sensor-type and unclassified protocols

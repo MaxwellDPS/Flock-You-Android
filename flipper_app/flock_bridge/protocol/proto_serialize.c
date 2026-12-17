@@ -67,6 +67,7 @@ size_t flock_protocol_serialize_wifi_result(
 // Sub-GHz Serialization
 // ============================================================================
 
+// Never sent by the firmware, and without a signal-type tail: see flock_protocol.h.
 size_t flock_protocol_serialize_subghz_result(
     const FlockSubGhzScanResult* result,
     uint8_t* buffer,
@@ -134,6 +135,37 @@ size_t flock_protocol_serialize_subghz_status(
 
     write_header(buffer, FlockMsgTypeSubGhzScanStatus, payload_size);
     memcpy(buffer + HEADER_SIZE, status, payload_size);
+
+    return total_size;
+}
+
+size_t flock_protocol_serialize_subghz_status_with_floor(
+    const FlockSubGhzScanStatus* status,
+    const FlockSubGhzFloor* floor,
+    uint8_t* buffer,
+    size_t buffer_size) {
+
+    if (!floor) return flock_protocol_serialize_subghz_status(status, buffer, buffer_size);
+    if (!status || !buffer) return 0;
+
+    size_t payload_size = sizeof(FlockSubGhzScanStatus) + FLOCK_SUBGHZ_FLOOR_TAIL_SIZE;
+    size_t total_size = HEADER_SIZE + payload_size;
+
+    if (buffer_size < total_size) return 0;
+
+    write_header(buffer, FlockMsgTypeSubGhzScanStatus, (uint16_t)payload_size);
+    memcpy(buffer + HEADER_SIZE, status, sizeof(FlockSubGhzScanStatus));
+
+    uint8_t* p = buffer + HEADER_SIZE + sizeof(FlockSubGhzScanStatus);
+    *p++ = FLOCK_SUBGHZ_FLOOR_TAIL_VERSION;
+    *p++ = (uint8_t)(floor->frequency & 0xFF);
+    *p++ = (uint8_t)((floor->frequency >> 8) & 0xFF);
+    *p++ = (uint8_t)((floor->frequency >> 16) & 0xFF);
+    *p++ = (uint8_t)((floor->frequency >> 24) & 0xFF);
+    *p++ = (uint8_t)floor->floor_dbm;
+    *p++ = floor->samples;
+    *p++ = floor->decodes;
+    *p++ = floor->preset;
 
     return total_size;
 }
@@ -379,13 +411,22 @@ size_t flock_protocol_create_error(
 size_t flock_protocol_serialize_single_subghz(
     uint32_t timestamp,
     const FlockSubGhzDetection* detection,
+    uint8_t signal_type,
+    const FlockSubGhzIdentity* identity,
     uint8_t* buffer,
     size_t buffer_size) {
 
     if (!detection || !buffer) return 0;
 
+    // Identity tail when any flag is set: an identity (flag bit 0 = present),
+    // or only the rolling-code flag of a frame with no stable part
+    bool with_identity = identity && identity->flags != 0;
+
     // Payload: timestamp(4) + freq_start(4) + freq_end(4) + count(1) + detection
-    size_t payload_size = 13 + sizeof(FlockSubGhzDetection);
+    //          + signal-type tail (1 byte per detection, see flock_protocol.h)
+    //          + identity tail (optional)
+    size_t payload_size = 13 + sizeof(FlockSubGhzDetection) + 1 +
+                          (with_identity ? FLOCK_SUBGHZ_IDENTITY_TAIL_SIZE : 0);
     size_t total_size = HEADER_SIZE + payload_size;
 
     if (buffer_size < total_size) return 0;
@@ -417,6 +458,19 @@ size_t flock_protocol_serialize_single_subghz(
 
     // Copy the single detection
     memcpy(p, detection, sizeof(FlockSubGhzDetection));
+    p += sizeof(FlockSubGhzDetection);
+
+    // Signal-type tail
+    *p++ = signal_type;
+
+    // Identity tail
+    if (with_identity) {
+        *p++ = FLOCK_SUBGHZ_IDENTITY_TAIL_VERSION;
+        *p++ = identity->flags;
+        for (uint8_t i = 0; i < 8; i++) {
+            *p++ = (uint8_t)((identity->hash >> (8 * i)) & 0xFF);
+        }
+    }
 
     return total_size;
 }

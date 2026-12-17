@@ -268,6 +268,13 @@
         </receiver>
 
         <!-- JobService for backup service restart (survives Doze mode) -->
+        <!-- Main process. Bound by the scanning service while it scans, so the Flipper Zero
+             link outlives the app's screens (scanner/flipper/FlipperLinkService.kt). -->
+        <service
+            android:name=".scanner.flipper.FlipperLinkService"
+            android:enabled="true"
+            android:exported="false" />
+
         <service
             android:name=".service.ServiceRestartJobService"
             android:enabled="true"

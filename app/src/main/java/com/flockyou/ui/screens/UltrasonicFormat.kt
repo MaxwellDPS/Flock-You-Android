@@ -2,8 +2,6 @@ package com.flockyou.ui.screens
 
 import androidx.compose.runtime.Immutable
 import com.flockyou.data.model.ThreatLevel
-import com.flockyou.detection.framework.TrackerDatabase
-import com.flockyou.detection.framework.UltrasonicTrackerSignature
 import com.flockyou.service.UltrasonicDetector
 import com.flockyou.ui.components.StatusTone
 import com.flockyou.ui.components.UiTimeFormat
@@ -43,8 +41,10 @@ internal fun ultrasonicDateTime(epochMillis: Long): String? =
 /** The monitor state line of the hero card. [serviceScanning] is the scanning service state. */
 internal fun ultrasonicMonitorStateText(status: UltrasonicDetector.UltrasonicStatus?, serviceScanning: Boolean): String =
     when {
-        status?.ultrasonicActivityDetected == true -> "Tracking beacons detected"
-        status?.isScanning == true -> "Scanning for beacons..."
+        // The last scan got no usable audio: say so rather than "scanning"
+        status?.captureHealthy == false && serviceScanning -> "Microphone is not delivering audio"
+        status?.ultrasonicActivityDetected == true -> "Near-ultrasonic signal heard"
+        status?.isScanning == true -> "Listening for near-ultrasonic signals..."
         serviceScanning -> "Waiting for next scan..."
         else -> "Not scanning"
     }
@@ -56,34 +56,19 @@ internal fun ultrasonicThreatTone(level: ThreatLevel): StatusTone = when {
     else -> StatusTone.ACTIVE
 }
 
-/** Tone of a beacon's "possible source" text (same buckets the old beacon card coloured). */
+/**
+ * Tone of a carrier's measured signal label. A signal with several tones (alternating, swept,
+ * simultaneous) is the form that carries data, so it warns; a plain tone is informational.
+ */
 internal fun ultrasonicSourceTone(possibleSource: String): StatusTone = when {
-    possibleSource.contains("SilverPush") || possibleSource.contains("Alphonso") -> StatusTone.ERROR
-    possibleSource.contains("Cross-Device") -> StatusTone.ERROR
-    possibleSource.contains("Retail") -> StatusTone.WARNING
-    possibleSource.contains("Advertising") -> StatusTone.WARNING
+    possibleSource.contains("tones", ignoreCase = true) -> StatusTone.WARNING
+    possibleSource.contains("Swept", ignoreCase = true) -> StatusTone.WARNING
     else -> StatusTone.INFO
 }
 
-/** Plain-language "where it was heard" line for a beacon, or null when nothing is known. */
-internal fun ultrasonicLocationSummary(seenAtHome: Boolean, otherLocations: Int): String? {
-    val parts = buildList {
-        if (seenAtHome) add("Heard at home")
-        if (otherLocations > 0) add("$otherLocations other location${if (otherLocations == 1) "" else "s"}")
-    }
-    return parts.takeIf { it.isNotEmpty() }?.joinToString(" · ")
-}
-
-/** Known beacon frequency reference table (static). */
-internal val KNOWN_ULTRASONIC_FREQUENCIES: List<Pair<String, String>> = listOf(
-    "18.0 kHz" to "SilverPush (Primary)",
-    "18.5 kHz" to "Alphonso (TV Tracking)",
-    "19.0 kHz" to "Advertising Beacon",
-    "19.5 kHz" to "Retail Tracking",
-    "20.0 kHz" to "Cross-Device Tracking",
-    "20.5 kHz" to "Location Beacon",
-    "21.0 kHz" to "Premium Ad Tracking"
-)
+/** Plain-language "where it was heard" line for a carrier, or null when it was heard at one place only. */
+internal fun ultrasonicLocationSummary(separatePlaces: Int): String? =
+    if (separatePlaces >= 2) "Heard at $separatePlaces separate places" else null
 
 /** Edges of the "Last 10 minutes" spectrum card, in Hz (the detector's 18–22 kHz beacon range). */
 internal const val ULTRASONIC_SPECTRUM_LOW_HZ = 18_000
@@ -141,10 +126,9 @@ internal fun formatDbfs(db: Double): String = String.format(Locale.US, "%.1f dBF
 /**
  * A beacon row as the Beacons heard list draws it, worked out off the main thread.
  *
- * @param title what the beacon probably is: the latest matching anomaly's type, else the known signature, else
- *   the detector's possible source
- * @param severity latest matching anomaly's severity, else the known signature's threat level, else null (not
- *   scored: no badge)
+ * @param title the latest matching anomaly's type, else the detector's measured signal label
+ * @param severity latest matching anomaly's severity, else null (not scored: no badge)
+ * @param separatePlaces separate places the carrier was heard at (fixes 100 m or more apart)
  * @param anomaly the newest anomaly at this beacon's frequency (within the match tolerance), if any
  */
 @Immutable
@@ -152,7 +136,7 @@ internal data class UltrasonicBeaconRow(
     val beacon: UltrasonicDetector.BeaconDetection,
     val title: String,
     val severity: ThreatLevel?,
-    val signature: UltrasonicTrackerSignature?,
+    val separatePlaces: Int,
     val anomaly: UltrasonicDetector.UltrasonicAnomaly?
 )
 
@@ -162,9 +146,6 @@ internal data class UltrasonicBeaconRow(
  * @param beacons one row per frequency, oldest first, so rows do not jump as amplitudes change.
  * @param anomalies one row per id, newest first.
  * @param events one row per id, newest first; only the last 24 h unless built for advanced mode.
- * @param signatures known tracker signature per beacon frequency (null = no match).
- * @param matchedSignatureCount beacons with a known signature.
- * @param unmatchedFrequencies beacon frequencies (Hz) without a known signature.
  * @param beaconRows one display row per beacon, in [beacons] order.
  * @param spectrum the bars of the "Last 10 minutes" card, low to high frequency.
  * @param spectrumHeardHz frequencies (Hz) drawn as heard on the spectrum card, for its description.
@@ -174,9 +155,6 @@ internal data class UltrasonicLists(
     val beacons: List<UltrasonicDetector.BeaconDetection> = emptyList(),
     val anomalies: List<UltrasonicDetector.UltrasonicAnomaly> = emptyList(),
     val events: List<UltrasonicDetector.UltrasonicEvent> = emptyList(),
-    val signatures: Map<Int, UltrasonicTrackerSignature?> = emptyMap(),
-    val matchedSignatureCount: Int = 0,
-    val unmatchedFrequencies: List<Int> = emptyList(),
     val beaconRows: List<UltrasonicBeaconRow> = emptyList(),
     val spectrum: List<UltrasonicSpectrumBar> =
         List(ULTRASONIC_SPECTRUM_BUCKETS) { UltrasonicSpectrumBar(ULTRASONIC_SPECTRUM_IDLE_FRACTION, heard = false) },
@@ -198,30 +176,29 @@ internal fun orderUltrasonicLists(
     noiseFloorDb: Double? = null
 ): UltrasonicLists {
     val orderedBeacons = beacons
-        .distinctBy { it.frequency }
+        // By track id: two emitters with different fingerprints can share a frequency
+        .distinctBy { it.trackId.ifEmpty { it.frequency.toString() } }
         .sortedWith(compareBy({ it.firstDetected }, { it.frequency }))
     val orderedAnomalies = anomalies.distinctBy { it.id }.sortedByDescending { it.timestamp }
     val orderedEvents = events
         .distinctBy { it.id }
         .filter { allEvents || it.timestamp >= now - DAY_MS }
         .sortedByDescending { it.timestamp }
-    val signatures = orderedBeacons.associate { beacon ->
-        beacon.frequency to TrackerDatabase.findUltrasonicByFrequency(
-            beacon.frequency,
-            UltrasonicDetector.FREQUENCY_TOLERANCE
-        )
-    }
     val beaconRows = orderedBeacons.map { beacon ->
-        val signature = signatures[beacon.frequency]
-        val anomaly = orderedAnomalies.firstOrNull { a ->
-            val f = a.frequency
-            f != null && kotlin.math.abs(f - beacon.frequency) <= UltrasonicDetector.FREQUENCY_TOLERANCE
-        }
+        // An anomaly belongs to the carrier it was reported for (same row key); one without
+        // a key is matched by frequency
+        val rowKey = com.flockyou.service.UltrasonicBeaconLogic.rowKey(beacon)
+        val anomaly = orderedAnomalies.firstOrNull { it.rowKey == rowKey }
+            ?: orderedAnomalies.firstOrNull { a ->
+                val f = a.frequency
+                a.rowKey == null && f != null &&
+                    kotlin.math.abs(f - beacon.frequency) <= UltrasonicDetector.FREQUENCY_TOLERANCE
+            }
         UltrasonicBeaconRow(
             beacon = beacon,
-            title = anomaly?.type?.displayName ?: signature?.name ?: beacon.possibleSource,
-            severity = anomaly?.severity ?: signature?.threatLevel,
-            signature = signature,
+            title = anomaly?.type?.displayName ?: beacon.possibleSource,
+            severity = anomaly?.severity,
+            separatePlaces = com.flockyou.service.UltrasonicBeaconLogic.distinctLocations(beacon.locationHistory),
             anomaly = anomaly
         )
     }
@@ -240,9 +217,6 @@ internal fun orderUltrasonicLists(
         spectrumHeardHz = recent.map { it.frequency },
         beacons = orderedBeacons,
         anomalies = orderedAnomalies,
-        events = orderedEvents,
-        signatures = signatures,
-        matchedSignatureCount = signatures.values.count { it != null },
-        unmatchedFrequencies = signatures.filterValues { it == null }.keys.toList()
+        events = orderedEvents
     )
 }

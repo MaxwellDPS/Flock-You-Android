@@ -237,9 +237,14 @@ object DescriptionGenerator {
                 dataCollection = "Does not collect data, but denies GPS service to devices in range"
             )
             DeviceType.ULTRASONIC_BEACON -> DeviceInfoForDescription(
-                summary = "Ultrasonic tracking beacon",
-                purpose = "Emits inaudible sound (18-22 kHz) to track users across devices for advertising attribution",
-                dataCollection = "Cross-device identity linking, app usage correlation, physical location presence"
+                summary = "Near-ultrasonic carrier (inaudible tone, source not identified)",
+                purpose = "Inaudible tones around 18-22 kHz are used as audio beacons that listening apps can pick up; ordinary electronics also produce them",
+                dataCollection = "A beacon lets a listening app learn that the device was near the emitter; this app cannot tell whether any app listened"
+            )
+            DeviceType.ULTRASONIC_JAMMER -> DeviceInfoForDescription(
+                summary = "Possible ultrasonic microphone jammer (source not identified)",
+                purpose = "Recording blockers emit strong ultrasound that microphones turn into noise, so nearby recordings and calls are degraded",
+                dataCollection = "Collects nothing; it interferes with microphones nearby, including this phone's"
             )
             DeviceType.RING_DOORBELL -> DeviceInfoForDescription(
                 summary = "Amazon Ring smart doorbell/camera",
@@ -255,6 +260,11 @@ object DescriptionGenerator {
                 summary = "Apple AirTag Bluetooth tracker",
                 purpose = "Item tracker using Apple's Find My network of billions of devices",
                 dataCollection = "Precise location tracking through crowdsourced Bluetooth detection"
+            )
+            DeviceType.APPLE_FIND_MY_DEVICE -> DeviceInfoForDescription(
+                summary = "Apple Find My network device that is not an AirTag (AirPods, a third-party Find My tag or an offline Apple device)",
+                purpose = "Reports its location through Apple's Find My network; a third-party tag can be used as a tracker",
+                dataCollection = "Location of the device through crowdsourced Bluetooth detection"
             )
             DeviceType.ROGUE_AP -> DeviceInfoForDescription(
                 summary = "Suspicious or rogue WiFi access point",
@@ -288,13 +298,13 @@ object DescriptionGenerator {
             is EnrichedDetectorData.Cellular -> {
                 val analysis = enrichedData.analysis
                 if (analysis.encryptionDowngraded) {
-                    indicators.add("Encryption downgrade detected: ${analysis.encryptionDowngradeChain.joinToString(" -> ")}")
+                    indicators.add("Radio generation downgrade (cipher not measured): ${analysis.encryptionDowngradeChain.joinToString(" -> ")}")
                 }
                 if (analysis.impossibleSpeed) {
                     indicators.add("Impossible tower movement detected (suggests fake cell tower)")
                 }
                 if (analysis.downgradeWithSignalSpike) {
-                    indicators.add("Classic IMSI catcher signature: encryption downgrade with signal spike")
+                    indicators.add("Classic IMSI catcher signature: downgrade to an older radio generation with signal spike")
                 }
                 if (analysis.cellTrustScore < 30) {
                     indicators.add("Unfamiliar cell tower (trust score: ${analysis.cellTrustScore}%)")
@@ -315,15 +325,16 @@ object DescriptionGenerator {
             is EnrichedDetectorData.Ultrasonic -> {
                 val analysis = enrichedData.analysis
                 if (analysis.followingUser) {
-                    indicators.add("Same beacon detected at ${analysis.locationsDetected} different locations you visited")
+                    indicators.add("Same carrier heard at ${analysis.locationsDetected} separate places you visited")
                 }
-                indicators.add("Frequency: ${analysis.frequencyHz} Hz matches ${analysis.matchedSource.displayName} signature")
+                indicators.add(analysis.probableSourceDescription.ifEmpty { "Near-ultrasonic carrier at ${analysis.frequencyHz} Hz" })
+                analysis.modulationPatternType?.let { indicators.add("Modulation seen: $it") }
             }
             is EnrichedDetectorData.WifiFollowing -> {
                 val analysis = enrichedData.analysis
                 indicators.add("Network seen ${CopyText.count(analysis.sightingCount, "time")} at ${CopyText.count(analysis.distinctLocations, "location")}")
-                if (analysis.leadsUser) {
-                    indicators.add("SUSPICIOUS: Network appears at locations BEFORE you arrive")
+                if (analysis.reappearedElsewhere) {
+                    indicators.add("Network was lost and then heard again at a different place")
                 }
                 if (analysis.vehicleMounted) {
                     indicators.add("Movement pattern suggests vehicle-mounted device")
@@ -419,7 +430,7 @@ object DescriptionGenerator {
             is EnrichedDetectorData.Ultrasonic -> {
                 val analysis = enrichedData.analysis
                 confidence = analysis.trackingLikelihood.toInt()
-                reasons.add("Tracking likelihood: ${analysis.trackingLikelihood.toInt()}%")
+                reasons.add("Beacon likelihood from measured traits: ${analysis.trackingLikelihood.toInt()}%")
             }
             is EnrichedDetectorData.RfEnvironment -> {
                 confidence = enrichedData.rfThreatScore
@@ -497,7 +508,9 @@ object DescriptionGenerator {
             DetectionProtocol.WIFI -> {
                 if (mode is PrivilegeMode.Sideload) {
                     when (detection.detectionMethod) {
-                        DetectionMethod.WIFI_DEAUTH_ATTACK, DetectionMethod.WIFI_KARMA_ATTACK -> {
+                        // Deauth and karma detections come from received frames (external
+                        // monitor-mode board); only the disconnect count is an inference.
+                        DetectionMethod.WIFI_FORCED_DISCONNECT -> {
                             adjusted -= 10
                             reasons.add("Heuristic only (no 802.11 monitor mode)")
                         }
@@ -556,10 +569,10 @@ object DescriptionGenerator {
             is EnrichedDetectorData.Ultrasonic -> {
                 val analysis = enrichedData.analysis
                 if (analysis.isLikelyAmbientNoise) {
-                    reasons.add("Ambient ultrasonic noise (electronics, HVAC, etc.)")
+                    reasons.add("Wideband energy without a distinct tone (typical of noise)")
                 }
                 if (analysis.isLikelyDeviceArtifact) {
-                    reasons.add("Audio artifact from your device's hardware")
+                    reasons.add("Steady unmodulated tone, as ordinary electronics also produce")
                 }
                 reasons.addAll(analysis.fpIndicators)
             }
@@ -707,7 +720,7 @@ object DescriptionGenerator {
             DeviceType.RING_DOORBELL -> listOf(
                 "Ring & Police Partnerships: eff.org/deeplinks/2019/08/five-concerns-about-amazon-rings-deals-police"
             )
-            DeviceType.AIRTAG, DeviceType.TILE_TRACKER, DeviceType.SAMSUNG_SMARTTAG -> listOf(
+            DeviceType.AIRTAG, DeviceType.APPLE_FIND_MY_DEVICE, DeviceType.TILE_TRACKER, DeviceType.SAMSUNG_SMARTTAG -> listOf(
                 "Apple AirTag Safety: support.apple.com/en-us/HT212227"
             )
             else -> emptyList()
@@ -749,6 +762,10 @@ object DescriptionGenerator {
             DeviceType.AIRTAG ->
                 "An Apple AirTag tracker was detected. If this isn't yours, someone might be tracking your location. " +
                 "Check your belongings and car for a small round device."
+            DeviceType.APPLE_FIND_MY_DEVICE ->
+                "A device on Apple's Find My network was detected: AirPods, a Find My tag made by another " +
+                "company, or an iPhone, iPad, Mac or Watch that is offline. The name above says which kind its " +
+                "advertisement gives. A tag that isn't yours can be used to track your location; check your belongings."
             else ->
                 "A ${deviceType.displayName} was detected. ${detection.detectionMethod.description}"
         }
@@ -774,8 +791,8 @@ object DescriptionGenerator {
                 val a = enrichedData.analysis
                 details.appendLine("\n=== Cellular Analysis ===")
                 details.appendLine("IMSI Catcher Score: ${a.imsiCatcherScore}%")
-                details.appendLine("Encryption Chain: ${a.encryptionDowngradeChain.joinToString(" -> ")}")
-                details.appendLine("Current Encryption: ${a.currentEncryption.displayName}")
+                details.appendLine("Radio Generation Chain: ${a.encryptionDowngradeChain.joinToString(" -> ")}")
+                details.appendLine("Radio Generation: ${a.currentEncryption.displayName} (cipher not measured)")
                 details.appendLine("Cell Trust Score: ${a.cellTrustScore}%")
                 details.appendLine("Movement: ${a.movementType.displayName} (${String.format("%.1f", a.speedKmh)} km/h)")
                 details.appendLine("False Positive Likelihood: ${String.format("%.0f", a.falsePositiveLikelihood)}%")
@@ -794,9 +811,10 @@ object DescriptionGenerator {
                 val a = enrichedData.analysis
                 details.appendLine("\n=== Ultrasonic Analysis ===")
                 details.appendLine("Frequency: ${a.frequencyHz} Hz")
-                details.appendLine("Matched Source: ${a.matchedSource.displayName}")
-                details.appendLine("Source Category: ${a.sourceCategory.displayName}")
-                details.appendLine("Tracking Likelihood: ${String.format("%.0f", a.trackingLikelihood)}%")
+                details.appendLine("Signal: ${a.signalType.displayName} (source not identified)")
+                details.appendLine("Measured on-time: ${a.measuredActiveMs} ms, duty cycle ${String.format("%.0f", a.dutyCycle * 100)}%")
+                details.appendLine("Modulation seen: ${a.modulationPatternType ?: "none"}")
+                details.appendLine("Beacon Likelihood: ${String.format("%.0f", a.trackingLikelihood)}%")
                 details.appendLine("SNR: ${String.format("%.1f", a.snrDb)} dB")
                 details.appendLine("Persistence: ${String.format("%.0f", a.persistenceScore * 100)}%")
             }
@@ -859,7 +877,7 @@ object DescriptionGenerator {
             DeviceType.ARLO_CAMERA, DeviceType.EUFY_CAMERA, DeviceType.BLINK_CAMERA -> 80
 
             // Trackers: a weak signal is not a benign sign (a tag in a bag or car reads weak)
-            DeviceType.AIRTAG, DeviceType.TILE_TRACKER, DeviceType.SAMSUNG_SMARTTAG -> 20
+            DeviceType.AIRTAG, DeviceType.APPLE_FIND_MY_DEVICE, DeviceType.TILE_TRACKER, DeviceType.SAMSUNG_SMARTTAG -> 20
 
             // Infrastructure - high FP
             DeviceType.BLUETOOTH_BEACON, DeviceType.RETAIL_TRACKER -> 75
@@ -889,9 +907,9 @@ object DescriptionGenerator {
                 val a = enrichedData.analysis
                 when {
                     a.encryptionDowngraded && a.downgradeWithSignalSpike ->
-                        "Classic IMSI catcher signature detected: forced encryption downgrade with simultaneous signal spike"
+                        "Classic IMSI catcher signature detected: downgrade to an older radio generation with simultaneous signal spike"
                     a.encryptionDowngraded ->
-                        "Your phone's encryption was downgraded, which could allow interception"
+                        "Your phone dropped to an older radio generation with weaker protection, which could allow interception (the cipher in use is not visible to the app)"
                     a.imsiCatcherScore > 70 ->
                         "Multiple indicators suggest cell-site simulator activity"
                     else ->

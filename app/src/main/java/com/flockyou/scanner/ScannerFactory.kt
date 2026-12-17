@@ -5,15 +5,10 @@ import android.util.Log
 import com.flockyou.privilege.PrivilegeMode
 import com.flockyou.privilege.PrivilegeModeDetector
 import com.flockyou.scanner.standard.StandardBluetoothScanner
-import com.flockyou.scanner.standard.StandardCellularScanner
-import com.flockyou.scanner.standard.StandardWifiScanner
 import com.flockyou.scanner.system.SystemBluetoothScanner
-import com.flockyou.scanner.system.SystemCellularScanner
-import com.flockyou.scanner.system.SystemWifiScanner
 import com.flockyou.testmode.TestModeConfig
 import com.flockyou.testmode.scanner.MockBleScanner
 import com.flockyou.testmode.scanner.MockCellularScanner
-import com.flockyou.testmode.scanner.MockWifiScanner
 
 /**
  * Factory for creating scanner instances based on the current privilege mode.
@@ -28,16 +23,17 @@ import com.flockyou.testmode.scanner.MockWifiScanner
  * - Testing detection algorithms with controlled data
  * - UI testing with predictable scan results
  *
+ * There is no WiFi scanner here: WiFi scanning is done by
+ * com.flockyou.service.WifiScanController (scan pacing, throttle handling through
+ * ScannerModeHelper, idle scans), which the scanning service owns. The former
+ * Standard/SystemWifiScanner were created by nothing but a Hilt provider that nothing
+ * injected, and were removed together with ScannerBundle, which only bundled them. Test mode
+ * drives MockWifiScanner directly from TestModeOrchestrator.
+ *
  * Usage:
  * ```kotlin
  * val factory = ScannerFactory(context)
- * val wifiScanner = factory.createWifiScanner()
  * val bleScanner = factory.createBluetoothScanner()
- * val cellularScanner = factory.createCellularScanner()
- *
- * // With test mode:
- * factory.setTestMode(true, mockWifiScanner, mockBleScanner, mockCellularScanner)
- * val mockWifi = factory.createWifiScanner() // Returns mock scanner
  * ```
  */
 class ScannerFactory(private val context: Context) {
@@ -93,12 +89,6 @@ class ScannerFactory(private val context: Context) {
     private var testModeConfig: TestModeConfig? = null
 
     /**
-     * Mock WiFi scanner instance for test mode.
-     */
-    @Volatile
-    private var mockWifiScanner: MockWifiScanner? = null
-
-    /**
      * Mock BLE scanner instance for test mode.
      */
     @Volatile
@@ -124,14 +114,12 @@ class ScannerFactory(private val context: Context) {
      * hardware dependencies or permissions.
      *
      * @param enabled Whether to enable test mode
-     * @param wifiScanner Optional mock WiFi scanner to use
      * @param bleScanner Optional mock BLE scanner to use
      * @param cellularScanner Optional mock Cellular scanner to use
      * @param config Optional test mode configuration
      */
     fun setTestMode(
         enabled: Boolean,
-        wifiScanner: MockWifiScanner? = null,
         bleScanner: MockBleScanner? = null,
         cellularScanner: MockCellularScanner? = null,
         config: TestModeConfig? = null
@@ -139,7 +127,6 @@ class ScannerFactory(private val context: Context) {
         synchronized(this) {
             testModeEnabled = enabled
             testModeConfig = config
-            mockWifiScanner = wifiScanner
             mockBleScanner = bleScanner
             mockCellularScanner = cellularScanner
             Log.d(TAG, "Test mode ${if (enabled) "enabled" else "disabled"}")
@@ -186,36 +173,6 @@ class ScannerFactory(private val context: Context) {
     // ================================================================
 
     /**
-     * Create a WiFi scanner appropriate for the current mode.
-     *
-     * Returns:
-     * - Test mode: MockWifiScanner (if provided)
-     * - Standard mode: Subject to throttling
-     * - System/OEM mode: Can disable throttling
-     */
-    fun createWifiScanner(): IWifiScanner {
-        // Check for test mode first
-        if (testModeEnabled) {
-            mockWifiScanner?.let {
-                Log.d(TAG, "Creating Mock WiFi scanner (test mode)")
-                return it
-            }
-            Log.w(TAG, "Test mode enabled but no mock WiFi scanner provided, falling back to real scanner")
-        }
-
-        return when (privilegeMode) {
-            is PrivilegeMode.Sideload -> {
-                Log.d(TAG, "Creating Standard WiFi scanner")
-                StandardWifiScanner(context)
-            }
-            is PrivilegeMode.System, is PrivilegeMode.OEM -> {
-                Log.d(TAG, "Creating System WiFi scanner (privileged)")
-                SystemWifiScanner(context)
-            }
-        }
-    }
-
-    /**
      * Create a Bluetooth LE scanner appropriate for the current mode.
      *
      * Returns:
@@ -245,54 +202,11 @@ class ScannerFactory(private val context: Context) {
         }
     }
 
-    /**
-     * Create a Cellular scanner appropriate for the current mode.
-     *
-     * Returns:
-     * - Test mode: MockCellularScanner (if provided)
-     * - Standard mode: Rate-limited, no IMEI/IMSI
-     * - System/OEM mode: Real-time updates, IMEI/IMSI available
-     */
-    fun createCellularScanner(): ICellularScanner {
-        // Check for test mode first
-        if (testModeEnabled) {
-            mockCellularScanner?.let {
-                Log.d(TAG, "Creating Mock Cellular scanner (test mode)")
-                return it
-            }
-            Log.w(TAG, "Test mode enabled but no mock Cellular scanner provided, falling back to real scanner")
-        }
-
-        return when (privilegeMode) {
-            is PrivilegeMode.Sideload -> {
-                Log.d(TAG, "Creating Standard Cellular scanner")
-                StandardCellularScanner(context)
-            }
-            is PrivilegeMode.System, is PrivilegeMode.OEM -> {
-                Log.d(TAG, "Creating System Cellular scanner (privileged)")
-                SystemCellularScanner(context)
-            }
-        }
-    }
-
-    /**
-     * Get the current scanner status summary.
-     */
-    fun getScannerStatus(
-        wifiScanner: IWifiScanner?,
-        bleScanner: IBluetoothScanner?,
-        cellularScanner: ICellularScanner?
-    ): ScannerStatus {
-        return ScannerStatus(
-            wifiActive = wifiScanner?.isActive?.value ?: false,
-            wifiThrottled = !(wifiScanner?.canDisableThrottling() ?: false),
-            bleActive = bleScanner?.isActive?.value ?: false,
-            bleDutyCycled = !(bleScanner?.supportsContinuousScanning() ?: false),
-            cellularActive = cellularScanner?.isActive?.value ?: false,
-            cellularRateLimited = !(cellularScanner?.hasPrivilegedAccess() ?: false),
-            privilegeMode = privilegeMode.toString()
-        )
-    }
+    // There is no cellular scanner here: cell monitoring is done by
+    // com.flockyou.service.CellularMonitor (TelephonyCallback + cell info polling), which the
+    // scanning service owns. The former Standard/SystemCellularScanner were never started by
+    // anything and carried a second, diverging set of IMSI-catcher rules; they were removed.
+    // Test mode drives MockCellularScanner directly from TestModeOrchestrator.
 
     /**
      * Get a summary of available capabilities.
@@ -369,109 +283,6 @@ data class ScannerCapabilities(
                 val oem = privilegeMode.oemName
                 if (oem != null) "OEM ($oem)" else "OEM Embedded"
             }
-        }
-    }
-}
-
-/**
- * Provides all scanners as a single unit for convenience.
- */
-class ScannerBundle(
-    val wifiScanner: IWifiScanner,
-    val bluetoothScanner: IBluetoothScanner,
-    val cellularScanner: ICellularScanner,
-    val factory: ScannerFactory
-) {
-    /**
-     * Start all scanners.
-     * @return map of scanner type to success status
-     */
-    fun startAll(): Map<String, Boolean> {
-        return mapOf(
-            "wifi" to wifiScanner.start(),
-            "bluetooth" to bluetoothScanner.start(),
-            "cellular" to cellularScanner.start()
-        )
-    }
-
-    /**
-     * Stop all scanners.
-     */
-    fun stopAll() {
-        wifiScanner.stop()
-        bluetoothScanner.stop()
-        cellularScanner.stop()
-    }
-
-    /**
-     * Get current status of all scanners.
-     */
-    fun getStatus(): ScannerStatus {
-        return factory.getScannerStatus(wifiScanner, bluetoothScanner, cellularScanner)
-    }
-
-    /**
-     * Get capabilities summary.
-     */
-    fun getCapabilities(): ScannerCapabilities {
-        return factory.getCapabilities()
-    }
-
-    /**
-     * Check if this bundle is using mock scanners (test mode).
-     */
-    fun isTestMode(): Boolean {
-        return factory.isTestModeEnabled
-    }
-
-    companion object {
-        /**
-         * Create a scanner bundle using the factory.
-         */
-        fun create(context: Context): ScannerBundle {
-            val factory = ScannerFactory.getInstance(context)
-            return ScannerBundle(
-                wifiScanner = factory.createWifiScanner(),
-                bluetoothScanner = factory.createBluetoothScanner(),
-                cellularScanner = factory.createCellularScanner(),
-                factory = factory
-            )
-        }
-
-        /**
-         * Create a scanner bundle for test mode.
-         *
-         * This method sets up the factory for test mode and creates
-         * a bundle with the provided mock scanners.
-         *
-         * @param context Android context
-         * @param mockWifiScanner Mock WiFi scanner to use
-         * @param mockBleScanner Mock BLE scanner to use
-         * @param mockCellularScanner Mock Cellular scanner to use
-         * @param config Optional test mode configuration
-         * @return ScannerBundle configured for test mode
-         */
-        fun createForTestMode(
-            context: Context,
-            mockWifiScanner: MockWifiScanner,
-            mockBleScanner: MockBleScanner,
-            mockCellularScanner: MockCellularScanner,
-            config: TestModeConfig? = null
-        ): ScannerBundle {
-            val factory = ScannerFactory.getInstance(context)
-            factory.setTestMode(
-                enabled = true,
-                wifiScanner = mockWifiScanner,
-                bleScanner = mockBleScanner,
-                cellularScanner = mockCellularScanner,
-                config = config
-            )
-            return ScannerBundle(
-                wifiScanner = factory.createWifiScanner(),
-                bluetoothScanner = factory.createBluetoothScanner(),
-                cellularScanner = factory.createCellularScanner(),
-                factory = factory
-            )
         }
     }
 }

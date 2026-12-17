@@ -249,11 +249,11 @@ private fun SensorContent(
             onTogglePattern = viewModel::toggleSatellitePattern,
             onToggleGlobal = onSetEnabled,
             onUpdateUnexpectedThreshold = viewModel::updateSatelliteUnexpectedThreshold,
-            onUpdateRapidHandoffThreshold = viewModel::updateSatelliteRapidHandoffThreshold,
             onUpdateMinTerrestrialSignal = viewModel::updateSatelliteMinTerrestrialSignal,
             onUpdateRapidSwitchWindow = viewModel::updateSatelliteRapidSwitchWindow,
             onUpdateRapidSwitchCount = viewModel::updateSatelliteRapidSwitchCount,
-            showMasterSwitch = false
+            showMasterSwitch = false,
+            onSetServiceExpected = viewModel::setSatelliteServiceExpected
         )
         ProtectionSensors.BLE -> BleSettingsContent(
             settings = settings,
@@ -288,6 +288,7 @@ private fun SensorContent(
             onUpdateCn0Deviation = viewModel::updateGnssCn0Deviation,
             onUpdateClockDrift = viewModel::updateGnssClockDrift,
             onUpdateMinSatellites = viewModel::updateGnssMinSatellites,
+            onUpdatePositionJump = viewModel::updateGnssPositionJump,
             showMasterSwitch = false
         )
         ProtectionSensors.RF -> RfSettingsContent(

@@ -9,6 +9,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.tooling.preview.Preview
 import com.flockyou.config.OemFeatureFlags
 import com.flockyou.data.CellularPattern
@@ -18,6 +19,7 @@ import com.flockyou.data.FeasibilityData
 import com.flockyou.data.SatellitePattern
 import com.flockyou.data.SatelliteThresholds
 import com.flockyou.data.model.DetectionProtocol
+import com.flockyou.monitoring.SatelliteMonitor
 import com.flockyou.privilege.PrivilegeMode
 import com.flockyou.shannon.ShannonCapabilityDetector
 import com.flockyou.shannon.ShannonSwitchPolicy
@@ -43,7 +45,8 @@ private val CELLULAR_GROUPS = patternGroups(
         CellularPattern.LAC_TAC_ANOMALY,
         CellularPattern.NEIGHBOUR_LIST_COLLAPSE,
         CellularPattern.TIMING_ADVANCE_NEAR_ZERO,
-        CellularPattern.CELL_ID_CHANGE
+        CellularPattern.CELL_NEIGHBOURHOOD_ANOMALY,
+        CellularPattern.TIMING_ADVANCE_MISMATCH
     ),
     "Modem diagnostics (Shannon)" to listOf(
         CellularPattern.SDM_NULL_CIPHER,
@@ -248,15 +251,12 @@ private val SATELLITE_GROUPS = patternGroups(
     "Unexpected satellite use" to listOf(
         SatellitePattern.UNEXPECTED_SATELLITE,
         SatellitePattern.SATELLITE_IN_COVERAGE,
-        SatellitePattern.DOWNGRADE_TO_SATELLITE,
-        SatellitePattern.FORCED_HANDOFF,
-        SatellitePattern.RAPID_SATELLITE_SWITCHING
+        SatellitePattern.RAPID_SATELLITE_SWITCHING,
+        SatellitePattern.FORCED_TO_SATELLITE
     ),
-    "Network parameters" to listOf(
-        SatellitePattern.SUSPICIOUS_NTN_PARAMS,
+    "Network identity" to listOf(
         SatellitePattern.UNKNOWN_SATELLITE_NETWORK,
-        SatellitePattern.NTN_BAND_MISMATCH,
-        SatellitePattern.TIMING_ANOMALY
+        SatellitePattern.NTN_BAND_MISMATCH
     )
 )
 
@@ -282,11 +282,13 @@ internal fun SatelliteSettingsContent(
     onTogglePattern: (SatellitePattern, Boolean) -> Unit,
     onToggleGlobal: (Boolean) -> Unit,
     onUpdateUnexpectedThreshold: (Long) -> Unit,
-    onUpdateRapidHandoffThreshold: (Long) -> Unit,
     onUpdateMinTerrestrialSignal: (Int) -> Unit,
     onUpdateRapidSwitchWindow: (Long) -> Unit,
     onUpdateRapidSwitchCount: (Int) -> Unit,
-    showMasterSwitch: Boolean = true
+    showMasterSwitch: Boolean = true,
+    onSetServiceExpected: (Boolean) -> Unit = {},
+    /** The phone declares the satellite telephony feature: pre-fills the switch until the user chooses. */
+    deviceDeclaresSatellite: Boolean = rememberDeviceDeclaresSatellite()
 ) {
     val feasibility = remember(privilegeMode) {
         FeasibilityData.getProtocolFeasibility(DetectionProtocol.SATELLITE, privilegeMode)
@@ -307,15 +309,76 @@ internal fun SatelliteSettingsContent(
         text = SATELLITE_TEXT,
         patternFeasibility = SATELLITE_FEASIBILITY,
         onTogglePattern = onTogglePattern,
-        thresholds = settings.satelliteThresholds
+        thresholds = settings.satelliteThresholds,
+        extraGroup = {
+            SatelliteServiceExpectedGroup(
+                userChoice = settings.satelliteServiceExpected,
+                deviceDeclaresSatellite = deviceDeclaresSatellite,
+                satelliteOn = settings.enableSatelliteDetection,
+                onSet = onSetServiceExpected
+            )
+        }
     ) {
         SatelliteThresholdsContent(
             thresholds = settings.satelliteThresholds,
             onUpdateUnexpectedThreshold = onUpdateUnexpectedThreshold,
-            onUpdateRapidHandoffThreshold = onUpdateRapidHandoffThreshold,
             onUpdateMinTerrestrialSignal = onUpdateMinTerrestrialSignal,
             onUpdateRapidSwitchWindow = onUpdateRapidSwitchWindow,
             onUpdateRapidSwitchCount = onUpdateRapidSwitchCount
+        )
+    }
+}
+
+/** Whether the phone has the satellite telephony system feature; false in previews and on a plain JVM. */
+@Composable
+private fun rememberDeviceDeclaresSatellite(): Boolean {
+    val context = LocalContext.current
+    return remember(context) {
+        try {
+            context.packageManager.hasSystemFeature(SatelliteMonitor.FEATURE_TELEPHONY_SATELLITE)
+        } catch (e: Throwable) {
+            false
+        }
+    }
+}
+
+internal const val SATELLITE_EXPECTED_TITLE = "My carrier or phone has satellite service"
+internal const val SATELLITE_EXPECTED_SUBTITLE =
+    "A satellite connection that Android confirms, or that is on your own carrier, is then shown as expected: " +
+        "a switch to it right after a usable mobile signal is reported at a low level, and your carrier's " +
+        "satellite network name is not reported as unconfirmed. Unknown networks, satellite use out of strong " +
+        "coverage, rapid switching and forced-to-satellite findings are reported as before."
+
+/** Subtitle of the switch: what it does, and where its current value comes from. */
+internal fun satelliteExpectedSubtitle(userChoice: Boolean?, deviceDeclaresSatellite: Boolean, satelliteOn: Boolean): String {
+    val source = when {
+        userChoice != null -> "Set by you. Reset to defaults returns it to automatic."
+        deviceDeclaresSatellite -> "Pre-filled: this phone reports satellite support."
+        else -> "Off: this phone reports no satellite support."
+    }
+    val prefix = if (satelliteOn) "" else "Needs satellite detection, which is off. "
+    return "$prefix$SATELLITE_EXPECTED_SUBTITLE $source"
+}
+
+/**
+ * The expected-service switch (SatelliteExpectation). Shows the effective value: the user's
+ * choice, or the phone's declared satellite feature until the user has chosen.
+ */
+@Composable
+private fun SatelliteServiceExpectedGroup(
+    userChoice: Boolean?,
+    deviceDeclaresSatellite: Boolean,
+    satelliteOn: Boolean,
+    onSet: (Boolean) -> Unit
+) {
+    SettingsGroup(title = "Expected service") {
+        SwitchRow(
+            title = SATELLITE_EXPECTED_TITLE,
+            subtitle = satelliteExpectedSubtitle(userChoice, deviceDeclaresSatellite, satelliteOn),
+            icon = Icons.Default.SatelliteAlt,
+            checked = userChoice ?: deviceDeclaresSatellite,
+            onCheckedChange = onSet,
+            enabled = satelliteOn
         )
     }
 }
@@ -324,13 +387,11 @@ internal fun SatelliteSettingsContent(
 private fun SatelliteThresholdsContent(
     thresholds: SatelliteThresholds,
     onUpdateUnexpectedThreshold: (Long) -> Unit,
-    onUpdateRapidHandoffThreshold: (Long) -> Unit,
     onUpdateMinTerrestrialSignal: (Int) -> Unit,
     onUpdateRapidSwitchWindow: (Long) -> Unit,
     onUpdateRapidSwitchCount: (Int) -> Unit
 ) {
     var unexpectedThreshold by remember(thresholds.unexpectedSatelliteThresholdMs) { mutableStateOf(thresholds.unexpectedSatelliteThresholdMs.toFloat() / 1000f) }
-    var rapidHandoff by remember(thresholds.rapidHandoffThresholdMs) { mutableStateOf(thresholds.rapidHandoffThresholdMs.toFloat() / 1000f) }
     var minTerrestrialSignal by remember(thresholds.minSignalForTerrestrial) { mutableStateOf(thresholds.minSignalForTerrestrial.toFloat()) }
     var rapidSwitchWindow by remember(thresholds.rapidSwitchingWindowMs) { mutableStateOf(thresholds.rapidSwitchingWindowMs.toFloat() / 1000f) }
     var rapidSwitchCount by remember(thresholds.rapidSwitchingCount) { mutableStateOf(thresholds.rapidSwitchingCount.toFloat()) }
@@ -340,21 +401,10 @@ private fun SatelliteThresholdsContent(
         value = unexpectedThreshold,
         valueRange = 1f..30f,
         unit = "sec",
-        description = "Time window to detect unexpected satellite",
+        description = "How recently a usable terrestrial signal must have been seen for a switch to satellite to count as unexpected",
         onValueChange = { unexpectedThreshold = it },
         onValueChangeFinished = { onUpdateUnexpectedThreshold((unexpectedThreshold * 1000).toLong()) },
         defaultValue = SATELLITE_DEFAULTS.unexpectedSatelliteThresholdMs / 1000f
-    )
-
-    ThresholdSlider(
-        label = "Rapid Handoff Threshold",
-        value = rapidHandoff,
-        valueRange = 0.5f..10f,
-        unit = "sec",
-        description = "Time for rapid handoff detection",
-        onValueChange = { rapidHandoff = it },
-        onValueChangeFinished = { onUpdateRapidHandoffThreshold((rapidHandoff * 1000).toLong()) },
-        defaultValue = SATELLITE_DEFAULTS.rapidHandoffThresholdMs / 1000f
     )
 
     ThresholdSlider(
@@ -362,7 +412,7 @@ private fun SatelliteThresholdsContent(
         value = minTerrestrialSignal,
         valueRange = -120f..-70f,
         unit = "dBm",
-        description = "Minimum signal for good terrestrial coverage",
+        description = "Terrestrial signal above this counts as usable; 10 dB above it counts as strong coverage",
         onValueChange = { minTerrestrialSignal = it },
         onValueChangeFinished = { onUpdateMinTerrestrialSignal(minTerrestrialSignal.toInt()) },
         defaultValue = SATELLITE_DEFAULTS.minSignalForTerrestrial.toFloat()
@@ -427,7 +477,6 @@ private fun SatelliteSettingsContentPreview() {
                 onTogglePattern = { _, _ -> },
                 onToggleGlobal = {},
                 onUpdateUnexpectedThreshold = {},
-                onUpdateRapidHandoffThreshold = {},
                 onUpdateMinTerrestrialSignal = {},
                 onUpdateRapidSwitchWindow = {},
                 onUpdateRapidSwitchCount = {}

@@ -157,7 +157,7 @@ class MainFeatureFlowsTest {
     @Test
     fun `advanced-only RF anomalies appear only in advanced mode`() = runTest {
         val jammer = rfAnomaly("jammer", RfSignalAnalyzer.RfAnomalyType.POSSIBLE_JAMMER, RfSignalAnalyzer.AnomalyConfidence.HIGH)
-        val noise = rfAnomaly("noise", RfSignalAnalyzer.RfAnomalyType.SPECTRUM_ANOMALY, RfSignalAnalyzer.AnomalyConfidence.LOW)
+        val noise = rfAnomaly("noise", RfSignalAnalyzer.RfAnomalyType.SIGNAL_INTERFERENCE, RfSignalAnalyzer.AnomalyConfidence.LOW)
         assertTrue(noise.isAdvancedOnly)
         assertFalse(jammer.isAdvancedOnly)
         val state = MutableStateFlow(MainUiState(rfAnomalies = listOf(jammer, noise), advancedMode = false))

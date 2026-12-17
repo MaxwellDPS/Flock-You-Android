@@ -225,7 +225,18 @@ private suspend fun ScanningService.processEspBleAdvert(advert: EspBleAdvert, ra
             timestamp = now,
             latitude = location?.latitude,
             longitude = location?.longitude,
-            fastPairServiceData = ad.serviceData16[FAST_PAIR_UUID_16]
+            locationAccuracyMeters = location?.takeIf { it.hasAccuracy() }?.accuracy,
+            locationAgeMs = location?.let {
+                (android.os.SystemClock.elapsedRealtime() - it.fixElapsedRealtimeMs()).coerceAtLeast(0L)
+            },
+            fastPairServiceData = ad.serviceData16[FAST_PAIR_UUID_16],
+            // The board hangs on the phone: the phone's motion is the board's
+            lastMotionAtMs = com.flockyou.detection.framework.DeviceMotionMonitor.run {
+                ensureStarted(this@processEspBleAdvert)
+                lastMotionAtOrNull()
+            },
+            motionMonitoredSinceMs = com.flockyou.detection.framework.DeviceMotionMonitor.monitoringSinceOrNull(),
+            serviceData16 = ad.serviceData16
         )
     )
     if (result != null) {

@@ -4,6 +4,7 @@ import com.flockyou.data.BleThresholds
 import com.flockyou.data.CellularThresholds
 import com.flockyou.data.GnssThresholds
 import com.flockyou.data.RfThresholds
+import com.flockyou.data.SatelliteThresholds
 import com.flockyou.data.UltrasonicThresholds
 import com.flockyou.data.WifiThresholds
 import com.flockyou.service.CellularMonitor
@@ -51,8 +52,6 @@ object ThresholdMapping {
     data class BleEffective(
         /** Advertisements weaker than this are ignored. */
         val rssiThreshold: Int,
-        /** "Strong signal" level used for the confidence bonus. */
-        val strongSignalRssi: Int,
         /** Average RSSI above which a tracker is considered to be on the user's person. */
         val trackerPossessionRssi: Int,
         /** Minutes of continuous presence before a tracker is "long duration". */
@@ -70,9 +69,6 @@ object ThresholdMapping {
         return BleEffective(
             rssiThreshold = shifted(
                 DetectionConstants.Common.DEFAULT_RSSI_THRESHOLD, t.minRssiForAlert, d.minRssiForAlert, -110, -30
-            ),
-            strongSignalRssi = shifted(
-                DetectionConstants.Common.STRONG_SIGNAL_RSSI, t.proximityAlertRssi, d.proximityAlertRssi, -90, -20
             ),
             trackerPossessionRssi = shifted(
                 BLE_BUILTIN_TRACKER_POSSESSION_RSSI, t.proximityAlertRssi, d.proximityAlertRssi, -95, -25
@@ -165,20 +161,23 @@ object ThresholdMapping {
     // ==================== GNSS ====================
 
     data class GnssEffective(
-        /** Average C/N0 drop (dB-Hz) that counts as a significant signal drop. */
+        /** Sudden drop (dB) of the strongest signals that counts as a loss or collapse. */
         val jammingMinSignalDropDb: Double,
-        /** Clock drift between measurements (ns) above which the drift trend is analysed. */
+        /** Receiver clock step (ns) that is reported on its own. */
         val maxClockDriftNs: Long,
-        /** Drift change (ns) that counts as a clock jump. */
+        /** Smallest receiver clock step (ns) that is counted at all. */
         val driftJumpThresholdNs: Long,
         /** Satellites needed for a fix. */
-        val minSatellitesForFix: Int
+        val minSatellitesForFix: Int,
+        /** Distance (m) beyond the physically possible that counts as a position jump. */
+        val positionJumpThresholdM: Double = GNSS_BUILTIN_POSITION_JUMP_M
     )
 
     const val GNSS_BUILTIN_MIN_SIGNAL_DROP_DB = 10.0
     const val GNSS_BUILTIN_MAX_CLOCK_DRIFT_NS = 1_000_000L
     const val GNSS_BUILTIN_DRIFT_JUMP_NS = 100_000L
     const val GNSS_BUILTIN_MIN_SATELLITES = 4
+    const val GNSS_BUILTIN_POSITION_JUMP_M = 100.0
 
     fun gnss(t: GnssThresholds): GnssEffective {
         val d = GnssThresholds()
@@ -196,6 +195,9 @@ object ThresholdMapping {
             ).roundToLong(),
             minSatellitesForFix = scaled(
                 GNSS_BUILTIN_MIN_SATELLITES, t.minSatellites, d.minSatellites, 3, 12
+            ),
+            positionJumpThresholdM = scaled(
+                GNSS_BUILTIN_POSITION_JUMP_M, t.positionJumpThreshold, d.positionJumpThreshold, 25.0, 5_000.0
             )
         )
     }
@@ -208,9 +210,7 @@ object ThresholdMapping {
         /** Hidden networks needed (with a high hidden ratio) for the hidden-network anomaly. */
         val hiddenNetworkMinCount: Int,
         /** Hidden networks appearing at once that count as a simultaneous appearance. */
-        val hiddenNetworkBurstCount: Int,
-        /** Sub-GHz frequencies (MHz) the user wants monitored. */
-        val subGhzFrequenciesMhz: List<Int>
+        val hiddenNetworkBurstCount: Int
     )
 
     const val RF_BUILTIN_JAMMER_SIGNAL_DROP_DB = 25
@@ -228,21 +228,47 @@ object ThresholdMapping {
             ),
             hiddenNetworkBurstCount = scaled(
                 RF_BUILTIN_HIDDEN_BURST_COUNT, t.hiddenNetworkThreshold, d.hiddenNetworkThreshold, 2, 50
-            ),
-            subGhzFrequenciesMhz = parseSubGhzFrequencies(t.subGhzFrequencies)
-                .ifEmpty { parseSubGhzFrequencies(d.subGhzFrequencies) }
+            )
         )
     }
 
-    /**
-     * Parse "315,433,868,915" into whole-MHz band values ("433.92" is the 433 band); junk and
-     * out-of-band entries are dropped.
-     */
-    fun parseSubGhzFrequencies(csv: String): List<Int> =
-        csv.split(',', ';', ' ')
-            .mapNotNull { it.trim().toDoubleOrNull()?.takeIf { v -> v.isFinite() }?.toInt() }
-            .filter { it in 1..999 }
-            .distinct()
+    // ==================== Satellite ====================
+
+    data class SatelliteEffective(
+        /** How old the last usable terrestrial sample may be for a switch to count as unexpected. */
+        val unexpectedWindowMs: Long,
+        /** A terrestrial sample must be stronger than this (dBm) to count as usable. */
+        val minTerrestrialDbm: Int,
+        val rapidSwitchWindowMs: Long,
+        /** Satellite connections inside the window that count as rapid switching. */
+        val rapidSwitchCount: Int
+    )
+
+    const val SATELLITE_BUILTIN_UNEXPECTED_WINDOW_MS = 5_000L
+    const val SATELLITE_BUILTIN_MIN_TERRESTRIAL_DBM = -100
+    const val SATELLITE_BUILTIN_RAPID_SWITCH_WINDOW_MS = 60_000L
+    const val SATELLITE_BUILTIN_RAPID_SWITCH_COUNT = 3
+
+    /** Applied by SatelliteMonitor.applyThresholds; the monitor is the only reader. */
+    fun satellite(t: SatelliteThresholds): SatelliteEffective {
+        val d = SatelliteThresholds()
+        return SatelliteEffective(
+            unexpectedWindowMs = scaled(
+                SATELLITE_BUILTIN_UNEXPECTED_WINDOW_MS, t.unexpectedSatelliteThresholdMs,
+                d.unexpectedSatelliteThresholdMs, 500L, 120_000L
+            ),
+            minTerrestrialDbm = shifted(
+                SATELLITE_BUILTIN_MIN_TERRESTRIAL_DBM, t.minSignalForTerrestrial, d.minSignalForTerrestrial, -130, -50
+            ),
+            rapidSwitchWindowMs = scaled(
+                SATELLITE_BUILTIN_RAPID_SWITCH_WINDOW_MS, t.rapidSwitchingWindowMs,
+                d.rapidSwitchingWindowMs, 5_000L, 900_000L
+            ),
+            rapidSwitchCount = scaled(
+                SATELLITE_BUILTIN_RAPID_SWITCH_COUNT, t.rapidSwitchingCount, d.rapidSwitchingCount, 2, 20
+            )
+        )
+    }
 
     // ==================== Ultrasonic ====================
 

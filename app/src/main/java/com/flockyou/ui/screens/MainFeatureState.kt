@@ -220,10 +220,11 @@ data class GnssUiState(
     /** 24 buckets of GNSS events, severity = worst anomaly in the hour. */
     val history24h: List<SensorHourBucket> = emptyList(),
     /**
-     * Advanced mode: snapshot of GnssSatelliteMonitor's latest per-cycle detector analyses (pending
-     * confirmations, Kremlin pattern, constellation targeting / health, drift, environment), any shape
-     * (data class or map), rendered by GnssDetectorStateSection. Must be a snapshot copy. Null until
-     * the service publishes one over IPC (the section then shows "no snapshot yet").
+     * Advanced mode: GnssSatelliteMonitor's per-frame detector state (pending confirmations,
+     * spoofing evidence, interference episode, the independent cross-checks), rendered by
+     * GnssDetectorStateSection. It is [GnssSatelliteMonitor.GnssEnvironmentStatus.detectorState],
+     * which arrives with the GNSS status over IPC; null until the first status (the section
+     * then shows "no snapshot yet").
      */
     val detectorAnalyses: Any? = null
 )

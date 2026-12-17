@@ -617,13 +617,13 @@ This is almost entirely forward-looking. NTN satellite connectivity is in its in
 
 The most powerful detections come from correlating signals across multiple protocols simultaneously. Single-protocol anomalies are often ambiguous; multi-protocol coincidences are much more suspicious.
 
-| Correlation Pattern | Protocols | Multiplier | Rationale |
+| Correlation Pattern | Protocols | Level | Rationale |
 |---|---|---|---|
-| **IMSI Catcher Combo** | Cellular + GNSS | 2.5x | Cell anomaly + GPS spoofing within 5 min = classic IMSI catcher + GPS jamming combo |
-| **Following Pattern** | BLE (same device at 3+ locations) | 1.5x | Persistent tracker across multiple user locations |
-| **Coordinated Surveillance** | Multiple protocols within 100m and 10 min | 2.0x | Multiple surveillance indicators converging |
-| **Tracker Network** | BLE (multiple trackers, same manufacturer) | 1.8x | Multiple trackers from one manufacturer on same target |
-| **Spatial Clustering** | Any (3+ devices within 200m) | 1.3x | Concentration of surveillance devices in small area |
+| **IMSI Catcher Combo** | Cellular + GNSS | CRITICAL | Cell anomaly + GPS spoofing within 5 min = classic IMSI catcher + GPS jamming combo |
+| **Following Pattern** | BLE (same device at 3+ locations) | HIGH | Persistent tracker across multiple user locations |
+| **Coordinated Surveillance** | Multiple protocols within 100m and 10 min | CRITICAL / HIGH | Multiple surveillance indicators converging |
+| **Tracker Network** | BLE (multiple trackers, same manufacturer) | HIGH | Multiple trackers from one manufacturer on same target |
+| **Spatial Clustering** | Any (3+ devices within 200m) | HIGH | Concentration of surveillance devices in small area |
 
 Cross-protocol correlation is where an Android-based approach has a unique advantage over single-purpose detection tools. A dedicated IMSI catcher detector sees only cellular. A tracker detector sees only BLE. An app monitoring all seven protocols simultaneously can identify coordinated surveillance that no single-protocol tool would flag.
 

@@ -82,12 +82,18 @@ This system detects two primary categories of BLE-based threats:
 - **Tile** (Pro, Mate, Slim, Sticker) - Independent tracking network with weaker anti-stalking features
 - **Samsung SmartTag/SmartTag+** - SmartThings Find network, Galaxy-only alerts
 - **Generic/AliExpress Trackers** - Often have NO anti-stalking features
+- **Trackers of any make that announce themselves** - through the cross-vendor unwanted-tracking advertisement or Google's Find My Device network frame
 
 #### Surveillance Equipment (Privacy Risk)
 - **Axon Signal Sidearm** - Body camera activation triggers
 - **Raven Gunshot Detector** - Audio surveillance with "human distress" detection
+- **Flock Safety camera hardware** - accessory service and Penguin battery pack signatures
 - **Police Body Cameras** - BLE-enabled recording devices
 - **Cellebrite/GrayKey** - Mobile forensics devices
+
+iBeacon and Eddystone proximity beacons are also reported, at INFO level.
+
+The Detection Settings BLE tab has a switch per group (`BlePattern` in `data/DetectionSettings.kt`, applied in `service/DetectionSettingsGate.kt`), among them "Trackers (AirTag, Tile, SmartTag)", "Bluetooth Spam Attacks", "Hacking Tools", "Police Vehicles and Body Cameras", "Smart Home Cameras" and "Beacons and Retail Trackers". All are on by default. With the trackers switch off, no tracker sightings are kept or stored.
 
 ### Why Detection Matters
 
@@ -111,6 +117,10 @@ This system detects two primary categories of BLE-based threats:
 - Service UUID matching Apple Find My network
 - Device name patterns: `(?i)^(airtag|find[_-]?my).*`
 
+**Find My frame decoding** (`FindMyFrame` in `detection/handler/BleTrackerFrames.kt`): the frame length gives the owner state (separated or near owner). Bits 4-5 of the status octet give the device class (0 Apple device that is offline, 1 AirTag, 2 Find My accessory, 3 AirPods) and bits 6-7 the battery level (not read for class 0). The class comes from published research (AirGuard), not from an Apple document; a second-generation AirTag can show as class 2, so class 2 is called "Find My accessory".
+
+An AirTag, or a frame too short to carry the class, is stored as `AIRTAG` / `AIRTAG_DETECTED` with base score 60. AirPods, Find My accessories and offline Apple devices are stored as `APPLE_FIND_MY_DEVICE` ("Apple Find My Network Device") / `UNKNOWN_TRACKER` with base score 55, so no card, notification or prompt calls them an AirTag. The Find My accessory service UUID alone (no frame, so no class) is also `APPLE_FIND_MY_DEVICE`, score 60. Both types are one family everywhere it matters: the trackers toggle, the quiet-AirTags switch, the locate screen, correlation and the following analysis (`BleDetectionHandler.CONSUMER_TRACKER_TYPES`). The Flipper Zero BLE path classifies Find My adverts the same way. A frame that says the tracker is separated from its owner adds 5 to the base score and 10 to the suspicion score (see [Stalking Detection Heuristics](#4-stalking-detection-heuristics)). A near-owner frame lowers nothing.
+
 **Physical Characteristics**:
 - Shape: Circular disc, white/silver
 - Dimensions: 31.9mm x 8mm
@@ -127,7 +137,7 @@ This system detects two primary categories of BLE-based threats:
 - Rotates approximately every 15 minutes
 - Detection relies on manufacturer data patterns, not MAC address
 
-**Anti-Stalking Features**:
+**Anti-Stalking Features** (Apple's behaviour, background only; the app does not depend on it):
 | Feature | Status |
 |---------|--------|
 | Auto-alerts victim | Yes (iOS native, Android via Tracker Detect app) |
@@ -142,9 +152,9 @@ This system detects two primary categories of BLE-based threats:
 4. View serial number (useful for police reports)
 5. Option to disable AirTag
 
-**Threat Score**: 60 (base), adjusted based on stalking heuristics
+**Threat Score**: 60 (base; 55 for other Find My device classes; +5 when separated), adjusted based on stalking heuristics
 
-**Stalking Risk Level**: HIGH
+**Stalking Risk Level** (reference rating in the app's tracker table, `DetectionPatterns.trackerSpecifications`; it does not enter any score): HIGH
 - Frequently used for stalking due to massive Find My network
 - Long battery life enables extended tracking
 - Small size makes concealment easy
@@ -155,9 +165,9 @@ This system detects two primary categories of BLE-based threats:
 
 **Manufacturer ID**: `0x067C` (Tile, Inc., Bluetooth SIG company identifier; the value `0x00C7` used by earlier versions is assigned to Quuppa Oy, not Tile)
 
-**Service UUID**: `0000FEED-0000-1000-8000-00805F9B34FB` (Tile's 16-bit member UUID `0xFEED`)
+**Service UUIDs**: `0xFEED`, `0xFEEC` and `0xFD84` (`0000FEED-0000-1000-8000-00805F9B34FB` etc.), the three Bluetooth SIG member UUIDs assigned to Tile, Inc. `0xFD83`, listed by earlier versions, is assigned to iNFORM Technology GmbH and is no longer matched.
 
-**Models Detected**:
+**Models** (from the app's reference table; the app does not tell models apart):
 
 | Model | Range | Sound | Battery | Dimensions |
 |-------|-------|-------|---------|------------|
@@ -168,10 +178,10 @@ This system detects two primary categories of BLE-based threats:
 
 **Detection Signatures**:
 - Manufacturer ID `0x067C` in advertising data
-- Service UUID `0000FEED-...`
+- Service UUID `0xFEED`, `0xFEEC` or `0xFD84`
 - Device name patterns: `(?i)^tile[_-]?(mate|pro|slim|sticker)?.*`
 
-**CRITICAL: WEAKER Anti-Stalking Features**:
+**CRITICAL: WEAKER Anti-Stalking Features** (Tile's behaviour as recorded in the app's reference table, background only):
 | Feature | Status |
 |---------|--------|
 | Auto-alerts victim | **NO** (opt-in "Scan and Secure" only) |
@@ -194,7 +204,7 @@ This system detects two primary categories of BLE-based threats:
 
 **Threat Score**: 55 (base)
 
-**Stalking Risk Level**: CRITICAL
+**Stalking Risk Level** (reference rating, not used in scoring): CRITICAL
 - Rated CRITICAL because of weak/non-existent victim alerting
 - Higher risk than AirTag despite smaller network
 
@@ -206,7 +216,7 @@ This system detects two primary categories of BLE-based threats:
 
 **Service UUID**: `0000FD5A-0000-1000-8000-00805F9B34FB`
 
-**Models Detected**:
+**Models** (from the app's reference table; the app does not tell models apart):
 
 | Model | Range | Sound | UWB | Battery Life |
 |-------|-------|-------|-----|--------------|
@@ -219,7 +229,7 @@ This system detects two primary categories of BLE-based threats:
 - Manufacturer ID `0x0075` in advertising data, only together with the `FD5A` service or a name containing "smarttag" / "smart tag" (every Galaxy phone, watch, earbud and TV carries `0x0075`, so the company ID alone is not a match)
 - Device name patterns: `(?i)^(smart[_-]?tag|galaxy[_-]?tag).*`
 
-**LIMITATION: Galaxy-Only Alerts**:
+**LIMITATION: Galaxy-Only Alerts** (Samsung's behaviour, background only):
 | Feature | Status |
 |---------|--------|
 | Auto-alerts victim | **Galaxy phones only** |
@@ -246,13 +256,15 @@ This system detects two primary categories of BLE-based threats:
 
 **Threat Score**: 55 (base)
 
-**Stalking Risk Level**: MEDIUM
+**Stalking Risk Level** (reference rating, not used in scoring): MEDIUM
 - Better than Tile due to automatic alerts (on Galaxy)
 - Limited by Galaxy-only ecosystem
 
 ---
 
 ### Tracker Comparison Diagram
+
+The comparison describes the vendors' own anti-stalking features. It is background for reading a detection; none of it changes what the app detects or how it scores.
 
 ```mermaid
 graph LR
@@ -330,6 +342,25 @@ graph LR
 
 **Threat Score**: 50 (generic trackers)
 
+A tracker found by its name (any brand above) goes through the same sighting record and following analysis as one found by UUID or manufacturer data. It keeps the method `BLE_DEVICE_NAME` until it is following, and its score is never lowered below the pattern's score.
+
+#### Trackers Known by a Standard Frame
+
+Two advertisement formats identify a location tracker whatever its maker (`checkStandardTrackerFrames` in `detection/handler/BleFrameChecks.kt`, layouts and sources in `BleTrackerFrames.kt`):
+
+- **Unwanted-tracking advertisement** (IETF DULT draft): service data under `0xFCB2`. Octet 0 is the finding network (1 Apple Find My, 2 Google Find My Device); bit 0 of octet 1 says near owner (1) or separated (0).
+- **Google Find My Device network frame**: service data under `0xFEAA` with frame type `0x40`, or `0x41` when unwanted-tracking protection mode is on (read as separated). Earbuds and phones taking part in that network send it too.
+
+Both are stored as `GENERIC_BLE_TRACKER` / `UNKNOWN_TRACKER` ("Other Tracker") with base score 55, +5 when the frame says separated, and go through the same following analysis. They run after the name and maker-UUID checks, and the maker's own manufacturer data in the same advert (Apple Find My, SmartTag, Tile) is read first: an AirTag sends its Find My frame and the unwanted-tracking frame together and stays an AirTag. What the standard frame says (owner state, network) is added to that row; when the frames disagree, separated wins.
+
+#### Proximity Beacons
+
+iBeacon frames (Apple manufacturer data `0x02 0x15`) and Eddystone UID, URL and EID frames (service data `0xFEAA`; TLM telemetry frames are ignored) are stored as `BLUETOOTH_BEACON` / `RETAIL_BEACON_DETECTED`, score 15 (INFO). A beacon marks a place for apps; it does not follow anyone. This check runs last, so anything more specific about the same advertisement wins.
+
+#### Extended Advertisements
+
+The phone's own BLE scan asks for extended (Bluetooth 5) advertisements as well as legacy ones when the adapter supports extended advertising or the coded PHY (`service/BleExtendedScan.kt`: `setLegacy(false)`, `PHY_LE_ALL_SUPPORTED`). This is how the 256-bit Find My Device frame, which only fits in an extended advertisement, and long-range advertisers are received. Without either feature the scan stays legacy.
+
 ---
 
 ## 3. Surveillance Equipment Detection
@@ -359,19 +390,21 @@ Axon Signal is a body camera activation system used by law enforcement. Signal d
 ```kotlin
 const val ADVERTISING_RATE_SPIKE_THRESHOLD = 20f  // packets per second
 const val NORMAL_ADVERTISING_RATE = 1f            // packets per second
-const val RATE_CALCULATION_WINDOW_MS = 5000L      // 5 second window
 ```
 
-These constants live in `detection/config/DetectionConstants.kt` (`DetectionConstants.Ble`).
+These constants live in `detection/config/DetectionConstants.kt` (`DetectionConstants.Ble`). The rate is the number of packets of the address in the last 5 seconds divided by 5 (`trackPacket` in `service/ScanningServiceState.kt`).
 
-**Manufacturer IDs Checked**:
-- `0x0059` - Nordic Semiconductor (common in Axon devices)
-- `0x004C` - Apple (BLE wrapper)
+**How well the device is identified** (`AxonSpikeEvidence` in `BleSignatureChecks.kt`). A burst alone identifies nothing, so each burst is rated:
 
-**Additional conditions** (`checkAdvertisingRateSpike` in `BleSignatureChecks.kt`):
-- The advert must carry Nordic or Apple manufacturer data; other devices with a high advertising rate are ignored.
-- Names that look like consumer devices are skipped (for example names containing "sensor", "temp", "beacon", "tile", "fitbit", "garmin", "watch", "band", "buds", "pixel", "airpods", "tuya", "smart", "bulb", "plug", "switch").
-- A device with only Apple manufacturer data must also have a non-empty Axon-like name ("axon", "signal", "fleet", "body", `ab2`/`ab3`/`ab4`, "flex", or a hex-only name). An unnamed device is accepted only with Nordic manufacturer data.
+| Evidence | Condition | Result |
+|----------|-----------|--------|
+| CONFIRMED | The name matches an Axon entry of the BLE name table (`axon...`, `body/flex 2-4`, `ab2-4`, `signal...`, `fleet...`), the address is in Axon's IEEE block, or a word of the name starts with "axon" (not "Saxon", "Taxonomy") | Method `AXON_SIGNAL_ACTIVATION`, device type `AXON_POLICE_TECH`, score 95 (adjusted, see below) |
+| UNCONFIRMED | Nordic company ID `0x0059`, unless the name looks like a consumer device; or Apple company ID `0x004C` with a weak Axon-like name ("signal", "fleet", "body", `ab2`/`ab3`/`ab4`/"flex" prefix, or a hex-only name of 8+ characters) | Same method and type, score 55 (MEDIUM), named "Possible Axon Signal activation (unconfirmed)" |
+| NONE | Anything else, including any device whose name looks like a consumer device ("sensor", "temp", "humidity", "co2", "beacon", "tile", "fitbit", "garmin", "watch", "band", "buds", "pixel", "airpods", "rinnai", "tuya", "smart", "bulb", "plug", "switch", or a "seba" prefix) | Not reported as an activation |
+
+A CONFIRMED burst is checked first, before every other signature. An UNCONFIRMED burst is reported only when no other check identified the device, so it never hides what the device is.
+
+An unconfirmed burst of a device that rotates its address stays on one row per burst episode (`UnconfirmedBurstEpisodes` in `BleSignatureChecks.kt`): a new address with the same advert shape (company IDs, manufacturer data length, service UUIDs, name) is stored under the episode's first address when exactly one episode of that shape had a burst in the last 5 minutes and its current address has been silent for at least 60 s. The current address is added to the patterns. Every burst is still reported; a confirmed burst always keeps its own address.
 
 **Privacy Implications**:
 When Signal activates, it triggers ALL nearby Axon body cameras to start recording automatically. This means:
@@ -381,7 +414,7 @@ When Signal activates, it triggers ALL nearby Axon body cameras to start recordi
 - Footage is stored on Axon's Evidence.com cloud platform
 - Retention period varies by department (typically 60-180 days)
 
-**Threat Score**: 95 base, adjusted to 80-100 (see below); the threat level is always CRITICAL
+**Threat Score**: CONFIRMED 95 base, adjusted to 80-100 (see below); UNCONFIRMED 55. The threat level follows the score (95 and 100 CRITICAL, 80 and 85 HIGH, 55 MEDIUM).
 
 ### Axon Signal Activation Sequence
 
@@ -422,7 +455,7 @@ sequenceDiagram
     end
 ```
 
-**Adjusted Scoring Based on Patterns**:
+**Adjusted Scoring Based on Patterns** (CONFIRMED only; activations of the same address in the last 24 hours):
 - Recurring location (an activation of the same address within 50 m at least 5 minutes earlier) + 2+ previous activations in 24h: Score reduced to 85 (likely patrol route)
 - 5+ previous activations in 24h: Score reduced to 80 (likely equipment testing)
 - Late night (00:00-06:00) + rate above 30 packets/second: Score 100 (critical)
@@ -498,6 +531,19 @@ fun estimateRavenFirmwareVersion(serviceUuids: List<UUID>): String {
 
 ---
 
+### Flock Safety Camera Hardware
+
+Signatures from a firmware-derived set (`FlockBleSignatures` in `detection/handler/BleFlockSignatures.kt`), mostly of the Penguin battery pack that sits next to the camera. Checked right after Raven; stored as `FLOCK_SAFETY_CAMERA`:
+
+| Signature | Score |
+|-----------|-------|
+| Flock accessory GATT service `e8ccbb38-9532-46a8-9fe5-1814df172e6f` | 95 |
+| Company ID `0x09C8` (XUNTONG) in manufacturer data | 90 |
+| Name `Penguin-` plus ten digits, or "FS Ext Battery" | 90 |
+| Name of exactly ten digits (other products may use it) | 60 |
+
+---
+
 ### Police Body Cameras
 
 **BLE-Enabled Models Detected**:
@@ -553,16 +599,21 @@ flowchart TD
 
     DUR{Continuous<br/>presence?}
 
-    DUR -->|30+ min| MED_SCORE[Add +25]
+    DUR -->|"30+ min (+10 only if phone did not move)"| MED_SCORE[Add +25]
     DUR -->|15-29 min| LOW_SCORE[Add +10]
-    DUR -->|Under 15 min| RSSI_CHECK
-    LOW_SCORE --> RSSI_CHECK
-    MED_SCORE --> RSSI_CHECK
+    DUR -->|Under 15 min| OWNER
+    LOW_SCORE --> OWNER
+    MED_SCORE --> OWNER
+
+    OWNER{Frame says<br/>separated from owner?}
+    OWNER -->|Yes| SEP[Add +10]
+    OWNER -->|No / not stated| RSSI_CHECK
+    SEP --> RSSI_CHECK
 
     RSSI_CHECK{Average RSSI<br/>last 30 min}
 
-    RSSI_CHECK -->|"Above -55 dBm and variance below 10"| POSS[+"30 Possession Signal"<br/>Tracker ON YOUR PERSON]
-    RSSI_CHECK -->|"Below -75 dBm or variance above 20, and fewer than 2 locations"| PASS[Score x 0.3<br/>Likely passing by]
+    RSSI_CHECK -->|"3+ readings above -55 dBm with variance below 36, or strong across phone movement"| POSS[+"30 Possession Signal"<br/>Tracker may be ON YOUR PERSON]
+    RSSI_CHECK -->|"Below -75 dBm or variance above 64, at one place, present under 15 min"| PASS[Score x 0.3<br/>Likely passing by]
     RSSI_CHECK -->|"Above -60 dBm otherwise"| INVEST[+"15 Close proximity"]
 
     POSS --> CALC[Calculate Final<br/>Suspicion Score]
@@ -591,16 +642,19 @@ flowchart TD
 
 **Thresholds** (from code):
 ```kotlin
-val MIN_LOCATIONS_FOR_FOLLOWING = 3        // default; follows the "sightings" slider
-val SAME_LOCATION_RADIUS_METERS = 50.0
-val MIN_TIME_BETWEEN_LOCATIONS_MINUTES = 5
+val MIN_LOCATIONS_FOR_FOLLOWING = 3                      // BleDetectionHandler; follows the "sightings" slider
+const val DEFAULT_RADIUS_METERS = 50.0                   // DistinctPlaces
+const val DEFAULT_MIN_INTERVAL_MS = 5 * 60 * 1000L       // DistinctPlaces
+const val MAX_ACCURACY_ALLOWANCE_METERS = 100.0          // DistinctPlaces
+const val STATIONARY_OVERRIDE_METERS = 500.0             // DistinctPlaces
+const val MAX_TRACKER_FIX_AGE_MS = 2 * 60_000L           // BleDetectionHandler
 ```
 
-A sighting counts as a new location when it is more than 50 m from every location already counted and at least 5 minutes after the last counted one (`DistinctPlaces` in `detection/framework/TrackerFollowingLedger.kt`). The ledger keeps sightings for 24 hours.
+A sighting counts as a new location when it is more than 50 m from every location already counted and at least 5 minutes after the last counted one (`DistinctPlaces` in `detection/framework/TrackerFollowingLedger.kt`). The reported accuracy of both position fixes (each capped at 100 m) is added to the 50 m, so position drift of a phone lying indoors does not create places. When the significant-motion sensor has not fired since the last counted place, a new place needs more than 500 m. A position fix older than 2 minutes, on a phone that has moved since it was taken, is not used as the place of a sighting (the sighting still counts for presence and signal). The ledger keeps sightings for 24 hours.
 
 **Interpretation**: Tracker is FOLLOWING you - not a coincidence
 
-**Suspicion Score Contribution**: +40 points (+20 points at 2 distinct locations). At 3+ locations the detection method becomes `TRACKER_FOLLOWING`.
+**Suspicion Score Contribution**: +40 points (+20 points at 2 distinct locations). At 3+ locations the detection method becomes `TRACKER_FOLLOWING`. If the slider (or the Paranoid preset) lowers the number to 2, the two places must also lie at least 15 minutes apart (`TrackerFollowingRule` in `BleTrackerAnalysis.kt`): a car next to you on a road otherwise produced two places in five minutes.
 
 **What It Means**:
 - The tracker is moving WITH you
@@ -611,7 +665,9 @@ A sighting counts as a new location when it is more than 50 m from every locatio
 
 ### Heuristic 2: Extended Duration (HIGH)
 
-**Condition**: Same tracker continuously present for 30+ minutes. The app measures presence only; it does not check whether you are moving. A gap of 20 minutes without sightings restarts the presence clock.
+**Condition**: Same tracker continuously present for 30+ minutes. A gap of 20 minutes without sightings restarts the presence clock.
+
+**Phone motion** (`TrackerMotionEvidence` in `detection/handler/BleTrackerMotion.kt`): every sighting notes when the significant-motion sensor last fired. If the sensor was watched for the whole presence and never fired (the phone lay still), 30+ minutes of presence adds only +10: it shows the tracker is near where the phone lies, which a neighbour's tracker also is. With the first movement the full +25 applies. Without the sensor, or when the presence began before this process was watching, the term is +25. The tracker is still reported at its full base score either way.
 
 **Threshold** (from code):
 ```kotlin
@@ -621,7 +677,7 @@ val SUSPICIOUS_DURATION_MINUTES = 30       // default; follows the "tracking dur
 **Interpretation**: Tracker is moving with you, likely hidden in your belongings
 
 **Suspicion Score Contribution**:
-- 30+ minutes: +25 points
+- 30+ minutes: +25 points (+10 while the phone has not moved)
 - 15-30 minutes: +10 points
 
 ---
@@ -638,8 +694,8 @@ stateDiagram-v2
         [*] --> CheckStrength
 
         state CheckStrength <<choice>>
-        CheckStrength --> StrongConsistent: Average RSSI above -55 dBm<br/>Variance below 10
-        CheckStrength --> WeakVariable: Average RSSI below -75 dBm<br/>or variance above 20
+        CheckStrength --> StrongConsistent: 3+ readings above -55 dBm<br/>Variance below 36
+        CheckStrength --> WeakVariable: Average RSSI below -75 dBm<br/>or variance above 64
         CheckStrength --> StrongVariable: Average RSSI above -60 dBm<br/>not consistent
 
         state "STRONG_CONSISTENT" as StrongConsistent
@@ -678,13 +734,17 @@ stateDiagram-v2
     end note
 ```
 
-**Condition**: Average RSSI of the last 30 minutes above -55 dBm with a variance below 10
+**Condition**: At least 3 readings in the last 30 minutes, averaging above -55 dBm with a variance below 36 dB² (6 dB standard deviation). Or, regardless of variance, the signal stays that strong across movement of the phone: at least 3 readings taken after significant-motion events at least 3 minutes apart, averaging above -55 dBm overall and after the first and the last of those events (`staysCloseAcrossMotion`). A tag left behind does not stay that strong next to a walking person for minutes.
 
-**Thresholds** (from code):
+**Thresholds** (from code, `BleTrackerSignal` in `BleTrackerAnalysis.kt` and `TrackerMotionEvidence`):
 ```kotlin
 val TRACKER_POSSESSION_RSSI = -55          // default; follows the "proximity RSSI" slider
-val LOW_RSSI_VARIANCE_THRESHOLD = 10.0
+const val POSSESSION_MAX_VARIANCE = 36.0
+const val MIN_READINGS_FOR_POSSESSION = 3
+const val MIN_MOTION_SPAN_MS = 3 * 60_000L
 ```
+
+The variance limits allow for the normal spread of a BLE link (three advertising channels fading independently, a body moving between tag and phone); a tag in the same bag as the phone commonly spreads by 4 to 6 dB. The values come from that reasoning, not from a measurement series.
 
 **RSSI Reference**:
 | RSSI Value | Meaning |
@@ -700,19 +760,25 @@ val LOW_RSSI_VARIANCE_THRESHOLD = 10.0
 - Low variance = signal strength is consistent = tracker moving with you
 - High variance = signal fluctuating = tracker stationary or passing
 
-**Interpretation**: Tracker is ON YOUR PERSON - check pockets, bags, shoes immediately
+**Interpretation**: Tracker may be ON YOUR PERSON - check pockets, bags, shoes
 
-**Suspicion Score Contribution**: +30 points
+**Suspicion Score Contribution**: +30 points (otherwise +15 for an average above -60 dBm)
 
 ---
 
 ### Heuristic 4: Weak Fluctuating Signal (MINIMAL)
 
-**Condition**: Average RSSI below -75 dBm, or RSSI variance above 20
+**Condition**: Average RSSI below -75 dBm, or RSSI variance above 64 dB², while the tracker has been seen at fewer than 2 distinct locations and has been present for under 15 minutes. Never for a tracker whose signal stays strong across phone movement.
 
 **Interpretation**: Passing tracker, not targeting you
 
-**Score Adjustment**: Multiply score by 0.3 (70% reduction), only while the tracker has been seen at fewer than 2 distinct locations
+**Score Adjustment**: Multiply score by 0.3 (70% reduction)
+
+---
+
+### Owner State from the Tracker's Own Frame
+
+Find My, unwanted-tracking (`0xFCB2`) and Find My Device (`0xFEAA`, frame `0x41`) frames can say that the tracker is away from its owner. That is the state a planted tracker is in, so it adds +10 to the suspicion score (and +5 to the base score). A near-owner frame lowers nothing: the owner may be the person following.
 
 ---
 
@@ -751,38 +817,41 @@ The system calculates a suspicion score (0-100) using the following formula (`an
 ```kotlin
 var suspicionScore = 0
 
-// Location-based scoring
-if (distinctLocations >= 3) suspicionScore += 40
+// Location-based scoring (TrackerFollowingRule: 3+ places, or the lowered number spanning 15 min)
+if (following) suspicionScore += 40
 else if (distinctLocations >= 2) suspicionScore += 20
 
-// Duration-based scoring
-if (durationMinutes >= 30) suspicionScore += 25
+// Duration-based scoring (capped at +10 while the phone has not moved)
+if (durationMinutes >= 30) suspicionScore += if (phoneStill) 10 else 25
 else if (durationMinutes >= 15) suspicionScore += 10
+
+// Owner state from the tracker's frame
+if (ownerState == TrackerOwnerState.SEPARATED) suspicionScore += 10
 
 // Proximity-based scoring
 if (isPossessionSignal) suspicionScore += 30
 else if (avgRssi > -60) suspicionScore += 15
 
 // Reduce for passing traffic
-if (isPassingBy && distinctLocations < 2) {
+if (isPassingBy) {
     suspicionScore = (suspicionScore * 0.3).toInt()
 }
 ```
 
-Where `isPossessionSignal = avgRssi > -55 && rssiVariance < 10.0` and `isPassingBy = avgRssi < -75 || rssiVariance > 20.0`, both over the readings of the last 30 minutes.
+Where, over the readings of the last 30 minutes, `isPossessionSignal` is `closeAcrossMotion` or (3+ readings, `avgRssi > -55`, `rssiVariance < 36.0`), and `isPassingBy` is not `closeAcrossMotion` and (fewer than 2 places, presence under 15 minutes, and `avgRssi < -75 || rssiVariance > 64.0`).
 
 ### User-Adjustable Thresholds
 
-The BLE sliders in Detection Settings change three of these thresholds through `detection/config/ThresholdMapping.kt`. With the sliders at their defaults the built-in values above apply unchanged.
+The four BLE sliders in Detection Settings change these thresholds through `detection/config/ThresholdMapping.kt` (applied by `BleDetectionHandler.applyThresholds`). With the sliders at their defaults the built-in values above apply unchanged.
 
 | Slider (`BleThresholds`) | Slider default | Detector threshold | Built-in value |
 |--------------------------|----------------|--------------------|----------------|
 | `minRssiForAlert` | -80 dBm | Minimum RSSI considered at all | -90 dBm |
-| `proximityAlertRssi` | -50 dBm | Possession RSSI (and the "strong signal" level) | -55 dBm (-50 dBm) |
+| `proximityAlertRssi` | -50 dBm | Possession RSSI | -55 dBm |
 | `trackingDurationMs` | 5 min | Suspicious duration | 30 min |
 | `minSeenCountForTracking` | 3 | Distinct locations for "following" | 3 |
 
-RSSI sliders shift the threshold by the same number of dB as the slider is moved from its default; duration and count sliders scale it proportionally.
+RSSI sliders shift the threshold by the same number of dB as the slider is moved from its default; duration and count sliders scale it proportionally. The -60 dBm "close proximity" level and the passing-by and variance limits are fixed.
 
 ---
 
@@ -792,15 +861,23 @@ RSSI sliders shift the threshold by the same number of dB as the slider is moved
 
 **Base Threat Scores by Device Type**:
 
+The risk level column is the reference stalking rating of the app's tracker table; it does not enter the score.
+
 | Device Type | Base Score | Risk Level |
 |-------------|------------|------------|
 | Apple AirTag | 60 | HIGH |
+| Apple Find My network device (AirPods, accessory, offline Apple device) | 55 (60 by the service UUID alone) | - |
 | Tile Tracker | 55 | CRITICAL (weak anti-stalking) |
 | Samsung SmartTag | 55 | MEDIUM |
-| Generic BLE Tracker | 50 | HIGH (no anti-stalking) |
-| Axon Signal (activated) | 95 | CRITICAL |
+| Tracker by standard frame (`0xFCB2` / `0xFEAA`) | 55 | - |
+| Generic BLE Tracker (by name) | 50 | HIGH (no anti-stalking) |
+| iBeacon / Eddystone beacon | 15 | - |
+| Axon Signal (activated, confirmed) | 95 | CRITICAL |
+| Axon Signal (unconfirmed burst) | 55 | - |
 | Raven Gunshot Detector | 100 | CRITICAL |
 | Cellebrite Forensics | 95 | CRITICAL |
+
+Trackers whose frame says they are separated from their owner get +5 on the base score.
 
 ### Score Adjustment Based on Stalking Analysis
 
@@ -809,14 +886,16 @@ val adjustedThreatScore = when {
     analysis.suspicionScore >= 80 -> maxOf(threatScore, 90)  // Critical - likely stalking
     analysis.suspicionScore >= 60 -> maxOf(threatScore, 75)  // High - suspicious
     analysis.suspicionScore >= 40 -> maxOf(threatScore, 60)  // Medium - investigate
-    analysis.isPassingBy -> minOf(threatScore, 30)           // Reduce for passing traffic
+    analysis.isPassingBy && lowerWhenPassingBy -> minOf(threatScore, 30) // Reduce for passing traffic
     else -> threatScore
 }
 ```
 
-The threat level is derived from the adjusted score with the standard bands (CRITICAL 90+, HIGH 70+, MEDIUM 50+, LOW 30+, INFO below 30).
+`lowerWhenPassingBy` is false for a tracker found by its name, so a name match is never stored below its pattern score. The threat level is derived from the adjusted score with the standard bands (CRITICAL 90+, HIGH 70+, MEDIUM 50+, LOW 30+, INFO below 30).
 
 ### Suspicion Levels and Actions
+
+The suspicion score is not stored; the detection shows the reasons that made it up. The table is guidance on what to do at each level.
 
 | Score Range | Level | Color | Action |
 |-------------|-------|-------|--------|
@@ -826,32 +905,22 @@ The threat level is derived from the adjusted score with the standard bands (CRI
 | 20-39 | LOW | BLUE | Keep scanning. Monitor for reappearance. |
 | 0-19 | MINIMAL | GREEN | Likely passing tracker. Continue monitoring. |
 
-### Recommendation Levels
-
-```kotlin
-enum class TrackerRecommendation {
-    CONTACT_AUTHORITIES,  // Score >= 80
-    LOCATE_AND_DISABLE,   // Score >= 60
-    INVESTIGATE,          // Score >= 40
-    MONITOR,              // Score >= 20
-    IGNORE                // Score < 20
-}
-```
-
 ---
 
 ### How Tracker Detections Are Listed and Alerted
 
-**Address rotation.** Sightings are kept per device in `TrackerFollowingLedger`. A new address is linked to a known tracker only on evidence of a hand-over: same device type and advert format, the old address last heard at most 2 minutes before the new one appeared and silent for at least 90 seconds since, and a first RSSI within 12 dB of the old address's last RSSI. If more than one device fits, or the old address is heard again, the addresses stay separate devices. The "distinct locations" count on a tracker row and on the Following Pattern card come from this ledger.
+**Address rotation.** Sightings are kept per device in `TrackerFollowingLedger`. A new address is linked to a known tracker only on evidence of a hand-over: same device type and advert format, the old address last heard at most 2 minutes before the new one appeared and silent for at least 90 seconds since, and a first RSSI within 12 dB of the old address's last RSSI. If more than one device fits, or the old address is heard again, the addresses stay separate devices. The "distinct locations" count on a tracker row and on the Following Pattern card come from this ledger. The advert format includes the fixed fields of the tracker frames (Find My device class, unwanted-tracking network and owner state, Find My Device key size and mode), so addresses are never linked across those.
+
+**History across restarts.** Every sighting written to the ledger is also stored in the encrypted database (table `tracker_sightings`, schema version 15; `data/repository/TrackerSighting.kt`, `service/BleTrackerPersistence.kt`): address, device type, advert format, time, RSSI, position, position accuracy and last motion time. When scanning starts the trackers toggle is read first (nothing is recorded, stored or restored until it is known); then the rows of the last 24 hours, or of the retention period when shorter, are replayed into the ledger, so place counts and presence survive a restart of the scanning process, an update or a reboot. Rows are kept for at most 24 hours and 60,000 rows. Nothing is written in ephemeral mode, during a capture replay or while the storage setting could not be read; with "store location with detections" off the rows carry no position (so places do not survive a restart). The rows are deleted with the detection history (clear, retention period, switching ephemeral mode on, quick wipe, screen-lock purge, nuke) and when the trackers switch is turned off; while it is off nothing is recorded, in memory or on disk. A retention period shorter than a day also prunes the in-memory ledger. A wipe announces itself to both processes (`detection/framework/TrackerHistoryWipeSignal.kt`, a package-local broadcast): the scanning service drops its ledger and pending writes, and the Flipper Zero link in the main process drops its address tracker and unwanted-tracking history. The Flipper path follows the same trackers toggle (nothing kept until it is read or while it is off; adverts are still classified) and keeps at most 4 hours of history.
 
 **Quiet trackers.** Detection Settings has one switch per brand (AirTag, Tile, SmartTag), all off by default (`quietAirTags`, `quietTiles`, `quietSmartTags`; rule in `data/QuietTrackerPolicy.kt`). With a brand's switch on, an ordinary tracker of that brand raises no notification, vibration, popup or watch alert and is hidden from the history list until you choose to show hidden ones. It is still detected, stored, re-sighted, fed to the following ledger and correlation, and exported. A switch never applies when any of these holds:
 
 - the detection is behavioural (for example `TRACKER_FOLLOWING`)
 - its threat level is HIGH or CRITICAL
-- it is part of a cross-domain correlation that says something about it (a "Tracker Network", "Spatial Clustering" or timing correlation made up only of ordinary quietable trackers does not count)
+- it is part of a cross-domain correlation that carries evidence about the tracker itself, today a Following Pattern ("Tracker Network", "Spatial Clustering", timing and coordinated-surveillance correlations only say it was near other things, and never count)
 - you confirmed it as a threat
 
-Generic and unknown trackers (`GENERIC_BLE_TRACKER`, `TRACKING_DEVICE`) cannot be quieted. "Tracker Network" and "Spatial Clustering" pattern cards whose members are all quieted ordinary trackers are hidden with them. A quieted tracker that later escalates alerts as it would with the switch off.
+The AirTag switch covers the whole Find My family (`AIRTAG` and `APPLE_FIND_MY_DEVICE`), including third-party Find My tags; its label says so. Generic and unknown trackers (`GENERIC_BLE_TRACKER`, which includes the standard-frame trackers, and `TRACKING_DEVICE`) cannot be quieted. "Tracker Network" and "Spatial Clustering" pattern cards whose members are all quieted ordinary trackers are hidden with them. A quieted tracker that later escalates alerts as it would with the switch off.
 
 **Your own devices.** A tracker you marked as yours ("This is mine") is still recorded and shown, but its tracker and following alerts are not raised. This applies only to the exact address you marked (`OwnDeviceMatcher` in `data/repository/OwnDevice.kt`): a tracker that rotates its address (AirTag, SmartTag) is "mine" only until it rotates.
 
@@ -968,7 +1037,7 @@ graph TB
     style V3 fill:#ff8787,stroke:#c92a2a
 ```
 
-**Common hiding spots** (from code - `physicalCharacteristics.commonHidingSpots`):
+**Common hiding spots** (from the app's reference table, `DetectionPatterns.trackerSpecifications`):
 
 **For AirTags**:
 - Car wheel wells (magnetic cases available)
@@ -1073,7 +1142,7 @@ flowchart TD
     style RESOLVED fill:#69db7c,stroke:#2f9e44
 ```
 
-#### Immediate Actions (from code - `StalkingResponseGuidance.immediateActions`):
+#### Immediate Actions:
 
 1. **DOCUMENT** - Screenshots with timestamps/locations
 2. **DO NOT DESTROY** - It's evidence. Removing battery is OK.
@@ -1081,14 +1150,14 @@ flowchart TD
 4. **Faraday bag/metal container** stops transmission
 5. **Note who had access** to your belongings/vehicle/home
 
-#### What NOT To Do (from code - `StalkingResponseGuidance.whatNotToDo`):
+#### What NOT To Do:
 
 - **DO NOT confront stalker directly** - can escalate to violence
 - **DO NOT destroy tracker before documenting** - evidence is critical
 - **DO NOT ignore repeated detections** - pattern indicates targeting
 - **DO NOT post on social media** - alerts stalker you are aware
 
-#### Support Resources (from code - `StalkingResponseGuidance.supportResources`):
+#### Support Resources:
 
 ### Support Resources Flowchart
 
@@ -1249,7 +1318,7 @@ Modern BLE trackers rotate their MAC addresses to prevent simple tracking:
 | Samsung SmartTag | ~15 minutes |
 | Generic | Varies |
 
-**From code** (`MacRandomizationContext`):
+**Reference text in the app** (`DetectionPatterns.MacRandomizationContext`, not used by any check):
 ```kotlin
 val explanation = "Modern trackers rotate MACs (~15 min) but are identified by
 payload, manufacturer data, service UUIDs, and timing."
@@ -1266,30 +1335,31 @@ Despite MAC randomization, detection remains effective through:
 
 2. **Service UUIDs**
    - Find My: `7DFC9000-7D1C-4951-86AA-8D9728F8D66C`
-   - Tile: `0000FEED-0000-1000-8000-00805F9B34FB`
+   - Tile: `0xFEED`, `0xFEEC`, `0xFD84` (`0000FEED-0000-1000-8000-00805F9B34FB` etc.)
    - SmartTag: `0000FD5A-0000-1000-8000-00805F9B34FB`
 
 3. **Payload Patterns**
-   - Specific byte sequences in advertising data
-   - Type codes that identify device class
+   - Find My frame type and length, and the device class in its status octet
+   - Unwanted-tracking (`0xFCB2`) and Find My Device (`0xFEAA`) service data frames
 
-4. **Temporal Correlation**
-   - Tracking signal strength patterns over time
-   - Correlating disappearance of old MAC with appearance of new MAC
-   - Location continuity analysis
+4. **Address Hand-Over**
+   - A new address is linked to a known tracker only when an old address of the same device type and advert format went silent just before it appeared, with a similar RSSI (see [How Tracker Detections Are Listed and Alerted](#how-tracker-detections-are-listed-and-alerted))
+   - Ambiguous cases stay separate devices
 
 ### Signature-Based Tracking
 
-The system identifies trackers by their "signature" rather than MAC address:
+The system identifies trackers by their "signature" rather than MAC address (`FindMyFrame.parse` in `detection/handler/BleTrackerFrames.kt`):
 
 ```kotlin
-internal fun isLikelyAirTag(manufacturerData: String): Boolean {
-    if (manufacturerData.length < 4) return false
-    // Find My "offline finding": type 0x12 + length 0x19 (separated) or 0x02 (near owner).
-    // Type 0x07 is AirPods-style proximity pairing, not a tracker, and is not matched.
-    val typeBytes = manufacturerData.take(4).uppercase()
-    return typeBytes == "1219" || typeBytes == "1202"
+// Find My "offline finding": type 0x12 + length 0x19 (separated) or 0x02 (near owner).
+// Type 0x07 is AirPods-style proximity pairing, not a tracker, and is not matched.
+if (bytes.size < 2 || (bytes[0].toInt() and 0xFF) != PAYLOAD_TYPE) return null
+val ownerState = when (bytes[1].toInt() and 0xFF) {
+    LENGTH_SEPARATED -> TrackerOwnerState.SEPARATED
+    LENGTH_NEAR_OWNER -> TrackerOwnerState.NEAR_OWNER
+    else -> return null
 }
+// status octet: bits 4-5 device class, bits 6-7 battery
 ```
 
 ---
@@ -1324,9 +1394,11 @@ internal fun isLikelyAirTag(manufacturerData: String): Boolean {
 2. **Stalking Pattern Detection**
    - Requires multiple sightings at different locations
    - Minimum 5 minutes between location visits to count as "new"
-   - 24-hour analysis window
+   - 24-hour analysis window (kept across restarts, see [History across restarts](#how-tracker-detections-are-listed-and-alerted))
+   - A position fix older than 2 minutes on a phone that has moved since is not counted as a place
+   - With "store location with detections" off, places are not stored and start again after a restart
 
-3. **AirTag Sound Delay**
+3. **AirTag Sound Delay** (Apple's behaviour, not this app's)
    - Apple's sound alert: 8-24 hours after separation
    - Not immediate notification
 
@@ -1346,18 +1418,15 @@ internal fun isLikelyAirTag(manufacturerData: String): Boolean {
    - Some devices may not expose manufacturer data
    - BLE scan records vary by Android version
 
-### Detection Confidence Levels
+4. **Extended Advertisements**
+   - Received only on adapters that support extended advertising or the coded PHY; elsewhere the 256-bit Find My Device frame and extended-only advertisers are not seen
 
-Base confidence values the BLE handler assigns (before small adjustments for signal strength, number of service UUIDs and name presence):
+### Frame Decoding Limits
 
-| Detection Method | Base Confidence | Notes |
-|------------------|-----------------|-------|
-| Raven service UUIDs | 1.00 | Requires the UUID combination described above |
-| Advertising Rate Spike | 0.95 | Axon Signal |
-| Device Name Match | 0.85 | Names can be spoofed |
-| Vendor signature (SIG company ID / member UUID) | 0.75, or 0.85 when the signature requires both | See `BleVendorSignatureChecks.kt` |
-| MAC Prefix (OUI) | 0.70 | Many devices share an OUI |
-| Consumer tracker (service UUID or manufacturer data) | 0.75 + suspicion score / 200 | Rises with the stalking analysis |
+- The Find My device class is read from observed behaviour (AirGuard), not from an Apple specification; a second-generation AirTag can show as "Find My accessory".
+- Find My Device network frames are also sent by earbuds and phones that take part in Google's network, so an "Other Tracker" of that kind is not necessarily a tag.
+- The unwanted-tracking advertisement is only sent by trackers of networks that implement it.
+- The battery and mode in a Find My Device frame are encrypted for the owner and are not read.
 
 ### False Positive Scenarios
 
@@ -1372,27 +1441,15 @@ Base confidence values the BLE handler assigns (before small adjustments for sig
 ## Appendix: Detection Constants Reference
 
 ```kotlin
-// RSSI Thresholds
+// RSSI Threshold
 const val DEFAULT_RSSI_THRESHOLD = -90
-const val STRONG_SIGNAL_RSSI = -50
-const val IMMEDIATE_PROXIMITY_RSSI = -40
-const val TRACKER_POSSESSION_RSSI = -55
 
 // Advertising Rate Detection
 const val ADVERTISING_RATE_SPIKE_THRESHOLD = 20f  // packets/second
 const val NORMAL_ADVERTISING_RATE = 1f            // packets/second
-const val RATE_CALCULATION_WINDOW_MS = 5000L      // 5 seconds
 
 // Rate Limiting
-const val DETECTION_RATE_LIMIT_MS = 30000L        // 30 seconds
-
-// Stalking Detection
-val MIN_LOCATIONS_FOR_FOLLOWING = 3
-val SAME_LOCATION_RADIUS_METERS = 50.0
-val MIN_TIME_BETWEEN_LOCATIONS_MINUTES = 5
-val TRACKER_ANALYSIS_WINDOW_HOURS = 24
-val SUSPICIOUS_DURATION_MINUTES = 30
-val LOW_RSSI_VARIANCE_THRESHOLD = 10.0
+const val DETECTION_RATE_LIMIT_MS = 30000L        // 30 seconds, per address
 
 // Manufacturer IDs
 const val MANUFACTURER_ID_APPLE = 0x004C
@@ -1400,6 +1457,7 @@ const val MANUFACTURER_ID_NORDIC = 0x0059
 const val MANUFACTURER_ID_SAMSUNG = 0x0075
 const val MANUFACTURER_ID_TILE = 0x067C
 const val MANUFACTURER_ID_GOOGLE = 0x00E0
+const val MANUFACTURER_ID_XUNTONG = 0x09C8        // Flock Penguin battery pack
 
 // BLE Spam Detection (Flipper Zero)
 const val BLE_SPAM_DETECTION_WINDOW_MS = 20_000L
@@ -1407,12 +1465,41 @@ const val APPLE_SPAM_THRESHOLD = 30
 const val FAST_PAIR_SPAM_THRESHOLD = 25
 const val DEVICE_NAME_CHANGE_THRESHOLD = 12
 const val SPAM_THREAT_SCORE_THRESHOLD = 70
+
+// Stalking Detection (BleDetectionHandler properties)
+val MIN_LOCATIONS_FOR_FOLLOWING = 3
+val SAME_LOCATION_RADIUS_METERS = 50.0
+val TRACKER_ANALYSIS_WINDOW_HOURS = 24
+val TRACKER_POSSESSION_RSSI = -55
+val SUSPICIOUS_DURATION_MINUTES = 30
+const val MAX_TRACKER_FIX_AGE_MS = 2 * 60_000L
+
+// Signal rules (BleTrackerSignal) and motion (TrackerMotionEvidence)
+const val POSSESSION_MAX_VARIANCE = 36.0          // dB^2
+const val PASSING_BY_MIN_VARIANCE = 64.0          // dB^2
+const val PASSING_BY_MAX_AVERAGE_RSSI = -75
+const val MIN_READINGS_FOR_POSSESSION = 3
+const val PASSING_BY_MAX_MINUTES = 15L
+const val MIN_MOTION_SPAN_MS = 3 * 60_000L
+
+// Places (DistinctPlaces) and following (TrackerFollowingRule)
+const val DEFAULT_MIN_INTERVAL_MS = 5 * 60 * 1000L
+const val MAX_ACCURACY_ALLOWANCE_METERS = 100.0
+const val STATIONARY_OVERRIDE_METERS = 500.0
+const val BELOW_BUILTIN_MIN_SPAN_MS = 15 * 60_000L
+
+// Ledger (TrackerFollowingLedger)
+const val DEFAULT_PRESENCE_GAP_MS = 20 * 60 * 1000L
+const val DEFAULT_HANDOVER_MAX_GAP_MS = 2 * 60 * 1000L
+const val DEFAULT_CONFIRM_SILENCE_MS = 90 * 1000L
+const val DEFAULT_HANDOVER_MAX_RSSI_DELTA_DB = 12
+const val DEFAULT_MAX_AGE_MS = 24 * 60 * 60 * 1000L
 ```
 
-The `const val` entries are defined in `detection/config/DetectionConstants.kt` (`Common` and `Ble`) and re-exported by `BleDetectionHandler`. The stalking detection values are properties of `BleDetectionHandler`; `MIN_LOCATIONS_FOR_FOLLOWING`, `TRACKER_POSSESSION_RSSI` and `SUSPICIOUS_DURATION_MINUTES` follow the user's sliders and show their built-in defaults here.
+The first groups are defined in `detection/config/DetectionConstants.kt` (`Common` and `Ble`) and re-exported by `BleDetectionHandler` (except XUNTONG). The stalking detection values are properties of `BleDetectionHandler`; `MIN_LOCATIONS_FOR_FOLLOWING`, `TRACKER_POSSESSION_RSSI` and `SUSPICIOUS_DURATION_MINUTES` follow the user's sliders and show their built-in defaults here. The signal, motion and following-rule constants are in `detection/handler/BleTrackerAnalysis.kt` and `BleTrackerMotion.kt`, the place and ledger constants in `detection/framework/TrackerFollowingLedger.kt`. The `-50` / `-40` proximity constants of `DetectionConstants.Common` are not used by the BLE handler.
 
 ---
 
 **Document Version**: 1.0
-**Based on Code Version**: `detection/handler/BleDetectionHandler.kt` and its split files (`BleDetectionModels.kt`, `BleTrackerAnalysis.kt`, `BleSignatureChecks.kt`, `BleVendorSignatureChecks.kt`, `BleSpamDetection.kt`, `BleSpamAttribution.kt`), `detection/framework/TrackerFollowingLedger.kt`, `data/model/DetectionPatterns.kt`, `DetectionPatternsIdentityTables.kt`, `BleNamePatterns.kt`
+**Based on Code Version**: `detection/handler/BleDetectionHandler.kt` and its split files (`BleDetectionModels.kt`, `BleTrackerAnalysis.kt`, `BleTrackerFrames.kt`, `BleFrameChecks.kt`, `BleTrackerMotion.kt`, `BleSignatureChecks.kt`, `BleFlockSignatures.kt`, `BleVendorSignatureChecks.kt`, `BleSpamDetection.kt`, `BleSpamAttribution.kt`), `service/BleExtendedScan.kt`, `service/BleTrackerPersistence.kt`, `data/repository/TrackerSighting.kt`, `detection/framework/TrackerFollowingLedger.kt`, `data/model/DetectionPatterns.kt`, `DetectionPatternsIdentityTables.kt`, `BleNamePatterns.kt`
 **Last Updated**: See git history

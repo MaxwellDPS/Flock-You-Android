@@ -7,13 +7,10 @@ import com.flockyou.detection.handler.BleRegistryHandler
 import com.flockyou.detection.handler.CellularDetectionHandler
 import com.flockyou.detection.handler.CellularRegistryHandler
 import com.flockyou.detection.handler.DetectionHandler
-import com.flockyou.detection.handler.GnssDetectionHandler
 import com.flockyou.detection.handler.GnssRegistryHandler
-import com.flockyou.detection.handler.RfDetectionHandler
 import com.flockyou.detection.handler.RfRegistryHandler
 import com.flockyou.detection.handler.SatelliteDetectionHandler
 import com.flockyou.detection.handler.SatelliteRegistryHandler
-import com.flockyou.detection.handler.UltrasonicDetectionHandler
 import com.flockyou.detection.handler.UltrasonicRegistryHandler
 import com.flockyou.detection.handler.WifiDetectionHandler
 import com.flockyou.detection.handler.WifiRegistryHandler
@@ -48,9 +45,6 @@ object DetectionModule {
     // ================================================================
 
     // CellularDetectionHandler - has @Inject constructor (no dependencies)
-    // UltrasonicDetectionHandler - has @Inject constructor (no dependencies)
-    // GnssDetectionHandler - has @Inject constructor (no dependencies)
-    // RfDetectionHandler - has @Inject constructor (no dependencies)
     // SatelliteDetectionHandler - requires DetectionSettingsRepository
 
     // ================================================================
@@ -117,10 +111,9 @@ object DetectionModule {
     @Singleton
     @IntoSet
     fun provideUltrasonicHandler(
-        @ApplicationContext context: Context,
-        ultrasonicDetectionHandler: UltrasonicDetectionHandler
+        @ApplicationContext context: Context
     ): DetectionHandler<*> {
-        return UltrasonicRegistryHandler(context, ultrasonicDetectionHandler)
+        return UltrasonicRegistryHandler(context)
     }
 
     /**
@@ -130,10 +123,9 @@ object DetectionModule {
     @Singleton
     @IntoSet
     fun provideGnssHandler(
-        @ApplicationContext context: Context,
-        gnssDetectionHandler: GnssDetectionHandler
+        @ApplicationContext context: Context
     ): DetectionHandler<*> {
-        return GnssRegistryHandler(context, gnssDetectionHandler)
+        return GnssRegistryHandler(context)
     }
 
     /**
@@ -143,10 +135,9 @@ object DetectionModule {
     @Singleton
     @IntoSet
     fun provideRfHandler(
-        @ApplicationContext context: Context,
-        rfDetectionHandler: RfDetectionHandler
+        @ApplicationContext context: Context
     ): DetectionHandler<*> {
-        return RfRegistryHandler(context, rfDetectionHandler)
+        return RfRegistryHandler(context)
     }
 
     // ================================================================

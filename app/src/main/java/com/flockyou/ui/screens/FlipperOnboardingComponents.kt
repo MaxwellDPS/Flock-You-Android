@@ -100,7 +100,8 @@ fun FlipperScanSchedulerCardWithTips(
                 ScanLoopChipWithInfo(
                     label = "Sub-GHz",
                     isActive = scanSchedulerStatus.subGhzScanActive,
-                    intervalSeconds = scanSchedulerStatus.subGhzScanIntervalSeconds,
+                    // Continuous frequency hopping on the Flipper: no interval
+                    intervalSeconds = null,
                     showInfo = showTips,
                     onInfoClick = { showScanTypeInfo = "Sub-GHz" }
                 )
@@ -158,16 +159,6 @@ fun FlipperScanSchedulerCardWithTips(
                         )
                     }
                 }
-            }
-
-            // Sub-GHz frequency range info
-            if (scanSchedulerStatus.subGhzScanActive) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = "Sub-GHz range: ${scanSchedulerStatus.subGhzFrequencyStart / 1_000_000}-${scanSchedulerStatus.subGhzFrequencyEnd / 1_000_000} MHz",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
             }
 
             // Expandable "What does this detect?" section
@@ -233,7 +224,8 @@ fun FlipperScanSchedulerCardWithTips(
 private fun ScanLoopChipWithInfo(
     label: String,
     isActive: Boolean,
-    intervalSeconds: Int,
+    /** Null: continuous (shown as "cont."). */
+    intervalSeconds: Int?,
     showInfo: Boolean,
     onInfoClick: () -> Unit
 ) {
@@ -273,7 +265,7 @@ private fun ScanLoopChipWithInfo(
             if (isActive) {
                 Spacer(modifier = Modifier.width(4.dp))
                 Text(
-                    text = "${intervalSeconds}s",
+                    text = intervalSeconds?.let { "${it}s" } ?: "cont.",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

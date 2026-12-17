@@ -150,6 +150,14 @@ enum class LinkIndicatorType(
     SECURITY_DOWNGRADE(LinkIndicatorCategory.ACCESS_POINT, 45, "Same network name is now open or WEP (security downgrade)"),
     SECURITY_WEAKENED(LinkIndicatorCategory.ACCESS_POINT, 15, "Network security is weaker than before"),
     ROAM_DIFFERENT_VENDOR(LinkIndicatorCategory.ACCESS_POINT, 10, "Weaker access point is from a different hardware vendor"),
+    // The security did not change, only the hardware behind the name. Weak on its own (an
+    // extender of another make), so it is LOW alone and adds to everything else. It does not
+    // stop learning (midSession = false): a household with a router and an extender of two
+    // makes would otherwise be told so at every roam, forever.
+    ROAM_TO_NEW_VENDOR(LinkIndicatorCategory.ACCESS_POINT, 15, "Moved to an access point of a hardware vendor not seen before on this network", midSession = false),
+    // Below the reporting floor on its own: public network names (eduroam, cafe chains) are
+    // served by different hardware at every site. It only adds to something else.
+    KNOWN_NAME_NEW_VENDOR(LinkIndicatorCategory.ACCESS_POINT, 5, "Access point hardware vendor not seen before for this network name", midSession = false),
     EVIL_TWIN_CORROBORATION(LinkIndicatorCategory.ACCESS_POINT, 25, "Scan-based detector reported an evil twin for this network name"),
 
     // --- Proxy / VPN ---
@@ -219,6 +227,21 @@ data class NetworkFingerprint(
             sessions = sessions + 1
         )
     }
+
+    /**
+     * Fold a normally behaving session into the fingerprint of the network NAME (whatever
+     * access point vendor): only what holds for every access point of a name, i.e. the
+     * security levels seen and whether a captive portal is normal there. Gateways and DNS
+     * differ between sites that share a name and are not kept.
+     */
+    fun mergedNameWide(s: LinkSnapshot): NetworkFingerprint = copy(
+        securities = if (s.security == WifiSecurity.UNKNOWN) securities
+            else appendBounded(securities, listOf(s.security.name)),
+        captivePortalSeen = captivePortalSeen || s.captivePortal,
+        firstSeenMs = if (firstSeenMs == 0L) s.timestampMs else firstSeenMs,
+        lastSeenMs = s.timestampMs,
+        sessions = sessions + 1
+    )
 
     companion object {
         const val MAX_VALUES = 8

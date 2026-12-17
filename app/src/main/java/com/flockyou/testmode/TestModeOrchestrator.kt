@@ -16,10 +16,7 @@ import com.flockyou.detection.tpms.TpmsEngine
 import com.flockyou.detection.tpms.TpmsEvent
 import com.flockyou.detection.tpms.TpmsFrameParser
 import com.flockyou.detection.tpms.TpmsSighting
-import com.flockyou.scanner.CellularAnomaly
-import com.flockyou.scanner.CellularAnomalyType
-import com.flockyou.testmode.scanner.GnssAnomaly
-import com.flockyou.testmode.scanner.GnssAnomalyType
+import com.flockyou.testmode.scanner.GnssTestFeed
 import com.flockyou.testmode.scanner.MockAudioScanner
 import com.flockyou.testmode.scanner.MockBleScanner
 import com.flockyou.testmode.scanner.MockBleScanResult
@@ -62,7 +59,10 @@ class TestModeOrchestrator @Inject constructor(
     private val detectionRepository: DetectionRepository,
     private val configRepository: TestModeConfigRepository,
     private val ephemeralRepository: com.flockyou.data.repository.EphemeralDetectionRepository? = null,
-    private val privacySettingsRepository: com.flockyou.data.PrivacySettingsRepository? = null
+    private val privacySettingsRepository: com.flockyou.data.PrivacySettingsRepository? = null,
+    // Turns the replayed monitor's anomalies into detections (user settings, severity gate,
+    // rate limit). Null in unit tests: cellular scenarios then store nothing.
+    private val cellularDetectionHandler: com.flockyou.detection.handler.CellularDetectionHandler? = null
 ) {
     companion object {
         private const val TAG = "TestModeOrchestrator"
@@ -108,6 +108,11 @@ class TestModeOrchestrator @Inject constructor(
     internal val mockBleScanner = MockBleScanner()
     internal val mockCellularScanner = MockCellularScanner()
     private val mockGnssScanner = MockGnssScanner()
+
+    // Replays the mock sky into a production GnssSatelliteMonitor (never started, no receiver)
+    private val gnssTestFeed = GnssTestFeed(context)
+    // Replays the mock serving cell into a production CellularMonitor (replay session, no listener)
+    private val cellularTestFeed = com.flockyou.testmode.scanner.CellularTestFeed(context)
     internal val mockAudioScanner = MockAudioScanner()
 
     // Active scenario job
@@ -420,6 +425,8 @@ class TestModeOrchestrator @Inject constructor(
         mockBleScanner.reset()
         mockCellularScanner.reset()
         mockGnssScanner.reset()
+        gnssTestFeed.reset()
+        cellularTestFeed.reset()
         mockAudioScanner.reset()
     }
 
@@ -452,21 +459,21 @@ class TestModeOrchestrator @Inject constructor(
         }
 
         launch {
-            mockCellularScanner.anomalies.collect { anomalies ->
+            mockCellularScanner.states.collect { state ->
                 try {
-                    processCellularAnomalies(anomalies)
+                    processCellularState(state)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    Log.e(TAG, "Error processing cellular anomalies", e)
+                    Log.e(TAG, "Error processing cellular state", e)
                 }
             }
         }
 
         launch {
-            mockGnssScanner.anomalies.collect { anomalies ->
+            mockGnssScanner.frames.collect { state ->
                 try {
-                    processGnssAnomalies(anomalies)
+                    processGnssState(state)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -630,67 +637,26 @@ class TestModeOrchestrator @Inject constructor(
         incrementDetectionCount()
     }
 
-    private suspend fun processCellularAnomalies(anomalies: List<CellularAnomaly>) {
-        for (anomaly in anomalies) {
-            val detection = Detection(
-                id = UUID.randomUUID().toString(),
-                timestamp = anomaly.timestamp,
-                protocol = DetectionProtocol.CELLULAR,
-                detectionMethod = DetectionMethod.CELL_ENCRYPTION_DOWNGRADE,
-                deviceType = com.flockyou.data.model.DeviceType.STINGRAY_IMSI,
-                deviceName = "Cell ${anomaly.cellId}",
-                macAddress = null,
-                ssid = null,
-                rssi = anomaly.signalStrength ?: -70,
-                signalStrength = rssiToSignalStrength(anomaly.signalStrength ?: -70),
-                latitude = currentLatitude,
-                longitude = currentLongitude,
-                threatLevel = if (anomaly.type == CellularAnomalyType.IMSI_CATCHER_SUSPECTED ||
-                    anomaly.type == CellularAnomalyType.FAKE_BASE_STATION) ThreatLevel.CRITICAL else ThreatLevel.HIGH,
-                threatScore = 80,
-                manufacturer = null,
-                firmwareVersion = null,
-                serviceUuids = null,
-                matchedPatterns = "[TEST_MODE,${anomaly.type.name}]",
-                rawData = anomaly.description,
-                isActive = true,
-                seenCount = 1,
-                lastSeenTimestamp = System.currentTimeMillis(),
-                detectionSource = DetectionSource.CELLULAR,
-                fpScore = null,
-                fpReason = null,
-                fpCategory = null,
-                analyzedAt = null,
-                llmAnalyzed = false
+    /**
+     * Replay one emission of the mock serving cell through the production cellular monitor
+     * and detection handler, and store what they report. Nothing is stored unless the real
+     * detector raises an anomaly that the user's cellular settings let through.
+     */
+    private suspend fun processCellularState(state: MockCellularState) {
+        for (detection in cellularTestFeed.feed(state, cellularDetectionHandler)) {
+            storeTestDetection(
+                detection.copy(latitude = currentLatitude, longitude = currentLongitude)
             )
-
-            storeTestDetection(detection)
             incrementDetectionCount()
         }
     }
 
-    private suspend fun processGnssAnomalies(anomalies: List<GnssAnomaly>) {
-        for (anomaly in anomalies) {
-            val jamming = anomaly.type == GnssAnomalyType.JAMMING || anomaly.type == GnssAnomalyType.FIX_LOST
-            val detection = Detection(
-                timestamp = anomaly.timestamp,
-                protocol = DetectionProtocol.GNSS,
-                detectionMethod = if (jamming) DetectionMethod.GNSS_JAMMING else DetectionMethod.GNSS_SPOOFING,
-                deviceType = if (jamming) com.flockyou.data.model.DeviceType.GNSS_JAMMER
-                    else com.flockyou.data.model.DeviceType.GNSS_SPOOFER,
-                deviceName = "GNSS ${anomaly.type.name}",
-                // Synthetic key so repeat emissions of one anomaly type update one row
-                macAddress = "test_gnss_${anomaly.type.name}",
-                rssi = -70,
-                signalStrength = SignalStrength.UNKNOWN,
-                latitude = currentLatitude,
-                longitude = currentLongitude,
-                threatLevel = if (anomaly.type == GnssAnomalyType.UNIFORM_CN0) ThreatLevel.HIGH else ThreatLevel.CRITICAL,
-                threatScore = 85,
-                matchedPatterns = "[TEST_MODE,${anomaly.type.name}]",
-                rawData = anomaly.description,
-                detectionSource = DetectionSource.GNSS
-            )
+    /**
+     * Replay one emission of the mock sky through the production GNSS monitor and store what
+     * it reports. Nothing is stored unless the real detector raises an anomaly.
+     */
+    private suspend fun processGnssState(state: MockGnssState) {
+        for (detection in gnssTestFeed.feed(state, currentLatitude, currentLongitude)) {
             storeTestDetection(detection)
             incrementDetectionCount()
         }

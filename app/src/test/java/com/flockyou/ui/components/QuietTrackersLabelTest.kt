@@ -1,6 +1,7 @@
 package com.flockyou.ui.components
 
 import com.flockyou.data.QuietTrackerPolicy
+import com.flockyou.data.model.DeviceType
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -22,10 +23,21 @@ class QuietTrackersLabelTest {
 
     @Test
     fun `there is one switch row per quietable brand and the notes say what a switch covers`() {
-        assertEquals(QuietTrackerPolicy.quietableDeviceTypes, quietTrackerRows.map { it.type }.toSet())
+        // One row per switch, and together the rows cover every quietable type
+        assertEquals(QuietTrackerPolicy.switchCoverage.keys.toList(), quietTrackerRows.map { it.type })
+        assertEquals(QuietTrackerPolicy.quietableDeviceTypes, quietTrackerRows.flatMap { it.covers }.toSet())
         assertEquals(listOf("AirTags", "Tile trackers", "Samsung SmartTags"), quietTrackerRows.map { it.label })
+        // The AirTag row quiets the other Apple Find My devices too, and its note says so
         assertEquals(
-            listOf("Includes other Apple Find My tags.", "Tile has no built-in anti-stalking alert.", null),
+            setOf(DeviceType.AIRTAG, DeviceType.APPLE_FIND_MY_DEVICE),
+            quietTrackerRows.first().covers
+        )
+        assertEquals(
+            listOf(
+                "Also AirPods and other Apple Find My devices.",
+                "Tile has no built-in anti-stalking alert.",
+                null
+            ),
             quietTrackerRows.map { it.note }
         )
     }

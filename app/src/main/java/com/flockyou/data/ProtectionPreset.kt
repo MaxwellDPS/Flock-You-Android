@@ -47,18 +47,16 @@ enum class ProtectionPreset(
      * Returns the set of satellite patterns that should be enabled for this preset.
      */
     fun getEnabledSatellitePatterns(): Set<SatellitePattern> = when (this) {
-        // The monitor's live checks raise UNEXPECTED_SATELLITE (switched to satellite right
-        // after good terrestrial signal: the forced handoff / downgrade case as it is actually
-        // observed), UNKNOWN_SATELLITE_NETWORK and NTN_BAND_MISMATCH. Without them this preset
-        // reported no satellite anomaly at all: nothing raises the FORCED_HANDOFF or
-        // DOWNGRADE_TO_SATELLITE anomaly types today (kept for when something does).
-        // Rapid switching stays out, like rapid cell switching in the cellular set.
+        // Every pattern here has a live check in SatelliteMonitor. UNEXPECTED_SATELLITE and
+        // SATELLITE_IN_COVERAGE are the forced handoff / downgrade case as it can actually be
+        // observed (on satellite right after a usable, or out of steady strong, terrestrial
+        // signal). Rapid switching stays out, like rapid cell switching in the cellular set.
         ESSENTIAL -> setOf(
             SatellitePattern.UNEXPECTED_SATELLITE,      // Critical: on satellite despite terrestrial signal
+            SatellitePattern.SATELLITE_IN_COVERAGE,     // Critical: on satellite out of strong coverage
             SatellitePattern.UNKNOWN_SATELLITE_NETWORK, // Critical: unrecognised satellite network
             SatellitePattern.NTN_BAND_MISMATCH,         // Critical: "satellite" on a terrestrial band
-            SatellitePattern.FORCED_HANDOFF,            // Critical: Forced satellite handoff
-            SatellitePattern.DOWNGRADE_TO_SATELLITE     // Critical: Forced downgrade
+            SatellitePattern.FORCED_TO_SATELLITE        // Critical: on satellite with signs of disrupted terrestrial service
         )
         BALANCED -> SatellitePattern.values().filter { it.defaultEnabled }.toSet()
         PARANOID -> SatellitePattern.values().toSet()
@@ -72,10 +70,17 @@ enum class ProtectionPreset(
         ESSENTIAL -> setOf(
             BlePattern.FLOCK_SAFETY_ALPR,   // Critical: Flock Safety ALPR cameras
             BlePattern.OTHER_ALPR,           // Critical: non-Flock ALPR cameras
-            BlePattern.HARRIS_STINGRAY,      // Critical: StingRay detection
             BlePattern.AXON_DEVICES,         // Critical: Body cameras
             BlePattern.CELLEBRITE,           // Critical: Phone forensics
-            BlePattern.GRAYKEY              // Critical: Phone unlocking
+            BlePattern.GRAYKEY,             // Critical: Phone unlocking
+            // These detections had no switch and were reported in every preset, ESSENTIAL
+            // included. They stay on here so that giving them a switch lowers nothing.
+            BlePattern.CONSUMER_TRACKERS,
+            BlePattern.BLE_SPAM,
+            BlePattern.HACKING_TOOLS,
+            BlePattern.POLICE_EQUIPMENT,
+            BlePattern.SMART_HOME_CAMERAS,
+            BlePattern.BEACONS
         )
         BALANCED -> BlePattern.values().filter { it.defaultEnabled }.toSet()
         PARANOID -> BlePattern.values().toSet()
@@ -90,7 +95,14 @@ enum class ProtectionPreset(
             WifiPattern.STINGRAY_WIFI,   // Critical: StingRay WiFi signatures
             WifiPattern.BODY_CAM_WIFI,   // Critical: Body camera hotspots
             WifiPattern.SURVEILLANCE_VAN, // Critical: Surveillance vehicle detection
-            WifiPattern.JOINED_NETWORK_MITM // Critical: interception of the network you are connected to
+            WifiPattern.JOINED_NETWORK_MITM, // Critical: interception of the network you are connected to
+            // Attack and following findings of the rogue-WiFi monitor. They had no toggle and
+            // ran in every preset; they stay on in every preset.
+            WifiPattern.EVIL_TWIN,
+            WifiPattern.DEAUTH_DISCONNECT,
+            WifiPattern.KARMA_ATTACK,
+            WifiPattern.FOLLOWING_NETWORK,
+            WifiPattern.HIDDEN_CAMERA_WIFI
         )
         BALANCED -> WifiPattern.values().filter { it.defaultEnabled }.toSet()
         // Every passive pattern. WiFi Aware Remote ID is left out: listening joins a NAN cluster,
@@ -118,7 +130,8 @@ enum class ProtectionPreset(
     fun getEnabledRfPatterns(): Set<RfPattern> = when (this) {
         ESSENTIAL -> setOf(
             RfPattern.JAMMER,           // Critical: RF jammer detection
-            RfPattern.DRONE             // Critical: Surveillance drone detection
+            RfPattern.DRONE,            // Critical: Surveillance drone detection
+            RfPattern.SUBGHZ_REPLAY     // Attack evidence: a captured remote code replayed
         )
         BALANCED -> RfPattern.values().filter { it.defaultEnabled }.toSet()
         PARANOID -> RfPattern.values().toSet()
@@ -130,8 +143,8 @@ enum class ProtectionPreset(
      */
     fun getEnabledUltrasonicPatterns(): Set<UltrasonicPattern> = when (this) {
         ESSENTIAL -> setOf(
-            UltrasonicPattern.AD_TRACKING,        // Critical: Ad tracking beacons
-            UltrasonicPattern.CROSS_DEVICE_LINKING // Critical: Cross-device tracking
+            UltrasonicPattern.AD_TRACKING,        // Short bursts
+            UltrasonicPattern.CROSS_DEVICE_LINKING // A carrier heard at several places
         )
         BALANCED -> UltrasonicPattern.values().filter { it.defaultEnabled }.toSet()
         PARANOID -> UltrasonicPattern.values().toSet()
@@ -179,8 +192,7 @@ enum class ProtectionPreset(
             // (ESSENTIAL would otherwise get 5 / 1.5 = 3). PARANOID still asks for more.
             trustedCellThreshold = (default.trustedCellThreshold / multiplier).toInt()
                 .coerceAtLeast(default.trustedCellThreshold),
-            minAnomalyIntervalMs = (default.minAnomalyIntervalMs * multiplier).toLong(),
-            movementSpeedThreshold = default.movementSpeedThreshold // Keep same
+            minAnomalyIntervalMs = (default.minAnomalyIntervalMs * multiplier).toLong()
         )
     }
 
@@ -191,11 +203,11 @@ enum class ProtectionPreset(
         val multiplier = getThresholdMultiplier()
         val default = SatelliteThresholds()
         return SatelliteThresholds(
-            // These are windows an event must fall inside (SatelliteDetectionHandler passes an
-            // anomaly when timeSinceGoodTerrestrialMs < threshold; the switching window counts
-            // events within it): a LONGER window is more sensitive, so divide.
+            // These are windows an event must fall inside (SatelliteMonitor reports a switch as
+            // unexpected when the last usable terrestrial sample is younger than the window;
+            // the switching window counts connections within it): a LONGER window is more
+            // sensitive, so divide. Applied through ThresholdMapping.satellite.
             unexpectedSatelliteThresholdMs = (default.unexpectedSatelliteThresholdMs / multiplier).toLong(),
-            rapidHandoffThresholdMs = (default.rapidHandoffThresholdMs / multiplier).toLong(),
             minSignalForTerrestrial = default.minSignalForTerrestrial, // Keep same
             rapidSwitchingWindowMs = (default.rapidSwitchingWindowMs / multiplier).toLong(),
             rapidSwitchingCount = (default.rapidSwitchingCount * multiplier).toInt().coerceAtLeast(1)
@@ -272,8 +284,7 @@ enum class ProtectionPreset(
         val default = RfThresholds()
         return RfThresholds(
             hiddenNetworkThreshold = (default.hiddenNetworkThreshold * multiplier).toInt().coerceAtLeast(1),
-            jammerDetectionThreshold = (default.jammerDetectionThreshold * multiplier).toInt().coerceAtLeast(5),
-            subGhzFrequencies = default.subGhzFrequencies // Keep same
+            jammerDetectionThreshold = (default.jammerDetectionThreshold * multiplier).toInt().coerceAtLeast(5)
         )
     }
 
@@ -309,18 +320,11 @@ enum class ProtectionPreset(
      * Returns whether RF detection should be enabled for this preset.
      */
     fun getEnableRfDetection(): Boolean = when (this) {
-        ESSENTIAL -> false  // Requires special hardware
-        BALANCED -> false   // Requires special hardware
-        PARANOID -> true    // Enable everything
-        CUSTOM -> false     // Default
-    }
-
-    /**
-     * Returns whether hidden network RF anomaly detection should be enabled for this preset.
-     */
-    fun getEnableHiddenNetworkRfAnomaly(): Boolean = when (this) {
-        ESSENTIAL -> false  // High false positive rate
-        BALANCED -> false   // High false positive rate
+        // The switch starts the WiFi-scan analyser (jamming indicator, drone WiFi, camera
+        // clusters) and the tyre-sensor watch. No hardware is needed for the first; it is
+        // off below PARANOID because inference from WiFi scans is false-alarm prone.
+        ESSENTIAL -> false
+        BALANCED -> false
         PARANOID -> true    // Enable everything
         CUSTOM -> false     // Default
     }
@@ -351,8 +355,7 @@ enum class ProtectionPreset(
                     settings.enabledWifiPatterns == preset.getEnabledWifiPatterns() &&
                     settings.enabledGnssPatterns == preset.getEnabledGnssPatterns() &&
                     settings.enabledRfPatterns == preset.getEnabledRfPatterns() &&
-                    settings.enabledUltrasonicPatterns == preset.getEnabledUltrasonicPatterns() &&
-                    settings.enableHiddenNetworkRfAnomaly == preset.getEnableHiddenNetworkRfAnomaly()
+                    settings.enabledUltrasonicPatterns == preset.getEnabledUltrasonicPatterns()
         }
     }
 }

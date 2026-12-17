@@ -90,7 +90,15 @@ internal suspend fun ScanningService.storedDetectionCount(): Int {
     }
 }
 
-internal suspend fun ScanningService.handleDetection(detection: Detection) {
+/**
+ * @param onStored called with the row as actually stored (its id may be an existing row's,
+ *   not [detection]'s) and the outcome, for every sighting that was not throttled; used to key
+ *   per-row data such as enrichment by the stored row
+ */
+internal suspend fun ScanningService.handleDetection(
+    detection: Detection,
+    onStored: (suspend (stored: Detection, outcome: UpsertResult.Outcome) -> Unit)? = null
+) {
     // Pattern toggles and built-in rule categories (DetectionSettingsGate)
     if (!patternAllows(detection)) return
     // Decide the store once so a mid-call flip cannot send one detection down both paths
@@ -141,6 +149,7 @@ internal suspend fun ScanningService.handleDetection(detection: Detection) {
         // New row, or an existing row raised to a more serious level/method (e.g. a known
         // tracker now following the user). `stored` keeps the existing row's id on escalation.
         val stored = upsert.detection
+        if (onStored != null && upsert.outcome != UpsertResult.Outcome.THROTTLED) onStored(stored, upsert.outcome)
         // Replayed captures (and any other test-mode data) are stored and shown like real
         // detections but must not alert, trigger automations or feed the following/correlation
         // history, which would mix recorded devices into the live picture.
@@ -246,14 +255,14 @@ internal suspend fun ScanningService.handleDetection(detection: Detection) {
         Log.e(TAG, "SQLite error handling detection: ${e.message}", e)
         handleDatabaseError(e)
         // Do not lose this detection: retry once against the in-memory store
-        if (!storeInMemory) handleDetection(detection)
+        if (!storeInMemory) handleDetection(detection, onStored)
     } catch (e: Exception) {
         // Check for wrapped database errors
         if (isDatabaseError(e)) {
             Log.e(TAG, "Database error handling detection: ${e.message}", e)
             handleDatabaseError(e)
             // Do not lose this detection: retry once against the in-memory store
-            if (!storeInMemory) handleDetection(detection)
+            if (!storeInMemory) handleDetection(detection, onStored)
         } else {
             Log.e(TAG, "Error handling detection: ${e.message}", e)
             logError("Detection", 1001, "Failed to save detection: ${e.message}")
@@ -848,7 +857,12 @@ internal fun ScanningService.processBleWithHandler(
 ): BleDetectionResult? {
     val device = scanResult.device
     val macAddress = device.address ?: return null
-    val deviceName = device.name
+    // The advertised name of this scan record (BleDetectionHandler.advertisedName): the
+    // stack's cached device.name does not follow a device that changes its name, so the
+    // name-impersonation check never saw the changes.
+    val deviceName = com.flockyou.detection.handler.BleDetectionHandler.advertisedName(
+        scanResult.scanRecord?.deviceName, device.name
+    )
     val rssi = scanResult.rssi
 
     // Extract service UUIDs
@@ -868,7 +882,9 @@ internal fun ScanningService.processBleWithHandler(
     // ScanningServiceState.trackPacket() call for this advertisement. Tracking it again here
     // counted every packet twice and doubled the rate used for Signal-trigger spike detection.
 
-    // Build the detection context
+    // Build the detection context. One read of the location, so position, accuracy and age
+    // belong to the same fix.
+    val location = currentLocation
     val context = BleDetectionContext(
         macAddress = macAddress,
         deviceName = deviceName,
@@ -877,14 +893,20 @@ internal fun ScanningService.processBleWithHandler(
         manufacturerData = manufacturerData,
         advertisingRate = advertisingRate,
         timestamp = System.currentTimeMillis(),
-        latitude = currentLocation?.latitude,
-        longitude = currentLocation?.longitude,
-        locationAccuracyMeters = currentLocation?.takeIf { it.hasAccuracy() }?.accuracy,
+        latitude = location?.latitude,
+        longitude = location?.longitude,
+        locationAccuracyMeters = location?.takeIf { it.hasAccuracy() }?.accuracy,
+        // Age of the fix: a tracker sighting is only placed at a recent position
+        locationAgeMs = location?.let {
+            (android.os.SystemClock.elapsedRealtime() - it.fixElapsedRealtimeMs()).coerceAtLeast(0L)
+        },
         lastMotionAtMs = com.flockyou.detection.framework.DeviceMotionMonitor.run {
             ensureStarted(this@processBleWithHandler)
             lastMotionAtOrNull()
         },
-        fastPairServiceData = com.flockyou.detection.handler.BleDetectionHandler.fastPairServiceDataHex(scanResult.scanRecord)
+        motionMonitoredSinceMs = com.flockyou.detection.framework.DeviceMotionMonitor.monitoringSinceOrNull(),
+        fastPairServiceData = com.flockyou.detection.handler.BleDetectionHandler.fastPairServiceDataHex(scanResult.scanRecord),
+        serviceData16 = com.flockyou.detection.handler.BleDetectionHandler.serviceData16Hex(scanResult.scanRecord)
     )
 
     // Delegate to the handler
@@ -902,30 +924,19 @@ internal fun ScanningService.processBleWithHandler(
  * @param scanResults The list of WiFi scan results
  */
 internal fun ScanningService.processWifiWithHandler(scanResults: List<android.net.wifi.ScanResult>) {
-    // Feed results to Rogue WiFi Monitor for evil twin/rogue AP detection
-    // Note: WifiDetectionHandler now also integrates with RogueWifiMonitor
-    // but we keep this for backward compatibility with existing rogueWifiMonitor instance
-    rogueWifiMonitor?.processScanResults(scanResults)
+    // Feed results to Rogue WiFi Monitor for evil twin/rogue AP detection (the signature
+    // matching of the same scan is done by WifiDetectionHandler in ScanningServiceScanResults.kt)
+    rogueWifiMonitor?.let { monitor ->
+        // Privacy state for the monitor's place memory, then its stored part (WifiPlacePersistence.kt)
+        prepareWifiPlaceMemory(monitor)
+        monitor.processScanResults(scanResults)
+        syncWifiPlaceMemory(monitor, scanResults)
+    }
 
     // Feed results to RF Signal Analyzer for spectrum analysis (only if RF detection enabled)
     if (currentDetectionSettings?.enableRfDetection == true) {
         rfSignalAnalyzer?.analyzeWifiScan(scanResults)
     }
-}
-
-/**
- * Process a cellular anomaly using the CellularDetectionHandler.
- *
- * Converts the CellularAnomaly to a detection using the handler's
- * analysis logic and settings-based filtering.
- *
- * @param anomaly The cellular anomaly from CellularMonitor
- * @return Detection if the anomaly warrants a detection, null otherwise
- */
-internal suspend fun ScanningService.processCellularWithHandler(
-    anomaly: CellularMonitor.CellularAnomaly
-): Detection? {
-    return cellularDetectionHandler.convertAnomalyToDetection(anomaly)
 }
 
 /**

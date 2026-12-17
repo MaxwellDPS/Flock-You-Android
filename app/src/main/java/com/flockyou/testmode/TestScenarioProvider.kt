@@ -122,14 +122,19 @@ class TestScenarioProvider @Inject constructor() {
         return TestScenarioData(
             gnssState = MockGnssState(
                 satellites = listOf(
-                    // All satellites with suspiciously similar CN0 values
-                    MockSatellite(1, "GPS", 48.0, 45f, 90f),
-                    MockSatellite(3, "GPS", 47.5, 45f, 180f),
-                    MockSatellite(6, "GPS", 48.2, 45f, 270f),
-                    MockSatellite(9, "GPS", 47.8, 45f, 360f)
+                    // One transmitter: every satellite arrives at the same strength, from
+                    // the zenith down to the horizon (a real sky varies by 10 dB or more)
+                    MockSatellite(1, "GPS", 48.0, 78f, 90f),
+                    MockSatellite(3, "GPS", 47.5, 64f, 180f),
+                    MockSatellite(6, "GPS", 48.2, 51f, 270f),
+                    MockSatellite(9, "GPS", 47.8, 43f, 20f),
+                    MockSatellite(11, "GPS", 48.1, 35f, 135f),
+                    MockSatellite(14, "GPS", 47.6, 27f, 225f),
+                    MockSatellite(17, "GPS", 48.0, 19f, 315f),
+                    MockSatellite(22, "GPS", 47.9, 12f, 60f)
                 ),
                 cn0Average = 47.9,  // Suspiciously uniform
-                hdop = 0.8,  // Too good
+                hdop = 0.8,
                 isJammed = false,
                 isSpoofed = true
             )
@@ -185,21 +190,21 @@ class TestScenarioProvider @Inject constructor() {
     private fun createUltrasonicBeaconData(): TestScenarioData {
         return TestScenarioData(
             audioBeacons = listOf(
-                // SilverPush-style cross-device tracking
+                // Short burst: 18.0 kHz, on for 3 s, then off (stored as a short ultrasonic burst)
                 MockAudioBeacon(
                     frequencyHz = 18000,
                     amplitudeDb = -25.0,
                     durationMs = 3000,
                     beaconType = MockAudioBeacon.TYPE_AD_TRACKING
                 ),
-                // Alphonso TV attribution
+                // Coded signal: 19.5 kHz, on for 5 s (stored as a coded ultrasonic signal)
                 MockAudioBeacon(
                     frequencyHz = 19500,
                     amplitudeDb = -30.0,
                     durationMs = 5000,
                     beaconType = MockAudioBeacon.TYPE_TV_ATTRIBUTION
                 ),
-                // Shopkick retail beacon
+                // Repeating carrier: 20.0 kHz, 2 s on-runs that keep returning (stored as a repeating beacon)
                 MockAudioBeacon(
                     frequencyHz = 20000,
                     amplitudeDb = -28.0,
@@ -278,7 +283,19 @@ class TestScenarioProvider @Inject constructor() {
                 cn0Average = 17.7,
                 hdop = 8.5,
                 isJammed = true,
-                isSpoofed = false
+                isSpoofed = false,
+                // Healthy reception first, then the collapse with the receiver gain pushed down
+                baselineSatellites = listOf(
+                    MockSatellite(2, "GPS", 44.0, 72f, 40f),
+                    MockSatellite(5, "GPS", 41.5, 55f, 130f),
+                    MockSatellite(7, "GPS", 38.0, 33f, 250f),
+                    MockSatellite(13, "GPS", 31.0, 12f, 310f),
+                    MockSatellite(15, "GPS", 35.5, 24f, 85f),
+                    MockSatellite(4, "GALILEO", 42.0, 64f, 200f),
+                    MockSatellite(11, "GALILEO", 36.0, 28f, 345f),
+                    MockSatellite(19, "GALILEO", 33.0, 17f, 160f)
+                ),
+                agcDropDb = 8.0
             )
         )
     }

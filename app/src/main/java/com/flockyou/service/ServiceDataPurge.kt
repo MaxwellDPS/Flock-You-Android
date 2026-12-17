@@ -41,6 +41,39 @@ internal fun ScanningService.clearWifiRfAnomalies() {
     // path does not clear the cellular history first, so drop the live cellular snapshots too.
     clearCellularSnapshots()
     clearStoredCellSightings()
+    // The monitor's in-memory place records, timing advance readings (exact positions), cell
+    // evidence and snapshot history; the nuke path does not stop the monitor before this
+    cellularMonitor?.forgetLocationTraces()
+    // BLE tracker following history, in memory and stored (BleTrackerPersistence.kt)
+    clearTrackerSightingHistory()
+    // Where WiFi networks were heard (following detection): memory and stored rows
+    clearWifiPlaceSightings()
+    // Where fleet-router BSSIDs were heard (memory only, WifiDetectionHandler)
+    wifiDetectionHandler.clearHistory()
+    // Ultrasonic carriers, the places a signal fingerprint was heard at, the reported
+    // anomalies (with coordinates) and the timeline (memory only); then the mirrored copy,
+    // which the collectors do not refresh while ultrasonic detection is stopped
+    ultrasonicDetector?.clearHistory()
+    locationFanout.replay(LocationFanout.KEY_ULTRASONIC)
+    syncUltrasonicMirror()
+    // Where decoded sub-GHz transmitters were heard (memory only, SubGhzIdentityRecurrence.kt)
+    SubGhzIdentityMemory.ledger.clear()
+    // GNSS anomalies / events (with positions) and the GNSS fix buffers (SubsystemManager.kt)
+    clearGnssMemory()
+}
+
+/**
+ * Copy the ultrasonic detector's lists (empty without a detector) into the mirrored
+ * cross-process state and push them to clients. The collectors in SubsystemManager.kt do
+ * this only while ultrasonic detection runs; after a purge or a retention prune it must
+ * happen in any case.
+ */
+internal fun ScanningService.syncUltrasonicMirror() {
+    val detector = ultrasonicDetector
+    ScanningServiceState.ultrasonicAnomalies.value = detector?.anomalies?.value ?: emptyList()
+    ScanningServiceState.ultrasonicEvents.value = detector?.events?.value ?: emptyList()
+    ScanningServiceState.ultrasonicBeacons.value = detector?.beaconsDetected?.value ?: emptyList()
+    broadcastUltrasonicData()
 }
 
 /**
@@ -106,6 +139,15 @@ internal suspend fun ScanningService.enforceEphemeralRetention(now: Long = Syste
     val cutoff = now - currentPrivacySettings.retentionPeriod.hours * 3_600_000L
     // The sighting series of a row does not outlive the retention period either (both modes)
     sightingLog.pruneOlderThan(cutoff)
+    // Nor does the place history of sub-GHz transmitters (memory only, both modes)
+    SubGhzIdentityMemory.ledger.pruneOlderThan(cutoff)
+    // Nor do ultrasonic anomalies, events and carrier / fingerprint places (memory only, both modes)
+    if (ultrasonicDetector?.pruneOlderThan(cutoff) == true) syncUltrasonicMirror()
+    // Nor the BLE tracker following ledger (positions and times of tracker sightings). Its own
+    // window is 24 hours; a shorter retention period (4 hours) applies to it as to the rest
+    bleDetectionHandler.trackerLedger.pruneOlderThan(cutoff)
+    // Nor do the cellular monitor's place records and timing advance readings (memory only)
+    cellularMonitor?.pruneLocationTraces(currentPrivacySettings.retentionPeriod.hours * 3_600_000L)
     // By last seen, the rule deleteOldDetections applies: a device still being seen is kept
     val expired = ephemeralRepository.getAllDetectionsSnapshot().filter {
         com.flockyou.data.repository.DetectionUpsertPolicy.lastSeenAt(it) < cutoff

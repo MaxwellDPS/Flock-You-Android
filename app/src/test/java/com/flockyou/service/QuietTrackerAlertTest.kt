@@ -237,7 +237,8 @@ class QuietTrackerAlertTest {
         listOf(a, b, t).forEach { QuietedTrackerLedger.markQuieted(it.id) }
         val threats = com.flockyou.ai.correlation.CorrelationType.values()
             .filter { it != com.flockyou.ai.correlation.CorrelationType.FOLLOWING_PATTERN &&
-                it != com.flockyou.ai.correlation.CorrelationType.IMSI_CATCHER_COMBO }
+                it != com.flockyou.ai.correlation.CorrelationType.IMSI_CATCHER_COMBO &&
+                it != com.flockyou.ai.correlation.CorrelationType.BROADBAND_JAMMING }
             .map { correlation(it, a, b, t, camera) }
         assertEquals(4, threats.size)
         assertTrue(released(threats).isEmpty())

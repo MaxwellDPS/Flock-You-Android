@@ -62,9 +62,8 @@ data class FlipperSettings(
     val enableIrScanning: Boolean = false,
     val enableNfcScanning: Boolean = false,
 
-    // Sub-GHz frequency range
-    val subGhzFrequencyStart: Long = 300_000_000L,
-    val subGhzFrequencyEnd: Long = 928_000_000L,
+    // No Sub-GHz frequency range: the firmware hops its own frequency table and ignores the
+    // range of a scan request, so the stored range changed nothing.
 
     // WIPS (Wireless Intrusion Prevention System) settings
     val wipsEnabled: Boolean = true,
@@ -75,13 +74,11 @@ data class FlipperSettings(
 
     // Timing settings
     val wifiScanIntervalSeconds: Int = DEFAULT_WIFI_SCAN_INTERVAL_SECONDS,
-    val subGhzScanIntervalSeconds: Int = DEFAULT_SUBGHZ_SCAN_INTERVAL_SECONDS,
     val bleScanIntervalSeconds: Int = DEFAULT_BLE_SCAN_INTERVAL_SECONDS,
     val heartbeatIntervalSeconds: Int = DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
 
-    // Threat assessment thresholds
-    val strongSignalThresholdDbm: Int = -50,
-    val trackerFrequencyToleranceHz: Long = 1_000_000L,
+    // No threat-assessment thresholds: a "strong signal" level and a "tracker frequency
+    // tolerance" were stored here, had no screen and were read by nothing.
 
     // ==================== Alert & Notification Settings ====================
 
@@ -111,7 +108,9 @@ data class FlipperSettings(
         // class used to carry different numbers (30/15/20) that were only ever visible
         // before the stored settings had loaded.
         const val DEFAULT_WIFI_SCAN_INTERVAL_SECONDS = 20
-        const val DEFAULT_SUBGHZ_SCAN_INTERVAL_SECONDS = 10
+        // No sub-GHz interval: the firmware hops continuously over its frequency list on its
+        // own (1 s per frequency) and ignores the phone's scan request, so a stored interval
+        // ("flipper_subghz_interval") is no longer read and changes nothing.
         const val DEFAULT_BLE_SCAN_INTERVAL_SECONDS = 15
         const val DEFAULT_HEARTBEAT_INTERVAL_SECONDS = 5
     }
@@ -211,8 +210,6 @@ class FlipperSettingsRepository @Inject constructor(
         val ENABLE_NFC_SCANNING = booleanPreferencesKey("flipper_enable_nfc")
 
         // Sub-GHz frequency range
-        val SUBGHZ_FREQ_START = longPreferencesKey("subghz_freq_start")
-        val SUBGHZ_FREQ_END = longPreferencesKey("subghz_freq_end")
 
         // WIPS settings
         val WIPS_ENABLED = booleanPreferencesKey("wips_enabled")
@@ -223,13 +220,10 @@ class FlipperSettingsRepository @Inject constructor(
 
         // Timing
         val WIFI_SCAN_INTERVAL = intPreferencesKey("flipper_wifi_interval")
-        val SUBGHZ_SCAN_INTERVAL = intPreferencesKey("flipper_subghz_interval")
         val BLE_SCAN_INTERVAL = intPreferencesKey("flipper_ble_interval")
         val HEARTBEAT_INTERVAL = intPreferencesKey("flipper_heartbeat_interval")
 
         // Thresholds
-        val STRONG_SIGNAL_THRESHOLD = intPreferencesKey("strong_signal_threshold")
-        val TRACKER_FREQ_TOLERANCE = longPreferencesKey("tracker_freq_tolerance")
 
         // Alert & Notification settings
         val HAPTIC_FEEDBACK_ENABLED = booleanPreferencesKey("flipper_haptic_enabled")
@@ -266,8 +260,6 @@ class FlipperSettingsRepository @Inject constructor(
             enableIrScanning = preferences[PreferencesKeys.ENABLE_IR_SCANNING] ?: false,
             enableNfcScanning = preferences[PreferencesKeys.ENABLE_NFC_SCANNING] ?: false,
 
-            subGhzFrequencyStart = preferences[PreferencesKeys.SUBGHZ_FREQ_START] ?: 300_000_000L,
-            subGhzFrequencyEnd = preferences[PreferencesKeys.SUBGHZ_FREQ_END] ?: 928_000_000L,
 
             wipsEnabled = preferences[PreferencesKeys.WIPS_ENABLED] ?: true,
             wipsEvilTwinDetection = preferences[PreferencesKeys.WIPS_EVIL_TWIN] ?: true,
@@ -276,12 +268,9 @@ class FlipperSettingsRepository @Inject constructor(
             wipsRogueApDetection = preferences[PreferencesKeys.WIPS_ROGUE_AP] ?: true,
 
             wifiScanIntervalSeconds = preferences[PreferencesKeys.WIFI_SCAN_INTERVAL] ?: FlipperSettings.DEFAULT_WIFI_SCAN_INTERVAL_SECONDS,
-            subGhzScanIntervalSeconds = preferences[PreferencesKeys.SUBGHZ_SCAN_INTERVAL] ?: FlipperSettings.DEFAULT_SUBGHZ_SCAN_INTERVAL_SECONDS,
             bleScanIntervalSeconds = preferences[PreferencesKeys.BLE_SCAN_INTERVAL] ?: FlipperSettings.DEFAULT_BLE_SCAN_INTERVAL_SECONDS,
             heartbeatIntervalSeconds = preferences[PreferencesKeys.HEARTBEAT_INTERVAL] ?: FlipperSettings.DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
 
-            strongSignalThresholdDbm = preferences[PreferencesKeys.STRONG_SIGNAL_THRESHOLD] ?: -50,
-            trackerFrequencyToleranceHz = preferences[PreferencesKeys.TRACKER_FREQ_TOLERANCE] ?: 1_000_000L,
 
             // Alert & notification settings
             hapticFeedbackEnabled = preferences[PreferencesKeys.HAPTIC_FEEDBACK_ENABLED] ?: true,
@@ -359,14 +348,6 @@ class FlipperSettingsRepository @Inject constructor(
         context.flipperDataStore.edit { it[PreferencesKeys.ENABLE_NFC_SCANNING] = enabled }
     }
 
-    // Sub-GHz frequency range
-    suspend fun setSubGhzFrequencyRange(startHz: Long, endHz: Long) {
-        context.flipperDataStore.edit {
-            it[PreferencesKeys.SUBGHZ_FREQ_START] = startHz.coerceIn(300_000_000L, 928_000_000L)
-            it[PreferencesKeys.SUBGHZ_FREQ_END] = endHz.coerceIn(300_000_000L, 928_000_000L)
-        }
-    }
-
     // WIPS settings
     suspend fun setWipsEnabled(enabled: Boolean) {
         context.flipperDataStore.edit { it[PreferencesKeys.WIPS_ENABLED] = enabled }
@@ -395,12 +376,6 @@ class FlipperSettingsRepository @Inject constructor(
         }
     }
 
-    suspend fun setSubGhzScanInterval(seconds: Int) {
-        context.flipperDataStore.edit {
-            it[PreferencesKeys.SUBGHZ_SCAN_INTERVAL] = seconds.coerceIn(5, 60)
-        }
-    }
-
     suspend fun setBleScanInterval(seconds: Int) {
         context.flipperDataStore.edit {
             it[PreferencesKeys.BLE_SCAN_INTERVAL] = seconds.coerceIn(10, 60)
@@ -410,19 +385,6 @@ class FlipperSettingsRepository @Inject constructor(
     suspend fun setHeartbeatInterval(seconds: Int) {
         context.flipperDataStore.edit {
             it[PreferencesKeys.HEARTBEAT_INTERVAL] = seconds.coerceIn(1, 30)
-        }
-    }
-
-    // Threshold settings
-    suspend fun setStrongSignalThreshold(dbm: Int) {
-        context.flipperDataStore.edit {
-            it[PreferencesKeys.STRONG_SIGNAL_THRESHOLD] = dbm.coerceIn(-100, -20)
-        }
-    }
-
-    suspend fun setTrackerFrequencyTolerance(hz: Long) {
-        context.flipperDataStore.edit {
-            it[PreferencesKeys.TRACKER_FREQ_TOLERANCE] = hz.coerceIn(100_000L, 10_000_000L)
         }
     }
 

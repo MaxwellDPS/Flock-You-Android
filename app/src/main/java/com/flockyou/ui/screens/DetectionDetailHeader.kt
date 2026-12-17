@@ -108,7 +108,7 @@ private val ACOUSTIC_SENSOR_TYPES = setOf(
     DeviceType.RAVEN_GUNSHOT_DETECTOR, DeviceType.SHOTSPOTTER, DeviceType.ULTRASONIC_BEACON
 )
 private val TRACKER_TYPES = setOf(
-    DeviceType.AIRTAG, DeviceType.TILE_TRACKER, DeviceType.SAMSUNG_SMARTTAG,
+    DeviceType.AIRTAG, DeviceType.APPLE_FIND_MY_DEVICE, DeviceType.TILE_TRACKER, DeviceType.SAMSUNG_SMARTTAG,
     DeviceType.GENERIC_BLE_TRACKER, DeviceType.TRACKING_DEVICE
 )
 private val HACKING_TOOL_TYPES = setOf(

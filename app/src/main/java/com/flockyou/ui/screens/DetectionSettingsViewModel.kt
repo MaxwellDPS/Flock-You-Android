@@ -121,6 +121,10 @@ class DetectionSettingsViewModel @Inject constructor(
     }
     
     /** Modem diagnostics (Shannon); the cellular content shows the switch only where it can exist. */
+    fun setSatelliteServiceExpected(expected: Boolean) {
+        viewModelScope.launch { repository.setSatelliteServiceExpected(expected) }
+    }
+
     fun setShannonDiagnosticsEnabled(enabled: Boolean) {
         viewModelScope.launch { repository.setShannonDiagnosticsEnabled(enabled) }
     }
@@ -167,9 +171,6 @@ class DetectionSettingsViewModel @Inject constructor(
         viewModelScope.launch { repository.updateSatelliteUnexpectedThreshold(value) }
     }
 
-    fun updateSatelliteRapidHandoffThreshold(value: Long) {
-        viewModelScope.launch { repository.updateSatelliteRapidHandoffThreshold(value) }
-    }
 
     fun updateSatelliteMinTerrestrialSignal(value: Int) {
         viewModelScope.launch { repository.updateSatelliteMinTerrestrialSignal(value) }
@@ -232,6 +233,10 @@ class DetectionSettingsViewModel @Inject constructor(
 
     fun updateGnssMinSatellites(value: Int) {
         viewModelScope.launch { repository.updateGnssMinSatellites(value) }
+    }
+
+    fun updateGnssPositionJump(value: Double) {
+        viewModelScope.launch { repository.updateGnssPositionJump(value) }
     }
 
     // Individual RF threshold updates

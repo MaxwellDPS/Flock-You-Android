@@ -62,7 +62,7 @@ flowchart TB
 - Position fix is acquired, but the position is WRONG
 - Signals appear healthy (good C/N0, proper modulation)
 - Position may "jump" when spoofing starts or stops
-- Often all satellites show identical signal strength (from single transmitter)
+- A single-antenna spoofer sends every "satellite" over one path, so signal strength barely varies across the sky
 
 ### GPS/GNSS Jamming
 
@@ -72,7 +72,7 @@ flowchart TB
 - No position fix possible
 - Receiver reports "no satellites" or very weak signals
 - Noise floor rises across all frequencies
-- AGC (Automatic Gain Control) increases dramatically
+- The receiver turns its gain down: the reported AGC (Automatic Gain Control) level falls, while an obstruction leaves it unchanged or raises it
 - Recovery is immediate when jamming stops
 
 ### Meaconing
@@ -100,27 +100,46 @@ The system implements multiple detection methods, each targeting different aspec
 
 ### Implementation Status: What Runs on the Device
 
-GNSS detection is **disabled by default** (`enableGnssDetection = false` in `data/DetectionSettings.kt`); the PARANOID preset or the GNSS master toggle turns it on. The code lives in `monitoring/GnssSatelliteMonitor.kt` and its split files (`GnssSatelliteMonitorAnalysis.kt` - anomaly checks and reporting, `...Patterns.kt` - cross-constellation, environment and geometry analysis, `...Conversion.kt` - likelihood calculation, `...Measurements.kt` - raw measurements, clock and multipath), plus `detection/gnss/GnssConstellationMatcher.kt` and `detection/gnss/GnssSignalLossClassifier.kt`.
+GNSS detection is **disabled by default** (`enableGnssDetection = false` in `data/DetectionSettings.kt`); only the PARANOID preset (all `GnssPattern`s, including Multipath) or the GNSS master toggle turns it on. ESSENTIAL selects only the Spoofing and Jamming patterns but leaves GNSS detection off. While on, the monitor keeps the GPS receiver running (a fix every few seconds), which uses noticeably more battery; the settings text says so. Clear history and every purge path clear the monitor's in-memory state (`ScanningService.clearGnssMemory`).
 
-The monitor reports these anomalies (stored with device type `GNSS_SPOOFER`, impact factor 1.8):
+All paths below are relative to `app/src/main/java/com/flockyou/`. The registry entry `GnssRegistryHandler` (`detection/handler/RegistryHandlerAdapters.kt`) only declares the device types and methods GNSS covers; detection runs in `monitoring/GnssSatelliteMonitor.kt` (lifecycle, receiver callbacks, `applyThresholds`, `anomalyToDetection`) and its split files:
 
-| Anomaly | Reported when | Reported at |
-|---------|---------------|-------------|
-| `SPOOFING_DETECTED` | Spoofing likelihood >= 80% or spoofing risk level CRITICAL, and the signals do not look like indoor attenuation | CRITICAL |
-| `JAMMING_DETECTED` | Sudden loss of signals (jamming indicators, jamming likelihood >= 80%, at most 8 satellites visible), for as long as the loss lasts | MEDIUM; HIGH once the loss has lasted 3 minutes; CRITICAL when receiver gain (AGC) fell >= 5 dB (see 2.3) |
-| `SIGNAL_UNIFORMITY` | C/N0 variance < 0.15 without a good fix (or with other strong indicators); variance < 0.5 only with other strong indicators; never with 30+ satellites in the fix or while jamming is flagged | MEDIUM (< 0.15) or LOW |
-| `CLOCK_ANOMALY` | More than 10 drift jumps and an ERRATIC drift trend | HIGH |
-| `ELEVATION_ANOMALY` | More than 5 low-elevation/high-signal satellites and spoofing likelihood >= 50% | HIGH |
-| `MULTIPATH_SEVERE` | See 2.7 (the Multipath pattern is off by default) | - |
+- `GnssSatelliteMonitorAnalysis.kt` - per-frame analysis (`processSatelliteFrame`), interference episodes, spoofing evidence, `reportAnomaly`
+- `GnssSatelliteMonitorCrossChecks.kt` - network position, raw measurements, dual band, barometer
+- `GnssSatelliteMonitorMeasurements.kt` - raw measurements, receiver clock, multipath flags, AGC
+- `GnssSatelliteMonitorConversion.kt` - analysis text and the false-positive figure for the UI and LLM
+- `GnssSatelliteMonitorPatterns.kt` - environment and sky-geometry description (raises nothing itself)
+- `GnssAuxSources.kt` (passive network-fix listener, pressure sensor), `GnssMotionSensor.kt` (accelerometer, about 5 Hz)
 
-`IMPOSSIBLE_GEOMETRY`, `SUDDEN_SIGNAL_LOSS`, `CONSTELLATION_DROPOUT` and `CN0_SPIKE` exist in the `GnssAnomalyType` enum but nothing reports them (constellation dropout is deliberately suppressed). The Kremlin-pattern, gradual-drift and constellation-targeting analysers (`detectKremlinPattern`, `detectGradualDrift`, `detectConstellationTargeting` in `GnssSatelliteMonitorPatterns.kt`) are **not called**: as written they would raise false alarms, so sections 2.8, 3.1 and 3.2 describe those attacks as background, not as live checks.
+The rules themselves are pure objects in `detection/gnss/`: `GnssCn0Flatness`, `GnssSpoofingScorer`, `GnssSignalTimeline`, `GnssSignalLossClassifier`, `GnssAgcTracker`, `GnssConstellationMatcher`, `GnssGeometry.kt` (`GnssDop`, `GnssConstellationDropout`), `GnssClockAnalyzer`, `GnssPositionJumpDetector.kt` (+ `InertialStillnessTracker`), `GnssPositionCrossCheck`, `GnssRawConsistency`, `GnssDualBandCheck`, `GnssBaroAltitudeCheck` and `GnssReportGate`. In test mode `testmode/scanner/GnssTestFeed.kt` replays a scenario's sky through the real monitor (`processSatelliteFrame`) without starting it, so test detections pass the same rules and gates.
 
-Every anomaly passes two gates before it is reported (`reportAnomaly` in `GnssSatelliteMonitorAnalysis.kt`):
+The monitor reports these anomalies. Jamming-type anomalies (`JAMMING_DETECTED`, `SUDDEN_SIGNAL_LOSS`, `CONSTELLATION_DROPOUT`, `MULTIPATH_SEVERE`) are stored with device type `GNSS_JAMMER`, all others with `GNSS_SPOOFER` (impact factor 1.8 for both, `detection/ImpactFactors.kt`).
 
-1. **Confirmation**: repeated detections inside a window - spoofing and jamming 6 in 2 minutes, signal uniformity and elevation anomaly 8 in 5 minutes, clock anomaly 10 in 5 minutes, multipath 10 in 10 minutes. At CRITICAL confidence 3 detections in the window are enough.
-2. **Cooldown**: one report per anomaly type per 5 minutes (`DEFAULT_ANOMALY_COOLDOWN_MS`; adjustable 60-300 s), except that a report more severe than the previous one of its type is let through.
+| Anomaly | Pattern | Reported when | Reported at |
+|---------|---------|---------------|-------------|
+| `SPOOFING_DETECTED` | Spoofing | Spoofing score >= 60 (see 5.1) | HIGH; CRITICAL at >= 80 |
+| `JAMMING_DETECTED` / `SUDDEN_SIGNAL_LOSS` | Jamming | Sudden total loss or collapse of signal strength (see 2.3) | LOW to CRITICAL, by AGC and movement evidence |
+| `SIGNAL_UNIFORMITY` | Signal Anomaly | C/N0 FLAT across the sky, or NEAR_FLAT with a spoofing score >= 40; not while spoofing is reported or jamming is flagged | MEDIUM (flat) or LOW (near flat) |
+| `CN0_SPIKE` | Signal Anomaly | Two or more signals above 55 dB-Hz | MEDIUM |
+| `ELEVATION_ANOMALY` | Geometry Anomaly | More than 5 satellites below 5 degrees elevation with C/N0 over 40 dB-Hz | HIGH |
+| `IMPOSSIBLE_GEOMETRY` | Geometry Anomaly | Two or more satellites with ephemeris below -5 degrees elevation at >= 30 dB-Hz | HIGH |
+| `CLOCK_ANOMALY` | Clock Anomaly | GNSS time steps against the phone's clock, or receiver clock bias steps (see 2.5) | HIGH or MEDIUM |
+| `CONSTELLATION_DROPOUT` | Constellation Cross-Check | One constellation disappears while another carries on (see 2.4) | MEDIUM; HIGH if receiver gain fell |
+| `POSITION_JUMP` | Position Jump | Teleport, impossible speed step, or moving while the accelerometer says still (see 2.9) | HIGH (teleport) or MEDIUM |
+| `POSITION_MISMATCH` | Network Position Cross-Check | GNSS keeps disagreeing with the network-derived position (see 2.10) | HIGH if they agreed within the last 10 minutes at this place, else MEDIUM |
+| `MEASUREMENT_INCONSISTENCY` | Raw Measurement Consistency | Doppler common mode or code/carrier mismatch (see 2.11) | LOW; MEDIUM when both |
+| `DUAL_BAND_MISMATCH` | Dual-Frequency Check | Second band missing or band gap shift (see 2.12) | LOW |
+| `ALTITUDE_MISMATCH` | Barometer Altitude Check | GNSS altitude moved and the barometer did not (see 2.13) | LOW |
+| `MULTIPATH_SEVERE` | Multipath (off by default) | See 2.7 | LOW or MEDIUM |
 
-The diagrams below are conceptual. In particular the reported threat level is taken from the anomaly's confidence (CRITICAL/HIGH/MEDIUM/LOW), not from likelihood bands, and the state machine's timings stand in for the confirmation and cooldown rules above.
+The cross-check anomalies (position mismatch, measurement inconsistency, dual band, altitude) are only reported on their own when no spoofing report goes out in the same frame; otherwise they appear as indicators in the spoofing report.
+
+Every anomaly passes two gates before it is reported (`GnssReportGate`, called from `reportAnomaly` in `GnssSatelliteMonitorAnalysis.kt`):
+
+1. **Confirmation**: repeated observations inside a window, counted at most once per 800 ms - spoofing, jamming, impossible geometry, CN0 spike, measurement inconsistency and altitude mismatch 6 in 2 minutes; signal uniformity, elevation anomaly, constellation dropout and dual band 8 in 5 minutes; clock anomaly 10 in 5 minutes; multipath 10 in 10 minutes; sudden signal loss 4 in 1 minute; position jump and position mismatch 1 (they are already validated by their own detectors). At CRITICAL confidence 3 observations are enough. Clock steps skip this stage (each step is a discrete, validated event).
+2. **Cooldown**: one report per anomaly type per 5 minutes (`DEFAULT_COOLDOWN_MS`, a fixed constant), except that a report more severe than the previous one of its type is let through. An interference episode (one continuous loss) is reported once, plus once per escalation, however long it lasts; while it lasts it is republished to the UI every 60 s (`EPISODE_KEEPALIVE_MS`) without creating new detections.
+
+The diagrams below are conceptual. In particular the reported threat level is taken from the anomaly's confidence (CRITICAL/HIGH/MEDIUM/LOW), and the state machine's timings stand in for the confirmation and cooldown rules above.
 
 ### Detection Pipeline Overview
 
@@ -129,51 +148,59 @@ The following diagram illustrates how incoming satellite data flows through the 
 ```mermaid
 flowchart LR
     subgraph Input["Data Input"]
-        SAT[Satellite Measurements]
-        LOC[Location Data]
-        CLK[Clock Data]
+        SAT[GnssStatus frames]
+        RAW[Raw measurements + clock + AGC]
+        LOC[GNSS fixes]
+        AUX[Passive network fixes,\nbarometer, accelerometer]
     end
 
     subgraph Analysis["Signal Analysis"]
         direction TB
-        A1[Signal Strength Analysis]
-        A2[Uniformity Check]
-        A3[Elevation Validation]
-        A4[Geometry Analysis]
+        A1[C/N0 flatness across the sky]
+        A2[Horizon / below-horizon signals]
+        A3[Signal-loss timeline + AGC]
     end
 
     subgraph CrossVal["Cross-Validation"]
         direction TB
-        C1[Constellation Comparison]
-        C2[Clock Drift Analysis]
-        C3[Position History Check]
+        C1[Constellation match and dropout]
+        C2[Clock steps]
+        C3[Position jumps]
+        C4[Network position, raw, dual band, baro]
     end
 
     subgraph Scoring["Threat Assessment"]
         direction TB
-        SC1[Calculate Spoofing Likelihood]
-        SC2[Calculate Jamming Likelihood]
-        SC3[Apply Environmental Context]
+        SC1[Additive spoofing score]
+        SC2[Grade signal loss]
+        SC3[Confirmation + cooldown gate]
     end
 
     subgraph Output["Detection Output"]
         direction TB
-        T1{Threat Level}
-        T1 -->|">= 80%"| CRIT[CRITICAL]
-        T1 -->|">= 60%"| HIGH[HIGH]
-        T1 -->|">= 40%"| MED[MEDIUM]
-        T1 -->|">= 20%"| LOW[LOW]
-        T1 -->|"< 20%"| INFO[INFO]
+        T1{Spoofing score}
+        T1 -->|">= 80"| CRIT[CRITICAL]
+        T1 -->|">= 60"| HIGH[HIGH]
+        T1 -->|">= 40"| MED[MEDIUM risk, not reported alone]
+        T1 -->|">= 20"| LOW[LOW risk]
+        T1 -->|"< 20"| INFO[NONE]
     end
 
     SAT --> A1
-    LOC --> A1
-    CLK --> A1
+    SAT --> A2
+    SAT --> A3
+    RAW --> A3
+    RAW --> C2
+    LOC --> C3
+    AUX --> C4
 
-    A1 --> A2 --> A3 --> A4
-    A4 --> C1 --> C2 --> C3
+    A1 --> SC1
+    A2 --> SC1
+    A3 --> SC2
+    C1 --> SC1
+    C2 --> SC1
     C3 --> SC1
-    C3 --> SC2
+    C4 --> SC1
     SC1 --> SC3
     SC2 --> SC3
     SC3 --> T1
@@ -195,27 +222,38 @@ Real GNSS signals vary in strength due to:
 
 **Detection Logic:**
 
-A single spoofing transmitter produces signals with nearly identical strength for all "satellites."
+A single spoofing transmitter produces signals with nearly identical strength for all "satellites", whatever elevation their navigation data claims. `GnssCn0Flatness` (`detection/gnss/`) tests for that; the old "variance < 0.15" rule is gone.
 
 ```kotlin
-// Thresholds from GnssSatelliteMonitor.kt
-const val SUSPICIOUS_CN0_UNIFORMITY_THRESHOLD = 0.15  // dB-Hz variance
-const val CN0_UNIFORMITY_WARNING_THRESHOLD = 0.5      // dB-Hz variance
+// Thresholds from GnssCn0Flatness.kt
+const val MIN_SATELLITES = 6                 // per group
+const val MIN_ELEVATION_SPAN_DEG = 30.0      // claimed elevations must span this much
+const val FLAT_STDDEV_DB = 1.5               // standard deviation of C/N0, dB
+const val NEAR_FLAT_STDDEV_DB = 2.5
+const val FLAT_MAX_ELEVATION_EFFECT_DB = 2.0 // fitted rise of C/N0 from lowest to highest satellite
+const val MIN_MEAN_CN0_DBHZ = 25.0           // below this, uniform = attenuation, not a transmitter
 
-// Decision matrix:
-// - Variance < 0.15 dB-Hz = EXTREMELY suspicious (strong spoofing indicator)
-// - Variance 0.15-0.5 dB-Hz = Low variance, flag only with other indicators
-// - Variance 0.5-5.0 dB-Hz = NORMAL
-// - Variance > 5.0 dB-Hz = High variance, likely multipath environment
+// Decision per group (only satellites with almanac or ephemeris, so elevation is real):
+// - std <= 1.5 dB and least-squares C/N0-vs-elevation rise <= 2 dB over the span = FLAT
+// - std <= 2.5 dB and rise <= 2 dB = NEAR_FLAT
+// - FLAT/NEAR_FLAT with mean C/N0 < 25 dB-Hz = WEAK_UNIFORM (indoor attenuation, not evidence)
+// - fewer than 6 signals or span < 30 degrees = NOT_ASSESSABLE
+// Groups: each frequency band pooled, and each constellation within a band; the worst wins.
+// A per-constellation FLAT counts as FLAT only when most assessable groups (strictly more than
+// half, at least 2) are FLAT, or the group alone has 10+ satellites; otherwise it is NEAR_FLAT.
 ```
 
+A single transmitter flattens every signal it produces, while a scrambled sky under a roof comes out flat in a small group now and then. FLAT therefore needs the whole sky of a band, most constellation groups, or a group of 10 or more satellites, and the report needs an unbroken run of frames (6 consecutive frames, about 6 s; a frame that is analysed and not flat starts the count again, a gap with no frames does not; `GnssReportGate.SUSTAINED_TYPES`). A spoofer of one constellation with fewer than ten of its satellites in view next to real signals is no longer reported by flatness alone; its position, clock and raw-measurement effects can still carry it to a report.
+
 **Normal vs Suspicious:**
-| Signal Variance | Assessment |
+| C/N0 standard deviation (with >= 30 degrees of elevation span) | Assessment |
 |-----------------|------------|
-| < 0.15 dB-Hz | Extremely uniform - strong spoofing indicator |
-| 0.15 - 0.5 dB-Hz | Low variance - monitor with caution |
-| 0.5 - 5.0 dB-Hz | Normal operation |
-| > 5.0 dB-Hz | High variance - multipath environment |
+| <= 1.5 dB, no rise with elevation | FLAT - strong spoofing indicator (score +60) |
+| <= 2.5 dB, no rise with elevation | NEAR_FLAT - weak indicator (score +30) |
+| Either, but mean below 25 dB-Hz | WEAK_UNIFORM - attenuation, not counted |
+| Larger, or C/N0 rising with elevation | NORMAL (open sky is typically 3-6 dB) |
+
+The thresholds are calibrated from published open-sky phone measurements, not from logs recorded with this app. `SUSPICIOUS_CN0_UNIFORMITY_THRESHOLD` in `GnssSatelliteMonitor` is kept only for the UI (it is `FLAT_STDDEV_DB` squared, 2.25 dB²).
 
 ### 2.2 Elevation Angle Anomaly Detection
 
@@ -232,100 +270,100 @@ Low elevation satellites with high signal strength are physically implausible wi
 // Thresholds from GnssSatelliteMonitor.kt
 const val SPOOFING_ELEVATION_THRESHOLD = 5.0         // degrees
 const val LOW_ELEVATION_HIGH_SIGNAL_CN0 = 40.0       // dB-Hz
+const val BELOW_HORIZON_ELEVATION = -5.0             // degrees
+const val BELOW_HORIZON_MIN_CN0 = 30.0               // dB-Hz
 
-// Detection: Count satellites where:
-//   elevation < 5 degrees AND C/N0 > 40 dB-Hz
+// Horizon: count satellites with -5 <= elevation < 5 degrees AND C/N0 > 40 dB-Hz
 // (only satellites with ephemeris or almanac: elevation reads 0 before that)
-// If count > 2, this is a strong spoofing indicator
-// A separate ELEVATION_ANOMALY is reported when count > 5 and spoofing likelihood >= 50%
+// More than 2: spoofing score +10 each (at most +40)
+// More than 5: ELEVATION_ANOMALY reported at HIGH
+//
+// Below the horizon: satellites with ephemeris at elevation < -5 degrees and C/N0 >= 30 dB-Hz
+// Two or more: IMPOSSIBLE_GEOMETRY reported at HIGH (signals and orbit data do not belong together)
 ```
 
 ### 2.3 Jamming Detection
 
 True jamming prevents satellite acquisition entirely.
 
-```kotlin
-// Thresholds from GnssSatelliteMonitor.kt
-const val JAMMING_MIN_SATELLITE_LOSS = 10            // Must lose this many satellites
-const val JAMMING_MIN_SIGNAL_DROP_DB = 10.0          // Signal must drop by this much
-const val JAMMING_MAX_SATELLITES_FOR_DETECTION = 8   // Can't claim jamming with more
+`GnssSignalTimeline` (`detection/gnss/`) keeps time-stamped frames and compares a baseline (median of the frames 60 s to 8 s ago) with the median of the recent 5 s (median to median, so a true 10 dB collapse measures 10 dB; the best recent frame read 9-9.5 dB and missed it at the default threshold). Signal strength is the mean C/N0 of the strongest four tracked satellites, because weak satellites drop out first and would raise a plain mean. Frames taken while the receiver gain is depressed never enter the baseline, and the baseline in force when the gain fell is held until it recovers, so a jammer that ramps up slowly is not learnt as normal.
 
-// CRITICAL: Cannot claim jamming if:
-// - More than 8 satellites visible
-// - 10+ satellites used in fix
-// - Good signal strength (>30 dB-Hz average) with fix
+```kotlin
+// From GnssSignalTimeline.assessChange (drop threshold = jammingMinSignalDropDb, default 10 dB)
+// Baseline had >= minSatellitesForFix tracked, strongest-four C/N0 fell >= 10 dB, and:
+//   fewer than minSatellitesForFix still tracked  -> TOTAL_LOSS
+//   otherwise                                     -> PARTIAL_COLLAPSE
+// The episode lasts while satellites stay lost or signals stay >= half the drop below baseline.
 ```
 
-**Jamming Indicators:**
-1. Dramatic satellite count drop (lose 10+ satellites)
-2. Signal strength degradation across ALL satellites simultaneously
-3. Loss of position fix
-4. All constellations affected uniformly (not just one)
+**Jamming versus a tunnel:** a sudden total loss looks the same on C/N0 and satellite counts whether the cause is a jammer or a tunnel, car park or lift, so `GnssSignalLossClassifier` grades the episode by evidence a structure cannot produce:
 
-`analyzeJamming` (`GnssSatelliteMonitorAnalysis.kt`) flags jamming when at least 3 of these 4 hold: signal drop greater than `JAMMING_MIN_SIGNAL_DROP_DB`, loss of 10+ satellites leaving fewer than 4, every constellation averaging below 25 dB-Hz, fewer than 4 satellites visible. It never flags with more than 8 satellites visible or 4+ used in the fix.
+| Evidence | Total loss | Partial collapse |
+|----------|-----------|------------------|
+| Receiver gain (AGC) fell >= 5 dB below its baseline in some band (`AGC_JAMMING_DROP_DB`) | `JAMMING_DETECTED` CRITICAL | `JAMMING_DETECTED` HIGH |
+| AGC fell >= 5 dB and C/N0 fell >= 5 dB (`AGC_CORROBORATED_MIN_DROP_DB`) but less than the collapse threshold | - | `JAMMING_DETECTED` MEDIUM (the two agree that in-band power rose) |
+| Responsive AGC fell < 2 dB or rose (`AGC_COUNTER_MAX_DROP_DB`): obstruction | `SUDDEN_SIGNAL_LOSS` LOW | `SUDDEN_SIGNAL_LOSS` LOW |
+| Device stationary at onset, loss lasted >= 20 s (`STATIONARY_CONFIRM_MS`) | `JAMMING_DETECTED` HIGH | `JAMMING_DETECTED` MEDIUM (no duration needed) |
+| Device stationary at onset, shorter | `JAMMING_DETECTED` MEDIUM | (as above) |
+| None of the above | `SUDDEN_SIGNAL_LOSS` MEDIUM, worded as possibly environmental | `SUDDEN_SIGNAL_LOSS` LOW |
 
-**Jamming versus a tunnel:** a sudden total loss looks the same on C/N0 and satellite counts whether the cause is a jammer or a tunnel, car park or lift, so `GnssSignalLossClassifier` (`detection/gnss/`) grades it:
+A loss without interference evidence is stored as a signal loss (`GNSS_SIGNAL_LOSS`), not jamming: the cross-detector jamming rule counts `GNSS_JAMMING` as a jammed band and a signal loss as supporting evidence only.
 
-| Evidence | Reported at |
-|----------|-------------|
-| Loss alone | MEDIUM, worded as possibly environmental |
-| Loss has lasted 3 minutes (`STRUCTURE_ENTRY_WINDOW_MS = 180_000`) | HIGH |
-| Receiver gain (AGC) fell >= 5 dB below baseline (`AGC_JAMMING_DROP_DB`), sample no older than 10 s | CRITICAL |
+"Stationary at onset" means the last 3 fixes with a speed in the 12 s before the onset (at least 2) were all below 0.5 m/s, or, without them, the accelerometer had been still for 15 s before the onset (`stationaryAtOnset`). The accelerometer vetoes it: while it delivers data and shows the device moving at any point after the onset (not at rest, or at rest only since after the onset), the device is not stationary (`movedDuringLoss`), so a phone carried into a building is not graded HIGH. Duration alone no longer raises the level; after 3 minutes (`STRUCTURE_ENTRY_WINDOW_MS`) only the wording changes.
 
-AGC rises when a structure blocks the sky and falls when strong in-band power arrives. The AGC baseline is a slow average (5% weight per new sample) updated only while a fix is held, so a jammer cannot drag it down. Many devices do not report AGC; on those the level cannot exceed HIGH.
+**One row per episode** (`service/GnssEpisodeRowPolicy.kt`): every report of one interference episode carries the row key of its first report, so an escalation (MEDIUM, then HIGH; or a signal loss later graded as jamming) raises that row instead of storing a second one. Level and score only go up; HIGH and above alert.
+
+AGC (`GnssAgcTracker`) is tracked per constellation and band - L1, E6, L2, E5b, L5, by carrier frequency - because levels differ between front ends. A band's baseline is a plain mean of its first 5 samples, then a slow average (2% weight per sample), and it only follows the level while a fix is held and no loss is in progress, so a jammer cannot drag it down. Samples older than 10 s are ignored, and a band whose level has never moved by 0.5 dB is not accepted as counter-evidence. Before API 33 AGC only arrives with tracked signals, so on devices that report AGC an episode is held back (graded but not reported) until every fresh sample postdates the onset, unless a 5 dB drop has already been seen. Many devices do not report AGC; on those the level cannot exceed HIGH.
 
 ### 2.4 Cross-Constellation Validation
 
 Different satellite constellations should provide consistent positions. If one constellation behaves differently, it may indicate selective interference.
 
 ```kotlin
-// Thresholds from GnssSatelliteMonitor.kt
-const val CROSS_CONSTELLATION_SIGNAL_RANGE_SUSPICIOUS = 2.0  // dB-Hz
-const val MIN_CONSTELLATIONS_FOR_CROSS_CHECK = 3
-const val GPS_GLONASS_DEVIATION_THRESHOLD = 15.0             // dB-Hz
-
-// Spoofing indicators:
-// - All constellations have identical signal strength (range < 2 dB-Hz)
-// - All constellations have suspiciously similar low variance
-// - GPS anomalous but GLONASS normal = "Kremlin pattern" (analyser exists but is not called)
+// Constellation Cross-Check pattern:
+// - Flatness (2.1) is also judged per constellation; two or more constellations each FLAT
+//   adds +10 to the spoofing score
+// - Missing expected constellations adds +10 (GnssConstellationMatcher, below)
+// - One constellation dropping out while another carries on: CONSTELLATION_DROPOUT
 ```
 
-**Expected constellations:** `GnssConstellationMatcher` compares the tracked constellations with those expected at the location (GPS, GLONASS, Galileo and BeiDou everywhere; QZSS and NavIC in their service areas; SBAS never required). A match below 50% counts as "missing expected constellations". The comparison is not scored when fewer than 4 satellites are tracked or nothing is observed (the score is then 100 and marked not meaningful), and a constellation the receiver has never reported is not expected.
+**Expected constellations:** `GnssConstellationMatcher` compares the tracked constellations with those expected at the location (GPS, GLONASS, Galileo and BeiDou everywhere; QZSS and NavIC in their service areas; SBAS never required). A match below 50% counts as "missing expected constellations". The comparison is not scored when fewer than 4 satellites are tracked or nothing is observed, and a constellation the receiver has never reported is not expected.
+
+**Constellation dropout** (`GnssConstellationDropout` in `GnssGeometry.kt`): a constellation that had at least 4 satellites at a mean of at least 28 dB-Hz drops to at most 1, while a witness constellation keeps at least 75% of its satellites and loses no more than 3 dB. An obstruction removes satellites of every system alike; losing one system points to interference on its frequency or a receiver captured on another system. Not checked during an interference episode. Reported MEDIUM (a receiver saving power can drop a constellation by itself), HIGH when receiver gain fell >= 5 dB at the same time.
 
 ### 2.5 Clock Drift Analysis
 
-GNSS provides highly accurate timing. Clock anomalies can indicate signal manipulation.
+GNSS provides highly accurate timing. Clock anomalies can indicate signal manipulation. `GnssClockAnalyzer` (`detection/gnss/`) runs two checks on the raw `GnssClock` samples:
 
 ```kotlin
-// Thresholds from GnssSatelliteMonitor.kt
-const val MAX_CLOCK_DRIFT_NS = 1_000_000L              // 1ms max drift between measurements
-var driftJumpThresholdNs = 100_000L                   // 100 microseconds (default; follows the clock-drift slider)
+// Thresholds from GnssClockAnalyzer.kt
+var jumpThresholdNs = 100_000L                       // 100 microseconds (default; follows the clock-drift slider)
+const val RATE_TOLERANCE_NS_PER_S = 500.0            // added per elapsed second
+const val TIME_STEP_THRESHOLD_NS = 250_000_000L      // 250 ms
+const val MAX_SAMPLE_GAP_MS = 10_000L
 
-// Clock drift trends:
-enum class DriftTrend {
-    STABLE,      // Normal operation
-    INCREASING,  // Drift growing - possible gradual spoofing
-    DECREASING,  // Drift shrinking
-    ERRATIC      // Unstable - possible meaconing attack
-}
+// A. Bias step: fullBiasNanos + biasNanos is predicted from the recent drift rate;
+//    off by more than jumpThresholdNs + 500 ns per elapsed second = a step.
+//    Gaps over 10 s or a changed hardware discontinuity count restart the estimate.
+// B. GNSS time step: GNSS time minus elapsedRealtime changing by more than 250 ms
+//    between two samples taken while a fix is held. Uses the receiver's own timestamp
+//    (GnssClock.elapsedRealtimeNanos, API 29+); without it check B is skipped, because the
+//    callback's arrival time can be delayed by more than 250 ms.
 ```
 
-The drift is computed from the receiver's `fullBiasNanos`; a hardware clock discontinuity restarts the tracking instead of counting as a jump. A `CLOCK_ANOMALY` is reported only when there are more than 10 drift jumps and the trend is ERRATIC (the raw-measurement path additionally requires the last drift to exceed 10x `MAX_CLOCK_DRIFT_NS`).
+Reporting (`processClockSample` in `GnssSatelliteMonitorMeasurements.kt`): a GNSS time step is HIGH; three bias steps within a minute are HIGH; a single bias step of at least `maxClockDriftNs` (1 ms by default) is MEDIUM. A smaller single step is not reported by itself but counts as spoofing evidence for a minute (+20, or +40 for a GNSS time step). Neither check can see a spoofer synchronised to true GNSS time well under these thresholds.
 
 ### 2.6 Geometry Anomaly Detection
 
 Real satellites are distributed across the sky at varying elevations and azimuths.
 
 ```kotlin
-// Thresholds from GnssSatelliteMonitor.kt
-const val ELEVATION_VARIANCE_SUSPICIOUS_THRESHOLD = 100.0  // degrees^2
-
-// Suspicious geometry indicators:
-// - All satellites clustered at similar elevations
-// - All satellites in one azimuth direction
+// analyzeGeometry (GnssSatelliteMonitorPatterns.kt) - description only, raises nothing:
+// elevation variance < 100 deg^2 and mean > 30 deg = "Clustered"; < 200 = "Narrow"; else "Normal"
+// azimuth coverage = share of twelve 30-degree sectors holding a satellite
 ```
 
-There is no mean-elevation rule: the unused constant `ELEVATION_MEAN_SUSPICIOUS_HIGH` (60 degrees) was removed from the monitor.
+The reported geometry anomalies are the horizon and below-horizon checks in 2.2. Sky geometry itself is context for the anomaly text: Android exposes no receiver DOP, so `GnssDop` (`GnssGeometry.kt`) computes HDOP/VDOP/PDOP from the azimuth and elevation of the satellites used in the fix, and the geometry score shown in the analysis comes from PDOP (or azimuth coverage without a fix).
 
 ### Satellite Geometry: Normal vs Spoofed
 
@@ -353,9 +391,9 @@ flowchart TB
 
     subgraph Spoof["Spoofing Signature"]
         direction TB
-        S1["All satellites at similar elevation"]
+        S1["Strong signals at or below the horizon"]
         S2["Uniform signal strength across all"]
-        S3["Variance < 0.15 dB-Hz"]
+        S3["C/N0 std <= 1.5 dB over >= 30 degrees of elevation"]
         S4["Physically impossible geometry"]
         S1 --> S2 --> S3 --> S4
     end
@@ -366,10 +404,10 @@ flowchart TB
 ```
 
 **Geometry Score Calculation:**
-- Good geometry = wide elevation spread + good azimuth coverage
 - Geometry score ranges from 0.0 to 1.0
-- Score < 0.4 indicates poor geometry (may be environmental or spoofing)
-- `analyzeGeometry` (`GnssSatelliteMonitorPatterns.kt`) classifies the elevation distribution as "Clustered" (variance < 100 and mean > 30 degrees, score 0.3), "Narrow" (variance < 200) or "Normal"; azimuth coverage is the share of twelve 30-degree sectors that contain a satellite. A "Clustered" distribution adds to the spoofing likelihood (5.1); no separate geometry anomaly is reported.
+- With a fix: PDOP 1 = 1.0, PDOP 10 or worse = 0.0 (linear in between)
+- Without a fix: the azimuth coverage share
+- The score and the elevation distribution are shown in the analysis; they do not add to the spoofing score
 
 ### 2.7 Multipath Detection
 
@@ -377,9 +415,8 @@ Multipath occurs when signals reach the receiver via multiple paths (direct + re
 
 ```kotlin
 // Thresholds from GnssSatelliteMonitor.kt
-const val MULTIPATH_SNR_VARIANCE_THRESHOLD = 8.0     // High variance = multipath
-const val MULTIPATH_MIN_RATIO = 0.85f               // 85% of signals show multipath
-const val MULTIPATH_SUPPRESS_ABOVE_SATELLITES = 15  // Don't report with 15+ sats
+const val MULTIPATH_MIN_RATIO = 0.85f               // 85% of signals flagged by the receiver
+const val MULTIPATH_SUPPRESS_ABOVE_SATELLITES = 15
 
 // Multipath is NORMAL in:
 // - Urban environments (buildings reflect signals)
@@ -388,25 +425,83 @@ const val MULTIPATH_SUPPRESS_ABOVE_SATELLITES = 15  // Don't report with 15+ sat
 // - Areas with trees or vegetation
 ```
 
-Multipath is reported only when more than 85% of raw measurements carry the multipath indicator, at least 4 measurements exist, the fix is degraded (fewer than 15 satellites used and no good fix), fewer than 30 satellites are in the fix, and either all constellations are affected alike or there is no fix. The Multipath pattern is disabled by default.
+The input is the receiver's own multipath indicator on raw measurements. `MULTIPATH_SEVERE` is reported only when more than 85% of measurements are flagged, at least `minSatellitesForFix` measurements exist, the position is suffering (no fix, or fewer than 10 satellites used), fewer than 30 satellites are in the fix, and either every constellation (with 3+ measurements) is affected alike - flagged shares above 70% and within 20% of each other - or there is no fix. MEDIUM when there is no fix and all constellations are alike, otherwise LOW. The Multipath pattern is disabled by default. The flagged share is always recorded, for the environment description (section 8).
 
 ### 2.8 Gradual Drift Detection (Iranian-Style Attack)
 
 Describes steady position drift in one direction - characteristic of "lead-away" spoofing.
 
-> **Not active.** `detectGradualDrift` and `updatePositionForDriftDetection` have no callers. Without an independent motion reference, walking or driving in a straight line is indistinguishable from this attack, so the check is not run. The constants below exist in the code but produce no detections.
+The old direction-consistency drift analyser has been removed: without an independent motion reference, walking or driving in a straight line is indistinguishable from this attack. Its sound form is the "moving while at rest" check of the Position Jump pattern (2.9): when the accelerometer says the device is lying still, the GNSS position must stay put. A slow drift while the device really is moving is not detected by it; the network position cross-check (2.10) can catch the accumulated offset.
+
+### 2.9 Position Jump
+
+`GnssPositionJumpDetector` (`detection/gnss/`) checks consecutive fixes from the satellite receiver only:
 
 ```kotlin
-// Thresholds from GnssSatelliteMonitor.kt
-const val POSITION_DRIFT_WINDOW_SIZE = 10              // positions to track
-const val SUSPICIOUS_DRIFT_RATE_M_PER_S = 5.0          // m/s in one direction
-const val DRIFT_DIRECTION_CONSISTENCY_THRESHOLD = 0.8f // 80% same direction
+// Thresholds from GnssPositionJumpDetector.kt
+const val DEFAULT_THRESHOLD_M = 100.0     // follows the position-jump slider
+const val ACCURACY_SIGMAS = 2.0
+const val KINEMATIC_MAX_GAP_S = 30.0
+const val MAX_ACCELERATION_MPS2 = 10.0
+const val MAX_SPEED_MPS = 350.0
+const val SPEED_STEP_MAX_GAP_S = 3.0
+const val MAX_SPEED_STEP_MPS2 = 40.0
 
-// Detection criteria:
-// 1. Drift rate > 5 m/s in consistent direction
-// 2. Direction consistency > 80%
-// 3. Total drift > 100 meters
+// 1. Teleport (HIGH): distance - 2 sigma of both accuracies, against
+//    max(speed) * dt + 10 * dt^2 / 2   (gaps <= 30 s, both fixes with speed)
+//    or 350 m/s * dt                   (otherwise)
+//    reported when the excess is over the threshold (100 m).
+// 2. Speed step (MEDIUM): Doppler speed changing > 40 m/s^2 between fixes <= 3 s apart.
+// 3. Moving while at rest (MEDIUM): the accelerometer (InertialStillnessTracker: std of
+//    |a| <= 0.05 m/s^2 over 2 s buckets) says still, and the fix moved beyond its
+//    uncertainty plus the threshold from where the stillness began.
 ```
+
+A jump in the last minute also adds +30 to the spoofing score. A fix from a mock location provider is noted in the report and adds +10 to the spoofing score as software location spoofing.
+
+### 2.10 Network Position Cross-Check
+
+`GnssPositionCrossCheck` compares the GNSS position with the platform's network-derived position (cell towers and Wi-Fi), which does not depend on the satellite signals. The app does not request network locations and does not call `getLastKnownLocation`: `GnssNetworkFixSource` (`GnssAuxSources.kt`) listens on the `PASSIVE_PROVIDER`, keeps only fixes from the network provider, drops mock fixes, and runs only while the pattern is on. When nothing else on the phone is using location, nothing is compared.
+
+```kotlin
+// Thresholds from GnssPositionCrossCheck.kt
+const val MAX_PAIR_GAP_MS = 15_000L           // GNSS and network fix paired within 15 s
+const val ACCURACY_SIGMAS = 3.0
+const val ASSUMED_SPEED_MPS = 35.0
+const val DEFAULT_MIN_DIVERGENCE_M = 500.0
+const val SUSTAINED_MIN_COMPARISONS = 3
+const val SUSTAINED_MIN_MS = 60_000L
+const val MAX_NETWORK_ACCURACY_M = 3_000.0    // worse network fixes are not compared
+const val MAX_GNSS_ACCURACY_M = 200.0         // worse GNSS fixes are not compared
+
+// allowance = 3 * (gnssAccuracy + networkAccuracy) + max(speed, 35 m/s) * |dt|
+// divergent = distance - allowance >= 500 m
+// SUSTAINED = 3 consecutive divergent comparisons over >= 60 s
+```
+
+Sustained disagreement is reported as `POSITION_MISMATCH`: HIGH when the two positions agreed shortly before at this place (at most 10 minutes before the divergence began, `AGREEMENT_MAX_AGE_MS`, with the agreed position within 1 km of the current GNSS or network position, `AGREEMENT_MAX_DISTANCE_M`), MEDIUM otherwise (a relocated Wi-Fi access point is reported at its old place, from the first comparison). Score weights: sustained after agreement +60, sustained +40, a single divergent comparison +15.
+
+### 2.11 Raw Measurement Consistency
+
+`GnssRawConsistency` runs two checks on raw GNSS measurements (chipset dependent):
+
+- **Code against carrier**: over a 10 s window the change of the code-derived pseudorange must equal the integrated carrier pseudorange rate. A residual of at least 3 m/s and 5 sigma on at least 3 of at least 4 satellites is a mismatch (+20). A coherent simulator does not break this, so a clean result says nothing.
+- **Doppler common mode**: the second difference of each satellite's pseudorange rate is fitted to a motion part (direction-dependent) and a part common to all satellites. Signals from one transmitter share one direction, so motion lands in the common part. Reported when, over 30 s with at least 15 epochs and 6 satellites, the median common term is at least 0.5 m/s² and the motion part at most half of it (+25). It only sees a single transmitter while the phone or the transmitter is moving.
+
+Reported alone as `MEASUREMENT_INCONSISTENCY`, LOW (MEDIUM when both fire).
+
+### 2.12 Dual-Frequency Check
+
+`GnssDualBandCheck` compares L1 with the lower bands on receivers that report carrier frequencies:
+
+- **SECOND_BAND_MISSING** (+20): at least 4 satellites known to transmit a second band are strong on L1 (>= 35 dB-Hz) and none is tracked on L5/E5a or another lower band. Galileo and QZSS satellites count once the receiver is known to track that constellation's lower band; GPS and BeiDou satellites only once seen on both bands this session.
+- **BAND_GAP_SHIFT** (+10): the median L1 minus second-band C/N0 over at least 3 dual-band satellites has risen 10 dB above this session's baseline (formed over 30 frames).
+
+Reported alone as `DUAL_BAND_MISMATCH`, LOW: receivers switch the second band off to save power, and a hand can shade one antenna.
+
+### 2.13 Barometric Altitude Check
+
+`GnssBaroAltitudeCheck` compares the change of GNSS altitude with the change of barometric altitude (`GnssPressureSensor` in `GnssAuxSources.kt`) between now (last 10 s) and 30-90 s ago. A mismatch needs the difference to exceed 2 sigma of both vertical accuracies plus 30 m, and the GNSS change to exceed the barometric one by 30 m: only "GNSS moved, the barometer did not" is reported. Skipped above 60 m/s (pressurised cabins). Adds +15; reported alone as `ALTITUDE_MISMATCH`, LOW.
 
 ### Signal Analysis State Machine
 
@@ -416,22 +511,22 @@ The detection system operates as a state machine, transitioning based on observe
 stateDiagram-v2
     [*] --> NORMAL: System Start
 
-    NORMAL --> ANOMALY_DETECTED: Signal variance < 0.5 dB-Hz\nOR elevation anomaly\nOR clock drift detected
+    NORMAL --> ANOMALY_DETECTED: Flat C/N0\nOR horizon / below-horizon signals\nOR clock step OR signal loss
 
-    ANOMALY_DETECTED --> INVESTIGATING: Anomaly persists > 5 seconds
+    ANOMALY_DETECTED --> INVESTIGATING: Seen repeatedly\n(confirmation window)
     ANOMALY_DETECTED --> NORMAL: Anomaly clears\nwithin threshold
 
-    INVESTIGATING --> CONFIRMED_THREAT: Multiple indicators\nLikelihood >= 60%
-    INVESTIGATING --> FALSE_POSITIVE: Environmental factor\nidentified
+    INVESTIGATING --> CONFIRMED_THREAT: Multiple indicators\nScore >= 60
+    INVESTIGATING --> FALSE_POSITIVE: Environmental factor\nidentified (weak signals,\nAGC did not fall)
     INVESTIGATING --> NORMAL: All indicators clear
 
-    CONFIRMED_THREAT --> NORMAL: Threat clears\nfor > 30 seconds
-    FALSE_POSITIVE --> NORMAL: Suppression expires\n(5 minutes for indoor)
+    CONFIRMED_THREAT --> NORMAL: Threat clears
+    FALSE_POSITIVE --> NORMAL: Conditions change
 
     note right of NORMAL
         Continuous monitoring
         All constellations healthy
-        Normal signal variance
+        Normal signal spread
     end note
 
     note right of INVESTIGATING
@@ -442,8 +537,8 @@ stateDiagram-v2
 
     note right of CONFIRMED_THREAT
         Alert raised
-        Response actions triggered
-        Logging enabled
+        5-minute cooldown per type
+        unless severity rises
     end note
 ```
 
@@ -461,69 +556,7 @@ stateDiagram-v2
 - GLONASS satellites remain NORMAL (Russian system not targeted)
 - Affects GPS L1 C/A code primarily
 
-### Kremlin Pattern Detection Logic
-
-```mermaid
-flowchart TB
-    subgraph Input["Incoming Signals"]
-        GPS[GPS Satellites]
-        GLO[GLONASS Satellites]
-    end
-
-    subgraph GPSAnalysis["GPS Analysis"]
-        G1[Check Signal Uniformity]
-        G2[Calculate Anomaly Score]
-        G3{GPS Anomaly >= 40%?}
-    end
-
-    subgraph GLOAnalysis["GLONASS Analysis"]
-        L1[Check Signal Health]
-        L2[Calculate Health Score]
-        L3{GLONASS Health >= 70%?}
-    end
-
-    subgraph Detection["Kremlin Pattern Detection"]
-        D1{GPS-GLONASS\nDeviation > 5 dB-Hz?}
-        D2{GPS Anomaly >= 50%?}
-        D3[KREMLIN PATTERN\nDETECTED]
-    end
-
-    subgraph Response["Response"]
-        R1[Trust GLONASS Position]
-        R2[Flag GPS as Compromised]
-        R3[Alert User]
-    end
-
-    GPS --> G1 --> G2 --> G3
-    GLO --> L1 --> L2 --> L3
-
-    G3 -->|Yes| D1
-    G3 -->|No| NORMAL[Normal Operation]
-    L3 -->|Yes| D1
-    L3 -->|No| NORMAL
-
-    D1 -->|Yes| D3
-    D1 -->|No| D2
-    D2 -->|Yes| D3
-    D2 -->|No| NORMAL
-
-    D3 --> R1
-    D3 --> R2
-    D3 --> R3
-
-    style D3 fill:#ff6b6b,stroke:#c92a2a,color:#000
-    style GPS fill:#4dabf7,stroke:#1c7ed6,color:#000
-    style GLO fill:#69db7c,stroke:#37b24d,color:#000
-```
-
-**Detection (not active - `detectKremlinPattern` exists in `GnssSatelliteMonitorPatterns.kt` but is not called):**
-```kotlin
-// Kremlin pattern would be detected when:
-// 0. At least 4 GPS and 4 GLONASS satellites are tracked
-// 1. GPS anomaly score >= 40%
-// 2. GLONASS health score >= 70%
-// 3. GPS-GLONASS signal deviation > 5 dB-Hz or GPS anomaly score >= 50%
-```
+**Detection:** there is no dedicated Kremlin-pattern check (the old analyser was removed). Parts of the picture are covered by other checks: flatness is judged per constellation (2.1), so a GPS-only spoofer leaving GLONASS real can still come out FLAT; a constellation that drops out while another carries on is reported (2.4); and the position jump (2.9) and network position cross-check (2.10) see the teleport itself.
 
 ### 3.2 Iranian RQ-170 Capture Technique (Gradual Drift)
 
@@ -535,10 +568,10 @@ flowchart TB
 - Position drift is gradual (meters per second) to avoid detection
 - Requires persistent signal manipulation
 
-**Detection (not active, see 2.8):**
-- Track position history over time
-- Look for consistent drift in one direction
-- Flag if drift rate exceeds 5 m/s with >80% directional consistency
+**Detection (see 2.8):**
+- GNSS position moving while the accelerometer says the device is still (2.9)
+- GNSS position drifting away from the network-derived position (2.10)
+- GNSS time stepping against the phone's own clock (2.5)
 
 ### 3.3 Shanghai Port Interference
 
@@ -549,7 +582,7 @@ flowchart TB
 - May be inadvertent from nearby military installations
 - Affects commercial GPS receivers
 
-**Detection:**
+**Detection (manual; the app sees only its own receiver):**
 - Multiple devices in same area affected
 - Check if anomaly correlates with geographic location
 
@@ -563,8 +596,8 @@ flowchart TB
 - Used to avoid fleet tracking
 
 **Detection:**
-- Single device affected while others nearby are normal
-- Check if other devices in same location see same anomaly
+- On a dual-frequency phone, an L1-only device leaves the second band without a match (2.12)
+- Manual: single device affected while others nearby are normal
 
 ### 3.5 Consumer Spoofing (Pokemon GO / Gaming)
 
@@ -577,9 +610,8 @@ flowchart TB
 - Weak spoofing signal from personal privacy device
 
 **Detection:**
+- Fixes from a mock location provider are flagged (+10 to the spoofing score, noted in position-jump reports); a mock fix is never used in the network position cross-check
 - Raw GNSS measurements normal
-- Location API reports impossible position
-- Check raw measurements vs reported location
 
 ---
 
@@ -601,8 +633,8 @@ flowchart TB
 
     subgraph Regional["Regional Coverage Constellations"]
         direction LR
-        QZSS["QZSS (Japan)\n4 satellites\nJapan region\nLat: 20-50\nLon: 120-150"]
-        IRNSS["IRNSS/NavIC (India)\n7 satellites\nIndia region\nLat: 0-40\nLon: 60-100"]
+        QZSS["QZSS (Japan)\n4 satellites\nAsia-Oceania\nLat: -50 to 55\nLon: 90 to 180"]
+        IRNSS["IRNSS/NavIC (India)\n7 satellites\nIndia region\nLat: -10 to 50\nLon: 50 to 115"]
     end
 
     subgraph SBAS["Augmentation Systems (SBAS)"]
@@ -654,7 +686,7 @@ flowchart TB
 **Spoofing Notes:**
 - FDMA-based - harder to spoof all frequencies simultaneously
 - Often unaffected in Russian GPS spoofing operations (Kremlin pattern)
-- Compare with GPS for cross-validation
+- Compare with GPS for cross-validation (the app judges flatness per constellation and watches for one constellation dropping out, see 2.4)
 
 ### 4.3 Galileo (European Union)
 
@@ -673,6 +705,7 @@ flowchart TB
 - Authentication failure = CONFIRMED spoofing
 - Requires OSNMA-capable receiver
 - ~10-15 minutes of data needed for initial authentication
+- Flock-You does **not** use OSNMA; this is background only
 
 ### 4.4 BeiDou (China)
 
@@ -688,7 +721,7 @@ flowchart TB
 
 **Expected Visibility:**
 ```kotlin
-// Better coverage when: longitude > 70 AND longitude < 180 (Asia-Pacific)
+// Expected everywhere (GnssConstellationMatcher.expectedConstellations), like GPS, GLONASS and Galileo
 ```
 
 ### 4.5 QZSS (Japan)
@@ -735,7 +768,7 @@ flowchart TB
 | GAGAN | India |
 | SDCM | Russia |
 
-Provides differential corrections for improved accuracy.
+Provides differential corrections for improved accuracy. Never required by the constellation matcher: many phone chipsets never report SBAS satellites.
 
 ---
 
@@ -743,71 +776,62 @@ Provides differential corrections for improved accuracy.
 
 ### 5.1 Spoofing Likelihood Calculation
 
-The system calculates spoofing likelihood as a percentage (0-100%).
+The system calculates a spoofing score from 0 to 100 (`GnssSpoofingScorer`). It is a plain sum of evidence, capped at 100; there are no multipliers. A strong fix neither raises nor lowers it (a spoofer's purpose is to hand the receiver a strong, clean fix, so the old "many satellites in the fix" reductions were removed).
 
 **Contributing Factors (Positive):**
 
 | Factor | Score Addition |
 |--------|---------------|
-| Extremely uniform signals (variance < 0.15) | +25% |
-| Low-elevation high-signal satellites (>2) | +10% per satellite |
-| Clustered elevation distribution | +15% |
-| Very low uniformity score (<0.01) | +20% |
-| Abnormally high signal (>55 dB-Hz) | +15% |
-| No ephemeris data | +10% |
-| All constellations identical signals (3+ constellations, range < 2 dB-Hz) | +25% and +20% |
-| All constellations similar low variance | +15% |
+| C/N0 FLAT across the sky (2.1) | +60 |
+| ... and two or more constellations each FLAT | +10 |
+| C/N0 NEAR_FLAT | +30 |
+| Low-elevation high-signal satellites (more than 2) | +10 per satellite, at most +40 |
+| Any signal above 55 dB-Hz | +15 |
+| Position jump in the last minute | +30 |
+| GNSS time step in the last minute | +40 |
+| Otherwise, receiver clock bias step in the last minute | +20 |
+| Receiver gain fell >= 5 dB while the fix stayed healthy | +20 |
+| Fix held, no tracked satellite has ephemeris | +10 |
+| Missing expected constellations (Constellation Cross-Check) | +10 |
+| Fixes from a mock location provider | +10 |
+| Network position: sustained disagreement after agreeing recently at this place | +60 |
+| Network position: sustained disagreement | +40 |
+| Network position: one divergent comparison | +15 |
+| Doppler common mode | +25 |
+| Code/carrier mismatch | +20 |
+| Second band missing | +20 |
+| Band gap shift | +10 |
+| Altitude mismatch with barometer | +15 |
 
-Consistent, healthy constellations subtract 15 or 25 points in the cross-constellation check. The uniformity factor is not counted when the signals look like indoor attenuation (variance < 0.15 with an average below 25 dB-Hz).
+Each factor only counts while its pattern is enabled. Uniformly weak signals (WEAK_UNIFORM, mean below 25 dB-Hz) add nothing.
+
+**Weak indicators are capped** at 50 together (`WEAK_INDICATORS_MAX`, MEDIUM, below HIGH): near-flat strength, the AGC drop with a healthy fix, no ephemeris, missing constellations, mock provider, a single divergent network comparison, Doppler common mode, code/carrier mismatch, second band missing, band gap shift and the altitude mismatch. Under a roof or in a car several of them occur together for ordinary reasons. Strong indicators (flat sky, low-elevation strong signals, signals over 55 dB-Hz, position jump, clock or GNSS time step, sustained network disagreement) are added in full on top. Flat plus a second indicator of weight 20 or more reaches CRITICAL; flat plus only a 10-15 point indicator stays HIGH.
 
 **Reducing Factors (Strong fix evidence against spoofing):**
 
 | Factor | Score Multiplier |
 |--------|-----------------|
-| 30+ satellites in fix | x0.3 (70% reduction) |
-| 20+ satellites in fix | x0.5 (50% reduction) |
-| 10+ satellites in fix | x0.7 (30% reduction) |
-| 4+ consistent constellations | x0.6 (40% reduction) |
+| None | - |
 
-After these reductions a CRITICAL spoofing risk level multiplies the score by 1.3 (capped at 95) and a HIGH level by 1.2 (capped at 85). The risk level comes from `analyzeSpoofingRisk`, which counts risk factors: uniform C/N0 (+2), any C/N0 above 55 dB-Hz (+1), more than 2 low-elevation/high-signal satellites (+2), a single constellation with 6+ satellites (+1), no ephemeris (+1); 5+ = CRITICAL, 4 = HIGH, 3 = MEDIUM, 1-2 = LOW.
+The risk level shown in the UI comes from the same score: CRITICAL >= 80, HIGH >= 60, MEDIUM >= 40, LOW >= 20, otherwise NONE (UNKNOWN when too few satellites are tracked). `SPOOFING_DETECTED` is reported at HIGH from 60 and CRITICAL from 80, so FLAT alone reaches HIGH.
 
 ### 5.2 Jamming Likelihood Calculation
 
-Jamming likelihood is ZERO if:
-- More than 8 satellites visible
-- 10+ satellites used in fix
-- Good fix with average signal >30 dB-Hz
+There is no separate jamming score; jamming is graded by `GnssSignalLossClassifier` (2.3). For the analysis text and the UI, `GnssSatelliteMonitorConversion.kt` turns the grade into a jamming likelihood:
 
 **Contributing Factors:**
 
-| Factor | Score Addition |
+| Grade | Likelihood |
 |--------|---------------|
-| Detected jamming with <4 satellites | +40% |
-| Signal drops (>5) | +8% per drop beyond 5 |
-| C/N0 below baseline with satellite loss | Up to +25% |
-| Lost >50% satellites, now <4 | +35% |
-
-The result is halved if 4 or more satellites are still visible.
+| `JAMMING_DETECTED` CRITICAL | 95% |
+| `JAMMING_DETECTED` HIGH | 75% |
+| `JAMMING_DETECTED` MEDIUM | 50% |
+| `SUDDEN_SIGNAL_LOSS` (any level) | 15% |
+| No episode, or a collapse not reported | 0% |
 
 ### 5.3 Severity Level Mapping
 
 Stored detections take their threat level from the anomaly's confidence (`reportAnomaly`: CRITICAL/HIGH/MEDIUM/LOW confidence map to the same threat level) and their score from `anomalyToDetection` in `GnssSatelliteMonitor.kt`: CRITICAL 95, HIGH 75, MEDIUM 50, LOW 25. Which confidence each anomaly is reported at is listed in section 2.
-
-`GnssDetectionHandler` also contains the likelihood-band mapping below, but the scanning service does not route monitor anomalies through it:
-
-```kotlin
-// From GnssDetectionHandler.kt (not on the live path)
-fun calculateThreatLevel(spoofing: Float, jamming: Float): ThreatLevel {
-    val maxLikelihood = maxOf(spoofing, jamming)
-    return when {
-        maxLikelihood >= 80 -> ThreatLevel.CRITICAL
-        maxLikelihood >= 60 -> ThreatLevel.HIGH
-        maxLikelihood >= 40 -> ThreatLevel.MEDIUM
-        maxLikelihood >= 20 -> ThreatLevel.LOW
-        else -> ThreatLevel.INFO
-    }
-}
-```
 
 ### 5.4 Anomaly Confidence Levels
 
@@ -892,32 +916,32 @@ flowchart TB
     TYPE -->|Multipath| MULTI_START[Multipath Response]
 
     subgraph SpoofResponse["Spoofing Response Protocol"]
-        SPOOF_START --> S1[Cross-validate with other constellations]
-        S1 --> S2{GLONASS normal?}
-        S2 -->|Yes| S3[Use GLONASS position]
-        S2 -->|No| S4[Use cell/WiFi positioning]
-        S3 --> S5[Flag GPS as compromised]
+        SPOOF_START --> S1[Read the listed indicators]
+        S1 --> S2{Map position matches\nwhere you are?}
+        S2 -->|Yes| S3[Check network position\ncross-check result]
+        S2 -->|No| S4[Treat GNSS position as wrong]
+        S3 --> S5[Note which indicators fired]
         S4 --> S5
         S5 --> S6[Log incident details]
-        S6 --> S7[Alert user with position discrepancy]
+        S6 --> S7[Use landmarks / offline map\nuntil GNSS agrees again]
     end
 
     subgraph JamResponse["Jamming Response Protocol"]
         JAM_START --> J1{Indoor/Obstructed?}
-        J1 -->|Yes| J2[Suppress alert - environmental]
+        J1 -->|Yes| J2[Likely environmental]
         J1 -->|No| J3[Move to different location]
         J3 --> J4[Wait 30 seconds]
         J4 --> J5{Signal recovered?}
         J5 -->|Yes| J6[Resume normal operation]
         J5 -->|No| J7[Report suspected jamming]
-        J7 --> J8[Use alternative positioning]
+        J7 --> J8[Use alternative navigation]
     end
 
     subgraph MultiResponse["Multipath Response Protocol"]
-        MULTI_START --> M1{15+ satellites visible?}
-        M1 -->|Yes| M2[Suppress alert - normal multipath]
+        MULTI_START --> M1{10+ satellites in fix?}
+        M1 -->|Yes| M2[Not reported - normal multipath]
         M1 -->|No| M3{Urban environment?}
-        M3 -->|Yes| M4[Apply urban canyon correction]
+        M3 -->|Yes| M4[Expect degraded accuracy]
         M3 -->|No| M5[Monitor for changes]
         M4 --> M6[Continue with degraded accuracy]
         M5 --> M6
@@ -934,20 +958,18 @@ flowchart TB
 
 **Verification Steps:**
 
-1. **Check variance value:**
-   - Variance < 0.15 dB-Hz = Highly suspicious
-   - Variance 0.15-0.5 dB-Hz = Monitor closely
-   - Variance > 0.5 dB-Hz = Likely normal
+1. **Check the standard deviation and elevation span in the details:**
+   - FLAT (<= 1.5 dB over >= 30 degrees of elevation) = Highly suspicious
+   - NEAR_FLAT (<= 2.5 dB) = Monitor closely
+   - Open sky is typically 3-6 dB
 
 2. **Cross-validate with other positioning:**
-   - Compare GPS position with cell tower triangulation
-   - Compare with WiFi positioning (if available)
+   - Check the Network Position Cross-Check result in the GNSS details (it only has data when other apps use location)
    - Check if position matches visible landmarks
 
 3. **Check environment:**
-   - Are you indoors? (Signal attenuation can cause uniformity)
+   - Are you indoors? (Uniformly weak signals are attenuation and are not counted)
    - Are you in a parking garage or tunnel?
-   - Indoor weak signals may have reduced variance due to noise floor
 
 4. **Multi-device check:**
    - Ask nearby users if they see same anomaly
@@ -960,25 +982,30 @@ flowchart TB
 
 **Verification Steps:**
 
-1. **Confirm environment is suitable for GNSS:**
+1. **Check the grading evidence in the details:**
+   - Receiver gain fell = interference (CRITICAL/HIGH)
+   - Receiver gain did not fall = obstruction (reported as signal loss, LOW); no gain data and no stillness = signal loss, MEDIUM
+   - Gain not available = the app cannot tell blocking from jamming by gain
+
+2. **Confirm environment is suitable for GNSS:**
    - Move to open sky area
    - Exit buildings, parking garages, tunnels
    - Get away from overhead obstructions
 
-2. **Check if truly no signal:**
+3. **Check if truly no signal:**
    - Indoor = expected signal loss (NOT jamming)
    - Parking garage = expected signal loss
    - Open sky with no signal = suspicious
 
-3. **Check other devices:**
+4. **Check other devices:**
    - If only your device affected = likely device issue
    - If multiple devices affected = possible active jamming
 
-4. **Move away from suspected source:**
+5. **Move away from suspected source:**
    - Jammers typically have limited range (5-500m)
    - Try moving 100+ meters and recheck
 
-5. **Report suspected jamming:**
+6. **Report suspected jamming:**
    - In US: FCC (illegal, fines up to $100K)
    - In EU: National spectrum authority
 
@@ -989,16 +1016,15 @@ flowchart TB
 **Verification Steps:**
 
 1. **Confirm constellation disparity:**
-   - Check GPS signal variance vs GLONASS signal variance
-   - GPS anomaly score should be significantly higher
+   - Check whether the flatness group in the details names GPS only (e.g. "GPS L1")
+   - Check for a constellation dropout report
 
 2. **Check geographic context:**
    - Are you near a government facility or protected site?
    - This pattern is consistent with state-level spoofing
 
 3. **Cross-validate position:**
-   - Trust GLONASS position if available
-   - Compare with cell/WiFi positioning
+   - Check the network position cross-check and visible landmarks
 
 4. **Document for reporting:**
    - Screenshot the anomaly
@@ -1016,7 +1042,7 @@ flowchart TB
    - Is position drifting away from your known location?
 
 2. **Check velocity sanity:**
-   - Compare GPS-derived velocity with accelerometer
+   - Put the phone down and leave it still: the app reports GNSS movement while the accelerometer shows rest (2.9)
    - If GPS shows movement but you're stationary = spoofing
 
 3. **Airplane mode reset:**
@@ -1025,7 +1051,7 @@ flowchart TB
    - Note if position "jumps" when re-acquiring
 
 4. **Check time:**
-   - Compare device time with NTP or known accurate source
+   - Look for a clock anomaly: the app compares GNSS time with the phone's own monotonic clock (2.5)
    - Meaconing shifts time proportionally to position error
 
 ### 7.5 When to Take Action
@@ -1047,33 +1073,34 @@ flowchart TB
 
 ### Environmental Context Decision Tree
 
-The following decision tree helps determine when to suppress false positive alerts:
+The following decision tree describes how the environment is classified (it explains alerts; it does not suppress them):
 
 ```mermaid
 flowchart TB
     START[Signal Anomaly Detected] --> ENV{Check Environment}
 
     ENV --> INDOOR{Indoor?}
-    ENV --> URBAN{Urban Canyon?}
+    ENV --> URBAN{Built-up?}
     ENV --> OPEN{Open Sky?}
 
-    INDOOR -->|Yes| IND_CHECK{Signal < 25 dB-Hz\nAND < 4 satellites?}
-    IND_CHECK -->|Yes| IND_SUPPRESS[Suppress Alert\n80% threat reduction\n5 minute duration]
+    INDOOR -->|Yes| IND_CHECK{Mean C/N0 < 25 dB-Hz\nAND fewer satellites in fix\nthan needed?}
+    IND_CHECK -->|Yes| IND_SUPPRESS[Described as indoor\nenvironment confidence 20%\nheld 5 minutes]
     IND_CHECK -->|No| INVESTIGATE[Investigate Further]
 
-    URBAN -->|Yes| URB_CHECK{CN0 variance > 8 dB-Hz?}
-    URB_CHECK -->|Yes| URB_SUPPRESS[Apply Urban Correction\n40% threat reduction]
+    URBAN -->|Yes| URB_CHECK{Receiver flags >= 50%\nof signals as multipath?}
+    URB_CHECK -->|Yes| URB_SUPPRESS[Described as built-up\nenvironment confidence 60%]
     URB_CHECK -->|No| URB_ALERT[Possible Spoofing\nUrban spoofing rare]
 
-    OPEN -->|Yes| OPEN_CHECK{Variance < 0.15 dB-Hz?}
+    OPEN -->|Yes| OPEN_CHECK{C/N0 FLAT across the sky?}
     OPEN_CHECK -->|Yes| OPEN_ALERT[HIGH PRIORITY ALERT\nOpen sky + uniform signals\n= Strong spoofing indicator]
     OPEN_CHECK -->|No| NORMAL[Normal Operation]
 
-    subgraph Suppression["Suppression Rules"]
+    subgraph Suppression["Environment confidence"]
         direction LR
-        SUP1["Indoor: 80% reduction"]
-        SUP2["Urban: 40% reduction"]
-        SUP3["Open sky: No reduction"]
+        SUP1["Indoor: 20%"]
+        SUP2["Built-up: 60%"]
+        SUP3["Natural obstruction: 70%"]
+        SUP4["Open sky: 100%"]
     end
 
     style IND_SUPPRESS fill:#69db7c,stroke:#37b24d,color:#000
@@ -1081,7 +1108,7 @@ flowchart TB
     style OPEN_ALERT fill:#ff6b6b,stroke:#c92a2a,color:#000
 ```
 
-**How this is applied in the code:** `assessEnvironmentContext` (`GnssSatelliteMonitorPatterns.kt`) computes a suppression factor (0.8 indoor, 0.4 urban, 0.3 natural obstruction, otherwise 0). The factor is reported as the environment confidence shown in the UI and given to the LLM prompt; it is not multiplied into the likelihood or the threat score. What actually blocks reports is: spoofing and signal-uniformity anomalies are not reported when the signals look like indoor attenuation (C/N0 variance < 0.15 with an average below 25 dB-Hz and 4+ satellites), and the fix-quality multipliers in 5.1.
+**How this is applied in the code:** `assessEnvironmentContext` (`GnssSatelliteMonitorPatterns.kt`) computes a suppression factor (0.8 indoor, 0.4 built-up, 0.3 natural obstruction - no satellite with known position below 30 degrees - otherwise 0). It is shown in the UI and given to the LLM prompt as environment confidence (1 minus the factor); it is not multiplied into the score or the threat level. What actually keeps environmental cases down is in the rules themselves: uniformly weak signals are WEAK_UNIFORM and add nothing (2.1), a responsive AGC that did not fall demotes a loss to LOW signal loss (2.3), and duration alone no longer raises a loss above MEDIUM. The analysis also carries a false-positive likelihood built from measured explanations (weak uniform signals, AGC counter-evidence, moving at onset, built-up surroundings, obstruction), for display only.
 
 ### 8.1 Urban Canyon Behavior
 
@@ -1097,11 +1124,13 @@ flowchart TB
 
 **False positive risk:** HIGH - Multipath causes signal variations that can look like spoofing.
 
-**Automatic suppression:**
+**Automatic classification:**
 ```kotlin
-// Detection logic from GnssSatelliteMonitor.kt
-val likelyUrban = cn0Variance > URBAN_MULTIPATH_CN0_VARIANCE_THRESHOLD // 8.0 dB-Hz
+// From GnssSatelliteMonitorPatterns.kt
+val likelyUrban = multipathRatio >= URBAN_MULTIPATH_RATIO   // 0.5: receiver's own multipath flags,
+                                                            // from raw measurements no older than 10 s
 // Sets a 0.4 suppression factor (environment confidence 60%); see the note above
+// Without raw measurements this is unknown and reported as not built-up
 ```
 
 ### 8.2 Indoor/Tunnel Behavior
@@ -1118,11 +1147,11 @@ val likelyUrban = cn0Variance > URBAN_MULTIPATH_CN0_VARIANCE_THRESHOLD // 8.0 dB
 
 **False positive risk:** VERY HIGH - Signal loss is normal, NOT jamming.
 
-**Automatic suppression:**
+**Automatic classification:**
 ```kotlin
-// Detection logic
-val likelyIndoor = avgSignal < INDOOR_SIGNAL_THRESHOLD  // 25.0 dB-Hz
-                   && satellitesUsedInFix < MIN_SATELLITES_FOR_FIX  // 4
+// From GnssSatelliteMonitorPatterns.kt
+val weakNow = avgCn0 < INDOOR_SIGNAL_THRESHOLD          // 25.0 dB-Hz
+              && satellitesUsedInFix < minSatellitesForFix  // 4 by default
 
 // Sets a 0.8 suppression factor (environment confidence 20%); see the note above
 // The indoor state is held for 5 minutes after indoor detection
@@ -1155,8 +1184,8 @@ const val INDOOR_SUPPRESSION_DURATION_MS = 300_000L
 
 ### 8.5 When Multipath is NORMAL vs Suspicious
 
-**Normal Multipath (suppress alerts):**
-- Position fix maintained with 15+ satellites
+**Normal Multipath (not reported):**
+- Position fix maintained with 10+ satellites
 - Multipath varies by constellation
 - Urban/indoor environment
 - Near water or vehicles
@@ -1176,7 +1205,7 @@ const val INDOOR_SUPPRESSION_DURATION_MS = 300_000L
 1. **Sophisticated Meaconing:**
    - High-quality replay attacks with correct carrier phase
    - Attacks that maintain time coherence
-   - May require external time reference (Galileo OSNMA, NTP) for detection
+   - Would need an external time reference or authenticated signals (e.g. Galileo OSNMA), which the app does not use
 
 2. **Multi-Transmitter Spoofing:**
    - Coordinated attack with multiple transmitters
@@ -1186,18 +1215,18 @@ const val INDOOR_SUPPRESSION_DURATION_MS = 300_000L
 3. **Simulator-Based Spoofing:**
    - Professional GNSS simulators produce realistic signals
    - May include correct ephemeris and realistic geometry
-   - Requires comparison with external sources
+   - A coherent simulator passes the code/carrier check; only the network position, barometer and motion checks compare with sources outside the GNSS signals
 
 4. **Software Mock Location:**
    - Mock location providers bypass raw measurements
    - Not a radio attack - device-level manipulation
-   - Raw measurements show normal operation
+   - Raw measurements show normal operation; the app only flags that fixes come from a mock provider (+10)
 
 ### 9.2 False Positive Scenarios
 
 1. **Indoor environments:**
    - Weak signals and reduced variance
-   - Indoor state is held for 5 minutes after indoor detection
+   - Uniformly weak signals (mean below 25 dB-Hz) are not counted as flat
 
 2. **Device calibration issues:**
    - Some receivers have AGC that normalizes signal levels
@@ -1211,6 +1240,9 @@ const val INDOOR_SUPPRESSION_DURATION_MS = 300_000L
    - In some regions, not all constellations available
    - QZSS and IRNSS are regional only
 
+5. **Relocated Wi-Fi access points:**
+   - The network position can be wrong from the first comparison; such a mismatch is reported at MEDIUM, not HIGH
+
 ### 9.3 Hardware Limitations
 
 1. **Consumer-grade receivers:**
@@ -1222,10 +1254,18 @@ const val INDOOR_SUPPRESSION_DURATION_MS = 300_000L
    - Not all Android devices provide raw GNSS measurements
    - API level 24+ required for raw measurements
    - Some OEMs disable raw measurement access
+   - Without them the clock, raw-consistency and multipath checks do not run, and AGC is often unavailable
 
 3. **Frequency limitations:**
    - Most consumer devices only receive L1/E1 signals
-   - Multi-frequency analysis requires compatible hardware
+   - Multi-frequency analysis requires compatible hardware (the dual-frequency check is never assessed on single-band receivers)
+
+4. **Optional sensors and sources:**
+   - The barometer check needs a pressure sensor; the stillness checks need an accelerometer
+   - The network position cross-check only has data when other apps or the system cause network fixes
+
+5. **Calibration:**
+   - The flatness thresholds come from published open-sky phone measurements, not from logs recorded with this app
 
 ---
 
@@ -1263,10 +1303,9 @@ const val MAX_VALID_CN0_DBH = 55.0  // Above this is suspicious
 | Parking garage | 0-2 | 0 |
 
 ```kotlin
-// Thresholds from code
-const val MIN_SATELLITES_FOR_FIX = 4
+// Thresholds from GnssSatelliteMonitor.kt
+const val MIN_SATELLITES_FOR_FIX = 4     // follows the minimum-satellites slider
 const val GOOD_FIX_SATELLITES = 10
-const val EXCELLENT_FIX_SATELLITES = 20
 const val STRONG_FIX_SATELLITES = 30
 ```
 
@@ -1274,8 +1313,7 @@ const val STRONG_FIX_SATELLITES = 30
 
 **GPS Timing Accuracy:**
 - GPS provides time accurate to ~100 nanoseconds
-- NTP provides time accurate to ~10 milliseconds
-- Difference > 1 second is SUSPICIOUS
+- The app compares GNSS time with the phone's monotonic clock (`elapsedRealtimeNanos`); a step of more than 250 ms while a fix is held is reported (2.5)
 
 **Time-Position Relationship:**
 ```
@@ -1305,8 +1343,8 @@ Examples:
 
 **Spoofing Relevance:**
 - Spoofed signals must provide valid ephemeris to be believable
-- Stale ephemeris (wrong satellite positions) can be detected
-- Cross-check predicted vs actual satellite positions
+- A fix held with no tracked satellite having ephemeris adds +10 to the spoofing score
+- Satellites tracked strongly while the receiver's own orbit data places them below the horizon are reported (2.2)
 
 ### 10.5 PRN Codes
 
@@ -1320,9 +1358,11 @@ Each satellite has unique PRN (PRN 1-32 for GPS)
 **Spoofing Relevance:**
 - GPS C/A codes are publicly documented (easy to spoof)
 - Military P(Y) codes are encrypted (very hard to spoof)
-- Galileo OSNMA adds cryptographic authentication
+- Galileo OSNMA adds cryptographic authentication (not used by the app)
 
 ### 10.6 RAIM (Receiver Autonomous Integrity Monitoring)
+
+Background only: RAIM runs inside receivers; the app does not implement it.
 
 ```
 - Requires 5+ satellites to DETECT a single faulty signal
@@ -1341,9 +1381,19 @@ Each satellite has unique PRN (PRN 1-32 for GPS)
 ## Appendix: Detection Method Constants Quick Reference
 
 ```kotlin
-// Signal uniformity thresholds
-const val SUSPICIOUS_CN0_UNIFORMITY_THRESHOLD = 0.15  // dB-Hz
-const val CN0_UNIFORMITY_WARNING_THRESHOLD = 0.5      // dB-Hz
+// Signal flatness (GnssCn0Flatness)
+const val MIN_SATELLITES = 6
+const val MIN_ELEVATION_SPAN_DEG = 30.0               // degrees
+const val FLAT_STDDEV_DB = 1.5                        // dB
+const val NEAR_FLAT_STDDEV_DB = 2.5                   // dB
+const val FLAT_MAX_ELEVATION_EFFECT_DB = 2.0          // dB
+const val MIN_MEAN_CN0_DBHZ = 25.0                    // dB-Hz
+
+// Spoofing score (GnssSpoofingScorer)
+const val CRITICAL_THRESHOLD = 80f
+const val HIGH_THRESHOLD = 60f                        // SPOOFING_DETECTED reported from here
+const val MEDIUM_THRESHOLD = 40f                      // NEAR_FLAT uniformity reported from here
+const val LOW_THRESHOLD = 20f
 
 // C/N0 thresholds
 const val MAX_VALID_CN0_DBH = 55.0                    // dB-Hz
@@ -1351,43 +1401,51 @@ const val MAX_VALID_CN0_DBH = 55.0                    // dB-Hz
 // Satellite count thresholds
 const val MIN_SATELLITES_FOR_FIX = 4
 const val GOOD_FIX_SATELLITES = 10
-const val EXCELLENT_FIX_SATELLITES = 20
 const val STRONG_FIX_SATELLITES = 30
-const val JAMMING_MAX_SATELLITES_FOR_DETECTION = 8
 
 // Geometry thresholds
 const val SPOOFING_ELEVATION_THRESHOLD = 5.0          // degrees
 const val LOW_ELEVATION_HIGH_SIGNAL_CN0 = 40.0        // dB-Hz
-const val ELEVATION_VARIANCE_SUSPICIOUS_THRESHOLD = 100.0  // degrees^2
+const val BELOW_HORIZON_ELEVATION = -5.0              // degrees
+const val BELOW_HORIZON_MIN_CN0 = 30.0                // dB-Hz
 
-// Drift detection thresholds
-const val MAX_CLOCK_DRIFT_NS = 1_000_000L             // 1 ms
-const val SUSPICIOUS_DRIFT_RATE_M_PER_S = 5.0         // m/s
-const val DRIFT_DIRECTION_CONSISTENCY_THRESHOLD = 0.8f
+// Clock (GnssClockAnalyzer; MAX_CLOCK_DRIFT_NS in the monitor)
+const val MAX_CLOCK_DRIFT_NS = 1_000_000L             // 1 ms: single step reported alone
+var jumpThresholdNs = 100_000L                        // 100 us: smallest step counted
+const val RATE_TOLERANCE_NS_PER_S = 500.0
+const val TIME_STEP_THRESHOLD_NS = 250_000_000L       // 250 ms
 
-// Environmental suppression
+// Environmental description
 const val INDOOR_SIGNAL_THRESHOLD = 25.0              // dB-Hz
 const val INDOOR_SUPPRESSION_DURATION_MS = 300_000L   // 5 minutes
-const val URBAN_MULTIPATH_CN0_VARIANCE_THRESHOLD = 8.0  // dB-Hz
 
 // Jamming detection
-const val JAMMING_MIN_SATELLITE_LOSS = 10
-const val JAMMING_MIN_SIGNAL_DROP_DB = 10.0           // dB
+const val JAMMING_MIN_SIGNAL_DROP_DB = 10.0           // dB, strongest-four C/N0
 
-// Spoofing/Jamming likelihood thresholds (DetectionConstants.Gnss, used by GnssDetectionHandler)
-const val SPOOFING_HIGH_THRESHOLD = 85f
-const val SPOOFING_MEDIUM_THRESHOLD = 75f
-const val JAMMING_HIGH_THRESHOLD = 85f
-const val JAMMING_MEDIUM_THRESHOLD = 75f
-
-// Signal-loss grading (GnssSignalLossClassifier)
+// Signal-loss grading (GnssSignalLossClassifier, GnssAgcTracker)
 const val AGC_JAMMING_DROP_DB = 5.0                   // dB
-const val AGC_SAMPLE_MAX_AGE_MS = 10_000L
-const val STRUCTURE_ENTRY_WINDOW_MS = 180_000L        // 3 minutes
+const val AGC_COUNTER_MAX_DROP_DB = 2.0               // dB
+const val STATIONARY_CONFIRM_MS = 20_000L
+const val STATIONARY_MAX_SPEED_MPS = 0.5
+const val STRUCTURE_ENTRY_WINDOW_MS = 180_000L        // 3 minutes, wording only
+const val SAMPLE_MAX_AGE_MS = 10_000L                 // AGC
+const val BASELINE_ALPHA = 0.02                       // AGC
+
+// Position (GnssPositionJumpDetector, GnssPositionCrossCheck)
+const val DEFAULT_THRESHOLD_M = 100.0                 // position jump
+const val MAX_SPEED_MPS = 350.0
+const val MAX_SPEED_STEP_MPS2 = 40.0
+const val DEFAULT_MIN_DIVERGENCE_M = 500.0            // network cross-check
+const val MAX_PAIR_GAP_MS = 15_000L
+
+// Report gate (GnssReportGate)
+const val DEFAULT_COOLDOWN_MS = 300_000L              // 5 minutes per type
+const val CRITICAL_CONFIRMATION_COUNT = 3
+const val MIN_COUNT_SPACING_MS = 800L
 ```
 
-The constants above are in the `GnssSatelliteMonitor` companion object unless noted. The threshold sliders (C/N0 deviation, clock drift, minimum satellites) adjust `JAMMING_MIN_SIGNAL_DROP_DB`, `MAX_CLOCK_DRIFT_NS`, the drift-jump threshold and `MIN_SATELLITES_FOR_FIX` through `detection/config/ThresholdMapping.kt`; default sliders reproduce these values. The position-jump slider is not applied to any check.
+The constants above are in the `GnssSatelliteMonitor` companion object or the `detection/gnss/` object noted. The threshold sliders map through `detection/config/ThresholdMapping.kt` (default sliders reproduce these values): C/N0 deviation (`cn0DeviationThreshold`) sets the jamming signal drop (`JAMMING_MIN_SIGNAL_DROP_DB`); clock drift (`clockDriftThreshold`) sets both `MAX_CLOCK_DRIFT_NS` and the clock analyzer's `jumpThresholdNs`; minimum satellites sets `MIN_SATELLITES_FOR_FIX`; position jump (`positionJumpThreshold`) sets the position-jump threshold.
 
 ---
 
-*Document generated from Flock-You-Android source code analysis. Last updated: January 2026.*
+*Document generated from Flock-You-Android source code analysis. Last updated: December 2026.*

@@ -207,4 +207,90 @@ class CellularDetectionHandlerEvaluateTest {
         assertEquals(com.flockyou.data.model.SignalStrength.GOOD, det.signalStrength)
         assertEquals(com.flockyou.data.model.DetectionSource.CELLULAR, det.detectionSource)
     }
+
+    // ==================== Pattern toggles ====================
+
+    @Test
+    fun `stationary cell change and impossible speed are reported with the default settings`() = runTest {
+        // Both were gated by a toggle that is off by default, so neither was ever stored
+        val stationary = handler.evaluateAnomaly(anomaly(AnomalyType.STATIONARY_CELL_CHANGE, ThreatLevel.MEDIUM, 55))
+        assertTrue("$stationary", stationary is CellularEvaluation.Reported)
+        // Same detection method, more severe: not held back by the window
+        val impossible = handler.evaluateAnomaly(anomaly(AnomalyType.CELL_TOWER_CHANGE, ThreatLevel.HIGH, 75))
+        assertTrue("$impossible", impossible is CellularEvaluation.Reported)
+        assertEquals(
+            DetectionMethod.CELL_TOWER_CHANGE, (impossible as CellularEvaluation.Reported).detection.detectionMethod
+        )
+    }
+
+    @Test
+    fun `unknown cell toggle switches the three untrusted-cell rules`() = runTest {
+        settingsFlow.value = DetectionSettings(
+            enabledCellularPatterns = CellularPattern.values().toSet() - CellularPattern.UNKNOWN_CELL_TOWER
+        )
+        for (type in listOf(
+            AnomalyType.STATIONARY_CELL_CHANGE, AnomalyType.CELL_TOWER_CHANGE, AnomalyType.UNKNOWN_CELL_FAMILIAR_AREA
+        )) {
+            val result = handler.evaluateAnomaly(anomaly(type, ThreatLevel.HIGH, 75))
+            assertTrue("$type: $result", result is CellularEvaluation.Rejected)
+        }
+    }
+
+    @Test
+    fun `every pattern toggle is used by the handler or by a producer`() {
+        val gatedHere = AnomalyType.entries.mapNotNull { handler.mapAnomalyToPattern(it) }.toSet()
+        // The SDM_* toggles gate Shannon modem anomalies (convertShannonAnomalyToDetection)
+        val unused = CellularPattern.values().filter { it !in gatedHere && !it.name.startsWith("SDM_") }
+        assertTrue("toggles that gate nothing: $unused", unused.isEmpty())
+    }
+
+    @Test
+    fun `stored text states the area code and no cipher`() = runTest {
+        val withArea = anomaly(AnomalyType.ENCRYPTION_DOWNGRADE, ThreatLevel.HIGH, 75).copy(lac = 4100)
+        val det = (handler.evaluateAnomaly(withArea) as CellularEvaluation.Reported).detection
+        val raw = det.rawData ?: ""
+        assertTrue(raw, raw.contains("LAC: 4100"))
+        assertTrue(raw, raw.contains("Cipher: not readable by the app"))
+        assertTrue(raw, !raw.contains("A5/") && !raw.contains("AES"))
+        assertTrue(det.deviceName ?: "", det.deviceName?.contains("cipher unknown") == true)
+    }
+
+    @Test
+    fun `combined report passes on ESSENTIAL when any contributing pattern is enabled`() = runTest {
+        settingsFlow.value = DetectionSettings(
+            enabledCellularPatterns = com.flockyou.data.ProtectionPreset.ESSENTIAL.getEnabledCellularPatterns()
+        )
+        // Primary type rapid switching is not in ESSENTIAL; a contributing unknown-cell fact is
+        val combined = anomaly(AnomalyType.RAPID_CELL_SWITCHING, ThreatLevel.HIGH, 75).copy(
+            contributingTypes = listOf(AnomalyType.RAPID_CELL_SWITCHING, AnomalyType.UNKNOWN_CELL_FAMILIAR_AREA)
+        )
+        assertTrue(handler.evaluateAnomaly(combined) is CellularEvaluation.Reported)
+
+        // Made of disabled patterns only: still rejected
+        val disabledOnly = anomaly(AnomalyType.RAPID_CELL_SWITCHING, ThreatLevel.HIGH, 75).copy(
+            contributingTypes = listOf(AnomalyType.RAPID_CELL_SWITCHING, AnomalyType.SIGNAL_SPIKE)
+        )
+        assertTrue(handler.evaluateAnomaly(disabledOnly) is CellularEvaluation.Rejected)
+    }
+
+    @Test
+    fun `a separate limiter keeps test traffic out of the live limiter`() = runTest {
+        val testLimiter = CellularReportRateLimiter { nowMs }
+        val first = handler.evaluateAnomaly(anomaly(AnomalyType.SIGNAL_SPIKE, ThreatLevel.MEDIUM, 60), testLimiter)
+        assertTrue(first is CellularEvaluation.Reported)
+        // The live limiter recorded nothing: the same report right after is not deferred
+        val live = handler.evaluateAnomaly(anomaly(AnomalyType.SIGNAL_SPIKE, ThreatLevel.MEDIUM, 60))
+        assertTrue(live is CellularEvaluation.Reported)
+    }
+
+    @Test
+    fun `a re-sighting is stored under the anomaly it re-sights and does not alert`() {
+        val first = anomaly(AnomalyType.SUSPICIOUS_NETWORK, ThreatLevel.CRITICAL, 95)
+        val again = anomaly(AnomalyType.SUSPICIOUS_NETWORK, ThreatLevel.CRITICAL, 95).copy(resightingOf = first.id)
+        assertEquals(first.id, cellularStoreKey(first))
+        assertEquals(first.id, cellularStoreKey(again))
+        assertTrue(cellularDetectionAlerts(isNew = true, level = ThreatLevel.HIGH))
+        assertTrue(!cellularDetectionAlerts(isNew = false, level = ThreatLevel.CRITICAL))
+        assertTrue(!cellularDetectionAlerts(isNew = true, level = ThreatLevel.MEDIUM))
+    }
 }

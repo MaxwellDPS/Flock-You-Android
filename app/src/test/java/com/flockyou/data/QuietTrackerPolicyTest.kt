@@ -24,11 +24,16 @@ class QuietTrackerPolicyTest {
     private val tile = DeviceType.TILE_TRACKER
     private val tag = DeviceType.SAMSUNG_SMARTTAG
     private val allThree = setOf(air, tile, tag)
+    /** Apple Find My devices that are not AirTags: quieted by the AirTag switch, deliberately. */
+    private val findMy = DeviceType.APPLE_FIND_MY_DEVICE
+    private val airTagSwitch = setOf(air, findMy)
 
     private fun methodFor(type: DeviceType) = when (type) {
         DeviceType.AIRTAG -> DetectionMethod.AIRTAG_DETECTED
         DeviceType.TILE_TRACKER -> DetectionMethod.TILE_DETECTED
         DeviceType.SAMSUNG_SMARTTAG -> DetectionMethod.SMARTTAG_DETECTED
+        // What the BLE handler stores for AirPods and other non-AirTag Find My devices
+        DeviceType.APPLE_FIND_MY_DEVICE -> DetectionMethod.UNKNOWN_TRACKER
         else -> DetectionMethod.BLE_DEVICE_NAME
     }
 
@@ -83,11 +88,12 @@ class QuietTrackerPolicyTest {
 
     @Test
     fun `each settings field maps to its own type`() {
-        assertEquals(setOf(air), DetectionSettings(quietAirTags = true).quietedTrackerTypes())
+        // The AirTag switch covers the whole Apple Find My family, as when those were AIRTAG rows
+        assertEquals(airTagSwitch, DetectionSettings(quietAirTags = true).quietedTrackerTypes())
         assertEquals(setOf(tile), DetectionSettings(quietTiles = true).quietedTrackerTypes())
         assertEquals(setOf(tag), DetectionSettings(quietSmartTags = true).quietedTrackerTypes())
         assertEquals(
-            allThree,
+            allThree + findMy,
             DetectionSettings(quietAirTags = true, quietTiles = true, quietSmartTags = true).quietedTrackerTypes()
         )
         assertTrue(QuietTrackerPolicy.isQuietedTracker(ble("t", tile), DetectionSettings(quietTiles = true), emptySet()))
@@ -110,11 +116,16 @@ class QuietTrackerPolicyTest {
 
         repo.applyQuietTracker(prefs, air, true)
         repo.applyQuietTracker(prefs, tile, false)
-        assertEquals(setOf(air, tag), repo.parse(prefs).quietedTrackerTypes())
+        assertEquals(airTagSwitch + tag, repo.parse(prefs).quietedTrackerTypes())
 
         // A type without a switch writes nothing
         repo.applyQuietTracker(prefs, DeviceType.GENERIC_BLE_TRACKER, true)
-        assertEquals(setOf(air, tag), repo.parse(prefs).quietedTrackerTypes())
+        assertEquals(airTagSwitch + tag, repo.parse(prefs).quietedTrackerTypes())
+
+        // A Find My device's own type flips the AirTag switch: there is no separate one
+        repo.applyQuietTracker(prefs, findMy, false)
+        assertFalse(repo.parse(prefs).quietAirTags)
+        assertEquals(setOf(tag), repo.parse(prefs).quietedTrackerTypes())
     }
 
     // ---- the predicate ----
@@ -187,7 +198,18 @@ class QuietTrackerPolicyTest {
             // not even if such a type were passed in as "quieted"
             assertFalse(type.name, quieted(ble("x", type), types = allThree + type))
         }
-        assertEquals(allThree, QuietTrackerPolicy.quietableDeviceTypes)
+        assertEquals(allThree + findMy, QuietTrackerPolicy.quietableDeviceTypes)
+    }
+
+    @Test
+    fun `the AirTag switch quiets other Apple Find My devices and no other switch does`() {
+        assertEquals(airTagSwitch, QuietTrackerPolicy.typesOfSwitch(air))
+        assertEquals(setOf(air, tile, tag), QuietTrackerPolicy.switchCoverage.keys)
+        val airPods = ble("x", findMy)
+        assertTrue(QuietTrackerPolicy.isQuietedTracker(airPods, DetectionSettings(quietAirTags = true), emptySet()))
+        assertFalse(QuietTrackerPolicy.isQuietedTracker(airPods, DetectionSettings(quietTiles = true, quietSmartTags = true), emptySet()))
+        // The safety rules apply to it as to an AirTag
+        assertFalse(quieted(ble("x", findMy, method = DetectionMethod.TRACKER_FOLLOWING), types = airTagSwitch))
     }
 
     // ---- which correlations count ----
@@ -354,9 +376,13 @@ class QuietTrackerPolicyTest {
             val ids = QuietTrackerPolicy.correlatedIds(listOf(correlation(type, a, camera())))
             assertEquals(type.name, type !in coPresence, "a" in ids)
         }
-        // so exactly these two release a held-back alert today
+        // so exactly these release a held-back alert today (a jamming finding has jamming,
+        // GNSS loss and cellular rows as members, never a tracker: BroadbandJammingRule)
         assertEquals(
-            setOf(CorrelationType.FOLLOWING_PATTERN, CorrelationType.IMSI_CATCHER_COMBO),
+            setOf(
+                CorrelationType.FOLLOWING_PATTERN, CorrelationType.IMSI_CATCHER_COMBO,
+                CorrelationType.BROADBAND_JAMMING
+            ),
             CorrelationType.values().toSet() - coPresence.toSet()
         )
     }

@@ -421,7 +421,6 @@
 # Monitoring package data classes - CRITICAL for GNSS/Satellite/Cellular data
 -keepclassmembers class com.flockyou.monitoring.GnssSatelliteMonitor$* { *; }
 -keepclassmembers class com.flockyou.monitoring.SatelliteMonitor$* { *; }
--keepclassmembers class com.flockyou.monitoring.SatelliteDetectionHeuristics$* { *; }
 -keepclassmembers class com.flockyou.service.CellularMonitor$* { *; }
 -keepclassmembers class com.flockyou.service.RogueWifiMonitor$* { *; }
 -keepclassmembers class com.flockyou.service.UltrasonicDetector$* { *; }

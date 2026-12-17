@@ -305,7 +305,7 @@ class DetectionBatcher @Inject constructor() {
     private fun getDeviceTypeCategory(deviceType: DeviceType): String {
         return when (deviceType) {
             // BLE Trackers
-            DeviceType.AIRTAG, DeviceType.TILE_TRACKER, DeviceType.SAMSUNG_SMARTTAG,
+            DeviceType.AIRTAG, DeviceType.APPLE_FIND_MY_DEVICE, DeviceType.TILE_TRACKER, DeviceType.SAMSUNG_SMARTTAG,
             DeviceType.GENERIC_BLE_TRACKER -> "BLE_TRACKER"
 
             // ALPR/Traffic Cameras
@@ -340,7 +340,7 @@ class DetectionBatcher @Inject constructor() {
             DeviceType.SCREEN_CRAB, DeviceType.GENERIC_HACKING_TOOL -> "HACKING_TOOL"
 
             // Audio/Ultrasonic
-            DeviceType.ULTRASONIC_BEACON, DeviceType.RAVEN_GUNSHOT_DETECTOR,
+            DeviceType.ULTRASONIC_BEACON, DeviceType.ULTRASONIC_JAMMER, DeviceType.RAVEN_GUNSHOT_DETECTOR,
             DeviceType.SHOTSPOTTER -> "AUDIO_SURVEILLANCE"
 
             // Drones
@@ -376,12 +376,15 @@ class DetectionBatcher @Inject constructor() {
         return when (method) {
             // BLE Methods
             DetectionMethod.BLE_DEVICE_NAME, DetectionMethod.BLE_SERVICE_UUID,
-            DetectionMethod.RAVEN_SERVICE_UUID -> "BLE"
+            DetectionMethod.RAVEN_SERVICE_UUID,
+            // The Axon rate burst (stored as BLE_SERVICE_UUID before it had its own method)
+            // and beacon frames are read from Bluetooth adverts like the three above
+            DetectionMethod.AXON_SIGNAL_ACTIVATION, DetectionMethod.RETAIL_BEACON_DETECTED -> "BLE"
 
             // WiFi Methods
             DetectionMethod.SSID_PATTERN, DetectionMethod.BEACON_FRAME,
             DetectionMethod.PROBE_REQUEST, DetectionMethod.WIFI_EVIL_TWIN,
-            DetectionMethod.WIFI_DEAUTH_ATTACK, DetectionMethod.WIFI_HIDDEN_CAMERA,
+            DetectionMethod.WIFI_DEAUTH_ATTACK, DetectionMethod.WIFI_FORCED_DISCONNECT, DetectionMethod.WIFI_HIDDEN_CAMERA,
             DetectionMethod.WIFI_ROGUE_AP, DetectionMethod.WIFI_SIGNAL_ANOMALY,
             DetectionMethod.WIFI_FOLLOWING, DetectionMethod.WIFI_SURVEILLANCE_VAN,
             DetectionMethod.WIFI_KARMA_ATTACK,
@@ -394,23 +397,30 @@ class DetectionBatcher @Inject constructor() {
             DetectionMethod.CELL_ENCRYPTION_DOWNGRADE, DetectionMethod.CELL_SUSPICIOUS_NETWORK,
             DetectionMethod.CELL_TOWER_CHANGE, DetectionMethod.CELL_RAPID_SWITCHING,
             DetectionMethod.CELL_SIGNAL_ANOMALY, DetectionMethod.CELL_LAC_TAC_ANOMALY,
-            DetectionMethod.CELL_NEIGHBOUR_COLLAPSE, DetectionMethod.CELL_TIMING_ADVANCE_NEAR_ZERO -> "CELLULAR"
+            DetectionMethod.CELL_NEIGHBOUR_COLLAPSE, DetectionMethod.CELL_TIMING_ADVANCE_NEAR_ZERO,
+            DetectionMethod.CELL_NEIGHBOURHOOD_ANOMALY, DetectionMethod.CELL_TIMING_ADVANCE_MISMATCH -> "CELLULAR"
 
             // GNSS Methods
             DetectionMethod.GNSS_SPOOFING, DetectionMethod.GNSS_JAMMING,
             DetectionMethod.GNSS_SIGNAL_ANOMALY, DetectionMethod.GNSS_GEOMETRY_ANOMALY,
             DetectionMethod.GNSS_SIGNAL_LOSS, DetectionMethod.GNSS_CLOCK_ANOMALY,
-            DetectionMethod.GNSS_MULTIPATH, DetectionMethod.GNSS_CONSTELLATION_ANOMALY -> "GNSS"
+            DetectionMethod.GNSS_MULTIPATH, DetectionMethod.GNSS_CONSTELLATION_ANOMALY,
+            DetectionMethod.GNSS_POSITION_JUMP, DetectionMethod.GNSS_POSITION_MISMATCH,
+            DetectionMethod.GNSS_MEASUREMENT_INCONSISTENCY, DetectionMethod.GNSS_DUAL_BAND_MISMATCH,
+            DetectionMethod.GNSS_ALTITUDE_MISMATCH -> "GNSS"
 
             // RF Methods
             DetectionMethod.RF_JAMMER, DetectionMethod.RF_DRONE, DetectionMethod.RF_SURVEILLANCE_AREA,
             DetectionMethod.RF_SPECTRUM_ANOMALY, DetectionMethod.RF_UNUSUAL_ACTIVITY,
-            DetectionMethod.RF_INTERFERENCE, DetectionMethod.RF_HIDDEN_TRANSMITTER -> "RF"
+            DetectionMethod.RF_INTERFERENCE, DetectionMethod.RF_HIDDEN_TRANSMITTER,
+            DetectionMethod.RF_SUBGHZ_SIGNAL, DetectionMethod.RF_SUBGHZ_REPLAY,
+            DetectionMethod.RF_SUBGHZ_FOLLOWING, DetectionMethod.IR_SIGNAL -> "RF"
 
             // Ultrasonic Methods
             DetectionMethod.ULTRASONIC_TRACKING_BEACON, DetectionMethod.ULTRASONIC_AD_BEACON,
             DetectionMethod.ULTRASONIC_RETAIL_BEACON, DetectionMethod.ULTRASONIC_CONTINUOUS,
-            DetectionMethod.ULTRASONIC_CROSS_DEVICE, DetectionMethod.ULTRASONIC_UNKNOWN -> "ULTRASONIC"
+            DetectionMethod.ULTRASONIC_CROSS_DEVICE, DetectionMethod.ULTRASONIC_UNKNOWN,
+            DetectionMethod.ULTRASONIC_MIC_JAMMER -> "ULTRASONIC"
 
             // Tracker Methods
             DetectionMethod.AIRTAG_DETECTED, DetectionMethod.TILE_DETECTED,

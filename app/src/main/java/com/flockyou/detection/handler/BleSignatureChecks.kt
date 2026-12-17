@@ -1,109 +1,238 @@
 package com.flockyou.detection.handler
 
-import android.content.Context
 import android.util.Log
 import com.flockyou.data.model.Detection
 import com.flockyou.data.model.DetectionMethod
-import com.flockyou.data.model.DetectionPattern
 import com.flockyou.data.model.DetectionPatterns
 import com.flockyou.data.model.DetectionProtocol
 import com.flockyou.data.model.DeviceType
 import com.flockyou.data.model.ThreatLevel
-import com.flockyou.data.model.rssiToDistance
 import com.flockyou.data.model.rssiToSignalStrength
 import com.flockyou.data.model.scoreToThreatLevel
-import com.flockyou.detection.handler.BleDetectionHandler.AxonActivationAnalysis
 import com.flockyou.detection.handler.BleDetectionHandler.Companion.MANUFACTURER_ID_APPLE
 import com.flockyou.detection.handler.BleDetectionHandler.Companion.MANUFACTURER_ID_NORDIC
 import com.flockyou.detection.handler.BleDetectionHandler.Companion.NORMAL_ADVERTISING_RATE
-import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
- * Signature checks of [BleDetectionHandler] with their enriched prompts: Axon advertising-rate
- * spikes, Raven service UUIDs, MAC prefixes and device-name matches.
- * Extracted for file-size management.
+ * Signature checks of [BleDetectionHandler]: Axon advertising-rate spikes, Raven service UUIDs
+ * and MAC prefixes. Extracted for file-size management.
  */
 
 private const val TAG = "BleDetectionHandler"
 
 /**
- * Check for advertising rate spike indicating Axon Signal trigger activation.
+ * How well a device with an advertising-rate spike is identified as Axon equipment.
  *
- * Axon Signal devices normally advertise at ~1 packet/second but spike to
- * ~20-50 packets/second when activated (siren, gun draw, etc.).
+ * An Axon Signal unit advertises about once a second and bursts to 20-50 adverts a second when
+ * it is triggered (siren, holster, crash sensor). The burst alone identifies nothing: any
+ * device may advertise that fast. What the handler used to accept as "Axon" was the Nordic
+ * Semiconductor company ID 0x0059 in the manufacturer data, with the device name not looked at
+ * on that path. 0x0059 is the chip maker's ID, carried by development kits, beacons, sensors
+ * and other Nordic-based products, so each of those at 20 adverts a second became
+ * "CRITICAL: Axon Signal activation" (score 95).
  *
- * Enhanced with:
- * - Location correlation (near known police activity areas?)
- * - Time of day patterns
- * - Activation duration tracking
- * - Historical activation analysis
+ * Pure; the inputs are what the advert and the pattern tables say about the device.
  */
-internal fun BleDetectionHandler.checkAdvertisingRateSpike(context: BleDetectionContext): BleDetectionResult? {
+internal object AxonSpikeEvidence {
+
+    enum class Level {
+        /** The device is identified as Axon equipment: Axon name pattern or Axon address block. */
+        CONFIRMED,
+        /** A burst from a device that may be an Axon unit but is not identified as one. */
+        UNCONFIRMED,
+        /** Not treated as an Axon activation. */
+        NONE
+    }
+
+    /** Stored score of an unconfirmed burst: MEDIUM band. */
+    const val UNCONFIRMED_SCORE = 55
+
+    /** Name parts of consumer devices that advertise in bursts; never an Axon activation. */
+    private val CONSUMER_NAME_PARTS = listOf(
+        "sensor", "temp", "humidity", "co2", "beacon", "tile", "fitbit", "garmin", "watch",
+        "band", "buds", "pixel", "airpods", "rinnai", "tuya", "smart", "bulb", "plug", "switch"
+    )
+
+    /** Names Axon units are known to use, but that other products use as well. */
+    private val WEAK_NAME_PARTS = listOf("signal", "fleet", "body")
+    private val WEAK_NAME_PREFIXES = listOf("ab2", "ab3", "ab4", "flex")
+    private val HEX_ONLY_NAME = Regex("^[a-f0-9]{8,}$")
+
+    /**
+     * "axon" at the start of a word of the name ("Axon Signal", "unit-axon3", "AxonBody"). A
+     * plain substring test also confirmed "Saxon ..." and "Taxonomy ..." at CRITICAL.
+     */
+    private val AXON_WORD = Regex("\\baxon")
+
+    fun hasAxonWord(name: String): Boolean = AXON_WORD.containsMatchIn(name.lowercase())
+
+    fun isConsumerName(name: String): Boolean =
+        name.startsWith("seba") || CONSUMER_NAME_PARTS.any { name.contains(it) }
+
+    fun isWeakAxonName(name: String): Boolean =
+        name.isNotEmpty() && (WEAK_NAME_PARTS.any { name.contains(it) } ||
+            WEAK_NAME_PREFIXES.any { name.startsWith(it) } || HEX_ONLY_NAME.matches(name))
+
+    /**
+     * @param deviceName advertised name, any case; null or blank when there is none
+     * @param hasNordicCompanyId manufacturer data with company ID 0x0059
+     * @param hasAppleCompanyId manufacturer data with company ID 0x004C
+     * @param nameMatchesAxonPattern the name matches an Axon entry of the BLE name pattern table
+     * @param addressInAxonBlock the address lies in Axon Enterprise's IEEE block
+     */
+    fun classify(
+        deviceName: String?,
+        hasNordicCompanyId: Boolean,
+        hasAppleCompanyId: Boolean,
+        nameMatchesAxonPattern: Boolean,
+        addressInAxonBlock: Boolean
+    ): Level {
+        val name = deviceName?.trim()?.lowercase().orEmpty()
+
+        // Positive identification wins over everything else, whatever chip the unit carries
+        if (nameMatchesAxonPattern || addressInAxonBlock || hasAxonWord(name)) return Level.CONFIRMED
+        // Otherwise only the two company IDs Axon Signal units were seen with are candidates
+        if (!hasNordicCompanyId && !hasAppleCompanyId) return Level.NONE
+        if (isConsumerName(name)) return Level.NONE
+
+        // Nordic company ID: still reported whatever the name is (an Axon unit may carry any
+        // unit name, or none), but as unconfirmed.
+        if (hasNordicCompanyId) return Level.UNCONFIRMED
+
+        // Apple company ID only: iPhones and AirPods burst all the time, so a name that Axon
+        // units use is required, as before; such a name alone does not confirm the vendor.
+        return if (isWeakAxonName(name)) Level.UNCONFIRMED else Level.NONE
+    }
+}
+
+/**
+ * Burst episodes of devices that are NOT identified as Axon ([AxonSpikeEvidence.Level.UNCONFIRMED]),
+ * so that one such device makes one row per episode, not one per address.
+ *
+ * Why: rows of a BLE device are matched by exact address only (BleIdentityPolicy), and the
+ * per-address rate limit lets one sighting through every 30 s. A device on a fixed address is
+ * therefore one row whose sighting count grows; but a device that rotates its random address
+ * (every few minutes to 15 minutes) started a new MEDIUM "Possible Axon" row, with its own
+ * alert, at every rotation for as long as it kept bursting.
+ *
+ * The rule (it lowers only the number of rows and alerts, see below): a new address is taken
+ * as the successor of an episode, and stored under the episode's first address, when
+ *  - its advert has the same shape ([shapeOf]: company IDs, manufacturer data length, service
+ *    UUIDs, name), and
+ *  - that episode had a burst within the last [episodeGapMs], and its current address has had
+ *    none for at least [silenceMs] (an address still bursting is a second device), and
+ *  - exactly one episode fits.
+ * Otherwise the address opens its own episode, as before. Nothing is dropped: every burst is
+ * still reported, on the episode's row (re-sighting, current address in the patterns), and a
+ * confirmed Axon burst is never collapsed. Two devices of the same shape that take turns can
+ * share a row; both are the same unconfirmed finding, and two that burst at once stay apart.
+ */
+internal class UnconfirmedBurstEpisodes(
+    private val episodeGapMs: Long = 5 * 60_000L,
+    /** Longer than the 30 s per-address rate limit: an address still bursting is seen again within it. */
+    private val silenceMs: Long = 60_000L
+) {
+    private class Episode(val rowAddress: String, var currentAddress: String, var lastSeen: Long)
+
+    private val byShape = HashMap<String, MutableList<Episode>>()
+
+    /** The address the burst of [address] at [now] is stored under. */
+    @Synchronized
+    fun rowAddressFor(shape: String, address: String, now: Long): String {
+        val episodes = byShape.getOrPut(shape) { mutableListOf() }
+        episodes.removeAll { now - it.lastSeen > episodeGapMs }
+        episodes.firstOrNull { it.currentAddress == address || it.rowAddress == address }?.let {
+            it.currentAddress = address
+            it.lastSeen = now
+            return it.rowAddress
+        }
+        val silent = episodes.filter { now - it.lastSeen >= silenceMs }
+        if (silent.size == 1) {
+            val episode = silent.single()
+            episode.currentAddress = address
+            episode.lastSeen = now
+            return episode.rowAddress
+        }
+        episodes.add(Episode(address, address, now))
+        return address
+    }
+
+    @Synchronized
+    fun prune(now: Long) {
+        byShape.values.forEach { list -> list.removeAll { now - it.lastSeen > episodeGapMs } }
+        byShape.entries.removeIf { it.value.isEmpty() }
+    }
+
+    @Synchronized
+    fun clear() = byShape.clear()
+
+    companion object {
+        /** What stays the same across an address rotation of one device. */
+        fun shapeOf(context: BleDetectionContext): String {
+            val companies = context.manufacturerData.entries.sortedBy { it.key }
+                .joinToString(",") { "${it.key}:${it.value.length}" }
+            val uuids = context.serviceUuids.map { it.toString().lowercase() }.sorted().joinToString(",")
+            val name = context.deviceName?.trim()?.lowercase().orEmpty()
+            return "$companies|$uuids|$name"
+        }
+    }
+}
+
+/** Activation history and the score derived from it; see [analyzeAxonActivations]. */
+internal data class AxonActivationAnalysis(
+    val rateDescription: String,
+    val previousActivationsToday: Int,
+    val isRecurringLocation: Boolean,
+    val adjustedThreatScore: Int
+)
+
+/**
+ * Check for an advertising rate spike of the kind an Axon Signal unit shows when triggered.
+ *
+ * What is measured: the device's advertising rate (adverts per second over the last seconds,
+ * supplied by the caller), its manufacturer company IDs, its name and its address. Whether a
+ * siren, holster or crash sensor caused the burst is not known and is not claimed.
+ *
+ * Outcome by [AxonSpikeEvidence]:
+ *  - CONFIRMED: [DetectionMethod.AXON_SIGNAL_ACTIVATION], score 95 (lower for a unit that
+ *    keeps bursting at the same place or many times a day, 100 for a strong burst at night),
+ *    threat level taken from the score.
+ *  - UNCONFIRMED: the same method and device type, score [AxonSpikeEvidence.UNCONFIRMED_SCORE],
+ *    named and described as unconfirmed.
+ *
+ * @param wanted the evidence level this call reports; a burst of the other level returns null.
+ *   The handler asks for CONFIRMED first and for UNCONFIRMED only after every signature check
+ *   found nothing, so an unconfirmed burst never hides what the device is identified as.
+ */
+internal fun BleDetectionHandler.checkAdvertisingRateSpike(
+    context: BleDetectionContext,
+    wanted: AxonSpikeEvidence.Level = AxonSpikeEvidence.Level.CONFIRMED
+): BleDetectionResult? {
     if (context.advertisingRate < config.advertisingRateSpikeThreshold) {
         return null
     }
 
-    // Check for Nordic Semiconductor (common in Axon) or Apple wrapper
     val isNordic = context.manufacturerData.containsKey(MANUFACTURER_ID_NORDIC)
     val isAppleWrapper = context.manufacturerData.containsKey(MANUFACTURER_ID_APPLE)
 
-    if (!isNordic && !isAppleWrapper) {
+    val advertisedName = context.deviceName?.takeIf { it.isNotBlank() }
+    val evidence = AxonSpikeEvidence.classify(
+        deviceName = advertisedName,
+        hasNordicCompanyId = isNordic,
+        hasAppleCompanyId = isAppleWrapper,
+        nameMatchesAxonPattern = advertisedName
+            ?.let { DetectionPatterns.matchBleNamePattern(it) }
+            ?.manufacturer?.contains("Axon", ignoreCase = true) == true,
+        addressInAxonBlock =
+            DetectionPatterns.matchMacPrefix(context.macAddress)?.deviceType == DeviceType.AXON_POLICE_TECH
+    )
+    if (evidence == AxonSpikeEvidence.Level.NONE || evidence != wanted) {
         return null
     }
+    val confirmed = evidence == AxonSpikeEvidence.Level.CONFIRMED
 
-    // CRITICAL: Validate device name before assuming this is Axon equipment
-    // High advertising rates can occur in many devices (IoT sensors, beacons, etc.)
-    val deviceName = context.deviceName?.lowercase() ?: ""
-
-    // Known Axon-related name patterns (case insensitive)
-    val isAxonNamePattern = deviceName.isEmpty() || // Unnamed could be Axon
-        deviceName.contains("axon") ||
-        deviceName.contains("signal") ||
-        deviceName.contains("fleet") ||
-        deviceName.contains("body") ||
-        deviceName.startsWith("ab2") || deviceName.startsWith("ab3") || deviceName.startsWith("ab4") ||
-        deviceName.startsWith("flex") ||
-        deviceName.matches(Regex("^[a-f0-9]{8,}$")) // Hex-only names (common for LE devices)
-
-    // Known consumer IoT patterns that should NOT be flagged as Axon
-    val isConsumerIoTPattern = deviceName.startsWith("seba") || // Sensirion environmental sensors
-        deviceName.contains("sensor") ||
-        deviceName.contains("temp") ||
-        deviceName.contains("humidity") ||
-        deviceName.contains("co2") ||
-        deviceName.contains("beacon") ||
-        deviceName.contains("tile") ||
-        deviceName.contains("fitbit") ||
-        deviceName.contains("garmin") ||
-        deviceName.contains("watch") ||
-        deviceName.contains("band") ||
-        deviceName.contains("buds") ||
-        deviceName.contains("pixel") ||
-        deviceName.contains("airpods") ||
-        deviceName.contains("rinnai") || // Water heaters
-        deviceName.contains("tuya") || // Smart home
-        deviceName.contains("smart") ||
-        deviceName.contains("bulb") ||
-        deviceName.contains("plug") ||
-        deviceName.contains("switch")
-
-    // Skip detection if this looks like a consumer IoT device
-    if (isConsumerIoTPattern) {
-        Log.d(TAG, "Skipping advertising spike detection for consumer IoT device")
-        return null
-    }
-
-    // For Apple wrapper devices with non-Axon names, require stronger evidence
-    // Only Nordic manufacturer data is trusted for unknown devices
-    // An unnamed device with only Apple manufacturer data is almost always an iPhone/AirPods
-    // burst, so the Apple-wrapper path needs a positive (non-empty) Axon name match.
-    if (isAppleWrapper && !isNordic && (deviceName.isEmpty() || !isAxonNamePattern)) {
-        Log.d(TAG, "Skipping advertising spike detection: Apple wrapper device doesn't match Axon patterns")
-        return null
-    }
-
-    val now = System.currentTimeMillis()
+    val now = trackerClock()
 
     // Record this activation for historical analysis
     val activations = axonActivations.computeIfAbsent(context.macAddress) { CopyOnWriteArrayList() }
@@ -119,68 +248,93 @@ internal fun BleDetectionHandler.checkAdvertisingRateSpike(context: BleDetection
     activations.removeIf { it.timestamp < cutoff }
 
     // Analyze activation patterns
-    val activationAnalysis = analyzeAxonActivations(context, activations)
+    val activationAnalysis = analyzeAxonActivations(context, activations, now)
+    val threatScore = if (confirmed) activationAnalysis.adjustedThreatScore else AxonSpikeEvidence.UNCONFIRMED_SCORE
 
-    Log.w(TAG, "AXON SIGNAL ACTIVATION " +
-            "(${context.advertisingRate} pps) - ${activationAnalysis.activationContext}")
+    Log.w(TAG, "Advertising spike (${context.advertisingRate} pps), Axon evidence: $evidence")
 
-    val manufacturer = if (isNordic) "Nordic Semiconductor (Axon)" else "Apple BLE Wrapper"
-    val displayName = context.deviceName?.takeIf { it.isNotBlank() }
-        ?: "Axon Signal Trigger (ACTIVE)"
+    val manufacturer = when {
+        confirmed -> "Axon Enterprise"
+        isNordic -> "Unknown (Nordic Semiconductor chip)"
+        else -> "Unknown (Apple company ID)"
+    }
+    // An unconfirmed burst says so in its name as well: the row is filed under the Axon
+    // device type, and the name is what the list shows.
+    val displayName = when {
+        confirmed -> advertisedName ?: "Axon Signal Trigger (ACTIVE)"
+        advertisedName != null -> "Possible Axon Signal activation (unconfirmed): $advertisedName"
+        else -> "Possible Axon Signal activation (unconfirmed)"
+    }
 
-    // Build enhanced matched patterns
     val patterns = mutableListOf(
         "Advertising spike: ${context.advertisingRate.toInt()} packets/sec (normal: ~1 pps)",
         "Rate increase: ${(context.advertisingRate / NORMAL_ADVERTISING_RATE).toInt()}x normal",
-        activationAnalysis.activationContext
+        activationAnalysis.rateDescription
     )
+    if (confirmed) {
+        patterns.add("Identified as Axon equipment by its name or address block")
+    } else {
+        // No commas: stored pattern lists are split on them
+        patterns.add(
+            if (isNordic) {
+                "UNCONFIRMED: only the Nordic Semiconductor company ID links this device to Axon; " +
+                    "other Nordic-based devices advertise in bursts as well"
+            } else {
+                "UNCONFIRMED: the name is one Axon units use but it does not identify the vendor"
+            }
+        )
+    }
     if (activationAnalysis.isRecurringLocation) {
         patterns.add("RECURRING: Activation at previously seen location")
     }
     if (activationAnalysis.previousActivationsToday > 0) {
         patterns.add("PATTERN: ${activationAnalysis.previousActivationsToday + 1} activations in past 24h")
     }
-    patterns.add("Time context: ${activationAnalysis.timeOfDayContext}")
+
+    // An unconfirmed burst of a device that rotates its address is kept on one row per burst
+    // episode (UnconfirmedBurstEpisodes); a confirmed one keeps its own address as always
+    val rowAddress = if (confirmed) context.macAddress else
+        unconfirmedBurstEpisodes.rowAddressFor(UnconfirmedBurstEpisodes.shapeOf(context), context.macAddress, now)
+    if (rowAddress != context.macAddress) {
+        patterns.add("Address now: ${context.macAddress} (same burst episode as $rowAddress)")
+    }
 
     val detection = Detection(
         protocol = DetectionProtocol.BLUETOOTH_LE,
-        // Known mislabel: this is an advertising-rate (behaviour) detection, no service UUID
-        // was matched. The method is kept because DetectionSettingsGate.categoryAllows applies
-        // the "police tech" rule switch to signature methods only; under a behavioural method
-        // the activation alert would stop honouring that switch. Changing it needs a method
-        // of its own that the gate also lists.
-        detectionMethod = DetectionMethod.BLE_SERVICE_UUID,
+        // A behaviour (advertising rate), not a signature: it has its own method, which
+        // DetectionSettingsGate.categoryAllows lists so the "police tech" rule switch still
+        // applies. It was stored as BLE_SERVICE_UUID although no service UUID was matched.
+        detectionMethod = DetectionMethod.AXON_SIGNAL_ACTIVATION,
         deviceType = DeviceType.AXON_POLICE_TECH,
         deviceName = displayName,
-        macAddress = context.macAddress,
+        macAddress = rowAddress,
         rssi = context.rssi,
         signalStrength = rssiToSignalStrength(context.rssi),
         latitude = context.latitude,
         longitude = context.longitude,
-        threatLevel = ThreatLevel.CRITICAL,
-        threatScore = activationAnalysis.adjustedThreatScore,
+        // From the score. It used to be CRITICAL always, also where the analysis had lowered
+        // the score to 80 or 85 for a unit that keeps bursting (patrol route, equipment test);
+        // the store then pulled the score back up into the CRITICAL band.
+        threatLevel = scoreToThreatLevel(threatScore),
+        threatScore = threatScore,
         manufacturer = manufacturer,
         serviceUuids = context.serviceUuids.joinToString(",") { it.toString() },
         matchedPatterns = buildMatchedPatternsJson(patterns),
         rawData = formatRawBleData(context)
     )
 
-    return BleDetectionResult(
-        detection = detection,
-        aiPrompt = buildEnhancedAxonSignalPrompt(context, activationAnalysis),
-        confidence = calculateConfidence(context, 0.95f)
-    )
+    return BleDetectionResult(detection)
 }
 
 /**
- * Analyze Axon Signal activation patterns for context.
+ * History of one device's activations: how many in the last 24 hours, whether one happened at
+ * this place before, and the score of a confirmed activation.
  */
 internal fun BleDetectionHandler.analyzeAxonActivations(
     context: BleDetectionContext,
-    activations: List<AxonActivationEvent>
+    activations: List<AxonActivationEvent>,
+    now: Long
 ): AxonActivationAnalysis {
-    val now = System.currentTimeMillis()
-
     // Count previous activations today
     val oneDayAgo = now - (24 * 60 * 60 * 1000L)
     val previousActivationsToday = activations.count { it.timestamp < now - 5000 && it.timestamp > oneDayAgo }
@@ -197,23 +351,15 @@ internal fun BleDetectionHandler.analyzeAxonActivations(
         }
     } else false
 
-    // Determine time of day context
     val calendar = java.util.Calendar.getInstance()
     calendar.timeInMillis = now
     val hour = calendar.get(java.util.Calendar.HOUR_OF_DAY)
-    val timeOfDayContext = when {
-        hour in 0..5 -> "Late night (00:00-06:00) - unusual activity hours"
-        hour in 6..8 -> "Early morning (06:00-09:00) - morning shift/commute"
-        hour in 9..16 -> "Daytime (09:00-17:00) - regular patrol hours"
-        hour in 17..20 -> "Evening (17:00-21:00) - evening shift"
-        else -> "Night (21:00-00:00) - night shift hours"
-    }
 
-    // Determine activation context based on patterns
-    val activationContext = when {
-        context.advertisingRate > 40 -> "Very high rate suggests imminent engagement (weapon drawn, crash, or emergency)"
-        context.advertisingRate > 30 -> "High rate suggests active police engagement (siren activated)"
-        else -> "Moderate spike suggests manual activation or minor trigger"
+    // The rate band only; what triggered the unit cannot be told from the rate
+    val rateDescription = when {
+        context.advertisingRate > 40 -> "Very high advertising rate (above 40 per second)"
+        context.advertisingRate > 30 -> "High advertising rate (above 30 per second)"
+        else -> "Advertising rate above the activation threshold"
     }
 
     // Adjust threat score based on patterns
@@ -226,100 +372,11 @@ internal fun BleDetectionHandler.analyzeAxonActivations(
     }
 
     return AxonActivationAnalysis(
-        activationContext = activationContext,
-        timeOfDayContext = timeOfDayContext,
+        rateDescription = rateDescription,
         previousActivationsToday = previousActivationsToday,
         isRecurringLocation = isRecurringLocation,
-        estimatedDurationSeconds = 0, // Would need continuous monitoring to determine
         adjustedThreatScore = adjustedThreatScore
     )
-}
-
-/**
- * Build enhanced AI prompt for Axon Signal with full context.
- */
-internal fun BleDetectionHandler.buildEnhancedAxonSignalPrompt(
-    context: BleDetectionContext,
-    analysis: AxonActivationAnalysis
-): String {
-    val displayName = context.deviceName?.takeIf { it.isNotBlank() }
-        ?: "Axon Signal Trigger"
-
-    return """CRITICAL ALERT: Axon Signal Trigger Activation Detected
-
-=== DEVICE INFORMATION ===
-Device Name: $displayName
-MAC Address: ${context.macAddress}
-Signal Strength: ${context.rssi} dBm (${rssiToSignalStrength(context.rssi).displayName})
-Location: ${formatLocation(context)}
-
-=== ACTIVATION ANALYSIS ===
-Current Advertising Rate: ${context.advertisingRate.toInt()} packets/second
-Normal Rate: ~1 packet/second
-Rate Increase: ${(context.advertisingRate / NORMAL_ADVERTISING_RATE).toInt()}x normal
-
-Activation Context: ${analysis.activationContext}
-Time Context: ${analysis.timeOfDayContext}
-Previous Activations (24h): ${analysis.previousActivationsToday}
-Recurring Location: ${if (analysis.isRecurringLocation) "Yes - previously seen here" else "No - new location"}
-
-=== WHAT IS AXON SIGNAL? ===
-Axon Signal is a body camera activation system used by law enforcement. Signal devices
-are installed in police vehicles, holsters, and other equipment. They broadcast at
-normal rates (~1 packet/sec) during standby but spike to 20-50+ packets/sec when
-an "activation event" occurs:
-
-Activation Triggers:
-- Police siren activated (Signal Vehicle)
-- Weapon drawn from holster (Signal Sidearm)
-- Vehicle crash or rapid deceleration (Signal Vehicle)
-- Manual activation button pressed
-- Door open while in pursuit mode
-
-=== WHAT THIS MEANS FOR YOU ===
-This detection indicates active police engagement in your immediate vicinity.
-When Signal activates, it triggers ALL nearby Axon body cameras to start recording
-automatically. This creates a network of synchronized recording devices.
-
-Privacy Implications:
-- Multiple body cameras are likely now recording
-- Dash cameras in the vicinity are likely recording
-- Your presence, appearance, and actions may be captured
-- Footage is stored on Axon's Evidence.com cloud platform
-- Retention period varies by department (typically 60-180 days)
-
-=== RECOMMENDED ACTIONS ===
-1. Be aware that you may be recorded by multiple cameras
-2. If interacting with police, remain calm and cooperative
-3. Note the time and location for potential FOIA requests
-4. You have the right to record police in public spaces
-5. If concerned about being recorded, move away from the area
-
-=== TECHNICAL DETAILS ===
-Manufacturer IDs: ${context.manufacturerData.keys.joinToString { "0x${"%04X".format(it)}" }}
-Nordic Semiconductor detected: ${context.manufacturerData.containsKey(MANUFACTURER_ID_NORDIC)}
-Apple BLE wrapper: ${context.manufacturerData.containsKey(MANUFACTURER_ID_APPLE)}
-
-=== CONTEXT ASSESSMENT ===
-${if (analysis.isRecurringLocation) """
-This activation occurred at a location where Axon Signal has been detected before.
-This could indicate:
-- Regular patrol route
-- Known police checkpoint or activity area
-- Repeated law enforcement activity in this area
-""" else """
-This is the first Axon Signal activation detected at this location.
-"""}
-
-${if (analysis.previousActivationsToday > 0) """
-There have been ${analysis.previousActivationsToday} other activation(s) from this device
-in the past 24 hours. ${if (analysis.previousActivationsToday >= 3) "This frequency suggests either an active patrol shift or equipment testing." else ""}
-""" else ""}
-
----
-Analyze this detection and provide situational awareness guidance.
-Consider the time of day, location context, and activation patterns.
-"""
 }
 
 /**
@@ -327,11 +384,6 @@ Consider the time of day, location context, and activation patterns.
  *
  * Raven devices advertise specific service UUIDs for GPS, power management,
  * network status, and diagnostics based on firmware version.
- *
- * Enhanced with:
- * - Known deployment location database context
- * - Audio surveillance implications
- * - Civil liberties context
  */
 internal fun BleDetectionHandler.checkRavenDevice(context: BleDetectionContext): BleDetectionResult? {
     if (!DetectionPatterns.isRavenDevice(context.serviceUuids)) {
@@ -372,127 +424,14 @@ internal fun BleDetectionHandler.checkRavenDevice(context: BleDetectionContext):
         rawData = formatRawBleData(context)
     )
 
-    return BleDetectionResult(
-        detection = detection,
-        aiPrompt = buildEnhancedRavenPrompt(context, matchedServices, firmwareVersion),
-        confidence = calculateConfidence(context, 1.0f)
-    )
-}
-
-/**
- * Build enhanced AI prompt for Raven with civil liberties context.
- */
-internal fun BleDetectionHandler.buildEnhancedRavenPrompt(
-    context: BleDetectionContext,
-    matchedServices: List<DetectionPatterns.RavenServiceInfo>,
-    firmwareVersion: String
-): String {
-    val displayName = context.deviceName?.takeIf { it.isNotBlank() }
-        ?: "Raven Acoustic Sensor"
-    val servicesSection = matchedServices.joinToString("\n") { service ->
-        "- ${service.name}: ${service.description}\n  Data exposed: ${service.dataExposed}"
-    }
-
-    return """CRITICAL: Raven Acoustic Surveillance Device Detected
-
-=== DEVICE INFORMATION ===
-Device Name: $displayName
-MAC Address: ${context.macAddress}
-Signal Strength: ${context.rssi} dBm (${rssiToSignalStrength(context.rssi).displayName})
-Firmware Version: $firmwareVersion
-Location: ${formatLocation(context)}
-
-=== WHAT IS THIS DEVICE? ===
-Raven is Flock Safety's acoustic surveillance system. These solar-powered devices
-are deployed throughout communities and continuously monitor audio using AI to detect:
-
-1. GUNFIRE DETECTION (Primary Purpose)
-   - Listens for gunshot acoustic signatures
-   - Triangulates location with other sensors
-   - Sends instant alerts to law enforcement
-
-2. "HUMAN DISTRESS" DETECTION (Announced October 2025)
-   - Listens for screaming, shouting, calls for help
-   - Definition of "distress" is intentionally vague
-   - Scope of audio captured is unclear
-
-=== MATCHED BLE SERVICES (${matchedServices.size}) ===
-$servicesSection
-
-=== AUDIO SURVEILLANCE IMPLICATIONS ===
-Unlike cameras which have a visible field of view, audio surveillance:
-- Captures sound omnidirectionally
-- Can hear through walls and obstacles
-- Records private conversations unintentionally
-- Has no clear indication when "listening"
-- Processes ALL audio to detect "distress"
-
-What this means for your privacy:
-- Your conversations within range may be processed
-- AI determines what constitutes "distress"
-- Audio clips are transmitted to Flock's cloud
-- Law enforcement receives alerts without warrant
-- Data retention policies are opaque
-
-=== CIVIL LIBERTIES CONCERNS ===
-- First Amendment: Chilling effect on public speech
-- Fourth Amendment: Warrantless audio surveillance
-- No consent from recorded individuals
-- Disproportionate deployment in minority communities
-- "Human distress" is subjective and prone to bias
-- False positives can trigger armed police response
-
-=== BLE VULNERABILITY (GainSec Research) ===
-Raven devices expose sensitive data via Bluetooth:
-- Exact GPS coordinates of the sensor
-- Battery and solar power status
-- Cellular network information
-- Upload statistics and detection counts
-- System diagnostics and errors
-
-This vulnerability allows mapping of the surveillance network.
-
-=== KNOWN DEPLOYMENT CONTEXT ===
-Raven devices are typically deployed:
-- Along major roadways
-- In "high crime" areas (often minority neighborhoods)
-- Near parks and public spaces
-- In residential areas with HOA agreements
-- At shopping centers and business districts
-
-=== RECOMMENDED ACTIONS ===
-1. Document this detection (location, time, signal strength)
-2. Check if your local government approved this surveillance
-3. Request records on Raven deployment in your area (FOIA)
-4. Contact local civil liberties organizations
-5. Attend city council meetings about surveillance spending
-
-=== LEGAL RESOURCES ===
-- EFF (Electronic Frontier Foundation): eff.org
-- ACLU local chapter
-- Local privacy advocacy groups
-- Community oversight boards (if they exist)
-
-=== RAW DETECTION DATA ===
-${formatRawBleData(context)}
-
----
-Analyze this detection and provide guidance on the civil liberties implications,
-community organizing opportunities, and legal options for the user.
-"""
+    return BleDetectionResult(detection)
 }
 
 /**
  * Check MAC address prefix (OUI) against known manufacturers.
- * Enhanced with proper device name handling and OUI lookup context.
  */
 internal fun BleDetectionHandler.checkMacPrefix(context: BleDetectionContext): BleDetectionResult? {
     val macPrefix = DetectionPatterns.matchMacPrefix(context.macAddress) ?: return null
-
-    // Skip police equipment if disabled
-    if (!config.enablePoliceEquipmentDetection && isPoliceEquipment(macPrefix.deviceType)) {
-        return null
-    }
 
     // Build proper display name - never null
     val displayName = context.deviceName?.takeIf { it.isNotBlank() }
@@ -514,7 +453,7 @@ internal fun BleDetectionHandler.checkMacPrefix(context: BleDetectionContext): B
             patterns.add("ALPR: LTE modem manufacturer commonly used in Flock cameras")
         }
         DeviceType.AXON_POLICE_TECH -> {
-            patterns.add("POLICE TECH: Nordic/TI BLE chip common in body cameras")
+            patterns.add("POLICE TECH: address block registered to Axon Enterprise")
         }
         else -> {}
     }
@@ -537,154 +476,6 @@ internal fun BleDetectionHandler.checkMacPrefix(context: BleDetectionContext): B
         rawData = formatRawBleData(context)
     )
 
-    return BleDetectionResult(
-        detection = detection,
-        aiPrompt = buildEnhancedMacPrefixPrompt(context, macPrefix),
-        confidence = calculateConfidence(context, 0.70f)
-    )
+    return BleDetectionResult(detection)
 }
 
-/**
- * Build enhanced AI prompt for MAC prefix detections with OUI context.
- */
-internal fun BleDetectionHandler.buildEnhancedMacPrefixPrompt(
-    context: BleDetectionContext,
-    macPrefix: DetectionPatterns.MacPrefix
-): String {
-    val displayName = context.deviceName?.takeIf { it.isNotBlank() }
-        ?: "${macPrefix.manufacturer} Device"
-    val deviceInfo = DetectionPatterns.getDeviceTypeInfo(macPrefix.deviceType)
-
-    return """BLE Device Detected via MAC OUI: ${macPrefix.deviceType.displayName}
-
-=== DEVICE IDENTIFICATION ===
-Display Name: $displayName
-MAC Address: ${context.macAddress}
-MAC Prefix (OUI): ${macPrefix.prefix}
-Manufacturer: ${macPrefix.manufacturer}
-Signal Strength: ${context.rssi} dBm (${rssiToSignalStrength(context.rssi).displayName})
-Location: ${formatLocation(context)}
-
-=== OUI DATABASE LOOKUP ===
-The first 3 bytes of a MAC address (OUI - Organizationally Unique Identifier) identify
-the hardware manufacturer. This detection was triggered by:
-
-OUI: ${macPrefix.prefix}
-Registered To: ${macPrefix.manufacturer}
-Associated Device Type: ${macPrefix.deviceType.displayName}
-Threat Score: ${macPrefix.threatScore}/100
-Match Confidence: Lower than name/UUID matches (hardware only)
-
-=== ABOUT THIS DEVICE TYPE ===
-${deviceInfo.fullDescription}
-
-Capabilities:
-${deviceInfo.capabilities.joinToString("\n") { "- $it" }}
-
-Privacy Concerns:
-${deviceInfo.privacyConcerns.joinToString("\n") { "- $it" }}
-
-=== DETECTION CONFIDENCE ===
-MAC prefix matching has LOWER confidence than name or UUID matching because:
-- Many legitimate devices use the same hardware manufacturers
-- OUI only identifies the chip/modem, not the end device
-- Device could be surveillance equipment OR regular consumer device
-
-This detection should be treated as "possible" rather than "confirmed" surveillance.
-
-=== ADDITIONAL CONTEXT ===
-Service UUIDs found: ${context.serviceUuids.size}
-${if (context.serviceUuids.isNotEmpty()) context.serviceUuids.joinToString("\n") { "- $it" } else "(none)"}
-
-Manufacturer Data IDs: ${context.manufacturerData.keys.joinToString { "0x${"%04X".format(it)}" }.ifEmpty { "(none)" }}
-
-=== FALSE POSITIVE INDICATORS ===
-This detection might be a false positive if:
-- The device has a consumer-oriented name (e.g., "John's Laptop")
-- It's a known device in your household
-- The signal is very weak (far away, incidental detection)
-- You're near an office building or commercial area
-
-=== RECOMMENDED ACTIONS ===
-${deviceInfo.recommendations.takeIf { it.isNotEmpty() }?.joinToString("\n") { "- $it" } ?: """
-- Monitor this device for patterns
-- Note if it appears at multiple locations
-- Check signal strength over time
-- Compare with other detection methods"""}
-
----
-Analyze this MAC prefix detection and provide assessment of:
-1. Likelihood this is surveillance equipment vs. false positive
-2. Additional investigation steps
-3. What to do if confirmed as surveillance
-"""
-}
-
-/**
- * Build AI prompt for device name pattern match with enhanced LLM context.
- */
-internal fun BleDetectionHandler.buildDeviceNamePrompt(
-    context: BleDetectionContext,
-    pattern: DetectionPattern
-): String {
-    val displayName = context.deviceName ?: pattern.deviceType.displayName
-    val deviceInfo = DetectionPatterns.getDeviceTypeInfo(pattern.deviceType)
-
-    return """BLE Device Detected: ${pattern.deviceType.displayName}
-
-=== DEVICE IDENTIFICATION ===
-Device Name: $displayName
-MAC Address: ${context.macAddress}
-Signal Strength: ${context.rssi} dBm (${rssiToSignalStrength(context.rssi).displayName})
-Estimated Distance: ${rssiToDistance(context.rssi)}
-Location: ${formatLocation(context)}
-
-=== PATTERN MATCH ===
-Matched Pattern: ${pattern.pattern}
-Device Type: ${pattern.deviceType.displayName}
-Manufacturer: ${pattern.manufacturer ?: "Unknown"}
-Threat Score: ${pattern.threatScore}/100
-Description: ${pattern.description}
-${pattern.sourceUrl?.let { "Research Source: $it" } ?: ""}
-
-=== WHAT IS THIS DEVICE? ===
-${deviceInfo.fullDescription}
-
-=== CAPABILITIES ===
-${deviceInfo.capabilities.joinToString("\n") { "- $it" }}
-
-=== PRIVACY CONCERNS ===
-${deviceInfo.privacyConcerns.joinToString("\n") { "- $it" }}
-
-=== SERVICE UUIDs (${context.serviceUuids.size}) ===
-${context.serviceUuids.joinToString("\n") { "- $it" }.ifEmpty { "(none advertised)" }}
-
-=== MANUFACTURER DATA ===
-${context.manufacturerData.entries.joinToString("\n") { (id, data) ->
-    "- Company ID 0x${"%04X".format(id)}: $data"
-}.ifEmpty { "(none)" }}
-
-=== BEHAVIORAL DATA ===
-Advertising Rate: ${String.format("%.1f", context.advertisingRate)} packets/sec
-${when {
-    context.advertisingRate > 20f -> "WARNING: Very high advertising rate - possible activation event"
-    context.advertisingRate > 10f -> "Elevated advertising rate - active communication"
-    context.advertisingRate > 2f -> "Slightly elevated rate - device is active"
-    else -> "Normal advertising rate"
-}}
-
-=== RECOMMENDED ACTIONS ===
-${deviceInfo.recommendations.takeIf { it.isNotEmpty() }?.joinToString("\n") { "- $it" } ?: """
-- Document this detection with timestamp and location
-- Monitor for this device at other locations
-- Check signal strength changes over time
-- Consider the context (are you near expected surveillance?)"""}
-
----
-Analyze this detection and provide:
-1. Assessment of what this device is doing in this location
-2. Privacy risk level based on proximity and device type
-3. Additional context about this device category
-4. Personalized recommendations for the user
-"""
-}

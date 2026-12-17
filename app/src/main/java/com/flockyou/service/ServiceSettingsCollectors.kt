@@ -34,6 +34,8 @@ internal fun ScanningService.startSettingsCollectors(isRestart: Boolean = false)
     // At every start of scanning: the collector is cancelled while scanning is stopped, so
     // the value in memory can be stale. (A watchdog restart re-installs running collectors.)
     if (!isRestart) loadStoragePrivacyBeforeScanning()
+    // BLE tracker following history: stored sightings back into the handler's ledger
+    if (!isRestart) startTrackerSightingPersistence()
 
     // Custom rules and built-in category switches (ServiceRuleHooks.kt)
     startRuleSettingsCollector()
@@ -44,6 +46,8 @@ internal fun ScanningService.startSettingsCollectors(isRestart: Boolean = false)
     // ESP32 USB sniffer boards follow their own settings store (EspSnifferSubsystem.kt)
     startEspSnifferCollector()
     startAdsbCollector()
+    // Holds the Flipper Zero link of the main process while scanning (FlipperLinkBinding.kt)
+    startFlipperLinkCollector()
 
     // Collect broadcast settings
     broadcastSettingsJob = serviceScope.launch {
@@ -91,6 +95,7 @@ internal fun ScanningService.startSettingsCollectors(isRestart: Boolean = false)
                 cellularMonitor?.persistenceHeld = false
                 joinedNetworkMonitor?.setWritesHeld(false)
                 if (plan.storeHeldBack) storeHeldBackDetections()
+                restoreTrackerSightings() // skipped at start while the setting was unknown
             }
             if (plan.dropMemory) {
                 dropEphemeralSessionMemory(leavingEphemeral = !settings.ephemeralModeEnabled)
@@ -161,13 +166,13 @@ internal fun ScanningService.startSettingsCollectors(isRestart: Boolean = false)
                 durationSeconds = settings.ultrasonicScanDurationSeconds
             )
 
-            // Update GNSS satellite monitor timing
-            gnssSatelliteMonitor?.updateScanTiming(settings.gnssScanIntervalSeconds)
+            // GNSS scan interval = how often the monitor asks the receiver for a fix
+            gnssSatelliteMonitor?.updateScanInterval(settings.gnssScanIntervalSeconds)
 
             // Update satellite monitor timing
             satelliteMonitor?.updateScanTiming(settings.satelliteScanIntervalSeconds)
 
-            // Update cellular monitor timing
+            // Cellular scan interval: how often the modem is asked for fresh cell info
             cellularMonitor?.updateScanTiming(settings.cellularScanIntervalSeconds)
 
             // Update WiFi/BLE scan config (these are used by the scan loops)
@@ -213,6 +218,16 @@ internal fun ScanningService.startSettingsCollectors(isRestart: Boolean = false)
                 stopRfSignalAnalysis()
                 if (settings.enableRfDetection) startRfSignalAnalysis()
             }
+            // Satellite: thresholds first (the monitor is their only reader), then the master
+            // switch, which starts / stops the monitor itself.
+            satelliteMonitor?.applyThresholds(settings.satelliteThresholds)
+            satelliteMonitor?.setServiceExpected(settings.satelliteServiceExpected)
+            if (isFirstEmission || previous.enableSatelliteDetection != settings.enableSatelliteDetection) {
+                stopSatelliteMonitoring()
+                startSatelliteMonitoring() // sets Disabled status itself when off
+            }
+            // GNSS pattern toggles switch the checks themselves off inside the monitor
+            gnssSatelliteMonitor?.applyEnabledPatterns(settings.enabledGnssPatterns)
             if (isFirstEmission || previous.enableGnssDetection != settings.enableGnssDetection) {
                 stopGnssMonitoring()
                 startGnssMonitoring() // sets Disabled status itself when off
@@ -238,17 +253,25 @@ internal fun ScanningService.startSettingsCollectors(isRestart: Boolean = false)
                 neighbourCollapse = com.flockyou.data.CellularPattern.NEIGHBOUR_LIST_COLLAPSE in settings.enabledCellularPatterns,
                 timingAdvance = com.flockyou.data.CellularPattern.TIMING_ADVANCE_NEAR_ZERO in settings.enabledCellularPatterns
             )
+            cellularMonitor?.setNeighbourhoodRules(
+                neighbourhood = com.flockyou.data.CellularPattern.CELL_NEIGHBOURHOOD_ANOMALY in settings.enabledCellularPatterns,
+                timingAdvanceMismatch = com.flockyou.data.CellularPattern.TIMING_ADVANCE_MISMATCH in settings.enabledCellularPatterns
+            )
+            // The other weak indicators too: a disabled pattern adds nothing to a combined report
+            cellularMonitor?.setEnabledCellularPatterns(settings.enabledCellularPatterns)
             // Opt-in WiFi Aware receiver for drone Remote ID follows its toggle at once
             updateRemoteIdNanScanner(settings)
             // Monitor-mode capture (OEM images with the sniffer daemon) follows its switch
             updateWifiMonitorCapture(settings)
-            // Update RF signal analyzer with hidden network anomaly setting
-            rfSignalAnalyzer?.enableHiddenNetworkRfAnomaly = settings.enableHiddenNetworkRfAnomaly
-            // Update rogue WiFi monitor with tracking distance threshold
-            rogueWifiMonitor?.minTrackingDistanceMeters = settings.wifiThresholds.minTrackingDistanceMeters
+            // The hidden-network check follows its own pattern toggle (it used to follow a
+            // preset-only flag no screen could change, while the toggle did nothing)
+            rfSignalAnalyzer?.hiddenNetworkCheckEnabled =
+                com.flockyou.data.RfPattern.HIDDEN_NETWORK in settings.enabledRfPatterns
             // Apply the user's threshold sliders to the detectors (they were saved but never
             // read). Default sliders reproduce the built-in thresholds exactly.
             bleDetectionHandler.applyThresholds(settings.bleThresholds)
+            // Tracker sightings are only kept while the trackers toggle is on
+            applyTrackerHistoryToggle(com.flockyou.data.BlePattern.CONSUMER_TRACKERS in settings.enabledBlePatterns)
             wifiDetectionHandler.applyThresholds(settings.wifiThresholds)
             rogueWifiMonitor?.applyThresholds(settings.wifiThresholds)
             joinedNetworkMonitor?.enabled =
@@ -257,7 +280,10 @@ internal fun ScanningService.startSettingsCollectors(isRestart: Boolean = false)
             gnssSatelliteMonitor?.applyThresholds(settings.gnssThresholds)
             rfSignalAnalyzer?.applyThresholds(settings.rfThresholds)
             ultrasonicDetector?.applyThresholds(settings.ultrasonicThresholds)
-            Log.d(TAG, "Detection settings updated - hidden network RF anomaly: ${settings.enableHiddenNetworkRfAnomaly}, min tracking distance: ${settings.wifiThresholds.minTrackingDistanceMeters}m")
+            // The microphone-jammer check adds a spectrum pass per frame: it runs only while its toggle is on
+            ultrasonicDetector?.jammerCheckEnabled =
+                com.flockyou.data.UltrasonicPattern.MIC_JAMMER in settings.enabledUltrasonicPatterns
+            Log.d(TAG, "Detection settings updated - min tracking distance: ${settings.wifiThresholds.minTrackingDistanceMeters}m")
         }
     }
 }

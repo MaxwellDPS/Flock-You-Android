@@ -81,9 +81,13 @@ typedef enum {
 // Callback
 // ============================================================================
 
+// identity: stable identity of the decoded transmitter (subghz_identity.h),
+// or NULL when nothing was decoded or the frame has no stable part. Only valid
+// during the call.
 typedef void (*SubGhzScanCallback)(
     const FlockSubGhzDetection* detection,
     SubGhzSignalType signal_type,
+    const FlockSubGhzIdentity* identity,
     void* context);
 
 /**
@@ -266,6 +270,18 @@ bool subghz_scanner_hop_hold_requested(SubGhzScanner* scanner);
  * True if jamming is currently detected at the tuned frequency.
  */
 bool subghz_scanner_is_jamming(SubGhzScanner* scanner);
+
+/**
+ * Noise floor of the current visit to a frequency: the lowest RSSI sampled
+ * since the last retune or preset change (the first sample after it is
+ * skipped), with the number of samples and of frames decoded in that time.
+ * A burst transmitter leaves the minimum at the noise level; only something
+ * that is on the air for the whole visit raises it.
+ *
+ * @return false when nothing was sampled, or while a listener / activity
+ *         profile is set (their receiver settings are not the hop presets)
+ */
+bool subghz_scanner_get_visit_floor(SubGhzScanner* scanner, FlockSubGhzFloor* out);
 
 // ============================================================================
 // Activity Measurement (listener profiles)

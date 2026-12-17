@@ -136,8 +136,28 @@ class WifiEvilTwinMeshEscapeTest {
     }
 
     @Test
-    fun `mesh node of a vendor already in the network that is found later is not an outsider`() {
+    fun `mesh node of a vendor already in the network found later at a comparable level is not an outsider`() {
         // Two OUIs of one mesh system; a further node of the second OUI is first seen a day later
+        val nodeB = "A4:11:23:00:00:21"
+        val nodeC = "A4:11:23:00:09:77"
+        history(home24, seenCount = 400, ageMs = 30 * 24 * hour)
+        history(home5, seenCount = 400, ageMs = 30 * 24 * hour)
+        history(nodeB, seenCount = 300, ageMs = 30 * 24 * hour)
+        history(nodeC, seenCount = 1, ageMs = 30_000L)
+        val aps = homeAps() +
+            ApDetails(nodeB, rssi = -60, frequency = 5180, capabilities = wpa2) +
+            ApDetails(nodeC, rssi = -52, frequency = 5745, capabilities = wpa2)
+
+        assertNull(monitor.findMeshOutsider(aps.toList()))
+        assertTrue(monitor.isLikelyMeshNetwork(ssid, aps.toList()))
+        evaluate(*aps)
+        assertTrue(evilTwins().isEmpty())
+    }
+
+    @Test
+    fun `late node with the network's prefix that is far stronger than every node is reported at MEDIUM`() {
+        // A prefix is free to copy. Same evidence as the two-AP case, which reports MEDIUM;
+        // a third established node used to make it "a mesh". Not HIGH: adding a node is common.
         val nodeB = "A4:11:23:00:00:21"
         val nodeC = "A4:11:23:00:09:77"
         history(home24, seenCount = 400, ageMs = 30 * 24 * hour)
@@ -148,10 +168,35 @@ class WifiEvilTwinMeshEscapeTest {
             ApDetails(nodeB, rssi = -60, frequency = 5180, capabilities = wpa2) +
             ApDetails(nodeC, rssi = -35, frequency = 5745, capabilities = wpa2)
 
-        assertNull(monitor.findMeshOutsider(aps.toList()))
-        assertTrue(monitor.isLikelyMeshNetwork(ssid, aps.toList()))
+        assertEquals(nodeC, monitor.findMeshOutsider(aps.toList())?.bssid)
+        assertFalse(monitor.isLikelyMeshNetwork(ssid, aps.toList()))
         evaluate(*aps)
-        assertTrue(evilTwins().isEmpty())
+        val twin = evilTwins().single()
+        assertEquals(nodeC, twin.bssid)
+        assertEquals(RogueWifiMonitor.AnomalyConfidence.MEDIUM, twin.confidence)
+    }
+
+    @Test
+    fun `far stronger late node is reported even when the gap stays under the large-deployment gate`() {
+        // Nodes at -60/-62/-64 and a newcomer of their prefix at -44: 20 dB spread, under the
+        // 30 dB gate for three or more devices, but 16 dB above every established node
+        val n1 = "A0:11:22:33:44:10"
+        val n2 = "A0:11:22:55:66:10"
+        val n3 = "A0:11:22:77:88:10"
+        val late = "A0:11:22:99:AA:10"
+        history(n1, seenCount = 400, ageMs = 30 * 24 * hour)
+        history(n2, seenCount = 400, ageMs = 30 * 24 * hour)
+        history(n3, seenCount = 400, ageMs = 30 * 24 * hour)
+        history(late, seenCount = 1, ageMs = 30_000L)
+        evaluate(
+            ApDetails(n1, rssi = -60, frequency = 2437, capabilities = wpa2),
+            ApDetails(n2, rssi = -62, frequency = 2412, capabilities = wpa2),
+            ApDetails(n3, rssi = -64, frequency = 2462, capabilities = wpa2),
+            ApDetails(late, rssi = -44, frequency = 2437, capabilities = wpa2)
+        )
+        val twin = evilTwins().single()
+        assertEquals(late, twin.bssid)
+        assertEquals(RogueWifiMonitor.AnomalyConfidence.MEDIUM, twin.confidence)
     }
 
     @Test

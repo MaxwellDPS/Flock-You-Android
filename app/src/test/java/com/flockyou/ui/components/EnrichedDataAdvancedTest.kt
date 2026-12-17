@@ -107,9 +107,7 @@ class EnrichedDataAdvancedTest {
             amplitudeVariance = 2f,
             amplitudeProfile = UltrasonicDetector.AmplitudeProfile.STEADY,
             frequencyHz = 18_500,
-            matchedSource = UltrasonicDetector.KnownBeaconType.SILVERPUSH,
-            sourceConfidence = 60f,
-            sourceCategory = UltrasonicDetector.SourceCategory.ADVERTISING,
+            signalType = UltrasonicDetector.UltrasonicAnomalyType.RETAIL_BEACON,
             locationsDetected = 2,
             persistenceScore = 0.6f,
             followingUser = false,
@@ -118,7 +116,13 @@ class EnrichedDataAdvancedTest {
             noiseFloorDb = -70.0,
             snrDb = 35.0,
             trackingLikelihood = 40f,
-            riskIndicators = listOf("cross-device"),
+            riskIndicators = listOf("pulsed"),
+            measuredActiveMs = 2_500L,
+            longestBurstMs = 800L,
+            dutyCycle = 0.4f,
+            burstCount = 3,
+            medianOnMs = 300L,
+            toneFrequenciesHz = listOf(18_500),
             whatItDoes = "Links your devices",
             recommendedAction = "Mute the TV"
         )
@@ -132,8 +136,6 @@ class EnrichedDataAdvancedTest {
             timePattern = RogueWifiMonitor.TimePattern.RANDOM,
             trackingDurationMs = 3_600_000L,
             pathCorrelation = 0.8f,
-            leadsUser = false,
-            lagTimeMs = null,
             totalDistanceTraveledMeters = 4200.0,
             signalConsistency = 0.5f,
             signalTrend = RogueWifiMonitor.SignalTrend.STABLE,
@@ -295,9 +297,9 @@ class EnrichedDataAdvancedTest {
     fun `cellular rows include every 15a field`() {
         val rows = enrichedAdvancedRows(cellular())
         rows.assertHas(
-            "Downgrade with signal spike", "Downgrade with new tower", "Encryption downgraded", "Distance moved",
+            "Downgrade with signal spike", "Downgrade with new tower", "Generation downgraded", "Distance moved",
             "Speed", "Movement type", "Impossible speed", "Time between samples", "In familiar area",
-            "Nearby trusted cells", "Cell age", "Current encryption", "Previous encryption", "Vulnerability note",
+            "Nearby trusted cells", "Cell age", "Radio generation", "Previous radio generation", "Vulnerability note",
             "Network generation change", "LAC/TAC changed", "Operator changed", "Roaming", "Signal delta",
             "Signal spike detected", "Movement known", "Likely normal handoff", "Likely carrier behaviour",
             "Likely edge coverage", "Likely 5G beam steering"
@@ -334,21 +336,28 @@ class EnrichedDataAdvancedTest {
     fun `ultrasonic rows include every 15a field`() {
         val rows = enrichedAdvancedRows(ultrasonic())
         rows.assertHas(
-            "Average amplitude", "Amplitude variance", "Amplitude profile", "Matched source", "Source confidence",
-            "Source category", "Persistence score", "Detection duration", "Noise floor", "Environmental context",
-            "Concurrent beacons", "Likely ambient noise", "Likely device artifact", "Frequency stability",
-            "Frequency stable", "Known modulation pattern", "Modulation pattern type", "What it does",
-            "Recommended action", "Following across locations"
+            "Measured signal", "Signal type", "Average amplitude", "Level variance", "Level pattern",
+            "Persistence score", "First to last heard", "Noise floor", "Above noise floor",
+            "Measured on-time", "Longest run", "Duty cycle (last scan)", "On-runs (last scan)",
+            "Typical on time", "Typical off time", "Confirmed within one scan", "Tones",
+            "Other signals in scan", "Wideband, no distinct tone", "Steady unmodulated tone", "Frequency spread",
+            "Frequency stable", "Modulation seen", "Sweep rate", "What it can mean",
+            "Recommended action", "Heard at several places"
         )
-        assertEquals("Links your devices", rows.valueOf("What it does"))
-        assertEquals("1m 30s (90000 ms)", rows.valueOf("Detection duration"))
+        assertEquals("Links your devices", rows.valueOf("What it can mean"))
+        assertEquals("1m 30s (90000 ms)", rows.valueOf("First to last heard"))
+        // Not measured: an empty row, never an invented value
+        assertEquals("", rows.valueOf("Typical off time"))
+        assertEquals("", rows.valueOf("Modulation seen"))
+        // No vendor attribution is shown anywhere
+        assertTrue(rows.none { it.key.contains("Matched source") || it.key.contains("Source category") })
     }
 
     @Test
     fun `wifi following rows include every field`() {
         val rows = enrichedAdvancedRows(wifiFollowing())
         rows.assertHas(
-            "Average time between sightings", "Time pattern", "Tracking duration", "Leads user", "Lag time",
+            "Average time between sightings", "Time pattern", "Tracking duration", "Reappeared elsewhere",
             "Total distance travelled", "Signal trend", "Signal variance", "Following duration", "Risk indicators",
             "Likely neighbour network", "Likely mobile hotspot", "Likely commuter device", "Likely public transit"
         )

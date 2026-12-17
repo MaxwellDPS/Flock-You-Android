@@ -18,29 +18,32 @@ import java.util.UUID
  * True spectrum analysis, sub-GHz detection, and non-WiFi transmitter detection
  * require external SDR hardware (Flipper Zero, HackRF, RTL-SDR).
  *
- * Detection methods (all WiFi-proxy based):
- * 1. Jammer Detection - Inferred from sustained WiFi signal loss (INDIRECT)
- * 2. Unusual 2.4GHz/5GHz Activity - Dense hidden network patterns
- * 3. Signal Fingerprinting - Matching known surveillance device WiFi OUIs
- * 4. Spectrum Anomalies - WiFi signal statistics changes (NOT true spectrum analysis)
- * 5. Drone Detection - Drone controller WiFi OUI/SSID matching
- * 6. Hidden Transmitter Detection - Hidden WiFi network clusters (NOT RF sweep)
+ * What it checks (all inferred from WiFi scan results; no radio spectrum is measured):
+ * 1. Jamming indicator - nearby WiFi networks lost / weakened together over several scans
+ * 2. Drone WiFi - network name or maker address (OUI) of a drone maker
+ * 3. Camera cluster - several networks with surveillance-camera maker addresses in one scan
+ * 4. WiFi environment change - sustained shift of the average WiFi signal strength
+ * 5. Hidden networks - an unusual share of hidden WiFi networks (off unless its toggle is on)
  *
- * The enableHiddenNetworkRfAnomaly setting controls detection of high hidden WiFi
- * network density. This is conceptually a WiFi feature placed in the RF analyzer.
- * It is disabled by default due to high false positive rates in urban environments.
+ * Sub-GHz signals come from a Flipper Zero and do not pass through this class
+ * (scanner/flipper/FlipperDetectionAdapter.kt, service/FlipperIngest.kt).
  */
 class RfSignalAnalyzer(
     internal val context: Context,
     private val errorCallback: DetectorCallback? = null
 ) {
-    // Setting to control hidden network RF anomaly detection (disabled by default).
-    // Note: This is conceptually a WiFi feature (analyzes hidden WiFi SSIDs) placed in
-    // the RF analyzer. Consider refactoring to WifiDetectionHandler in a future release.
-    // The RF analyzer itself is gated by DetectionSettings.enableRfDetection (defaults false).
-    // OEM_FEATURE_FLIPPER_ENABLED controls Flipper Zero sub-GHz access but does NOT gate
-    // this WiFi-proxy RF analysis, which operates independently of SDR hardware.
-    var enableHiddenNetworkRfAnomaly: Boolean = false
+    /**
+     * The hidden-network check runs only while the "Hidden WiFi Networks" pattern toggle is on
+     * (ServiceSettingsCollectors.kt). Off by default: it is false-alarm prone near mesh and
+     * enterprise WiFi.
+     */
+    @Volatile var hiddenNetworkCheckEnabled: Boolean = false
+
+    /**
+     * False when an empty scan says nothing about the air: with WiFi scanning or location
+     * switched off Android returns no results at all. Replaceable in tests.
+     */
+    internal var scanDataAvailable: () -> Boolean = { defaultScanDataAvailable() }
 
     /** Thresholds derived from the user's RF sliders; defaults equal the built-in constants. */
     @Volatile
@@ -48,15 +51,8 @@ class RfSignalAnalyzer(
         com.flockyou.detection.config.ThresholdMapping.rf(com.flockyou.data.RfThresholds())
 
     /**
-     * Sub-GHz frequencies (MHz) the user asked to monitor. This analyzer only infers RF
-     * conditions from WiFi/BLE scans; the list is kept here for whichever sub-GHz source
-     * (Flipper Zero) feeds it.
-     */
-    val monitoredSubGhzFrequenciesMhz: List<Int> get() = effectiveThresholds.subGhzFrequenciesMhz
-
-    /**
-     * Apply the user's RF sliders (jammer signal drop, hidden network count, sub-GHz
-     * frequencies). Default sliders leave behaviour unchanged; see
+     * Apply the user's RF sliders (jammer signal drop, hidden network count). Default
+     * sliders leave behaviour unchanged; see
      * [com.flockyou.detection.config.ThresholdMapping].
      */
     fun applyThresholds(thresholds: com.flockyou.data.RfThresholds) {
@@ -88,11 +84,14 @@ class RfSignalAnalyzer(
         private const val REBASELINE_AFTER_LOW_READINGS = 20 // Sustained "low" becomes the new normal
         private const val PENDING_DRONE_EXPIRY_MS = 10 * 60_000L // Drop unconfirmed drone candidates
         internal const val MIN_CONSECUTIVE_ANOMALOUS_READINGS = 3 // Consecutive readings before alert
+        internal const val JAMMER_CONFIRM_READINGS = 5 // Consecutive readings before the jammer report is raised to HIGH
         internal const val MIN_DRONE_SIGHTINGS = 2 // See drone multiple times before alerting
         internal const val SIGNAL_INTERFERENCE_THRESHOLD_DBM = 20 // Significant signal change
         internal const val HIDDEN_NETWORK_SUSPICIOUS_RATIO = 0.4f // 40% hidden is suspicious
         internal const val MIN_SURVEILLANCE_CAMERAS = 8 // Camera count for surveillance alert
         internal const val JAMMER_NETWORK_DROP_RATIO = 0.33f // Networks must drop to 1/3 (was 1/2)
+        /** Row address of a WiFi-inferred jamming episode: prefix + the time of its first report. */
+        internal const val JAMMER_EPISODE_ROW_PREFIX = "rf_jammer_episode_"
 
         // Drone WiFi patterns - tightened to reduce false positives
         // Only match patterns that are highly specific to drones
@@ -118,29 +117,52 @@ class RfSignalAnalyzer(
             // These match too many non-drone devices
         )
 
-        // DJI OUI prefixes (DJI drones use specific MAC ranges)
-        private val DRONE_OUIS = setOf(
-            "60:60:1F", // DJI
-            "34:D2:62", // DJI
-            "48:1C:B9", // DJI
-            // "60:C7:98" was listed as DJI; the IEEE registry (assets/oui.csv) assigns it
-            // to Verifone, Inc. (payment terminals), so it was removed.
-            "8C:58:23", // DJI (IEEE: SZ DJI Technology)
-            "0C:9A:E6", // DJI
-            "E4:7A:2C", // DJI
-            "88:29:85", // DJI
-            "58:B8:58", // DJI
-            "04:A8:5A", // DJI
-            "4C:43:F6", // DJI
-            "A0:14:3D", // Parrot
-            "90:03:B7", // Parrot
-            "00:12:1C", // Parrot
-            "00:26:7E", // Parrot
-            "90:3A:E6", // Parrot
-            "38:1D:14", // Skydio
+        // Drone makers by OUI. Every prefix is in the bundled IEEE registry
+        // (assets/oui.csv) under the organisation named here: "SZ DJI TECHNOLOGY CO.,LTD",
+        // "PARROT SA", "Skydio Inc.". "60:C7:98" was once listed as DJI; the registry
+        // assigns it to Verifone, Inc. (payment terminals), so it is not here.
+        internal val DRONE_OUI_MAKERS: Map<String, String> = mapOf(
+            "60:60:1F" to "DJI", "34:D2:62" to "DJI", "48:1C:B9" to "DJI", "8C:58:23" to "DJI",
+            "0C:9A:E6" to "DJI", "E4:7A:2C" to "DJI", "88:29:85" to "DJI", "58:B8:58" to "DJI",
+            "04:A8:5A" to "DJI", "4C:43:F6" to "DJI",
+            "A0:14:3D" to "Parrot", "90:03:B7" to "Parrot", "00:12:1C" to "Parrot",
+            "00:26:7E" to "Parrot", "90:3A:E6" to "Parrot",
+            "38:1D:14" to "Skydio"
         )
+        private val DRONE_OUIS: Set<String> = DRONE_OUI_MAKERS.keys
+
+        /** The network name is one of the drone name patterns. */
+        internal fun isDroneSsid(ssid: String): Boolean = DRONE_SSID_PATTERNS.any { it.matches(ssid) }
+
+        /** The OUI ("AA:BB:CC", upper case) belongs to a drone maker. */
+        internal fun isDroneOui(oui: String): Boolean = oui in DRONE_OUIS
+
+        /**
+         * Maker of a drone network: by its OUI when that is a drone maker's, else by the
+         * name pattern that matched. The OUI lookup used to name only three of the ten DJI
+         * prefixes and four of the five Parrot ones, and no Skydio prefix: the rest were
+         * confirmed as drones by their OUI and then stored as "Unknown Drone".
+         */
+        internal fun droneManufacturer(oui: String, ssid: String): String {
+            DRONE_OUI_MAKERS[oui.uppercase().take(8)]?.let { return it }
+            val name = ssid.lowercase()
+            return when {
+                name.startsWith("dji") || name.startsWith("phantom") || name.startsWith("mavic") ||
+                    name.startsWith("inspire") || name.startsWith("tello") -> "DJI"
+                name.startsWith("parrot") || name.startsWith("anafi") || name.startsWith("bebop") -> "Parrot"
+                name.contains("skydio") -> "Skydio"
+                name.contains("autel") || name.startsWith("evo") -> "Autel"
+                name.contains("yuneec") || name.startsWith("typhoon") -> "Yuneec"
+                name.startsWith("hubsan") -> "Hubsan"
+                name.startsWith("holy") -> "Holy Stone"
+                name.startsWith("potensic") -> "Potensic"
+                name.startsWith("snaptain") -> "Snaptain"
+                else -> "Unknown"
+            }
+        }
 
         // Surveillance area indicators (many cameras/IoT in one place)
+        // Every prefix is in the bundled IEEE registry (assets/oui.csv) under the maker named.
         internal val SURVEILLANCE_AREA_OUIS = setOf(
             // Security camera manufacturers
             "B4:A3:82", "44:19:B6", "54:C4:15", "28:57:BE", // Hikvision
@@ -153,15 +175,6 @@ class RfSignalAnalyzer(
             "9C:8E:CD", // Amcrest
             // "9C:28:B3" was listed as Vivotek; it is Apple in the IEEE list (assets/oui.csv)
             "00:02:D1", // Vivotek
-        )
-
-        // Common frequencies and their uses (for reference/display)
-        private val FREQUENCY_BANDS = mapOf(
-            2400..2500 to "2.4 GHz WiFi/BT/IoT",
-            5150..5350 to "5 GHz WiFi (UNII-1/2)",
-            5470..5725 to "5 GHz WiFi (UNII-2C/3)",
-            5725..5875 to "5.8 GHz ISM (Drones/FPV)",
-            5955..7125 to "6 GHz WiFi 6E"
         )
     }
 
@@ -192,10 +205,13 @@ class RfSignalAnalyzer(
 
     // Consecutive anomaly counters to reduce false positives
     internal var consecutiveJammerReadings = 0
+    private val jammerEpisode = JammerEpisode(MIN_CONSECUTIVE_ANOMALOUS_READINGS, JAMMER_CONFIRM_READINGS)
     // Total low readings in a row (not reset by alerting), to re-baseline a new normal
     private var sustainedLowReadings = 0
     // True from the scan that raised a jammer alert until the environment recovers
     private var jammerAlertActive = false
+    // Row of the current jamming episode: set by its first report, cleared when it ends
+    private var jammerEpisodeRowKey: String? = null
     internal var consecutiveInterferenceReadings = 0
     internal val pendingDroneSightings = mutableMapOf<String, Int>() // BSSID -> sighting count
     private val pendingDroneLastSeen = mutableMapOf<String, Long>() // BSSID -> last sighting time
@@ -306,17 +322,22 @@ class RfSignalAnalyzer(
         val technicalDetails: String,
         val latitude: Double?,
         val longitude: Double?,
-        val contributingFactors: List<String> = emptyList()
+        val contributingFactors: List<String> = emptyList(),
+        /**
+         * Address of the stored row this report belongs to, or null for its own row (keyed by
+         * [id]). The two reports of one jamming episode (suspected, then confirmed) share it,
+         * so the second raises the first one's row instead of adding a row.
+         */
+        val rowKey: String? = null
     ) {
         /**
          * Returns true if this anomaly should only be shown to advanced users.
-         * Low-confidence anomalies like signal interference and spectrum anomalies
+         * Low-confidence anomalies like a WiFi environment change or the hidden-network count
          * are hidden by default to reduce noise for regular users.
          */
         val isAdvancedOnly: Boolean
             get() = confidence == AnomalyConfidence.LOW ||
                 type == RfAnomalyType.SIGNAL_INTERFERENCE ||
-                type == RfAnomalyType.SPECTRUM_ANOMALY ||
                 type == RfAnomalyType.UNUSUAL_ACTIVITY
 
         /**
@@ -324,13 +345,12 @@ class RfSignalAnalyzer(
          */
         val displayName: String
             get() = when (type) {
-                RfAnomalyType.POSSIBLE_JAMMER -> "RF Jammer Detected"
-                RfAnomalyType.DRONE_DETECTED -> "Drone Nearby"
-                RfAnomalyType.SURVEILLANCE_AREA -> "Surveillance Zone"
-                RfAnomalyType.SIGNAL_INTERFERENCE -> "RF Interference"
-                RfAnomalyType.SPECTRUM_ANOMALY -> "RF Environment Change"
-                RfAnomalyType.UNUSUAL_ACTIVITY -> "Unusual RF Pattern"
-                RfAnomalyType.HIDDEN_TRANSMITTER -> "Hidden Transmitter"
+                // What was observed, not a verdict: all of these are read off WiFi scans
+                RfAnomalyType.POSSIBLE_JAMMER -> "Possible Jamming (WiFi networks lost)"
+                RfAnomalyType.DRONE_DETECTED -> "Drone WiFi Nearby"
+                RfAnomalyType.SURVEILLANCE_AREA -> "Camera WiFi Cluster"
+                RfAnomalyType.SIGNAL_INTERFERENCE -> "WiFi Environment Change"
+                RfAnomalyType.UNUSUAL_ACTIVITY -> "Many Hidden WiFi Networks"
             }
     }
 
@@ -346,13 +366,13 @@ class RfSignalAnalyzer(
         val baseScore: Int,
         val emoji: String
     ) {
+        // SPECTRUM_ANOMALY and HIDDEN_TRANSMITTER were removed: nothing ever reported them
+        // (the phone measures no spectrum and sweeps for no transmitter).
         POSSIBLE_JAMMER("Possible RF Jammer", 85, "📵"),
-        SPECTRUM_ANOMALY("Spectrum Anomaly", 60, "📊"),
-        DRONE_DETECTED("Drone Detected", 70, "🚁"),
-        SURVEILLANCE_AREA("High Surveillance Area", 65, "📹"),
-        UNUSUAL_ACTIVITY("Unusual RF Activity", 50, "📡"),
-        SIGNAL_INTERFERENCE("Signal Interference", 55, "⚡"),
-        HIDDEN_TRANSMITTER("Possible Hidden Transmitter", 75, "📻")
+        DRONE_DETECTED("Drone WiFi Detected", 70, "🚁"),
+        SURVEILLANCE_AREA("Camera WiFi Cluster", 65, "📹"),
+        UNUSUAL_ACTIVITY("Many Hidden WiFi Networks", 50, "📡"),
+        SIGNAL_INTERFERENCE("WiFi Environment Change", 55, "⚡")
     }
 
     enum class RfEventType(val displayName: String, val emoji: String) {
@@ -483,6 +503,16 @@ class RfSignalAnalyzer(
             rssi != 0 && rssi in -120..-10
         }
 
+        // No results because WiFi scanning or location is switched off is not an observation
+        // of the air: it must not look like every network vanishing at once (the jammer
+        // check), and must not enter the baseline or the per-network history either.
+        if (validResults.isEmpty() && !scanDataAvailable()) {
+            Log.d(TAG, "Empty scan with WiFi scanning or location off: not analysed")
+            lastScanNetworkCount = 0
+            lastScanTimestamp = now
+            return
+        }
+
         // Build snapshot
         val snapshot = buildSnapshot(validResults, now)
         signalHistory.add(snapshot)
@@ -589,7 +619,7 @@ class RfSignalAnalyzer(
             }
 
             // Check if drone
-            if (oui in DRONE_OUIS || DRONE_SSID_PATTERNS.any { it.matches(ssid) }) {
+            if (isDroneOui(oui) || isDroneSsid(ssid)) {
                 droneCount++
             }
 
@@ -652,27 +682,19 @@ class RfSignalAnalyzer(
         val baselineSignal = baselineSignalStrength!!
         val current = snapshot.wifiNetworkCount
 
-        // Check if current reading looks like jamming (significant drop to 1/3 or less)
-        val networkDropThreshold = (baseline * JAMMER_NETWORK_DROP_RATIO).toInt()
         // The drop in network count must come with evidence that networks were knocked out
-        // rather than left behind. Jamming removes the weak networks first, so the average
-        // RSSI of the survivors rises: it cannot be the main test. The main test is the loss
-        // of networks that were strong and stable up to the scan they vanished in (walking
-        // or driving away, a network fades before it is lost). See StrongBssidTracker.
-        // With no networks at all, the network drop alone carries it. The user's "signal
-        // drop" slider still applies to the survivors' average as an additional route.
-        val signalDropped = current == 0 ||
-            StrongBssidTracker.indicatesJamming(lastJammerEvidence) ||
-            snapshot.averageSignalStrength < baselineSignal - effectiveThresholds.jammerSignalDropDb
-        val looksLikeJamming = baseline >= NORMAL_NETWORK_FLOOR &&
-            current <= networkDropThreshold &&
-            signalDropped
+        // rather than left behind (JammerRule.looksLikeJamming, RfJammerEvidence.kt).
+        val looksLikeJamming = JammerRule.looksLikeJamming(
+            baselineNetworks = baseline,
+            baselineSignalDbm = baselineSignal,
+            currentNetworks = current,
+            currentAverageSignalDbm = snapshot.averageSignalStrength,
+            evidence = lastJammerEvidence,
+            signalDropDb = effectiveThresholds.jammerSignalDropDb
+        )
 
         if (looksLikeJamming) {
-            consecutiveJammerReadings++
             sustainedLowReadings++
-            Log.d(TAG, "Potential jammer reading $consecutiveJammerReadings/$MIN_CONSECUTIVE_ANOMALOUS_READINGS")
-
             // Low for a long time (rural road, underground car park): this is where the
             // user is now, not an ongoing attack. Adopt it so the alert does not repeat forever.
             if (sustainedLowReadings >= REBASELINE_AFTER_LOW_READINGS) {
@@ -680,19 +702,22 @@ class RfSignalAnalyzer(
                 baselineNetworkCount = recent.map { it.wifiNetworkCount }.average().toInt()
                 baselineSignalStrength = recent.map { it.averageSignalStrength }.average().toInt()
                 Log.d(TAG, "Re-baselined after sustained low readings: $baselineNetworkCount networks, ${baselineSignalStrength}dBm avg")
+                jammerEpisode.reset()
                 consecutiveJammerReadings = 0
                 sustainedLowReadings = 0
                 jammerAlertActive = false
+                jammerEpisodeRowKey = null
                 return
             }
         } else {
-            // Reset counter if environment looks normal
             if (consecutiveJammerReadings > 0) {
                 Log.d(TAG, "Jammer counter reset - environment normalized")
             }
+            jammerEpisode.onReading(false)
             consecutiveJammerReadings = 0
             sustainedLowReadings = 0
             jammerAlertActive = false
+            jammerEpisodeRowKey = null
 
             // Rolling baseline from normal readings only, so it follows the user from town
             // to suburb instead of staying frozen at the first ten scans.
@@ -705,29 +730,44 @@ class RfSignalAnalyzer(
             return
         }
 
-        // Only alert after sustained anomalous readings
-        if (consecutiveJammerReadings >= MIN_CONSECUTIVE_ANOMALOUS_READINGS) {
-            val recentAvgSignal = signalHistory.takeLast(MIN_CONSECUTIVE_ANOMALOUS_READINGS)
-                .map { it.averageSignalStrength }
-                .average()
-                .toInt()
+        // One episode reports twice at most: suspected after MIN_CONSECUTIVE_ANOMALOUS_READINGS
+        // readings in a row (MEDIUM) and confirmed after JAMMER_CONFIRM_READINGS (HIGH). The
+        // count used to be zeroed at the first report, so it could never reach the second
+        // step and a sustained jammer stayed at MEDIUM for good.
+        val step = jammerEpisode.onReading(true)
+        consecutiveJammerReadings = jammerEpisode.consecutive
+        Log.d(TAG, "Potential jammer reading $consecutiveJammerReadings/$MIN_CONSECUTIVE_ANOMALOUS_READINGS")
+        if (step == JammerEpisode.Step.NONE) return
 
-            reportAnomaly(
-                type = RfAnomalyType.POSSIBLE_JAMMER,
-                description = "Sustained RF signal disruption detected - possible jammer",
-                technicalDetails = "Network count dropped from $baseline to $current for " +
-                    "$consecutiveJammerReadings consecutive scans. Signal: ${baselineSignal}dBm → ${recentAvgSignal}dBm.",
-                confidence = if (consecutiveJammerReadings >= 5) AnomalyConfidence.HIGH else AnomalyConfidence.MEDIUM,
-                contributingFactors = listOf(
-                    "Network count: $baseline → $current (${((baseline - current) * 100 / baseline)}% drop)",
-                    "Strong, stable networks lost abruptly: ${lastJammerEvidence.lostStrong} of ${lastJammerEvidence.strongTotal}",
-                    "Signal strength: ${baselineSignal}dBm → ${recentAvgSignal}dBm",
-                    "Sustained for $consecutiveJammerReadings readings"
-                )
-            )
-            // Reset after alerting
-            consecutiveJammerReadings = 0
+        val recentAvgSignal = signalHistory.takeLast(MIN_CONSECUTIVE_ANOMALOUS_READINGS)
+            .map { it.averageSignalStrength }
+            .average()
+            .toInt()
+        val confirmed = step == JammerEpisode.Step.CONFIRMED
+        // Unique per episode (a timestamp could repeat for two episodes in one millisecond)
+        val episodeRow = jammerEpisodeRowKey ?: (JAMMER_EPISODE_ROW_PREFIX + UUID.randomUUID())
+        val reported = reportAnomaly(
+            type = RfAnomalyType.POSSIBLE_JAMMER,
+            description = if (confirmed) "Nearby WiFi networks stayed lost - jamming indicator persists"
+            else "Nearby WiFi networks lost together - possible jamming",
+            technicalDetails = "Network count dropped from $baseline to $current for " +
+                "$consecutiveJammerReadings consecutive scans. Signal: ${baselineSignal}dBm → ${recentAvgSignal}dBm.",
+            confidence = if (confirmed) AnomalyConfidence.HIGH else AnomalyConfidence.MEDIUM,
+            contributingFactors = listOf(
+                "Network count: $baseline → $current (${((baseline - current) * 100 / baseline)}% drop)",
+                "Strong, stable networks lost abruptly: ${lastJammerEvidence.lostStrong} of ${lastJammerEvidence.strongTotal}",
+                "Signal strength: ${baselineSignal}dBm → ${recentAvgSignal}dBm",
+                "Sustained for $consecutiveJammerReadings readings",
+                "Inferred from WiFi scans; no radio spectrum was measured"
+            ),
+            // The confirmation is the same episode getting more serious, not a repeat: the
+            // per-type cooldown (which the first report just started) must not swallow it.
+            bypassCooldown = confirmed,
+            rowKey = episodeRow
+        )
+        if (reported) {
             jammerAlertActive = true
+            jammerEpisodeRowKey = episodeRow
         }
     }
 
@@ -749,8 +789,8 @@ class RfSignalAnalyzer(
 
             // Require BOTH OUI match AND SSID pattern for higher confidence,
             // OR just OUI for known drone manufacturers
-            val ouiMatch = oui in DRONE_OUIS
-            val ssidMatch = DRONE_SSID_PATTERNS.any { it.matches(ssid) }
+            val ouiMatch = isDroneOui(oui)
+            val ssidMatch = isDroneSsid(ssid)
 
             // High confidence: OUI matches known drone manufacturer
             // Medium confidence: SSID matches drone pattern (requires multiple sightings)
@@ -759,16 +799,7 @@ class RfSignalAnalyzer(
 
             if (isDrone) {
                 val existing = detectedDrones[bssid]
-                val manufacturer = when {
-                    oui.startsWith("60:60:1F") || oui.startsWith("34:D2:62") ||
-                    oui.startsWith("48:1C:B9") -> "DJI"
-                    oui.startsWith("A0:14:3D") || oui.startsWith("90:03:B7") ||
-                    oui.startsWith("00:12:1C") || oui.startsWith("00:26:7E") -> "Parrot"
-                    ssid.lowercase().contains("skydio") -> "Skydio"
-                    ssid.lowercase().contains("autel") || ssid.lowercase().contains("evo") -> "Autel"
-                    ssid.lowercase().contains("yuneec") -> "Yuneec"
-                    else -> "Unknown"
-                }
+                val manufacturer = droneManufacturer(oui, ssid)
 
                 if (existing != null) {
                     // Already tracking this drone - create updated copy
@@ -860,8 +891,8 @@ class RfSignalAnalyzer(
         }
 
         // Hidden network detection - requires BOTH high density AND high hidden ratio
-        // Only check if enableHiddenNetworkRfAnomaly is true (disabled by default due to high false positive rate)
-        if (enableHiddenNetworkRfAnomaly && snapshot.wifiNetworkCount > DENSE_NETWORK_THRESHOLD) {
+        // Only while its pattern toggle is on (off by default: high false positive rate)
+        if (hiddenNetworkCheckEnabled && snapshot.wifiNetworkCount > DENSE_NETWORK_THRESHOLD) {
             val hiddenRatio = snapshot.hiddenNetworkCount.toFloat() / snapshot.wifiNetworkCount
 
             // Stricter threshold: 40% hidden AND at least 15 hidden networks
@@ -994,13 +1025,15 @@ class RfSignalAnalyzer(
         description: String,
         technicalDetails: String,
         confidence: AnomalyConfidence,
-        contributingFactors: List<String>
-    ) {
+        contributingFactors: List<String>,
+        bypassCooldown: Boolean = false,
+        rowKey: String? = null
+    ): Boolean {
         val now = System.currentTimeMillis()
         val lastTime = lastAnomalyTimes[type] ?: 0
 
-        if (now - lastTime < ANOMALY_COOLDOWN_MS) {
-            return
+        if (!bypassCooldown && now - lastTime < ANOMALY_COOLDOWN_MS) {
+            return false
         }
         lastAnomalyTimes[type] = now
 
@@ -1019,7 +1052,8 @@ class RfSignalAnalyzer(
             technicalDetails = technicalDetails,
             latitude = currentLatitude,
             longitude = currentLongitude,
-            contributingFactors = contributingFactors
+            contributingFactors = contributingFactors,
+            rowKey = rowKey
         )
 
         detectedAnomalies.add(anomaly)
@@ -1044,6 +1078,7 @@ class RfSignalAnalyzer(
         )
 
         Log.w(TAG, "RF ANOMALY [${confidence.displayName}]: ${type.displayName} - $description")
+        return true
     }
 
     private fun addTimelineEvent(
@@ -1130,6 +1165,8 @@ class RfSignalAnalyzer(
             baselineNetworkCount = null
             baselineSignalStrength = null
             consecutiveJammerReadings = 0
+            jammerEpisode.reset()
+            jammerEpisodeRowKey = null
             consecutiveInterferenceReadings = 0
         }
     }
@@ -1144,66 +1181,22 @@ class RfSignalAnalyzer(
      */
     fun exportDebugInfo(): String = synchronized(stateLock) { exportDebugInfoLocked() }
 
-    /**
-     * Convert RF anomaly to Detection for storage
-     */
-    fun anomalyToDetection(anomaly: RfAnomaly): Detection {
-        val detectionMethod = when (anomaly.type) {
-            RfAnomalyType.POSSIBLE_JAMMER -> DetectionMethod.RF_JAMMER
-            RfAnomalyType.DRONE_DETECTED -> DetectionMethod.RF_DRONE
-            RfAnomalyType.SURVEILLANCE_AREA -> DetectionMethod.RF_SURVEILLANCE_AREA
-            RfAnomalyType.SPECTRUM_ANOMALY -> DetectionMethod.RF_SPECTRUM_ANOMALY
-            RfAnomalyType.UNUSUAL_ACTIVITY -> DetectionMethod.RF_UNUSUAL_ACTIVITY
-            RfAnomalyType.SIGNAL_INTERFERENCE -> DetectionMethod.RF_INTERFERENCE
-            RfAnomalyType.HIDDEN_TRANSMITTER -> DetectionMethod.RF_HIDDEN_TRANSMITTER
-        }
+    /** Convert RF anomaly to Detection for storage ([rfAnomalyToDetection]). */
+    fun anomalyToDetection(anomaly: RfAnomaly): Detection = rfAnomalyToDetection(anomaly)
 
-        val deviceType = when (anomaly.type) {
-            RfAnomalyType.POSSIBLE_JAMMER -> DeviceType.RF_JAMMER
-            RfAnomalyType.DRONE_DETECTED -> DeviceType.DRONE
-            RfAnomalyType.SURVEILLANCE_AREA -> DeviceType.SURVEILLANCE_INFRASTRUCTURE
-            RfAnomalyType.SIGNAL_INTERFERENCE -> DeviceType.RF_INTERFERENCE
-            RfAnomalyType.SPECTRUM_ANOMALY -> DeviceType.RF_ANOMALY
-            RfAnomalyType.UNUSUAL_ACTIVITY -> DeviceType.RF_ANOMALY
-            RfAnomalyType.HIDDEN_TRANSMITTER -> DeviceType.HIDDEN_TRANSMITTER
-        }
+    /** Convert drone detection to Detection ([rfDroneToDetection]). */
+    fun droneToDetection(drone: DroneInfo): Detection = rfDroneToDetection(drone)
 
-        return Detection(
-            deviceType = deviceType,
-            protocol = DetectionProtocol.WIFI, // RF analysis uses WiFi as proxy
-            detectionMethod = detectionMethod,
-            deviceName = "${anomaly.type.emoji} ${anomaly.type.displayName}",
-            macAddress = null,
-            ssid = null,
-            rssi = -50, // Approximate
-            signalStrength = SignalStrength.MEDIUM,
-            latitude = anomaly.latitude,
-            longitude = anomaly.longitude,
-            threatLevel = anomaly.severity,
-            threatScore = anomaly.type.baseScore,
-            matchedPatterns = anomaly.contributingFactors.joinToString(", ")
-        )
-    }
-
-    /**
-     * Convert drone detection to Detection
-     */
-    fun droneToDetection(drone: DroneInfo): Detection {
-        return Detection(
-            deviceType = DeviceType.DRONE,
-            protocol = DetectionProtocol.WIFI,
-            detectionMethod = DetectionMethod.RF_DRONE,
-            deviceName = "🚁 ${drone.manufacturer} Drone",
-            macAddress = drone.bssid,
-            ssid = drone.ssid,
-            rssi = drone.rssi,
-            signalStrength = rssiToSignalStrength(drone.rssi),
-            latitude = drone.latitude,
-            longitude = drone.longitude,
-            threatLevel = ThreatLevel.MEDIUM,
-            threatScore = 70,
-            manufacturer = drone.manufacturer,
-            matchedPatterns = "Drone WiFi pattern, Est. distance: ${drone.estimatedDistance}"
-        )
+    @Suppress("DEPRECATION")
+    private fun defaultScanDataAvailable(): Boolean = try {
+        val wifi = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? android.net.wifi.WifiManager
+        val wifiScans = wifi == null || wifi.isWifiEnabled || wifi.isScanAlwaysAvailable
+        val location = context.getSystemService(Context.LOCATION_SERVICE) as? android.location.LocationManager
+        val locationOn = location == null ||
+            android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.P || location.isLocationEnabled
+        wifiScans && locationOn
+    } catch (e: Exception) {
+        // Unknown: treat the scan as real rather than drop evidence
+        true
     }
 }

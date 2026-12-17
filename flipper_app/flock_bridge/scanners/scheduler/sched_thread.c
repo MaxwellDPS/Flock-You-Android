@@ -505,6 +505,9 @@ int32_t scheduler_thread_func(void* context) {
             uint32_t new_freq = 0;
             bool activity_report = false;
             FlockSubGhzActivity activity_record = {0};
+            // Noise floor of the visit that this hop ends (default hopping only)
+            bool have_floor = false;
+            FlockSubGhzFloor visit_floor = {0};
 
             // Pending profile change: sched_apply_subghz_profile retunes first
             if (scheduler->subghz_profile_dirty) subghz_paused = true;
@@ -547,6 +550,17 @@ int32_t scheduler_thread_func(void* context) {
                         // have been waited for
                         activity_report = subghz_activity_end(
                             scheduler->subghz_activity, furi_get_tick(), &activity_record);
+                    }
+
+                    // Noise floor of the visit about to end. Read before the
+                    // preset cycle and the retune below clear it. Not with a
+                    // listener profile: its dwell, preset and frequency list
+                    // are its own, and an activity profile measures occupancy
+                    // by itself.
+                    if (!profile && !activity_mode && use_internal_subghz &&
+                        scheduler->subghz_internal) {
+                        have_floor = subghz_scanner_get_visit_floor(
+                            scheduler->subghz_internal, &visit_floor);
                     }
 
                     // Find next valid frequency (skip invalid ones)
@@ -667,7 +681,8 @@ int32_t scheduler_thread_func(void* context) {
                         .dwell_time_ms = hop_interval_ms,
                     };
                     scheduler->config.subghz_status_callback(
-                        &status, scheduler->config.callback_context);
+                        &status, have_floor ? &visit_floor : NULL,
+                        scheduler->config.callback_context);
                 }
             }
         }
@@ -817,8 +832,9 @@ int32_t scheduler_thread_func(void* context) {
                     subghz_scanner_get_detection_count(scheduler->subghz_internal) : 0,
                 .dwell_time_ms = hop_interval_ms,
             };
+            // Heartbeat: no visit ended, so no floor
             scheduler->config.subghz_status_callback(
-                &status, scheduler->config.callback_context);
+                &status, NULL, scheduler->config.callback_context);
         }
 
         furi_delay_ms(SCHEDULER_TICK_MS);

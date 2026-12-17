@@ -109,9 +109,9 @@ private fun TpmsSummaryCard(state: TpmsUiState) {
             Text(
                 text = when {
                     !state.enabled ->
-                        "Vehicle following detection is off. Turn on RF detection and " +
-                            "\"Vehicle Following (TPMS)\" in Detection Settings > RF (both are on in " +
-                            "the Paranoid preset)."
+                        "Vehicle following detection is off. Turn on " +
+                            "\"Vehicle Following (TPMS)\" in Detection Settings > RF (the RF master " +
+                            "switch is not needed for Flipper findings)."
                     state.sensors.isEmpty() ->
                         "No tyre sensors received yet. Sensors transmit every 30-90 s while a " +
                             "vehicle moves and reach about 10-40 m; the Flipper only hears them while " +

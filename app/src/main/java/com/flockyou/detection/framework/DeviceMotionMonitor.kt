@@ -15,7 +15,16 @@ import android.util.Log
  * no permission.
  *
  * Used by the tracker following rule ([DistinctPlaces]): a phone that has not moved is not
- * being followed, whatever its position fixes say.
+ * being followed, whatever its position fixes say; and by the tracker analysis
+ * (handler/BleTrackerMotion.kt) to tell a tracker that stays close while the phone moves from
+ * one that is merely near a phone lying still.
+ *
+ * Cost: a wake-up trigger sensor served by the low-power sensor hub; it draws nothing
+ * measurable between events. The accelerometer feed of the GNSS monitor
+ * (monitoring/GnssMotionSensor.kt) was considered instead and not used: it only runs while
+ * GNSS monitoring is enabled (off by default), answers "is the phone lying still", not "is the
+ * user going somewhere", and would have to be kept running for Bluetooth alone. Step sensors
+ * need the ACTIVITY_RECOGNITION permission on Android 10+.
  */
 object DeviceMotionMonitor {
     private const val TAG = "DeviceMotionMonitor"
@@ -23,6 +32,7 @@ object DeviceMotionMonitor {
     @Volatile private var started = false
     @Volatile private var available = false
     @Volatile private var lastMotionAt = 0L
+    @Volatile private var monitoringSince = 0L
 
     private var sensorManager: SensorManager? = null
     private var sensor: Sensor? = null
@@ -30,13 +40,27 @@ object DeviceMotionMonitor {
     private val listener = object : TriggerEventListener() {
         override fun onTrigger(event: TriggerEvent?) {
             lastMotionAt = System.currentTimeMillis()
-            arm()
+            // The trigger is one-shot. If it cannot be re-armed no further motion is reported,
+            // and every later presence would read as "this phone has not moved" and have its
+            // presence term capped (BleTrackerAnalysis). So the sensor is then reported as
+            // unavailable (callers fall back to positions, no cap) until it is armed again at
+            // the next start of scanning (ensureStarted).
+            if (!MotionSensorRearm.rearm(MotionSensorRearm.ATTEMPTS) { arm() }) {
+                available = false
+                Log.w(TAG, "Significant-motion sensor could not be re-armed: treated as unavailable")
+            }
         }
     }
 
-    /** Idempotent; call from the scanning process. */
+    /**
+     * Idempotent; call from the scanning process. When the sensor exists but is not armed (a
+     * re-arm after an event failed), it is armed again here and watching starts anew.
+     */
     fun ensureStarted(context: Context) {
-        if (started) return
+        if (started) {
+            if (!available && sensor != null) retryArm()
+            return
+        }
         synchronized(this) {
             if (started) return
             started = true
@@ -45,6 +69,7 @@ object DeviceMotionMonitor {
                 sensorManager = manager
                 sensor = manager?.getDefaultSensor(Sensor.TYPE_SIGNIFICANT_MOTION)
                 available = sensor != null && arm()
+                if (available) monitoringSince = System.currentTimeMillis()
                 if (!available) Log.w(TAG, "No significant-motion sensor: following is judged from positions alone")
             } catch (e: Exception) {
                 available = false
@@ -59,11 +84,42 @@ object DeviceMotionMonitor {
      */
     fun lastMotionAtOrNull(): Long? = if (available) lastMotionAt else null
 
+    /**
+     * Wall-clock time since which motion has been watched in this process; null without the
+     * sensor. A [lastMotionAtOrNull] older than some moment only means "no motion since that
+     * moment" when that moment is not before this time.
+     */
+    fun monitoringSinceOrNull(): Long? = if (available) monitoringSince else null
+
+    @Synchronized
+    private fun retryArm() {
+        if (available || sensor == null) return
+        if (arm()) {
+            // Motion between the failed re-arm and now was not watched
+            monitoringSince = System.currentTimeMillis()
+            available = true
+        }
+    }
+
     private fun arm(): Boolean = try {
         val s = sensor
         s != null && sensorManager?.requestTriggerSensor(listener, s) == true
     } catch (e: Exception) {
         Log.w(TAG, "Could not arm the significant-motion sensor: ${e.message}")
         false
+    }
+}
+
+/**
+ * Re-arming the one-shot significant-motion trigger. Pure, for tests.
+ */
+internal object MotionSensorRearm {
+    /** Tries per event before the sensor is reported unavailable. */
+    const val ATTEMPTS = 2
+
+    /** Calls [arm] up to [attempts] times; true as soon as one succeeds. */
+    fun rearm(attempts: Int, arm: () -> Boolean): Boolean {
+        repeat(attempts) { if (arm()) return true }
+        return false
     }
 }
