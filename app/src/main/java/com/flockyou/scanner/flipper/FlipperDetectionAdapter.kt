@@ -27,6 +27,16 @@ import java.util.UUID
 class FlipperDetectionAdapter {
 
     private companion object {
+        /**
+         * Longest a Flipper BLE sighting is kept by the unwanted-tracking detector: 4 hours, the
+         * shortest retention period the user can choose (RetentionPeriod.FOUR_HOURS), so no
+         * retention setting is outlived. The address tracker and the correlator already forget
+         * after 2 hours. Its analysis looks back 1 hour at most (FOLLOWING_TIME_THRESHOLD_MS,
+         * presence restarts after a 20-minute gap, sightings capped at 100 per device), so
+         * nothing it reports is lost by this; only devices silent for 4 hours are forgotten.
+         */
+        const val MAX_TRACKER_HISTORY_MS = 4 * 60 * 60 * 1000L
+        const val APPLE_COMPANY_ID = com.flockyou.detection.config.DetectionConstants.Ble.MANUFACTURER_ID_APPLE
         val BEACON_PROTOCOLS = setOf(
             BeaconProtocolType.IBEACON,
             BeaconProtocolType.EDDYSTONE_UID,
@@ -38,6 +48,36 @@ class FlipperDetectionAdapter {
     private val bleAddressTracker = BleAddressTracker()
     private val unwantedTrackingDetector = UnwantedTrackingDetector()
     private val crossDomainCorrelator = CrossDomainCorrelator()
+
+    /**
+     * The trackers toggle (BlePattern.CONSUMER_TRACKERS), set by [FlipperScannerManager] from
+     * the detection settings. The toggle promises that no tracker sightings are kept while it is
+     * off; the address tracker and the unwanted-tracking detector above keep per-device sighting
+     * history (address, time, signal) of every BLE device the Flipper reports. While it is off,
+     * or not yet known (false until the settings were read), each advert is classified by a
+     * fresh, throw-away instance of both, so the advert is still recognised (tracker type,
+     * beacon signatures) but nothing about it is remembered.
+     */
+    @Volatile
+    var trackerHistoryEnabled: Boolean = false
+        private set
+
+    /** Apply the trackers toggle; switching it off drops what was kept. */
+    fun setTrackerHistoryEnabled(enabled: Boolean) {
+        val was = trackerHistoryEnabled
+        trackerHistoryEnabled = enabled
+        if (was && !enabled) clearTrackerHistory()
+    }
+
+    /**
+     * Forget every BLE sighting held here: address tracker, unwanted-tracking detector and the
+     * correlator's BLE/WiFi/RF registrations. Called on every wipe of the detection history
+     * (TrackerHistoryWipeSignal) and when the trackers toggle goes off.
+     */
+    fun clearTrackerHistory() = clearFrameworkState()
+
+    /** Devices the unwanted-tracking detector remembers; for tests. */
+    internal val rememberedDeviceCount: Int get() = unwantedTrackingDetector.trackedDeviceCount
 
     fun wifiNetworkToDetection(
         network: FlipperWifiNetwork,
@@ -198,8 +238,16 @@ class FlipperDetectionAdapter {
         latitude: Double?,
         longitude: Double?
     ): Detection? {
+        // With the trackers toggle off (or not yet known) nothing is remembered: see
+        // [trackerHistoryEnabled]. A fresh instance sees each advert as the first one.
+        val keepHistory = trackerHistoryEnabled
+        val addressTracker = if (keepHistory) bleAddressTracker else BleAddressTracker()
+        val unwantedDetector = if (keepHistory) unwantedTrackingDetector else UnwantedTrackingDetector()
+        // The shortest retention period (4 h) bounds what is kept here; see MAX_TRACKER_HISTORY_MS
+        if (keepHistory) unwantedTrackingDetector.pruneOlderThan(timestamp - MAX_TRACKER_HISTORY_MS)
+
         // Process through enhanced detection framework
-        val trackingAnalysis = bleAddressTracker.processAdvertisement(
+        val trackingAnalysis = addressTracker.processAdvertisement(
             macAddress = device.macAddress,
             deviceName = device.name.takeIf { it.isNotEmpty() },
             manufacturerId = device.manufacturerId.takeIf { it != 0 },
@@ -214,7 +262,7 @@ class FlipperDetectionAdapter {
         )
 
         // Process for unwanted tracking (AirTag stalking detection)
-        val unwantedResult = unwantedTrackingDetector.processAdvertisement(
+        val unwantedResult = unwantedDetector.processAdvertisement(
             macAddress = device.macAddress,
             deviceName = device.name.takeIf { it.isNotEmpty() },
             manufacturerId = device.manufacturerId.takeIf { it != 0 },
@@ -303,9 +351,9 @@ class FlipperDetectionAdapter {
             else -> "[Unknown BLE Device]"
         }
 
-        // Register with cross-domain correlator
+        // Register with cross-domain correlator; a tracker only while its sightings may be kept
         val detectionId = UUID.randomUUID().toString()
-        crossDomainCorrelator.registerBleDetection(
+        if (keepHistory || deviceType !in com.flockyou.detection.handler.BleDetectionHandler.CONSUMER_TRACKER_TYPES) crossDomainCorrelator.registerBleDetection(
             id = detectionId,
             macAddress = device.macAddress,
             deviceName = deviceName,
@@ -326,6 +374,7 @@ class FlipperDetectionAdapter {
                 unwantedResult.isUnwantedTracking || trackingAnalysis.isFollowing -> DetectionMethod.TRACKER_FOLLOWING
                 namePattern != null -> DetectionMethod.BLE_DEVICE_NAME
                 deviceType == DeviceType.AIRTAG -> DetectionMethod.AIRTAG_DETECTED
+                deviceType == DeviceType.APPLE_FIND_MY_DEVICE -> DetectionMethod.UNKNOWN_TRACKER
                 deviceType == DeviceType.TILE_TRACKER -> DetectionMethod.TILE_DETECTED
                 deviceType == DeviceType.SAMSUNG_SMARTTAG -> DetectionMethod.SMARTTAG_DETECTED
                 deviceType == DeviceType.BLUETOOTH_BEACON -> DetectionMethod.RETAIL_BEACON_DETECTED
@@ -360,13 +409,13 @@ class FlipperDetectionAdapter {
     ): DeviceType? {
         when (unwantedResult.trackerType) {
             UnwantedTrackerType.APPLE_AIRTAG_SEPARATED,
-            UnwantedTrackerType.APPLE_FINDMY_ACCESSORY -> return DeviceType.AIRTAG
+            UnwantedTrackerType.APPLE_FINDMY_ACCESSORY -> return findMyDeviceType(device)
             UnwantedTrackerType.SAMSUNG_SMARTTAG -> return DeviceType.SAMSUNG_SMARTTAG
             UnwantedTrackerType.TILE_TRACKER -> return DeviceType.TILE_TRACKER
             UnwantedTrackerType.UNKNOWN_TRACKER -> return DeviceType.GENERIC_BLE_TRACKER
             UnwantedTrackerType.NONE -> Unit
         }
-        if (unwantedResult.hasSeparationAlert) return DeviceType.AIRTAG
+        if (unwantedResult.hasSeparationAlert) return findMyDeviceType(device)
         namePattern?.let { return it.deviceType }
         if (trackingAnalysis.matchedSignatures.isNotEmpty()) {
             val beaconCategories = setOf(
@@ -385,6 +434,25 @@ class FlipperDetectionAdapter {
                 device.manufacturerData.takeIf { it.isNotEmpty() }, device.serviceUuids)
         ) return DeviceType.GENERIC_BLE_TRACKER
         return null
+    }
+
+    /**
+     * AIRTAG or APPLE_FIND_MY_DEVICE for a Find My advert, by the device class in its frame
+     * (com.flockyou.detection.handler.FindMyFrame), as the phone's own BLE path decides: an
+     * AirTag (or a frame too short to carry the class) is AIRTAG; AirPods, a Find My accessory,
+     * an offline Apple device, or a Find My service without a readable frame are not called AirTags.
+     */
+    private fun findMyDeviceType(device: FlipperBleDevice): DeviceType {
+        if (device.manufacturerId != APPLE_COMPANY_ID) return DeviceType.APPLE_FIND_MY_DEVICE
+        val data = device.manufacturerData
+        // The Flipper may or may not leave the company ID (4C 00) in front of the payload
+        val offset = if (data.size >= 2 && data[0] == 0x4C.toByte() && data[1] == 0x00.toByte()) 2 else 0
+        val hex = data.copyOfRange(offset, data.size).joinToString("") { "%02X".format(it) }
+        val frame = com.flockyou.detection.handler.FindMyFrame.parse(hex) ?: return DeviceType.APPLE_FIND_MY_DEVICE
+        return when (frame.deviceClass) {
+            null, com.flockyou.detection.handler.FindMyFrame.DeviceClass.AIRTAG -> DeviceType.AIRTAG
+            else -> DeviceType.APPLE_FIND_MY_DEVICE
+        }
     }
 
     /**

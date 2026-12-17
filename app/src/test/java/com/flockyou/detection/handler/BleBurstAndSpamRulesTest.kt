@@ -90,6 +90,79 @@ class BleBurstAndSpamRulesTest {
         assertEquals(Level.UNCONFIRMED, classify("A1B2C3D4E5", apple = true))
     }
 
+    @Test
+    fun `axon inside another word does not confirm`() {
+        // "Saxon" and "Taxonomy" used to be confirmed Axon activations (CRITICAL)
+        for (name in listOf("Saxon Audio", "Taxonomy Lab", "PAXON-1")) {
+            assertEquals(name, Level.UNCONFIRMED, classify(name, nordic = true))
+            assertEquals(name, Level.NONE, classify(name))
+        }
+        for (name in listOf("Axon", "My AXON unit", "unit-axon3", "AxonBody", "AXON_SIGNAL")) {
+            assertEquals(name, Level.CONFIRMED, classify(name))
+        }
+    }
+
+    // ---- unconfirmed bursts of a rotating address ----
+
+    private fun burst(mac: String, name: String? = null) = BleDetectionContext(
+        macAddress = mac,
+        deviceName = name,
+        rssi = -60,
+        serviceUuids = emptyList(),
+        manufacturerData = mapOf(BleDetectionHandler.MANUFACTURER_ID_NORDIC to "0102030405"),
+        advertisingRate = 40f
+    )
+
+    @Test
+    fun `a rotating address keeps one unconfirmed burst row per episode`() {
+        var now = 1_700_000_000_000L
+        handler.trackerClock = { now }
+        val unconfirmed = AxonSpikeEvidence.Level.UNCONFIRMED
+        val first = handler.checkAdvertisingRateSpike(burst("4A:00:00:00:00:01"), unconfirmed)!!.detection
+        assertEquals("4A:00:00:00:00:01", first.macAddress)
+        // The same address 30 s later: its own row, as before
+        now += 30_000L
+        assertEquals("4A:00:00:00:00:01",
+            handler.checkAdvertisingRateSpike(burst("4A:00:00:00:00:01"), unconfirmed)!!.detection.macAddress)
+        // Rotated: the old address has gone quiet, the new one keeps bursting
+        now += 90_000L
+        val rotated = handler.checkAdvertisingRateSpike(burst("5B:00:00:00:00:02"), unconfirmed)!!.detection
+        assertEquals("4A:00:00:00:00:01", rotated.macAddress)
+        assertTrue(rotated.matchedPatterns!!.contains("5B:00:00:00:00:02"))
+        assertEquals(AxonSpikeEvidence.UNCONFIRMED_SCORE, rotated.threatScore)
+    }
+
+    @Test
+    fun `two devices bursting at once and a different advert stay apart`() {
+        var now = 1_700_000_000_000L
+        handler.trackerClock = { now }
+        val unconfirmed = AxonSpikeEvidence.Level.UNCONFIRMED
+        handler.checkAdvertisingRateSpike(burst("4A:00:00:00:00:11"), unconfirmed)
+        now += 10_000L
+        // Still bursting on the first address: a second device
+        assertEquals("4A:00:00:00:00:12",
+            handler.checkAdvertisingRateSpike(burst("4A:00:00:00:00:12"), unconfirmed)!!.detection.macAddress)
+        now += 120_000L
+        // Another advert shape (a name) is another device
+        assertEquals("4A:00:00:00:00:13",
+            handler.checkAdvertisingRateSpike(burst("4A:00:00:00:00:13", name = "Unit 7"), unconfirmed)!!.detection.macAddress)
+    }
+
+    @Test
+    fun `an episode ends after a pause and two silent episodes are not guessed between`() {
+        val episodes = UnconfirmedBurstEpisodes(episodeGapMs = 300_000L, silenceMs = 60_000L)
+        assertEquals("A", episodes.rowAddressFor("s", "A", 0L))
+        assertEquals("A", episodes.rowAddressFor("s", "B", 70_000L))
+        // Long pause: a new episode
+        assertEquals("C", episodes.rowAddressFor("s", "C", 70_000L + 300_001L))
+        // Two quiet episodes of one shape: which one rotated is not known
+        assertEquals("D", episodes.rowAddressFor("t", "D", 0L))
+        assertEquals("E", episodes.rowAddressFor("t", "E", 1_000L))
+        assertEquals("F", episodes.rowAddressFor("t", "F", 120_000L))
+        episodes.clear()
+        assertEquals("B", episodes.rowAddressFor("s", "B", 0L))
+    }
+
     // ---- spam window ----
 
     private fun events(count: Int, addresses: Int, spanMs: Long = 20_000L): List<BleSpamEvent> =

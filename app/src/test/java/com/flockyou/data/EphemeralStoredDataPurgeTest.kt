@@ -39,6 +39,7 @@ class EphemeralStoredDataPurgeTest {
     private val cellularDao = mockk<CellularDao>(relaxed = true)
     private var integrityCleared = 0
     private var probeWipes = 0
+    private var trackerMemoryWipes = 0
     private lateinit var filesDir: File
     private lateinit var cacheDir: File
 
@@ -64,7 +65,8 @@ class EphemeralStoredDataPurgeTest {
         filesDir = filesDir,
         cacheDir = cacheDir,
         clearIntegrityEvents = { integrityCleared++ },
-        wipeProbeRuns = { probeWipes++ }
+        wipeProbeRuns = { probeWipes++ },
+        wipeTrackerMemory = { trackerMemoryWipes++ }
     )
 
     private fun seedFiles(): List<File> {
@@ -93,6 +95,8 @@ class EphemeralStoredDataPurgeTest {
         coVerify(exactly = 1) { cellularDao.deleteAllTrustedCells() }
         coVerify(exactly = 1) { cellularDao.deleteAllCellularEvents() }
         assertEquals(1, integrityCleared)
+        // The tracker sightings the scanning process and the Flipper link hold in memory
+        assertEquals(1, trackerMemoryWipes)
         files.forEach { assertFalse("${it.name} is deleted", it.exists()) }
         assertTrue("files that hold no observed data are left alone", unrelated.exists())
     }

@@ -37,7 +37,8 @@ internal data class QuietTrackerRow(val type: DeviceType, val label: String, val
 
 /** The three brands with a switch, in display order. */
 internal val quietTrackerRows: List<QuietTrackerRow> = listOf(
-    // Every Apple Find My advert is classified AIRTAG, third-party Find My tags included
+    // The AirTag switch also quiets the other Apple Find My devices (APPLE_FIND_MY_DEVICE:
+    // AirPods, third-party Find My tags, offline Apple devices), see quietedTrackerTypes
     QuietTrackerRow(DeviceType.AIRTAG, "AirTags", "Includes other Apple Find My tags."),
     QuietTrackerRow(DeviceType.TILE_TRACKER, "Tile trackers", QUIET_TRACKERS_TILE_NOTE),
     QuietTrackerRow(DeviceType.SAMSUNG_SMARTTAG, "Samsung SmartTags")

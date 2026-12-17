@@ -30,11 +30,21 @@ internal const val STANDARD_TRACKER_SCORE = 55
  *
  * They are stored as GENERIC_BLE_TRACKER / UNKNOWN_TRACKER ("Other Tracker"), follow the
  * trackers toggle, and go through the same sighting ledger and following analysis as the
- * AirTag / Tile / SmartTag matches. Runs after the name and maker-UUID checks, so a tracker
- * whose make is known keeps its make.
+ * AirTag / Tile / SmartTag matches. Runs after the name and maker-UUID checks, and the
+ * maker's manufacturer data (Apple Find My, SmartTag, Tile: [checkConsumerTrackers]) is read
+ * here first, so a tracker whose make is known keeps its make. An AirTag sends its Find My
+ * frame and the unwanted-tracking frame in one advert; taking the standard frame first made it
+ * an "Other Tracker" and dropped its AirTag class, the quiet-AirTags switch and its ledger
+ * family. What the standard frame says (owner state, network) goes onto that row instead.
  */
 internal fun BleDetectionHandler.checkStandardTrackerFrames(context: BleDetectionContext): BleDetectionResult? {
-    DultFrame.parse(context.serviceData16[DultFrame.SERVICE_UUID_16])?.let { frame ->
+    val dult = DultFrame.parse(context.serviceData16[DultFrame.SERVICE_UUID_16])
+    val fmdn = FmdnFrame.parse(context.serviceData16[FmdnFrame.SERVICE_UUID_16])
+    if (dult == null && fmdn == null) return null
+
+    checkConsumerTrackers(context, StandardFrameEvidence.of(dult, fmdn))?.let { return it }
+
+    dult?.let { frame ->
         val network = frame.networkName
         return createTrackerDetection(
             context = context,
@@ -51,7 +61,7 @@ internal fun BleDetectionHandler.checkStandardTrackerFrames(context: BleDetectio
         )
     }
 
-    FmdnFrame.parse(context.serviceData16[FmdnFrame.SERVICE_UUID_16])?.let { frame ->
+    fmdn?.let { frame ->
         return createTrackerDetection(
             context = context,
             deviceType = DeviceType.GENERIC_BLE_TRACKER,
@@ -68,6 +78,40 @@ internal fun BleDetectionHandler.checkStandardTrackerFrames(context: BleDetectio
     }
 
     return null
+}
+
+/**
+ * What a standard tracker frame ([DultFrame], [FmdnFrame]) adds to a row whose make is known
+ * from the maker's own frame: the owner state it states and one pattern line per frame
+ * ("Label: value", no commas).
+ */
+internal class StandardFrameEvidence(val ownerState: TrackerOwnerState, val patterns: List<String>) {
+    companion object {
+        fun of(dult: DultFrame?, fmdn: FmdnFrame?): StandardFrameEvidence = StandardFrameEvidence(
+            ownerState = mergeOwnerState(dult?.ownerState, fmdn?.ownerState),
+            patterns = listOfNotNull(
+                dult?.let { frame ->
+                    "Unwanted-tracking advertisement: " + (frame.networkName?.let { "$it network" }
+                        ?: "network ID 0x%02X".format(frame.networkId)) +
+                        (frame.ownerState.label?.let { " - $it" } ?: "")
+                },
+                fmdn?.let { frame ->
+                    "Find My Device network frame: unwanted tracking protection mode " +
+                        if (frame.unwantedTrackingProtection) "on" else "off"
+                }
+            )
+        )
+    }
+}
+
+/**
+ * Owner state of an advert whose frames may disagree. Separated wins (it is the state of a
+ * planted tracker, and reporting it is the safe side), then near-owner, then unknown.
+ */
+internal fun mergeOwnerState(vararg states: TrackerOwnerState?): TrackerOwnerState = when {
+    states.any { it == TrackerOwnerState.SEPARATED } -> TrackerOwnerState.SEPARATED
+    states.any { it == TrackerOwnerState.NEAR_OWNER } -> TrackerOwnerState.NEAR_OWNER
+    else -> TrackerOwnerState.UNKNOWN
 }
 
 /**

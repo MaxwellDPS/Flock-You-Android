@@ -99,13 +99,17 @@ class BleTrackerFramePipelineTest {
         assertEquals(DetectionMethod.UNKNOWN_TRACKER, airPods.detectionMethod)
         assertEquals("AirPods (Find My)", airPods.deviceName)
         assertFalse(airPods.matchedPatterns!!.contains("AirTag"))
-        // Still a tracker row of the Find My family, still MEDIUM
-        assertEquals(DeviceType.AIRTAG, airPods.deviceType)
+        // Its own device type (shown as "Apple Find My Network Device", not "Apple AirTag"),
+        // still a tracker of the Find My family: same toggle and quiet switch, still MEDIUM
+        assertEquals(DeviceType.APPLE_FIND_MY_DEVICE, airPods.deviceType)
+        assertFalse(airPods.deviceType.displayName.contains("AirTag"))
+        assertEquals(BlePattern.CONSUMER_TRACKERS, DetectionSettingsGate.blePattern(airPods.deviceType))
         assertEquals(60, airPods.threatScore)
         assertEquals(ThreatLevel.MEDIUM, airPods.threatLevel)
 
         val appleDevice = handler.handleDetection(advert("D8:00:00:00:10:04", apple = "12020000"))!!.detection
         assertEquals(DetectionMethod.UNKNOWN_TRACKER, appleDevice.detectionMethod)
+        assertEquals(DeviceType.APPLE_FIND_MY_DEVICE, appleDevice.deviceType)
         assertEquals("Apple device (Find My)", appleDevice.deviceName)
         assertEquals(55, appleDevice.threatScore)
         assertFalse(appleDevice.matchedPatterns!!.contains("Battery"))
@@ -128,7 +132,40 @@ class BleTrackerFramePipelineTest {
         now += 6 * min
         val result = handler.handleDetection(advert(mac, apple = "121930$key", place = 2))!!.detection
         assertEquals(DetectionMethod.TRACKER_FOLLOWING, result.detectionMethod)
+        assertEquals(DeviceType.APPLE_FIND_MY_DEVICE, result.deviceType)
         assertTrue(result.matchedPatterns!!.contains("Detected at 3 distinct locations"))
+    }
+
+    @Test
+    fun `an AirTag that also sends the unwanted-tracking frame stays an AirTag`() {
+        val mac = "D8:00:00:00:10:07"
+        // Near-owner Find My frame of an AirTag plus a separated 0xFCB2 frame of the Apple network
+        val both = advert(mac, apple = "12021000", serviceData = mapOf(0xFCB2 to "0100A1B2"))
+        val row = handler.handleDetection(both)!!.detection
+        assertEquals(DeviceType.AIRTAG, row.deviceType)
+        assertEquals(DetectionMethod.AIRTAG_DETECTED, row.detectionMethod)
+        assertEquals("Apple", row.manufacturer)
+        // The standard frame's evidence is kept on the AirTag row: separated wins, +5
+        assertTrue(row.matchedPatterns!!.contains("Unwanted-tracking advertisement: Apple Find My network - Separated from its owner"))
+        assertTrue(row.matchedPatterns!!.contains("Owner state: Separated from its owner"))
+        assertEquals(65, row.threatScore)
+        // Recorded in the AirTag family, not as a generic tracker
+        assertTrue(trackerAdvertFamily(both, DeviceType.AIRTAG).startsWith("AIRTAG|"))
+        assertNotNull(handler.trackerLedger.summary(mac))
+        // The quiet-AirTags switch applies to it
+        assertTrue(DeviceType.AIRTAG in com.flockyou.data.QuietTrackerPolicy.quietableDeviceTypes)
+    }
+
+    @Test
+    fun `a Tile or SmartTag that also sends a standard frame keeps its make`() {
+        val tile = handler.handleDetection(
+            advert("D8:00:00:00:10:08", serviceData = mapOf(0xFCB2 to "0200")).copy(
+                manufacturerData = mapOf(DetectionConstants.Ble.MANUFACTURER_ID_TILE to "0102")
+            )
+        )!!.detection
+        assertEquals(DeviceType.TILE_TRACKER, tile.deviceType)
+        assertEquals(60, tile.threatScore)
+        assertTrue(tile.matchedPatterns!!.contains("Unwanted-tracking advertisement: Google Find My Device network - Separated from its owner"))
     }
 
     // ---- Unwanted-tracking standard and Find My Device network ----

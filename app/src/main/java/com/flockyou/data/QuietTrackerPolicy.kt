@@ -9,7 +9,11 @@ import com.flockyou.data.repository.OwnDeviceMatcher
 
 /** The tracker brands the user switched to quiet; empty by default. */
 fun DetectionSettings.quietedTrackerTypes(): Set<DeviceType> = buildSet {
-    if (quietAirTags) add(DeviceType.AIRTAG)
+    // The AirTag switch covers every Apple Find My device (its row says so)
+    if (quietAirTags) {
+        add(DeviceType.AIRTAG)
+        add(DeviceType.APPLE_FIND_MY_DEVICE)
+    }
     if (quietTiles) add(DeviceType.TILE_TRACKER)
     if (quietSmartTags) add(DeviceType.SAMSUNG_SMARTTAG)
 }
@@ -53,6 +57,7 @@ object QuietTrackerPolicy {
     /** Device types that have a switch. */
     val quietableDeviceTypes: Set<DeviceType> = setOf(
         DeviceType.AIRTAG,
+        DeviceType.APPLE_FIND_MY_DEVICE,
         DeviceType.TILE_TRACKER,
         DeviceType.SAMSUNG_SMARTTAG
     )

@@ -59,6 +59,14 @@ internal object AxonSpikeEvidence {
     private val WEAK_NAME_PREFIXES = listOf("ab2", "ab3", "ab4", "flex")
     private val HEX_ONLY_NAME = Regex("^[a-f0-9]{8,}$")
 
+    /**
+     * "axon" at the start of a word of the name ("Axon Signal", "unit-axon3", "AxonBody"). A
+     * plain substring test also confirmed "Saxon ..." and "Taxonomy ..." at CRITICAL.
+     */
+    private val AXON_WORD = Regex("\\baxon")
+
+    fun hasAxonWord(name: String): Boolean = AXON_WORD.containsMatchIn(name.lowercase())
+
     fun isConsumerName(name: String): Boolean =
         name.startsWith("seba") || CONSUMER_NAME_PARTS.any { name.contains(it) }
 
@@ -83,7 +91,7 @@ internal object AxonSpikeEvidence {
         val name = deviceName?.trim()?.lowercase().orEmpty()
 
         // Positive identification wins over everything else, whatever chip the unit carries
-        if (nameMatchesAxonPattern || addressInAxonBlock || name.contains("axon")) return Level.CONFIRMED
+        if (nameMatchesAxonPattern || addressInAxonBlock || hasAxonWord(name)) return Level.CONFIRMED
         // Otherwise only the two company IDs Axon Signal units were seen with are candidates
         if (!hasNordicCompanyId && !hasAppleCompanyId) return Level.NONE
         if (isConsumerName(name)) return Level.NONE
@@ -95,6 +103,79 @@ internal object AxonSpikeEvidence {
         // Apple company ID only: iPhones and AirPods burst all the time, so a name that Axon
         // units use is required, as before; such a name alone does not confirm the vendor.
         return if (isWeakAxonName(name)) Level.UNCONFIRMED else Level.NONE
+    }
+}
+
+/**
+ * Burst episodes of devices that are NOT identified as Axon ([AxonSpikeEvidence.Level.UNCONFIRMED]),
+ * so that one such device makes one row per episode, not one per address.
+ *
+ * Why: rows of a BLE device are matched by exact address only (BleIdentityPolicy), and the
+ * per-address rate limit lets one sighting through every 30 s. A device on a fixed address is
+ * therefore one row whose sighting count grows; but a device that rotates its random address
+ * (every few minutes to 15 minutes) started a new MEDIUM "Possible Axon" row, with its own
+ * alert, at every rotation for as long as it kept bursting.
+ *
+ * The rule (it lowers only the number of rows and alerts, see below): a new address is taken
+ * as the successor of an episode, and stored under the episode's first address, when
+ *  - its advert has the same shape ([shapeOf]: company IDs, manufacturer data length, service
+ *    UUIDs, name), and
+ *  - that episode had a burst within the last [episodeGapMs], and its current address has had
+ *    none for at least [silenceMs] (an address still bursting is a second device), and
+ *  - exactly one episode fits.
+ * Otherwise the address opens its own episode, as before. Nothing is dropped: every burst is
+ * still reported, on the episode's row (re-sighting, current address in the patterns), and a
+ * confirmed Axon burst is never collapsed. Two devices of the same shape that take turns can
+ * share a row; both are the same unconfirmed finding, and two that burst at once stay apart.
+ */
+internal class UnconfirmedBurstEpisodes(
+    private val episodeGapMs: Long = 5 * 60_000L,
+    /** Longer than the 30 s per-address rate limit: an address still bursting is seen again within it. */
+    private val silenceMs: Long = 60_000L
+) {
+    private class Episode(val rowAddress: String, var currentAddress: String, var lastSeen: Long)
+
+    private val byShape = HashMap<String, MutableList<Episode>>()
+
+    /** The address the burst of [address] at [now] is stored under. */
+    @Synchronized
+    fun rowAddressFor(shape: String, address: String, now: Long): String {
+        val episodes = byShape.getOrPut(shape) { mutableListOf() }
+        episodes.removeAll { now - it.lastSeen > episodeGapMs }
+        episodes.firstOrNull { it.currentAddress == address || it.rowAddress == address }?.let {
+            it.currentAddress = address
+            it.lastSeen = now
+            return it.rowAddress
+        }
+        val silent = episodes.filter { now - it.lastSeen >= silenceMs }
+        if (silent.size == 1) {
+            val episode = silent.single()
+            episode.currentAddress = address
+            episode.lastSeen = now
+            return episode.rowAddress
+        }
+        episodes.add(Episode(address, address, now))
+        return address
+    }
+
+    @Synchronized
+    fun prune(now: Long) {
+        byShape.values.forEach { list -> list.removeAll { now - it.lastSeen > episodeGapMs } }
+        byShape.entries.removeIf { it.value.isEmpty() }
+    }
+
+    @Synchronized
+    fun clear() = byShape.clear()
+
+    companion object {
+        /** What stays the same across an address rotation of one device. */
+        fun shapeOf(context: BleDetectionContext): String {
+            val companies = context.manufacturerData.entries.sortedBy { it.key }
+                .joinToString(",") { "${it.key}:${it.value.length}" }
+            val uuids = context.serviceUuids.map { it.toString().lowercase() }.sorted().joinToString(",")
+            val name = context.deviceName?.trim()?.lowercase().orEmpty()
+            return "$companies|$uuids|$name"
+        }
     }
 }
 
@@ -210,6 +291,14 @@ internal fun BleDetectionHandler.checkAdvertisingRateSpike(
         patterns.add("PATTERN: ${activationAnalysis.previousActivationsToday + 1} activations in past 24h")
     }
 
+    // An unconfirmed burst of a device that rotates its address is kept on one row per burst
+    // episode (UnconfirmedBurstEpisodes); a confirmed one keeps its own address as always
+    val rowAddress = if (confirmed) context.macAddress else
+        unconfirmedBurstEpisodes.rowAddressFor(UnconfirmedBurstEpisodes.shapeOf(context), context.macAddress, now)
+    if (rowAddress != context.macAddress) {
+        patterns.add("Address now: ${context.macAddress} (same burst episode as $rowAddress)")
+    }
+
     val detection = Detection(
         protocol = DetectionProtocol.BLUETOOTH_LE,
         // A behaviour (advertising rate), not a signature: it has its own method, which
@@ -218,7 +307,7 @@ internal fun BleDetectionHandler.checkAdvertisingRateSpike(
         detectionMethod = DetectionMethod.AXON_SIGNAL_ACTIVATION,
         deviceType = DeviceType.AXON_POLICE_TECH,
         deviceName = displayName,
-        macAddress = context.macAddress,
+        macAddress = rowAddress,
         rssi = context.rssi,
         signalStrength = rssiToSignalStrength(context.rssi),
         latitude = context.latitude,

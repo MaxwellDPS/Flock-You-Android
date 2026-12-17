@@ -852,6 +852,20 @@ internal object DeviceTypeInfoEntries {
                 privacyConcerns = listOf("Stalking potential", "Movement tracking"),
                 recommendations = listOf("Check if you're being tracked unexpectedly", "iOS alerts to unknown AirTags")
             )
+            DeviceType.APPLE_FIND_MY_DEVICE -> DetectionPatterns.DeviceTypeInfo(
+                name = "Apple Find My Network Device",
+                shortDescription = "Find My Device (not an AirTag)",
+                fullDescription = "A device advertising on Apple's Find My network whose advertisement says it is " +
+                    "not an AirTag: AirPods, a Find My accessory made by another company (a tag, possibly a " +
+                    "second-generation AirTag) or an iPhone / iPad / Mac / Watch that is offline. A third-party " +
+                    "Find My tag can be misused for stalking like an AirTag.",
+                capabilities = listOf("Find My network location reports"),
+                privacyConcerns = listOf("Stalking potential (third-party Find My tags)", "Movement tracking"),
+                recommendations = listOf(
+                    "Check your belongings if it keeps turning up and is not yours",
+                    "iOS alerts to unknown Find My accessories that travel with you"
+                )
+            )
             DeviceType.TILE_TRACKER -> DetectionPatterns.DeviceTypeInfo(
                 name = "Tile Tracker",
                 shortDescription = "Tile Bluetooth Tracker",

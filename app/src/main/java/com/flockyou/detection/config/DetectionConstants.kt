@@ -43,7 +43,10 @@ object DetectionConstants {
 
         // --- Manufacturer IDs ---
 
-        /** Apple manufacturer ID (used in AirTags and as BLE wrapper) */
+        /**
+         * Apple manufacturer ID (used in AirTags and as BLE wrapper). Bluetooth SIG assigned
+         * numbers, company identifiers: 0x004C = Apple, Inc. (as cited in ui/screens/NearbyRows.kt).
+         */
         const val MANUFACTURER_ID_APPLE = 0x004C
 
         /** Nordic Semiconductor manufacturer ID (used in Axon devices) */

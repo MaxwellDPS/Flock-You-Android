@@ -483,6 +483,23 @@ class UnwantedTrackingDetector {
     }
 
     /**
+     * Forget devices last seen before [cutoff], and alerts raised before it. The size-triggered
+     * cleanup above only runs with more than [MAX_TRACKED_DEVICES] devices, so without this a
+     * device heard once was kept for as long as the process lived.
+     */
+    fun pruneOlderThan(cutoff: Long) {
+        trackedDevices.entries.removeIf { it.value.lastSeen < cutoff }
+        recentAlerts.entries.removeIf { it.value < cutoff }
+        if (alertHistory.removeAll { it.timestamp < cutoff }) {
+            _alerts.value = alertHistory.toList()
+            updateActiveThreats()
+        }
+    }
+
+    /** Number of devices currently remembered (tests, diagnostics). */
+    val trackedDeviceCount: Int get() = trackedDevices.size
+
+    /**
      * Clear all tracking data
      */
     fun clear() {

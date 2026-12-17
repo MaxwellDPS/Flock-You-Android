@@ -40,13 +40,27 @@ object DeviceMotionMonitor {
     private val listener = object : TriggerEventListener() {
         override fun onTrigger(event: TriggerEvent?) {
             lastMotionAt = System.currentTimeMillis()
-            arm()
+            // The trigger is one-shot. If it cannot be re-armed no further motion is reported,
+            // and every later presence would read as "this phone has not moved" and have its
+            // presence term capped (BleTrackerAnalysis). So the sensor is then reported as
+            // unavailable (callers fall back to positions, no cap) until it is armed again at
+            // the next start of scanning (ensureStarted).
+            if (!MotionSensorRearm.rearm(MotionSensorRearm.ATTEMPTS) { arm() }) {
+                available = false
+                Log.w(TAG, "Significant-motion sensor could not be re-armed: treated as unavailable")
+            }
         }
     }
 
-    /** Idempotent; call from the scanning process. */
+    /**
+     * Idempotent; call from the scanning process. When the sensor exists but is not armed (a
+     * re-arm after an event failed), it is armed again here and watching starts anew.
+     */
     fun ensureStarted(context: Context) {
-        if (started) return
+        if (started) {
+            if (!available && sensor != null) retryArm()
+            return
+        }
         synchronized(this) {
             if (started) return
             started = true
@@ -77,11 +91,35 @@ object DeviceMotionMonitor {
      */
     fun monitoringSinceOrNull(): Long? = if (available) monitoringSince else null
 
+    @Synchronized
+    private fun retryArm() {
+        if (available || sensor == null) return
+        if (arm()) {
+            // Motion between the failed re-arm and now was not watched
+            monitoringSince = System.currentTimeMillis()
+            available = true
+        }
+    }
+
     private fun arm(): Boolean = try {
         val s = sensor
         s != null && sensorManager?.requestTriggerSensor(listener, s) == true
     } catch (e: Exception) {
         Log.w(TAG, "Could not arm the significant-motion sensor: ${e.message}")
         false
+    }
+}
+
+/**
+ * Re-arming the one-shot significant-motion trigger. Pure, for tests.
+ */
+internal object MotionSensorRearm {
+    /** Tries per event before the sensor is reported unavailable. */
+    const val ATTEMPTS = 2
+
+    /** Calls [arm] up to [attempts] times; true as soon as one succeeds. */
+    fun rearm(attempts: Int, arm: () -> Boolean): Boolean {
+        repeat(attempts) { if (arm()) return true }
+        return false
     }
 }

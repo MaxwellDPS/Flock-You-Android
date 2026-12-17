@@ -109,7 +109,7 @@ enum class BlePattern(val displayName: String, val description: String, val defa
     CONSUMER_TRACKERS("Trackers (AirTag, Tile, SmartTag)", "AirTags and other Find My devices, Tile, Samsung SmartTags, Google Find My Device network and other Bluetooth trackers, including the alert when one follows you. When off, no tracker sightings are kept", true),
     BLE_SPAM("Bluetooth Spam Attacks", "Floods of forged Apple or Fast Pair pairing advertisements (Flipper Zero and similar tools)", true),
     HACKING_TOOLS("Hacking Tools", "Flipper Zero, Hak5 tools, HackRF, Proxmark and similar devices by name", true),
-    POLICE_EQUIPMENT("Police Vehicles and Body Cameras", "Body cameras, police radios, police and fleet vehicle systems by Bluetooth name", true),
+    POLICE_EQUIPMENT("Police Vehicles and Body Cameras", "Body cameras, police radios, police and fleet vehicle systems by Bluetooth name or address block (MAC prefix)", true),
     SMART_HOME_CAMERAS("Smart Home Cameras", "Ring, Nest, Wyze, Arlo, Eufy, Blink and other consumer cameras, Amazon Sidewalk devices", true),
     BEACONS("Beacons and Retail Trackers", "Bluetooth beacons (by name, and iBeacon / Eddystone frames), retail and crowd analytics trackers", true)
 }
@@ -1052,7 +1052,7 @@ class DetectionSettingsRepository @Inject constructor(
         /** Writes the quiet switch of one tracker brand; a type without a switch is ignored. */
         internal fun applyQuietTracker(prefs: MutablePreferences, type: DeviceType, enabled: Boolean) {
             when (type) {
-                DeviceType.AIRTAG -> prefs[Keys.QUIET_AIRTAGS] = enabled
+                DeviceType.AIRTAG, DeviceType.APPLE_FIND_MY_DEVICE -> prefs[Keys.QUIET_AIRTAGS] = enabled
                 DeviceType.TILE_TRACKER -> prefs[Keys.QUIET_TILES] = enabled
                 DeviceType.SAMSUNG_SMARTTAG -> prefs[Keys.QUIET_SMARTTAGS] = enabled
                 else -> Unit

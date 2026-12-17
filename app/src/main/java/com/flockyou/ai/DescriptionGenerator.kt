@@ -261,6 +261,11 @@ object DescriptionGenerator {
                 purpose = "Item tracker using Apple's Find My network of billions of devices",
                 dataCollection = "Precise location tracking through crowdsourced Bluetooth detection"
             )
+            DeviceType.APPLE_FIND_MY_DEVICE -> DeviceInfoForDescription(
+                summary = "Apple Find My network device that is not an AirTag (AirPods, a third-party Find My tag or an offline Apple device)",
+                purpose = "Reports its location through Apple's Find My network; a third-party tag can be used as a tracker",
+                dataCollection = "Location of the device through crowdsourced Bluetooth detection"
+            )
             DeviceType.ROGUE_AP -> DeviceInfoForDescription(
                 summary = "Suspicious or rogue WiFi access point",
                 purpose = "May attempt to intercept network traffic through evil twin attacks",
@@ -715,7 +720,7 @@ object DescriptionGenerator {
             DeviceType.RING_DOORBELL -> listOf(
                 "Ring & Police Partnerships: eff.org/deeplinks/2019/08/five-concerns-about-amazon-rings-deals-police"
             )
-            DeviceType.AIRTAG, DeviceType.TILE_TRACKER, DeviceType.SAMSUNG_SMARTTAG -> listOf(
+            DeviceType.AIRTAG, DeviceType.APPLE_FIND_MY_DEVICE, DeviceType.TILE_TRACKER, DeviceType.SAMSUNG_SMARTTAG -> listOf(
                 "Apple AirTag Safety: support.apple.com/en-us/HT212227"
             )
             else -> emptyList()
@@ -757,6 +762,10 @@ object DescriptionGenerator {
             DeviceType.AIRTAG ->
                 "An Apple AirTag tracker was detected. If this isn't yours, someone might be tracking your location. " +
                 "Check your belongings and car for a small round device."
+            DeviceType.APPLE_FIND_MY_DEVICE ->
+                "A device on Apple's Find My network was detected: AirPods, a Find My tag made by another " +
+                "company, or an iPhone, iPad, Mac or Watch that is offline. The name above says which kind its " +
+                "advertisement gives. A tag that isn't yours can be used to track your location; check your belongings."
             else ->
                 "A ${deviceType.displayName} was detected. ${detection.detectionMethod.description}"
         }
@@ -868,7 +877,7 @@ object DescriptionGenerator {
             DeviceType.ARLO_CAMERA, DeviceType.EUFY_CAMERA, DeviceType.BLINK_CAMERA -> 80
 
             // Trackers: a weak signal is not a benign sign (a tag in a bag or car reads weak)
-            DeviceType.AIRTAG, DeviceType.TILE_TRACKER, DeviceType.SAMSUNG_SMARTTAG -> 20
+            DeviceType.AIRTAG, DeviceType.APPLE_FIND_MY_DEVICE, DeviceType.TILE_TRACKER, DeviceType.SAMSUNG_SMARTTAG -> 20
 
             // Infrastructure - high FP
             DeviceType.BLUETOOTH_BEACON, DeviceType.RETAIL_TRACKER -> 75

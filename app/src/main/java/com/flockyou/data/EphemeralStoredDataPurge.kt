@@ -89,7 +89,10 @@ object EphemeralStoredDataPurge {
                 filesDir = app.filesDir,
                 cacheDir = app.cacheDir,
                 clearIntegrityEvents = { IntegritySettingsRepository(app).clearEvents() },
-                wipeProbeRuns = { wipeProbeRuns(app) }
+                wipeProbeRuns = { wipeProbeRuns(app) },
+                // Tracker sightings held in memory, in this and the other process (the Flipper
+                // link's in the main process, the BLE ledger in :scanning)
+                wipeTrackerMemory = { com.flockyou.detection.framework.TrackerHistoryWipeSignal.announce(app) }
             )
         )
     }
@@ -101,7 +104,8 @@ object EphemeralStoredDataPurge {
         filesDir: File,
         cacheDir: File,
         clearIntegrityEvents: suspend () -> Unit,
-        wipeProbeRuns: suspend () -> Unit = {}
+        wipeProbeRuns: suspend () -> Unit = {},
+        wipeTrackerMemory: suspend () -> Unit = {}
     ): List<Pair<String, suspend () -> Unit>> = listOf(
         // Fence the session first; a late executor event must not recreate a deleted run.
         "probe runs" to wipeProbeRuns,
@@ -116,7 +120,8 @@ object EphemeralStoredDataPurge {
         "joined networks" to { withContext(Dispatchers.IO) { deleteJoinedNetworkFile(filesDir) } },
         "tyre sensors" to { withContext(Dispatchers.IO) { TpmsStateStore(File(filesDir, TPMS_DIR)).delete() } },
         "integrity events" to clearIntegrityEvents,
-        "export copies" to { withContext(Dispatchers.IO) { ExportShareFiles.wipe(cacheDir); Unit } }
+        "export copies" to { withContext(Dispatchers.IO) { ExportShareFiles.wipe(cacheDir); Unit } },
+        "tracker memory" to wipeTrackerMemory
     )
 
     internal suspend fun purge(steps: List<Pair<String, suspend () -> Unit>>): List<String> {
