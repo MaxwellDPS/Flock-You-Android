@@ -654,16 +654,21 @@ class GnssCrossChecksTest {
             assertTrue("$e", score(e) < GnssSpoofingScorer.MEDIUM_THRESHOLD)
         }
         assertEquals(0f, score(GnssSpoofingScorer.Evidence(networkPosition = State.CONSISTENT)), 0f)
-        // near-flat strength (not reported alone) plus the Doppler finding is
-        assertTrue(
-            score(
-                GnssSpoofingScorer.Evidence(
-                    flatness = GnssCn0Flatness.Verdict.NEAR_FLAT,
-                    dopplerCommonMode = true,
-                    codeCarrierMismatch = true
-                )
-            ) >= GnssSpoofingScorer.HIGH_THRESHOLD
+        // Near-flat strength plus both raw-measurement findings: three weak indicators, each
+        // with an ordinary cause under a roof or in a car (scrambled strengths, oscillator
+        // drift, multipath). Together they are capped at MEDIUM risk (WEAK_INDICATORS_MAX),
+        // shown but not reported; this used to add up to a HIGH spoofing alert (75).
+        val weakOnly = GnssSpoofingScorer.Evidence(
+            flatness = GnssCn0Flatness.Verdict.NEAR_FLAT,
+            dopplerCommonMode = true,
+            codeCarrierMismatch = true
         )
+        assertEquals(GnssSpoofingScorer.WEAK_INDICATORS_MAX, score(weakOnly), 0.001f)
+        assertTrue(score(weakOnly) >= GnssSpoofingScorer.MEDIUM_THRESHOLD)
+        assertTrue(score(weakOnly) < GnssSpoofingScorer.HIGH_THRESHOLD)
+        // Any strong indicator on top is added in full and reports
+        assertTrue(score(weakOnly.copy(recentClockStep = true)) >= GnssSpoofingScorer.HIGH_THRESHOLD)
+        assertTrue(score(weakOnly.copy(networkPosition = State.SUSTAINED)) >= GnssSpoofingScorer.HIGH_THRESHOLD)
     }
 
     @Test
