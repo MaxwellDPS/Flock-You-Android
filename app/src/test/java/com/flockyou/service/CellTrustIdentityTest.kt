@@ -33,9 +33,10 @@ import org.junit.Before
 import org.junit.Test
 
 /**
- * Cell trust: it is keyed by the whole cell identity (PLMN, TAC/LAC, cell ID, radio type), a
- * visit that raises an anomaly does not count toward it, and a saved row is not overwritten
- * by a session that never loaded it. All identifiers are made up.
+ * Cell trust: it is keyed by the whole cell identity (PLMN, TAC/LAC, cell ID, radio type, PCI
+ * and channel number), it needs sightings spread over time, a visit that raises an anomaly
+ * does not count toward it, and a saved row is not overwritten by a session that never loaded
+ * it. All identifiers are made up.
  */
 class CellTrustIdentityTest {
 
@@ -52,11 +53,16 @@ class CellTrustIdentityTest {
         mnc: String = "56",
         tac: Int? = 4100,
         lac: Int? = null,
-        networkType: Int = lte
+        networkType: Int = lte,
+        pci: Int? = null,
+        arfcn: Int? = null
     ) = CellSnapshot(
         timestamp = clock, cellId = cellId, lac = lac, tac = tac, mcc = mcc, mnc = mnc,
-        signalStrength = -95, networkType = networkType, latitude = null, longitude = null
+        signalStrength = -95, networkType = networkType, latitude = null, longitude = null,
+        pci = pci, arfcn = arfcn
     )
+
+    private val day = CellularMonitor.TRUSTED_CELL_MIN_AGE_MS
 
     private val homeCell get() = cell(7_001_001L)
     private val otherCell get() = cell(7_001_002L)
@@ -108,15 +114,17 @@ class CellTrustIdentityTest {
 
     @Test
     fun `cell that raises an anomaly on every visit never becomes trusted`() {
-        // The phone is pulled onto the fake cell and falls back to the real one, six times
+        // The phone is pulled onto the fake cell and falls back to the real one, six times,
+        // over more than a day
         repeat(6) {
+            clock += 5 * 60 * 60_000L
             visit { homeCell }
             visit { fakeCell }
         }
         assertTrue("the visits were reported", monitor.anomalies.value.isNotEmpty())
         assertEquals(0, seenCount(fakeCell))
         assertFalse(monitor.isCellTrusted(fakeCell))
-        // ... while the real cell, visited as often, earned its trust as before
+        // ... while the real cell, visited as often, earned its trust
         assertEquals(6, seenCount(homeCell))
         assertTrue(monitor.isCellTrusted(homeCell))
     }
@@ -147,17 +155,42 @@ class CellTrustIdentityTest {
     // ==================== The benign case is unchanged ====================
 
     @Test
-    fun `home cell revisited five times becomes trusted`() {
+    fun `home cell revisited five times over more than a day becomes trusted`() {
         repeat(4) {
+            clock += 7 * 60 * 60_000L
             visit { homeCell }
             visit { otherCell }
         }
         assertEquals(4, seenCount(homeCell))
         assertFalse(monitor.isCellTrusted(homeCell))
+        clock += 7 * 60 * 60_000L
         visit { homeCell }
         assertEquals(5, seenCount(homeCell))
         assertTrue(monitor.isCellTrusted(homeCell))
         assertTrue("no anomaly for ordinary handoffs", monitor.anomalies.value.isEmpty())
+    }
+
+    @Test
+    fun `bouncing between two cells does not add a sighting per bounce`() {
+        // Ten arrivals on each cell within twenty minutes
+        repeat(10) {
+            visit { homeCell }
+            visit { otherCell }
+        }
+        assertTrue("counted ${seenCount(homeCell)} times", seenCount(homeCell) <= 3)
+        assertFalse(monitor.isCellTrusted(homeCell))
+    }
+
+    @Test
+    fun `cell seen often enough but only today is not trusted yet`() {
+        repeat(6) {
+            clock += TRUSTED_CELL_RECOUNT_INTERVAL_MS
+            visit { homeCell }
+        }
+        assertEquals(6, seenCount(homeCell))
+        assertFalse("six sightings within two hours", monitor.isCellTrusted(homeCell))
+        clock += day
+        assertTrue("the same record a day later", monitor.isCellTrusted(homeCell))
     }
 
     @Test
@@ -178,6 +211,7 @@ class CellTrustIdentityTest {
     @Test
     fun `fake cell with the cell ID of a trusted cell is not trusted`() {
         monitor.getOrCreateTrustedCellInfo(monitor.trustKey(homeCell)!!).seenCount = 40
+        clock += day
         assertTrue(monitor.isCellTrusted(homeCell))
 
         val id = homeCell.cellId!!
@@ -186,6 +220,17 @@ class CellTrustIdentityTest {
         assertFalse("other MNC", monitor.isCellTrusted(cell(id, mnc = "57")))
         assertFalse("other radio type", monitor.isCellTrusted(cell(id, tac = null, lac = 4100, networkType = gsm)))
         assertNull(monitor.trustedInfoFor(cell(id, tac = 4999)))
+    }
+
+    @Test
+    fun `fake cell with the whole announced identity of a trusted cell but another PCI or channel is not trusted`() {
+        val real = { cell(7_001_001L, pci = 101, arfcn = 1850) }
+        monitor.getOrCreateTrustedCellInfo(monitor.trustKey(real())!!).seenCount = 40
+        clock += day
+        assertTrue(monitor.isCellTrusted(real()))
+        assertFalse("other PCI", monitor.isCellTrusted(cell(7_001_001L, pci = 77, arfcn = 1850)))
+        assertFalse("other channel", monitor.isCellTrusted(cell(7_001_001L, pci = 101, arfcn = 3350)))
+        assertFalse("PCI / channel not reported", monitor.isCellTrusted(cell(7_001_001L)))
     }
 
     @Test
@@ -218,11 +263,43 @@ class CellTrustIdentityTest {
 
         runBlocking { monitor.loadBaselineFromDatabase() }
 
+        clock += day
         assertFalse(monitor.isCellTrusted(homeCell))
         assertFalse(monitor.trustedCells.containsKey(id.toString()))
         assertEquals(9, seenCount(otherCell))
         assertTrue(monitor.isCellTrusted(otherCell))
-        coVerify(exactly = 1) { dao.deleteTrustedCellsWithoutKeyPrefix(CellTrust.KEY_PREFIX) }
+        coVerify(exactly = 1) { dao.deleteTrustedCellsWithoutKeyPrefix(CellTrust.KEY_FAMILY_PREFIX) }
+    }
+
+    @Test
+    fun `row of the previous key format is adopted by the first sighting and bound to its PCI and channel`() {
+        val legacyKey = CellTrust.legacyKey("734", "56", null, 4100, 7_001_001L, lte)!!
+        coEvery { dao.getAllTrustedCellsSnapshot() } returns listOf(
+            TrustedCellEntity(legacyKey, 12, 1_000L, 2_000L, "not json", null, "LTE")
+        )
+        monitor.ephemeralModeEnabled = false
+        runBlocking { monitor.loadBaselineFromDatabase() }
+        clock += day
+        val real = { cell(7_001_001L, pci = 101, arfcn = 1850) }
+        assertFalse("not trusted before it is seen again", monitor.isCellTrusted(real()))
+
+        // (org.json is a stub in unit tests; the adopted record is written back)
+        mockkConstructor(JSONArray::class)
+        try {
+            every { anyConstructed<JSONArray>().toString() } returns "[]"
+            visit(real)
+            awaitPersistence()
+        } finally {
+            unmockkConstructor(JSONArray::class)
+        }
+
+        assertTrue(monitor.isCellTrusted(real()))
+        assertTrue(seenCount(real()) >= 12)
+        // Adopted once: the same announced identity with another PCI starts from nothing
+        assertFalse(monitor.isCellTrusted(cell(7_001_001L, pci = 77, arfcn = 1850)))
+        assertNull(monitor.trustedInfoFor(cell(7_001_001L, pci = 77, arfcn = 1850)))
+        coVerify(exactly = 1) { dao.deleteTrustedCell(legacyKey) }
+        coVerify(exactly = 0) { dao.deleteTrustedCellsWithoutKeyPrefix(any()) }
     }
 
     @Test

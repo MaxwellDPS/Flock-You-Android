@@ -153,11 +153,11 @@ private fun CellularWidget(data: EnrichedDetectorData.Cellular) {
             }
         )
 
-        // Encryption chain
+        // Radio generation chain
         if (analysis.encryptionDowngradeChain.isNotEmpty()) {
             MetricRow(
                 icon = Icons.Default.Lock,
-                label = "Encryption Chain",
+                label = "Generation Chain",
                 value = analysis.encryptionDowngradeChain.joinToString(" -> "),
                 color = if (analysis.encryptionDowngraded) FlockTheme.colors.statusError else FlockTheme.colors.statusActive
             )

@@ -72,23 +72,23 @@ private fun cellularGroups(data: EnrichedDetectorData.Cellular): List<TechGroup>
             listOf(scoreGauge("IMSI catcher score", a.imsiCatcherScore, TechBands.risk))
         ),
         TechGroup(
-            "Encryption",
+            "Radio generation",
             listOf(
                 TechBlock.Chain(
-                    "Encryption chain",
+                    "Generation chain",
                     a.encryptionDowngradeChain,
                     if (a.encryptionDowngraded) TechTone.HIGH else TechTone.NEUTRAL
                 ),
                 TechBlock.Stats(
                     listOf(
-                        TechStat("Current encryption", a.currentEncryption.displayName, if (a.encryptionDowngraded) TechTone.HIGH else TechTone.NEUTRAL),
-                        TechStat("Previous encryption", v(a.previousEncryption?.displayName)),
+                        TechStat("Radio generation", a.currentEncryption.displayName, if (a.encryptionDowngraded) TechTone.HIGH else TechTone.NEUTRAL),
+                        TechStat("Previous radio generation", v(a.previousEncryption?.displayName)),
                         TechStat("Network generation change", v(a.networkGenerationChange))
                     )
                 ),
                 TechBlock.Flags(
                     listOf(
-                        bad("Encryption downgraded", a.encryptionDowngraded),
+                        bad("Generation downgraded", a.encryptionDowngraded),
                         bad("Downgrade with signal spike", a.downgradeWithSignalSpike),
                         bad("Downgrade with new tower", a.downgradeWithNewTower)
                     )

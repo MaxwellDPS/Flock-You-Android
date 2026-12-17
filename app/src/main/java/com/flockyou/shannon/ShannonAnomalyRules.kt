@@ -187,7 +187,7 @@ class ShannonAnomalyRules(
             anomaly(
                 event, ShannonAnomalyType.FORCED_2G, ShannonSeverity.HIGH, 0.85f,
                 "Forced redirect from ${event.sourceRat} to 2G (GSM). " +
-                    "2G has weaker encryption and is easier to intercept.",
+                    "On 2G the phone cannot verify the tower and encryption is weak or can be switched off.",
                 details
             )
         }
@@ -211,8 +211,15 @@ class ShannonAnomalyRules(
             event.cipherAlgorithm.isNullCipher -> anomaly(
                 event, ShannonAnomalyType.NULL_CIPHER, ShannonSeverity.CRITICAL, 1.0f,
                 "Null cipher ${event.cipherAlgorithm.displayName} negotiated via ${event.authType.displayName}" +
-                    (if (radioLink) " $where. " else ". ") +
-                    "All traffic is unencrypted and can be intercepted.",
+                    // Say which layer was measured. Severity is unchanged: a null cipher at
+                    // either layer is not something a phone should be asked to accept.
+                    (if (radioLink) {
+                        " $where. Calls, data and signalling on this radio link are unencrypted and can be intercepted."
+                    } else {
+                        " at the NAS layer. Signalling between phone and core network (including SMS " +
+                            "carried over signalling) is unencrypted. The radio-link cipher for calls and " +
+                            "data is negotiated separately and is not shown by this message."
+                    }),
                 details
             )
             integrity == IntegrityAlgorithm.EIA0 || integrity == IntegrityAlgorithm.NIA0 -> anomaly(

@@ -120,8 +120,8 @@ internal fun CellularMonitor.feedRadioWatch(snapshot: CellSnapshot) {
             signalDbm = snapshot.signalStrength,
             neighbourCount = snapshot.neighbourCount,
             timingAdvance = snapshot.timingAdvance,
-            // Same test as the analysis ("trusted" from 5 sightings, CellTrust)
-            cellTrusted = CellTrust.isTrusted(trustedInfoFor(snapshot)?.seenCount, trustedCellThreshold)
+            // Same test as the analysis (CellTrust: counted sightings spread over time)
+            cellTrusted = isTrustedInfo(trustedInfoFor(snapshot))
         )
     )
     // Release builds strip Log.d/i; these are what a tester needs, so Log.w. No cell

@@ -52,6 +52,30 @@ internal fun CellularMonitor.persistTrustedCell(cellId: String, info: TrustedCel
     }
 }
 
+/** Remove one trusted-cell row (a pruned record, or a row adopted under the current key). */
+internal fun CellularMonitor.deletePersistedTrustedCell(key: String) {
+    if (!persistenceAllowed) return
+    persistenceScope.launch {
+        try {
+            cellularDao.deleteTrustedCell(key)
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to delete trusted cell", e)
+        }
+    }
+}
+
+/** Remove one seen-tower row (pruned from the bounded table). */
+internal fun CellularMonitor.deletePersistedSeenCellTower(cellId: String) {
+    if (!persistenceAllowed) return
+    persistenceScope.launch {
+        try {
+            cellularDao.deleteSeenCellTower(cellId)
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to delete seen cell tower", e)
+        }
+    }
+}
+
 /**
  * Save a cellular event to the database.
  */
@@ -234,11 +258,17 @@ internal suspend fun CellularMonitor.loadBaselineFromDatabase() {
     // Rows written before trust was keyed by the full cell identity hold a bare cell ID. They
     // cannot say which PLMN / area / radio type was trusted, so they grant nothing: skipped
     // here and removed from the table.
-    val (trustedEntities, legacyEntities) = cellularDao.getAllTrustedCellsSnapshot()
-        .partition { CellTrust.isCurrentKey(it.cellId) }
+    // Rows of the previous key format (no PCI / channel number) are kept aside and adopted
+    // by the first sighting of their cell (CellularMonitorTrust.kt).
+    val allTrusted = cellularDao.getAllTrustedCellsSnapshot()
+    val trustedEntities = allTrusted.filter { CellTrust.isCurrentKey(it.cellId) }
+    allTrusted.filter { CellTrust.isLegacyKey(it.cellId) }.forEach { entity ->
+        legacyTrustedCells.putIfAbsent(entity.cellId, entityToTrustedCellInfo(entity))
+    }
+    val legacyEntities = allTrusted.filter { !it.cellId.startsWith(CellTrust.KEY_FAMILY_PREFIX) }
     if (legacyEntities.isNotEmpty() && persistenceAllowed) {
         try {
-            cellularDao.deleteTrustedCellsWithoutKeyPrefix(CellTrust.KEY_PREFIX)
+            cellularDao.deleteTrustedCellsWithoutKeyPrefix(CellTrust.KEY_FAMILY_PREFIX)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

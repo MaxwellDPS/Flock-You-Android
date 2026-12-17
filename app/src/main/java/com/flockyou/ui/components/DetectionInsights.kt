@@ -178,7 +178,7 @@ private fun getMediumThreatSummary(detection: Detection): String {
         DetectionMethod.WIFI_SECURITY_DOWNGRADE -> "Your WiFi network name came back with weaker or no encryption."
         DetectionMethod.WIFI_FOLLOWING -> "This network has appeared at multiple locations you've visited."
         DetectionMethod.TRACKER_FOLLOWING -> "Bluetooth tracker detected multiple times - may be following you."
-        DetectionMethod.CELL_ENCRYPTION_DOWNGRADE -> "Your phone was forced to weaker encryption - potential interception."
+        DetectionMethod.CELL_ENCRYPTION_DOWNGRADE -> "Your phone dropped to 2G (cipher unknown) - 2G calls and SMS can be intercepted."
         else -> "${detection.deviceType.displayName} - monitoring capabilities unconfirmed."
     }
 }

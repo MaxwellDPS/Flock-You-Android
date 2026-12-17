@@ -41,10 +41,11 @@ Consider these FP indicators when analyzing. If FP likelihood > 50%, lean toward
 
 === IMSI CATCHER ANALYSIS ===
 IMSI Catcher Likelihood: ${analysis.imsiCatcherScore}%
-Encryption Chain: ${analysis.encryptionDowngradeChain.joinToString(" -> ")}
-Current Encryption: ${analysis.currentEncryption.displayName}
-Encryption Downgraded: ${if (analysis.encryptionDowngraded) "YES - from ${analysis.previousEncryption?.displayName}" else "No"}
-${analysis.vulnerabilityNote?.let { "Warning: $it" } ?: ""}
+Radio Generation Chain: ${analysis.encryptionDowngradeChain.joinToString(" -> ")}
+Current Radio Generation: ${analysis.currentEncryption.displayName}
+Generation Downgraded: ${if (analysis.encryptionDowngraded) "YES - from ${analysis.previousEncryption?.displayName}" else "No"}
+Cipher In Use: not measured (the app can only see the radio generation, never the cipher)
+${analysis.vulnerabilityNote?.let { "Note: $it" } ?: ""}
 
 === MOVEMENT CONTEXT ===
 Movement Type: ${analysis.movementType.displayName}

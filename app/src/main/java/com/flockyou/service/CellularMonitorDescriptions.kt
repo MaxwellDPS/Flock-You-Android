@@ -13,35 +13,9 @@ import kotlinx.coroutines.*
 
 // Description and naming helpers of CellularMonitor.
 
-@Suppress("DEPRECATION")
-internal fun CellularMonitor.getNetworkGeneration(networkType: Int): Int {
-    return when (networkType) {
-        TelephonyManager.NETWORK_TYPE_GPRS,
-        TelephonyManager.NETWORK_TYPE_EDGE,
-        TelephonyManager.NETWORK_TYPE_CDMA,
-        TelephonyManager.NETWORK_TYPE_1xRTT,
-        TelephonyManager.NETWORK_TYPE_IDEN,
-        TelephonyManager.NETWORK_TYPE_GSM -> 2
-        
-        TelephonyManager.NETWORK_TYPE_UMTS,
-        TelephonyManager.NETWORK_TYPE_EVDO_0,
-        TelephonyManager.NETWORK_TYPE_EVDO_A,
-        TelephonyManager.NETWORK_TYPE_HSDPA,
-        TelephonyManager.NETWORK_TYPE_HSUPA,
-        TelephonyManager.NETWORK_TYPE_HSPA,
-        TelephonyManager.NETWORK_TYPE_EVDO_B,
-        TelephonyManager.NETWORK_TYPE_EHRPD,
-        TelephonyManager.NETWORK_TYPE_HSPAP,
-        TelephonyManager.NETWORK_TYPE_TD_SCDMA -> 3
-        
-        TelephonyManager.NETWORK_TYPE_LTE,
-        TelephonyManager.NETWORK_TYPE_IWLAN -> 4
-        
-        TelephonyManager.NETWORK_TYPE_NR -> 5
-        
-        else -> 0
-    }
-}
+/** Radio generation (2-5) of a TelephonyManager network type; 0 when it is not known. */
+internal fun CellularMonitor.getNetworkGeneration(networkType: Int): Int =
+    CellularScoring.generation(networkType)
 
 @Suppress("DEPRECATION")
 internal fun CellularMonitor.getNetworkTypeName(networkType: Int): String {
@@ -158,6 +132,7 @@ private fun CellularMonitor.getRecommendationsForScore(imsiScore: Int): String {
     return when {
         imsiScore >= 90 -> """
             |IMMEDIATE ACTIONS RECOMMENDED:
+            |  0. If this was a downgrade to 2G: switch off "Allow 2G" in the SIM / mobile network settings (Android 12+)
             |  1. Enable airplane mode to disconnect from cellular network
             |  2. Use only WiFi with a VPN for communications
             |  3. Leave the area if possible
@@ -167,6 +142,7 @@ private fun CellularMonitor.getRecommendationsForScore(imsiScore: Int): String {
 
         imsiScore >= 70 -> """
             |HIGH THREAT - TAKE PRECAUTIONS:
+            |  0. If this was a downgrade to 2G: switch off "Allow 2G" in the SIM / mobile network settings (Android 12+)
             |  1. Avoid making sensitive phone calls or sending SMS
             |  2. Use end-to-end encrypted messaging apps (Signal, WhatsApp)
             |  3. Consider enabling airplane mode if you need to discuss sensitive topics
@@ -211,10 +187,10 @@ internal fun CellularMonitor.buildCellularTechnicalDetails(
     // IMSI Catcher likelihood
     parts.add("IMSI Catcher Likelihood: ${analysis.imsiCatcherScore}%")
 
-    // Encryption details
-    parts.add("Encryption: ${analysis.currentEncryption.displayName}")
+    // Radio generation. The cipher is not readable by the app, so none is named.
+    parts.add("Radio generation: ${analysis.currentEncryption.displayName}")
     if (analysis.encryptionDowngraded && analysis.previousEncryption != null) {
-        parts.add("Downgrade: ${analysis.previousEncryption.displayName} → ${analysis.currentEncryption.displayName}")
+        parts.add("Generation downgrade: ${analysis.previousEncryption.displayName} → ${analysis.currentEncryption.displayName}")
     }
     analysis.vulnerabilityNote?.let { parts.add("⚠️ $it") }
 
@@ -236,7 +212,7 @@ internal fun CellularMonitor.buildCellularTechnicalDetails(
     // Network context
     analysis.networkGenerationChange?.let { parts.add("Network change: $it") }
     if (analysis.lacTacChanged) parts.add("⚠️ LAC/TAC changed without cell change")
-    if (analysis.operatorChanged) parts.add("⚠️ Operator changed")
+    if (analysis.operatorChanged) parts.add("⚠️ Network (MCC-MNC) changed")
     if (analysis.isRoaming) parts.add("Currently roaming")
 
     // Signal
@@ -247,7 +223,7 @@ internal fun CellularMonitor.buildCellularTechnicalDetails(
 
     // Downgrade chain
     if (analysis.encryptionDowngradeChain.size > 1) {
-        parts.add("Recent network chain: ${analysis.encryptionDowngradeChain.joinToString(" → ")}")
+        parts.add("Recent generation chain: ${analysis.encryptionDowngradeChain.joinToString(" → ")}")
     }
 
     return parts.joinToString("\n")
@@ -262,7 +238,7 @@ internal fun CellularMonitor.buildCellularContributingFactors(
     val factors = mutableListOf<String>()
 
     if (analysis.encryptionDowngraded) {
-        factors.add("Encryption downgraded to ${analysis.currentEncryption.displayName}")
+        factors.add("Radio generation downgraded to ${analysis.currentEncryption.displayName}")
     }
 
     if (analysis.downgradeWithSignalSpike) {
@@ -294,7 +270,7 @@ internal fun CellularMonitor.buildCellularContributingFactors(
     }
 
     if (analysis.operatorChanged) {
-        factors.add("Carrier/operator changed unexpectedly")
+        factors.add("Network (MCC-MNC) changed")
     }
 
     if (analysis.signalSpikeDetected) {
@@ -302,13 +278,13 @@ internal fun CellularMonitor.buildCellularContributingFactors(
     }
 
     analysis.vulnerabilityNote?.let {
-        factors.add("Vulnerability: $it")
+        factors.add("Note: $it")
     }
 
-    // IMSI catcher chain detection
+    // Recent generation chain ending in a downgrade to 2G
     val chain = analysis.encryptionDowngradeChain
-    if (chain.size >= 3 && chain.last() == "2G") {
-        factors.add("Progressive downgrade pattern detected: ${chain.joinToString(" → ")}")
+    if (chain.size >= 3 && CellularScoring.chainEndsInDowngradeTo2g(chain)) {
+        factors.add("Recent generation chain ends on 2G: ${chain.joinToString(" → ")}")
     }
 
     if (analysis.imsiCatcherScore >= 70) {

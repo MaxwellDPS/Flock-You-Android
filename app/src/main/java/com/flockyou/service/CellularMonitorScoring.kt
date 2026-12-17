@@ -6,14 +6,8 @@ import com.flockyou.data.model.*
 import com.flockyou.data.repository.*
 import com.flockyou.service.CellularMonitor.CellSnapshot
 import com.flockyou.service.CellularMonitor.CellularAnomalyAnalysis
-import com.flockyou.service.CellularMonitor.Companion.KNOWN_US_MNC_CODES_310
-import com.flockyou.service.CellularMonitor.Companion.KNOWN_US_MNC_CODES_311
 import com.flockyou.service.CellularMonitor.Companion.MIN_SPEED_SAMPLE_INTERVAL_MS
 import com.flockyou.service.CellularMonitor.Companion.SIGNAL_SPIKE_TIME_WINDOW
-import com.flockyou.service.CellularMonitor.Companion.SUSPICIOUSLY_STRONG_SIGNAL_DBM
-import com.flockyou.service.CellularMonitor.Companion.SUSPICIOUS_LAC_VALUES
-import com.flockyou.service.CellularMonitor.Companion.SUSPICIOUS_TAC_VALUES
-import com.flockyou.service.CellularMonitor.Companion.isSuspiciousCellIdPattern
 import com.flockyou.service.CellularMonitor.EncryptionStrength
 import com.flockyou.service.CellularMonitor.MovementType
 import kotlinx.coroutines.*
@@ -54,34 +48,13 @@ private fun CellularMonitor.inferMovementType(speedKmh: Double): MovementType {
     }
 }
 
-/**
- * Get encryption strength for a network generation
- */
-private fun CellularMonitor.getEncryptionStrength(networkType: Int): EncryptionStrength {
-    val gen = getNetworkGeneration(networkType)
-    return when (gen) {
-        5, 4 -> EncryptionStrength.STRONG
-        3 -> EncryptionStrength.MODERATE
-        2 -> EncryptionStrength.WEAK // Could be NONE depending on A5/0 vs A5/1
-        else -> EncryptionStrength.NONE
-    }
-}
+private fun CellularMonitor.getNetworkGenerationName(networkType: Int): String =
+    CellularScoring.generationName(getNetworkGeneration(networkType))
 
 /**
- * Get a human-readable network generation name
- */
-private fun CellularMonitor.getNetworkGenerationName(networkType: Int): String {
-    return when (getNetworkGeneration(networkType)) {
-        5 -> "5G"
-        4 -> "4G"
-        3 -> "3G"
-        2 -> "2G"
-        else -> "Unknown"
-    }
-}
-
-/**
- * Track the encryption downgrade chain over time
+ * Track the recent radio-generation chain. Entries older than five minutes are dropped,
+ * except the newest one: it is the generation the phone was on before the current step, and
+ * without it a downgrade after a quiet spell had no "before" and scored as no downgrade.
  */
 private fun CellularMonitor.trackDowngradeChain(networkType: Int) {
     val genName = getNetworkGenerationName(networkType)
@@ -89,7 +62,8 @@ private fun CellularMonitor.trackDowngradeChain(networkType: Int) {
 
     // Remove old entries (older than 5 minutes)
     val cutoff = now - 300_000
-    downgradeHistory.removeAll { it.first < cutoff }
+    val newest = downgradeHistory.lastOrNull()
+    downgradeHistory.removeAll { it.first < cutoff && it !== newest }
 
     // Add current
     if (downgradeHistory.isEmpty() || downgradeHistory.last().second != genName) {
@@ -108,184 +82,13 @@ private fun CellularMonitor.getRecentDowngradeChain(): List<String> {
 }
 
 /**
- * Check if there's an IMSI catcher signature in the downgrade pattern.
- * Returns score 0-100 based on real-world IMSI catcher characteristics.
- *
- * SCORING METHODOLOGY (based on documented IMSI catcher behavior):
- *
- * HIGH VALUE INDICATORS (20-30 points each):
- * - Progressive downgrade to 2G (classic StingRay behavior)
- * - Suspicious LAC/TAC values (LAC 1-10 is StingRay signature)
- * - Test network MCC-MNC codes
- * - Suspiciously strong signal (DRTbox characteristic)
- *
- * MEDIUM VALUE INDICATORS (10-20 points each):
- * - Encryption downgrade with signal spike
- * - Unknown tower while stationary
- * - Suspicious cell ID patterns
- * - Unknown carrier MNC for the region
- *
- * LOW VALUE INDICATORS (5-10 points each):
- * - Single stationary cell change
- * - Low cell trust score
- * - Recent network generation change
- */
-private fun CellularMonitor.calculateImsiCatcherScore(
-    analysis: CellularAnomalyAnalysis
-): Int {
-    var score = 0
-    val reasons = mutableListOf<String>()
-
-    // ==================== HIGH VALUE INDICATORS ====================
-
-    // Downgrade chain analysis - progressive downgrade is highly suspicious
-    // This is the PRIMARY method used by StingRay to enable interception
-    val chain = analysis.encryptionDowngradeChain
-    if (chain.size >= 2) {
-        val hasProgressiveDowngrade = chain.zipWithNext().all { (prev, curr) ->
-            val prevGen = when (prev) { "5G" -> 5; "4G" -> 4; "3G" -> 3; "2G" -> 2; else -> 0 }
-            val currGen = when (curr) { "5G" -> 5; "4G" -> 4; "3G" -> 3; "2G" -> 2; else -> 0 }
-            currGen < prevGen || currGen == prevGen
-        }
-        if (hasProgressiveDowngrade && chain.last() == "2G") {
-            score += 30 // Clear downgrade pattern ending in 2G - CLASSIC STINGRAY
-            reasons.add("Progressive downgrade to 2G (StingRay signature)")
-        }
-    }
-
-    // Ended on 2G - this is where interception happens
-    // 2G has no mutual authentication, allowing MITM attacks
-    if (analysis.currentEncryption == EncryptionStrength.WEAK ||
-        analysis.currentEncryption == EncryptionStrength.NONE) {
-        score += 25
-        reasons.add("Currently on 2G with weak/no encryption")
-    }
-
-    // Suspiciously strong signal - characteristic of DRTbox (airplane-mounted)
-    // and close-proximity ground-based IMSI catchers
-    if (analysis.currentSignalDbm >= SUSPICIOUSLY_STRONG_SIGNAL_DBM) {
-        score += 20
-        reasons.add("Suspiciously strong signal (${analysis.currentSignalDbm} dBm) - possible close IMSI catcher")
-    }
-
-    // ==================== MEDIUM VALUE INDICATORS ====================
-
-    // Downgrade with signal spike - classic IMSI catcher behavior
-    // The fake tower broadcasts stronger to attract phones
-    if (analysis.downgradeWithSignalSpike) {
-        score += 20
-        reasons.add("Encryption downgrade coincided with signal spike")
-    }
-
-    // Downgrade with new/unknown tower
-    if (analysis.downgradeWithNewTower) {
-        score += 15
-        reasons.add("Downgrade to unknown cell tower")
-    }
-
-    // Impossible movement (potential spoofing or mobile IMSI catcher)
-    if (analysis.impossibleSpeed) {
-        score += 15
-        reasons.add("Impossible movement speed detected")
-    }
-
-    // User was stationary - cell changes are more suspicious when not moving
-    // Only when a fresh location fix backs it up; no GPS is not the same as not moving
-    if (analysis.movementType == MovementType.STATIONARY && analysis.movementKnown) {
-        score += 10
-        reasons.add("Cell changed while stationary")
-    }
-
-    // Low cell trust - unknown towers are more suspicious
-    if (analysis.cellTrustScore < 30) {
-        score += 10
-        reasons.add("Unknown/untrusted cell tower")
-    }
-
-    // ==================== LOW VALUE INDICATORS ====================
-
-    // Rapid network generation changes
-    if (analysis.networkGenerationChange != null) {
-        score += 5
-    }
-
-    // LAC/TAC changed without cell change (unusual network behavior)
-    if (analysis.lacTacChanged) {
-        score += 10
-        reasons.add("LAC/TAC changed without cell change")
-    }
-
-    // Operator changed (could indicate spoofing)
-    if (analysis.operatorChanged) {
-        score += 10
-        reasons.add("Carrier identifier changed")
-    }
-
-    return score.coerceIn(0, 100)
-}
-
-/**
- * Enhanced IMSI catcher score calculation that includes cell snapshot data.
- * This version can check LAC values, cell ID patterns, and MCC-MNC validity.
- */
-private fun CellularMonitor.calculateEnhancedImsiScore(
-    analysis: CellularAnomalyAnalysis,
-    current: CellSnapshot,
-    previous: CellSnapshot?
-): Pair<Int, List<String>> {
-    var score = calculateImsiCatcherScore(analysis)
-    val reasons = mutableListOf<String>()
-
-    // Check for suspicious LAC values (StingRay often uses LAC 1-10)
-    current.lac?.let { lac ->
-        if (lac in SUSPICIOUS_LAC_VALUES) {
-            score += 25
-            reasons.add("Suspicious LAC value ($lac) - common in StingRay devices")
-        }
-    }
-
-    // Check for suspicious TAC values (LTE equivalent)
-    current.tac?.let { tac ->
-        if (tac in SUSPICIOUS_TAC_VALUES) {
-            score += 20
-            reasons.add("Suspicious TAC value ($tac) - common in IMSI catchers")
-        }
-    }
-
-    // Check for suspicious cell ID patterns
-    if (isSuspiciousCellIdPattern(current.cellId)) {
-        score += 15
-        reasons.add("Suspicious cell ID pattern (${current.cellId}) - test/sequential number")
-    }
-
-    // Check for unknown MNC in known MCC region (potential fake network)
-    val mcc = current.mcc
-    val mnc = current.mnc
-    if (mcc == "310" && mnc != null && mnc !in KNOWN_US_MNC_CODES_310) {
-        score += 20
-        reasons.add("Unknown carrier code MCC-MNC: 310-$mnc (not a recognized US carrier)")
-    } else if (mcc == "311" && mnc != null && mnc !in KNOWN_US_MNC_CODES_311) {
-        score += 20
-        reasons.add("Unknown carrier code MCC-MNC: 311-$mnc (not a recognized US carrier)")
-    }
-
-    // Check for suspiciously strong signal with unknown tower
-    if (current.signalStrength >= SUSPICIOUSLY_STRONG_SIGNAL_DBM && analysis.cellTrustScore < 30) {
-        score += 15
-        reasons.add("Very strong signal (${current.signalStrength} dBm) from unknown tower")
-    }
-
-    return Pair(score.coerceIn(0, 100), reasons)
-}
-
-/**
  * Count trusted cells near a location
  */
 private fun CellularMonitor.countNearbyTrustedCells(lat: Double?, lon: Double?): Int {
     if (lat == null || lon == null) return 0
 
     return trustedCells.values.count { cell ->
-        cell.seenCount >= trustedCellThreshold &&
+        isTrustedInfo(cell) &&
         cell.locations.any { (cellLat, cellLon) ->
             val distance = haversineDistanceMeters(lat, lon, cellLat, cellLon)
             distance < 500 // Within 500 meters
@@ -313,7 +116,7 @@ internal fun CellularMonitor.buildCellularAnalysis(
     current: CellSnapshot,
     previous: CellSnapshot?
 ): CellularAnomalyAnalysis {
-    val now = System.currentTimeMillis()
+    val now = wallClock()
 
     // Movement analysis using Haversine
     var distanceMeters = 0.0
@@ -356,24 +159,32 @@ internal fun CellularMonitor.buildCellularAnalysis(
     val movementType = inferMovementType(speedKmh)
     val impossibleSpeed = movementType == MovementType.IMPOSSIBLE
 
-    // Encryption analysis
-    val currentEncryption = getEncryptionStrength(current.networkType)
-    val previousEncryption = previous?.let { getEncryptionStrength(it.networkType) }
-    val encryptionDowngraded = previousEncryption != null &&
-        currentEncryption.ordinal > previousEncryption.ordinal
+    // Radio generation analysis. "Encryption" here is what the generation implies; the
+    // cipher itself is not readable by the app. An unknown radio type is never a downgrade.
+    val currentEncryption = CellularScoring.radioSecurity(current.networkType)
+    val previousEncryption = previous?.let { CellularScoring.radioSecurity(it.networkType) }
+    val encryptionDowngraded = previous != null &&
+        CellularScoring.isGenerationDowngrade(previous.networkType, current.networkType)
 
     // Track and get downgrade chain
     trackDowngradeChain(current.networkType)
     val chain = getRecentDowngradeChain()
 
-    // Signal analysis
-    val signalDelta = previous?.let { current.signalStrength - it.signalStrength } ?: 0
+    // Signal analysis. Only levels of the same kind are compared (CellularScoring
+    // .comparableSignalDelta): across technologies the delta is 0 and never a spike. A fake
+    // cell that is simply very strong is still caught by the absolute strong-signal terms of
+    // the IMSI score, which do not depend on the previous cell.
+    val signalDelta = previous?.let {
+        CellularScoring.comparableSignalDelta(
+            it.networkType, it.signalStrength, current.networkType, current.signalStrength
+        )
+    } ?: 0
     val signalSpiked = signalDelta > signalSpikeThresholdDbm &&
         timeBetweenMs < SIGNAL_SPIKE_TIME_WINDOW
 
     // Cell trust analysis
     val trustedInfo = trustedInfoFor(current)
-    val cellTrustScore = CellTrust.score(trustedInfo?.seenCount, trustedCellThreshold)
+    val cellTrustScore = trustScoreOf(trustedInfo)
     val cellSeenCount = trustedInfo?.seenCount ?: 0
     val cellAgeSeconds = trustedInfo?.let { (now - it.firstSeen) / 1000 } ?: 0
 
@@ -387,16 +198,14 @@ internal fun CellularMonitor.buildCellularAnalysis(
     } else null
 
     val lacTacChanged = hasLacTacAnomaly(previous ?: current, current)
-    val currentOperator = telephonyManager.networkOperatorName
-    val operatorChanged = lastOperator != null && lastOperator != currentOperator
-    lastOperator = currentOperator
+    // The network (MCC+MNC) changed; the operator name is not compared (CellularScoring.plmnChanged)
+    val operatorChanged = CellularScoring.plmnChanged(previous, current)
 
-    // Vulnerability note
+    // Vulnerability note: what being on this generation means, not a measured cipher
     val vulnerabilityNote = when (currentEncryption) {
-        EncryptionStrength.NONE -> "WARNING: No encryption - all communications are in plaintext"
-        EncryptionStrength.WEAK -> "A5/1 cipher can be cracked in real-time with commodity hardware"
-        EncryptionStrength.MODERATE -> "KASUMI cipher has known weaknesses but requires significant resources"
-        EncryptionStrength.STRONG -> null
+        EncryptionStrength.WEAK, EncryptionStrength.NONE ->
+            "On 2G the phone cannot verify the tower, and 2G encryption is weak or can be switched off by the network. Which cipher is in use is not visible to the app"
+        EncryptionStrength.MODERATE, EncryptionStrength.STRONG, EncryptionStrength.UNKNOWN -> null
     }
 
     // Build initial analysis to calculate IMSI score
@@ -430,9 +239,6 @@ internal fun CellularMonitor.buildCellularAnalysis(
         movementKnown = movementKnown
     )
 
-    // Calculate IMSI catcher score, including the snapshot-level checks
-    // (suspicious LAC/TAC, cell ID patterns, unknown carrier codes)
-    val (imsiScore, _) = calculateEnhancedImsiScore(prelimAnalysis, current, previous)
-
-    return prelimAnalysis.copy(imsiCatcherScore = imsiScore)
+    // IMSI catcher score, including the snapshot-level checks (suspicious LAC/TAC, cell ID patterns)
+    return prelimAnalysis.copy(imsiCatcherScore = CellularScoring.imsiScore(prelimAnalysis, current))
 }

@@ -636,7 +636,21 @@ class TestModeOrchestrator @Inject constructor(
                 id = UUID.randomUUID().toString(),
                 timestamp = anomaly.timestamp,
                 protocol = DetectionProtocol.CELLULAR,
-                detectionMethod = DetectionMethod.CELL_ENCRYPTION_DOWNGRADE,
+                // Each mock anomaly keeps its own method; they used to be stored as a
+                // downgrade whatever they were. Test mode writes detections directly and does
+                // not run CellularMonitor / CellularDetectionHandler (see TestModeClassifier).
+                detectionMethod = when (anomaly.type) {
+                    CellularAnomalyType.ENCRYPTION_DOWNGRADE,
+                    CellularAnomalyType.PROTOCOL_DOWNGRADE -> DetectionMethod.CELL_ENCRYPTION_DOWNGRADE
+                    CellularAnomalyType.FAKE_BASE_STATION,
+                    CellularAnomalyType.IMSI_CATCHER_SUSPECTED -> DetectionMethod.CELL_SUSPICIOUS_NETWORK
+                    CellularAnomalyType.SIGNAL_TOO_STRONG -> DetectionMethod.CELL_SIGNAL_ANOMALY
+                    CellularAnomalyType.UNUSUAL_LAC -> DetectionMethod.CELL_LAC_TAC_ANOMALY
+                    CellularAnomalyType.UNEXPECTED_TOWER_CHANGE,
+                    CellularAnomalyType.CELL_BROADCAST_DISABLED,
+                    CellularAnomalyType.SILENT_SMS,
+                    CellularAnomalyType.UNKNOWN -> DetectionMethod.CELL_TOWER_CHANGE
+                },
                 deviceType = com.flockyou.data.model.DeviceType.STINGRAY_IMSI,
                 deviceName = "Cell ${anomaly.cellId}",
                 macAddress = null,

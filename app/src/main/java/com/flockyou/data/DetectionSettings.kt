@@ -40,15 +40,18 @@ internal fun resolveAdvancedMode(
  * cellular ROAMING_ANOMALY, GNSS CONSTELLATION_CROSSCHECK and POSITION_JUMP, ultrasonic
  * TV_ATTRIBUTION and LOCATION_VERIFICATION. Stored lists that still name them load fine
  * (PatternStateCodec ignores unknown names).
+ *
+ * Cellular CELL_ID_CHANGE ("logs all cell tower changes", default off) was removed too: no
+ * such logging existed, and what it really did was switch off the stationary cell change and
+ * impossible-speed rules, which are now part of UNKNOWN_CELL_TOWER (default on).
  */
 enum class CellularPattern(val displayName: String, val description: String, val defaultEnabled: Boolean = true) {
-    ENCRYPTION_DOWNGRADE("Encryption Downgrade", "Detects forced downgrade from 4G/5G to 2G", true),
+    ENCRYPTION_DOWNGRADE("Downgrade to 2G", "Phone dropped from 3G/4G/5G to 2G. The cipher in use is not readable by the app", true),
     SUSPICIOUS_NETWORK_ID("Suspicious Network ID", "Detects test/invalid MCC/MNC codes", true),
     RAPID_CELL_SWITCHING("Rapid Cell Switching", "Detects abnormal cell tower handoff rates", true),
     SIGNAL_SPIKE("Signal Spike", "Detects sudden signal strength changes", true),
     LAC_TAC_ANOMALY("LAC/TAC Anomaly", "Detects location area changes without cell change", true),
-    UNKNOWN_CELL_TOWER("Unknown Cell Tower", "Alerts on connection to untrusted cell towers", true),
-    CELL_ID_CHANGE("Cell ID Change", "Logs all cell tower changes", false),
+    UNKNOWN_CELL_TOWER("Unknown Cell Tower", "Untrusted cell: unknown where the area is known, reached without moving, or faster than you could have travelled", true),
     NEIGHBOUR_LIST_COLLAPSE("Neighbour Cells Disappeared", "Phone normally sees nearby cells but now reports none while its cell is strong. Weak hint; can be normal next to a tower or indoors", true),
     TIMING_ADVANCE_NEAR_ZERO("Cell Unusually Close", "Strong 4G cell this phone does not know reports a distance near zero. Weak hint; can be normal indoors or with a small cell nearby", true),
     // Shannon SDM modem-level patterns (OEM only, requires /dev/umts_dm0 access)

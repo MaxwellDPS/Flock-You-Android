@@ -295,9 +295,9 @@ class EnrichedDataAdvancedTest {
     fun `cellular rows include every 15a field`() {
         val rows = enrichedAdvancedRows(cellular())
         rows.assertHas(
-            "Downgrade with signal spike", "Downgrade with new tower", "Encryption downgraded", "Distance moved",
+            "Downgrade with signal spike", "Downgrade with new tower", "Generation downgraded", "Distance moved",
             "Speed", "Movement type", "Impossible speed", "Time between samples", "In familiar area",
-            "Nearby trusted cells", "Cell age", "Current encryption", "Previous encryption", "Vulnerability note",
+            "Nearby trusted cells", "Cell age", "Radio generation", "Previous radio generation", "Vulnerability note",
             "Network generation change", "LAC/TAC changed", "Operator changed", "Roaming", "Signal delta",
             "Signal spike detected", "Movement known", "Likely normal handoff", "Likely carrier behaviour",
             "Likely edge coverage", "Likely 5G beam steering"
