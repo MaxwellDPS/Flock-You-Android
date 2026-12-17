@@ -180,7 +180,7 @@ object UltrasonicFrameAnalysis {
     /**
      * @param frames the over-threshold peaks of each frame, in capture order; an empty list
      *   is a frame with nothing above the threshold; null is a frame that could not be
-     *   analysed (clipped or all-zero audio): unknown, not silent (see [bridgeUnknownFrames])
+     *   analysed (clipped audio): unknown, not silent (see [bridgeUnknownFrames])
      * @param frameMs duration of one frame
      */
     fun analyze(frames: List<List<FramePeak>?>, frameMs: Double): ScanAnalysis {
@@ -230,14 +230,28 @@ object UltrasonicFrameAnalysis {
         return ScanAnalysis(n, frameMs, signals.sortedBy { it.keyBucketHz })
     }
 
+    // Longest run of unknown frames a carrier is bridged across (about half a second). A
+    // longer overload says nothing about whether the carrier kept going; it stays off there.
+    private const val MAX_BRIDGE_FRAMES = 6
+
     /**
      * A run of frames that could not be analysed (a loud sound clipped the input) says
      * nothing about a carrier. Read as silence it cut a steady tone into pulses or ended a
-     * burst early. A bucket that is on in the known frames on both sides of such a run (or
-     * on the one known side, at an edge of the scan) is taken to stay on through it, with
-     * its neighbouring peak; otherwise the run stays off, as before.
+     * burst early. A bucket is taken to stay on through such a run (with its neighbouring
+     * peak) when, on each side that has known frames, it is a tone in the nearest known
+     * frame and also on in the one before that (where that frame is known). The second
+     * frame keeps the one-frame splatter that a loud edge or an abrupt cut leaves in many
+     * buckets from being stretched into invented carriers. Runs longer than
+     * [MAX_BRIDGE_FRAMES], and anything else, stay off as before.
      */
     private fun bridgeUnknownFrames(tracks: Map<Int, Array<FramePeak?>>, unknown: BooleanArray, n: Int) {
+        // On at [index], a tone, and on at the next frame away from the run when that frame is known
+        fun heldOn(track: Array<FramePeak?>, index: Int, away: Int): Boolean {
+            val peak = track[index] ?: return false
+            if (!peak.tonal) return false
+            val next = index + away
+            return next !in 0 until n || unknown[next] || track[next] != null
+        }
         var start = 0
         while (start < n) {
             if (!unknown[start]) {
@@ -248,14 +262,14 @@ object UltrasonicFrameAnalysis {
             while (end + 1 < n && unknown[end + 1]) end++
             val before = start - 1
             val after = end + 1
-            for (track in tracks.values) {
-                val left = if (before >= 0) track[before] else null
-                val right = if (after < n) track[after] else null
-                val leftOn = before < 0 || left != null
-                val rightOn = after >= n || right != null
-                val fill = left ?: right
-                if (leftOn && rightOn && fill != null) {
-                    for (k in start..end) track[k] = fill
+            if (end - start + 1 <= MAX_BRIDGE_FRAMES && (before >= 0 || after < n)) {
+                for (track in tracks.values) {
+                    val leftOn = before < 0 || heldOn(track, before, -1)
+                    val rightOn = after >= n || heldOn(track, after, +1)
+                    val fill = (if (before >= 0) track[before] else null) ?: (if (after < n) track[after] else null)
+                    if (leftOn && rightOn && fill != null) {
+                        for (k in start..end) track[k] = fill
+                    }
                 }
             }
             start = end + 1

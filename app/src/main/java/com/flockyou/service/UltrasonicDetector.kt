@@ -768,10 +768,12 @@ class UltrasonicDetector(
                     val frameHealth = UltrasonicCapture.inspect(frame, FFT_SIZE)
                     health.recordFrame(frameHealth)
                     if (frameHealth.allZero || frameHealth.clipped) {
-                        // No usable audio in this frame: unknown, not silent (a steady tone
-                        // under intermittent clipping must not read as pulsed or as ending),
-                        // and the noise floor is left alone
-                        frames.add(null)
+                        // No usable audio in this frame, and the noise floor is left alone.
+                        // A clipped frame is unknown, not silent (a steady tone under
+                        // intermittent clipping must not read as pulsed or as ending). An
+                        // all-zero frame is the input being muted, which lasts: nothing is
+                        // assumed to go on inside a mute, so it stays an empty frame.
+                        frames.add(if (frameHealth.allZero) emptyList() else null)
                         SecureMemory.clear(frame)
                         continue
                     }

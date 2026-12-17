@@ -321,6 +321,18 @@ class UltrasonicTrackIdentityTest {
         // Unknown frames at the end of the scan after the tone: not known to have ended
         val tail: List<List<FramePeak>?> = List(12) { on } + List(6) { null }
         assertFalse(UltrasonicFrameAnalysis.analyze(tail, 85.3).signals.single().endsInsideScan)
+
+        // One-frame splatter on both edges of a clipped run is not stretched into a carrier
+        val splatter = FramePeak(21_000, 21_000, -50.0, tonal = false)
+        val edges: List<List<FramePeak>?> =
+            List(10) { on } + listOf(on + splatter) + List(4) { null } + listOf(on + splatter) + List(10) { on }
+        val signals = UltrasonicTestSignals.heard(UltrasonicFrameAnalysis.analyze(edges, 85.3))
+        assertEquals(listOf(20_000), signals.map { it.keyBucketHz })
+        assertEquals(listOf(26), signals.single().burstFrames)
+
+        // A long overload is not bridged: nothing is known about the carrier over seconds
+        val long: List<List<FramePeak>?> = List(10) { on } + List(20) { null } + List(10) { on }
+        assertEquals(2, UltrasonicFrameAnalysis.analyze(long, 85.3).signals.single().burstCount)
     }
 
     @Test
