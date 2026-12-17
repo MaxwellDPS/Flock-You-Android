@@ -1,6 +1,8 @@
 package com.flockyou.monitoring
 
+import com.flockyou.detection.gnss.GnssBaroAltitudeCheck
 import com.flockyou.detection.gnss.GnssCn0Flatness
+import com.flockyou.detection.gnss.GnssPositionCrossCheck
 import com.flockyou.monitoring.GnssSatelliteMonitor.AnomalyConfidence
 import com.flockyou.monitoring.GnssSatelliteMonitor.Companion.CORROBORATION_WINDOW_MS
 import com.flockyou.monitoring.GnssSatelliteMonitor.Companion.GOOD_FIX_SATELLITES
@@ -138,6 +140,11 @@ internal fun GnssSatelliteMonitor.buildGnssAnalysis(
 
     val jump = lastJump?.takeIf { nowMs - it.timeMs in 0..CORROBORATION_WINDOW_MS }
 
+    // Independent cross-checks
+    val checks = spoofing.crossChecks
+    val positionCheck = checks.position?.takeIf { it.state != GnssPositionCrossCheck.State.NOT_ASSESSABLE }
+    val altitudeCheck = checks.altitude?.takeIf { it.verdict == GnssBaroAltitudeCheck.Verdict.MISMATCH }
+
     return GnssAnomalyAnalysis(
         expectedConstellations = match.expected,
         observedConstellations = match.observed,
@@ -188,7 +195,15 @@ internal fun GnssSatelliteMonitor.buildGnssAnalysis(
         environmentGuidance = environment.userGuidance,
         cn0StdDevDb = if (flat.satellites > 0) flat.stdDevDb else sqrt(cn0Variance),
         agcDropDb = interference?.agcDropDb ?: spoofing.agcDropDb,
-        positionJumpMeters = jump?.magnitude
+        positionJumpMeters = jump?.magnitude,
+        networkPositionChecked = positionCheck != null,
+        networkPositionOffsetM = positionCheck?.latest?.distanceM,
+        networkPositionAllowanceM = positionCheck?.latest?.allowanceM,
+        networkPositionSustained = checks.positionSustained,
+        dopplerCommonMode = checks.dopplerCommonMode,
+        codeCarrierMismatch = checks.codeCarrierMismatch,
+        dualBandFinding = checks.dualBand?.takeIf { it.isSuspicious }?.verdict?.name,
+        altitudeMismatchM = altitudeCheck?.let { it.gnssChangeM - it.baroChangeM }
     )
 }
 
@@ -251,6 +266,38 @@ internal fun GnssSatelliteMonitor.buildGnssTechnicalDetails(analysis: GnssAnomal
             appendLine("Largest step: ${analysis.maxDriftInWindowNs / 1000} microseconds")
         }
 
+        val offset = analysis.networkPositionOffsetM
+        val allowance = analysis.networkPositionAllowanceM
+        if (offset != null || analysis.dopplerCommonMode || analysis.codeCarrierMismatch ||
+            analysis.dualBandFinding != null || analysis.altitudeMismatchM != null
+        ) {
+            appendLine()
+            appendLine("=== Independent Cross-Checks ===")
+            if (offset != null && allowance != null) {
+                appendLine(
+                    fmt(
+                        "GNSS against network-derived position (cell/Wi-Fi): %.0f m apart, %.0f m allowed%s",
+                        offset, allowance,
+                        when {
+                            analysis.networkPositionSustained -> " - disagreeing over several network fixes"
+                            offset > allowance -> " - latest comparison disagrees"
+                            else -> " - consistent"
+                        }
+                    )
+                )
+            }
+            if (analysis.dopplerCommonMode) appendLine("Doppler changes are common to every satellite")
+            if (analysis.codeCarrierMismatch) appendLine("Code range change disagrees with the carrier Doppler")
+            when (analysis.dualBandFinding) {
+                "SECOND_BAND_MISSING" -> appendLine("Satellites strong on L1 are not received on their second frequency")
+                "BAND_GAP_SHIFT" -> appendLine("L1 became stronger against the second frequency across the sky")
+                else -> {}
+            }
+            analysis.altitudeMismatchM?.let {
+                appendLine(fmt("GNSS altitude change differs from the pressure sensor's by %+.0f m", it))
+            }
+        }
+
         if (analysis.fpIndicators.isNotEmpty()) {
             appendLine()
             appendLine("=== Innocent Explanations ===")
@@ -267,7 +314,9 @@ internal fun GnssSatelliteMonitor.buildGnssTechnicalDetails(analysis: GnssAnomal
             analysis.spoofingLikelihood >= 50 -> {
                 appendLine("- Do not rely on the reported position or time")
                 appendLine("- Compare the map position with what you can see around you")
-                appendLine("- This app does not compare the position with cell or Wi-Fi itself")
+                if (!analysis.networkPositionChecked) {
+                    appendLine("- No network-derived position (cell/Wi-Fi) was available to compare the GNSS position with")
+                }
             }
             analysis.isLikelyNormalOperation -> appendLine("- No action needed")
             else -> {

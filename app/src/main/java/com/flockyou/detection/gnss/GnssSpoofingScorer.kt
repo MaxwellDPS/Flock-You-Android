@@ -19,7 +19,14 @@ import com.flockyou.monitoring.GnssSatelliteMonitor.SpoofingRiskLevel
  *  - flat signal strength across the sky alone reaches [HIGH_THRESHOLD];
  *  - flat strength plus any second independent indicator reaches [CRITICAL_THRESHOLD];
  *  - no single weak indicator (a mock location app, a missing constellation, ephemeris not
- *    yet downloaded) reports anything by itself.
+ *    yet downloaded) reports anything by itself;
+ *  - a GNSS position that keeps disagreeing with the network-derived position, after the two
+ *    agreed earlier in the session, reaches [HIGH_THRESHOLD] alone
+ *    ([GnssPositionCrossCheck]); the same disagreement present from the first comparison
+ *    (which a relocated Wi-Fi access point also produces) needs one more indicator;
+ *  - the raw-measurement, dual-band and barometer cross-checks ([GnssRawConsistency],
+ *    [GnssDualBandCheck], [GnssBaroAltitudeCheck]) each have an innocent explanation, so
+ *    none of them reports spoofing alone; they add to the other evidence.
  */
 object GnssSpoofingScorer {
 
@@ -41,6 +48,14 @@ object GnssSpoofingScorer {
     const val WEIGHT_NO_EPHEMERIS = 10f
     const val WEIGHT_MISSING_CONSTELLATIONS = 10f
     const val WEIGHT_MOCK_PROVIDER = 10f
+    const val WEIGHT_NETWORK_SUSTAINED_AFTER_AGREEMENT = 60f
+    const val WEIGHT_NETWORK_SUSTAINED = 40f
+    const val WEIGHT_NETWORK_DIVERGENT_ONCE = 15f
+    const val WEIGHT_DOPPLER_COMMON_MODE = 25f
+    const val WEIGHT_CODE_CARRIER_MISMATCH = 20f
+    const val WEIGHT_SECOND_BAND_MISSING = 20f
+    const val WEIGHT_BAND_GAP_SHIFT = 10f
+    const val WEIGHT_ALTITUDE_MISMATCH = 15f
 
     /** Low-elevation strong satellites are only counted above this many. */
     const val LOW_ELEV_HIGH_SIGNAL_MIN_COUNT = 2
@@ -64,7 +79,18 @@ object GnssSpoofingScorer {
         val noEphemeris: Boolean = false,
         val missingExpectedConstellations: Boolean = false,
         /** The fix came from a mock location provider (software location spoofing). */
-        val mockProvider: Boolean = false
+        val mockProvider: Boolean = false,
+        /** GNSS position against the network-derived position. */
+        val networkPosition: GnssPositionCrossCheck.State = GnssPositionCrossCheck.State.NOT_ASSESSABLE,
+        /** The two positions agreed earlier in the session (only read when SUSTAINED). */
+        val networkAgreedBefore: Boolean = false,
+        /** Doppler changes are common to every satellite while the device is being moved. */
+        val dopplerCommonMode: Boolean = false,
+        /** Code-derived range change disagrees with the carrier Doppler on most satellites. */
+        val codeCarrierMismatch: Boolean = false,
+        val dualBand: GnssDualBandCheck.Verdict = GnssDualBandCheck.Verdict.NOT_ASSESSABLE,
+        /** GNSS altitude changed and the barometer did not see it. */
+        val altitudeMismatch: Boolean = false
     )
 
     fun score(e: Evidence): Float {
@@ -89,6 +115,22 @@ object GnssSpoofingScorer {
         if (e.noEphemeris) score += WEIGHT_NO_EPHEMERIS
         if (e.missingExpectedConstellations) score += WEIGHT_MISSING_CONSTELLATIONS
         if (e.mockProvider) score += WEIGHT_MOCK_PROVIDER
+        score += when (e.networkPosition) {
+            GnssPositionCrossCheck.State.SUSTAINED ->
+                if (e.networkAgreedBefore) WEIGHT_NETWORK_SUSTAINED_AFTER_AGREEMENT else WEIGHT_NETWORK_SUSTAINED
+            GnssPositionCrossCheck.State.DIVERGENT -> WEIGHT_NETWORK_DIVERGENT_ONCE
+            GnssPositionCrossCheck.State.CONSISTENT,
+            GnssPositionCrossCheck.State.NOT_ASSESSABLE -> 0f
+        }
+        if (e.dopplerCommonMode) score += WEIGHT_DOPPLER_COMMON_MODE
+        if (e.codeCarrierMismatch) score += WEIGHT_CODE_CARRIER_MISMATCH
+        score += when (e.dualBand) {
+            GnssDualBandCheck.Verdict.SECOND_BAND_MISSING -> WEIGHT_SECOND_BAND_MISSING
+            GnssDualBandCheck.Verdict.BAND_GAP_SHIFT -> WEIGHT_BAND_GAP_SHIFT
+            GnssDualBandCheck.Verdict.CONSISTENT,
+            GnssDualBandCheck.Verdict.NOT_ASSESSABLE -> 0f
+        }
+        if (e.altitudeMismatch) score += WEIGHT_ALTITUDE_MISMATCH
         return score.coerceIn(0f, 100f)
     }
 

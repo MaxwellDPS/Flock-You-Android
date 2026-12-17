@@ -180,6 +180,10 @@ enum class DetectionMethod(val displayName: String, val description: String) {
     GNSS_MULTIPATH("GNSS Multipath", "Severe signal reflection interference"),
     GNSS_CONSTELLATION_ANOMALY("Constellation Anomaly", "Unexpected satellite constellation behavior"),
     GNSS_POSITION_JUMP("GNSS Position Jump", "GNSS position or speed changed faster than physically possible"),
+    GNSS_POSITION_MISMATCH("GNSS Position Mismatch", "Satellite position keeps disagreeing with the position derived from cell towers and Wi-Fi"),
+    GNSS_MEASUREMENT_INCONSISTENCY("GNSS Measurement Inconsistency", "Raw satellite measurements disagree with each other (Doppler common to all satellites, or code against carrier)"),
+    GNSS_DUAL_BAND_MISMATCH("GNSS Frequency Bands Disagree", "Satellites strong on L1 are missing or out of step on their second frequency"),
+    GNSS_ALTITUDE_MISMATCH("GNSS Altitude Mismatch", "Satellite altitude changed without the pressure sensor seeing it"),
     // Smart home/IoT detection methods
     IOT_DOORBELL("Smart Doorbell", "Smart doorbell device detected via WiFi/BLE"),
     IOT_CAMERA("Smart Camera", "Smart home camera detected via WiFi/BLE"),

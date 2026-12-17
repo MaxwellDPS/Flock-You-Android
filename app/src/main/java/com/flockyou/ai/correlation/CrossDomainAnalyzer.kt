@@ -214,6 +214,9 @@ class CrossDomainAnalyzer @Inject constructor(
             val spatialClusters = detectSpatialClustering(windowedDetections)
             correlations.addAll(spatialClusters)
 
+            // 7. GNSS interference together with jamming evidence on another radio
+            correlations.addAll(GnssJammingCorroboration.find(windowedDetections))
+
             // Filter by minimum correlation score (ids are stable, keep one per id)
             val significantCorrelations = correlations.filter {
                 it.correlationScore >= config.minCorrelationScore

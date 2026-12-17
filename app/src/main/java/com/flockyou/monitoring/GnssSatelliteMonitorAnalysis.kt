@@ -10,6 +10,8 @@ import com.flockyou.detection.gnss.GnssConstellationDropout
 import com.flockyou.detection.gnss.GnssConstellationMatcher
 import com.flockyou.detection.gnss.GnssClockAnalyzer
 import com.flockyou.detection.gnss.GnssDop
+import com.flockyou.detection.gnss.GnssDualBandCheck
+import com.flockyou.detection.gnss.GnssPositionCrossCheck
 import com.flockyou.detection.gnss.GnssPositionJumpDetector
 import com.flockyou.detection.gnss.GnssSignalLossClassifier
 import com.flockyou.detection.gnss.GnssSignalTimeline
@@ -59,7 +61,9 @@ internal data class SpoofingEvaluation(
     val overCeiling: List<SatelliteInfo>,
     val belowHorizon: List<SatelliteInfo>,
     val constellationMatch: GnssConstellationMatcher.Result,
-    val agcDropDb: Double?
+    val agcDropDb: Double?,
+    /** Network position, raw measurements, dual band, barometer (GnssSatelliteMonitorCrossChecks.kt). */
+    val crossChecks: CrossCheckSnapshot = CrossCheckSnapshot()
 )
 
 /** The interference episode in progress, with its grading for this frame. */
@@ -136,13 +140,15 @@ internal fun GnssSatelliteMonitor.processSatelliteFrame(
             pdop = dop?.pdop,
             spoofingRiskLevel = GnssSpoofingScorer.riskLevel(spoofing.score, tracked.size >= minSatellitesForFix),
             jammingDetected = interference?.assessment?.type == GnssAnomalyType.JAMMING_DETECTED,
-            hasRawMeasurements = rawMeasurementsSupported
+            hasRawMeasurements = rawMeasurementsSupported,
+            detectorState = buildDetectorState(spoofing, interference, nowMs)
         )
 
         _satellites.value = satelliteList
         _gnssStatus.value = envStatus
 
         runAnomalyDetection(tracked, envStatus, spoofing, interference, nowMs)
+        publishInterferenceEpisode(nowMs)
     }
 
     // Report successful scan
@@ -158,6 +164,13 @@ internal fun GnssSatelliteMonitor.processFix(fix: GnssPositionJumpDetector.Fix) 
         lastFixAccuracyM = fix.accuracyM
         lastFixTimeMs = fix.timeMs
         if (fix.isMock) lastMockFixMs = fix.timeMs
+        // A mock fix is not compared: it is software location spoofing, already counted as its
+        // own indicator (mockProvider), and comparing it would blame counterfeit satellite signals
+        if (patternEnabled(GnssPattern.NETWORK_POSITION_CROSSCHECK) && !fix.isMock) {
+            positionCrossCheck.onGnssFix(
+                GnssPositionCrossCheck.Fix(fix.timeMs, fix.latitude, fix.longitude, fix.accuracyM, fix.speedMps)
+            )
+        }
 
         // The fix history is always kept (the jamming grading asks it whether the device was
         // moving); the jump checks only count when the pattern is on.
@@ -306,6 +319,32 @@ private fun GnssSatelliteMonitor.stationaryBefore(nowMs: Long): Boolean? {
     return if (nowMs - stillSince >= STILL_BEFORE_ONSET_MS) true else null
 }
 
+/**
+ * Publish the reported interference episode while it lasts (see
+ * [GnssSatelliteMonitor.interferenceEpisode]): on the first report, when a later report
+ * replaces it (escalation), and then every EPISODE_KEEPALIVE_MS. Call under the lock.
+ */
+private fun GnssSatelliteMonitor.publishInterferenceEpisode(nowMs: Long) {
+    val ep = episode
+    val anomalyId = ep?.reportedAnomalyId
+    val type = ep?.reportedType
+    if (ep == null || anomalyId == null || type == null) {
+        if (_interferenceEpisode.value != null) _interferenceEpisode.value = null
+        return
+    }
+    val published = _interferenceEpisode.value
+    val wallNow = System.currentTimeMillis()
+    if (published != null && published.anomalyId == anomalyId &&
+        wallNow - published.lastSeenAt in 0 until GnssSatelliteMonitor.EPISODE_KEEPALIVE_MS
+    ) return
+    _interferenceEpisode.value = GnssSatelliteMonitor.InterferenceEpisodeInfo(
+        anomalyId = anomalyId,
+        type = type,
+        startedAt = wallNow - (nowMs - ep.onsetMs),
+        lastSeenAt = wallNow
+    )
+}
+
 /** Gather the spoofing evidence of one frame and score it. */
 private fun GnssSatelliteMonitor.evaluateSpoofing(
     tracked: List<SatelliteInfo>,
@@ -420,6 +459,8 @@ private fun GnssSatelliteMonitor.evaluateSpoofing(
     val mock = mockAge != null && mockAge in 0..FIX_FRESH_MS
     if (mock) indicators.add("Fixes are coming from a mock location provider")
 
+    val crossChecks = evaluateCrossChecks(tracked, nowMs, indicators)
+
     val evidence = GnssSpoofingScorer.Evidence(
         flatness = flatness.verdict,
         flatConstellations = flatConstellations,
@@ -431,7 +472,13 @@ private fun GnssSatelliteMonitor.evaluateSpoofing(
         agcDropWithHealthyFix = agcDropHealthy,
         noEphemeris = noEphemeris,
         missingExpectedConstellations = missingConstellations,
-        mockProvider = mock
+        mockProvider = mock,
+        networkPosition = crossChecks.position?.state ?: GnssPositionCrossCheck.State.NOT_ASSESSABLE,
+        networkAgreedBefore = crossChecks.position?.agreedBefore == true,
+        dopplerCommonMode = crossChecks.dopplerCommonMode,
+        codeCarrierMismatch = crossChecks.codeCarrierMismatch,
+        dualBand = crossChecks.dualBand?.verdict ?: GnssDualBandCheck.Verdict.NOT_ASSESSABLE,
+        altitudeMismatch = crossChecks.altitudeMismatch
     )
     return SpoofingEvaluation(
         flatness = flatness,
@@ -442,7 +489,8 @@ private fun GnssSatelliteMonitor.evaluateSpoofing(
         overCeiling = overCeiling,
         belowHorizon = belowHorizon,
         constellationMatch = constellationMatch,
-        agcDropDb = agcDrop
+        agcDropDb = agcDrop,
+        crossChecks = crossChecks
     )
 }
 
@@ -477,6 +525,9 @@ private fun GnssSatelliteMonitor.runAnomalyDetection(
             nowMs = nowMs
         )
     }
+
+    // ---- Independent cross-checks (listed in the spoofing report when that goes out) ----
+    if (!reportSpoofing) reportCrossChecks(spoofing.crossChecks, { analysis }, affected, nowMs)
 
     // ---- Jamming / signal loss ----
     val lossType = interference?.assessment?.type
@@ -708,6 +759,12 @@ internal fun GnssSatelliteMonitor.reportAnomaly(
         longitude = currentLongitude,
         analysis = analysis
     )
+
+    val current = episode
+    if (episodeId != null && current != null && current.id == episodeId) {
+        current.reportedAnomalyId = anomaly.id
+        current.reportedType = type
+    }
 
     detectedAnomalies.add(0, anomaly)
     if (detectedAnomalies.size > HISTORY_SIZE) {

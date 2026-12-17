@@ -6,7 +6,6 @@ import com.flockyou.testmode.TestScenarioProvider
 import com.flockyou.testmode.scanner.MockAudioScanner
 import com.flockyou.testmode.scanner.MockBleScanner
 import com.flockyou.testmode.scanner.MockCellularScanner
-import com.flockyou.testmode.scanner.MockGnssScanner
 import com.flockyou.testmode.scanner.MockWifiScanner
 import dagger.Module
 import dagger.Provides
@@ -98,18 +97,6 @@ object TestModeModule {
     }
 
     /**
-     * Provide the MockGnssScanner singleton.
-     *
-     * MockGnssScanner simulates GNSS satellite data and anomalies for
-     * testing GPS spoofing and jamming detection scenarios.
-     */
-    @Provides
-    @Singleton
-    fun provideMockGnssScanner(): MockGnssScanner {
-        return MockGnssScanner()
-    }
-
-    /**
      * Provide the MockAudioScanner singleton.
      *
      * MockAudioScanner simulates ultrasonic beacon detection for testing
@@ -166,7 +153,6 @@ object TestModeModule {
     //     private val mockWifiScanner: MockWifiScanner,
     //     private val mockBleScanner: MockBleScanner,
     //     private val mockCellularScanner: MockCellularScanner,
-    //     private val mockGnssScanner: MockGnssScanner,
     //     private val mockAudioScanner: MockAudioScanner
     // )
     // ================================================================

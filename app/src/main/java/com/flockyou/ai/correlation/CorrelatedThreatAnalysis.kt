@@ -55,6 +55,7 @@ data class CorrelatedThreat(
             CorrelationType.TRACKER_NETWORK -> "Network of tracking devices detected"
             CorrelationType.TIMING_CORRELATION -> "Synchronized surveillance activity"
             CorrelationType.SPATIAL_CLUSTERING -> "Concentrated surveillance zone"
+            CorrelationType.MULTI_BAND_JAMMING -> "Interference on several radios at once"
         }
 
     /**
@@ -150,6 +151,17 @@ enum class CorrelationType(
         description = "High concentration of surveillance devices in a small area. " +
                 "This location appears to be a surveillance hotspot.",
         severityMultiplier = 1.3f
+    ),
+
+    /**
+     * GNSS signals lost or jammed while another radio shows jamming evidence
+     * (GnssJammingCorroboration). A tunnel explains the first, not both.
+     */
+    MULTI_BAND_JAMMING(
+        displayName = "Jamming on Several Radios",
+        description = "Satellite signals were lost or jammed while another radio showed jamming evidence. " +
+                "Several bands disturbed together point to a transmitter nearby.",
+        severityMultiplier = 1.6f
     )
 }
 

@@ -233,6 +233,10 @@ fun GnssSatelliteMonitor.GnssAnomalyType.icon(): ImageVector = when (this) {
     GnssSatelliteMonitor.GnssAnomalyType.CN0_SPIKE -> Icons.AutoMirrored.Filled.TrendingUp
     GnssSatelliteMonitor.GnssAnomalyType.ELEVATION_ANOMALY -> Icons.Filled.SquareFoot
     GnssSatelliteMonitor.GnssAnomalyType.POSITION_JUMP -> Icons.Filled.WrongLocation
+    GnssSatelliteMonitor.GnssAnomalyType.POSITION_MISMATCH -> Icons.Filled.WrongLocation
+    GnssSatelliteMonitor.GnssAnomalyType.MEASUREMENT_INCONSISTENCY -> Icons.Filled.Equalizer
+    GnssSatelliteMonitor.GnssAnomalyType.DUAL_BAND_MISMATCH -> Icons.Filled.LinkOff
+    GnssSatelliteMonitor.GnssAnomalyType.ALTITUDE_MISMATCH -> Icons.Filled.SquareFoot
 }
 
 // endregion

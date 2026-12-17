@@ -140,6 +140,10 @@ object DetectionSettingsGate {
         DetectionMethod.GNSS_MULTIPATH -> GnssPattern.MULTIPATH
         DetectionMethod.GNSS_POSITION_JUMP -> GnssPattern.POSITION_JUMP
         DetectionMethod.GNSS_CONSTELLATION_ANOMALY -> GnssPattern.CONSTELLATION_CROSSCHECK
+        DetectionMethod.GNSS_POSITION_MISMATCH -> GnssPattern.NETWORK_POSITION_CROSSCHECK
+        DetectionMethod.GNSS_MEASUREMENT_INCONSISTENCY -> GnssPattern.RAW_MEASUREMENT_CONSISTENCY
+        DetectionMethod.GNSS_DUAL_BAND_MISMATCH -> GnssPattern.DUAL_FREQUENCY
+        DetectionMethod.GNSS_ALTITUDE_MISMATCH -> GnssPattern.BARO_ALTITUDE
         else -> null
     }
 
@@ -179,6 +183,10 @@ object DetectionSettingsGate {
         "MULTIPATH_SEVERE" -> GnssPattern.MULTIPATH
         "POSITION_JUMP" -> GnssPattern.POSITION_JUMP
         "CONSTELLATION_DROPOUT" -> GnssPattern.CONSTELLATION_CROSSCHECK
+        "POSITION_MISMATCH" -> GnssPattern.NETWORK_POSITION_CROSSCHECK
+        "MEASUREMENT_INCONSISTENCY" -> GnssPattern.RAW_MEASUREMENT_CONSISTENCY
+        "DUAL_BAND_MISMATCH" -> GnssPattern.DUAL_FREQUENCY
+        "ALTITUDE_MISMATCH" -> GnssPattern.BARO_ALTITUDE
         else -> null
     }
 

@@ -8,6 +8,7 @@ import android.util.Log
 import com.flockyou.data.GnssPattern
 import com.flockyou.detection.gnss.GnssAgcTracker
 import com.flockyou.detection.gnss.GnssClockAnalyzer
+import com.flockyou.detection.gnss.GnssRawConsistency
 import com.flockyou.monitoring.GnssSatelliteMonitor.AnomalyConfidence
 import com.flockyou.monitoring.GnssSatelliteMonitor.Companion.GOOD_FIX_SATELLITES
 import com.flockyou.monitoring.GnssSatelliteMonitor.Companion.MULTIPATH_MIN_RATIO
@@ -20,10 +21,14 @@ import com.flockyou.monitoring.GnssSatelliteMonitor.GnssEventType
 import com.flockyou.monitoring.GnssSatelliteMonitor.GnssMeasurementData
 import java.util.Locale
 
-// Raw GNSS measurement processing of GnssSatelliteMonitor: receiver clock, AGC, multipath.
+// Raw GNSS measurement processing of GnssSatelliteMonitor: receiver clock, AGC, multipath,
+// and the per-signal inputs of the raw-measurement consistency checks.
 
 /** GnssMeasurement.STATE_TOW_KNOWN (API 29); the bit is simply never set on older versions. */
 private const val STATE_TOW_KNOWN = 16384
+
+/** GnssMeasurement.STATE_GLO_TOD_KNOWN (API 29); never set on older versions. */
+private const val STATE_GLO_TOD_KNOWN = 32768
 
 /** A stated pseudorange-rate uncertainty above this (m/s) is a placeholder, not a measurement. */
 private const val MAX_USABLE_RATE_UNCERTAINTY_MPS = 10.0
@@ -79,7 +84,9 @@ internal fun GnssSatelliteMonitor.processGnssMeasurements(event: GnssMeasurement
             type = GnssEventType.MEASUREMENTS_AVAILABLE,
             title = "Raw GNSS Measurements Available",
             description = "Receiver clock" + (if (agcLevels.isNotEmpty()) ", gain (AGC)" else "") +
-                " and multipath checks are running"
+                (if (patternEnabled(GnssPattern.RAW_MEASUREMENT_CONSISTENCY)) {
+                    ", multipath and raw-measurement consistency"
+                } else " and multipath") + " checks are running"
         )
     }
 
@@ -111,6 +118,53 @@ internal fun GnssSatelliteMonitor.processGnssMeasurements(event: GnssMeasurement
     )
 
     processMultipath(multipathByConstellation, nowMs)
+
+    if (patternEnabled(GnssPattern.RAW_MEASUREMENT_CONSISTENCY)) {
+        processRawEpoch(buildRawEpoch(event, nowMs))
+    }
+}
+
+/**
+ * Convert one measurements event into the plain input of [GnssRawConsistency] (API 24 fields
+ * only). Validity is decided here from the receiver's own flags:
+ *  - the transmit time counts only with code lock and a decoded or known time of week
+ *    (GLONASS: time of day), and not when the receiver flags the signal as multipath;
+ *  - the pseudorange rate has no flag of its own; its stated uncertainty is passed on and
+ *    [GnssRawConsistency] ignores rates whose uncertainty is missing or too large.
+ * The direction of each satellite comes from the latest GnssStatus frame, for satellites the
+ * receiver has almanac or ephemeris for.
+ */
+private fun GnssSatelliteMonitor.buildRawEpoch(event: GnssMeasurementsEvent, nowMs: Long): GnssRawConsistency.Epoch {
+    val directions = _satellites.value
+        .filter { it.hasEphemeris || it.hasAlmanac }
+        .associateBy({ it.constellation to it.svid }, { it.azimuthDegrees to it.elevationDegrees })
+    val measurements = event.measurements.map { m ->
+        val constellation = mapConstellationType(m.constellationType)
+        val band = GnssAgcTracker.bandOf(if (m.hasCarrierFrequencyHz()) m.carrierFrequencyHz.toDouble() else null)
+        val state = m.state
+        val timeKnown = state and (GnssMeasurement.STATE_TOW_DECODED or STATE_TOW_KNOWN) != 0 ||
+            (constellation == ConstellationType.GLONASS &&
+                state and (GnssMeasurement.STATE_GLO_TOD_DECODED or STATE_GLO_TOD_KNOWN) != 0)
+        val direction = directions[constellation to m.svid]
+        GnssRawConsistency.Measurement(
+            key = "${constellation.code}${m.svid} $band",
+            receivedSvTimeNanos = m.receivedSvTimeNanos,
+            receivedSvTimeUncertaintyNanos = m.receivedSvTimeUncertaintyNanos,
+            timeOffsetNanos = m.timeOffsetNanos,
+            pseudorangeRateMps = m.pseudorangeRateMetersPerSecond,
+            pseudorangeRateUncertaintyMps = m.pseudorangeRateUncertaintyMetersPerSecond,
+            timeValid = state and GnssMeasurement.STATE_CODE_LOCK != 0 && timeKnown &&
+                m.multipathIndicator != GnssMeasurement.MULTIPATH_INDICATOR_DETECTED,
+            azimuthDeg = direction?.first?.toDouble(),
+            elevationDeg = direction?.second?.toDouble()
+        )
+    }
+    return GnssRawConsistency.Epoch(
+        nowMs = nowMs,
+        timeNanos = event.clock.timeNanos,
+        discontinuityCount = event.clock.hardwareClockDiscontinuityCount,
+        measurements = measurements
+    )
 }
 
 /**

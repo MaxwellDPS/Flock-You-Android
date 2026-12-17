@@ -817,6 +817,21 @@ internal fun ScanningService.startGnssMonitoring() {
     // Note: processedGnssAnomalyIds is now a class-level property to persist across restarts
 
     gnssAnomalyJob = serviceScope.launch {
+        // While a reported loss / jamming episode lasts, keep its stored row's last-seen time
+        // current (about once a minute), so the cross-domain analysis sees the interference
+        // as present for the whole episode and not only at the moment it was first reported
+        launch {
+            gnssSatelliteMonitor?.interferenceEpisode?.collect { info ->
+                if (info == null) return@collect
+                val existing = findStoredDetection(info.anomalyId, null) ?: return@collect
+                if (info.lastSeenAt > maxOf(existing.timestamp, existing.lastSeenTimestamp)) {
+                    recordSubsystemResighting(
+                        existing,
+                        existing.copy(timestamp = info.lastSeenAt, lastSeenTimestamp = info.lastSeenAt)
+                    )
+                }
+            }
+        }
         gnssSatelliteMonitor?.anomalies?.collect { anomalies ->
             ScanningServiceState.gnssAnomalies.value = anomalies
             broadcastGnssData()

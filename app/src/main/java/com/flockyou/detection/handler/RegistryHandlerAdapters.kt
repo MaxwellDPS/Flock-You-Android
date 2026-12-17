@@ -339,7 +339,11 @@ class GnssRegistryHandler @Inject constructor(
         DetectionMethod.GNSS_CLOCK_ANOMALY,
         DetectionMethod.GNSS_MULTIPATH,
         DetectionMethod.GNSS_CONSTELLATION_ANOMALY,
-        DetectionMethod.GNSS_POSITION_JUMP
+        DetectionMethod.GNSS_POSITION_JUMP,
+        DetectionMethod.GNSS_POSITION_MISMATCH,
+        DetectionMethod.GNSS_MEASUREMENT_INCONSISTENCY,
+        DetectionMethod.GNSS_DUAL_BAND_MISMATCH,
+        DetectionMethod.GNSS_ALTITUDE_MISMATCH
     )
 
     override val displayName: String = "GNSS Detection Handler"

@@ -458,6 +458,22 @@ object FeasibilityData {
                 level = FeasibilityLevel.DEGRADED,
                 note = "Difficult to distinguish from real urban multipath"
             )
+            GnssPattern.NETWORK_POSITION_CROSSCHECK -> PatternFeasibility(
+                level = FeasibilityLevel.DEGRADED,
+                note = "Only compares network positions (cell/Wi-Fi) the system delivers for other apps; never requests one, so it does not assess when none arrive"
+            )
+            GnssPattern.RAW_MEASUREMENT_CONSISTENCY -> PatternFeasibility(
+                level = FeasibilityLevel.DEGRADED,
+                note = "Needs raw GNSS measurements; the Doppler part only sees a transmitter while the phone is being moved"
+            )
+            GnssPattern.DUAL_FREQUENCY -> PatternFeasibility(
+                level = FeasibilityLevel.DEGRADED,
+                note = "Needs a dual-frequency receiver; a receiver saving power also drops its second frequency"
+            )
+            GnssPattern.BARO_ALTITUDE -> PatternFeasibility(
+                level = FeasibilityLevel.DEGRADED,
+                note = "Needs a pressure sensor; GNSS altitude is imprecise, so this is weak evidence alone"
+            )
             else -> null
         }
     }
