@@ -87,7 +87,7 @@ internal fun GnssSettingsContent(
     SensorSettingsList(
         showMasterSwitch = showMasterSwitch,
         masterTitle = "GNSS/GPS Detection",
-        masterDescription = "Monitor for GPS spoofing and jamming",
+        masterDescription = "Monitor for GPS spoofing and jamming. While on, keeps the GPS receiver running (a fix every few seconds), which uses noticeably more battery",
         masterIcon = Icons.Default.GpsFixed,
         sensorEnabled = settings.enableGnssDetection,
         onToggleGlobal = onToggleGlobal,

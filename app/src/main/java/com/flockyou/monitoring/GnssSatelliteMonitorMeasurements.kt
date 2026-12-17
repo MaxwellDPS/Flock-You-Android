@@ -3,7 +3,6 @@ package com.flockyou.monitoring
 import android.location.GnssMeasurement
 import android.location.GnssMeasurementsEvent
 import android.os.Build
-import android.os.SystemClock
 import android.util.Log
 import com.flockyou.data.GnssPattern
 import com.flockyou.detection.gnss.GnssAgcTracker
@@ -41,6 +40,11 @@ internal fun GnssSatelliteMonitor.processGnssMeasurements(event: GnssMeasurement
     val gnssClock = event.clock
     val measurements = event.measurements
     val nowMs = clock()
+    // The receiver's own timestamp of the epoch (API 29+, when the chipset sets it)
+    val hardwareElapsedNs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && gnssClock.hasElapsedRealtimeNanos()) {
+        gnssClock.elapsedRealtimeNanos
+    } else null
+    clockTimeCheckAvailable = hardwareElapsedNs != null
 
     var hasPseudorange = false
     var hasCarrierPhase = false
@@ -86,22 +90,24 @@ internal fun GnssSatelliteMonitor.processGnssMeasurements(event: GnssMeasurement
             description = "Receiver clock" + (if (agcLevels.isNotEmpty()) ", gain (AGC)" else "") +
                 (if (patternEnabled(GnssPattern.RAW_MEASUREMENT_CONSISTENCY)) {
                     ", multipath and raw-measurement consistency"
-                } else " and multipath") + " checks are running"
+                } else " and multipath") + " checks are running" +
+                if (hardwareElapsedNs == null) {
+                    ". GNSS time is not checked against the phone's clock: the receiver gives no hardware timestamp"
+                } else ""
         )
     }
 
     // The receiver clock bias is fullBiasNanos plus the sub-nanosecond biasNanos; biasNanos
     // alone is always within +-1 ns and says nothing.
     if (gnssClock.hasFullBiasNanos()) {
-        val elapsedNs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && gnssClock.hasElapsedRealtimeNanos()) {
-            gnssClock.elapsedRealtimeNanos
-        } else SystemClock.elapsedRealtimeNanos()
         processClockSample(
             timeNanos = gnssClock.timeNanos,
             fullBiasNanos = gnssClock.fullBiasNanos,
             biasNanos = if (gnssClock.hasBiasNanos()) gnssClock.biasNanos else 0.0,
             discontinuityCount = gnssClock.hardwareClockDiscontinuityCount,
-            elapsedRealtimeNanos = elapsedNs,
+            // Without the hardware timestamp the GNSS-time-against-phone-clock check is
+            // skipped, not run on callback arrival time (see GnssClockAnalyzer.addSample)
+            elapsedRealtimeNanos = hardwareElapsedNs,
             nowMs = nowMs
         )
     }
@@ -171,7 +177,8 @@ private fun GnssSatelliteMonitor.buildRawEpoch(event: GnssMeasurementsEvent, now
  * Feed one receiver clock sample to [GnssClockAnalyzer] and report what it finds (the
  * CLOCK_ANOMALY pattern).
  *
- *  - GNSS time stepping against the phone's monotonic clock while a fix is held: HIGH.
+ *  - GNSS time stepping against the phone's monotonic clock while a fix is held: HIGH. Only
+ *    with the receiver's hardware timestamp ([elapsedRealtimeNanos] not null).
  *  - A burst of bias steps (three within a minute): HIGH.
  *  - A single bias step of at least the "clock step" slider value (default 1 ms): MEDIUM.
  *  - A smaller single step is not reported by itself; it counts as spoofing evidence for a
@@ -184,7 +191,7 @@ internal fun GnssSatelliteMonitor.processClockSample(
     fullBiasNanos: Long,
     biasNanos: Double,
     discontinuityCount: Int?,
-    elapsedRealtimeNanos: Long,
+    elapsedRealtimeNanos: Long?,
     nowMs: Long
 ) {
     synchronized(lock) {

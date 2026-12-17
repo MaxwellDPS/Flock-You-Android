@@ -187,16 +187,13 @@ class GnssPositionJumpDetector {
     }
 
     /**
-     * Median reported speed of the fixes in the [windowMs] before [timeMs]; null when fewer
-     * than three fixes with speed fall in that window.
+     * Reported speeds of the last [count] fixes with a speed in the [windowMs] before
+     * [timeMs], oldest first (fewer when fewer are there).
      */
-    fun medianSpeedBefore(timeMs: Long, windowMs: Long): Double? {
-        val speeds = fixes.filter { timeMs - it.timeMs in 0..windowMs }
+    fun recentSpeeds(timeMs: Long, windowMs: Long, count: Int): List<Double> =
+        fixes.filter { timeMs - it.timeMs in 0..windowMs }
             .mapNotNull { it.speedMps?.toDouble() }
-            .sorted()
-        if (speeds.size < 3) return null
-        return speeds[speeds.size / 2]
-    }
+            .takeLast(count)
 
     val lastFix: Fix? get() = fixes.lastOrNull()
 
@@ -270,6 +267,9 @@ class InertialStillnessTracker(
             stillSince = null
         }
     }
+
+    /** True while accelerometer samples are arriving (the last one is not stale). */
+    fun isReporting(nowMs: Long): Boolean = lastSampleMs >= 0 && nowMs - lastSampleMs in 0..staleAfterMs
 
     /** Monotonic time since which the device has been at rest, or null (moving / no data). */
     fun stillSinceMs(nowMs: Long): Long? {

@@ -121,7 +121,7 @@ internal fun GnssSatelliteMonitor.evaluateCrossChecks(
                         "allow %s. %d comparisons over %d s all disagree",
                     distanceText(comparison.distanceM), distanceText(comparison.allowanceM),
                     position.divergentComparisons, position.divergentForMs / 1000
-                ) + if (position.agreedBefore) "; the two agreed earlier in this session" else ""
+                ) + if (position.agreedBefore) "; the two agreed shortly before at this place" else ""
             )
             GnssPositionCrossCheck.State.DIVERGENT -> indicators.add(
                 fmt(
@@ -226,7 +226,7 @@ internal fun GnssSatelliteMonitor.evaluateCrossChecks(
  * report is going out for this frame: that report already lists them as indicators.
  *
  * Severities follow the evidence. The position disagreement is HIGH when the two positions
- * agreed earlier in the session and MEDIUM when it was there from the first comparison (a
+ * agreed shortly before at this place and MEDIUM when it was there from the first comparison (a
  * relocated access point also does that). Every other cross-check has an everyday innocent
  * cause and is LOW alone; two raw-measurement findings together are MEDIUM. All of them add
  * to the spoofing score, where corroboration escalates them.
@@ -255,7 +255,7 @@ internal fun GnssSatelliteMonitor.reportCrossChecks(
                 appendLine(fmt("Time between the two fixes: %.1f s", comparison.pairGapMs / 1000.0))
                 appendLine("Consecutive disagreeing comparisons: ${position.divergentComparisons}")
                 appendLine("Disagreeing for: ${position.divergentForMs / 1000} s")
-                appendLine("Agreed earlier this session: ${if (position.agreedBefore) "yes" else "no"}")
+                appendLine("Agreed shortly before at this place: ${if (position.agreedBefore) "yes" else "no"}")
                 appendLine()
                 appendLine(buildGnssTechnicalDetails(analysis()))
             },
@@ -264,9 +264,9 @@ internal fun GnssSatelliteMonitor.reportCrossChecks(
                 "The satellite position and the position derived from cell towers and Wi-Fi disagree by far more " +
                     "than both stated accuracies allow, over several network fixes",
                 if (position.agreedBefore) {
-                    "The two positions agreed earlier in this session, so the place itself is not the explanation"
+                    "The two positions agreed shortly before at this place, so the place itself is not the explanation"
                 } else {
-                    "The two have not agreed in this session: a Wi-Fi access point that was moved is also " +
+                    "The two have not agreed here shortly before: a Wi-Fi access point that was moved is also " +
                         "reported at its old place"
                 },
                 "Counterfeit satellite signals move the GNSS position; they cannot move the cell towers and " +
@@ -412,6 +412,11 @@ internal fun GnssSatelliteMonitor.buildDetectorState(
     spoofingRows["Score"] = fmt("%.0f / 100", spoofing.score)
     spoofingRows["Signal strength across the sky"] = spoofing.flatness.verdict.name
     spoofing.indicators.forEachIndexed { i, text -> spoofingRows["Indicator ${i + 1}"] = text }
+    when (clockTimeCheckAvailable) {
+        true -> spoofingRows["GNSS time against phone clock"] = "checked (receiver timestamp)"
+        false -> spoofingRows["GNSS time against phone clock"] = "not checked: the receiver gives no hardware timestamp"
+        null -> {}
+    }
 
     val interferenceRows = LinkedHashMap<String, String>()
     if (interference != null) {
@@ -443,7 +448,7 @@ internal fun GnssSatelliteMonitor.buildDetectorState(
             positionRows["Comparison age"] = "${(nowMs - c.timeMs) / 1000} s"
         }
         positionRows["Disagreeing comparisons"] = position.divergentComparisons.toString()
-        positionRows["Agreed earlier this session"] = if (position.agreedBefore) "yes" else "no"
+        positionRows["Agreed shortly before at this place"] = if (position.agreedBefore) "yes" else "no"
     }
 
     val rawRows = LinkedHashMap<String, String>()

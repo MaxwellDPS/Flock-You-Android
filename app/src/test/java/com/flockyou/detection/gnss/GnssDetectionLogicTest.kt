@@ -79,6 +79,48 @@ class GnssDetectionLogicTest {
         assertEquals(Verdict.FLAT, GnssCn0Flatness.assess(both).verdict)
     }
 
+    /** Six satellites from 10 to 70 degrees: [offsets] around [base], no elevation trend. */
+    private fun group(constellation: String, base: Double, offsets: List<Double>) =
+        offsets.mapIndexed { i, o -> Sample(base + o, 10.0 + i * 12, "L1", constellation) }
+
+    /** A scrambled sky (roof, car): about 2.2 dB of scatter, strength falling slightly with elevation. */
+    private val scrambled = listOf(3.0, -2.0, 1.0, -3.0, 2.0, -1.0)
+
+    /** Under 1 dB of scatter: what a six-satellite group shows by chance in about one frame in six. */
+    private val flatByChance = listOf(1.0, -1.0, 0.5, -1.5, 1.0, 0.0)
+
+    @Test
+    fun `one small group flat by chance in a scrambled sky is not a flat sky`() {
+        val sky = group("GPS", 40.0, scrambled) + group("Galileo", 37.0, scrambled) +
+            group("GLONASS", 43.0, flatByChance) + group("BeiDou", 39.0, scrambled)
+        val result = GnssCn0Flatness.assess(sky)
+        assertEquals(Verdict.NEAR_FLAT, result.verdict)
+        assertEquals("still listed as flat on its own", setOf("GLONASS"), result.flatConstellations)
+
+        // With the weak indicators a roof also produces, it stays below a report
+        val score = GnssSpoofingScorer.score(
+            GnssSpoofingScorer.Evidence(
+                flatness = result.verdict,
+                missingExpectedConstellations = true,
+                dualBand = GnssDualBandCheck.Verdict.SECOND_BAND_MISSING
+            )
+        )
+        assertTrue(score < GnssSpoofingScorer.HIGH_THRESHOLD)
+    }
+
+    @Test
+    fun `most constellations flat, or one large flat group, is a flat sky`() {
+        // A simulator with a different power per constellation: the pooled sky is not flat
+        val allFlat = group("GPS", 40.0, flatByChance) + group("Galileo", 37.0, flatByChance) +
+            group("GLONASS", 43.0, flatByChance) + group("BeiDou", 39.0, scrambled)
+        assertEquals(Verdict.FLAT, GnssCn0Flatness.assess(allFlat).verdict)
+
+        // A GPS-only spoofer with ten GPS satellites next to real Galileo signals
+        val gpsOnly = sky(constellation = "GPS") { i -> 45.0 + (i % 2) * 0.3 } +
+            group("Galileo", 33.0, listOf(-4.0, -1.0, 0.0, 2.0, 4.0, 6.0))
+        assertEquals(Verdict.FLAT, GnssCn0Flatness.assess(gpsOnly).verdict)
+    }
+
     // ==================== Spoofing score ====================
 
     @Test
@@ -94,10 +136,48 @@ class GnssDetectionLogicTest {
             GnssSpoofingScorer.Evidence(flatness = Verdict.FLAT, recentPositionJump = true)
         )
         assertTrue(flatAndJump >= GnssSpoofingScorer.CRITICAL_THRESHOLD)
+        val flatAndClock = GnssSpoofingScorer.score(
+            GnssSpoofingScorer.Evidence(flatness = Verdict.FLAT, recentClockStep = true)
+        )
+        assertTrue(flatAndClock >= GnssSpoofingScorer.CRITICAL_THRESHOLD)
+        val flatAndSecondBand = GnssSpoofingScorer.score(
+            GnssSpoofingScorer.Evidence(flatness = Verdict.FLAT, dualBand = GnssDualBandCheck.Verdict.SECOND_BAND_MISSING)
+        )
+        assertTrue(flatAndSecondBand >= GnssSpoofingScorer.CRITICAL_THRESHOLD)
+        // A second flat constellation is the same observation, a mock app is common: HIGH, not CRITICAL
         val twoConstellations = GnssSpoofingScorer.score(
             GnssSpoofingScorer.Evidence(flatness = Verdict.FLAT, flatConstellations = 2)
         )
         assertEquals(70f, twoConstellations, 0.001f)
+        val flatAndMock = GnssSpoofingScorer.score(GnssSpoofingScorer.Evidence(flatness = Verdict.FLAT, mockProvider = true))
+        assertEquals(70f, flatAndMock, 0.001f)
+    }
+
+    @Test
+    fun `weak indicators together are capped below the report threshold`() {
+        val roof = GnssSpoofingScorer.score(
+            GnssSpoofingScorer.Evidence(
+                flatness = Verdict.NEAR_FLAT,
+                dualBand = GnssDualBandCheck.Verdict.SECOND_BAND_MISSING,
+                missingExpectedConstellations = true
+            )
+        )
+        assertEquals("30 + 20 + 10 used to be a HIGH alert", 50f, roof, 0.001f)
+        val everythingWeak = GnssSpoofingScorer.score(
+            GnssSpoofingScorer.Evidence(
+                flatness = Verdict.NEAR_FLAT, noEphemeris = true, missingExpectedConstellations = true,
+                mockProvider = true, agcDropWithHealthyFix = true, dopplerCommonMode = true,
+                codeCarrierMismatch = true, dualBand = GnssDualBandCheck.Verdict.SECOND_BAND_MISSING,
+                altitudeMismatch = true, networkPosition = GnssPositionCrossCheck.State.DIVERGENT
+            )
+        )
+        assertEquals(GnssSpoofingScorer.WEAK_INDICATORS_MAX, everythingWeak, 0.001f)
+        assertTrue(everythingWeak < GnssSpoofingScorer.HIGH_THRESHOLD)
+        // A strong indicator is added in full on top
+        val withJump = GnssSpoofingScorer.score(
+            GnssSpoofingScorer.Evidence(flatness = Verdict.NEAR_FLAT, recentPositionJump = true, dualBand = GnssDualBandCheck.Verdict.SECOND_BAND_MISSING)
+        )
+        assertEquals(80f, withJump, 0.001f)
     }
 
     @Test
@@ -153,7 +233,8 @@ class GnssDetectionLogicTest {
     @Test
     fun `a gain reading that never moves is not counter-evidence`() {
         val stuck = grade(Kind.TOTAL_LOSS, durationMs = 600_000L, agcDropDb = 0.0, agcResponsive = false)
-        assertEquals(GnssAnomalyType.JAMMING_DETECTED, stuck.type)
+        // Not counter-evidence, not evidence either: a signal loss at MEDIUM, not LOW
+        assertEquals(GnssAnomalyType.SUDDEN_SIGNAL_LOSS, stuck.type)
         assertEquals(AnomalyConfidence.MEDIUM, stuck.confidence)
         assertFalse(stuck.agcCounterEvidence)
     }
@@ -162,10 +243,45 @@ class GnssDetectionLogicTest {
     fun `without gain evidence only a stationary device reaches HIGH`() {
         assertEquals(AnomalyConfidence.HIGH, grade(Kind.TOTAL_LOSS, 25_000L, stationary = true).confidence)
         assertEquals(AnomalyConfidence.MEDIUM, grade(Kind.TOTAL_LOSS, 5_000L, stationary = true).confidence)
+        assertEquals(GnssAnomalyType.JAMMING_DETECTED, grade(Kind.TOTAL_LOSS, 5_000L, stationary = true).type)
         assertEquals(AnomalyConfidence.MEDIUM, grade(Kind.TOTAL_LOSS, 600_000L, stationary = false).confidence)
         assertEquals(AnomalyConfidence.MEDIUM, grade(Kind.TOTAL_LOSS, 600_000L, stationary = null).confidence)
-        // Still jamming in every one of them: a real jammer stays detectable
-        assertEquals(GnssAnomalyType.JAMMING_DETECTED, grade(Kind.TOTAL_LOSS, 600_000L, stationary = false).type)
+        // No interference evidence: reported at the same level, as a signal loss (stored as
+        // GNSS_SIGNAL_LOSS, which the broadband jamming rule takes as supporting only)
+        assertEquals(GnssAnomalyType.SUDDEN_SIGNAL_LOSS, grade(Kind.TOTAL_LOSS, 600_000L, stationary = false).type)
+        assertEquals(GnssAnomalyType.SUDDEN_SIGNAL_LOSS, grade(Kind.TOTAL_LOSS, 600_000L, stationary = null).type)
+    }
+
+    @Test
+    fun `motion is judged in the seconds before the onset and through the loss`() {
+        // Thirty seconds at a barrier, then driving in: the last fixes are moving
+        assertEquals(false, GnssSignalLossClassifier.stationaryAtOnset(listOf(0.0, 2.5, 3.0), null, 100_000L))
+        assertEquals(true, GnssSignalLossClassifier.stationaryAtOnset(listOf(0.1, 0.0, 0.2), null, 100_000L))
+        // Too few fixes: the accelerometer decides, otherwise unknown
+        assertEquals(true, GnssSignalLossClassifier.stationaryAtOnset(listOf(0.0), 80_000L, 100_000L))
+        assertNull(GnssSignalLossClassifier.stationaryAtOnset(emptyList(), 95_000L, 100_000L))
+        assertNull(GnssSignalLossClassifier.stationaryAtOnset(emptyList(), null, 100_000L))
+
+        // At rest since before the onset: not moved. Rest began after it, or moving now: moved
+        assertFalse(GnssSignalLossClassifier.movedDuringLoss(true, 50_000L, 100_000L))
+        assertTrue(GnssSignalLossClassifier.movedDuringLoss(true, 104_000L, 100_000L))
+        assertTrue(GnssSignalLossClassifier.movedDuringLoss(true, null, 100_000L))
+        assertFalse("no accelerometer data, no judgement", GnssSignalLossClassifier.movedDuringLoss(false, null, 100_000L))
+
+        val tracker = InertialStillnessTracker()
+        assertFalse(tracker.isReporting(0L))
+        tracker.addSample(1_000L, 0f, 0f, 9.81f)
+        assertTrue(tracker.isReporting(2_000L))
+        assertFalse(tracker.isReporting(10_000L))
+    }
+
+    @Test
+    fun `receiver gain falling with a moderate signal fall is reported as interference`() {
+        val moderate = GnssSignalLossClassifier.assess(
+            Evidence(Kind.PARTIAL_COLLAPSE, 10_000L, 6.0, 7.0, true, null, belowCollapseThreshold = true)
+        )
+        assertEquals(GnssAnomalyType.JAMMING_DETECTED, moderate.type)
+        assertEquals(AnomalyConfidence.MEDIUM, moderate.confidence)
     }
 
     @Test
@@ -174,7 +290,10 @@ class GnssDetectionLogicTest {
         assertEquals(GnssAnomalyType.JAMMING_DETECTED, jammed.type)
         assertEquals(AnomalyConfidence.HIGH, jammed.confidence)
 
-        assertNull(grade(Kind.PARTIAL_COLLAPSE, agcDropDb = 0.0).type)
+        // Gain unchanged: almost certainly obstruction, still kept as a LOW signal loss
+        val obstructed = grade(Kind.PARTIAL_COLLAPSE, agcDropDb = 0.0)
+        assertEquals(GnssAnomalyType.SUDDEN_SIGNAL_LOSS, obstructed.type)
+        assertEquals(AnomalyConfidence.LOW, obstructed.confidence)
 
         val still = grade(Kind.PARTIAL_COLLAPSE, stationary = true)
         assertEquals(GnssAnomalyType.JAMMING_DETECTED, still.type)
@@ -267,6 +386,34 @@ class GnssDetectionLogicTest {
     }
 
     @Test
+    fun `the collapse threshold compares median with median`() {
+        val timeline = GnssSignalTimeline()
+        for (s in 1..30) timeline.add(healthy(s * 1_000L))
+        // A true 10 dB collapse with estimator noise; the best frame is only 9.5 dB down
+        listOf(32.5, 31.5, 31.9, 31.8, 32.0, 32.1).forEachIndexed { i, strong ->
+            timeline.add(Frame((31 + i) * 1_000L, 12, 10, 26.0, strong, emptyMap()))
+        }
+        val change = timeline.assessChange(36_000L, 4, 10.0)
+        assertEquals(ChangeKind.PARTIAL_COLLAPSE, change.kind)
+        assertEquals(10.05, change.dropDb, 0.01)
+    }
+
+    @Test
+    fun `a slow ramp under a receiver gain drop is not learnt into the baseline`() {
+        fun ramp(agcDepressed: Boolean): ChangeKind {
+            val timeline = GnssSignalTimeline()
+            for (s in 1..30) timeline.add(healthy(s * 1_000L))
+            // 0.25 dB per second for a minute
+            for (s in 31..90) {
+                timeline.add(Frame(s * 1_000L, 12, 12, 36.0, 42.0 - (s - 30) * 0.25, emptyMap(), agcDepressed))
+            }
+            return timeline.assessChange(90_000L, 4, 10.0).kind
+        }
+        assertEquals("learnt as the new normal", ChangeKind.NONE, ramp(agcDepressed = false))
+        assertEquals(ChangeKind.PARTIAL_COLLAPSE, ramp(agcDepressed = true))
+    }
+
+    @Test
     fun `steps are counted between consecutive frames only`() {
         val apart = GnssSignalTimeline()
         apart.add(Frame(1_000L, 10, 10, 40.0, 44.0, emptyMap()))
@@ -323,6 +470,34 @@ class GnssDetectionLogicTest {
     }
 
     @Test
+    fun `flatness-driven reports need an unbroken run of frames`() {
+        val gate = GnssReportGate()
+        // Flat in every other frame for two minutes, as a scrambled sky can be: never confirmed
+        for (s in 0 until 120) {
+            if (s % 2 == 0) {
+                assertFalse(gate.confirm(GnssAnomalyType.SPOOFING_DETECTED, false, s * 1_000L))
+            } else {
+                gate.miss(GnssAnomalyType.SPOOFING_DETECTED)
+            }
+        }
+        // A transmitter: six frames in a row, about six seconds
+        var confirmedAt = -1
+        for (s in 0 until 10) {
+            if (gate.confirm(GnssAnomalyType.SPOOFING_DETECTED, false, 200_000L + s * 1_000L)) {
+                confirmedAt = s
+                break
+            }
+        }
+        assertEquals(5, confirmedAt)
+
+        // Other conditions still count any observations in their window
+        val jam = GnssReportGate()
+        jam.confirm(GnssAnomalyType.JAMMING_DETECTED, false, 0L)
+        jam.miss(GnssAnomalyType.JAMMING_DETECTED)
+        assertEquals(1, jam.pendingCount(GnssAnomalyType.JAMMING_DETECTED))
+    }
+
+    @Test
     fun `cooldown is five minutes whatever the scan interval, and escalations pass`() {
         assertEquals(300_000L, GnssReportGate.DEFAULT_COOLDOWN_MS)
         val gate = GnssReportGate()
@@ -369,6 +544,24 @@ class GnssDetectionLogicTest {
         }
         assertTrue(run(hasFix = true).any { it.kind == GnssClockAnalyzer.StepKind.GNSS_TIME_STEP })
         assertFalse(run(hasFix = false).any { it.kind == GnssClockAnalyzer.StepKind.GNSS_TIME_STEP })
+    }
+
+    @Test
+    fun `without the receiver's own timestamp GNSS time is not checked against the phone clock`() {
+        val analyzer = GnssClockAnalyzer()
+        val found = ArrayList<GnssClockAnalyzer.Step>()
+        for (k in 0..6) {
+            found += analyzer.addSample(
+                timeNanos = k * 1_000_000_000L,
+                fullBiasNanos = -1_000_000_000_000L - if (k == 6) 2_000_000_000L else 0L,
+                biasNanos = 0.0,
+                discontinuityCount = 0,
+                elapsedRealtimeNanos = null,
+                hasFix = true,
+                nowMs = 5_000L + k * 1_000L
+            )
+        }
+        assertFalse(found.any { it.kind == GnssClockAnalyzer.StepKind.GNSS_TIME_STEP })
     }
 
     @Test

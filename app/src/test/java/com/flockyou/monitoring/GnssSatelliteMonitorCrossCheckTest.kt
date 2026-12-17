@@ -105,7 +105,7 @@ class GnssSatelliteMonitorCrossCheckTest {
         assertTrue(monitor.anomalies.value.isEmpty())
         val state = monitor.gnssStatus.value!!.detectorState!!
         assertEquals("CONSISTENT", state.positionCrossCheck["State"])
-        assertEquals("yes", state.positionCrossCheck["Agreed earlier this session"])
+        assertEquals("yes", state.positionCrossCheck["Agreed shortly before at this place"])
     }
 
     @Test
@@ -303,12 +303,14 @@ class GnssSatelliteMonitorCrossCheckTest {
             now += 1_000L
             monitor.processSatelliteFrame(emptyList(), 0, now)
         }
-        val jamming = reports(GnssAnomalyType.JAMMING_DETECTED)
-        assertEquals(1, jamming.size)
+        // Moving at 1 m/s, no receiver gain: a signal loss, not jamming (nothing measured says jamming)
+        val loss = reports(GnssAnomalyType.SUDDEN_SIGNAL_LOSS)
+        assertEquals(1, loss.size)
+        assertTrue(reports(GnssAnomalyType.JAMMING_DETECTED).isEmpty())
         val episode = monitor.interferenceEpisode.value
         assertNotNull(episode)
-        assertEquals(jamming[0].id, episode!!.anomalyId)
-        assertEquals(GnssAnomalyType.JAMMING_DETECTED, episode.type)
+        assertEquals(loss[0].id, episode!!.anomalyId)
+        assertEquals(GnssAnomalyType.SUDDEN_SIGNAL_LOSS, episode.type)
         assertTrue(episode.startedAt <= episode.lastSeenAt)
 
         // signals return: the episode is over

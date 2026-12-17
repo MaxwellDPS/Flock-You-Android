@@ -49,6 +49,8 @@ internal fun ScanningService.clearWifiRfAnomalies() {
     ultrasonicDetector?.clearHistory()
     // Where decoded sub-GHz transmitters were heard (memory only, SubGhzIdentityRecurrence.kt)
     SubGhzIdentityMemory.ledger.clear()
+    // GNSS anomalies / events (with positions) and the GNSS fix buffers (SubsystemManager.kt)
+    clearGnssMemory()
 }
 
 /**

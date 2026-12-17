@@ -199,6 +199,15 @@ class GnssSatelliteMonitor(
     private var workerHandler: Handler? = null
     private var motionSensor: GnssMotionSensor? = null
 
+    /**
+     * Serialises start, stop, the fix-interval change and the aux-source sync. They are called
+     * from settings collectors and the health restart on Dispatchers.IO, i.e. from several
+     * threads; without it a stop racing a start or an interval change could leak a GPS
+     * listener or HandlerThread and leave GPS powered after GNSS was switched off. Never taken
+     * while holding [lock] (the reverse order is used by resetSessionState).
+     */
+    private val lifecycleLock = Any()
+
     /** Guards the two optional sources below (started and stopped with their pattern toggles). */
     private val auxLock = Any()
     private var networkFixSource: GnssNetworkFixSource? = null
@@ -212,6 +221,12 @@ class GnssSatelliteMonitor(
      * STATUS_NOT_SUPPORTED or before any event. (It used to be "the callback object exists".)
      */
     @Volatile internal var rawMeasurementsSupported: Boolean = false
+
+    /**
+     * Whether the receiver stamps its clock samples with elapsed realtime (GnssClock API 29),
+     * which the GNSS-time-against-phone-clock check needs; null before the first raw event.
+     */
+    @Volatile internal var clockTimeCheckAvailable: Boolean? = null
 
     // ==================== Analysis state (guarded by lock) ====================
 
@@ -241,10 +256,18 @@ class GnssSatelliteMonitor(
         var kind: GnssSignalLossClassifier.Kind,
         val onsetMs: Long,
         val baselineStrongCn0: Double,
-        val signalDropDb: Double,
-        val stationaryAtOnset: Boolean?
+        /** Fall of signal strength; raised while an episode opened by the gain fall deepens. */
+        var signalDropDb: Double,
+        val stationaryAtOnset: Boolean?,
+        /** Opened by a receiver-gain fall with a C/N0 fall below the collapse threshold. */
+        val agcOpened: Boolean = false
     ) {
-        /** Id and type of the latest anomaly reported for this episode; null until one is. */
+        /** The accelerometer showed the device moving after the onset (latched). */
+        var movedDuringLoss: Boolean = false
+        /**
+         * Id of the first anomaly reported for this episode: the stored detection's address,
+         * kept for every later report of the episode so it stays one row; null until one is.
+         */
         var reportedAnomalyId: String? = null
         var reportedType: GnssAnomalyType? = null
         /** Largest AGC fall seen at any time in the episode. */
@@ -392,8 +415,17 @@ class GnssSatelliteMonitor(
         val latitude: Double? = null,
         val longitude: Double? = null,
         // Full heuristics analysis for LLM processing
-        val analysis: GnssAnomalyAnalysis? = null
-    )
+        val analysis: GnssAnomalyAnalysis? = null,
+        /**
+         * Address of the stored detection this anomaly belongs to. Every report of one
+         * interference episode carries the id of its first report, so an escalation updates
+         * that row instead of storing a second one; null = its own row ([id]).
+         */
+        val rowKey: String? = null
+    ) {
+        /** Address of the stored detection (see [rowKey]). */
+        val storedRowKey: String get() = rowKey ?: id
+    }
 
     /**
      * Every type has a producer in this monitor (see runAnomalyDetection, processFix and
@@ -440,8 +472,8 @@ class GnssSatelliteMonitor(
     /**
      * An interference episode that has been reported and is still going on.
      *
-     * @property anomalyId id of the latest [GnssAnomaly] reported for it (the stored
-     *           detection carries it as its address)
+     * @property anomalyId the stored detection's address: id of the first [GnssAnomaly]
+     *           reported for the episode (see [GnssAnomaly.rowKey])
      * @property startedAt wall-clock time the signals went
      * @property lastSeenAt wall-clock time of the latest frame that still showed the loss
      */
@@ -576,12 +608,19 @@ class GnssSatelliteMonitor(
 
     @RequiresPermission(Manifest.permission.ACCESS_FINE_LOCATION)
     fun startMonitoring() {
+        synchronized(lifecycleLock) { startMonitoringLocked() }
+    }
+
+    @RequiresPermission(Manifest.permission.ACCESS_FINE_LOCATION)
+    private fun startMonitoringLocked() {
         if (isMonitoring) {
             Log.w(TAG, "Already monitoring")
             return
         }
 
         Log.i(TAG, "Starting GNSS Satellite Monitor")
+        // Anything a failed or interrupted earlier start left behind
+        unregisterCallbacks()
         resetSessionState()
         isMonitoring = true
 
@@ -626,30 +665,36 @@ class GnssSatelliteMonitor(
         )
     }
 
+    /**
+     * Idempotent and final: every registration is removed whatever state the monitor is in,
+     * and nothing can re-register until the next [startMonitoring] (see [lifecycleLock]).
+     */
     fun stopMonitoring() {
-        if (!isMonitoring) return
+        synchronized(lifecycleLock) {
+            val wasMonitoring = isMonitoring
+            isMonitoring = false
 
-        Log.i(TAG, "Stopping GNSS Satellite Monitor")
-        isMonitoring = false
+            try {
+                unregisterCallbacks()
+            } catch (e: Exception) {
+                Log.e(TAG, "Error unregistering GNSS callbacks", e)
+            }
+            if (!wasMonitoring) return@synchronized
+            Log.i(TAG, "Stopping GNSS Satellite Monitor")
 
-        try {
-            unregisterCallbacks()
-        } catch (e: Exception) {
-            Log.e(TAG, "Error unregistering GNSS callbacks", e)
+            // This instance outlives scan stop/start and health-check restarts. Comparisons made
+            // by the next session must not reach back into this one (e.g. an outdoor C/N0 history
+            // followed by an indoor restart looked like sudden total signal loss).
+            resetSessionState()
+
+            addTimelineEvent(
+                type = GnssEventType.MONITORING_STOPPED,
+                title = "GNSS Monitoring Stopped",
+                description = "Satellite data collection ended"
+            )
+
+            errorCallback?.onDetectorStopped(com.flockyou.service.DetectorHealthStatus.DETECTOR_GNSS)
         }
-
-        // This instance outlives scan stop/start and health-check restarts. Comparisons made
-        // by the next session must not reach back into this one (e.g. an outdoor C/N0 history
-        // followed by an indoor restart looked like sudden total signal loss).
-        resetSessionState()
-
-        addTimelineEvent(
-            type = GnssEventType.MONITORING_STOPPED,
-            title = "GNSS Monitoring Stopped",
-            description = "Satellite data collection ended"
-        )
-
-        errorCallback?.onDetectorStopped(com.flockyou.service.DetectorHealthStatus.DETECTOR_GNSS)
     }
 
     /**
@@ -681,6 +726,27 @@ class GnssSatelliteMonitor(
         lastIndoorDetectionTime = 0L
         likelyIndoorEnvironment = false
         rawMeasurementsSupported = false
+        clockTimeCheckAvailable = null
+    }
+
+    /**
+     * Wipe what this monitor holds about where the user was: the anomaly and event lists
+     * (latitude / longitude), the fix buffers of the position checks and the current location,
+     * with the rest of the session state. Monitoring carries on if it is running. Part of
+     * clear history and every purge path (ScanningService.clearGnssMemory).
+     */
+    fun clearHistory() {
+        resetSessionState()
+        synchronized(lock) {
+            detectedAnomalies.clear()
+            _anomalies.value = emptyList()
+            currentLatitude = null
+            currentLongitude = null
+        }
+        synchronized(eventHistory) {
+            eventHistory.clear()
+            _events.value = emptyList()
+        }
     }
 
     /** Location for geo-tagging anomalies (the app's shared location updates). */
@@ -698,16 +764,18 @@ class GnssSatelliteMonitor(
      */
     @android.annotation.SuppressLint("MissingPermission") // permission was checked when monitoring started
     fun updateScanInterval(intervalSeconds: Int) {
-        val clamped = intervalSeconds.coerceIn(1, 30)
-        if (clamped == scanIntervalSeconds) return
-        scanIntervalSeconds = clamped
-        val handler = workerHandler
-        if (isMonitoring && handler != null) {
-            try {
-                removeGnssFixRequest()
-                requestGnssFixes(handler)
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed to change the GNSS fix interval", e)
+        synchronized(lifecycleLock) {
+            val clamped = intervalSeconds.coerceIn(1, 30)
+            if (clamped == scanIntervalSeconds) return@synchronized
+            scanIntervalSeconds = clamped
+            val handler = workerHandler
+            if (isMonitoring && handler != null) {
+                try {
+                    removeGnssFixRequest()
+                    requestGnssFixes(handler)
+                } catch (e: Exception) {
+                    Log.e(TAG, "Failed to change the GNSS fix interval", e)
+                }
             }
         }
     }
@@ -787,12 +855,14 @@ class GnssSatelliteMonitor(
      * monitor: it reports nothing, adds nothing to the timeline and uses no cooldown.
      */
     fun applyEnabledPatterns(patterns: Set<GnssPattern>) {
-        enabledPatterns = patterns.toSet()
-        if (isMonitoring) {
-            try {
-                syncAuxSources()
-            } catch (e: Exception) {
-                Log.e(TAG, "Failed to apply the GNSS cross-check sources", e)
+        synchronized(lifecycleLock) {
+            enabledPatterns = patterns.toSet()
+            if (isMonitoring) {
+                try {
+                    syncAuxSources()
+                } catch (e: Exception) {
+                    Log.e(TAG, "Failed to apply the GNSS cross-check sources", e)
+                }
             }
         }
     }
@@ -884,6 +954,8 @@ class GnssSatelliteMonitor(
      */
     @RequiresPermission(Manifest.permission.ACCESS_FINE_LOCATION)
     private fun requestGnssFixes(handler: Handler) {
+        // Never two requests: an overwritten listener could not be removed any more
+        removeGnssFixRequest()
         val listener = object : LocationListener {
             override fun onLocationChanged(location: Location) {
                 onGnssFix(location)

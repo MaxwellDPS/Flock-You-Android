@@ -843,10 +843,8 @@ internal fun ScanningService.startGnssMonitoring() {
                 if (info == null) return@collect
                 val existing = findStoredDetection(info.anomalyId, null) ?: return@collect
                 if (info.lastSeenAt > maxOf(existing.timestamp, existing.lastSeenTimestamp)) {
-                    recordSubsystemResighting(
-                        existing,
-                        existing.copy(timestamp = info.lastSeenAt, lastSeenTimestamp = info.lastSeenAt)
-                    )
+                    // Last seen only: the row's first-seen timestamp stays the episode's start
+                    recordSubsystemResighting(existing, existing.copy(lastSeenTimestamp = info.lastSeenAt))
                 }
             }
         }
@@ -865,10 +863,31 @@ internal fun ScanningService.startGnssMonitoring() {
 
                 val detection = gnssSatelliteMonitor?.anomalyToDetection(anomaly)
                 detection?.let { det ->
-                    // Use anomaly ID as unique identifier
-                    val detWithId = det.copy(macAddress = anomaly.id)
-                    val existing = findStoredDetection(anomaly.id, null)
-                    if (existing == null) {
+                    // The row's address: the anomaly's own id, or for a later report of an
+                    // interference episode the id of its first report (one row per episode)
+                    val detWithId = det.copy(macAddress = anomaly.storedRowKey)
+                    val existing = findStoredDetection(anomaly.storedRowKey, null)
+                    if (existing != null && GnssEpisodeRowPolicy.escalates(existing, detWithId)) {
+                        try {
+                            val raised = GnssEpisodeRowPolicy.escalated(existing, applyPrivacySettings(detWithId))
+                            anomaly.analysis?.let { enrichedDataCache.putGnss(raised.id, it) }
+                            if (useEphemeralStorage) {
+                                ephemeralRepository.updateDetection(raised)
+                                broadcastEphemeralDetections()
+                            } else {
+                                repository.updateDetection(raised)
+                            }
+                            if (GnssEpisodeRowPolicy.alerts(raised.threatLevel)) alertUser(raised)
+                            ScanningServiceState.lastDetection.value = raised
+                            broadcastLastDetection()
+                            broadcastDetectionRefresh()
+                            Log.w(TAG, "GNSS escalated: ${anomaly.type.displayName} - ${anomaly.description}")
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            Log.e(TAG, "Error escalating GNSS detection: ${e.message}", e)
+                        }
+                    } else if (existing == null) {
                         try {
                             // Store enriched heuristics data for LLM analysis
                             anomaly.analysis?.let { analysis ->
@@ -909,6 +928,21 @@ internal fun ScanningService.startGnssMonitoring() {
     registerLocationListener(LocationFanout.KEY_GNSS) { loc ->
         gnssSatelliteMonitor?.updateLocation(loc.latitude, loc.longitude)
     }
+}
+
+/**
+ * Clear the GNSS anomaly and event lists (they carry latitude / longitude and are not in the
+ * database) and the monitor's fix buffers, in the monitor and in the mirrored cross-process
+ * state. Part of clear history and of every purge path (ServiceDataPurge.kt).
+ */
+internal fun ScanningService.clearGnssMemory() {
+    gnssSatelliteMonitor?.clearHistory()
+    processedGnssAnomalyIds.clear()
+    // clearHistory() also dropped the monitor's location: hand the current one back
+    locationFanout.replay(LocationFanout.KEY_GNSS)
+    ScanningServiceState.gnssAnomalies.value = emptyList()
+    ScanningServiceState.gnssEvents.value = emptyList()
+    broadcastGnssData()
 }
 
 internal fun ScanningService.stopGnssMonitoring() {

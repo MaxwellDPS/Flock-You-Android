@@ -174,6 +174,25 @@ class GnssSatelliteMonitorSessionTest {
     }
 
     @Test
+    fun `the worked spoof case is HIGH within six seconds`() {
+        repeat(5) { frame(flatSky()) }
+        assertTrue(reports(GnssAnomalyType.SPOOFING_DETECTED).isEmpty())
+        frame(flatSky())
+        val spoofing = reports(GnssAnomalyType.SPOOFING_DETECTED)
+        assertEquals(1, spoofing.size)
+        assertEquals(ThreatLevel.HIGH, spoofing[0].severity)
+    }
+
+    @Test
+    fun `a sky that is flat only in scattered frames is not reported`() {
+        // Under a roof: the scrambled sky comes out flat now and then, never for long
+        repeat(120) { if (it % 2 == 0) frame(flatSky()) else frame(outdoorSky(it)) }
+
+        assertTrue(reports(GnssAnomalyType.SPOOFING_DETECTED).isEmpty())
+        assertTrue(reports(GnssAnomalyType.SIGNAL_UNIFORMITY).isEmpty())
+    }
+
+    @Test
     fun `more satellites in the fix do not lower the spoofing score`() {
         repeat(10) { frame(flatSky(count = 34)) }
 
@@ -213,19 +232,27 @@ class GnssSatelliteMonitorSessionTest {
     // ---------- jamming versus going indoors ----------
 
     @Test
-    fun `sudden total loss with no gain or motion information is MEDIUM and says it may be environmental`() {
+    fun `sudden total loss with no gain or motion information is a MEDIUM signal loss, not jamming`() {
         feedOutdoor()
         feedTotalLoss(14)
 
-        val jamming = reports(GnssAnomalyType.JAMMING_DETECTED)
-        assertEquals(1, jamming.size)
-        assertEquals(ThreatLevel.MEDIUM, jamming[0].severity)
-        assertTrue(jamming[0].description.contains("environmental"))
-        assertTrue(monitor.gnssStatus.value!!.jammingDetected)
+        assertTrue(reports(GnssAnomalyType.JAMMING_DETECTED).isEmpty())
+        val loss = reports(GnssAnomalyType.SUDDEN_SIGNAL_LOSS)
+        assertEquals(1, loss.size)
+        assertEquals(ThreatLevel.MEDIUM, loss[0].severity)
+        assertTrue(loss[0].description.contains("environmental"))
+        assertFalse(monitor.gnssStatus.value!!.jammingDetected)
 
-        val detection = monitor.anomalyToDetection(jamming[0])
-        assertEquals("jamming is stored as a jammer", DeviceType.GNSS_JAMMER, detection.deviceType)
-        assertEquals(DetectionMethod.GNSS_JAMMING, detection.detectionMethod)
+        val detection = monitor.anomalyToDetection(loss[0])
+        assertEquals(DeviceType.GNSS_JAMMER, detection.deviceType)
+        assertEquals(DetectionMethod.GNSS_SIGNAL_LOSS, detection.detectionMethod)
+        // Supporting evidence only for the cross-detector rule, never a jamming band
+        val stored = detection.copy(protocol = com.flockyou.data.model.DetectionProtocol.GNSS)
+        assertNull(com.flockyou.ai.correlation.BroadbandJammingRule.bandOf(stored))
+        assertEquals(
+            com.flockyou.ai.correlation.BroadbandJammingRule.Support.GNSS_LOSS,
+            com.flockyou.ai.correlation.BroadbandJammingRule.supportOf(stored)
+        )
     }
 
     @Test
@@ -233,8 +260,8 @@ class GnssSatelliteMonitorSessionTest {
         feedOutdoor()
         feedTotalLoss(900)
 
-        assertEquals(1, reports(GnssAnomalyType.JAMMING_DETECTED).size)
-        assertEquals(ThreatLevel.MEDIUM, reports(GnssAnomalyType.JAMMING_DETECTED)[0].severity)
+        assertEquals(1, reports(GnssAnomalyType.SUDDEN_SIGNAL_LOSS).size)
+        assertEquals(ThreatLevel.MEDIUM, reports(GnssAnomalyType.SUDDEN_SIGNAL_LOSS)[0].severity)
     }
 
     @Test
@@ -242,20 +269,104 @@ class GnssSatelliteMonitorSessionTest {
         feedOutdoor(speedMps = 14f)
         feedTotalLoss(120)
 
+        assertTrue(reports(GnssAnomalyType.JAMMING_DETECTED).isEmpty())
+        val loss = reports(GnssAnomalyType.SUDDEN_SIGNAL_LOSS)
+        assertEquals(1, loss.size)
+        assertEquals(ThreatLevel.MEDIUM, loss[0].severity)
+    }
+
+    @Test
+    fun `loss while standing still escalates to HIGH after twenty seconds, in the same row`() {
+        feedOutdoor(speedMps = 0f)
+        feedTotalLoss(14)
+        val first = reports(GnssAnomalyType.JAMMING_DETECTED).single()
+        assertEquals(ThreatLevel.MEDIUM, first.severity)
+
+        feedTotalLoss(26)
+        val jamming = reports(GnssAnomalyType.JAMMING_DETECTED)
+        assertEquals("the escalation replaces the first report", 1, jamming.size)
+        assertEquals(ThreatLevel.HIGH, jamming[0].severity)
+        assertEquals("stored in the first report's row", first.id, jamming[0].storedRowKey)
+        assertEquals(first.id, monitor.interferenceEpisode.value!!.anomalyId)
+    }
+
+    @Test
+    fun `waiting at a barrier and then driving in is not graded stationary`() {
+        feedOutdoor(speedMps = 0f)
+        // The last seconds before the loss: rolling in at walking pace
+        repeat(3) {
+            frame(outdoorSky(it))
+            monitor.processFix(GnssPositionJumpDetector.Fix(now, 52.0, 13.0, 5f, 3f, 0.2f))
+        }
+        feedTotalLoss(40)
+
+        assertTrue(reports(GnssAnomalyType.JAMMING_DETECTED).isEmpty())
+        val loss = reports(GnssAnomalyType.SUDDEN_SIGNAL_LOSS)
+        assertEquals(1, loss.size)
+        assertEquals(ThreatLevel.MEDIUM, loss[0].severity)
+    }
+
+    /** Ten accelerometer samples over the last second: at rest, or shaken. */
+    private fun accelerometer(still: Boolean) {
+        for (k in 0 until 10) {
+            val t = now - 900L + k * 100L
+            monitor.stillness.addSample(t, if (!still && k % 2 == 0) 3f else 0f, 0f, 9.81f)
+        }
+    }
+
+    @Test
+    fun `the accelerometer showing motion through the loss withdraws the stationary grading`() {
+        // Lying still the whole time: the stationary jammer case stays HIGH
+        feedOutdoor(speedMps = 0f)
+        repeat(40) { frame(emptyList()); accelerometer(still = true) }
+        assertEquals(ThreatLevel.HIGH, reports(GnssAnomalyType.JAMMING_DETECTED).single().severity)
+
+        // GNSS speed zero at the onset, but the device is carried through the loss (a lift)
+        setUp()
+        feedOutdoor(speedMps = 0f)
+        repeat(40) { frame(emptyList()); accelerometer(still = false) }
+        assertTrue(reports(GnssAnomalyType.JAMMING_DETECTED).none { it.severity == ThreatLevel.HIGH })
+    }
+
+    @Test
+    fun `receiver gain falling with signals 6 dB weaker is reported as interference`() {
+        feedOutdoor(agcDb = { 10.0 })
+        repeat(14) {
+            frame(outdoorSky(it).map { s -> s.copy(cn0DbHz = s.cn0DbHz - 6f) })
+            monitor.recordAgcSample("GPS L1", 3.0, now, receptionHealthy = false)
+        }
+
         val jamming = reports(GnssAnomalyType.JAMMING_DETECTED)
         assertEquals(1, jamming.size)
         assertEquals(ThreatLevel.MEDIUM, jamming[0].severity)
     }
 
     @Test
-    fun `loss while standing still escalates to HIGH after twenty seconds`() {
-        feedOutdoor(speedMps = 0f)
-        feedTotalLoss(40)
+    fun `clear history drops the anomaly and event lists and the fix buffers`() {
+        monitor.updateLocation(52.0, 13.0)
+        monitor.processFix(fix(52.0))
+        monitor.processFix(fix(52.045))
+        assertTrue(reports(GnssAnomalyType.POSITION_JUMP).isNotEmpty())
+        monitor.addTimelineEvent(GnssSatelliteMonitor.GnssEventType.FIX_LOST, "t", "d")
 
-        val jamming = reports(GnssAnomalyType.JAMMING_DETECTED)
-        assertEquals(2, jamming.size)
-        assertEquals(ThreatLevel.HIGH, jamming[0].severity)   // newest first
-        assertEquals(ThreatLevel.MEDIUM, jamming[1].severity)
+        monitor.clearHistory()
+
+        assertTrue(monitor.anomalies.value.isEmpty())
+        assertTrue(monitor.events.value.isEmpty())
+        assertNull(monitor.jumpDetector.lastFix)
+        assertNull(monitor.currentLatitude)
+        assertEquals(
+            com.flockyou.detection.gnss.GnssPositionCrossCheck.State.NOT_ASSESSABLE,
+            monitor.positionCrossCheck.assess(now).state
+        )
+    }
+
+    @Test
+    fun `stop is idempotent`() {
+        monitor.stopMonitoring()
+        monitor.stopMonitoring()
+        monitor.updateScanInterval(10)
+        assertTrue(monitor.anomalies.value.isEmpty())
     }
 
     @Test

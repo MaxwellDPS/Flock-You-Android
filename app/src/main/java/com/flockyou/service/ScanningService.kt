@@ -622,6 +622,7 @@ class ScanningService : Service() {
                         // sender (DetectionRepository.deleteAllDetections); drop the memory copy
                         clearWifiPlaceSightings(rows = false)
                         SubGhzIdentityMemory.ledger.clear() // places of sub-GHz transmitters
+                        clearGnssMemory() // GNSS anomalies, events and fix buffers carry positions
                         com.flockyou.surface.SurfaceUpdater.onHistoryCleared(applicationContext)
                         broadcastLastDetection()
                         broadcastStateToClients()

@@ -16,6 +16,11 @@ import com.flockyou.monitoring.GnssSatelliteMonitor.ConstellationType
  *
  * A change is therefore "sudden" only when it completed within about [BASELINE_TO_MS].
  *
+ * Frames taken while the receiver gain (AGC) is depressed ([Frame.agcDepressed]) never enter
+ * the baseline, and the baseline in force when the gain first fell is kept until it recovers:
+ * otherwise a jammer that ramps up over more than about 25 s is learnt as the new normal and
+ * never seen as a change.
+ *
  * Signal strength is summarised as the mean C/N0 of the strongest [STRONGEST_COUNT] tracked
  * satellites ("strong C/N0"). The plain mean is biased under interference: the weak
  * satellites drop out first, which RAISES the mean of the ones still tracked.
@@ -55,14 +60,16 @@ class GnssSignalTimeline {
         /** Plain mean C/N0 of tracked satellites, 0 when none. */
         val meanCn0DbHz: Double,
         val strongCn0DbHz: Double,
-        val constellations: Map<ConstellationType, ConstellationState>
+        val constellations: Map<ConstellationType, ConstellationState>,
+        /** The receiver gain was at least an interference-sized fall below normal. */
+        val agcDepressed: Boolean = false
     )
 
     enum class ChangeKind { NONE, TOTAL_LOSS, PARTIAL_COLLAPSE }
 
     data class Change(
         val kind: ChangeKind,
-        /** Fall of strong C/N0 from the baseline to the best recent frame, dB. */
+        /** Fall of strong C/N0 from the baseline median to the median recent frame, dB. */
         val dropDb: Double,
         val baselineStrongCn0: Double,
         val recentStrongCn0: Double,
@@ -80,25 +87,41 @@ class GnssSignalTimeline {
 
     private val frames = ArrayDeque<Frame>()
 
+    /** Baseline held while the AGC is depressed; null otherwise. */
+    private var heldBaseline: Baseline? = null
+
     val size: Int get() = frames.size
     val latest: Frame? get() = frames.lastOrNull()
 
     fun add(frame: Frame) {
         // A clock that went backwards (should not happen with a monotonic source) restarts history
-        if (frames.isNotEmpty() && frame.timeMs < frames.last().timeMs) frames.clear()
+        if (frames.isNotEmpty() && frame.timeMs < frames.last().timeMs) {
+            frames.clear()
+            heldBaseline = null
+        }
+        if (!frame.agcDepressed) {
+            heldBaseline = null
+        } else if (heldBaseline == null) {
+            // Gain just fell: hold the baseline of the frames before it
+            heldBaseline = baseline(frame.timeMs)
+        }
         frames.addLast(frame)
         while (frames.isNotEmpty() && frame.timeMs - frames.first().timeMs > RETENTION_MS) frames.removeFirst()
     }
 
-    fun clear() = frames.clear()
+    fun clear() {
+        frames.clear()
+        heldBaseline = null
+    }
 
     private fun baselineFrames(nowMs: Long): List<Frame> =
-        frames.filter { nowMs - it.timeMs in BASELINE_TO_MS..BASELINE_FROM_MS }
+        frames.filter { !it.agcDepressed && nowMs - it.timeMs in BASELINE_TO_MS..BASELINE_FROM_MS }
 
     private fun recentFrames(nowMs: Long): List<Frame> =
         frames.filter { nowMs - it.timeMs in 0..RECENT_WINDOW_MS }
 
     fun baseline(nowMs: Long): Baseline? {
+        heldBaseline?.let { return it }
         val b = baselineFrames(nowMs)
         if (b.size < MIN_BASELINE_FRAMES) return null
         return Baseline(
@@ -117,7 +140,11 @@ class GnssSignalTimeline {
      * @param minDropDb fall of strong C/N0 that counts as a collapse (user slider)
      * @return [ChangeKind.TOTAL_LOSS] when signals that could give a fix are gone in every
      *         recent frame; [ChangeKind.PARTIAL_COLLAPSE] when enough satellites are still
-     *         tracked but every recent frame is at least [minDropDb] weaker than the baseline
+     *         tracked and the median recent frame is at least [minDropDb] weaker than the
+     *         baseline. Median against median, so the threshold means what the setting says:
+     *         comparing with the best recent frame measured a true 10 dB collapse as 9-9.5 dB
+     *         (estimator noise lifts the maximum of several frames) and missed it at the
+     *         default 10 dB threshold.
      */
     fun assessChange(nowMs: Long, minSatellites: Int, minDropDb: Double): Change {
         val base = baseline(nowMs)
@@ -125,9 +152,16 @@ class GnssSignalTimeline {
         if (base == null || recent.size < MIN_RECENT_FRAMES) {
             return Change(ChangeKind.NONE, 0.0, base?.strongCn0 ?: 0.0, 0.0, base?.tracked ?: 0.0, 0)
         }
-        // The best recent frame: one good frame means the signals are not gone
-        val recentStrong = recent.maxOf { it.strongCn0DbHz }
+        // Satellite count of the best recent frame: one frame with a fix means the signals are not gone
         val recentTracked = recent.maxOf { it.tracked }
+        // Strength: median of the recent frames that still track enough satellites (a frame
+        // with nothing tracked belongs to a total loss, not to a weaker sky); all of them when
+        // every recent frame is lost
+        val recentStrong = if (recentTracked < minSatellites) {
+            median(recent.map { it.strongCn0DbHz })
+        } else {
+            median(recent.filter { it.tracked >= minSatellites }.map { it.strongCn0DbHz })
+        }
         val drop = base.strongCn0 - recentStrong
         val hadSignals = base.tracked >= minSatellites
         val kind = when {
