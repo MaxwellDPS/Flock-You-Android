@@ -165,6 +165,7 @@ internal fun rfSubGhzBandRows(activity: SubGhzActivity): List<Pair<String, Strin
 }
 
 /** Sub-GHz scanner rows; per band rows are [rfSubGhzBandRows]. */
+@Suppress("UNUSED_PARAMETER")
 internal fun rfSubGhzRows(activity: SubGhzActivity, scheduler: ScanSchedulerStatus): List<Pair<String, String?>> {
     val latest = activity.latest
     return listOf(
@@ -173,7 +174,8 @@ internal fun rfSubGhzRows(activity: SubGhzActivity, scheduler: ScanSchedulerStat
         "Preset (bandwidth)" to latest?.presetName,
         "Current frequency" to latest?.let { "${rfMhz(it.currentFrequency)} · ${it.currentRssi} dBm" },
         "Jamming at frequency" to latest?.let { if (it.jammingDetected) "Yes" else "No" },
-        "Range" to "${rfMhz(scheduler.subGhzFrequencyStart)} – ${rfMhz(scheduler.subGhzFrequencyEnd)}",
+        // The firmware's own hop table position (no range is configurable from the phone)
+        "Hop list" to latest?.let { "frequency ${it.frequencyIndex + 1} of ${it.totalFrequencies}" },
         "Last reading" to diagnosticsTime(activity.latestAtMs)
     )
 }
@@ -195,7 +197,7 @@ private fun subGhzGroups(activity: SubGhzActivity, scheduler: ScanSchedulerStatu
                     TechBlock.Stats(
                         listOf(
                             radioStat("Preset (bandwidth)", rows["Preset (bandwidth)"]),
-                            radioStat("Range", rows["Range"]),
+                            radioStat("Hop list", rows["Hop list"]),
                             radioStat("Last reading", rows["Last reading"])
                         )
                     )

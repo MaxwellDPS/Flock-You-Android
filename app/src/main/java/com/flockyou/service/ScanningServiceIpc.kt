@@ -183,6 +183,11 @@ object ScanningServiceIpc {
     // answered with MSG_SIGHTING_SERIES (keys in SightingSeriesWire).
     const val MSG_REQUEST_SIGHTING_SERIES = 72
     const val MSG_SIGHTING_SERIES = 171
+    // Client -> service: a detection made from Flipper Zero data in the main process, to be run
+    // through the service's detection processing (KEY_DETECTION_JSON + FlipperIngestWire keys);
+    // answered with MSG_FLIPPER_DETECTION_RESULT. See FlipperIngest.kt.
+    const val MSG_INGEST_FLIPPER_DETECTION = 80
+    const val MSG_FLIPPER_DETECTION_RESULT = 180
     // Service -> client: reply to MSG_REQUEST_ENRICHED_DATA
     const val MSG_ENRICHED_DATA = 137
     // Service -> client: Home flags (mic FGS refused, DB available, high-activity devices,
@@ -420,6 +425,9 @@ object ScanningServiceIpc {
                     }
                     MSG_SIGHTING_SERIES -> {
                         connection.deliverSightingSeries(msg.data)
+                    }
+                    MSG_FLIPPER_DETECTION_RESULT -> {
+                        connection.deliverFlipperIngestReply(msg.data)
                     }
                     MSG_ENRICHED_DATA -> {
                         val bundle = msg.data ?: return

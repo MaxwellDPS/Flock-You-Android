@@ -1049,6 +1049,19 @@ class FlockProtocol:
         return timestamp, freq_start, freq_end, detections
 
     @staticmethod
+    def parse_subghz_signal_types(payload: bytes) -> List[int]:
+        """Signal-type tail of a Sub-GHz scan result: one SubGhzSignalType byte per record
+        after the records (0 unknown, 1 remote, 2 sensor, 3 pager, 4 replay, 5 jamming).
+        Empty for a payload without the tail (firmware before FLOCK_SUBGHZ_SIGNAL_TYPE_TAIL)."""
+        if len(payload) < 13:
+            raise ValueError("SubGHz result payload too short")
+        count = min(payload[12], (len(payload) - 13) // FlockSubGhzDetection.SIZE)
+        records_end = 13 + count * FlockSubGhzDetection.SIZE
+        if count == 0 or len(payload) < records_end + count:
+            return []
+        return list(payload[records_end:records_end + count])
+
+    @staticmethod
     def parse_subghz_decoded(payload: bytes) -> Tuple[int, int, int, int, str, str]:
         """Parse a decoded Sub-GHz frame payload (FlockSubGhzDecodedHeader + text).
 

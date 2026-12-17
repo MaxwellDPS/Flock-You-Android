@@ -544,7 +544,8 @@ internal fun ScanningService.startRfSignalAnalysis() {
             ScanningServiceState.detectedDrones.value = drones
             broadcastRfData()
 
-            // Convert new drones to detections
+            // Convert new drones to detections. patternAllows applies the RF "Drone WiFi"
+            // toggle (the row's method is RF_DRONE, DetectionSettingsGate.patternFor).
             for (drone in drones) {
                 val detection = rfSignalAnalyzer?.droneToDetection(drone)?.takeIf { patternAllows(it) }
                 detection?.let { det ->
@@ -587,6 +588,11 @@ internal fun ScanningService.startRfSignalAnalysis() {
 
                 // Send broadcast for automation apps
                 sendRfAnomalyBroadcast(anomaly)
+
+                // A drone is stored once, as the network itself (rfDronesJob above, keyed by
+                // its BSSID). Converting its anomaly as well stored every drone a second
+                // time under the anomaly id, with no address or signal.
+                if (anomaly.type == RfSignalAnalyzer.RfAnomalyType.DRONE_DETECTED) continue
 
                 val detection = rfSignalAnalyzer?.anomalyToDetection(anomaly)?.let { raw ->
                     // RF detections carry no MAC/SSID, so the old lookup (SSID == device name)

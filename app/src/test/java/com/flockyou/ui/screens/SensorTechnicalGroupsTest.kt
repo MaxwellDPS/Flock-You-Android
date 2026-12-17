@@ -447,7 +447,7 @@ class SensorTechnicalGroupsTest {
         assertEquals(15, rfFlipperLinkRows(input, advanced = true).size)
         val sub = rfSubGhzRows(subGhz, input.flipper.scanSchedulerStatus).toMap()
         assertEquals("433.92 MHz · -72 dBm", sub["Current frequency"])
-        assertEquals("300.00 MHz – 928.00 MHz", sub["Range"])
+        assertEquals("frequency 2 of 4", sub["Hop list"])
         assertEquals("-72 dBm @433", sub["RSSI floor"])
     }
 
@@ -461,7 +461,7 @@ class SensorTechnicalGroupsTest {
                 contributingFactors = listOf("Sudden drop", "All bands")
             ),
             RfSignalAnalyzer.RfAnomaly(
-                id = "rf-2", timestamp = 1L, type = RfSignalAnalyzer.RfAnomalyType.SPECTRUM_ANOMALY,
+                id = "rf-2", timestamp = 1L, type = RfSignalAnalyzer.RfAnomalyType.SIGNAL_INTERFERENCE,
                 severity = ThreatLevel.LOW, confidence = RfSignalAnalyzer.AnomalyConfidence.LOW, description = "d",
                 technicalDetails = "", latitude = null, longitude = null
             )

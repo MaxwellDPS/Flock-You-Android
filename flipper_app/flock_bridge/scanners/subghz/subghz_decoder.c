@@ -354,6 +354,26 @@ static bool signal_repeats_by_design(const SubGhzProtocol* protocol) {
 }
 
 // ============================================================================
+// Modulation of the active receiver preset
+// ============================================================================
+
+// A profile's custom register table (custom_preset_data) is not one of the
+// four presets, so its modulation is not known here.
+static uint8_t subghz_decoder_preset_modulation(const SubGhzScanner* scanner) {
+    if (scanner->custom_preset_data) return ModulationUnknown;
+    switch (scanner->current_preset) {
+    case SubGhzPresetOok650:
+    case SubGhzPresetOok270:
+        return ModulationOOK;
+    case SubGhzPreset2FSKDev238:
+    case SubGhzPreset2FSKDev476:
+        return ModulationFSK;
+    default:
+        return ModulationUnknown;
+    }
+}
+
+// ============================================================================
 // Receiver Callback - called when protocol is decoded
 // ============================================================================
 
@@ -381,10 +401,13 @@ void subghz_decoder_receiver_callback(
 
     // Create detection
     SubGhzProtocolId protocol_id = subghz_decoder_identify_protocol(name);
+    // modulation: that of the receiver preset the frame was decoded with (a
+    // decoder only produces a frame from the demodulator that is running).
+    // duration_ms and bandwidth are not measured for a decoded frame: 0.
     FlockSubGhzDetection detection = {
         .frequency = scanner->current_frequency,
         .rssi = rssi,
-        .modulation = ModulationUnknown,
+        .modulation = subghz_decoder_preset_modulation(scanner),
         .duration_ms = 0,
         .bandwidth = 0,
         .protocol_id = protocol_id,

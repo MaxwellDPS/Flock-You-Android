@@ -262,17 +262,17 @@ class RfFlaggedSignalsTest {
 
     @Test
     fun anomalyRow_advancedModeLabelsAdvancedOnlyAnomaly() {
-        val anomaly = anomaly(type = RfAnomalyType.SPECTRUM_ANOMALY, confidence = AnomalyConfidence.LOW)
+        val anomaly = anomaly(type = RfAnomalyType.SIGNAL_INTERFERENCE, confidence = AnomalyConfidence.LOW)
         content(advanced = true) { RfFlaggedAnomalyRow(anomaly) }
 
         composeTestRule
-            .onNodeWithText("Advanced only · ${RfAnomalyType.SPECTRUM_ANOMALY.displayName}")
+            .onNodeWithText("Advanced only · ${RfAnomalyType.SIGNAL_INTERFERENCE.displayName}")
             .assertIsDisplayed()
     }
 
     @Test
     fun anomalyRow_simpleModeHasNoIdentifierLine() {
-        val anomaly = anomaly(type = RfAnomalyType.SPECTRUM_ANOMALY, confidence = AnomalyConfidence.LOW)
+        val anomaly = anomaly(type = RfAnomalyType.SIGNAL_INTERFERENCE, confidence = AnomalyConfidence.LOW)
         content(advanced = false) { RfFlaggedAnomalyRow(anomaly) }
 
         composeTestRule.onNodeWithText("Advanced only", substring = true).assertDoesNotExist()
@@ -361,7 +361,7 @@ class RfFlaggedSignalsTest {
     @Test
     fun analysisLists_simpleModeUsesFilteredAnomalies() {
         val shown = anomaly()
-        val hidden = anomaly(type = RfAnomalyType.SPECTRUM_ANOMALY, confidence = AnomalyConfidence.LOW)
+        val hidden = anomaly(type = RfAnomalyType.SIGNAL_INTERFERENCE, confidence = AnomalyConfidence.LOW)
         val state = RfUiState(anomalies = listOf(shown), allAnomalies = listOf(shown, hidden))
 
         val lists = rfAnalysisLists(state, advanced = false, now = now)
@@ -373,7 +373,7 @@ class RfFlaggedSignalsTest {
     @Test
     fun analysisLists_advancedModeIsSupersetAndCountsHidden() {
         val shown = anomaly(timestamp = now - 1_000)
-        val hidden = anomaly(type = RfAnomalyType.SPECTRUM_ANOMALY, confidence = AnomalyConfidence.LOW, timestamp = now)
+        val hidden = anomaly(type = RfAnomalyType.SIGNAL_INTERFERENCE, confidence = AnomalyConfidence.LOW, timestamp = now)
         val state = RfUiState(anomalies = listOf(shown), allAnomalies = listOf(shown, hidden))
 
         val lists = rfAnalysisLists(state, advanced = true, now = now)

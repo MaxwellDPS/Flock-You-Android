@@ -67,6 +67,11 @@ internal fun ScanningService.handleDetectionIpcMessage(msg: Message): Boolean {
             }
             true
         }
+        ScanningServiceIpc.MSG_INGEST_FLIPPER_DETECTION -> {
+            // A Flipper Zero detection takes the service's own detection path (FlipperIngest.kt)
+            handleFlipperIngestMessage(msg)
+            true
+        }
         ScanningServiceIpc.MSG_DELETE_EPHEMERAL_DETECTION -> {
             val id = data?.getString(ScanningServiceIpc.KEY_DETECTION_ID)
             if (!id.isNullOrEmpty()) {

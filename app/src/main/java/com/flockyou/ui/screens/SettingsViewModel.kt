@@ -381,7 +381,6 @@ class SettingsViewModel @Inject constructor(
     fun setEphemeralMode(enabled: Boolean) {
         viewModelScope.launch {
             privacySettingsRepository.setEphemeralModeEnabled(enabled)
-            flipperScannerManager.setEphemeralMode(enabled)
             if (enabled) {
                 // Everything the confirmation dialog promises, deleted from here whether or
                 // not scanning is running (the scanning service repeats it when it sees the

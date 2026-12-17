@@ -99,7 +99,7 @@ internal fun flipperScanAgo(timestampMs: Long?, now: Long): String {
 
 /**
  * Scan scheduler card: paused / running with the pause button, a row per loop (state and "Scan now"), the WIPS
- * chip, and a Technical details section with every loop's interval, last scan, cooldown, the Sub-GHz range and
+ * chip, and a Technical details section with every loop's interval, last scan, cooldown and
  * the heartbeat.
  */
 @Composable
@@ -182,10 +182,6 @@ internal fun FlipperSchedulerCard(
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.headingSemantics()
-                )
-                KeyValueRow(
-                    label = "Sub-GHz range",
-                    value = "${scheduler.subGhzFrequencyStart / 1_000_000}-${scheduler.subGhzFrequencyEnd / 1_000_000} MHz"
                 )
                 KeyValueRow(
                     label = "Heartbeat",

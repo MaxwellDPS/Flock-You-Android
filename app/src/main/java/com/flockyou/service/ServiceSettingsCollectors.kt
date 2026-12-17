@@ -46,6 +46,8 @@ internal fun ScanningService.startSettingsCollectors(isRestart: Boolean = false)
     // ESP32 USB sniffer boards follow their own settings store (EspSnifferSubsystem.kt)
     startEspSnifferCollector()
     startAdsbCollector()
+    // Holds the Flipper Zero link of the main process while scanning (FlipperLinkBinding.kt)
+    startFlipperLinkCollector()
 
     // Collect broadcast settings
     broadcastSettingsJob = serviceScope.launch {
@@ -252,8 +254,10 @@ internal fun ScanningService.startSettingsCollectors(isRestart: Boolean = false)
             updateRemoteIdNanScanner(settings)
             // Monitor-mode capture (OEM images with the sniffer daemon) follows its switch
             updateWifiMonitorCapture(settings)
-            // Update RF signal analyzer with hidden network anomaly setting
-            rfSignalAnalyzer?.enableHiddenNetworkRfAnomaly = settings.enableHiddenNetworkRfAnomaly
+            // The hidden-network check follows its own pattern toggle (it used to follow a
+            // preset-only flag no screen could change, while the toggle did nothing)
+            rfSignalAnalyzer?.hiddenNetworkCheckEnabled =
+                com.flockyou.data.RfPattern.HIDDEN_NETWORK in settings.enabledRfPatterns
             // Update rogue WiFi monitor with tracking distance threshold
             rogueWifiMonitor?.minTrackingDistanceMeters = settings.wifiThresholds.minTrackingDistanceMeters
             // Apply the user's threshold sliders to the detectors (they were saved but never
@@ -267,7 +271,7 @@ internal fun ScanningService.startSettingsCollectors(isRestart: Boolean = false)
             gnssSatelliteMonitor?.applyThresholds(settings.gnssThresholds)
             rfSignalAnalyzer?.applyThresholds(settings.rfThresholds)
             ultrasonicDetector?.applyThresholds(settings.ultrasonicThresholds)
-            Log.d(TAG, "Detection settings updated - hidden network RF anomaly: ${settings.enableHiddenNetworkRfAnomaly}, min tracking distance: ${settings.wifiThresholds.minTrackingDistanceMeters}m")
+            Log.d(TAG, "Detection settings updated - min tracking distance: ${settings.wifiThresholds.minTrackingDistanceMeters}m")
         }
     }
 }

@@ -748,14 +748,6 @@ class MainViewModel @Inject constructor(
         // Ephemeral mode: Flipper / TPMS detections of this process join the shown list
         startEphemeralForwarding()
 
-        // Sync ephemeral mode to FlipperScannerManager when privacy settings change
-        viewModelScope.launch {
-            privacySettingsRepository.settings
-                .map { it.ephemeralModeEnabled }
-                .distinctUntilChanged()
-                .collect { ephemeral -> flipperScannerManager.setEphemeralMode(ephemeral) }
-        }
-
         // Observe error log from service via IPC
         viewModelScope.launch {
             serviceConnection.errorLog.collect { errors ->

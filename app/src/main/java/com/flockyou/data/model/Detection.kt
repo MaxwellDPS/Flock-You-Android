@@ -142,21 +142,26 @@ enum class DetectionMethod(val displayName: String, val description: String) {
     WIFI_SECURITY_DOWNGRADE("WiFi Security Downgrade", "Joined network name reappeared with weaker or no encryption"),
     WIFI_LINK_STATE_ANOMALY("Connectivity State Anomaly", "Captive portal, validation loss or proxy appeared on an established connection"),
     // RF signal analysis methods
-    RF_JAMMER("RF Jammer", "Sudden drop in all wireless signals indicating jamming"),
-    RF_DRONE("Drone Detected", "Drone WiFi signal detected nearby"),
+    RF_JAMMER("RF Jammer", "Radio jamming indicator: a held sub-GHz carrier (Flipper Zero), jamming reported by a sniffer board, or nearby WiFi networks weakening together"),
+    RF_DRONE("Drone WiFi", "WiFi network of a drone maker (name or maker address) seen nearby"),
     DRONE_REMOTE_ID("Drone Remote ID", "Drone identified by its ASTM F3411 Remote ID broadcast (Bluetooth / WiFi)"),
     // Flight patterns of a Remote ID drone relative to this phone (detection/remoteid/DroneFlightPatternAnalyzer.kt)
     DRONE_INTERCEPT("Drone Approaching", "Remote ID drone on a closing course towards your position"),
     DRONE_CIRCLING("Drone Circling", "Remote ID drone orbiting your position"),
     DRONE_FOLLOWING("Drone Following", "Remote ID drone keeping station on you while you move"),
-    RF_SURVEILLANCE_AREA("Surveillance Area", "High concentration of surveillance cameras"),
+    RF_SURVEILLANCE_AREA("Camera WiFi Cluster", "Several WiFi networks with surveillance-camera maker addresses in one scan"),
     KNOWN_CAMERA_LOCATION("Known Camera Location", "Location listed in a camera dataset the user imported"),
     RF_SPECTRUM_ANOMALY("Spectrum Anomaly", "Unusual RF spectrum activity"),
-    RF_UNUSUAL_ACTIVITY("Unusual RF Activity", "Abnormal wireless activity patterns"),
-    RF_INTERFERENCE("RF Interference", "Significant change in RF environment"),
+    RF_UNUSUAL_ACTIVITY("Many Hidden WiFi Networks", "Unusual share of hidden WiFi networks in the scans"),
+    RF_INTERFERENCE("WiFi Environment Change", "Sustained shift of the average WiFi signal strength"),
     RF_HIDDEN_TRANSMITTER("Hidden Transmitter", "Possible covert RF transmission detected"),
     RF_TPMS_FOLLOWING("Vehicle Following (TPMS)", "Same tyre pressure sensor ID seen at several places along your route"),
     RF_TPMS_SIGHTING("Tyre Sensor Sighting", "Tyre pressure sensor of a nearby vehicle received"),
+    // Flipper Zero receivers (scanner/flipper/FlipperDetectionAdapter.kt). RF_SPECTRUM_ANOMALY and
+    // RF_HIDDEN_TRANSMITTER above are what these were stored as before; kept for stored rows.
+    RF_SUBGHZ_SIGNAL("Sub-GHz Signal", "Sub-GHz transmission received by the Flipper Zero"),
+    RF_SUBGHZ_REPLAY("Sub-GHz Code Repeated", "The same decoded sub-GHz code arrived in several separate transmissions within a minute"),
+    IR_SIGNAL("Infrared Signal", "Infrared remote-control signal decoded by the Flipper Zero"),
     // Ultrasonic detection methods
     ULTRASONIC_TRACKING_BEACON("Tracking Beacon", "Ultrasonic beacon for cross-device tracking"),
     ULTRASONIC_AD_BEACON("Ad Beacon", "Advertising/TV tracking ultrasonic signal"),

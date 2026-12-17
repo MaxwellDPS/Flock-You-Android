@@ -652,6 +652,21 @@ class TestParseResults:
         assert len(parsed) == 1
         assert parsed[0].frequency == 433920000
 
+    def test_subghz_signal_type_tail(self):
+        """The signal-type tail follows the records and leaves the record layout alone."""
+        det = FlockSubGhzDetection(frequency=433920000, rssi=-35, protocol_name="JAMMING")
+        base = struct.pack('<IIIB', 1, 433920000, 433920000, 1) + det.pack()
+        # Firmware before the tail: no types
+        assert FlockProtocol.parse_subghz_signal_types(base) == []
+        # With the tail (5 = SubGhzSignalJamming); the records parse exactly as before
+        tailed = base + bytes([5])
+        assert FlockProtocol.parse_subghz_signal_types(tailed) == [5]
+        _, _, _, parsed = FlockProtocol.parse_subghz_result(tailed)
+        assert len(parsed) == 1
+        assert parsed[0].protocol_name == "JAMMING"
+        # A reader that predates the tail counts whole records from the payload length
+        assert (len(tailed) - 13) // FlockSubGhzDetection.SIZE == 1
+
     def test_parse_nfc_result(self):
         """Test NFC result parsing."""
         timestamp = 99999

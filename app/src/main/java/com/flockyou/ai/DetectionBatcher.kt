@@ -405,7 +405,8 @@ class DetectionBatcher @Inject constructor() {
             // RF Methods
             DetectionMethod.RF_JAMMER, DetectionMethod.RF_DRONE, DetectionMethod.RF_SURVEILLANCE_AREA,
             DetectionMethod.RF_SPECTRUM_ANOMALY, DetectionMethod.RF_UNUSUAL_ACTIVITY,
-            DetectionMethod.RF_INTERFERENCE, DetectionMethod.RF_HIDDEN_TRANSMITTER -> "RF"
+            DetectionMethod.RF_INTERFERENCE, DetectionMethod.RF_HIDDEN_TRANSMITTER,
+            DetectionMethod.RF_SUBGHZ_SIGNAL, DetectionMethod.RF_SUBGHZ_REPLAY, DetectionMethod.IR_SIGNAL -> "RF"
 
             // Ultrasonic Methods
             DetectionMethod.ULTRASONIC_TRACKING_BEACON, DetectionMethod.ULTRASONIC_AD_BEACON,

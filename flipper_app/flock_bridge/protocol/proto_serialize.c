@@ -379,13 +379,15 @@ size_t flock_protocol_create_error(
 size_t flock_protocol_serialize_single_subghz(
     uint32_t timestamp,
     const FlockSubGhzDetection* detection,
+    uint8_t signal_type,
     uint8_t* buffer,
     size_t buffer_size) {
 
     if (!detection || !buffer) return 0;
 
     // Payload: timestamp(4) + freq_start(4) + freq_end(4) + count(1) + detection
-    size_t payload_size = 13 + sizeof(FlockSubGhzDetection);
+    //          + signal-type tail (1 byte per detection, see flock_protocol.h)
+    size_t payload_size = 13 + sizeof(FlockSubGhzDetection) + 1;
     size_t total_size = HEADER_SIZE + payload_size;
 
     if (buffer_size < total_size) return 0;
@@ -417,6 +419,10 @@ size_t flock_protocol_serialize_single_subghz(
 
     // Copy the single detection
     memcpy(p, detection, sizeof(FlockSubGhzDetection));
+    p += sizeof(FlockSubGhzDetection);
+
+    // Signal-type tail
+    *p++ = signal_type;
 
     return total_size;
 }

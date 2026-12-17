@@ -9,7 +9,6 @@ import com.flockyou.detection.handler.CellularRegistryHandler
 import com.flockyou.detection.handler.DetectionHandler
 import com.flockyou.detection.handler.GnssDetectionHandler
 import com.flockyou.detection.handler.GnssRegistryHandler
-import com.flockyou.detection.handler.RfDetectionHandler
 import com.flockyou.detection.handler.RfRegistryHandler
 import com.flockyou.detection.handler.SatelliteDetectionHandler
 import com.flockyou.detection.handler.SatelliteRegistryHandler
@@ -50,7 +49,6 @@ object DetectionModule {
     // CellularDetectionHandler - has @Inject constructor (no dependencies)
     // UltrasonicDetectionHandler - has @Inject constructor (no dependencies)
     // GnssDetectionHandler - has @Inject constructor (no dependencies)
-    // RfDetectionHandler - has @Inject constructor (no dependencies)
     // SatelliteDetectionHandler - requires DetectionSettingsRepository
 
     // ================================================================
@@ -143,10 +141,9 @@ object DetectionModule {
     @Singleton
     @IntoSet
     fun provideRfHandler(
-        @ApplicationContext context: Context,
-        rfDetectionHandler: RfDetectionHandler
+        @ApplicationContext context: Context
     ): DetectionHandler<*> {
-        return RfRegistryHandler(context, rfDetectionHandler)
+        return RfRegistryHandler(context)
     }
 
     // ================================================================

@@ -145,14 +145,18 @@ enum class GnssPattern(val displayName: String, val description: String, val def
  * RF analysis detection pattern identifiers
  */
 enum class RfPattern(val displayName: String, val description: String, val defaultEnabled: Boolean = true) {
-    JAMMER("Jammer Detection", "Detects RF jamming devices", true),
-    DRONE("Drone Detection", "Detects surveillance drones via RF", true),
-    SURVEILLANCE_AREA("Surveillance Area", "Detects concentrated surveillance RF activity", true),
-    SPECTRUM_ANOMALY("Spectrum Anomaly", "Detects unusual RF spectrum patterns", false),
-    HIDDEN_NETWORK("Hidden Network", "Detects hidden wireless networks", false),
-    HIDDEN_TRANSMITTER("Hidden Transmitter", "Detects covert RF transmitters", true),
+    JAMMER("Jamming Indicators", "A held sub-GHz carrier (Flipper Zero), jamming reported by a sniffer board, or nearby WiFi networks weakening together", true),
+    DRONE("Drone WiFi", "Flags WiFi networks whose name or hardware address matches a drone maker", true),
+    SURVEILLANCE_AREA("Camera WiFi Cluster", "Flags several WiFi networks with surveillance-camera maker addresses in one scan", true),
+    // SPECTRUM_ANOMALY was removed: nothing ever measured a spectrum. Flipper sub-GHz signals,
+    // which were stored under that name's method, have their own switch (SUBGHZ_SIGNAL).
+    HIDDEN_NETWORK("Hidden WiFi Networks", "Flags an unusual number of hidden WiFi networks (counted from WiFi scans; often a false alarm near mesh and enterprise WiFi)", false),
+    // Name kept (stored in settings); nothing detects a transmitter. It gates what was stored
+    // under it: infrared signals decoded by a Flipper Zero.
+    HIDDEN_TRANSMITTER("Infrared Signals (Flipper)", "Stores infrared remote-control signals decoded by a Flipper Zero", true),
     TPMS_FOLLOWING("Vehicle Following (TPMS)", "Flags a vehicle whose tyre pressure sensor ID keeps reappearing along your route (needs Flipper Zero)", true),
-    INTERFERENCE("RF Interference", "Detects suspicious RF interference patterns", false)
+    INTERFERENCE("WiFi Environment Change", "Flags a sudden change in the number or strength of nearby WiFi networks", false),
+    SUBGHZ_SIGNAL("Sub-GHz Signals (Flipper)", "Stores sub-GHz transmissions decoded by a Flipper Zero: remotes, sensors, repeated codes and undecoded carriers", true)
 }
 
 /**

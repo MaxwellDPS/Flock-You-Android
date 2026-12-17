@@ -27,10 +27,6 @@ import java.util.UUID
 class FlipperDetectionAdapter {
 
     private companion object {
-        // protocol_name of an undecoded capture from the external (ESP32) CC1101,
-        // set by scheduler_external_radio_callback in sched_callbacks.c
-        const val EXTERNAL_RAW_PROTOCOL_NAME = "EXT RAW"
-
         val BEACON_PROTOCOLS = setOf(
             BeaconProtocolType.IBEACON,
             BeaconProtocolType.EDDYSTONE_UID,
@@ -132,59 +128,32 @@ class FlipperDetectionAdapter {
         return null
     }
 
+    /**
+     * A Sub-GHz record of the Flipper as a detection. What it is and how serious comes from
+     * [FlipperSubGhzClassifier]: the firmware's own verdict (jamming, repeated code), the
+     * decoder that produced the frame, or neither.
+     */
     fun subGhzDetectionToDetection(
         detection: FlipperSubGhzDetection,
         timestamp: Long,
         latitude: Double?,
         longitude: Double?
     ): Detection {
-        val threatLevel = assessEnhancedSubGhzThreat(detection)
-        val freqDesc = SubGhzFrequencies.formatFrequency(detection.frequency)
+        val assessment = FlipperSubGhzClassifier.assess(detection)
 
-        // Look up matching RF tracker signatures. Band-wide entries (a whole ISM band) are
-        // not an identification, so only a specific entry names the device.
-        val matchedSignatures = TrackerDatabase.findRfByFrequency(detection.frequency, detection.protocolId)
-        val primaryMatch = matchedSignatures.firstOrNull { !it.bandWide }
-
-        // Build enhanced metadata
-        val metadata = mutableMapOf(
+        // Only what was measured goes into the raw data: the firmware never measures a
+        // bandwidth, and a duration only for a held carrier (0 = not measured).
+        val metadata = linkedMapOf(
             "frequency" to detection.frequency.toString(),
+            "kind" to assessment.kind.name,
+            "signal_type" to detection.signalType.name,
             "modulation" to detection.modulation.name,
-            "duration_ms" to detection.durationMs.toString(),
             "protocol_id" to detection.protocolId.toString(),
             "protocol_name" to detection.protocolName
         )
+        if (detection.durationMs > 0) metadata["duration_ms"] = detection.durationMs.toString()
 
-        // Add tracker signature info if matched
-        primaryMatch?.let { sig ->
-            metadata["tracker_category"] = sig.category.displayName
-            metadata["matched_signature"] = sig.name
-            metadata["signature_threat"] = sig.threatLevel.name
-        }
-
-        // Determine device name
-        val deviceName = when {
-            primaryMatch != null -> "${primaryMatch.name} @ $freqDesc"
-            detection.protocolName.isNotEmpty() && detection.protocolName != "Unknown" ->
-                "${detection.protocolName} @ $freqDesc"
-            else -> "RF Signal @ $freqDesc"
-        }
-
-        // Register with cross-domain correlator
         val detectionId = UUID.randomUUID().toString()
-        val indicators = mutableListOf<String>()
-
-        if (primaryMatch != null) {
-            indicators.add("Matches ${primaryMatch.name} signature")
-            if (primaryMatch.category == TrackerCategory.GPS_TRACKER) {
-                indicators.add("GPS tracker frequency band")
-            }
-        }
-
-        if (isTrackerFrequency(detection.frequency)) {
-            indicators.add("Known tracker frequency range")
-        }
-
         crossDomainCorrelator.registerRfDetection(
             id = detectionId,
             frequency = detection.frequency,
@@ -193,72 +162,28 @@ class FlipperDetectionAdapter {
             rssi = detection.rssi,
             latitude = latitude,
             longitude = longitude,
-            threatLevel = threatLevel,
-            indicators = indicators
+            threatLevel = assessment.threatLevel,
+            indicators = assessment.reasons
         )
 
         return Detection(
             id = detectionId,
             timestamp = timestamp,
             protocol = DetectionProtocol.RF,
-            detectionMethod = DetectionMethod.RF_SPECTRUM_ANOMALY,
-            deviceType = if (primaryMatch?.category == TrackerCategory.GPS_TRACKER) DeviceType.TRACKING_DEVICE else DeviceType.RF_ANOMALY,
-            deviceName = deviceName,
-            macAddress = "subghz_${detection.frequency}_${detection.protocolId}",
+            detectionMethod = assessment.method,
+            deviceType = assessment.deviceType,
+            deviceName = assessment.deviceName,
+            macAddress = assessment.rowKey,
             rssi = detection.rssi,
             signalStrength = rssiToSignalStrength(detection.rssi),
             latitude = latitude,
             longitude = longitude,
-            threatLevel = threatLevel,
+            threatLevel = assessment.threatLevel,
+            matchedPatterns = assessment.reasons.joinToString("; "),
             detectionSource = DetectionSource.FLIPPER_SUBGHZ,
             rawData = metadata.entries.joinToString(",") { "${it.key}:${it.value}" },
             lastSeenTimestamp = timestamp
         )
-    }
-
-    /**
-     * Enhanced Sub-GHz threat assessment using tracker database
-     */
-    private fun assessEnhancedSubGhzThreat(detection: FlipperSubGhzDetection): ThreatLevel {
-        // Check against tracker database. Band-wide entries match every key fob, tyre sensor
-        // and doorbell in the band, so only protocol/channel-specific entries count here.
-        val specificMatches = TrackerDatabase.findRfByFrequency(detection.frequency, detection.protocolId)
-            .filterNot { it.bandWide }
-
-        // High threat if matches known GPS tracker signature with strong signal
-        if (specificMatches.any { it.category == TrackerCategory.GPS_TRACKER } && detection.rssi > -60) {
-            return ThreatLevel.HIGH
-        }
-
-        // Specific tracker signature: its own level if LOW (e.g. a decoded key fob), else MEDIUM
-        if (specificMatches.isNotEmpty()) {
-            return if (specificMatches.all { it.threatLevel == ThreatLevel.LOW }) ThreatLevel.LOW else ThreatLevel.MEDIUM
-        }
-
-        // "EXT RAW" is the external (ESP32) CC1101 reporting that some carrier crossed its
-        // carrier-sense threshold: no decoder ran, and its RSSI is read after the radio has
-        // left RX. That is evidence of RF activity, not of a device, so it is stored at LOW
-        // and never promoted by the strong-unknown-signal rule below. (Jamming is reported
-        // separately under its own protocol name.)
-        if (detection.protocolName == EXTERNAL_RAW_PROTOCOL_NAME) {
-            return ThreatLevel.LOW
-        }
-
-        // Check for unknown protocol on tracker frequencies
-        if (detection.protocolId == 0) {
-            // Strong unknown signal at known tracker frequencies
-            if (detection.rssi > -50 && isTrackerFrequency(detection.frequency)) {
-                return ThreatLevel.HIGH
-            }
-            return ThreatLevel.MEDIUM
-        }
-
-        // Known rolling code protocols (car remotes) - informational
-        if (detection.protocolId == SubGhzProtocols.KEELOQ) {
-            return ThreatLevel.LOW
-        }
-
-        return ThreatLevel.LOW
     }
 
     fun bleDeviceToDetection(
@@ -522,9 +447,11 @@ class FlipperDetectionAdapter {
             id = UUID.randomUUID().toString(),
             timestamp = timestamp,
             protocol = DetectionProtocol.RF,
-            detectionMethod = DetectionMethod.RF_HIDDEN_TRANSMITTER,
-            deviceType = DeviceType.HIDDEN_TRANSMITTER,
-            deviceName = "${detection.protocolName} IR Signal",
+            // A decoded remote-control frame. It was stored as a "Hidden Transmitter" found by
+            // "covert RF transmission" detection; nothing measures either, and IR is not RF.
+            detectionMethod = DetectionMethod.IR_SIGNAL,
+            deviceType = DeviceType.RF_ANOMALY,
+            deviceName = "${detection.protocolName} infrared signal",
             macAddress = "ir_${detection.address}_${detection.command}",
             // IR has no RSSI: the firmware always sends 0 (scanners/ir/ir_scanner.c), which
             // would read as an excellent signal. Same "unknown" as the WIPS path.
@@ -593,12 +520,6 @@ class FlipperDetectionAdapter {
             rawData = "alert_type:${event.type.name},ssid:${event.ssid},bssid:${event.bssid},description:${event.description},severity:${event.severity.name}",
             lastSeenTimestamp = now
         )
-    }
-
-    private fun isTrackerFrequency(frequency: Long): Boolean {
-        // Use expanded tracker database
-        val allTrackerRanges = TrackerDatabase.getAllRfTrackerFrequencies()
-        return allTrackerRanges.any { range -> range.contains(frequency) }
     }
 
     // ============================================================================

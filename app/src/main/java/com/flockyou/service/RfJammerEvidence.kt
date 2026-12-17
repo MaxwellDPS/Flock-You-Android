@@ -102,3 +102,74 @@ class StrongBssidTracker(
                 evidence.lostStrong * 3 >= evidence.strongTotal
     }
 }
+
+/**
+ * Whether one WiFi scan looks like jamming, for [RfSignalAnalyzer]. Pure, for tests.
+ */
+object JammerRule {
+    /** Networks must fall to this share of the baseline or less. */
+    const val NETWORK_DROP_RATIO = RfSignalAnalyzer.JAMMER_NETWORK_DROP_RATIO
+
+    /**
+     * The network count fell to a third of the baseline or less, and something shows the
+     * networks were knocked out rather than left behind:
+     * - strong, stable networks vanished abruptly ([StrongBssidTracker.indicatesJamming]), or
+     * - the survivors' average RSSI fell by [signalDropDb] (the user's slider), or
+     * - nothing at all is left ([currentNetworks] == 0). An empty scan only gets here when
+     *   WiFi scanning and location are on (RfSignalAnalyzer.scanDataAvailable), so it is a
+     *   real scan that found nothing.
+     *
+     * Jamming removes the weak networks first, so the average RSSI of the survivors rises: it
+     * cannot be the main test.
+     */
+    fun looksLikeJamming(
+        baselineNetworks: Int,
+        baselineSignalDbm: Int,
+        currentNetworks: Int,
+        currentAverageSignalDbm: Int,
+        evidence: StrongBssidTracker.Evidence,
+        signalDropDb: Int
+    ): Boolean {
+        if (baselineNetworks < RfSignalAnalyzer.NORMAL_NETWORK_FLOOR) return false
+        if (currentNetworks > (baselineNetworks * NETWORK_DROP_RATIO).toInt()) return false
+        return currentNetworks == 0 ||
+            StrongBssidTracker.indicatesJamming(evidence) ||
+            currentAverageSignalDbm < baselineSignalDbm - signalDropDb
+    }
+}
+
+/**
+ * One run of consecutive jamming-like readings and what it has reported so far. Pure, for tests.
+ *
+ * The run reports twice at most: [Step.SUSPECTED] when it reaches [suspectAfter] readings
+ * and [Step.CONFIRMED] when it reaches [confirmAfter]. The count is never reset by a report,
+ * only by a normal reading (or [reset]); resetting it at the first report is what made the
+ * second step unreachable.
+ */
+class JammerEpisode(private val suspectAfter: Int, private val confirmAfter: Int) {
+    enum class Step { NONE, SUSPECTED, CONFIRMED }
+
+    /** Jamming-like readings in a row. */
+    var consecutive: Int = 0
+        private set
+    private var reported = Step.NONE
+
+    /** Record one reading; returns the step reached by this reading, [Step.NONE] when nothing new. */
+    fun onReading(looksLikeJamming: Boolean): Step {
+        if (!looksLikeJamming) {
+            reset()
+            return Step.NONE
+        }
+        consecutive++
+        return when {
+            consecutive >= confirmAfter && reported != Step.CONFIRMED -> Step.CONFIRMED.also { reported = it }
+            consecutive >= suspectAfter && reported == Step.NONE -> Step.SUSPECTED.also { reported = it }
+            else -> Step.NONE
+        }
+    }
+
+    fun reset() {
+        consecutive = 0
+        reported = Step.NONE
+    }
+}

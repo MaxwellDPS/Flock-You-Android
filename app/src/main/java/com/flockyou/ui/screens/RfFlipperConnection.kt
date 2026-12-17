@@ -70,14 +70,12 @@ internal fun flipperStatusSentence(level: FlipperStatusLevel, flipper: FlipperUi
     FlipperStatusLevel.ACTIVE -> "All systems active"
 }
 
-/** Supporting line: battery, sub-GHz scan interval, active loops, detections, overall state. Pure, for tests. */
+/** Supporting line: battery, active loops, detections, overall state. Pure, for tests. */
 internal fun flipperConnectionSupporting(flipper: FlipperUiState): String {
     val level = flipperStatusLevel(flipper)
     if (flipper.connectionState != FlipperConnectionState.READY) return flipperStatusSentence(level, flipper)
-    val scheduler = flipper.scanSchedulerStatus
     return listOfNotNull(
         flipper.status?.batteryPercent?.let { "battery $it%" },
-        "scan every ${scheduler.subGhzScanIntervalSeconds} s",
         "${flipperActiveLoopCount(flipper)} of 3 scans on",
         "${flipper.detectionCount} detections",
         flipperStatusSentence(level, flipper).lowercase()

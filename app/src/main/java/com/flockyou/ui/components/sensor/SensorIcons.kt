@@ -163,12 +163,10 @@ fun RogueWifiMonitor.WifiEventType.icon(): ImageVector = when (this) {
 
 fun RfSignalAnalyzer.RfAnomalyType.icon(): ImageVector = when (this) {
     RfSignalAnalyzer.RfAnomalyType.POSSIBLE_JAMMER -> Icons.Filled.SignalCellularOff
-    RfSignalAnalyzer.RfAnomalyType.SPECTRUM_ANOMALY -> Icons.Filled.Insights
     RfSignalAnalyzer.RfAnomalyType.DRONE_DETECTED -> Icons.Filled.FlightTakeoff
     RfSignalAnalyzer.RfAnomalyType.SURVEILLANCE_AREA -> Icons.Filled.Videocam
     RfSignalAnalyzer.RfAnomalyType.UNUSUAL_ACTIVITY -> Icons.Filled.SettingsInputAntenna
     RfSignalAnalyzer.RfAnomalyType.SIGNAL_INTERFERENCE -> Icons.Filled.ElectricBolt
-    RfSignalAnalyzer.RfAnomalyType.HIDDEN_TRANSMITTER -> Icons.Filled.Radio
 }
 
 fun RfSignalAnalyzer.RfEventType.icon(): ImageVector = when (this) {
