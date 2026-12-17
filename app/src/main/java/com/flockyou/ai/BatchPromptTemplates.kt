@@ -408,7 +408,7 @@ Device Type: ${cellularDetection.deviceType.displayName}
 Detection Method: ${cellularDetection.detectionMethod.displayName}
 Threat Level: ${cellularDetection.threatLevel.displayName}
 Signal Strength: ${cellularDetection.rssi} dBm
-Encryption Downgrade: ${if (encryptionDowngrade) "YES - Active encryption weakening detected" else "No"}
+Downgrade to 2G: ${if (encryptionDowngrade) "YES - phone dropped to 2G (cipher not measured)" else "No"}
 
 === DETECTION 2: GNSS ANOMALY ===
 Device Type: ${gnssDetection.deviceType.displayName}

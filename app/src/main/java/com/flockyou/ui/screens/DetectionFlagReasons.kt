@@ -163,7 +163,7 @@ private fun cellularReasonLabels(a: CellularMonitor.CellularAnomalyAnalysis): Li
         a.networkGenerationChange?.takeIf { a.encryptionDowngraded }?.let { add("Network changed: $it") }
     }
     if (a.encryptionDowngraded && a.previousEncryption != null) {
-        add("Encryption weakened from ${a.previousEncryption.displayName} to ${a.currentEncryption.displayName}")
+        add("Radio generation dropped from ${a.previousEncryption.displayName} to ${a.currentEncryption.displayName}")
     }
     if (a.downgradeWithNewTower) add("Tower your phone had not seen before")
     if (a.signalSpikeDetected || a.downgradeWithSignalSpike) {

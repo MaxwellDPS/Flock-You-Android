@@ -42,8 +42,7 @@ private val CELLULAR_GROUPS = patternGroups(
         CellularPattern.SIGNAL_SPIKE,
         CellularPattern.LAC_TAC_ANOMALY,
         CellularPattern.NEIGHBOUR_LIST_COLLAPSE,
-        CellularPattern.TIMING_ADVANCE_NEAR_ZERO,
-        CellularPattern.CELL_ID_CHANGE
+        CellularPattern.TIMING_ADVANCE_NEAR_ZERO
     ),
     "Modem diagnostics (Shannon)" to listOf(
         CellularPattern.SDM_NULL_CIPHER,

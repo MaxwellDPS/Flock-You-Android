@@ -354,13 +354,16 @@ object FeasibilityData {
             }
             CellularPattern.ENCRYPTION_DOWNGRADE -> {
                 when (mode) {
+                    // This pattern is the same on every build: a change of radio generation.
+                    // The modem diagnostics report ciphers under their own "SDM" patterns;
+                    // they do not feed this one, so no build confirms a cipher here.
                     is PrivilegeMode.OEM -> PatternFeasibility(
-                        level = FeasibilityLevel.FULL,
-                        note = "Shannon SDM confirms actual cipher algorithm (A5/0, EEA0)"
+                        level = FeasibilityLevel.HEURISTIC_ONLY,
+                        note = "Detects a downgrade to 2G (cipher unknown). Modem-level cipher reports are the separate SDM patterns"
                     )
                     else -> PatternFeasibility(
                         level = FeasibilityLevel.HEURISTIC_ONLY,
-                        note = "Detects network type change but cannot confirm cipher algorithm"
+                        note = "Detects a downgrade to 2G (cipher unknown): the radio generation is visible, the cipher is not"
                     )
                 }
             }

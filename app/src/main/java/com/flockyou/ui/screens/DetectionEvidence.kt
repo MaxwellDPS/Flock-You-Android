@@ -161,7 +161,7 @@ private fun cellularFacts(detection: Detection, enriched: EnrichedDetectorData?,
         cellular.networkGenerationChange?.let { add("Network change", it, true) }
     }
     cellular?.let { a ->
-        add("Encryption", a.currentEncryption.displayName, false)
+        add("Radio generation", a.currentEncryption.displayName, false)
         add("Movement", if (a.movementKnown) a.movementType.displayName else null, false)
     }
 }

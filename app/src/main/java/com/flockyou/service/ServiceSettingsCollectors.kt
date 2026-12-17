@@ -167,7 +167,7 @@ internal fun ScanningService.startSettingsCollectors(isRestart: Boolean = false)
             // Update satellite monitor timing
             satelliteMonitor?.updateScanTiming(settings.satelliteScanIntervalSeconds)
 
-            // Update cellular monitor timing
+            // Cellular scan interval: how often the modem is asked for fresh cell info
             cellularMonitor?.updateScanTiming(settings.cellularScanIntervalSeconds)
 
             // Update WiFi/BLE scan config (these are used by the scan loops)

@@ -288,13 +288,13 @@ object DescriptionGenerator {
             is EnrichedDetectorData.Cellular -> {
                 val analysis = enrichedData.analysis
                 if (analysis.encryptionDowngraded) {
-                    indicators.add("Encryption downgrade detected: ${analysis.encryptionDowngradeChain.joinToString(" -> ")}")
+                    indicators.add("Radio generation downgrade (cipher not measured): ${analysis.encryptionDowngradeChain.joinToString(" -> ")}")
                 }
                 if (analysis.impossibleSpeed) {
                     indicators.add("Impossible tower movement detected (suggests fake cell tower)")
                 }
                 if (analysis.downgradeWithSignalSpike) {
-                    indicators.add("Classic IMSI catcher signature: encryption downgrade with signal spike")
+                    indicators.add("Classic IMSI catcher signature: downgrade to an older radio generation with signal spike")
                 }
                 if (analysis.cellTrustScore < 30) {
                     indicators.add("Unfamiliar cell tower (trust score: ${analysis.cellTrustScore}%)")
@@ -774,8 +774,8 @@ object DescriptionGenerator {
                 val a = enrichedData.analysis
                 details.appendLine("\n=== Cellular Analysis ===")
                 details.appendLine("IMSI Catcher Score: ${a.imsiCatcherScore}%")
-                details.appendLine("Encryption Chain: ${a.encryptionDowngradeChain.joinToString(" -> ")}")
-                details.appendLine("Current Encryption: ${a.currentEncryption.displayName}")
+                details.appendLine("Radio Generation Chain: ${a.encryptionDowngradeChain.joinToString(" -> ")}")
+                details.appendLine("Radio Generation: ${a.currentEncryption.displayName} (cipher not measured)")
                 details.appendLine("Cell Trust Score: ${a.cellTrustScore}%")
                 details.appendLine("Movement: ${a.movementType.displayName} (${String.format("%.1f", a.speedKmh)} km/h)")
                 details.appendLine("False Positive Likelihood: ${String.format("%.0f", a.falsePositiveLikelihood)}%")
@@ -889,9 +889,9 @@ object DescriptionGenerator {
                 val a = enrichedData.analysis
                 when {
                     a.encryptionDowngraded && a.downgradeWithSignalSpike ->
-                        "Classic IMSI catcher signature detected: forced encryption downgrade with simultaneous signal spike"
+                        "Classic IMSI catcher signature detected: downgrade to an older radio generation with simultaneous signal spike"
                     a.encryptionDowngraded ->
-                        "Your phone's encryption was downgraded, which could allow interception"
+                        "Your phone dropped to an older radio generation with weaker protection, which could allow interception (the cipher in use is not visible to the app)"
                     a.imsiCatcherScore > 70 ->
                         "Multiple indicators suggest cell-site simulator activity"
                     else ->

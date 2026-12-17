@@ -414,11 +414,11 @@ URGENCY: [level]"""
                 """
 === ENRICHED CELLULAR DATA ===
 IMSI Catcher Score: ${a.imsiCatcherScore}%
-Encryption: ${a.currentEncryption.displayName}
+Radio generation: ${a.currentEncryption.displayName} (cipher not measured)
 Movement: ${a.movementType.displayName} (${String.format("%.0f", a.speedKmh)} km/h)
 Cell Trust: ${a.cellTrustScore}%
 ${if (a.impossibleSpeed) "WARNING: IMPOSSIBLE MOVEMENT DETECTED" else ""}
-${if (a.encryptionDowngraded) "WARNING: ENCRYPTION DOWNGRADED" else ""}
+${if (a.encryptionDowngraded) "WARNING: RADIO GENERATION DOWNGRADED (cipher not measured)" else ""}
 ${if (a.falsePositiveLikelihood > 30f) "WARNING: FP LIKELIHOOD: ${String.format("%.0f", a.falsePositiveLikelihood)}% - MAY BE NORMAL HANDOFF" else ""}
 ${if (a.isLikelyNormalHandoff) "WARNING: LIKELY NORMAL CELL HANDOFF" else ""}
 ${if (a.isLikely5gBeamSteering) "WARNING: LIKELY 5G BEAM STEERING" else ""}"""
@@ -593,9 +593,9 @@ ${when (a.type) {
         "Used by law enforcement for target confirmation."
     com.flockyou.shannon.ShannonAnomalyType.FORCED_2G ->
         "DOWNGRADE ATTACK: The network sent an RRC redirect forcing the device from " +
-        "${a.details["sourceRat"] ?: "LTE/5G"} to 2G (GSM). 2G has weaker encryption (A5/1, easily " +
-        "broken) or no encryption (A5/0). This is a common IMSI catcher tactic to enable " +
-        "traffic interception."
+        "${a.details["sourceRat"] ?: "LTE/5G"} to 2G (GSM). On 2G the phone cannot verify the tower and the " +
+        "encryption is weak or can be switched off; which cipher was used after the redirect " +
+        "was not measured. This is a common IMSI catcher tactic to enable traffic interception."
     com.flockyou.shannon.ShannonAnomalyType.LEGACY_PRIORITY ->
         "DOWNGRADE BY BROADCAST: The 4G cell's system information gives ${a.details["targetRat"] ?: "2G/3G"} " +
         "reselection priority ${a.details["legacyPriority"] ?: "?"}, not below its own " +

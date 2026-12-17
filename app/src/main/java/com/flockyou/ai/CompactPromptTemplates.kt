@@ -198,8 +198,8 @@ IMSI catcher det analysis. Respond JSON:
 
 CELL_DATA:
 imsi_score=${analysis.imsiCatcherScore}%
-enc_chain=${analysis.encryptionDowngradeChain.joinToString(">")}
-enc_down=${analysis.encryptionDowngraded}
+gen_chain=${analysis.encryptionDowngradeChain.joinToString(">")}
+gen_down=${analysis.encryptionDowngraded}
 move=${analysis.movementType.displayName}@${String.format("%.1f", analysis.speedKmh)}kmh
 impossible_speed=${analysis.impossibleSpeed}
 cell_trust=${analysis.cellTrustScore}%
@@ -443,7 +443,7 @@ JSON:"""
         return when (data) {
             is EnrichedDetectorData.Cellular -> {
                 val a = data.analysis
-                "CELL:imsi=${a.imsiCatcherScore}%,enc=${a.currentEncryption.displayName},move=${a.movementType.displayName},trust=${a.cellTrustScore}%,fp=${String.format("%.0f", a.falsePositiveLikelihood)}%"
+                "CELL:imsi=${a.imsiCatcherScore}%,radio=${a.currentEncryption.displayName},move=${a.movementType.displayName},trust=${a.cellTrustScore}%,fp=${String.format("%.0f", a.falsePositiveLikelihood)}%"
             }
             is EnrichedDetectorData.Gnss -> {
                 val a = data.analysis

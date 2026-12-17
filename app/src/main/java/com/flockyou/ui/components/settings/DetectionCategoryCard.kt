@@ -409,9 +409,9 @@ private fun DetectionCategoryCardPreviewBody() {
             onCategoryToggle = {},
             onExpandClick = {},
             patterns = listOf(
-                PatternItem("ENCRYPTION_DOWNGRADE", "Encryption Downgrade", "Detects forced downgrade from 4G/5G to 2G", true),
+                PatternItem("ENCRYPTION_DOWNGRADE", "Downgrade to 2G", "Phone dropped from 3G/4G/5G to 2G", true),
                 PatternItem("SIGNAL_SPIKE", "Signal Spike", "Detects sudden signal strength changes", true),
-                PatternItem("CELL_ID_CHANGE", "Cell ID Change", "Logs all cell tower changes", false)
+                PatternItem("LAC_TAC_ANOMALY", "LAC/TAC Anomaly", "Detects location area changes without cell change", false)
             ),
             onPatternToggle = { _, _ -> },
             thresholdsContent = {

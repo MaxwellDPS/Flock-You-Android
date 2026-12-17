@@ -5,10 +5,8 @@ import android.util.Log
 import com.flockyou.privilege.PrivilegeMode
 import com.flockyou.privilege.PrivilegeModeDetector
 import com.flockyou.scanner.standard.StandardBluetoothScanner
-import com.flockyou.scanner.standard.StandardCellularScanner
 import com.flockyou.scanner.standard.StandardWifiScanner
 import com.flockyou.scanner.system.SystemBluetoothScanner
-import com.flockyou.scanner.system.SystemCellularScanner
 import com.flockyou.scanner.system.SystemWifiScanner
 import com.flockyou.testmode.TestModeConfig
 import com.flockyou.testmode.scanner.MockBleScanner
@@ -33,7 +31,6 @@ import com.flockyou.testmode.scanner.MockWifiScanner
  * val factory = ScannerFactory(context)
  * val wifiScanner = factory.createWifiScanner()
  * val bleScanner = factory.createBluetoothScanner()
- * val cellularScanner = factory.createCellularScanner()
  *
  * // With test mode:
  * factory.setTestMode(true, mockWifiScanner, mockBleScanner, mockCellularScanner)
@@ -245,35 +242,11 @@ class ScannerFactory(private val context: Context) {
         }
     }
 
-    /**
-     * Create a Cellular scanner appropriate for the current mode.
-     *
-     * Returns:
-     * - Test mode: MockCellularScanner (if provided)
-     * - Standard mode: Rate-limited, no IMEI/IMSI
-     * - System/OEM mode: Real-time updates, IMEI/IMSI available
-     */
-    fun createCellularScanner(): ICellularScanner {
-        // Check for test mode first
-        if (testModeEnabled) {
-            mockCellularScanner?.let {
-                Log.d(TAG, "Creating Mock Cellular scanner (test mode)")
-                return it
-            }
-            Log.w(TAG, "Test mode enabled but no mock Cellular scanner provided, falling back to real scanner")
-        }
-
-        return when (privilegeMode) {
-            is PrivilegeMode.Sideload -> {
-                Log.d(TAG, "Creating Standard Cellular scanner")
-                StandardCellularScanner(context)
-            }
-            is PrivilegeMode.System, is PrivilegeMode.OEM -> {
-                Log.d(TAG, "Creating System Cellular scanner (privileged)")
-                SystemCellularScanner(context)
-            }
-        }
-    }
+    // There is no cellular scanner here: cell monitoring is done by
+    // com.flockyou.service.CellularMonitor (TelephonyCallback + cell info polling), which the
+    // scanning service owns. The former Standard/SystemCellularScanner were never started by
+    // anything and carried a second, diverging set of IMSI-catcher rules; they were removed.
+    // Test mode drives MockCellularScanner directly from TestModeOrchestrator.
 
     /**
      * Get the current scanner status summary.
@@ -379,7 +352,6 @@ data class ScannerCapabilities(
 class ScannerBundle(
     val wifiScanner: IWifiScanner,
     val bluetoothScanner: IBluetoothScanner,
-    val cellularScanner: ICellularScanner,
     val factory: ScannerFactory
 ) {
     /**
@@ -389,8 +361,7 @@ class ScannerBundle(
     fun startAll(): Map<String, Boolean> {
         return mapOf(
             "wifi" to wifiScanner.start(),
-            "bluetooth" to bluetoothScanner.start(),
-            "cellular" to cellularScanner.start()
+            "bluetooth" to bluetoothScanner.start()
         )
     }
 
@@ -400,14 +371,13 @@ class ScannerBundle(
     fun stopAll() {
         wifiScanner.stop()
         bluetoothScanner.stop()
-        cellularScanner.stop()
     }
 
     /**
      * Get current status of all scanners.
      */
     fun getStatus(): ScannerStatus {
-        return factory.getScannerStatus(wifiScanner, bluetoothScanner, cellularScanner)
+        return factory.getScannerStatus(wifiScanner, bluetoothScanner, null)
     }
 
     /**
@@ -433,7 +403,6 @@ class ScannerBundle(
             return ScannerBundle(
                 wifiScanner = factory.createWifiScanner(),
                 bluetoothScanner = factory.createBluetoothScanner(),
-                cellularScanner = factory.createCellularScanner(),
                 factory = factory
             )
         }
@@ -469,7 +438,6 @@ class ScannerBundle(
             return ScannerBundle(
                 wifiScanner = factory.createWifiScanner(),
                 bluetoothScanner = factory.createBluetoothScanner(),
-                cellularScanner = factory.createCellularScanner(),
                 factory = factory
             )
         }

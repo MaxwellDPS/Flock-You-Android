@@ -92,7 +92,7 @@ enum class DetectionMethod(val displayName: String, val description: String) {
     PROBE_REQUEST("Probe Request", "Device detected via WiFi probe request"),
     BEACON_FRAME("Beacon Frame", "Device detected via WiFi beacon broadcast"),
     // Cellular anomaly detection methods
-    CELL_ENCRYPTION_DOWNGRADE("Encryption Downgrade", "Network forced from 4G/5G to 2G with weak encryption"),
+    CELL_ENCRYPTION_DOWNGRADE("Downgrade to 2G", "Phone dropped from 3G/4G/5G to 2G (cipher unknown)"),
     CELL_SUSPICIOUS_NETWORK("Suspicious Network", "Connected to test/invalid MCC-MNC identifier"),
     CELL_TOWER_CHANGE("Unexpected Cell Change", "Cell tower changed without user movement"),
     CELL_RAPID_SWITCHING("Rapid Cell Switching", "Phone switching towers abnormally fast"),

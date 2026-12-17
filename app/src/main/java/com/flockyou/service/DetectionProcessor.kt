@@ -914,21 +914,6 @@ internal fun ScanningService.processWifiWithHandler(scanResults: List<android.ne
 }
 
 /**
- * Process a cellular anomaly using the CellularDetectionHandler.
- *
- * Converts the CellularAnomaly to a detection using the handler's
- * analysis logic and settings-based filtering.
- *
- * @param anomaly The cellular anomaly from CellularMonitor
- * @return Detection if the anomaly warrants a detection, null otherwise
- */
-internal suspend fun ScanningService.processCellularWithHandler(
-    anomaly: CellularMonitor.CellularAnomaly
-): Detection? {
-    return cellularDetectionHandler.convertAnomalyToDetection(anomaly)
-}
-
-/**
  * Process a satellite anomaly using the SatelliteDetectionHandler.
  *
  * Converts the SatelliteAnomaly to a detection with appropriate threat

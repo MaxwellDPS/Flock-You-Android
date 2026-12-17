@@ -24,7 +24,6 @@ import com.flockyou.network.TorAwareHttpClient
 import com.flockyou.privilege.PrivilegeMode
 import com.flockyou.privilege.PrivilegeModeDetector
 import com.flockyou.scanner.IBluetoothScanner
-import com.flockyou.scanner.ICellularScanner
 import com.flockyou.scanner.IWifiScanner
 import com.flockyou.scanner.ScannerBundle
 import com.flockyou.scanner.ScannerCapabilities
@@ -83,19 +82,12 @@ object AppModule {
 
     @Provides
     @Singleton
-    fun provideCellularScanner(scannerFactory: ScannerFactory): ICellularScanner {
-        return scannerFactory.createCellularScanner()
-    }
-
-    @Provides
-    @Singleton
     fun provideScannerBundle(
         wifiScanner: IWifiScanner,
         bluetoothScanner: IBluetoothScanner,
-        cellularScanner: ICellularScanner,
         scannerFactory: ScannerFactory
     ): ScannerBundle {
-        return ScannerBundle(wifiScanner, bluetoothScanner, cellularScanner, scannerFactory)
+        return ScannerBundle(wifiScanner, bluetoothScanner, scannerFactory)
     }
 
     @Provides

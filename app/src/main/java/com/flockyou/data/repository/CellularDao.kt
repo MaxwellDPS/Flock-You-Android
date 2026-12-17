@@ -94,6 +94,9 @@ interface CellularDao {
     @Query("DELETE FROM seen_cell_towers")
     suspend fun deleteAllSeenCellTowers()
 
+    @Query("DELETE FROM seen_cell_towers WHERE cellId = :cellId")
+    suspend fun deleteSeenCellTower(cellId: String)
+
     @Query("DELETE FROM seen_cell_towers WHERE lastSeen < :before")
     suspend fun deleteOldSeenCellTowers(before: Long)
 
@@ -119,6 +122,9 @@ interface CellularDao {
 
     @Query("DELETE FROM trusted_cells")
     suspend fun deleteAllTrustedCells()
+
+    @Query("DELETE FROM trusted_cells WHERE cellId = :cellId")
+    suspend fun deleteTrustedCell(cellId: String)
 
     /** Removes rows whose key (the cellId column) does not start with [prefix]: see CellTrust.key. */
     @Query("DELETE FROM trusted_cells WHERE substr(cellId, 1, length(:prefix)) != :prefix")

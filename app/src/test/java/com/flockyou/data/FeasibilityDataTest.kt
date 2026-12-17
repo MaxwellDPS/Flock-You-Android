@@ -190,11 +190,16 @@ class FeasibilityDataTest {
     }
 
     @Test
-    fun `ENCRYPTION_DOWNGRADE is FULL on OEM`() {
-        val result = FeasibilityData.getPatternFeasibility(CellularPattern.ENCRYPTION_DOWNGRADE, PrivilegeMode.OEM())
-        assertNotNull(result)
-        assertEquals(FeasibilityLevel.FULL, result!!.level)
-        assertTrue(result.note.contains("Shannon SDM"))
+    fun `ENCRYPTION_DOWNGRADE claims no cipher knowledge on any build`() {
+        // The pattern is a change of radio generation everywhere; the modem cipher reports
+        // are the separate SDM patterns and do not feed it.
+        for (mode in listOf(PrivilegeMode.Sideload, PrivilegeMode.System(), PrivilegeMode.OEM())) {
+            val result = FeasibilityData.getPatternFeasibility(CellularPattern.ENCRYPTION_DOWNGRADE, mode)
+            assertNotNull(result)
+            assertEquals(FeasibilityLevel.HEURISTIC_ONLY, result!!.level)
+            assertTrue(result.note, result.note.contains("cipher unknown"))
+            assertTrue(result.note, !result.note.contains("confirms"))
+        }
     }
 
     @Test

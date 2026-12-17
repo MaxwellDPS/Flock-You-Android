@@ -49,15 +49,40 @@ private const val JOINED_NETWORK_REPEAT_MS = 60 * 60_000L
 
 // ==================== Cellular Monitoring ====================
 
+/** How long a rate-limited cellular anomaly waits before it is evaluated again. */
+private const val CELLULAR_DEFERRED_RETRY_MS = 10_000L
+
+/** Cellular status right after start: Paused when location services are off. */
+internal fun cellularStatusForLocationState(locationServicesOn: Boolean): SubsystemStatus =
+    if (locationServicesOn) SubsystemStatus.Active
+    else SubsystemStatus.Paused("Location services are off: Android reports no cell information")
+
+internal fun ScanningService.isLocationServiceOn(): Boolean {
+    val manager = getSystemService(android.content.Context.LOCATION_SERVICE) as? android.location.LocationManager
+        ?: return true
+    return androidx.core.location.LocationManagerCompat.isLocationEnabled(manager)
+}
+
 internal fun ScanningService.startCellularMonitoring() {
     if (!hasTelephonyPermissions()) {
         ScanningServiceState.cellularStatus.value = SubsystemStatus.PermissionDenied("READ_PHONE_STATE")
         Log.w(TAG, "Missing telephony permissions for cellular monitoring")
         return
     }
+    // Cell info also needs precise location: without it CellularMonitor.startMonitoring()
+    // returns early, and the status used to say Active all the same.
+    if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) !=
+        PackageManager.PERMISSION_GRANTED) {
+        ScanningServiceState.cellularStatus.value = SubsystemStatus.PermissionDenied("ACCESS_FINE_LOCATION")
+        broadcastSubsystemStatus()
+        Log.w(TAG, "Missing precise location permission for cellular monitoring")
+        return
+    }
 
     cellularMonitor?.startMonitoring()
-    ScanningServiceState.cellularStatus.value = SubsystemStatus.Active
+    // With location services switched off Android hands out no cell info at all: the monitor
+    // is registered and resumes by itself, but it sees nothing until location is back on.
+    ScanningServiceState.cellularStatus.value = cellularStatusForLocationState(isLocationServiceOn())
     broadcastSubsystemStatus()
     Log.d(TAG, "Cellular monitoring started")
 
@@ -73,6 +98,11 @@ internal fun ScanningService.startCellularMonitoring() {
         }
         cellularMonitor?.cellStatus?.collect { status ->
             ScanningServiceState.cellStatus.value = status
+            // A serving cell arrived: cell info is flowing (again)
+            if (status != null && ScanningServiceState.cellularStatus.value is SubsystemStatus.Paused) {
+                ScanningServiceState.cellularStatus.value = SubsystemStatus.Active
+                broadcastSubsystemStatus()
+            }
             broadcastCellularData()
         }
     }
@@ -105,10 +135,17 @@ internal fun ScanningService.startCellularMonitoring() {
         // Ids whose automation broadcast has been sent, so a deferred anomaly that is
         // evaluated again on a later emission is broadcast only once.
         val broadcastIds = HashSet<String>()
-        cellularMonitor?.anomalies?.collect { anomalies ->
+        // A deferred (rate limited) anomaly used to wait for the next change of the anomaly
+        // list, which on a quiet network may never come. The retry tick runs the same pass
+        // again a little later; passes never overlap because they share this collector.
+        val retryTick = kotlinx.coroutines.flow.MutableStateFlow(0)
+        var retryJob: kotlinx.coroutines.Job? = null
+        val monitorAnomalies = cellularMonitor?.anomalies ?: return@launch
+        kotlinx.coroutines.flow.combine(monitorAnomalies, retryTick) { list, _ -> list }.collect { anomalies ->
             ScanningServiceState.cellularAnomalies.value = anomalies
             broadcastCellularData()
 
+            var anyDeferred = false
             for (anomaly in anomalies) {
                 // Skip if already evaluated for good in this session
                 if (anomaly.id in processedCellularAnomalyIds) {
@@ -130,6 +167,7 @@ internal fun ScanningService.startCellularMonitoring() {
                 // anomaly (pattern disabled, severity too low) is final and marked processed;
                 // a deferred one (rate limited) is evaluated again on the next emission.
                 val evaluation = cellularDetectionHandler.evaluateAnomaly(anomaly)
+                if (evaluation is com.flockyou.detection.handler.CellularEvaluation.Deferred) anyDeferred = true
                 if (evaluation is com.flockyou.detection.handler.CellularEvaluation.Rejected) {
                     processedCellularAnomalyIds.add(anomaly.id)
                     cellularMonitor?.markAnomalyHandled(anomaly.id)
@@ -183,6 +221,13 @@ internal fun ScanningService.startCellularMonitoring() {
             val currentIds = anomalies.map { it.id }.toSet()
             processedCellularAnomalyIds.retainAll(currentIds)
             broadcastIds.retainAll(currentIds)
+
+            if (anyDeferred && retryJob?.isActive != true) {
+                retryJob = launch {
+                    kotlinx.coroutines.delay(CELLULAR_DEFERRED_RETRY_MS)
+                    retryTick.value = retryTick.value + 1
+                }
+            }
         }
     }
 
