@@ -371,7 +371,7 @@ private fun PackCard(
 }
 
 @Composable
-private fun VerificationBadge(verification: PackVerification) {
+internal fun VerificationBadge(verification: PackVerification) {
     val verified = verification is PackVerification.Verified
     // Verified / not is carried by the glyph and the words; the colour only reinforces it
     val color = if (verified) FlockTheme.colors.statusActive else MaterialTheme.colorScheme.error
@@ -400,7 +400,7 @@ private fun VerificationBadge(verification: PackVerification) {
 }
 
 @Composable
-private fun FingerprintText(fingerprint: String) {
+internal fun FingerprintText(fingerprint: String) {
     Text(
         text = SignaturePackVerifier.formatFingerprint(fingerprint),
         style = FlockTheme.typography.dataSmall,
@@ -408,7 +408,7 @@ private fun FingerprintText(fingerprint: String) {
     )
 }
 
-private fun unverifiedWarning(verification: PackVerification): String {
+internal fun unverifiedWarning(verification: PackVerification): String {
     val why = when (verification) {
         is PackVerification.UntrustedKey -> "This pack is signed by a key you have not trusted"
         else -> "This pack is not signed"
@@ -419,7 +419,7 @@ private fun unverifiedWarning(verification: PackVerification): String {
 }
 
 @Composable
-private fun PackImportDialog(
+internal fun PackImportDialog(
     pending: PendingPackImport,
     onConfirm: (acceptUnverified: Boolean) -> Unit,
     onDismiss: () -> Unit
@@ -503,7 +503,8 @@ private fun PackImportDialog(
 }
 
 @Composable
-private fun PackEntriesDialog(installed: InstalledPack, onDismiss: () -> Unit) {
+internal fun PackEntriesDialog(installed: InstalledPack, onDismiss: () -> Unit) {
+    // An aircraft list can hold thousands of addresses; a LazyColumn keeps that cheap
     val keyedEntries = remember(installed.pack.entries) {
         occurrenceKeyed(installed.pack.entries) { "entry:${it.type.wireName}|${it.pattern}|${it.name}|${it.deviceType.name}" }
     }
@@ -520,7 +521,10 @@ private fun PackEntriesDialog(installed: InstalledPack, onDismiss: () -> Unit) {
                             style = FlockTheme.typography.dataSmall
                         )
                         Text(
-                            text = "${entry.deviceType.displayName} · score ${entry.threatScore}",
+                            // An aircraft address has no score of its own: the list's mark sets the level
+                            text = if (entry.type == com.flockyou.data.sigpack.PackEntryType.ICAO_ADDRESS) {
+                                if (installed.pack.surveillance) "Aircraft · surveillance list" else "Aircraft · other list"
+                            } else "${entry.deviceType.displayName} · score ${entry.threatScore}",
                             style = MaterialTheme.typography.bodySmall
                         )
                         if (entry.description.isNotEmpty()) {

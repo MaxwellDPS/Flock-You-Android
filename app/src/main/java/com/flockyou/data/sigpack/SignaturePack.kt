@@ -20,15 +20,29 @@ data class SignaturePack(
     /** Lowest app versionCode that may load the pack. */
     val minAppVersion: Int,
     val description: String,
-    val entries: List<PackEntry>
-)
+    val entries: List<PackEntry>,
+    /**
+     * The publisher marks its aircraft entries ([PackEntryType.ICAO_ADDRESS]) as a list of
+     * surveillance aircraft: a match is rated HIGH instead of MEDIUM. Only allowed in a pack
+     * that has aircraft entries.
+     */
+    val surveillance: Boolean = false
+) {
+    /** Aircraft addresses of the pack: it is (also) an aircraft watch list when not empty. */
+    val aircraftEntries: List<PackEntry> get() = entries.filter { it.type == PackEntryType.ICAO_ADDRESS }
+
+    /** WiFi / Bluetooth entries, matched by the scanner (SignaturePackMatcher). */
+    val radioEntries: List<PackEntry> get() = entries.filter { it.type != PackEntryType.ICAO_ADDRESS }
+}
 
 enum class PackEntryType(val wireName: String, val displayName: String) {
     SSID_REGEX("ssid_regex", "WiFi SSID"),
     BLE_NAME_REGEX("ble_name_regex", "BLE name"),
     MAC_OUI("mac_oui", "MAC prefix"),
     BLE_SERVICE_UUID("ble_service_uuid", "BLE service UUID"),
-    BLE_COMPANY_ID("ble_company_id", "BLE company ID");
+    BLE_COMPANY_ID("ble_company_id", "BLE company ID"),
+    /** 24-bit ICAO aircraft address (six hex digits), matched by the ADS-B receiver's watch list. */
+    ICAO_ADDRESS("icao_address", "Aircraft address");
 
     val isRegex: Boolean get() = this == SSID_REGEX || this == BLE_NAME_REGEX
 
@@ -107,6 +121,8 @@ object SignaturePackLimits {
 
     const val MAX_FILE_BYTES = 512 * 1024
     const val MAX_ENTRIES = 500
+    /** Aircraft addresses ([PackEntryType.ICAO_ADDRESS]) per pack, counted apart from [MAX_ENTRIES]. */
+    const val MAX_AIRCRAFT_ENTRIES = 5000
     const val MAX_REGEX_ENTRIES = 200
     const val MAX_INSTALLED_PACKS = 20
     /** Caps over all active packs together, so the scan loop's per-result work stays bounded. */

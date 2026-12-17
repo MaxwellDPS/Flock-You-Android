@@ -80,13 +80,14 @@ A `.sigpack` file is a JSON envelope:
 | `created` | yes | date `YYYY-MM-DD` |
 | `minAppVersion` | no (1) | lowest app `versionCode` that may load the pack; a pack needing a newer app is refused |
 | `description` | no | up to 1000 chars |
-| `entries` | yes | 1-500 entries, at most 200 of them regexes. An entry with the same type and pattern as an earlier one is ignored and reported as a warning at import |
+| `entries` | yes | 1-500 entries, at most 200 of them regexes, plus up to 5000 `icao_address` entries counted apart. An entry with the same type and pattern as an earlier one is ignored and reported as a warning at import |
+| `surveillance` | no (false) | `true` marks the pack's aircraft addresses as a list of surveillance aircraft (see "Aircraft watch lists"). Refused in a pack without `icao_address` entries |
 
 ### Entry
 
 | Field | Required | Rules |
 |-------|----------|-------|
-| `type` | yes | `ssid_regex`, `ble_name_regex`, `mac_oui`, `ble_service_uuid`, `ble_company_id` |
+| `type` | yes | `ssid_regex`, `ble_name_regex`, `mac_oui`, `ble_service_uuid`, `ble_company_id`, `icao_address` |
 | `pattern` | yes | see below |
 | `deviceType` | yes | a `DeviceType` enum name (`data/model/Detection.kt`), e.g. `FLOCK_SAFETY_CAMERA`. A name this app version does not know is mapped to `UNKNOWN_SURVEILLANCE` and reported as a warning at import, so a pack written for a newer app still detects. |
 | `threatScore` | no | integer 0-100 |
@@ -104,6 +105,7 @@ Patterns:
 | `mac_oui` | 3 to 6 hex octets, `AA:BB:CC` | BSSID and BLE address prefix |
 | `ble_service_uuid` | full UUID, or 4 hex digits for a 16-bit UUID | advertised service UUIDs |
 | `ble_company_id` | 16-bit Bluetooth company identifier, 1 to 4 hex digits with an optional `0x`, e.g. `0x1234` (placeholder) | company IDs of the advertisement's manufacturer data |
+| `icao_address` | 24-bit aircraft address, exactly six hex digits, e.g. `ABC123` (placeholder); `000000` and `FFFFFF` are refused | aircraft heard by the ADS-B receiver (see "Aircraft watch lists") |
 
 Regexes go through the same checks as custom rules (`RuleRegexSafety`): must compile, no
 backreferences, no repeated group that contains a repeat or `|` (catastrophic backtracking),
@@ -113,6 +115,25 @@ name or practically any name (`.*`, `.+`, `\S`).
 Take OUIs from the IEEE registry and company IDs / 16-bit UUIDs from the Bluetooth SIG
 assigned numbers. A `ble_company_id` on its own matches every product of that company, so
 prefer it for vendors that only make the equipment you mean.
+
+### Aircraft watch lists
+
+A pack with `icao_address` entries is an aircraft watch list for the ADS-B receiver
+(docs/ADSB_RECEIVER.md, phase 4). It is imported, verified, switched and removed like any
+pack; Settings > Aircraft receiver > Watch lists shows the packs that hold aircraft addresses.
+
+- An `icao_address` entry has no `threatScore` or `threatLevel` (both are refused): the level
+  comes from the pack's `surveillance` mark. On a list marked `"surveillance": true` a heard
+  aircraft is rated High; on any other list Medium; on any list and circling over the user
+  High. Never Critical: ADS-B is unauthenticated, so any transmitter can send a listed address.
+  An unverified list is capped below Critical like every unverified pack.
+- `deviceType` may be left out; when given it must be `SURVEILLANCE_AIRCRAFT`. That device
+  type is refused on every other entry type.
+- Addresses are matched case-insensitively and stored upper-case. The scanner's WiFi /
+  Bluetooth matcher ignores these entries. Across all active lists at most 20000 addresses
+  are used (verified lists first).
+- Keep entries short (`{"type":"icao_address","pattern":"ABC123"}`) for a large list: the
+  512 KiB file limit applies to the base64 envelope.
 
 ### Validation
 
