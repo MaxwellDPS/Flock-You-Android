@@ -90,7 +90,15 @@ internal suspend fun ScanningService.storedDetectionCount(): Int {
     }
 }
 
-internal suspend fun ScanningService.handleDetection(detection: Detection) {
+/**
+ * @param onStored called with the row as actually stored (its id may be an existing row's,
+ *   not [detection]'s) and the outcome, for every sighting that was not throttled; used to key
+ *   per-row data such as enrichment by the stored row
+ */
+internal suspend fun ScanningService.handleDetection(
+    detection: Detection,
+    onStored: (suspend (stored: Detection, outcome: UpsertResult.Outcome) -> Unit)? = null
+) {
     // Pattern toggles and built-in rule categories (DetectionSettingsGate)
     if (!patternAllows(detection)) return
     // Decide the store once so a mid-call flip cannot send one detection down both paths
@@ -141,6 +149,7 @@ internal suspend fun ScanningService.handleDetection(detection: Detection) {
         // New row, or an existing row raised to a more serious level/method (e.g. a known
         // tracker now following the user). `stored` keeps the existing row's id on escalation.
         val stored = upsert.detection
+        if (onStored != null && upsert.outcome != UpsertResult.Outcome.THROTTLED) onStored(stored, upsert.outcome)
         // Replayed captures (and any other test-mode data) are stored and shown like real
         // detections but must not alert, trigger automations or feed the following/correlation
         // history, which would mix recorded devices into the live picture.
@@ -246,14 +255,14 @@ internal suspend fun ScanningService.handleDetection(detection: Detection) {
         Log.e(TAG, "SQLite error handling detection: ${e.message}", e)
         handleDatabaseError(e)
         // Do not lose this detection: retry once against the in-memory store
-        if (!storeInMemory) handleDetection(detection)
+        if (!storeInMemory) handleDetection(detection, onStored)
     } catch (e: Exception) {
         // Check for wrapped database errors
         if (isDatabaseError(e)) {
             Log.e(TAG, "Database error handling detection: ${e.message}", e)
             handleDatabaseError(e)
             // Do not lose this detection: retry once against the in-memory store
-            if (!storeInMemory) handleDetection(detection)
+            if (!storeInMemory) handleDetection(detection, onStored)
         } else {
             Log.e(TAG, "Error handling detection: ${e.message}", e)
             logError("Detection", 1001, "Failed to save detection: ${e.message}")

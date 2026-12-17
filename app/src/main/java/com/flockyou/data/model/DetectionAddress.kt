@@ -12,6 +12,8 @@ package com.flockyou.data.model
  *  - cellular anomalies: the anomaly's internal UUID;
  *  - ultrasonic findings (service/UltrasonicDetectorAnalysis.kt): [ULTRASONIC_ROW_PREFIX] + the
  *    fingerprint of a coded signal, a carrier's frequency bucket, or the jammer finding;
+ *  - satellite findings (detection/handler/SatelliteDetectionHandler.kt): [SATELLITE_ROW_PREFIX] +
+ *    anomaly type + connection episode;
  *  - WiFi Aware Remote ID: a per-session peer token.
  *
  * Anything that presents the column as an address (an export column, the automation
@@ -32,6 +34,9 @@ object DetectionAddress {
     /** Ultrasonic findings: a sound has no device address. */
     const val ULTRASONIC_ROW_PREFIX = "ultrasonic:"
 
+    /** Satellite findings: one row per anomaly type per satellite connection, no device address. */
+    const val SATELLITE_ROW_PREFIX = "satellite:"
+
     private val MAC_SHAPE = Regex("^[0-9A-Fa-f]{2}([:-][0-9A-Fa-f]{2}){5}$")
 
     /** True when [value] has the form of a hardware address (six octets, ":" or "-" separated). */
@@ -45,5 +50,6 @@ object DetectionAddress {
         value != null && (value.startsWith(FLOOD_ROW_PREFIX, ignoreCase = true) ||
             value.startsWith(PROBE_ROW_PREFIX, ignoreCase = true) ||
             value.startsWith(BOARD_RF_ROW_PREFIX, ignoreCase = true) ||
-            value.startsWith(ULTRASONIC_ROW_PREFIX, ignoreCase = true))
+            value.startsWith(ULTRASONIC_ROW_PREFIX, ignoreCase = true) ||
+            value.startsWith(SATELLITE_ROW_PREFIX, ignoreCase = true))
 }

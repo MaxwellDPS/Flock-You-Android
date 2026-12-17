@@ -30,7 +30,8 @@ internal const val DEFAULT_SUBSCRIPTION = -1
 /** Everything one evaluation reads about one subscription. */
 internal class SubscriptionSnapshot(
     val subscriptionId: Int,
-    val telephony: TelephonyManager,
+    /** Null only in tests; the monitor then reads the default TelephonyManager. */
+    val telephony: TelephonyManager?,
     val operatorName: String,
     val simOperatorName: String,
     /** Registered PLMN (MCC+MNC), blank when not registered. */
@@ -39,8 +40,12 @@ internal class SubscriptionSnapshot(
     val simPlmn: String,
     /** NetworkRegistrationInfo NTN flag: true / false / unknown. */
     val ntnFlag: Boolean?,
-    /** The registration list could be read at all. */
-    val registrationReadable: Boolean,
+    /**
+     * The registration text carried a non-terrestrial value (true or false, or an NTN
+     * access value). Merely readable text does not count: stock Android 11-13 text has no such
+     * value. (The Android 15 accessor is tracked by the monitor itself.)
+     */
+    val registrationFlagInText: Boolean,
     val connectionType: SatelliteConnectionType,
     /** One of [NTRadioTechnology]. */
     val radioTechnology: Int,
@@ -48,8 +53,18 @@ internal class SubscriptionSnapshot(
     val legacyRadio: Boolean,
     val signalDbm: Int?,
     val signalLevel: Int?,
-    val signalReadable: Boolean
-)
+    val signalReadable: Boolean,
+    /** Neither the data nor the voice network type is known (limited service, no permission). */
+    val radioUnknown: Boolean = false
+) {
+    /**
+     * The network name may not be authenticated: 2G, or a radio type Android does not report.
+     * Limited service reports NETWORK_TYPE_UNKNOWN, and a 2G registration cannot be ruled out
+     * then, so such a link is not eligible for the home-carrier lowerings
+     * ([SatelliteExpectation.linkExpected], [SatelliteClassification.unknownNetworkVerdict]).
+     */
+    val nameUnauthenticated: Boolean get() = legacyRadio || radioUnknown
+}
 
 /**
  * Read every active subscription. A phone with two SIMs can be on satellite with the SIM
@@ -86,14 +101,18 @@ private fun SatelliteMonitor.readSubscription(
 
     // ServiceState needs READ_PHONE_STATE and location permission; failure is expected
     val serviceState: ServiceState? = if (hasPhoneState) safe(null) { tm.serviceState } else null
-    var registrationReadable = false
+    var flagInText = false
     var ntnFlag: Boolean? = null
     if (serviceState != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
         val registrations = safe(emptyList<NetworkRegistrationInfo>()) { serviceState.networkRegistrationInfoList }
-        registrationReadable = registrations.isNotEmpty()
         ntnFlag = SatelliteClassification.combineRegistrationFlags(
             registrations.map { checkNetworkRegistrationForSatellite(it) }
         )
+        // Only text that really carries the value is a source of the flag (the string is
+        // not logged: it contains the cell identity)
+        flagInText = registrations.any {
+            safe(false) { SatelliteClassification.regInfoStringHasNtnValue(it.toString()) }
+        }
     }
 
     val unknownType = TelephonyManager.NETWORK_TYPE_UNKNOWN
@@ -124,7 +143,7 @@ private fun SatelliteMonitor.readSubscription(
         plmn = plmn,
         simPlmn = simPlmn,
         ntnFlag = ntnFlag,
-        registrationReadable = registrationReadable,
+        registrationFlagInText = flagInText,
         connectionType = SatelliteClassification.classifyConnection(operatorName, simOperatorName, plmn, ntnFlag),
         radioTechnology = when (dataType) {
             TelephonyManager.NETWORK_TYPE_NR -> NTRadioTechnology.NR_NTN
@@ -134,7 +153,8 @@ private fun SatelliteMonitor.readSubscription(
         legacyRadio = isLegacyRadio(dataType) || isLegacyRadio(voiceType),
         signalDbm = dbm,
         signalLevel = level,
-        signalReadable = signalReadable
+        signalReadable = signalReadable,
+        radioUnknown = dataType == unknownType && voiceType == unknownType
     )
 }
 
@@ -151,9 +171,12 @@ private inline fun <T> safe(fallback: T, block: () -> T): T =
     }
 
 /**
- * The subscription the determination is made from: one that is on satellite (the one already
- * tracked first, so two satellite SIMs do not alternate), otherwise one that says something
- * about its serving network, so a real "back on terrestrial" clears the state.
+ * The primary subscription: the one whose connection is published as the monitor's state and
+ * that carries the device-level satellite signals (modem link, satellite transport, satellite
+ * radio on). One that is on satellite (the one already tracked first, so two satellite SIMs do
+ * not alternate), otherwise one that says something about its serving network, so a real
+ * "back on terrestrial" clears the state. Every other subscription is still evaluated on its
+ * own ([SatelliteTracker]).
  */
 internal fun chooseSnapshot(snapshots: List<SubscriptionSnapshot>, trackedSubscriptionId: Int?): SubscriptionSnapshot? {
     val onSatellite = snapshots.filter { it.connectionType != SatelliteConnectionType.NONE }

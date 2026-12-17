@@ -8,9 +8,11 @@ package com.flockyou.monitoring
  *  1. Does the user have satellite service at all ([serviceExpected])? The user's own answer
  *     (Detection settings > Satellite), pre-filled from the phone declaring the
  *     `android.hardware.telephony.satellite` system feature until the user chooses.
- *  2. Is THIS link that service ([linkExpected])? Only when the platform itself confirmed the
- *     session (registration flag, modem state, satellite network transport, satellite radio
- *     switched on) or the network is the SIM's own carrier.
+ *  2. Is THIS link that service ([linkExpected])? Only when Android confirmed the network
+ *     itself (its registration flag, or a session known only from the modem state, satellite
+ *     network transport or satellite radio with no network name relied on) or the network is
+ *     the SIM's own carrier on an authenticated (4G/5G) registration. A device-level signal
+ *     beside a NAMED network does not vouch for that network.
  *
  * Detection-lowering (a suppression, see [SatelliteAnomalyRules.onConnection] for what it
  * changes): an expected link reports UNEXPECTED_SATELLITE_CONNECTION at LOW instead of MEDIUM
@@ -38,10 +40,12 @@ internal object SatelliteExpectation {
         userChoice ?: deviceDeclaresSatellite
 
     /**
-     * @param platformConfirmed the session was confirmed by Android, not by a name alone
+     * @param platformConfirmed the network itself was confirmed by Android
+     *   ([SatelliteMonitor.SatelliteConnectionState.networkConfirmed]), not by a name alone
      * @param homeCarrier the serving network is the SIM's own carrier
      *   ([SatelliteClassification.isHomeCarrier])
-     * @param legacyRadio registered on 2G, where network names are not authenticated
+     * @param legacyRadio registered on 2G, or on an unknown radio type, where network names may
+     *   not be authenticated
      */
     fun linkExpected(
         serviceExpected: Boolean,

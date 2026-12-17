@@ -82,7 +82,7 @@ enum class SatellitePattern(val displayName: String, val description: String, va
     SATELLITE_IN_COVERAGE("Satellite in Coverage Area", "Switched to satellite out of steady, strong terrestrial coverage", true),
     RAPID_SATELLITE_SWITCHING("Rapid Satellite Switching", "Repeated switches to satellite in a short time", true),
     NTN_BAND_MISMATCH("NTN Band Mismatch", "Network named as satellite while its 5G cell is on a terrestrial frequency", true),
-    FORCED_TO_SATELLITE("Forced to Satellite", "Switched to satellite right after a cellular anomaly or reported jamming, or at a place where trusted mobile cells are known", true)
+    FORCED_TO_SATELLITE("Forced to Satellite", "Switched to satellite right after a cellular interference finding, reported jamming or an abrupt loss of a good mobile signal, or where trusted mobile cells were in use minutes before", true)
 }
 
 /**

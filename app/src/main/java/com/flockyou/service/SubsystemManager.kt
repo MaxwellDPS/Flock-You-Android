@@ -338,22 +338,32 @@ internal fun ScanningService.startSatelliteMonitoring() {
             ScanningServiceState.satelliteAnomalies.value = currentAnomalies
             broadcastSatelliteData()
 
-            val connectionState = satelliteMonitor?.satelliteState?.value
+            // The connection the anomaly was raised for (with two SIMs on satellite it is not
+            // necessarily the published one, and the published one may have moved on)
+            val connectionState = anomaly.connection
+                ?: satelliteMonitor?.satelliteState?.value
                 ?: com.flockyou.monitoring.SatelliteMonitor.SatelliteConnectionState()
 
             val detection = processSatelliteWithHandler(anomaly, connectionState)
             if (detection != null) {
-                // Observed facts for the LLM prompt and the detail sheet
+                // Observed facts for the LLM prompt and the detail sheet, keyed by the row
+                // actually stored (an existing row keeps its id). A plain re-sighting keeps
+                // the facts of the sighting the row's level came from, unless none are cached.
                 val enriched = satelliteDetectionHandler.buildEnrichedData(anomaly, connectionState)
-                enrichedDataCache.putSatellite(
-                    detectionId = detection.id,
-                    detectorType = enriched.detectorType,
-                    metadata = enriched.metadata,
-                    signalCharacteristics = enriched.signalCharacteristics,
-                    riskIndicators = enriched.riskIndicators,
-                    timestamp = enriched.timestamp
-                )
-                handleDetection(detection)
+                handleDetection(detection) { stored, outcome ->
+                    if (outcome != com.flockyou.data.repository.UpsertResult.Outcome.SEEN_AGAIN ||
+                        enrichedDataCache.get(stored.id) == null
+                    ) {
+                        enrichedDataCache.putSatellite(
+                            detectionId = stored.id,
+                            detectorType = enriched.detectorType,
+                            metadata = enriched.metadata,
+                            signalCharacteristics = enriched.signalCharacteristics,
+                            riskIndicators = enriched.riskIndicators,
+                            timestamp = enriched.timestamp
+                        )
+                    }
+                }
             }
         }
     }

@@ -284,4 +284,19 @@ class SatelliteClassificationTest {
         assertEquals(3500.01, SatelliteClassification.nrArfcnToMHz(633_334)!!, 1e-6)
         assertNull(SatelliteClassification.nrArfcnToMHz(-1))
     }
+
+    @Test
+    fun `the registration text is a flag source only when it carries the value`() {
+        // Stock Android 11-13: readable, but no non-terrestrial value in it
+        assertFalse(
+            SatelliteClassification.regInfoStringHasNtnValue(
+                "NetworkRegistrationInfo{ domain=PS transportType=WWAN registrationState=HOME accessNetworkTechnology=LTE }"
+            )
+        )
+        assertTrue(SatelliteClassification.regInfoStringHasNtnValue("NetworkRegistrationInfo{ isNonTerrestrialNetwork=false }"))
+        assertTrue(SatelliteClassification.regInfoStringHasNtnValue("NetworkRegistrationInfo{ isNonTerrestrialNetwork=true }"))
+        assertTrue(SatelliteClassification.regInfoStringHasNtnValue("NetworkRegistrationInfo{ accessNetworkTechnology=NTN }"))
+        // An explicit false is still not used to suppress names (detection only reads "true")
+        assertFalse(SatelliteClassification.regInfoStringIndicatesNtn("isNonTerrestrialNetwork=false"))
+    }
 }

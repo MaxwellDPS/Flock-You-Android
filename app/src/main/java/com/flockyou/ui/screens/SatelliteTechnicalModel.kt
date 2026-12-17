@@ -64,12 +64,13 @@ internal fun satExpectedServiceText(state: SatelliteConnectionState): String =
 
 /**
  * The registered 5G cell is on a terrestrial frequency where that is worth a warning: the same condition as the
- * band-mismatch anomaly. A direct-to-cell or platform-confirmed link is normally outside the NTN ranges.
+ * band-mismatch anomaly. A direct-to-cell link, or one whose network Android confirmed, is normally outside the NTN
+ * ranges.
  */
 internal fun satArfcnIsSuspect(state: SatelliteConnectionState): Boolean {
     val nrarfcn = state.nrarfcn ?: return false
     return com.flockyou.monitoring.SatelliteClassification.shouldReportTerrestrialBand(
-        nrarfcn, state.provider, state.connectionType, state.platformConfirmed
+        nrarfcn, state.provider, state.connectionType, state.networkConfirmed
     )
 }
 
@@ -363,7 +364,7 @@ internal fun satObservationRows(state: SatelliteConnectionState?): List<SatSuppo
             "Satellite registration flag",
             when (o.registrationFlag) {
                 SatelliteMonitor.RegistrationFlagSource.PLATFORM -> "Reported by Android"
-                SatelliteMonitor.RegistrationFlagSource.TEXT -> "Read from the registration text"
+                SatelliteMonitor.RegistrationFlagSource.TEXT -> "Found in the registration text"
                 SatelliteMonitor.RegistrationFlagSource.UNAVAILABLE -> "Not available"
             },
             o.registrationFlag != SatelliteMonitor.RegistrationFlagSource.UNAVAILABLE
@@ -380,7 +381,11 @@ internal fun satObservationRows(state: SatelliteConnectionState?): List<SatSuppo
         ),
         SatSupportRow(
             "Satellite network callback",
-            if (o.transportCallback) "Registered: a satellite data network is seen" else "Not available (needs Android 15)",
+            when {
+                o.transportCallback -> "Registered: a satellite data network is seen"
+                o.transportCallbackProblem != null -> "Not registered: ${o.transportCallbackProblem}"
+                else -> "Not available (needs Android 15)"
+            },
             o.transportCallback
         ),
         SatSupportRow(

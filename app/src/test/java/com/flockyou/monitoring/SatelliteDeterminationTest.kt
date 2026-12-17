@@ -138,6 +138,7 @@ class SatelliteDeterminationTest {
         assertEquals(Transition.UPDATED, confirmed.transition)
         assertEquals(SatelliteConnectionType.T_MOBILE_STARLINK, confirmed.state.connectionType)
         assertTrue(confirmed.state.platformConfirmed)
+        assertFalse("the transport is device-level: it does not confirm which network", confirmed.state.networkConfirmed)
         assertEquals(
             setOf(SatelliteEvidence.NETWORK_NAME, SatelliteEvidence.NETWORK_TRANSPORT), confirmed.state.evidence
         )
@@ -321,12 +322,25 @@ class SatelliteDeterminationTest {
     }
 
     @Test
-    fun `signal lost before the switch is not sustained`() {
-        // Four strong readings, then the signal was gone at the last poll
+    fun `strong coverage lost in one step before the switch is sustained and abrupt`() {
+        // Four strong readings, then the signal was gone at the last poll: not a walk out of
+        // coverage (that passes through the levels between), the jammed-off pattern
         val a = baseline(-80, -80, -80, -80, -115).assess(now + 21_000, -100, 10_000)
         assertEquals(-80, a.lastGoodDbm)
         assertTrue(a.goodSignalWithinWindow)
+        assertTrue(a.abruptLoss)
+        assertTrue(a.sustainedStrong)
+    }
+
+    @Test
+    fun `a gradual fade ending in no service is neither abrupt nor sustained`() {
+        val b = baseline(-85, -90, -95, -99)
+        b.recordLoss(now + 20_000)
+        val a = b.assess(now + 40_000, -100, 10_000)
+        assertEquals(-99, a.lastGoodDbm)
+        assertFalse(a.abruptLoss)
         assertFalse(a.sustainedStrong)
+        assertFalse(a.terrestrialBeforeSwitch)
     }
 
     @Test
@@ -529,7 +543,14 @@ class SatelliteDeterminationTest {
 
         assertNull(SatelliteAnomalyRules.bandAnomaly(unknownLink, 305_000, now))
         assertNull(SatelliteAnomalyRules.bandAnomaly(unknownLink.copy(isConnected = false), 630_000, now))
-        assertNull(SatelliteAnomalyRules.bandAnomaly(unknownLink.copy(platformConfirmed = true), 630_000, now))
+        assertNull(
+            "the network's own registration flag vouches for its cell",
+            SatelliteAnomalyRules.bandAnomaly(unknownLink.copy(platformConfirmed = true, networkConfirmed = true), 630_000, now)
+        )
+        assertNotNull(
+            "a device-level signal (modem, transport, radio on) does not vouch for the named network",
+            SatelliteAnomalyRules.bandAnomaly(unknownLink.copy(platformConfirmed = true), 630_000, now)
+        )
         assertNull(
             SatelliteAnomalyRules.bandAnomaly(
                 unknownLink.copy(

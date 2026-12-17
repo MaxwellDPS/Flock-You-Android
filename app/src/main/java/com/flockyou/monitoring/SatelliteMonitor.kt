@@ -53,10 +53,11 @@ import kotlinx.coroutines.withTimeoutOrNull
  *
  * == What is reported ==
  *  - SATELLITE_SWITCHOVER (INFO): every new satellite connection. Not stored as a detection.
- *  - UNEXPECTED_SATELLITE_CONNECTION: on satellite shortly after a usable terrestrial signal.
+ *  - UNEXPECTED_SATELLITE_CONNECTION: on satellite shortly after a usable terrestrial signal,
+ *    or after a good terrestrial signal was lost abruptly ([TerrestrialBaseline]).
  *  - SATELLITE_IN_COVERED_AREA: on satellite out of steady, strong terrestrial coverage.
  *  - UNKNOWN_SATELLITE_NETWORK: a satellite-looking network name with no identifiable
- *    provider and no platform confirmation.
+ *    provider, whose network Android did not confirm (device-level signals do not count).
  *  - RAPID_SATELLITE_SWITCHING: repeated satellite connections inside a window.
  *  - NRARFCN_NTN_BAND_INVALID: a name-only satellite link whose NR cell is on a terrestrial
  *    frequency.
@@ -75,7 +76,8 @@ import kotlinx.coroutines.withTimeoutOrNull
  * == Timing ==
  * One loop evaluates every [periodicCheckIntervalMs] (5-60 s, [updateScanTiming]); telephony
  * callbacks (API 31+) only wake that loop early. Connection anomalies fire on the
- * disconnected -> connected transition only.
+ * disconnected -> connected transition only, for every subscription on its own
+ * ([SatelliteTracker]); the published state is the primary subscription's.
  */
 class SatelliteMonitor(
     internal val context: Context,
@@ -192,8 +194,18 @@ class SatelliteMonitor(
     /** Satellite connections seen since monitoring started, oldest first. */
     val connectionHistory: StateFlow<List<SatelliteConnectionEvent>> = _connectionHistory.asStateFlow()
 
-    /** Terrestrial signal record per subscription id ([DEFAULT_SUBSCRIPTION] when unknown). */
-    private val baselines = java.util.concurrent.ConcurrentHashMap<Int, TerrestrialBaseline>()
+    /** Per-subscription connection state, baselines and history (pure; see [SatelliteTracker]). */
+    private val tracker = SatelliteTracker()
+
+    /**
+     * Serializes the tracker and the published state between an evaluation and
+     * [stopMonitoring]. An evaluation that began before a stop commits nothing after it:
+     * [generation] changes under this lock, and every commit checks it under the same lock.
+     */
+    private val lifecycleLock = Any()
+
+    @Volatile
+    private var generation = 0L
 
     /** Wakes the evaluation loop early (telephony callbacks, modem state changes). */
     private val evaluationRequests = MutableSharedFlow<Unit>(
@@ -208,9 +220,14 @@ class SatelliteMonitor(
     private val evaluationMutex = Mutex()
 
     // SatelliteManager (reflective; see SatelliteMonitorManager.kt)
+    // Written by SatelliteManager callbacks and stopMonitoring, read by the evaluation loop
+    @Volatile
     internal var satelliteManagerSupported = false
+    @Volatile
     internal var currentModemState: SatelliteModemState = SatelliteModemState.UNKNOWN
+    @Volatile
     internal var satelliteEnabled: Boolean? = null
+    @Volatile
     internal var satelliteManagerBridge: SatelliteManagerBridge? = null
 
     /**
@@ -233,10 +250,6 @@ class SatelliteMonitor(
     @Volatile
     internal var nonTerrestrialAccessorWorked = false
 
-    /** NR-ARFCN already reported as outside the NTN bands for the current connection. */
-    @Volatile
-    private var lastReportedInvalidNrarfcn: Int? = null
-
     /** The phone has the satellite telephony system feature (pre-fills the expectation). */
     @Volatile
     internal var satelliteFeatureDeclared = false
@@ -256,11 +269,6 @@ class SatelliteMonitor(
     @Volatile
     internal var forcedEvidenceProvider: (suspend (attachWallMs: Long) -> ForcedSatelliteCorrelation.Evidence)? = null
 
-    /** The current connection's attach time and the forced-to-satellite signs already reported. */
-    private class ForcedCheck(val attachWallMs: Long, var reportedSigns: Int = 0)
-
-    private var forcedCheck: ForcedCheck? = null
-
     data class SatelliteConnectionState(
         val isConnected: Boolean = false,
         val connectionType: SatelliteConnectionType = SatelliteConnectionType.NONE,
@@ -274,10 +282,19 @@ class SatelliteMonitor(
         val lastUpdate: Long = System.currentTimeMillis(),
         val provider: SatelliteProvider = SatelliteProvider.UNKNOWN,
         /**
-         * The platform itself confirmed the session (registration NTN flag or modem link),
-         * as opposed to an operator name alone.
+         * Android itself says a satellite link exists, as opposed to an operator name alone:
+         * the registration NTN flag, the satellite modem state, a network with the satellite
+         * transport, or the satellite radio switched on. The last three are device-level:
+         * they confirm that the phone has a satellite link, not which network it is.
          */
         val platformConfirmed: Boolean = false,
+        /**
+         * The identity of the named network is confirmed: the subscription's own registration
+         * NTN flag, or a link that relies on no network name (modem / transport / session
+         * only). Device-level signals do not set it, so they never suppress the unknown-network
+         * finding, the band check or the expected-service lowering for a named network.
+         */
+        val networkConfirmed: Boolean = false,
         /** Every source that currently says "satellite"; empty while not connected. */
         val evidence: Set<SatelliteEvidence> = emptySet(),
         /**
@@ -342,6 +359,12 @@ class SatelliteMonitor(
         val subscriptionsMonitored: Int = 0,
         /** The satellite network transport callback is registered (Android 15+). */
         val transportCallback: Boolean = false,
+        /**
+         * Why the transport callback is not registered on a device where it could be (Android
+         * 15+): the platform lacks the transport, or registration was refused. Null below
+         * Android 15 and when registered.
+         */
+        val transportCallbackProblem: String? = null,
         /** The public satellite enabled-state listener is registered (Android 16+). */
         val sessionListener: Boolean = false
     ) {
@@ -416,7 +439,18 @@ class SatelliteMonitor(
         val timestamp: Long = System.currentTimeMillis(),
         val description: String,
         val technicalDetails: Map<String, Any> = emptyMap(),
-        val recommendations: List<String> = emptyList()
+        val recommendations: List<String> = emptyList(),
+        /**
+         * The satellite connection this anomaly belongs to (subscription and attach time).
+         * With the anomaly type it is the stored row's identity: one row per type per
+         * connection. Null only for anomalies built outside the monitor.
+         */
+        val episodeKey: String? = null,
+        /**
+         * The connection state the anomaly was raised for (with two SIMs it may not be the
+         * published one). Not sent over IPC.
+         */
+        @Transient val connection: SatelliteConnectionState? = null
     )
 
     /** Every value has a producer in [SatelliteAnomalyRules] or [ForcedSatelliteCorrelation]. */
@@ -547,15 +581,19 @@ class SatelliteMonitor(
         coroutineScope.cancel()
         coroutineScope = CoroutineScope(Dispatchers.Default + SupervisorJob())
 
-        // Drop connection state so a stale "connected" does not survive a stop/start
-        _satelliteState.update { cur ->
-            SatelliteConnectionState(satelliteManagerSupported = cur.satelliteManagerSupported)
+        // Drop connection state so a stale "connected" does not survive a stop/start. Under
+        // the lifecycle lock with a new generation: an evaluation still in flight (the scope
+        // is cancelled cooperatively) cannot write a connected state after this reset, which
+        // would make the next attach after a restart an update with no connection anomalies.
+        synchronized(lifecycleLock) {
+            generation++
+            tracker.reset()
+            _satelliteState.update { cur ->
+                SatelliteConnectionState(satelliteManagerSupported = cur.satelliteManagerSupported)
+            }
+            forceNextEvaluation = false
+            _connectionHistory.value = emptyList()
         }
-        lastReportedInvalidNrarfcn = null
-        forcedCheck = null
-        forceNextEvaluation = false
-        baselines.clear()
-        _connectionHistory.value = emptyList()
 
         errorCallback?.onDetectorStopped(com.flockyou.service.DetectorHealthStatus.DETECTOR_SATELLITE)
     }
@@ -616,10 +654,13 @@ class SatelliteMonitor(
     }
 
     /**
-     * One evaluation: read every subscription, keep the terrestrial baselines fresh, run the
-     * state machine and raise the anomalies of whatever changed.
+     * One evaluation: read every subscription, then hand the readings to the [tracker], which
+     * keeps the terrestrial baselines fresh, runs the state machine for every subscription
+     * and raises the anomalies of whatever changed. Only the reads and the forced-to-satellite
+     * evidence lookup happen outside the lifecycle lock.
      */
     internal suspend fun evaluate() = evaluationMutex.withLock {
+        val gen = generation
         val force = forceNextEvaluation
         forceNextEvaluation = false
 
@@ -634,93 +675,63 @@ class SatelliteMonitor(
         // Android 16 public listener: the satellite radio is switched on. Used only where no
         // modem-state callback gives the precise link state (then that decides).
         val sessionEnabled = satelliteEnabled == true && !modemStateFromPlatform
-        val platformSession = modemLink || transportActive || sessionEnabled
-        val current = _satelliteState.value
-
-        // Refresh the terrestrial baseline of every subscription that is not on satellite.
-        // (It used to be refreshed only by change-driven callbacks, so the last sample was
-        // usually older than the window and "unexpected satellite" almost never fired.)
-        if (!platformSession) {
-            snapshots.forEach { snap ->
-                val dbm = snap.signalDbm
-                if (snap.connectionType == SatelliteConnectionType.NONE && dbm != null) {
-                    baselines.getOrPut(snap.subscriptionId) { TerrestrialBaseline() }.record(nowElapsed, dbm)
-                }
-            }
-        }
-
-        val chosen = chooseSnapshot(snapshots, current.subscriptionId)
-        val onSatellite = chosen != null && chosen.connectionType != SatelliteConnectionType.NONE
-        val cellInfo = if (onSatellite || platformSession) extractSatelliteCellInfo(chosen?.telephony ?: telephonyManager) else null
-
-        val input = SatelliteDetermination.Input(
-            connectionType = chosen?.connectionType ?: SatelliteConnectionType.NONE,
-            networkName = chosen?.operatorName.orEmpty(),
-            simOperatorName = chosen?.simOperatorName.orEmpty(),
-            plmn = chosen?.plmn.orEmpty(),
-            ntnFlag = chosen?.ntnFlag,
-            radioTechnology = chosen?.radioTechnology?.takeIf { onSatellite },
-            modemLinkActive = modemLink,
-            modemSessionType = modemSessionConnectionType(),
-            satelliteTransportActive = transportActive,
-            sessionEnabled = sessionEnabled,
-            serviceExpected = SatelliteExpectation.serviceExpected(serviceExpectedByUser, satelliteFeatureDeclared),
-            homeCarrier = chosen != null && onSatellite && SatelliteClassification.isHomeCarrier(
-                chosen.operatorName, chosen.plmn, chosen.simPlmn, chosen.simOperatorName
-            ),
-            legacyRadio = chosen?.legacyRadio == true && onSatellite,
-            subscriptionId = chosen?.subscriptionId?.takeIf { onSatellite },
-            cellInfo = cellInfo,
-            force = force,
-            nowMs = nowWall
-        )
 
         val observation = SatelliteObservation(
             evaluated = true,
             operatorInfoReadable = snapshots.any { it.operatorName.isNotBlank() || it.plmn.isNotBlank() },
+            // TEXT only when the text really carried the value (stock Android 11-13 text has
+            // none: detection is then name-only and the UI says so)
             registrationFlag = when {
                 nonTerrestrialAccessorWorked -> RegistrationFlagSource.PLATFORM
-                snapshots.any { it.registrationReadable } -> RegistrationFlagSource.TEXT
+                snapshots.any { it.registrationFlagInText } -> RegistrationFlagSource.TEXT
                 else -> RegistrationFlagSource.UNAVAILABLE
             },
             terrestrialSignalReadable = snapshots.any { it.signalReadable },
             modemCallbacks = (satelliteManagerBridge?.privilegedRegistrations ?: 0) > 0,
             subscriptionsMonitored = snapshots.size,
             transportCallback = transportWatcher?.registered == true,
+            transportCallbackProblem = transportWatcher?.failure,
             sessionListener = (satelliteManagerBridge?.publicRegistrations ?: 0) > 0
         )
 
-        var result: SatelliteDetermination.Result? = null
-        _satelliteState.update { cur ->
-            val r = SatelliteDetermination.reduce(cur, input)
-            result = r
-            val level = chosen?.signalLevel
-            r.state.copy(
-                observation = observation,
-                signalStrength = if (r.state.isConnected) (level ?: r.state.signalStrength) else null
-            )
-        }
-        val outcome = result ?: return@withLock
-        val state = _satelliteState.value
+        val poll = SatelliteTracker.Poll(
+            snapshots = snapshots,
+            modemLinkActive = modemLink,
+            transportActive = transportActive,
+            sessionEnabled = sessionEnabled,
+            modemSessionType = modemSessionConnectionType(),
+            serviceExpected = SatelliteExpectation.serviceExpected(serviceExpectedByUser, satelliteFeatureDeclared),
+            force = force,
+            nowWall = nowWall,
+            nowElapsed = nowElapsed,
+            thresholds = thresholds,
+            intervalMs = periodicCheckIntervalMs,
+            observation = observation
+        )
 
-        when (outcome.transition) {
-            SatelliteDetermination.Transition.CONNECTED -> onConnected(state, chosen, nowWall, nowElapsed)
-            SatelliteDetermination.Transition.DISCONNECTED -> {
-                lastReportedInvalidNrarfcn = null
-                forcedCheck = null
-                closeLastHistoryEvent(nowWall)
+        val step = synchronized(lifecycleLock) {
+            if (gen != generation) return@withLock
+            val result = tracker.step(_satelliteState.value, poll) { snap ->
+                extractSatelliteCellInfo(snap.telephony ?: telephonyManager)
             }
-            // Jamming may be reported a little after the switch: look again for a while
-            SatelliteDetermination.Transition.UPDATED, SatelliteDetermination.Transition.UNCHANGED ->
-                if (state.isConnected) checkForcedToSatellite(state, nowWall)
+            // The SatelliteManager callbacks own the modem fields; keep what they wrote meanwhile
+            _satelliteState.update { cur ->
+                result.state.copy(
+                    modemState = cur.modemState,
+                    satelliteManagerSupported = cur.satelliteManagerSupported || result.state.satelliteManagerSupported
+                )
+            }
+            _connectionHistory.value = tracker.history
+            result.anomalies.forEach { _anomalies.tryEmit(it) }
+            result
         }
 
-        // Band check: once per NR-ARFCN per connection
-        val nrarfcn = state.nrarfcn
-        if (state.isConnected && nrarfcn != null && nrarfcn != lastReportedInvalidNrarfcn) {
-            SatelliteAnomalyRules.bandAnomaly(state, nrarfcn, nowWall)?.let {
-                lastReportedInvalidNrarfcn = nrarfcn
-                _anomalies.emit(it)
+        // Forced-to-satellite: the other detectors' evidence is a small local read
+        for (request in step.forcedRequests) {
+            val evidence = fetchForcedEvidence(request.attachWallMs)
+            synchronized(lifecycleLock) {
+                if (gen != generation) return@withLock
+                tracker.completeForced(request, evidence, System.currentTimeMillis())?.let { _anomalies.tryEmit(it) }
             }
         }
 
@@ -730,92 +741,16 @@ class SatelliteMonitor(
         }
     }
 
-    private suspend fun onConnected(
-        state: SatelliteConnectionState,
-        snapshot: SubscriptionSnapshot?,
-        nowWall: Long,
-        nowElapsed: Long
-    ) {
-        lastReportedInvalidNrarfcn = null
-        val effective = thresholds
-
-        // A sample is at most one evaluation interval old even in continuous coverage, so
-        // the window is measured from the last evaluation rather than from the switch.
-        val window = effective.unexpectedWindowMs + periodicCheckIntervalMs
-        val subscriptionId = state.subscriptionId
-        val assessment = (
-            if (subscriptionId != null) {
-                baselines[subscriptionId]?.assess(nowElapsed, effective.minTerrestrialDbm, window)
-            } else {
-                // Modem-only session: any subscription's terrestrial record is relevant
-                baselines.values
-                    .map { it.assess(nowElapsed, effective.minTerrestrialDbm, window) }
-                    .filter { it.lastGoodAgeMs != null }
-                    .minByOrNull { it.lastGoodAgeMs ?: Long.MAX_VALUE }
-            }
-            ) ?: TerrestrialBaseline.Assessment()
-
-        val event = SatelliteConnectionEvent(
-            timestamp = nowWall,
-            connectionType = state.connectionType,
-            networkName = state.networkName,
-            wasExpected = !assessment.goodSignalWithinWindow,
-            terrestrialSignalAtSwitch = assessment.lastGoodDbm
-        )
-        _connectionHistory.update { (it + event).takeLast(MAX_HISTORY_SIZE) }
-
-        val verdict = SatelliteClassification.unknownNetworkVerdict(
-            provider = state.provider,
-            networkName = state.networkName,
-            platformConfirmed = state.platformConfirmed,
-            servingPlmn = snapshot?.plmn.orEmpty(),
-            simPlmn = snapshot?.simPlmn.orEmpty(),
-            simOperatorName = snapshot?.simOperatorName.orEmpty(),
-            legacyRadio = snapshot?.legacyRadio == true
-        )
-        val recent = SatelliteAnomalyRules.recentConnections(
-            _connectionHistory.value, nowWall, effective.rapidSwitchWindowMs
-        )
-        SatelliteAnomalyRules.onConnection(state, assessment, verdict, recent, effective, nowWall)
-            .forEach { _anomalies.emit(it) }
-
-        forcedCheck = ForcedCheck(nowWall)
-        checkForcedToSatellite(state, nowWall)
-    }
-
-    /**
-     * Forced-to-satellite correlation for the current connection: at the attach, and again on
-     * later evaluations until the grace period for late jamming reports is over. Raised when
-     * the number of agreeing signs grows, so a connection reports each level once.
-     */
-    private suspend fun checkForcedToSatellite(state: SatelliteConnectionState, nowWall: Long) {
-        val check = forcedCheck ?: return
-        if (nowWall - check.attachWallMs > ForcedSatelliteCorrelation.JAMMING_GRACE_MS + periodicCheckIntervalMs) {
-            forcedCheck = null
-            return
-        }
-        val provider = forcedEvidenceProvider ?: return
-        val evidence = (
-            try {
-                withTimeoutOrNull(FORCED_EVIDENCE_TIMEOUT_MS) { provider(check.attachWallMs) }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.w(TAG, "Forced-to-satellite evidence unavailable: ${e.message}")
-                null
-            }
-            ) ?: return
-        val finding = ForcedSatelliteCorrelation.assess(check.attachWallMs, evidence) ?: return
-        if (finding.agreeing <= check.reportedSigns) return
-        check.reportedSigns = finding.agreeing
-        _anomalies.emit(ForcedSatelliteCorrelation.anomaly(state, finding, check.attachWallMs, nowWall))
-    }
-
-    private fun closeLastHistoryEvent(nowWall: Long) {
-        _connectionHistory.update { history ->
-            val last = history.lastOrNull() ?: return@update history
-            if (last.duration != null) history
-            else history.dropLast(1) + last.copy(duration = (nowWall - last.timestamp).coerceAtLeast(0L))
+    /** What the other detectors know around the attach; empty without a provider, null when unreadable. */
+    private suspend fun fetchForcedEvidence(attachWallMs: Long): ForcedSatelliteCorrelation.Evidence? {
+        val provider = forcedEvidenceProvider ?: return ForcedSatelliteCorrelation.Evidence()
+        return try {
+            withTimeoutOrNull(FORCED_EVIDENCE_TIMEOUT_MS) { provider(attachWallMs) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "Forced-to-satellite evidence unavailable: ${e.message}")
+            null
         }
     }
 
