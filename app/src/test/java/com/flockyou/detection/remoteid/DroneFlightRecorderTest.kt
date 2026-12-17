@@ -15,11 +15,16 @@ class DroneFlightRecorderTest {
     private fun recorder(maxPoints: Int = 2_000, maxDrones: Int = 200) = DroneFlightRecorder(
         gapMs = 300_000L, minIntervalMs = 1_000L, maxPoints = maxPoints,
         persistIntervalMs = 15_000L, minPointsToStore = 2, maxDrones = maxDrones,
-        newId = { "flight-${++ids}" }
+        newId = { "flight-${++ids}" }, resumeMs = 2_700_000L
     )
 
-    private fun snapshot(t: Long, lat: Double = 52.0, lon: Double = 13.0, uasId: String? = "DRONE1") =
-        RemoteIdSnapshot(uasId = uasId, droneLatitude = lat, droneLongitude = lon, heightM = 40.0, positionUpdatedAt = t)
+    private fun snapshot(
+        t: Long, lat: Double = 52.0, lon: Double = 13.0, uasId: String? = "DRONE1",
+        status: RemoteIdStatus? = null, heightM: Double = 40.0, speedMps: Double? = null
+    ) = RemoteIdSnapshot(
+        uasId = uasId, droneLatitude = lat, droneLongitude = lon, heightM = heightM, speedMps = speedMps,
+        status = status?.name, positionUpdatedAt = t
+    )
 
     private fun point(t: Long, lat: Double = 52.0, lon: Double = 13.0, phone: Boolean = false) = RemoteIdTrackPoint(
         timeMs = t, latitude = lat, longitude = lon, heightM = 40.0,
@@ -77,17 +82,96 @@ class DroneFlightRecorderTest {
     }
 
     @Test
-    fun `a gap in reception starts a new flight`() {
+    fun `a gap in reception starts a new flight for a drone without an ID`() {
         val r = recorder()
-        r.onUpdate("a", snapshot(1_000), 1_000)
-        val first = r.onUpdate("a", snapshot(3_000), 3_000)!!
+        r.onUpdate("a", snapshot(1_000, uasId = null), 1_000)
+        val first = r.onUpdate("a", snapshot(3_000, uasId = null), 3_000)!!
         val t = 3_000L + 300_001L
-        assertNull(r.onUpdate("a", snapshot(t), t))
-        val second = r.onUpdate("a", snapshot(t + 2_000), t + 2_000)!!
+        assertNull(r.onUpdate("a", snapshot(t, uasId = null), t))
+        val second = r.onUpdate("a", snapshot(t + 2_000, uasId = null), t + 2_000)!!
         assertNotEquals(first.record.id, second.record.id)
         assertTrue(second.firstWrite)
         assertEquals(t, second.record.startedAt)
         assertEquals(2, second.record.points.size)
+    }
+
+    // ---------- one flight across a loss of reception ----------
+
+    @Test
+    fun `an identified drone lost in the air and received again continues its flight`() {
+        val r = recorder()
+        r.onUpdate("a", snapshot(1_000, status = RemoteIdStatus.AIRBORNE), 1_000)
+        val first = r.onUpdate("a", snapshot(3_000, status = RemoteIdStatus.AIRBORNE), 3_000)!!
+        // Not dropped while it can still come back
+        r.dropEnded(3_000 + 300_001)
+        assertEquals(1, r.size)
+
+        // Twenty minutes later, from another transmitter address
+        val t = 3_000L + 1_200_000L
+        val back = r.onUpdate("b", snapshot(t, lat = 52.01, status = RemoteIdStatus.AIRBORNE), t)!!
+        assertEquals(first.record.id, back.record.id)
+        assertFalse("the stored row is updated, not a second one written", back.firstWrite)
+        assertEquals(1_000L, back.record.startedAt)
+        assertEquals(t, back.record.endedAt)
+        assertEquals(3, back.record.points.size)
+        // The replay shows the missing part as a gap
+        val replay = DroneFlightReplay(back.record.points)
+        assertTrue(replay.stateAt(600_000L)!!.inGap)
+    }
+
+    @Test
+    fun `a drone that had landed starts a new flight when it is received again`() {
+        val r = recorder()
+        r.onUpdate("a", snapshot(1_000, status = RemoteIdStatus.AIRBORNE), 1_000)
+        val first = r.onUpdate("a", snapshot(3_000, status = RemoteIdStatus.GROUND), 3_000)!!
+        r.dropEnded(3_000 + 300_001)
+        assertEquals("a landed flight is over after the gap time", 0, r.size)
+
+        val t = 3_000L + 600_000L
+        r.onUpdate("a", snapshot(t, status = RemoteIdStatus.AIRBORNE), t)
+        val second = r.onUpdate("a", snapshot(t + 2_000, status = RemoteIdStatus.AIRBORNE), t + 2_000)!!
+        assertNotEquals(first.record.id, second.record.id)
+        assertEquals(t, second.record.startedAt)
+    }
+
+    @Test
+    fun `a drone that never sets a status counts as landed at zero height and speed`() {
+        val r = recorder()
+        r.onUpdate("a", snapshot(1_000), 1_000)
+        val first = r.onUpdate("a", snapshot(3_000, heightM = 0.5, speedMps = 0.0), 3_000)!!
+        val t = 3_000L + 600_000L
+        r.onUpdate("a", snapshot(t), t)
+        val second = r.onUpdate("a", snapshot(t + 2_000), t + 2_000)!!
+        assertNotEquals(first.record.id, second.record.id)
+
+        // Low and slow but reported airborne (hovering at a window): not landed
+        val r2 = recorder()
+        r2.onUpdate("a", snapshot(1_000), 1_000)
+        val hovering = r2.onUpdate(
+            "a", snapshot(3_000, heightM = 1.0, speedMps = 0.0, status = RemoteIdStatus.AIRBORNE), 3_000
+        )!!
+        val back = r2.onUpdate("a", snapshot(t, lat = 52.01), t)!!
+        assertEquals(hovering.record.id, back.record.id)
+    }
+
+    @Test
+    fun `a drone gone for longer than the resume time starts a new flight`() {
+        val r = recorder()
+        r.onUpdate("a", snapshot(1_000), 1_000)
+        val first = r.onUpdate("a", snapshot(3_000), 3_000)!!
+        r.dropEnded(3_000 + 2_700_001)
+        assertEquals(0, r.size)
+        val t = 3_000L + 2_700_001L
+        r.onUpdate("a", snapshot(t), t)
+        val second = r.onUpdate("a", snapshot(t + 2_000), t + 2_000)!!
+        assertNotEquals(first.record.id, second.record.id)
+
+        // Still held (not dropped), but too long ago: also a new flight
+        val r2 = recorder()
+        r2.onUpdate("a", snapshot(1_000), 1_000)
+        val held = r2.onUpdate("a", snapshot(3_000), 3_000)!!
+        r2.onUpdate("a", snapshot(t), t)
+        assertNotEquals(held.record.id, r2.onUpdate("a", snapshot(t + 2_000), t + 2_000)!!.record.id)
     }
 
     @Test
@@ -109,9 +193,9 @@ class DroneFlightRecorderTest {
     @Test
     fun `unsaved returns the end of a flight once, dropEnded removes finished flights`() {
         val r = recorder()
-        r.onUpdate("a", snapshot(1_000), 1_000)
-        r.onUpdate("a", snapshot(3_000), 3_000)
-        r.onUpdate("a", snapshot(5_000), 5_000)
+        r.onUpdate("a", snapshot(1_000, uasId = null), 1_000)
+        r.onUpdate("a", snapshot(3_000, uasId = null), 3_000)
+        r.onUpdate("a", snapshot(5_000, uasId = null), 5_000)
         assertEquals(3, r.unsaved(6_000).single().record.points.size)
         assertTrue(r.unsaved(7_000).isEmpty())
         r.dropEnded(100_000)
@@ -175,14 +259,14 @@ class DroneFlightRecorderTest {
     fun `a drone that returns after its flight was dropped does not repeat the earlier flight`() {
         val r = recorder()
         val before = (0..4).map { point(1_000L + it * 1_000L) }
-        r.onUpdate("a", snapshot(5_000), 5_000, before)
+        r.onUpdate("a", snapshot(5_000, uasId = null), 5_000, before)
         r.unsaved(6_000)
         r.dropEnded(5_000 + 300_001)
         assertEquals(0, r.size)
         // The tracker's window still holds the old positions when the drone is heard again
         val t = 5_000L + 400_000L
         val window = before + point(t) + point(t + 1_000) + point(t + 2_000)
-        val write = r.onUpdate("a", snapshot(t + 2_000), t + 2_000, window)!!
+        val write = r.onUpdate("a", snapshot(t + 2_000, uasId = null), t + 2_000, window)!!
         assertEquals(t, write.record.startedAt)
         assertEquals(3, write.record.points.size)
     }

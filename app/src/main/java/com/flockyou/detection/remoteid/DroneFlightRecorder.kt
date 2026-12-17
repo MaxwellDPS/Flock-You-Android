@@ -59,7 +59,14 @@ data class DroneFlightWrite(val record: DroneFlightRecord, val firstWrite: Boole
  * should be written to the database.
  *
  * A flight starts with the first position of a drone and ends when the drone has not sent a
- * position for [gapMs]; a position after that starts a new flight. Positions closer together
+ * position for [gapMs]; a position after that starts a new flight. The exception is a drone
+ * with a broadcast ID that was lost in the air: it had not landed when reception stopped, so
+ * when the same ID is received again within [resumeMs] the flight continues, with the gap in
+ * it (the replay marks such gaps). A drone counts as landed when its last status was "on the
+ * ground", or when it sends a height and speed near zero. A drone without an ID is followed
+ * by its transmitter address, which says too little to join two receptions. Flights are
+ * joined in memory only: after a restart of the scanning service a returning drone starts a
+ * new flight. Positions closer together
  * than [minIntervalMs] are dropped. A flight longer than [maxPoints] is thinned to half (every
  * second point), and the spacing of new points doubles with it, so a flight of any length
  * fits the bound and keeps its whole path.
@@ -69,6 +76,7 @@ data class DroneFlightWrite(val record: DroneFlightRecord, val firstWrite: Boole
  */
 class DroneFlightRecorder(
     private val gapMs: Long = RemoteIdFlight.FLIGHT_GAP_MS,
+    private val resumeMs: Long = RemoteIdFlight.FLIGHT_RESUME_MS,
     private val minIntervalMs: Long = RemoteIdFlight.TRACK_MIN_INTERVAL_MS,
     private val maxPoints: Int = RemoteIdFlight.FLIGHT_MAX_POINTS,
     private val persistIntervalMs: Long = RemoteIdFlight.FLIGHT_PERSIST_INTERVAL_MS,
@@ -96,6 +104,13 @@ class DroneFlightRecorder(
          */
         var tail: RemoteIdTrackPoint? = null
         var lastUsedAt = startedAt
+        /** The drone had landed at its last update: a later reception is another flight. */
+        var landed = false
+        /** Followed by its broadcast ID (not by a transmitter address). */
+        var identified = false
+
+        /** How long this flight may go without a position before the next one starts a new flight. */
+        fun allowedGap(gapMs: Long, resumeMs: Long): Long = if (identified && !landed) maxOf(gapMs, resumeMs) else gapMs
     }
 
     private val flights = HashMap<String, Flight>()
@@ -142,14 +157,21 @@ class DroneFlightRecorder(
             flight?.lastUsedAt = now
             return null
         }
+        val identified = key.startsWith(UAS_KEY)
         // A gap in reception inside what is new: what came before it belongs to an earlier
-        // flight (already written, or over), the flight now being received starts after it
-        val afterGap = (fresh.size - 1 downTo 1).firstOrNull { fresh[it].timeMs - fresh[it - 1].timeMs > gapMs }
+        // flight (already written, or over), the flight now being received starts after it.
+        // An identified drone whose flight is still held and had not landed keeps that flight
+        // across it. Without a held flight the split stays: the earlier part may already be a
+        // stored flight, and must not be recorded a second time.
+        val innerGap = if (identified && flight != null && !flight.landed) maxOf(gapMs, resumeMs) else gapMs
+        val afterGap = (fresh.size - 1 downTo 1).firstOrNull { fresh[it].timeMs - fresh[it - 1].timeMs > innerGap }
         if (afterGap != null) {
             fresh = fresh.subList(afterGap, fresh.size)
             flight = null
         }
-        if (flight == null || (last != null && fresh.first().timeMs - last.timeMs > gapMs)) {
+        if (flight == null ||
+            (last != null && fresh.first().timeMs - last.timeMs > flight.allowedGap(gapMs, resumeMs))
+        ) {
             if (key !in flights && flights.size >= maxDrones) evictOldest()
             flight = Flight(newId(), fresh.first().timeMs).also {
                 it.intervalMs = minIntervalMs
@@ -158,6 +180,8 @@ class DroneFlightRecorder(
         }
         flight.droneKey = droneKey
         flight.lastUsedAt = now
+        flight.identified = identified
+        flight.landed = hasLanded(snapshot)
         snapshot.uasId?.takeIf { it.isNotBlank() }?.let { flight.uasId = it }
         if (snapshot.hasOperatorPosition) {
             flight.operatorLatitude = snapshot.operatorLatitude
@@ -205,6 +229,21 @@ class DroneFlightRecorder(
         return key
     }
 
+    /**
+     * The drone says it is on the ground, or (many drones never set that status) sends a
+     * height and a speed of about zero.
+     */
+    private fun hasLanded(snapshot: RemoteIdSnapshot): Boolean {
+        when (snapshot.statusEnum) {
+            RemoteIdStatus.GROUND -> return true
+            RemoteIdStatus.AIRBORNE -> return false
+            else -> {}
+        }
+        val height = snapshot.heightM ?: return false
+        val speed = snapshot.speedMps ?: return false
+        return height <= RemoteIdFlight.FLIGHT_LANDED_MAX_HEIGHT_M && speed <= RemoteIdFlight.FLIGHT_LANDED_MAX_SPEED_MPS
+    }
+
     private fun pointOf(snapshot: RemoteIdSnapshot): RemoteIdTrackPoint? {
         val latitude = snapshot.droneLatitude ?: return null
         val longitude = snapshot.droneLongitude ?: return null
@@ -248,12 +287,15 @@ class DroneFlightRecorder(
     }
 
     /**
-     * Drop flights whose drone has sent no position for the gap time: they are over, and
-     * a later position starts a new flight anyway. Call after [unsaved] has been written.
+     * Drop flights whose drone has sent no position for as long as its flight could still be
+     * continued (the gap time; longer for an identified drone lost in the air): they are over,
+     * and a later position starts a new flight anyway. Call after [unsaved] has been written.
      */
     fun dropEnded(now: Long) {
         synchronized(this) {
-            flights.entries.removeAll { (_, f) -> now - ((f.tail ?: f.points.lastOrNull())?.timeMs ?: f.startedAt) > gapMs }
+            flights.entries.removeAll { (_, f) ->
+                now - ((f.tail ?: f.points.lastOrNull())?.timeMs ?: f.startedAt) > f.allowedGap(gapMs, resumeMs)
+            }
             notBeforeByKey.entries.removeAll { (_, cutoff) -> now - cutoff > FORGET_CUTOFF_AFTER_MS }
         }
     }

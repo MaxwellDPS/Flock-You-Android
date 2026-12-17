@@ -521,6 +521,18 @@ object DetectionConstants {
         /** No position for this long ends a recorded flight; the next position starts a new one. Same as the live map's removal time. */
         const val FLIGHT_GAP_MS = 5 * 60_000L
 
+        /**
+         * A drone with a broadcast ID that was lost while in the air and is received again
+         * within this time continues its flight instead of starting a new one. 45 minutes is
+         * about the longest a battery multirotor stays up; reception of a drone flying a
+         * route drops out for much longer than [FLIGHT_GAP_MS] behind buildings and terrain.
+         */
+        const val FLIGHT_RESUME_MS = 45 * 60_000L
+
+        /** At or below this height and [FLIGHT_LANDED_MAX_SPEED_MPS], a drone that sends no "on the ground" status counts as landed. */
+        const val FLIGHT_LANDED_MAX_HEIGHT_M = 2.0
+        const val FLIGHT_LANDED_MAX_SPEED_MPS = 0.5
+
         /** Points kept per recorded flight (about 30 KB encoded). A longer flight is thinned, not cut. */
         const val FLIGHT_MAX_POINTS = 2_000
 
