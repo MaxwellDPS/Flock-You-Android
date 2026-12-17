@@ -95,13 +95,23 @@ object DetectionSettingsGate {
         // Raw-frame findings (service/WifiRawFrameDetections.kt)
         if (d.detectionMethod == DetectionMethod.WIFI_CHANNEL_RESERVATION_FLOOD) return WifiPattern.CHANNEL_RESERVATION_FLOOD
         if (d.detectionMethod == DetectionMethod.WIFI_PROBE_REQUEST_MATCH) return WifiPattern.PROBE_REQUEST_MATCH
+        // Rogue-WiFi monitor findings, by method (the same methods from a Flipper WiFi board)
+        when (d.detectionMethod) {
+            DetectionMethod.WIFI_EVIL_TWIN -> return WifiPattern.EVIL_TWIN
+            DetectionMethod.WIFI_DEAUTH_ATTACK, DetectionMethod.WIFI_FORCED_DISCONNECT -> return WifiPattern.DEAUTH_DISCONNECT
+            DetectionMethod.WIFI_KARMA_ATTACK -> return WifiPattern.KARMA_ATTACK
+            DetectionMethod.WIFI_FOLLOWING -> return WifiPattern.FOLLOWING_NETWORK
+            DetectionMethod.WIFI_HIDDEN_CAMERA -> return WifiPattern.HIDDEN_CAMERA_WIFI
+            else -> Unit
+        }
         return when (d.deviceType) {
+            DeviceType.HIDDEN_CAMERA -> WifiPattern.HIDDEN_CAMERA_WIFI
             DeviceType.POLICE_RADIO, DeviceType.POLICE_VEHICLE, DeviceType.MOTOROLA_POLICE_TECH -> WifiPattern.POLICE_HOTSPOT
             DeviceType.SURVEILLANCE_VAN -> WifiPattern.SURVEILLANCE_VAN
             DeviceType.STINGRAY_IMSI -> WifiPattern.STINGRAY_WIFI
             DeviceType.BODY_CAMERA, DeviceType.AXON_POLICE_TECH -> WifiPattern.BODY_CAM_WIFI
             DeviceType.DRONE -> WifiPattern.DRONE_WIFI
-            // GENERIC_SUSPECT has no reliable signature to map from: unmapped (passes)
+            // No toggle for the remaining signature types: unmapped (passes)
             else -> null
         }
     }
@@ -182,6 +192,12 @@ object DetectionSettingsGate {
 
     fun wifiAnomalyPattern(typeName: String): WifiPattern? = when (typeName) {
         "SURVEILLANCE_VAN" -> WifiPattern.SURVEILLANCE_VAN
+        "EVIL_TWIN" -> WifiPattern.EVIL_TWIN
+        "DEAUTH_ATTACK", "FORCED_DISCONNECTS" -> WifiPattern.DEAUTH_DISCONNECT
+        "KARMA_ATTACK" -> WifiPattern.KARMA_ATTACK
+        "FOLLOWING_NETWORK" -> WifiPattern.FOLLOWING_NETWORK
+        "HIDDEN_CAMERA" -> WifiPattern.HIDDEN_CAMERA_WIFI
+        "SUSPICIOUS_OPEN_NETWORK" -> WifiPattern.GENERIC_SUSPECT
         "NETWORK_MITM", "GATEWAY_CHANGE", "DNS_TAMPERING", "SECURITY_DOWNGRADE", "LINK_STATE_ANOMALY" ->
             WifiPattern.JOINED_NETWORK_MITM
         else -> null

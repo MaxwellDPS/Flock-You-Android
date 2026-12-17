@@ -244,8 +244,6 @@ internal fun ScanningService.startSettingsCollectors(isRestart: Boolean = false)
             updateWifiMonitorCapture(settings)
             // Update RF signal analyzer with hidden network anomaly setting
             rfSignalAnalyzer?.enableHiddenNetworkRfAnomaly = settings.enableHiddenNetworkRfAnomaly
-            // Update rogue WiFi monitor with tracking distance threshold
-            rogueWifiMonitor?.minTrackingDistanceMeters = settings.wifiThresholds.minTrackingDistanceMeters
             // Apply the user's threshold sliders to the detectors (they were saved but never
             // read). Default sliders reproduce the built-in thresholds exactly.
             bleDetectionHandler.applyThresholds(settings.bleThresholds)

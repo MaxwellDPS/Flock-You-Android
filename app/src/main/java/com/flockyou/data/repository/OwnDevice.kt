@@ -104,6 +104,7 @@ object OwnDeviceMatcher {
         DetectionMethod.TRACKER_FOLLOWING,
         DetectionMethod.WIFI_EVIL_TWIN,
         DetectionMethod.WIFI_DEAUTH_ATTACK,
+        DetectionMethod.WIFI_FORCED_DISCONNECT,
         DetectionMethod.WIFI_ROGUE_AP,
         DetectionMethod.WIFI_SIGNAL_ANOMALY,
         DetectionMethod.WIFI_FOLLOWING,

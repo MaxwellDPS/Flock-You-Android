@@ -256,6 +256,10 @@ class ScanningService : Service() {
     @Inject
     lateinit var cellSightingRepository: com.flockyou.data.repository.CellSightingRepository
 
+    // Stored places of WiFi networks for following detection (WifiPlacePersistence.kt)
+    @Inject
+    lateinit var wifiPlaceSightingRepository: com.flockyou.data.repository.WifiPlaceSightingRepository
+
     @Volatile
     internal var droneFlightFlushJob: kotlinx.coroutines.Job? = null
     internal val droneFlightFlushLock = Any()
@@ -614,6 +618,9 @@ class ScanningService : Service() {
                         lastDetection.value = null
                         // Sent when the history is cleared: its sightings go with it
                         sightingLog.clear()
+                        // The stored WiFi place rows were deleted with the detections by the
+                        // sender (DetectionRepository.deleteAllDetections); drop the memory copy
+                        clearWifiPlaceSightings(rows = false)
                         com.flockyou.surface.SurfaceUpdater.onHistoryCleared(applicationContext)
                         broadcastLastDetection()
                         broadcastStateToClients()

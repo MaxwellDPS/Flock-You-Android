@@ -468,7 +468,7 @@ Sightings: ${a.sightingCount} times at ${a.distinctLocations} locations
 Path Correlation: ${String.format("%.0f", a.pathCorrelation * 100)}%
 ${if (a.vehicleMounted) "WARNING: VEHICLE MOUNTED DEVICE" else ""}
 ${if (a.possibleFootSurveillance) "WARNING: POSSIBLE FOOT SURVEILLANCE" else ""}
-${if (a.leadsUser) "WARNING: NETWORK LEADS USER (arrives before you)" else ""}
+${if (a.reappearedElsewhere) "WARNING: NETWORK REAPPEARED AT A DIFFERENT PLACE (a fixed access point cannot)" else ""}
 ${if (a.falsePositiveLikelihood > 30f) "WARNING: FP LIKELIHOOD: ${String.format("%.0f", a.falsePositiveLikelihood)}% - MAY BE COINCIDENCE" else ""}
 ${if (a.isLikelyNeighborNetwork) "WARNING: LIKELY NEIGHBOR/BUSINESS WIFI" else ""}
 ${if (a.isLikelyCommuterDevice) "WARNING: LIKELY COMMUTER ON SAME ROUTE" else ""}"""

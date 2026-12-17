@@ -132,8 +132,6 @@ class EnrichedDataAdvancedTest {
             timePattern = RogueWifiMonitor.TimePattern.RANDOM,
             trackingDurationMs = 3_600_000L,
             pathCorrelation = 0.8f,
-            leadsUser = false,
-            lagTimeMs = null,
             totalDistanceTraveledMeters = 4200.0,
             signalConsistency = 0.5f,
             signalTrend = RogueWifiMonitor.SignalTrend.STABLE,
@@ -348,7 +346,7 @@ class EnrichedDataAdvancedTest {
     fun `wifi following rows include every field`() {
         val rows = enrichedAdvancedRows(wifiFollowing())
         rows.assertHas(
-            "Average time between sightings", "Time pattern", "Tracking duration", "Leads user", "Lag time",
+            "Average time between sightings", "Time pattern", "Tracking duration", "Reappeared elsewhere",
             "Total distance travelled", "Signal trend", "Signal variance", "Following duration", "Risk indicators",
             "Likely neighbour network", "Likely mobile hotspot", "Likely commuter device", "Likely public transit"
         )

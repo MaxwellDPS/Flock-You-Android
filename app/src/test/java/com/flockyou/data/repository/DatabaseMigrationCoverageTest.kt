@@ -152,6 +152,35 @@ class DatabaseMigrationCoverageTest {
     }
 
     @Test
+    fun `14 to 15 only adds the WiFi place table with the columns and indices of its entity`() {
+        val statements = mutableListOf<String>()
+        val db = io.mockk.mockk<SupportSQLiteDatabase>(relaxed = true)
+        io.mockk.every { db.execSQL(capture(statements)) } returns Unit
+        registered.single { it.startVersion == 14 && it.endVersion == 15 }.migrate(db)
+
+        val normalised = statements.map { it.trim().replace(Regex("\\s+"), " ") }
+        assertEquals(3, normalised.size)
+        // Exactly what Room generates for WifiPlaceSightingEntity: a difference fails
+        // Room's schema validation when the migrated database is opened
+        assertEquals(
+            "CREATE TABLE IF NOT EXISTS wifi_place_sightings ( " +
+                "id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, bssid TEXT NOT NULL, " +
+                "latitude REAL NOT NULL, longitude REAL NOT NULL, firstSeen INTEGER NOT NULL, " +
+                "lastSeen INTEGER NOT NULL, sightingCount INTEGER NOT NULL, lastRssi INTEGER NOT NULL )",
+            normalised[0]
+        )
+        assertEquals(
+            "CREATE INDEX IF NOT EXISTS index_wifi_place_sightings_bssid ON wifi_place_sightings(bssid)",
+            normalised[1]
+        )
+        assertEquals(
+            "CREATE INDEX IF NOT EXISTS index_wifi_place_sightings_lastSeen ON wifi_place_sightings(lastSeen)",
+            normalised[2]
+        )
+        assertEquals(WifiPlaceSightingMigration.FROM + 1, WifiPlaceSightingMigration.TO)
+    }
+
+    @Test
     fun `destructive start versions are only the pre-migration ones`() {
         assertEquals(setOf(1, 2), destructive)
     }

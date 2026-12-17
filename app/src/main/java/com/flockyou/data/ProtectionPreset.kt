@@ -90,7 +90,14 @@ enum class ProtectionPreset(
             WifiPattern.STINGRAY_WIFI,   // Critical: StingRay WiFi signatures
             WifiPattern.BODY_CAM_WIFI,   // Critical: Body camera hotspots
             WifiPattern.SURVEILLANCE_VAN, // Critical: Surveillance vehicle detection
-            WifiPattern.JOINED_NETWORK_MITM // Critical: interception of the network you are connected to
+            WifiPattern.JOINED_NETWORK_MITM, // Critical: interception of the network you are connected to
+            // Attack and following findings of the rogue-WiFi monitor. They had no toggle and
+            // ran in every preset; they stay on in every preset.
+            WifiPattern.EVIL_TWIN,
+            WifiPattern.DEAUTH_DISCONNECT,
+            WifiPattern.KARMA_ATTACK,
+            WifiPattern.FOLLOWING_NETWORK,
+            WifiPattern.HIDDEN_CAMERA_WIFI
         )
         BALANCED -> WifiPattern.values().filter { it.defaultEnabled }.toSet()
         // Every passive pattern. WiFi Aware Remote ID is left out: listening joins a NAN cluster,

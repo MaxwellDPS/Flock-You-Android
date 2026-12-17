@@ -113,7 +113,13 @@ enum class WifiPattern(val displayName: String, val description: String, val def
     DRONE_REMOTE_ID_NAN("Drone Remote ID (WiFi Aware)", "Remote ID over WiFi Aware (NAN). Off by default: listening requires this phone to join the local WiFi Aware cluster, which makes it transmit discovery frames", false),
     CHANNEL_RESERVATION_FLOOD("Long Channel Reservations (RTS/CTS)", "Many RTS/CTS frames that each reserve a WiFi channel for close to the maximum time; at flood rate nothing else can transmit. Needs raw-frame capture (monitor mode)", true),
     PROBE_REQUEST_MATCH("Devices Looking for Surveillance Networks", "A nearby device asks by name for a network matching a police, forensics or camera signature: it has used such a network before. Needs raw-frame capture (monitor mode). Other devices' probe requests are not stored", true),
-    GENERIC_SUSPECT("Generic Suspicious", "Other suspicious WiFi patterns", false)
+    EVIL_TWIN("Evil Twin Access Point", "One network name from access points that do not belong together: an open copy of a protected network, an access point that appeared later, a copied address", true),
+    DEAUTH_DISCONNECT("Deauthentication and Forced Disconnects", "This phone's WiFi link dropping repeatedly at good signal; with raw-frame capture (monitor mode) also deauthentication frame floods", true),
+    KARMA_ATTACK("Karma Access Point", "An access point that answers requests for any network name. Needs raw-frame capture (monitor mode)", true),
+    FOLLOWING_NETWORK("Network Following You", "The same access point heard at places far apart, on one trip or on different days. Needs this phone's location", true),
+    HIDDEN_CAMERA_WIFI("Hidden Camera WiFi", "Access points with a camera maker's address or a camera-style name", true),
+    // Name kept (stored in settings); it now gates the open-network finding
+    GENERIC_SUSPECT("Strong Open Network", "An unencrypted network first seen at very strong signal (a few metres away). Low priority, no notification", true)
 }
 
 /**

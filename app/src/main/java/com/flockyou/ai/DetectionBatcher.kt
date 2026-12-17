@@ -381,7 +381,7 @@ class DetectionBatcher @Inject constructor() {
             // WiFi Methods
             DetectionMethod.SSID_PATTERN, DetectionMethod.BEACON_FRAME,
             DetectionMethod.PROBE_REQUEST, DetectionMethod.WIFI_EVIL_TWIN,
-            DetectionMethod.WIFI_DEAUTH_ATTACK, DetectionMethod.WIFI_HIDDEN_CAMERA,
+            DetectionMethod.WIFI_DEAUTH_ATTACK, DetectionMethod.WIFI_FORCED_DISCONNECT, DetectionMethod.WIFI_HIDDEN_CAMERA,
             DetectionMethod.WIFI_ROGUE_AP, DetectionMethod.WIFI_SIGNAL_ANOMALY,
             DetectionMethod.WIFI_FOLLOWING, DetectionMethod.WIFI_SURVEILLANCE_VAN,
             DetectionMethod.WIFI_KARMA_ATTACK,

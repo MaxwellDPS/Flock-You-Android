@@ -41,6 +41,8 @@ internal fun ScanningService.clearWifiRfAnomalies() {
     // path does not clear the cellular history first, so drop the live cellular snapshots too.
     clearCellularSnapshots()
     clearStoredCellSightings()
+    // Where WiFi networks were heard (following detection): memory and stored rows
+    clearWifiPlaceSightings()
 }
 
 /**

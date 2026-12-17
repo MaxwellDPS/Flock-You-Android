@@ -140,10 +140,9 @@ fun RogueWifiMonitor.WifiAnomalyType.icon(): ImageVector = when (this) {
     RogueWifiMonitor.WifiAnomalyType.DEAUTH_ATTACK -> Icons.Filled.Bolt
     RogueWifiMonitor.WifiAnomalyType.HIDDEN_CAMERA -> Icons.Filled.Videocam
     RogueWifiMonitor.WifiAnomalyType.SUSPICIOUS_OPEN_NETWORK -> Icons.Filled.LockOpen
-    RogueWifiMonitor.WifiAnomalyType.SIGNAL_ANOMALY -> Icons.Filled.SignalCellularAlt
+    RogueWifiMonitor.WifiAnomalyType.FORCED_DISCONNECTS -> Icons.Filled.LinkOff
     RogueWifiMonitor.WifiAnomalyType.FOLLOWING_NETWORK -> Icons.Filled.AirportShuttle
     RogueWifiMonitor.WifiAnomalyType.SURVEILLANCE_VAN -> Icons.Filled.DirectionsCar
-    RogueWifiMonitor.WifiAnomalyType.ROGUE_AP -> Icons.Filled.Flag
     RogueWifiMonitor.WifiAnomalyType.KARMA_ATTACK -> Icons.Filled.TheaterComedy
     RogueWifiMonitor.WifiAnomalyType.NETWORK_MITM -> Icons.Filled.AltRoute
     RogueWifiMonitor.WifiAnomalyType.GATEWAY_CHANGE -> Icons.Filled.DoorFront

@@ -78,8 +78,6 @@ class PromptAddressLabelTest {
         timePattern = TimePattern.RANDOM,
         trackingDurationMs = 3_600_000L,
         pathCorrelation = 0.5f,
-        leadsUser = false,
-        lagTimeMs = null,
         totalDistanceTraveledMeters = 1_000.0,
         signalConsistency = 0.5f,
         signalTrend = SignalTrend.STABLE,

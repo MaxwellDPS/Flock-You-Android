@@ -605,6 +605,8 @@ class FalsePositiveAnalyzer @Inject constructor(
     private val behaviouralWifiMethods = setOf(
         DetectionMethod.WIFI_EVIL_TWIN,
         DetectionMethod.WIFI_ROGUE_AP,
+        DetectionMethod.WIFI_FOLLOWING,
+        DetectionMethod.WIFI_FORCED_DISCONNECT,
         DetectionMethod.WIFI_NETWORK_MITM,
         DetectionMethod.WIFI_GATEWAY_CHANGE,
         DetectionMethod.WIFI_DNS_TAMPERING,
