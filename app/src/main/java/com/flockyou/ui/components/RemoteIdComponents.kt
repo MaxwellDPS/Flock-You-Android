@@ -28,6 +28,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import com.flockyou.data.model.DeviceType
 import com.flockyou.detection.remoteid.RemoteIdCodes
+import com.flockyou.detection.remoteid.RemoteIdConsistency
 import com.flockyou.detection.remoteid.RemoteIdSnapshot
 import com.flockyou.detection.remoteid.RemoteIdUaType
 import com.flockyou.detection.uwb.UwbCapability
@@ -54,6 +55,9 @@ fun RemoteIdDetailSection(snapshot: RemoteIdSnapshot, modifier: Modifier = Modif
             RemoteIdGroupTitle("Aircraft")
             RemoteIdRow("UAS ID", snapshot.uasId ?: "Not received yet", monospace = snapshot.uasId != null)
             snapshot.idTypeEnum?.let { RemoteIdRow("ID type", it.displayName) }
+            snapshot.serialNumber?.let {
+                RemoteIdRow("Manufacturer code", "${it.manufacturerCode} (no public list of names)", monospace = false)
+            }
             snapshot.uaTypeEnum?.takeIf { it != RemoteIdUaType.NONE }?.let { RemoteIdRow("Type", it.displayName) }
             snapshot.statusEnum?.let { RemoteIdRow("Status", it.displayName) }
             snapshot.otherIds.forEach { (type, id) -> RemoteIdRow(type?.displayName ?: "Other ID", id, monospace = true) }
@@ -99,6 +103,12 @@ fun RemoteIdDetailSection(snapshot: RemoteIdSnapshot, modifier: Modifier = Modif
                 RemoteIdRow("Coordinates", "Not received")
             }
             snapshot.operatorId?.takeIf { it.isNotBlank() }?.let { RemoteIdRow("Operator ID", it, monospace = true) }
+            snapshot.euOperator?.let { eu ->
+                RemoteIdRow("Registered in", eu.countryName?.let { "$it (${eu.countryCode})" } ?: "${eu.countryCode} (EU format)")
+                if (eu.includesSecretDigits) {
+                    RemoteIdRow("Note", "The broadcast includes the three characters the operator is meant to keep private")
+                }
+            }
             snapshot.selfId?.takeIf { it.isNotBlank() }?.let {
                 val kind = snapshot.selfIdType?.takeIf { t -> t != RemoteIdCodes.DESCRIPTION_TEXT }
                     ?.let { t -> RemoteIdCodes.descriptionType(t) }
@@ -117,6 +127,20 @@ fun RemoteIdDetailSection(snapshot: RemoteIdSnapshot, modifier: Modifier = Modif
                 RemoteIdGroupTitle("Authentication")
                 RemoteIdRow("Sends", it)
                 RemoteIdRow("Checked by this app", "No: it has no keys to check a signature against")
+            }
+
+            val notes = remember(snapshot) { RemoteIdConsistency.notes(snapshot) }
+            if (notes.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(FlockTheme.spacing.sm))
+                RemoteIdGroupTitle("Consistency notes")
+                notes.forEach { note ->
+                    Text(
+                        text = note,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(vertical = FlockTheme.spacing.xs)
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(FlockTheme.spacing.sm))
