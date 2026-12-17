@@ -72,10 +72,17 @@ enum class ProtectionPreset(
         ESSENTIAL -> setOf(
             BlePattern.FLOCK_SAFETY_ALPR,   // Critical: Flock Safety ALPR cameras
             BlePattern.OTHER_ALPR,           // Critical: non-Flock ALPR cameras
-            BlePattern.HARRIS_STINGRAY,      // Critical: StingRay detection
             BlePattern.AXON_DEVICES,         // Critical: Body cameras
             BlePattern.CELLEBRITE,           // Critical: Phone forensics
-            BlePattern.GRAYKEY              // Critical: Phone unlocking
+            BlePattern.GRAYKEY,             // Critical: Phone unlocking
+            // These detections had no switch and were reported in every preset, ESSENTIAL
+            // included. They stay on here so that giving them a switch lowers nothing.
+            BlePattern.CONSUMER_TRACKERS,
+            BlePattern.BLE_SPAM,
+            BlePattern.HACKING_TOOLS,
+            BlePattern.POLICE_EQUIPMENT,
+            BlePattern.SMART_HOME_CAMERAS,
+            BlePattern.BEACONS
         )
         BALANCED -> BlePattern.values().filter { it.defaultEnabled }.toSet()
         PARANOID -> BlePattern.values().toSet()

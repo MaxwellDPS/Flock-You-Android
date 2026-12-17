@@ -41,9 +41,6 @@ object DetectionConstants {
         /** Normal advertising rate for most BLE devices (packets per second) */
         const val NORMAL_ADVERTISING_RATE = 1f
 
-        /** Time window for rate calculation (milliseconds) */
-        const val RATE_CALCULATION_WINDOW_MS = 5000L
-
         // --- Manufacturer IDs ---
 
         /** Apple manufacturer ID (used in AirTags and as BLE wrapper) */

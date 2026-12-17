@@ -16,7 +16,9 @@ class DetectionRepository @Inject constructor(
     private val deduplicator: DetectionDeduplicator,
     /** Recorded drone flights are part of the detection history: deleted with it. */
     private val droneFlightDao: DroneFlightDao? = null,
-    private val cellSightingDao: CellSightingDao? = null
+    private val cellSightingDao: CellSightingDao? = null,
+    /** Stored tracker sightings (BLE following history) are deleted with the detections. */
+    private val trackerSightingDao: TrackerSightingDao? = null
 ) {
     companion object {
         private const val TAG = "DetectionRepository"
@@ -107,12 +109,14 @@ class DetectionRepository @Inject constructor(
         droneFlightDao?.deleteAll()
         // Cell sighting history (the user's position per serving cell) goes with the detections
         cellSightingDao?.deleteAll()
+        trackerSightingDao?.deleteAll()
     }
     
     suspend fun deleteOldDetections(beforeMillis: Long) {
         detectionDao.deleteOldDetections(beforeMillis)
         droneFlightDao?.deleteOlderThan(beforeMillis)
         cellSightingDao?.deleteOlderThan(beforeMillis)
+        trackerSightingDao?.deleteOlderThan(beforeMillis)
     }
     
     suspend fun markInactive(macAddress: String) {

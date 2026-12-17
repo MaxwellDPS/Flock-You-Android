@@ -137,14 +137,6 @@ class BleNamedTrackerFollowingTest {
     }
 
     @Test
-    fun `with tracker detection off a named tracker stays a plain name match (unchanged)`() {
-        handler.updateConfig(BleDetectionHandler.BleHandlerConfig(rateLimitMs = 0, enableTrackerDetection = false))
-        val result = seenAtThreePlaces("Tile Mate", "D7:00:00:00:00:11")
-        assertEquals(DetectionMethod.BLE_DEVICE_NAME, result.detection.detectionMethod)
-        assertNull(handler.trackerLedger.summary("D7:00:00:00:00:11"))
-    }
-
-    @Test
     fun `a named device that is not a tracker does not enter the tracker analysis (unchanged)`() {
         val result = seen("Flipper Abcde", "D7:00:00:00:00:12", place = 0)
         if (result != null) {

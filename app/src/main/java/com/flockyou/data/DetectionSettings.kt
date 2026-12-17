@@ -84,7 +84,6 @@ enum class BlePattern(val displayName: String, val description: String, val defa
     SHOTSPOTTER("ShotSpotter", "ShotSpotter acoustic detection devices", true),
     AXON_DEVICES("Axon/Taser Devices", "Axon body cameras and Taser devices", true),
     MOTOROLA_POLICE("Motorola Police Radios", "Motorola law enforcement equipment", true),
-    HARRIS_STINGRAY("Harris StingRay", "Harris Corporation cell site simulators", true),
     L3HARRIS("L3Harris Equipment", "L3Harris surveillance equipment", true),
     CELLEBRITE("Cellebrite Devices", "Cellebrite mobile forensics equipment", true),
     GRAYKEY("GrayKey Devices", "GrayKey iPhone unlocking devices", true),
@@ -93,7 +92,15 @@ enum class BlePattern(val displayName: String, val description: String, val defa
     DRONE_APPROACH("Drone Approaching (Bluetooth Remote ID)", "Alert when a Remote ID drone flies a closing course towards your position. Needs this phone's location", true),
     DRONE_CIRCLING("Drone Circling (Bluetooth Remote ID)", "Alert when a Remote ID drone orbits your position. Needs this phone's location", true),
     DRONE_FOLLOWING("Drone Following (Bluetooth Remote ID)", "Alert when a Remote ID drone stays with you while you move. Needs this phone's location", true),
-    GENERIC_SURVEILLANCE("Generic Surveillance", "Other surveillance device patterns", true)
+    GENERIC_SURVEILLANCE("Generic Surveillance", "Other surveillance device patterns", true),
+    // Detections that had no switch before (they were always reported). All default on and in
+    // every preset, so nothing is reported less than before unless the user turns one off.
+    CONSUMER_TRACKERS("Trackers (AirTag, Tile, SmartTag)", "AirTags, Tile, Samsung SmartTags and other Bluetooth trackers, including the alert when one follows you", true),
+    BLE_SPAM("Bluetooth Spam Attacks", "Floods of forged Apple or Fast Pair pairing advertisements (Flipper Zero and similar tools)", true),
+    HACKING_TOOLS("Hacking Tools", "Flipper Zero, Hak5 tools, HackRF, Proxmark and similar devices by name", true),
+    POLICE_EQUIPMENT("Police Vehicles and Body Cameras", "Body cameras, police radios, police and fleet vehicle systems by Bluetooth name", true),
+    SMART_HOME_CAMERAS("Smart Home Cameras", "Ring, Nest, Wyze, Arlo, Eufy, Blink and other consumer cameras, Amazon Sidewalk devices", true),
+    BEACONS("Beacons and Retail Trackers", "Bluetooth beacons, retail and crowd analytics trackers", true)
 }
 
 /**

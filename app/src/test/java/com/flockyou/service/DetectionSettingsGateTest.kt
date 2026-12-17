@@ -60,8 +60,11 @@ class DetectionSettingsGateTest {
     fun `unmapped detection passes even with every pattern off`() {
         val none = all.copy(enabledBlePatterns = emptySet(), enabledWifiPatterns = emptySet(),
             enabledGnssPatterns = emptySet(), enabledUltrasonicPatterns = emptySet())
-        val airtag = detection(DetectionProtocol.BLUETOOTH_LE, DetectionMethod.BLE_DEVICE_NAME, DeviceType.AIRTAG)
-        assertTrue(DetectionSettingsGate.allows(airtag, none))
+        // A device type no BLE switch covers (trackers have their own switch now, see
+        // BleDetectionSettingsGateTest)
+        val unmapped = detection(DetectionProtocol.BLUETOOTH_LE, DetectionMethod.BLE_DEVICE_NAME, DeviceType.TRAFFIC_SENSOR)
+        assertNull(DetectionSettingsGate.blePattern(DeviceType.TRAFFIC_SENSOR))
+        assertTrue(DetectionSettingsGate.allows(unmapped, none))
         val cell = detection(DetectionProtocol.CELLULAR, DetectionMethod.CELL_ENCRYPTION_DOWNGRADE, DeviceType.STINGRAY_IMSI)
         assertTrue(DetectionSettingsGate.allows(cell, none))
         assertTrue(DetectionSettingsGate.isPatternEnabled(DetectionSettingsGate.gnssAnomalyPattern("CONSTELLATION_DROPOUT"), none))

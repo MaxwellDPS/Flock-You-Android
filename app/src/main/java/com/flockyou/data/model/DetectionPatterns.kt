@@ -77,55 +77,6 @@ object DetectionPatterns {
     // The stalking rule itself (which sightings raise the suspicion score, and by how much) is
     // computed and documented in detection/handler/BleTrackerAnalysis.kt (analyzeTracker).
 
-    // ==================== STALKING RESPONSE GUIDANCE ====================
-
-    object StalkingResponseGuidance {
-        val immediateActions = listOf(
-            "1. DOCUMENT - Screenshots with timestamps/locations",
-            "2. DO NOT DESTROY - It's evidence. Removing battery is OK.",
-            "3. If in danger, call 911",
-            "4. Faraday bag/metal container stops transmission",
-            "5. Note who had access to your belongings/vehicle/home"
-        )
-
-        val supportResources = mapOf(
-            "National Domestic Violence Hotline" to "1-800-799-7233 (24/7)",
-            "SPARC (Stalking Prevention)" to "stalkingawareness.org",
-            "Cyber Civil Rights Initiative" to "cybercivilrights.org",
-            "Tech Safety (NNEDV)" to "techsafety.org"
-        )
-
-        val whatNotToDo = listOf(
-            "DO NOT confront stalker directly - can escalate",
-            "DO NOT destroy tracker before documenting",
-            "DO NOT ignore repeated detections",
-            "DO NOT post on social media (alerts stalker)"
-        )
-
-        fun getGuidanceForSuspicionLevel(score: Int): String = when {
-            score >= 80 -> "CRITICAL: Call 911 if danger. Document now. Hotline: 1-800-799-7233. DO NOT destroy tracker."
-            score >= 60 -> "HIGH: Search belongings/vehicle/clothes. Document all. Consider police non-emergency line."
-            score >= 40 -> "MODERATE: Monitor across locations. Casual search of items. Continue documenting."
-            else -> "LOW: Likely passing tracker. Keep scanning to see if it reappears."
-        }
-    }
-
-    // ==================== SURVEILLANCE EQUIPMENT CONTEXT ====================
-
-    object SurveillanceEquipmentContext {
-        val axonSignalInfo = mapOf(
-            "description" to "Axon Signal Sidearm triggers body cameras when weapon drawn. ~1 pps normal, 20-50 pps activated.",
-            "triggers" to listOf("Weapon unholstered", "TASER armed", "Siren activated", "Vehicle crash", "Manual button"),
-            "what_it_means" to "Police engagement in progress. Multiple body cameras recording. You may be on video."
-        )
-
-        val ravenInfo = mapOf(
-            "description" to "Flock Safety acoustic surveillance. Listens for gunfire AND 'human distress' (screaming). Solar, 24/7.",
-            "vulnerability" to "GainSec research: leaks GPS, battery, network info, detection counts via BLE.",
-            "concerns" to listOf("Continuous audio surveillance", "Vague 'distress' definition", "No warrant needed", "False positives trigger police")
-        )
-    }
-
     // ==================== SMART HOME PRIVACY CONTEXT ====================
 
     data class SmartHomeProfile(val manufacturer: String, val lawEnforcementSharing: Boolean, val details: String, val retention: String, val recommendations: List<String>)

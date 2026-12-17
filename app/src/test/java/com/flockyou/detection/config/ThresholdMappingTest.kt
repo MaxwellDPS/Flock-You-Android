@@ -24,7 +24,6 @@ class ThresholdMappingTest {
         val e = ThresholdMapping.ble(BleThresholds())
 
         assertEquals(DetectionConstants.Common.DEFAULT_RSSI_THRESHOLD, e.rssiThreshold)
-        assertEquals(DetectionConstants.Common.STRONG_SIGNAL_RSSI, e.strongSignalRssi)
         assertEquals(-55, e.trackerPossessionRssi)
         assertEquals(30, e.suspiciousDurationMinutes)
         assertEquals(3, e.minLocationsForFollowing)
@@ -87,7 +86,6 @@ class ThresholdMappingTest {
         )
 
         assertEquals(-65, e.trackerPossessionRssi)
-        assertEquals(-60, e.strongSignalRssi)
         assertEquals(60, e.suspiciousDurationMinutes)
     }
 

@@ -16,6 +16,7 @@ import com.flockyou.privilege.PrivilegeMode
 import com.flockyou.service.CellularMonitor
 import com.flockyou.service.ScanningService
 import com.flockyou.service.handleDetection
+import com.flockyou.service.restoreTrackerSightings
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -344,6 +345,8 @@ internal class ServiceCaptureController(private val service: ScanningService) {
                 service.bleDetectionHandler.clearHistory()
                 service.wifiDetectionHandler.clearHistory()
                 CaptureTaps.replayActive = false
+                // The live tracker following history was cleared for the replay: load it back
+                service.restoreTrackerSightings()
             }
         }
     }

@@ -13,6 +13,7 @@ import com.flockyou.data.model.Detection
 import com.flockyou.data.model.DetectionMethod
 import com.flockyou.data.model.DetectionProtocol
 import com.flockyou.data.model.DeviceType
+import com.flockyou.detection.handler.BleDetectionHandler
 
 /**
  * Applies the user's pattern toggles (Detection settings) and built-in category toggles
@@ -70,18 +71,26 @@ object DetectionSettingsGate {
     // ==================== BLE / WiFi (by device type) ====================
 
     fun blePattern(type: DeviceType): BlePattern? = when (type) {
-        DeviceType.FLOCK_SAFETY_CAMERA -> BlePattern.FLOCK_SAFETY_ALPR
+        // Penguin / Pigvision are Flock Safety product names (BleNamePatterns)
+        DeviceType.FLOCK_SAFETY_CAMERA, DeviceType.PENGUIN_SURVEILLANCE, DeviceType.PIGVISION_SYSTEM ->
+            BlePattern.FLOCK_SAFETY_ALPR
         DeviceType.LICENSE_PLATE_READER -> BlePattern.OTHER_ALPR
         DeviceType.RAVEN_GUNSHOT_DETECTOR -> BlePattern.FLOCK_RAVEN
         DeviceType.SHOTSPOTTER -> BlePattern.SHOTSPOTTER
         DeviceType.AXON_POLICE_TECH -> BlePattern.AXON_DEVICES
         DeviceType.MOTOROLA_POLICE_TECH -> BlePattern.MOTOROLA_POLICE
-        DeviceType.STINGRAY_IMSI -> BlePattern.HARRIS_STINGRAY
         DeviceType.L3HARRIS_SURVEILLANCE -> BlePattern.L3HARRIS
         DeviceType.CELLEBRITE_FORENSICS -> BlePattern.CELLEBRITE
         DeviceType.GRAYKEY_DEVICE -> BlePattern.GRAYKEY
         DeviceType.SMART_GLASSES -> BlePattern.SMART_GLASSES
         DeviceType.UNKNOWN_SURVEILLANCE -> BlePattern.GENERIC_SURVEILLANCE
+        DeviceType.FLIPPER_ZERO_SPAM -> BlePattern.BLE_SPAM
+        DeviceType.BODY_CAMERA, DeviceType.POLICE_RADIO, DeviceType.POLICE_VEHICLE, DeviceType.FLEET_VEHICLE ->
+            BlePattern.POLICE_EQUIPMENT
+        in BleDetectionHandler.CONSUMER_TRACKER_TYPES -> BlePattern.CONSUMER_TRACKERS
+        in BleDetectionHandler.HACKING_TOOL_TYPES -> BlePattern.HACKING_TOOLS
+        in BleDetectionHandler.SMART_HOME_DEVICE_TYPES -> BlePattern.SMART_HOME_CAMERAS
+        in BleDetectionHandler.BEACON_DEVICE_TYPES -> BlePattern.BEACONS
         else -> null
     }
 
@@ -202,7 +211,10 @@ object DetectionSettingsGate {
     /** Detection methods that come from the built-in signature database (not behaviour). */
     private val SIGNATURE_METHODS = setOf(
         DetectionMethod.SSID_PATTERN, DetectionMethod.MAC_PREFIX, DetectionMethod.MANUFACTURER_OUI,
-        DetectionMethod.BLE_DEVICE_NAME, DetectionMethod.BLE_SERVICE_UUID, DetectionMethod.RAVEN_SERVICE_UUID
+        DetectionMethod.BLE_DEVICE_NAME, DetectionMethod.BLE_SERVICE_UUID, DetectionMethod.RAVEN_SERVICE_UUID,
+        // The Axon rate burst was stored as BLE_SERVICE_UUID; listed so that the "police tech"
+        // switch keeps covering it under its own method name
+        DetectionMethod.AXON_SIGNAL_ACTIVATION
     )
 
     private val POLICE_TECH_TYPES = setOf(
