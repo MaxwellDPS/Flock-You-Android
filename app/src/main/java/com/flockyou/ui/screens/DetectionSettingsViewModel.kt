@@ -231,6 +231,10 @@ class DetectionSettingsViewModel @Inject constructor(
         viewModelScope.launch { repository.updateGnssMinSatellites(value) }
     }
 
+    fun updateGnssPositionJump(value: Double) {
+        viewModelScope.launch { repository.updateGnssPositionJump(value) }
+    }
+
     // Individual RF threshold updates
     fun updateRfHiddenNetworkThreshold(value: Int) {
         viewModelScope.launch { repository.updateRfHiddenNetworkThreshold(value) }

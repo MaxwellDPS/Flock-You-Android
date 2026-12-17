@@ -179,6 +179,7 @@ enum class DetectionMethod(val displayName: String, val description: String) {
     GNSS_CLOCK_ANOMALY("GNSS Clock Anomaly", "Satellite timing discontinuity detected"),
     GNSS_MULTIPATH("GNSS Multipath", "Severe signal reflection interference"),
     GNSS_CONSTELLATION_ANOMALY("Constellation Anomaly", "Unexpected satellite constellation behavior"),
+    GNSS_POSITION_JUMP("GNSS Position Jump", "GNSS position or speed changed faster than physically possible"),
     // Smart home/IoT detection methods
     IOT_DOORBELL("Smart Doorbell", "Smart doorbell device detected via WiFi/BLE"),
     IOT_CAMERA("Smart Camera", "Smart home camera detected via WiFi/BLE"),

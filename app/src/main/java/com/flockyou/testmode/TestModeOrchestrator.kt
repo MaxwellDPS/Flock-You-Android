@@ -18,8 +18,7 @@ import com.flockyou.detection.tpms.TpmsFrameParser
 import com.flockyou.detection.tpms.TpmsSighting
 import com.flockyou.scanner.CellularAnomaly
 import com.flockyou.scanner.CellularAnomalyType
-import com.flockyou.testmode.scanner.GnssAnomaly
-import com.flockyou.testmode.scanner.GnssAnomalyType
+import com.flockyou.testmode.scanner.GnssTestFeed
 import com.flockyou.testmode.scanner.MockAudioScanner
 import com.flockyou.testmode.scanner.MockBleScanner
 import com.flockyou.testmode.scanner.MockBleScanResult
@@ -108,6 +107,9 @@ class TestModeOrchestrator @Inject constructor(
     internal val mockBleScanner = MockBleScanner()
     internal val mockCellularScanner = MockCellularScanner()
     private val mockGnssScanner = MockGnssScanner()
+
+    // Replays the mock sky into a production GnssSatelliteMonitor (never started, no receiver)
+    private val gnssTestFeed = GnssTestFeed(context)
     internal val mockAudioScanner = MockAudioScanner()
 
     // Active scenario job
@@ -420,6 +422,7 @@ class TestModeOrchestrator @Inject constructor(
         mockBleScanner.reset()
         mockCellularScanner.reset()
         mockGnssScanner.reset()
+        gnssTestFeed.reset()
         mockAudioScanner.reset()
     }
 
@@ -464,9 +467,9 @@ class TestModeOrchestrator @Inject constructor(
         }
 
         launch {
-            mockGnssScanner.anomalies.collect { anomalies ->
+            mockGnssScanner.frames.collect { state ->
                 try {
-                    processGnssAnomalies(anomalies)
+                    processGnssState(state)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -683,28 +686,12 @@ class TestModeOrchestrator @Inject constructor(
         }
     }
 
-    private suspend fun processGnssAnomalies(anomalies: List<GnssAnomaly>) {
-        for (anomaly in anomalies) {
-            val jamming = anomaly.type == GnssAnomalyType.JAMMING || anomaly.type == GnssAnomalyType.FIX_LOST
-            val detection = Detection(
-                timestamp = anomaly.timestamp,
-                protocol = DetectionProtocol.GNSS,
-                detectionMethod = if (jamming) DetectionMethod.GNSS_JAMMING else DetectionMethod.GNSS_SPOOFING,
-                deviceType = if (jamming) com.flockyou.data.model.DeviceType.GNSS_JAMMER
-                    else com.flockyou.data.model.DeviceType.GNSS_SPOOFER,
-                deviceName = "GNSS ${anomaly.type.name}",
-                // Synthetic key so repeat emissions of one anomaly type update one row
-                macAddress = "test_gnss_${anomaly.type.name}",
-                rssi = -70,
-                signalStrength = SignalStrength.UNKNOWN,
-                latitude = currentLatitude,
-                longitude = currentLongitude,
-                threatLevel = if (anomaly.type == GnssAnomalyType.UNIFORM_CN0) ThreatLevel.HIGH else ThreatLevel.CRITICAL,
-                threatScore = 85,
-                matchedPatterns = "[TEST_MODE,${anomaly.type.name}]",
-                rawData = anomaly.description,
-                detectionSource = DetectionSource.GNSS
-            )
+    /**
+     * Replay one emission of the mock sky through the production GNSS monitor and store what
+     * it reports. Nothing is stored unless the real detector raises an anomaly.
+     */
+    private suspend fun processGnssState(state: MockGnssState) {
+        for (detection in gnssTestFeed.feed(state, currentLatitude, currentLongitude)) {
             storeTestDetection(detection)
             incrementDetectionCount()
         }

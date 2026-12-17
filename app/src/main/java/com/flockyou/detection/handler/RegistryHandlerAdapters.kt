@@ -314,12 +314,13 @@ class UltrasonicRegistryHandler @Inject constructor(
 }
 
 /**
- * Registry adapter for GNSS spoofing/jamming detection.
+ * Registry entry for GNSS spoofing/jamming detection. It only declares what the protocol
+ * covers: the detection itself runs in [com.flockyou.monitoring.GnssSatelliteMonitor], which
+ * turns its anomalies into detections (anomalyToDetection).
  */
 @Singleton
 class GnssRegistryHandler @Inject constructor(
-    @ApplicationContext private val context: Context,
-    private val gnssDetectionHandler: GnssDetectionHandler
+    @ApplicationContext private val context: Context
 ) : BaseDetectionHandler<DetectionContext.Gnss>() {
 
     override val protocol: DetectionProtocol = DetectionProtocol.GNSS
@@ -333,12 +334,15 @@ class GnssRegistryHandler @Inject constructor(
         DetectionMethod.GNSS_SPOOFING,
         DetectionMethod.GNSS_JAMMING,
         DetectionMethod.GNSS_SIGNAL_ANOMALY,
-        DetectionMethod.GNSS_GEOMETRY_ANOMALY
+        DetectionMethod.GNSS_GEOMETRY_ANOMALY,
+        DetectionMethod.GNSS_SIGNAL_LOSS,
+        DetectionMethod.GNSS_CLOCK_ANOMALY,
+        DetectionMethod.GNSS_MULTIPATH,
+        DetectionMethod.GNSS_CONSTELLATION_ANOMALY,
+        DetectionMethod.GNSS_POSITION_JUMP
     )
 
     override val displayName: String = "GNSS Detection Handler"
-
-    fun getHandler(): GnssDetectionHandler = gnssDetectionHandler
 
     override fun analyze(context: DetectionContext.Gnss): DetectionResult? {
         return null

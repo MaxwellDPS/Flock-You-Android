@@ -166,8 +166,8 @@ internal fun ScanningService.startSettingsCollectors(isRestart: Boolean = false)
                 durationSeconds = settings.ultrasonicScanDurationSeconds
             )
 
-            // Update GNSS satellite monitor timing
-            gnssSatelliteMonitor?.updateScanTiming(settings.gnssScanIntervalSeconds)
+            // GNSS scan interval = how often the monitor asks the receiver for a fix
+            gnssSatelliteMonitor?.updateScanInterval(settings.gnssScanIntervalSeconds)
 
             // Update satellite monitor timing
             satelliteMonitor?.updateScanTiming(settings.satelliteScanIntervalSeconds)
@@ -225,6 +225,8 @@ internal fun ScanningService.startSettingsCollectors(isRestart: Boolean = false)
                 stopSatelliteMonitoring()
                 startSatelliteMonitoring() // sets Disabled status itself when off
             }
+            // GNSS pattern toggles switch the checks themselves off inside the monitor
+            gnssSatelliteMonitor?.applyEnabledPatterns(settings.enabledGnssPatterns)
             if (isFirstEmission || previous.enableGnssDetection != settings.enableGnssDetection) {
                 stopGnssMonitoring()
                 startGnssMonitoring() // sets Disabled status itself when off

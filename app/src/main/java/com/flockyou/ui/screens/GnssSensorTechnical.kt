@@ -59,8 +59,8 @@ private const val HZ_PER_MHZ = 1_000_000f
  * - raw measurements: counts, availability, clock bias / drift, discontinuities, multipath, time;
  * - analysis (advanced only): the latest anomaly's full heuristics analysis (constellation fingerprint, C/N0
  *   baseline, drift, geometry, cross-constellation, false-positive heuristics, environment);
- * - detector state (advanced only): the latest per-cycle detector analyses (pending confirmations, Kremlin pattern,
- *   constellation targeting, constellation health, cross-constellation, gradual drift, environment assessment),
+ * - detector state (advanced only): the latest per-cycle detector analyses (pending confirmations,
+ *   constellation health, cross-constellation, environment assessment),
  *   one RawFieldsSection per top-level field, flattened off the main thread ([GnssDetectorStateSection]);
  * - all fields (advanced only): RawFieldsSection of the status, measurements and monitor status, last.
  *
@@ -238,7 +238,7 @@ private fun GnssMeasurementsSection(measurements: GnssMeasurementData?) {
 /**
  * Advanced only. The per-anomaly [com.flockyou.monitoring.GnssSatelliteMonitor.GnssAnomalyAnalysis] of the latest
  * analysed anomaly (cross-constellation, drift, geometry, false-positive and environment results). Every field is
- * listed. The standalone per-cycle detector results (confirmations, Kremlin pattern, constellation targeting and
+ * listed. The standalone per-cycle detector results (confirmations, constellation
  * health, ...) are shown by [GnssDetectorStateSection], also when there is no anomaly.
  */
 @Composable
@@ -263,15 +263,9 @@ private class GnssDetectorFieldGroups(val groups: List<Pair<String, List<RawFiel
 /** Readable titles for the expected top-level fields; any other key is shown under its own name. */
 private val DETECTOR_GROUP_TITLES = mapOf(
     "pendingConfirmations" to "Pending confirmations",
-    "kremlinPattern" to "Kremlin pattern (GPS vs GLONASS)",
-    "kremlinPatternAnalysis" to "Kremlin pattern (GPS vs GLONASS)",
-    "constellationTargeting" to "Constellation targeting",
-    "constellationTargetingAnalysis" to "Constellation targeting",
     "constellationHealth" to "Constellation health",
     "crossConstellation" to "Cross-constellation",
     "crossConstellationAnalysis" to "Cross-constellation",
-    "gradualDrift" to "Gradual drift",
-    "gradualDriftAnalysis" to "Gradual drift",
     "environmentAssessment" to "Environment assessment",
     "environment" to "Environment assessment"
 )

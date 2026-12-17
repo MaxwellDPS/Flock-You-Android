@@ -221,7 +221,7 @@ data class GnssUiState(
     val history24h: List<SensorHourBucket> = emptyList(),
     /**
      * Advanced mode: snapshot of GnssSatelliteMonitor's latest per-cycle detector analyses (pending
-     * confirmations, Kremlin pattern, constellation targeting / health, drift, environment), any shape
+     * confirmations, constellation health, environment), any shape
      * (data class or map), rendered by GnssDetectorStateSection. Must be a snapshot copy. Null until
      * the service publishes one over IPC (the section then shows "no snapshot yet").
      */

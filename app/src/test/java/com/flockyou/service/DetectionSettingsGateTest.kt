@@ -67,7 +67,7 @@ class DetectionSettingsGateTest {
         assertTrue(DetectionSettingsGate.allows(unmapped, none))
         val cell = detection(DetectionProtocol.CELLULAR, DetectionMethod.CELL_ENCRYPTION_DOWNGRADE, DeviceType.STINGRAY_IMSI)
         assertTrue(DetectionSettingsGate.allows(cell, none))
-        assertTrue(DetectionSettingsGate.isPatternEnabled(DetectionSettingsGate.gnssAnomalyPattern("CONSTELLATION_DROPOUT"), none))
+        assertTrue(DetectionSettingsGate.isPatternEnabled(DetectionSettingsGate.gnssAnomalyPattern("NOT_A_GNSS_ANOMALY_TYPE"), none))
     }
 
     @Test

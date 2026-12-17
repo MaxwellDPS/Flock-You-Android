@@ -458,7 +458,7 @@ internal fun satOverviewTechRows(
             "C/N0 spread" to model.cn0Variance?.let {
                 String.format(
                     java.util.Locale.US,
-                    "variance %.2f (spoofing below %.2f)",
+                    "variance %.2f (flat below %.2f)",
                     it,
                     com.flockyou.monitoring.GnssSatelliteMonitor.SUSPICIOUS_CN0_UNIFORMITY_THRESHOLD
                 )

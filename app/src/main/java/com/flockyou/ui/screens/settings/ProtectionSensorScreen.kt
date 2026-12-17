@@ -287,6 +287,7 @@ private fun SensorContent(
             onUpdateCn0Deviation = viewModel::updateGnssCn0Deviation,
             onUpdateClockDrift = viewModel::updateGnssClockDrift,
             onUpdateMinSatellites = viewModel::updateGnssMinSatellites,
+            onUpdatePositionJump = viewModel::updateGnssPositionJump,
             showMasterSwitch = false
         )
         ProtectionSensors.RF -> RfSettingsContent(
