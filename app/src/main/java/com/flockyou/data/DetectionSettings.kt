@@ -37,9 +37,10 @@ internal fun resolveAdvancedMode(
  *
  * A pattern is listed (here and in the other pattern enums) only when a live check is
  * controlled by it; a switch with nothing behind it is not offered. Removed for that reason:
- * cellular ROAMING_ANOMALY, GNSS CONSTELLATION_CROSSCHECK and POSITION_JUMP, ultrasonic
- * TV_ATTRIBUTION and LOCATION_VERIFICATION. Stored lists that still name them load fine
- * (PatternStateCodec ignores unknown names).
+ * cellular ROAMING_ANOMALY, ultrasonic TV_ATTRIBUTION and LOCATION_VERIFICATION. Stored lists
+ * that still name them load fine (PatternStateCodec ignores unknown names). GNSS
+ * CONSTELLATION_CROSSCHECK and POSITION_JUMP were removed for the same reason and are back
+ * now that GnssSatelliteMonitor implements them.
  */
 enum class CellularPattern(val displayName: String, val description: String, val defaultEnabled: Boolean = true) {
     ENCRYPTION_DOWNGRADE("Encryption Downgrade", "Detects forced downgrade from 4G/5G to 2G", true),
@@ -117,15 +118,18 @@ enum class WifiPattern(val displayName: String, val description: String, val def
 }
 
 /**
- * GNSS/GPS detection pattern identifiers
+ * GNSS/GPS detection pattern identifiers. Each one switches a check inside
+ * GnssSatelliteMonitor (applyEnabledPatterns): a check that is off does not run.
  */
 enum class GnssPattern(val displayName: String, val description: String, val defaultEnabled: Boolean = true) {
-    SPOOFING("GPS Spoofing", "Detects GNSS signal spoofing attempts", true),
-    JAMMING("GPS Jamming", "Detects GNSS signal jamming", true),
-    SIGNAL_ANOMALY("Signal Anomaly", "Detects unusual C/N0 deviations", true),
-    GEOMETRY_ANOMALY("Geometry Anomaly", "Detects abnormal satellite geometry", true),
-    CLOCK_ANOMALY("Clock Anomaly", "Detects suspicious clock drift", true),
-    MULTIPATH("Multipath Detection", "Detects multipath signal interference", false)
+    SPOOFING("GPS Spoofing", "Combines the spoofing indicators (flat signal strength across the sky, strong signals at the horizon, position and clock jumps) into one alert", true),
+    JAMMING("GPS Jamming", "Sudden loss or collapse of satellite signals, graded by the receiver's gain (AGC) and by whether you were moving", true),
+    SIGNAL_ANOMALY("Signal Anomaly", "Signal strength that does not vary across the sky, or is stronger than a satellite can deliver", true),
+    GEOMETRY_ANOMALY("Geometry Anomaly", "Strong signals from satellites at or below the horizon", true),
+    CLOCK_ANOMALY("Clock Anomaly", "Receiver clock or GNSS time stepping without the receiver announcing a reset. Needs raw GNSS measurements", true),
+    MULTIPATH("Multipath Detection", "Nearly every signal flagged as reflected by the receiver. Common between buildings", false),
+    POSITION_JUMP("Position Jump", "The GNSS position or speed changes faster than is physically possible, or moves while the phone lies still", true),
+    CONSTELLATION_CROSSCHECK("Constellation Cross-Check", "One satellite system disappears while the others carry on, or each system shows the same flat signal strength", true)
 }
 
 /**
@@ -202,10 +206,10 @@ data class WifiThresholds(
  * Threshold settings for GNSS/GPS detection
  */
 data class GnssThresholds(
-    val cn0DeviationThreshold: Double = 10.0,      // dB-Hz deviation to trigger spoofing alert
-    val clockDriftThreshold: Double = 100.0,        // ns clock drift for anomaly detection
+    val cn0DeviationThreshold: Double = 10.0,      // dB: sudden signal-strength drop that counts as loss/collapse (jamming check)
+    val clockDriftThreshold: Double = 100.0,        // microseconds: receiver clock step that counts (default maps to 100 us step, 1 ms reported alone)
     val minSatellites: Int = 4,                      // Minimum satellites for valid fix
-    val positionJumpThreshold: Double = 100.0        // Meters for impossible position jump
+    val positionJumpThreshold: Double = 100.0        // Meters beyond the physically possible that count as a position jump
 )
 
 /**

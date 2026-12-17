@@ -49,6 +49,7 @@ class ThresholdMappingTest {
         assertEquals(1_000_000L, e.maxClockDriftNs)
         assertEquals(100_000L, e.driftJumpThresholdNs)
         assertEquals(4, e.minSatellitesForFix)
+        assertEquals(100.0, e.positionJumpThresholdM, 0.0)
     }
 
     @Test

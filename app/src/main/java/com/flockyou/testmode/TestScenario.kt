@@ -242,13 +242,23 @@ enum class CellularAnomalyType(val description: String) {
 
 /**
  * Mock GNSS state for test scenarios.
+ *
+ * The sky in [satellites] is replayed into the production GNSS monitor, which decides by
+ * itself what it sees; [isJammed] / [isSpoofed] only describe the scenario's intent.
+ *
+ * @property baselineSatellites the healthy sky received before the event. Jamming is a
+ *           change, so a jamming scenario needs it; empty for scenarios without a "before"
+ * @property agcDropDb how far the receiver gain falls once the event starts, or null for a
+ *           receiver that reports no AGC
  */
 data class MockGnssState(
     val satellites: List<MockSatellite>,
     val cn0Average: Double,
     val hdop: Double,
     val isJammed: Boolean = false,
-    val isSpoofed: Boolean = false
+    val isSpoofed: Boolean = false,
+    val baselineSatellites: List<MockSatellite> = emptyList(),
+    val agcDropDb: Double? = null
 )
 
 /**

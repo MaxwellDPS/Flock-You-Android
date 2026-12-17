@@ -241,6 +241,7 @@ fun GnssSatelliteMonitor.GnssAnomalyType.icon(): ImageVector = when (this) {
     GnssSatelliteMonitor.GnssAnomalyType.CONSTELLATION_DROPOUT -> Icons.Filled.LinkOff
     GnssSatelliteMonitor.GnssAnomalyType.CN0_SPIKE -> Icons.AutoMirrored.Filled.TrendingUp
     GnssSatelliteMonitor.GnssAnomalyType.ELEVATION_ANOMALY -> Icons.Filled.SquareFoot
+    GnssSatelliteMonitor.GnssAnomalyType.POSITION_JUMP -> Icons.Filled.WrongLocation
 }
 
 // endregion

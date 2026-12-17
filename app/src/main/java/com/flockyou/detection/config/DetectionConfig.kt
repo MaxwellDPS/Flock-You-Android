@@ -130,11 +130,6 @@ private val Context.detectionConfigDataStore: DataStore<Preferences> by multiPro
 //   UltrasonicProtocolConfig.fftWindowSize
 //   UltrasonicProtocolConfig.enableContinuousMonitoring
 //   UltrasonicProtocolConfig.sampleRate
-//   GnssProtocolConfig.enablePseudorangeValidation
-//   GnssProtocolConfig.enableCarrierPhaseValidation
-//   GnssProtocolConfig.enableMultipathDetection
-//   GnssProtocolConfig.enableConstellationCrossCheck
-//   GnssProtocolConfig.enabledConstellations
 //   RfProtocolConfig.enableSpectrumAnalysis
 //   RfProtocolConfig.enableSubGhzScanning
 //   RfProtocolConfig.enableDroneDetection
@@ -544,32 +539,20 @@ data class UltrasonicProtocolConfig(
 data class GnssProtocolConfig(
     override val enabled: Boolean = false, // Disabled by default - high false positive rate in practice
 
-    /** C/N0 deviation threshold (dB-Hz) for spoofing detection */
+    /** Sudden signal-strength drop (dB) that counts as loss or collapse (jamming check) */
     val cn0DeviationThreshold: Double = 10.0,
 
-    /** Clock drift threshold (ns) for anomaly detection */
+    /** Receiver clock step (microseconds) that counts as evidence */
     val clockDriftThreshold: Double = 100.0,
 
     /** Minimum satellites required for valid fix */
     val minSatellites: Int = 4,
 
-    /** Enable pseudorange validation */
-    val enablePseudorangeValidation: Boolean = true,
-
-    /** Enable carrier phase validation */
-    val enableCarrierPhaseValidation: Boolean = true,
-
-    /** Position jump threshold (meters) for spoofing detection */
-    val positionJumpThreshold: Double = 100.0,
-
-    /** Enable multipath detection */
-    val enableMultipathDetection: Boolean = true,
-
-    /** Enable constellation cross-check */
-    val enableConstellationCrossCheck: Boolean = true,
-
-    /** Supported constellations for cross-check */
-    val enabledConstellations: Set<String> = setOf("GPS", "GLONASS", "GALILEO", "BEIDOU")
+    /** Distance (meters) beyond the physically possible that counts as a position jump */
+    val positionJumpThreshold: Double = 100.0
+    // Per-check switches are the GnssPattern toggles (DetectionSettings); the validation
+    // flags that used to be listed here switched nothing and were removed. Older exported
+    // configs that still carry them import fine (Gson ignores unknown fields).
 ) : ProtocolConfig()
 
 /**

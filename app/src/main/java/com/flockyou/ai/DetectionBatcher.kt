@@ -400,7 +400,8 @@ class DetectionBatcher @Inject constructor() {
             DetectionMethod.GNSS_SPOOFING, DetectionMethod.GNSS_JAMMING,
             DetectionMethod.GNSS_SIGNAL_ANOMALY, DetectionMethod.GNSS_GEOMETRY_ANOMALY,
             DetectionMethod.GNSS_SIGNAL_LOSS, DetectionMethod.GNSS_CLOCK_ANOMALY,
-            DetectionMethod.GNSS_MULTIPATH, DetectionMethod.GNSS_CONSTELLATION_ANOMALY -> "GNSS"
+            DetectionMethod.GNSS_MULTIPATH, DetectionMethod.GNSS_CONSTELLATION_ANOMALY,
+            DetectionMethod.GNSS_POSITION_JUMP -> "GNSS"
 
             // RF Methods
             DetectionMethod.RF_JAMMER, DetectionMethod.RF_DRONE, DetectionMethod.RF_SURVEILLANCE_AREA,

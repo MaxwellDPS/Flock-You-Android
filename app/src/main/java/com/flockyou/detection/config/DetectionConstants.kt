@@ -278,65 +278,9 @@ object DetectionConstants {
         const val RADIO_NO_DATA_MIN_SPAN_MS = 10 * 60_000L
     }
 
-    // ==================== GNSS PROTOCOL ====================
-
-    /** GNSS-specific detection constants from GnssDetectionHandler. */
-    object Gnss {
-        // --- Spoofing/jamming score thresholds ---
-
-        /** Spoofing score threshold for HIGH severity */
-        const val SPOOFING_HIGH_THRESHOLD = 85f
-
-        /** Spoofing score threshold for MEDIUM severity */
-        const val SPOOFING_MEDIUM_THRESHOLD = 75f
-
-        /** Jamming score threshold for HIGH severity */
-        const val JAMMING_HIGH_THRESHOLD = 85f
-
-        /** Jamming score threshold for MEDIUM severity */
-        const val JAMMING_MEDIUM_THRESHOLD = 75f
-
-        // --- C/N0 thresholds ---
-        // Calibrated based on real-world GNSS behavior.
-        // Normal GNSS signals have variance of 0.5-5.0 due to different elevation angles,
-        // atmospheric conditions, multipath, etc. Only extremely low variance is suspicious.
-
-        /** C/N0 variance below which spoofing is indicated (dB-Hz) */
-        const val CN0_VARIANCE_SUSPICIOUS = 0.15
-
-        /** C/N0 variance warning level - flag only with other indicators (dB-Hz) */
-        const val CN0_VARIANCE_WARNING = 0.5
-
-        /** C/N0 deviation from baseline considered significant (standard deviations) */
-        const val CN0_DEVIATION_SIGNIFICANT = 3.0
-
-        // --- Geometry thresholds ---
-
-        /** Geometry score below which geometry is considered poor */
-        const val GEOMETRY_POOR_THRESHOLD = 0.4f
-
-        /** Count of low-elevation high-signal satellites to flag geometry anomaly */
-        const val LOW_ELEV_HIGH_SIGNAL_THRESHOLD = 2
-
-        // --- Clock drift thresholds ---
-
-        /** Number of clock drift jumps considered suspicious */
-        const val DRIFT_JUMP_SUSPICIOUS = 3
-
-        /** Cumulative clock drift considered suspicious (milliseconds) */
-        const val DRIFT_CUMULATIVE_SUSPICIOUS_MS = 10
-
-        // --- Satellite count thresholds ---
-
-        /** Minimum satellites for a good fix */
-        const val GOOD_FIX_SATELLITES = 10
-
-        /** Satellite count indicating a strong fix */
-        const val STRONG_FIX_SATELLITES = 30
-
-        /** Maximum satellites to plausibly claim jamming */
-        const val JAMMING_MAX_SATELLITES = 8
-    }
+    // GNSS: thresholds live next to the checks that use them, in detection/gnss/
+    // (GnssCn0Flatness, GnssSignalLossClassifier, GnssSpoofingScorer, ...) and in
+    // GnssSatelliteMonitor's companion.
 
     // ==================== RF PROTOCOL ====================
 

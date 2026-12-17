@@ -85,11 +85,11 @@ class PatternStateCodecTest {
 
     @Test
     fun `names of patterns that no longer exist are ignored when loading`() {
-        // Lists as a version wrote them that still had the removed GNSS toggles
+        // Lists as a version wrote them that had toggles which no longer exist
         val enabled = PatternStateCodec.resolveEnabled(
             GnssPattern.values(),
-            disabledCsv = "MULTIPATH,CONSTELLATION_CROSSCHECK",
-            knownCsv = "SPOOFING,JAMMING,SIGNAL_ANOMALY,GEOMETRY_ANOMALY,CLOCK_ANOMALY,MULTIPATH,CONSTELLATION_CROSSCHECK,POSITION_JUMP",
+            disabledCsv = "MULTIPATH,NO_LONGER_A_PATTERN",
+            knownCsv = GnssPattern.values().joinToString(",") { it.name } + ",NO_LONGER_A_PATTERN,ALSO_REMOVED",
             defaultEnabled = { it.defaultEnabled },
             newPatternEnabled = { false }
         )

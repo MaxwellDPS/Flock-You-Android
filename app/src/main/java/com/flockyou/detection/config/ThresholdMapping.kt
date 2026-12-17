@@ -165,20 +165,23 @@ object ThresholdMapping {
     // ==================== GNSS ====================
 
     data class GnssEffective(
-        /** Average C/N0 drop (dB-Hz) that counts as a significant signal drop. */
+        /** Sudden drop (dB) of the strongest signals that counts as a loss or collapse. */
         val jammingMinSignalDropDb: Double,
-        /** Clock drift between measurements (ns) above which the drift trend is analysed. */
+        /** Receiver clock step (ns) that is reported on its own. */
         val maxClockDriftNs: Long,
-        /** Drift change (ns) that counts as a clock jump. */
+        /** Smallest receiver clock step (ns) that is counted at all. */
         val driftJumpThresholdNs: Long,
         /** Satellites needed for a fix. */
-        val minSatellitesForFix: Int
+        val minSatellitesForFix: Int,
+        /** Distance (m) beyond the physically possible that counts as a position jump. */
+        val positionJumpThresholdM: Double = GNSS_BUILTIN_POSITION_JUMP_M
     )
 
     const val GNSS_BUILTIN_MIN_SIGNAL_DROP_DB = 10.0
     const val GNSS_BUILTIN_MAX_CLOCK_DRIFT_NS = 1_000_000L
     const val GNSS_BUILTIN_DRIFT_JUMP_NS = 100_000L
     const val GNSS_BUILTIN_MIN_SATELLITES = 4
+    const val GNSS_BUILTIN_POSITION_JUMP_M = 100.0
 
     fun gnss(t: GnssThresholds): GnssEffective {
         val d = GnssThresholds()
@@ -196,6 +199,9 @@ object ThresholdMapping {
             ).roundToLong(),
             minSatellitesForFix = scaled(
                 GNSS_BUILTIN_MIN_SATELLITES, t.minSatellites, d.minSatellites, 3, 12
+            ),
+            positionJumpThresholdM = scaled(
+                GNSS_BUILTIN_POSITION_JUMP_M, t.positionJumpThreshold, d.positionJumpThreshold, 25.0, 5_000.0
             )
         )
     }

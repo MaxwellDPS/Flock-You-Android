@@ -7,7 +7,6 @@ import com.flockyou.detection.handler.BleRegistryHandler
 import com.flockyou.detection.handler.CellularDetectionHandler
 import com.flockyou.detection.handler.CellularRegistryHandler
 import com.flockyou.detection.handler.DetectionHandler
-import com.flockyou.detection.handler.GnssDetectionHandler
 import com.flockyou.detection.handler.GnssRegistryHandler
 import com.flockyou.detection.handler.RfDetectionHandler
 import com.flockyou.detection.handler.RfRegistryHandler
@@ -49,7 +48,6 @@ object DetectionModule {
 
     // CellularDetectionHandler - has @Inject constructor (no dependencies)
     // UltrasonicDetectionHandler - has @Inject constructor (no dependencies)
-    // GnssDetectionHandler - has @Inject constructor (no dependencies)
     // RfDetectionHandler - has @Inject constructor (no dependencies)
     // SatelliteDetectionHandler - requires DetectionSettingsRepository
 
@@ -130,10 +128,9 @@ object DetectionModule {
     @Singleton
     @IntoSet
     fun provideGnssHandler(
-        @ApplicationContext context: Context,
-        gnssDetectionHandler: GnssDetectionHandler
+        @ApplicationContext context: Context
     ): DetectionHandler<*> {
-        return GnssRegistryHandler(context, gnssDetectionHandler)
+        return GnssRegistryHandler(context)
     }
 
     /**

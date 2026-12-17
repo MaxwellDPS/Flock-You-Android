@@ -5,8 +5,7 @@ import com.flockyou.monitoring.GnssSatelliteMonitor.ConstellationType
 /**
  * Compares the GNSS constellations a receiver is tracking with those expected at a location.
  *
- * Shared by [com.flockyou.monitoring.GnssSatelliteMonitor] and
- * [com.flockyou.detection.handler.GnssDetectionHandler] so both use the same rules.
+ * Used by [com.flockyou.monitoring.GnssSatelliteMonitor].
  *
  * Issue #21: a detection said "Missing expected constellations (only 0% match)" while four
  * constellations were in the fix. The score was computed against an empty observation (a

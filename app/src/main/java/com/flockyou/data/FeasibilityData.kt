@@ -430,7 +430,11 @@ object FeasibilityData {
         return when (pattern) {
             GnssPattern.SPOOFING -> PatternFeasibility(
                 level = FeasibilityLevel.DEGRADED,
-                note = "High false positive rate in urban environments"
+                note = "A spoofer that mimics realistic signal strengths and moves the position smoothly is not detected"
+            )
+            GnssPattern.CLOCK_ANOMALY -> PatternFeasibility(
+                level = FeasibilityLevel.DEGRADED,
+                note = "Needs raw GNSS measurements, which not every chipset provides"
             )
             GnssPattern.MULTIPATH -> PatternFeasibility(
                 level = FeasibilityLevel.DEGRADED,

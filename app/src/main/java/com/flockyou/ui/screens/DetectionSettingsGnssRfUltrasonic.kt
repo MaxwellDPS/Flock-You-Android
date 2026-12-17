@@ -41,6 +41,10 @@ private val GNSS_GROUPS = patternGroups(
         GnssPattern.GEOMETRY_ANOMALY,
         GnssPattern.CLOCK_ANOMALY,
         GnssPattern.MULTIPATH
+    ),
+    "Position and constellations" to listOf(
+        GnssPattern.POSITION_JUMP,
+        GnssPattern.CONSTELLATION_CROSSCHECK
     )
 )
 
@@ -68,6 +72,7 @@ internal fun GnssSettingsContent(
     onUpdateCn0Deviation: (Double) -> Unit,
     onUpdateClockDrift: (Double) -> Unit,
     onUpdateMinSatellites: (Int) -> Unit,
+    onUpdatePositionJump: (Double) -> Unit,
     showMasterSwitch: Boolean = true
 ) {
     val feasibility = remember(privilegeMode) {
@@ -95,7 +100,8 @@ internal fun GnssSettingsContent(
             thresholds = settings.gnssThresholds,
             onUpdateCn0Deviation = onUpdateCn0Deviation,
             onUpdateClockDrift = onUpdateClockDrift,
-            onUpdateMinSatellites = onUpdateMinSatellites
+            onUpdateMinSatellites = onUpdateMinSatellites,
+            onUpdatePositionJump = onUpdatePositionJump
         )
     }
 }
@@ -105,29 +111,31 @@ private fun GnssThresholdsContent(
     thresholds: GnssThresholds,
     onUpdateCn0Deviation: (Double) -> Unit,
     onUpdateClockDrift: (Double) -> Unit,
-    onUpdateMinSatellites: (Int) -> Unit
+    onUpdateMinSatellites: (Int) -> Unit,
+    onUpdatePositionJump: (Double) -> Unit
 ) {
+    var positionJump by remember(thresholds.positionJumpThreshold) { mutableStateOf(thresholds.positionJumpThreshold.toFloat()) }
     var cn0Deviation by remember(thresholds.cn0DeviationThreshold) { mutableStateOf(thresholds.cn0DeviationThreshold.toFloat()) }
     var clockDrift by remember(thresholds.clockDriftThreshold) { mutableStateOf(thresholds.clockDriftThreshold.toFloat()) }
     var minSatellites by remember(thresholds.minSatellites) { mutableStateOf(thresholds.minSatellites.toFloat()) }
 
     ThresholdSlider(
-        label = "C/N0 Deviation Threshold",
+        label = "Signal Drop Threshold",
         value = cn0Deviation,
         valueRange = 5f..20f,
-        unit = "dB-Hz",
-        description = "Signal quality deviation to trigger spoofing alert",
+        unit = "dB",
+        description = "Sudden drop in satellite signal strength that counts as signal loss or collapse (jamming check)",
         onValueChange = { cn0Deviation = it },
         onValueChangeFinished = { onUpdateCn0Deviation(cn0Deviation.toDouble()) },
         defaultValue = GNSS_DEFAULTS.cn0DeviationThreshold.toFloat()
     )
 
     ThresholdSlider(
-        label = "Clock Drift Threshold",
+        label = "Clock Step Threshold",
         value = clockDrift,
         valueRange = 50f..500f,
-        unit = "ns",
-        description = "Clock drift threshold for anomaly detection",
+        unit = "µs",
+        description = "Smallest unexplained receiver clock step that counts as evidence; a step ten times this size is reported on its own",
         onValueChange = { clockDrift = it },
         onValueChangeFinished = { onUpdateClockDrift(clockDrift.toDouble()) },
         defaultValue = GNSS_DEFAULTS.clockDriftThreshold.toFloat()
@@ -145,9 +153,16 @@ private fun GnssThresholdsContent(
         defaultValue = GNSS_DEFAULTS.minSatellites.toFloat()
     )
 
-    // No position-jump slider: GnssSatelliteMonitor has no position-jump check to
-    // apply it to, so the stored value reached nothing. The stored value is still listed
-    // in Technical details (raw thresholds) in advanced mode.
+    ThresholdSlider(
+        label = "Position Jump Threshold",
+        value = positionJump,
+        valueRange = 25f..500f,
+        unit = "m",
+        description = "Distance beyond what speed and elapsed time allow that counts as a position jump",
+        onValueChange = { positionJump = it },
+        onValueChangeFinished = { onUpdatePositionJump(positionJump.toDouble()) },
+        defaultValue = GNSS_DEFAULTS.positionJumpThreshold.toFloat()
+    )
 }
 
 // ==================== RF Settings ====================
@@ -420,7 +435,8 @@ private fun GnssSettingsContentPreview() {
                 onToggleGlobal = {},
                 onUpdateCn0Deviation = {},
                 onUpdateClockDrift = {},
-                onUpdateMinSatellites = {}
+                onUpdateMinSatellites = {},
+                onUpdatePositionJump = {}
             )
         }
     }

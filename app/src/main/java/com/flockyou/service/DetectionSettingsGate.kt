@@ -115,7 +115,8 @@ object DetectionSettingsGate {
         DetectionMethod.GNSS_GEOMETRY_ANOMALY -> GnssPattern.GEOMETRY_ANOMALY
         DetectionMethod.GNSS_CLOCK_ANOMALY -> GnssPattern.CLOCK_ANOMALY
         DetectionMethod.GNSS_MULTIPATH -> GnssPattern.MULTIPATH
-        // Constellation anomalies have no toggle of their own: unmapped (passes)
+        DetectionMethod.GNSS_POSITION_JUMP -> GnssPattern.POSITION_JUMP
+        DetectionMethod.GNSS_CONSTELLATION_ANOMALY -> GnssPattern.CONSTELLATION_CROSSCHECK
         else -> null
     }
 
@@ -149,6 +150,8 @@ object DetectionSettingsGate {
         "IMPOSSIBLE_GEOMETRY", "ELEVATION_ANOMALY" -> GnssPattern.GEOMETRY_ANOMALY
         "CLOCK_ANOMALY" -> GnssPattern.CLOCK_ANOMALY
         "MULTIPATH_SEVERE" -> GnssPattern.MULTIPATH
+        "POSITION_JUMP" -> GnssPattern.POSITION_JUMP
+        "CONSTELLATION_DROPOUT" -> GnssPattern.CONSTELLATION_CROSSCHECK
         else -> null
     }
 

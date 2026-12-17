@@ -135,7 +135,7 @@ Consider these FP indicators when analyzing. If FP likelihood > 50%, lean toward
                     else -> "(Poor)"
                 }}")
             } else {
-                appendLine("HDOP: Unavailable (chipset limitation)")
+                appendLine("HDOP: Unavailable (no fix)")
             }
             if (analysis.pdop != null) {
                 appendLine("PDOP: ${String.format("%.1f", analysis.pdop)} ${when {
@@ -146,7 +146,7 @@ Consider these FP indicators when analyzing. If FP likelihood > 50%, lean toward
                     else -> "(Poor)"
                 }}")
             } else {
-                appendLine("PDOP: Unavailable (chipset limitation)")
+                appendLine("PDOP: Unavailable (no fix)")
             }
         }.trimEnd()
 
@@ -192,6 +192,9 @@ Current C/N0: ${String.format("%.1f", analysis.currentCn0Mean)} dB-Hz
 Deviation: ${String.format("%.1f", analysis.cn0DeviationSigmas)}s from baseline
 Signal Uniformity: ${if (analysis.cn0TooUniform) "TOO UNIFORM - Spoofing indicator" else "Normal variance"}
 Variance: ${String.format("%.2f", analysis.cn0Variance)}
+Spread Across Satellites: ${String.format("%.1f", analysis.cn0StdDevDb)} dB standard deviation (open sky is typically 3-6 dB)
+Receiver Gain (AGC) Fall: ${analysis.agcDropDb?.let { String.format("%.1f dB", it) } ?: "Not available on this device"}
+Recent Position Discontinuity: ${analysis.positionJumpMeters?.let { String.format("%.0f m", it) } ?: "None"}
 
 === SATELLITE GEOMETRY ===
 Geometry Score: ${String.format("%.0f", analysis.geometryScore * 100)}%
@@ -238,7 +241,7 @@ Format as:
 3. [Action 3]
 
 ## Location Trustworthiness
-[Can they trust their GPS right now? Reference fix quality and satellite count.]"""
+[Can they trust their GPS right now? A healthy fix with many satellites does not rule out spoofing - a spoofer provides exactly that. The app did not compare the position with cell towers or Wi-Fi.]"""
 
         return wrapGemmaPrompt(content)
     }
