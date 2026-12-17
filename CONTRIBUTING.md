@@ -6,7 +6,7 @@ Thank you for your interest in contributing! This document covers how to set up 
 
 ### Prerequisites
 
-- Android Studio Ladybug (2024.2.1) or newer (AGP 8.7.3, Gradle 8.10.2 via the wrapper)
+- Android Studio Narwhal 3 Feature Drop (2025.1.3) or newer (AGP 8.13.2, Gradle 8.14.9 via the wrapper)
 - JDK 17
 - Android SDK 34
 - Git

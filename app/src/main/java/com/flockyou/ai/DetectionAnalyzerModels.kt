@@ -474,6 +474,26 @@ suspend fun DetectionAnalyzer.importModel(
             return@withContext false
         }
 
+        // The file is stored under this model's name and extension, and the extension picks
+        // the runtime: a file of the other format would be handed to a runtime that cannot
+        // load it. Refuse it here, with a reason, instead of failing at load time.
+        val header = ByteArray(8)
+        val headerLength = importTemp.inputStream().use { it.read(header) }.coerceAtLeast(0)
+        val isLiteRtLmFile = LocalLlmRuntimeKind.isLiteRtLmHeader(header.copyOf(headerLength))
+        val wantsLiteRtLmFile = fileExtension == AiModel.LITERTLM_EXTENSION
+        if (isLiteRtLmFile != wantsLiteRtLmFile) {
+            importTemp.delete()
+            _modelStatus.value = AiModelStatus.Error(
+                if (isLiteRtLmFile) {
+                    "This is a LiteRT-LM (.litertlm) file. Import it under a LiteRT-LM model, " +
+                        "for example ${AiModel.GEMMA4_E2B_LITERTLM.displayName}."
+                } else {
+                    "${model.displayName} needs a .litertlm file, and this file is not one."
+                }
+            )
+            return@withContext false
+        }
+
         // Release the session that may have the old file open, then swap files
         mediaPipeLlmClient.cleanup()
         if (modelFile.exists() && !modelFile.delete()) {

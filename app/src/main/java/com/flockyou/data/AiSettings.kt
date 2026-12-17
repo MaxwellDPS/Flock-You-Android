@@ -203,6 +203,34 @@ enum class AiModel(
         quantization = "INT4",
         modelFormat = ModelFormat.TASK,
         apiStability = ApiStability.BETA
+    ),
+    // Gemma 4: the models AI Edge Gallery offers first (allowlist 1_0_25.json). Apache-2.0 and
+    // not gated on Hugging Face, so they download without an account or token. Sizes are the
+    // file sizes of the pinned revisions (see the download URLs in app/build.gradle.kts).
+    // They need LiteRT-LM 0.19 or newer: 0.16 to 0.18 fail to load them.
+    GEMMA4_E2B_LITERTLM(
+        id = "gemma4-e2b-litertlm",
+        displayName = "Gemma 4 E2B (LiteRT-LM)",
+        description = "Gemma 4 E2B as a .litertlm file, run by LiteRT-LM. ~2.4GB, for phones with 8 GB of memory or more. Open licence: downloads without a Hugging Face account. Needs a 64-bit phone.",
+        sizeMb = 2367,
+        capabilities = listOf("Text generation", "Reasoning", "Summarization", "Higher accuracy"),
+        minAndroidVersion = 26,
+        downloadUrl = null, // Use getDownloadUrl() instead
+        quantization = "Mixed 2/4/8-bit",
+        modelFormat = ModelFormat.TASK,
+        apiStability = ApiStability.BETA
+    ),
+    GEMMA4_E4B_LITERTLM(
+        id = "gemma4-e4b-litertlm",
+        displayName = "Gemma 4 E4B (LiteRT-LM)",
+        description = "Gemma 4 E4B as a .litertlm file, run by LiteRT-LM. Highest quality, ~3.3GB, for phones with 12 GB of memory or more. Open licence: downloads without a Hugging Face account. Needs a 64-bit phone.",
+        sizeMb = 3325,
+        capabilities = listOf("Text generation", "Reasoning", "Summarization", "Higher accuracy"),
+        minAndroidVersion = 26,
+        downloadUrl = null, // Use getDownloadUrl() instead
+        quantization = "Mixed 2/4/8-bit",
+        modelFormat = ModelFormat.TASK,
+        apiStability = ApiStability.BETA
     );
 
     companion object {
@@ -216,7 +244,10 @@ enum class AiModel(
 
         /** File-based models, smallest and fastest first: the order they are tried in. */
         val LOCAL_MODELS_BY_PREFERENCE: List<AiModel>
-            get() = listOf(GEMMA3_1B, GEMMA3_1B_LITERTLM, GEMMA_2B_CPU, GEMMA_2B_GPU, GEMMA3N_E2B_LITERTLM)
+            get() = listOf(
+                GEMMA3_1B, GEMMA3_1B_LITERTLM, GEMMA_2B_CPU, GEMMA4_E2B_LITERTLM,
+                GEMMA_2B_GPU, GEMMA4_E4B_LITERTLM, GEMMA3N_E2B_LITERTLM
+            )
 
         /**
          * The file a file-based model is stored in, or null when it is not present.
@@ -265,6 +296,8 @@ enum class AiModel(
                 GEMMA_2B_GPU -> NetworkConfig.AI_MODEL_GEMMA_2B_GPU_URL
                 GEMMA3_1B_LITERTLM -> NetworkConfig.AI_MODEL_GEMMA3_1B_LITERTLM_URL
                 GEMMA3N_E2B_LITERTLM -> NetworkConfig.AI_MODEL_GEMMA3N_E2B_LITERTLM_URL
+                GEMMA4_E2B_LITERTLM -> NetworkConfig.AI_MODEL_GEMMA4_E2B_LITERTLM_URL
+                GEMMA4_E4B_LITERTLM -> NetworkConfig.AI_MODEL_GEMMA4_E4B_LITERTLM_URL
                 else -> model.downloadUrl // Return static URL for other models (if any)
             }
         }

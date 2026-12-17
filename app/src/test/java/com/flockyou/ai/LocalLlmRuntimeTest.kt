@@ -59,15 +59,41 @@ class LocalLlmRuntimeTest {
         )
     }
 
+    @Test
+    fun `a litertlm file is recognised by its first bytes`() {
+        // First 16 bytes of gemma-4-E2B-it.litertlm (litert-community, revision ee5aff3c)
+        val gemma4 = byteArrayOf(
+            0x4c, 0x49, 0x54, 0x45, 0x52, 0x54, 0x4c, 0x4d, 0x01, 0, 0, 0, 0x09, 0, 0, 0
+        )
+        assertTrue(LocalLlmRuntimeKind.isLiteRtLmHeader(gemma4))
+        assertTrue(LocalLlmRuntimeKind.isLiteRtLmHeader(gemma4.copyOf(8)))
+        // A MediaPipe .task file is a zip archive
+        assertFalse(LocalLlmRuntimeKind.isLiteRtLmHeader(byteArrayOf(0x50, 0x4b, 0x03, 0x04, 0, 0, 0, 0)))
+        assertFalse(LocalLlmRuntimeKind.isLiteRtLmHeader(gemma4.copyOf(7)))
+        assertFalse(LocalLlmRuntimeKind.isLiteRtLmHeader(ByteArray(0)))
+    }
+
     // ---- model catalogue ----
 
     @Test
     fun `LiteRT-LM models are stored as litertlm files and have a download address`() {
-        for (model in listOf(AiModel.GEMMA3_1B_LITERTLM, AiModel.GEMMA3N_E2B_LITERTLM)) {
+        for (model in listOf(
+            AiModel.GEMMA3_1B_LITERTLM, AiModel.GEMMA3N_E2B_LITERTLM,
+            AiModel.GEMMA4_E2B_LITERTLM, AiModel.GEMMA4_E4B_LITERTLM
+        )) {
             assertEquals(model.id, ".litertlm", AiModel.getFileExtension(model))
             assertEquals(model.id, ModelFormat.TASK, model.modelFormat)
             assertTrue(model.id, AiModel.getDownloadUrl(model)!!.endsWith(".litertlm"))
             assertTrue(model.id, AiModel.getDownloadUrl(model)!!.startsWith("https://"))
+        }
+    }
+
+    @Test
+    fun `Gemma 4 downloads are pinned to a repository revision`() {
+        // The files are updated in place; a newer one can need a newer runtime than the bundled one.
+        val pinned = Regex("""https://huggingface\.co/litert-community/[^/]+/resolve/[0-9a-f]{40}/[^/]+\.litertlm""")
+        for (model in listOf(AiModel.GEMMA4_E2B_LITERTLM, AiModel.GEMMA4_E4B_LITERTLM)) {
+            assertTrue(model.id, pinned.matches(AiModel.getDownloadUrl(model)!!))
         }
     }
 
