@@ -120,7 +120,7 @@ object UltrasonicFrameAnalysis {
      * The peaks of one frame that stand more than [thresholdDb] above [noiseFloorDb], with
      * single-tone leakage removed.
      */
-    fun framePeaks(spectrum: UltrasonicSpectrum.Result, noiseFloorDb: Double, thresholdDb: Double): List<FramePeak> =
+    internal fun framePeaks(spectrum: UltrasonicSpectrum.Result, noiseFloorDb: Double, thresholdDb: Double): List<FramePeak> =
         suppressLeakage(
             spectrum.peaks
                 .filter { (it.amplitudeDb - noiseFloorDb) > thresholdDb }
