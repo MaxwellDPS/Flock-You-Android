@@ -5,8 +5,10 @@ data path from the scanning service to the UI) are written and unit tested. Phas
 driver, is not: nothing reads a stick yet. Until it does, the only source is "Aircraft demo
 traffic" on the Developer page, which feeds made-up aircraft through the real tracker and is
 labelled as demo on every screen; without it the aircraft pages are hidden
-(`AdsbSources.USB_DRIVER_AVAILABLE`). Phase 4 is a design, not code. Decisions below were
-agreed with the maintainer in issue #78.
+(`AdsbSources.USB_DRIVER_AVAILABLE`). Phase 4 (surveillance-aircraft detections) is written
+and unit tested on synthetic tracks, but has NOT been verified against real traffic: its
+thresholds (`DetectionConstants.Adsb`) are first estimates and need real-world tuning once
+phase 2 can hear real aircraft. Decisions below were agreed with the maintainer in issue #78.
 
 Flock-You receives aircraft broadcasts (Mode S / ADS-B on 1090 MHz) from an RTL-SDR stick
 plugged into the phone's USB-C port, shows every aircraft it hears on the map in real time,
@@ -103,13 +105,13 @@ SampleSource ──► ModeSDemodulator ──► ModeSFrame ──► Crc24 che
 ### Surveillance aircraft (phase 4)
 
 Detections go through `handleDetection` like every other sensor and follow the usual rules.
-The candidate signals, each needing its own justification and tests:
+The signals, each with its own justification and tests:
 
 | Signal | How | Level on its own |
 |--------|-----|------------------|
 | Watch list match | ICAO address in a user-imported signature pack (SAF file, signed like the existing packs, new ICAO entry kind; no network) | HIGH for lists marked "surveillance", otherwise MEDIUM |
 | Orbiting over the user | Repeated circles whose centre is within a set distance of the phone's fix, judged on the aircraft track relative to the phone (same geometry approach as `DroneFlightPatternAnalyzer`; never guessed without a phone fix) | MEDIUM |
-| Watch list match and orbiting | both of the above | HIGH, CRITICAL only with documented justification |
+| Watch list match and orbiting | both of the above | HIGH. Not CRITICAL: both signals come from the same unauthenticated broadcast, so a transmitter that fakes one can fake both |
 | Emergency squawk 7500 / 7600 / 7700 | squawk field | INFO, never an alert by itself |
 
 Rules that follow from the existing constraints:
@@ -126,6 +128,46 @@ Rules that follow from the existing constraints:
   covers the new entry kind (nuke, quick wipe, screen-lock purge).
 - Any schema change (for example a new column) gets a real Room migration in
   `ALL_MIGRATIONS`; `DatabaseMigrationCoverageTest` enforces it. Live tracker state is memory only and goes with the process.
+
+#### As built (phase 4)
+
+- Code: `adsb/detect/` (pure, JVM-tested): `AircraftWatchList` (the `icao_address` entries of
+  the active signature packs, strongest list wins), `AircraftOrbitAnalyzer`,
+  `SurveillanceAircraftScoring`, `SurveillanceAircraftRules` (per-aircraft state, one
+  detection per aircraft, rate limit), `AircraftSnapshot` (stored in `rawData` with the prefix
+  `AIRCRAFT:`), `AircraftDetectionText` (row and detail wording). Service glue:
+  `service/AdsbDetections.kt`, called from the publisher loop of `AdsbSubsystem.runAdsb`.
+- Row: `DeviceType.SURVEILLANCE_AIRCRAFT`, protocol RF, source `ADSB_RECEIVER`, row key
+  `aircraft:<ICAO>` (`DetectionAddress.AIRCRAFT_ROW_PREFIX`), no signal strength. Methods
+  `ADSB_WATCH_LIST`, `ADSB_ORBIT`, `ADSB_WATCH_LIST_ORBIT`, `ADSB_EMERGENCY_SQUAWK`. Scores
+  78 / 58 (surveillance / other list), 62 (orbit), 85 (list and orbit), 20 (squawk). The
+  usual escalation rule raises a row and never lowers it. No schema change.
+- Impact factor 1.4, the same as `DRONE`: an aircraft can watch and follow from the air like a
+  drone; nothing here shows interception (2.0).
+- Toggles: RF patterns `AIRCRAFT_WATCH_LIST` (on; in every preset including Essential, as the
+  user imported the list on purpose), `AIRCRAFT_ORBIT` (on; Balanced, Paranoid),
+  `AIRCRAFT_EMERGENCY_SQUAWK` (off; Paranoid only). The receiver itself stays off by default
+  and in every preset.
+- Orbit: samples every 5 s of the aircraft's position relative to the phone's fix at the same
+  moment (a fix older than 2 minutes counts as none). An orbit needs at least 12 samples over
+  2 minutes, 540 degrees of net turn (1.5 circles), a least-squares circle of 150 m to 6 km
+  radius that fits within 35 % of the radius, and its centre within 2 km of the phone
+  (`AircraftOrbitAnalyzer.Config.maxCentreDistanceM`). Without a fix nothing is judged.
+- Rate limit: emitted when an aircraft is first flagged or its verdict gets more serious, else
+  at most once a minute while it keeps a verdict. Rule state is dropped 20 minutes after an
+  aircraft was last heard, when the receiver stops, and by every purge path.
+- Privacy: with location storage off, the row carries neither the aircraft's position nor the
+  orbit's radius and centre distance (they would place the phone); exports without exact
+  locations round or drop the aircraft position and drop the orbit distances.
+- Demo traffic: its detections are stored as test data (`[TEST_MODE]`, shown, never alerted).
+  No demo aircraft orbits over the phone (the demo source is phase 2's file and was left
+  alone), so the orbit rule is exercised only by the unit tests until real traffic exists.
+- Wipe paths: the nuke wipes `files/sigpacks` (all of `filesDir`). Quick wipe and the
+  screen-lock purge keep watch lists, like custom rules and other packs (configuration), and
+  clear the in-memory rule state (`ServiceDataPurge.clearWifiRfAnomalies`); aircraft rows go
+  with the other detections. The maintainer may want quick wipe to remove watch lists too.
+- Not verified: real-world orbit geometry (racetracks, wide fixed-wing loiters, helicopters
+  hovering), false orbit rates near airports and training areas, and the 2 km default.
 
 ## Constraints checklist
 
@@ -145,9 +187,9 @@ Rules that follow from the existing constraints:
 | 1 (done) | Decoder core: CRC-24, frame parsing, DF17/18 messages, CPR, aircraft tracker, demodulator fed from 8-bit I/Q. JVM unit tests with cited test vectors and synthetic I/Q built from them; a recorded I/Q fixture from a real stick follows with phase 2. Pure Kotlin, no Android types, not wired into the app yet. | No |
 | 2 | `librtlsdr` + libusb from pinned source through the NDK (CI builds it for every flavor, stripped when the flag is off), notices in `NOTICE.md` and `assets/licenses/`, USB permission dialog and attach/detach, `AdsbSubsystem`, settings switch, service status. Device checks (wipe trigger, Device Integrity) before merge. | Yes |
 | 3 (done, on demo traffic) | Live map layer, aircraft sheet, "Aircraft heard" list, settings page, hub row, design tokens; data path `AdsbPipeline` → `ScanningServiceState.adsbLive` → IPC (`MSG_ADSB_DATA`, one bounded snapshot a second) → `AdsbViewModel`. Gated by `OEM_FEATURE_ADSB_ENABLED`. Checked on a Pixel 9 Pro XL with demo traffic (v0.1.21); not against real traffic, which needs phase 2. Trail: one point every 5 s, 30 points sent (two and a half minutes), shortened to 8 before any aircraft is dropped from a crowded snapshot. | Yes, to verify |
-| 4 | Surveillance aircraft detections, watch-list import, orbit analysis, wipe paths. | Yes, plus real-world tuning |
+| 4 (code done) | Surveillance aircraft detections, watch-list import, orbit analysis, wipe paths. Unit tested on synthetic tracks only; needs real-world tuning, not verified against real traffic. | Yes, plus real-world tuning |
 
-## What phase 3 leaves for phase 2 and 4
+## What phase 3 left for phase 2 and 4
 
 - `service/AdsbSubsystem.kt` reports "No receiver attached" when the switch is on without demo
   traffic. Phase 2 adds the `AdsbMessageSource` that reads the stick, the USB permission
@@ -155,7 +197,7 @@ Rules that follow from the existing constraints:
   gain setting (stored, shown only with a driver, not applied) and sets
   `AdsbSources.USB_DRIVER_AVAILABLE`.
 - Aircraft that are also detections (badge on the label and the sheet, detections first in
-  the list) arrive with phase 4.
+  the list) were added in phase 4.
 - The demo source (`adsb/source/DemoAdsbSource.kt`) centres on the phone's position inside the
   service and builds messages with `CprEncoder`; nothing of it is stored or sent anywhere.
 
