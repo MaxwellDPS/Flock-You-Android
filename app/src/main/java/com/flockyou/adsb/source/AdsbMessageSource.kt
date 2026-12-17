@@ -20,9 +20,10 @@ interface AdsbMessageSource {
 /** What this build can receive with. */
 object AdsbSources {
     /**
-     * The RTL-SDR USB driver (librtlsdr + libusb through the NDK) is phase 2 and is not in
-     * this build. While this is false the receiver pages are shown only for demo traffic,
-     * so nobody is told to plug in a stick that cannot work.
+     * The RTL-SDR USB driver (librtlsdr + libusb through the NDK) is in this build and loads:
+     * the build has the aircraft receiver and `libflockyou_rtlsdr.so` was packaged for this
+     * ABI. While this is false the receiver pages are shown only for demo traffic, so nobody
+     * is told to plug in a stick that cannot work. Always false in JVM unit tests.
      */
-    const val USB_DRIVER_AVAILABLE = false
+    val USB_DRIVER_AVAILABLE: Boolean get() = RtlSdrNative.isLoaded
 }

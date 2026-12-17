@@ -203,6 +203,9 @@ object ScanningServiceIpc {
     const val KEY_SHANNON_STATISTICS_JSON = "shannon_statistics_json"
     // Service -> client: aircraft receiver snapshot (state, counters, bounded aircraft list)
     const val MSG_ADSB_DATA = 140
+    // Client -> service: "Allow USB access" for the aircraft receiver's RTL-SDR stick; the
+    // service shows Android's USB permission dialog (AdsbSubsystem.requestAdsbUsbPermission)
+    const val MSG_ADSB_REQUEST_USB_PERMISSION = 81
     const val KEY_ADSB_SNAPSHOT_JSON = "adsb_snapshot_json"
 
     // Sensor streams added for the sensor pages (advanced-data manifest 15f-15i). Each list is
