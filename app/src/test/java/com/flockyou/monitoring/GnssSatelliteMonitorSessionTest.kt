@@ -155,7 +155,7 @@ class GnssSatelliteMonitorSessionTest {
 
     @Test
     fun `uniform signal strength across the sky is reported as spoofing despite a healthy fix`() {
-        repeat(10) { frame(flatSky()) }
+        repeat(35) { frame(flatSky()) }
 
         val spoofing = reports(GnssAnomalyType.SPOOFING_DETECTED)
         assertEquals(1, spoofing.size)
@@ -174,8 +174,8 @@ class GnssSatelliteMonitorSessionTest {
     }
 
     @Test
-    fun `the worked spoof case is HIGH within six seconds`() {
-        repeat(5) { frame(flatSky()) }
+    fun `the worked spoof case is HIGH after thirty seconds, not before`() {
+        repeat(29) { frame(flatSky()) }
         assertTrue(reports(GnssAnomalyType.SPOOFING_DETECTED).isEmpty())
         frame(flatSky())
         val spoofing = reports(GnssAnomalyType.SPOOFING_DETECTED)
@@ -194,7 +194,7 @@ class GnssSatelliteMonitorSessionTest {
 
     @Test
     fun `more satellites in the fix do not lower the spoofing score`() {
-        repeat(10) { frame(flatSky(count = 34)) }
+        repeat(35) { frame(flatSky(count = 34)) }
 
         assertEquals(1, reports(GnssAnomalyType.SPOOFING_DETECTED).size)
     }
@@ -527,7 +527,7 @@ class GnssSatelliteMonitorSessionTest {
     fun `a position jump under a flat sky makes the spoofing report CRITICAL`() {
         monitor.processFix(fix(52.0))
         monitor.processFix(fix(52.045))
-        repeat(5) { frame(flatSky()) }
+        repeat(30) { frame(flatSky()) }
 
         val spoofing = reports(GnssAnomalyType.SPOOFING_DETECTED)
         assertEquals(1, spoofing.size)

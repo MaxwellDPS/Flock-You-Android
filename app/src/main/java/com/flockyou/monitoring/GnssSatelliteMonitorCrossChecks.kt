@@ -304,6 +304,11 @@ internal fun GnssSatelliteMonitor.reportCrossChecks(
                 appendLine("Code against carrier: ${raw.codeRate.verdict.name}")
                 appendLine("  satellites assessed / mismatched: ${raw.codeRate.assessed} / ${raw.codeRate.mismatched}")
                 appendLine(fmt("  median residual: %.2f m/s, largest: %.2f m/s", raw.codeRate.medianResidualMps, raw.codeRate.maxResidualMps))
+                appendLine(
+                    fmt("  before the clock term: %.2f m/s; clock term: ", raw.codeRate.rawMedianResidualMps) +
+                        (raw.codeRate.clockTermMps?.let { fmt("%.2f m/s", it) } ?: "drift not stated") +
+                        "; rate convention: ${raw.codeRate.convention.name}"
+                )
                 appendLine()
                 appendLine(buildGnssTechnicalDetails(analysis()))
             },
@@ -456,6 +461,9 @@ internal fun GnssSatelliteMonitor.buildDetectorState(
         rawRows["Code against carrier"] = raw.codeRate.verdict.name
         rawRows["Satellites assessed / mismatched"] = "${raw.codeRate.assessed} / ${raw.codeRate.mismatched}"
         rawRows["Median residual"] = fmt("%.2f m/s", raw.codeRate.medianResidualMps)
+        rawRows["Median residual before the clock term"] = fmt("%.2f m/s", raw.codeRate.rawMedianResidualMps)
+        rawRows["Receiver clock term"] = raw.codeRate.clockTermMps?.let { fmt("%.2f m/s", it) } ?: "drift not stated"
+        rawRows["Rate convention"] = raw.codeRate.convention.name
         rawRows["Doppler common mode"] = raw.commonMode.verdict.name
         rawRows["Common to all satellites"] = fmt("%.2f m/s²", raw.commonMode.commonMps2)
         rawRows["Explained by motion"] = fmt("%.2f m/s²", raw.commonMode.motionMps2)

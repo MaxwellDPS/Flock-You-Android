@@ -13,6 +13,7 @@ import com.flockyou.detection.gnss.GnssDop
 import com.flockyou.detection.gnss.GnssDualBandCheck
 import com.flockyou.detection.gnss.GnssPositionCrossCheck
 import com.flockyou.detection.gnss.GnssPositionJumpDetector
+import com.flockyou.detection.gnss.GnssReportGate
 import com.flockyou.detection.gnss.GnssSignalLossClassifier
 import com.flockyou.detection.gnss.GnssSignalTimeline
 import com.flockyou.detection.gnss.GnssSpoofingScorer
@@ -776,6 +777,11 @@ internal fun GnssSatelliteMonitor.reportAnomaly(
     confirmed: Boolean = false
 ) {
     if (!confirmed && !reportGate.confirm(type, confidence == AnomalyConfidence.CRITICAL, nowMs)) return
+    // A sustained condition is CRITICAL only when its whole run was (GnssReportGate.SUSTAINED_TYPES)
+    @Suppress("NAME_SHADOWING")
+    val confidence = if (!confirmed && confidence == AnomalyConfidence.CRITICAL &&
+        type in GnssReportGate.SUSTAINED_TYPES && !reportGate.lastRunAllCritical(type)
+    ) AnomalyConfidence.HIGH else confidence
 
     val severity = when (confidence) {
         AnomalyConfidence.CRITICAL -> ThreatLevel.CRITICAL

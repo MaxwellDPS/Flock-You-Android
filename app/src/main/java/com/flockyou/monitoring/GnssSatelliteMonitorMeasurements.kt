@@ -169,7 +169,8 @@ private fun GnssSatelliteMonitor.buildRawEpoch(event: GnssMeasurementsEvent, now
         nowMs = nowMs,
         timeNanos = event.clock.timeNanos,
         discontinuityCount = event.clock.hardwareClockDiscontinuityCount,
-        measurements = measurements
+        measurements = measurements,
+        driftNanosPerSecond = if (event.clock.hasDriftNanosPerSecond()) event.clock.driftNanosPerSecond else null
     )
 }
 

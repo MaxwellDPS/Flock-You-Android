@@ -113,6 +113,10 @@ class GnssSatelliteMonitorCrossCheckTest {
         repeat(20) { step() }
         networkFix(40.0)
         feedDivergence()
+        // the spoofing report needs about thirty seconds of the condition
+        repeat(20) { step() }
+        networkFix(8_000.0)
+        repeat(10) { step() }
 
         val spoofing = reports(GnssAnomalyType.SPOOFING_DETECTED)
         assertEquals(1, spoofing.size)
