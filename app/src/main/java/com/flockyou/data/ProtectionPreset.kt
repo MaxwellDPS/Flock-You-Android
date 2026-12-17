@@ -141,8 +141,8 @@ enum class ProtectionPreset(
      */
     fun getEnabledUltrasonicPatterns(): Set<UltrasonicPattern> = when (this) {
         ESSENTIAL -> setOf(
-            UltrasonicPattern.AD_TRACKING,        // Critical: Ad tracking beacons
-            UltrasonicPattern.CROSS_DEVICE_LINKING // Critical: Cross-device tracking
+            UltrasonicPattern.AD_TRACKING,        // Short bursts
+            UltrasonicPattern.CROSS_DEVICE_LINKING // A carrier heard at several places
         )
         BALANCED -> UltrasonicPattern.values().filter { it.defaultEnabled }.toSet()
         PARANOID -> UltrasonicPattern.values().toSet()

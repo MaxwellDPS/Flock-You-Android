@@ -38,8 +38,8 @@ import kotlinx.coroutines.withContext
 /**
  * Ultrasonic sensor screen on the shared [SensorScreen] scaffold.
  *
- * Detects inaudible (18–22 kHz) beacons used for cross-device tracking: SilverPush / Alphonso tracking beacons,
- * TV and radio advertising beacons, retail location beacons and unknown ultrasonic sources. It also carries the
+ * Shows near-ultrasonic (17.5–22 kHz) carriers the detector measured: their frequency, duration, on/off
+ * pattern and where they were heard. No carrier is attributed to a company. It also carries the
  * content of the old Nearby "Audio" segment.
  *
  * Laid out as docs/ui-rework/designs/Ultrasonic.dc.html. Simple mode, in order: header status and switch, banners
@@ -145,6 +145,19 @@ fun UltrasonicDetectionScreen(
         }
         if (state.microphoneRefused) {
             sensorSection(key = "us-mic-refused", contentType = "banner") { UltrasonicMicRefusedBanner() }
+        }
+        // The detector opened the microphone but got silence or read errors: it hears nothing
+        val captureIssue = status?.takeIf { enabled && !it.captureHealthy }?.captureIssue
+        if (captureIssue != null && !state.microphoneRefused) {
+            sensorSection(key = "us-capture-issue", contentType = "banner") {
+                SensorAlertBanner(
+                    level = ThreatLevel.LOW,
+                    title = "Microphone is not delivering audio",
+                    body = captureIssue,
+                    actionLabel = null,
+                    onAction = null
+                )
+            }
         }
         val denial = micDenial
         if (denial != null && !enabled) {
@@ -287,7 +300,6 @@ fun UltrasonicDetectionScreen(
             }
 
             sensorSection(key = "us-privacy", contentType = "explainer") { UltrasonicPrivacyCard() }
-            sensorSection(key = "us-known-frequencies", contentType = "expandable") { UltrasonicKnownFrequenciesCard() }
             sensorSection(key = "us-diagnostics", contentType = "diagnostics") {
                 UltrasonicDiagnostics(viewModel.sensorHealthState)
             }

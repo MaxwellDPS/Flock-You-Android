@@ -756,14 +756,7 @@ private fun getComprehensiveDeviceInfoLegacy(deviceType: DeviceType): DeviceInfo
 
         // Ultrasonic
         DeviceType.ULTRASONIC_BEACON -> DeviceInfo(
-            description = "Ultrasonic tracking beacon detected. Uses inaudible sound (18-22 kHz) to track users across devices. " +
-                "Detection analysis includes: amplitude fingerprinting (steady vs pulsing vs modulated patterns), " +
-                "source attribution against known beacon types (SilverPush, Alphonso, Signal360, LISNR, Shopkick), " +
-                "cross-location correlation to detect beacons following the user across multiple locations, " +
-                "signal-to-noise ratio analysis, and tracking likelihood scoring (0-100%). Key indicators: " +
-                "same frequency/amplitude profile detected at multiple distinct locations, pulsing amplitude " +
-                "patterns matching known ad-tech signatures, and persistence score indicating dedicated tracking. " +
-                "Often used for advertising attribution and cross-device identity resolution.",
+            description = "Near-ultrasonic carrier detected: an inaudible tone (about 17.5-22 kHz) above the noise floor. Such tones are used as audio beacons that apps with microphone access can pick up, and they are also produced by ordinary electronics. The detector measures frequency, level above the noise floor, on-time, duty cycle and on/off timing, whether several tones alternate, sweep or sound together, and whether the same carrier is heard at several separate places. It does not decode the signal and cannot identify who emits it.",
             category = "Cross-Device Tracking",
             surveillanceType = "Ultrasonic Tracking",
             legalFramework = "FTC has taken action against undisclosed tracking"

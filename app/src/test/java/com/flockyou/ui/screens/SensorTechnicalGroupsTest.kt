@@ -1,7 +1,6 @@
 package com.flockyou.ui.screens
 
 import com.flockyou.data.model.ThreatLevel
-import com.flockyou.detection.framework.TrackerDatabase
 import com.flockyou.monitoring.GnssSatelliteMonitor
 import com.flockyou.monitoring.GnssSatelliteMonitor.ConstellationType
 import com.flockyou.monitoring.SatelliteMonitor
@@ -316,12 +315,19 @@ class SensorTechnicalGroupsTest {
         lastDetected = 1_700_000_090_000L,
         peakAmplitudeDb = -42.5,
         detectionCount = 6,
-        possibleSource = "SilverPush",
+        possibleSource = "Pulsed carrier",
         latitude = 47.6062,
         longitude = -122.3321,
-        amplitudeHistory = mutableListOf(-40.0, -42.0),
-        seenAtOtherLocations = 2,
-        anomalyReported = anomalyReported
+        amplitudeHistory = listOf(-40.0, -42.0),
+        anomalyReported = anomalyReported,
+        confirmed = true,
+        activeMs = 2_500L,
+        longestBurstMs = 900L,
+        lastDutyCycle = 0.4f,
+        lastBurstCount = 3,
+        lastMedianOnMs = 300L,
+        lastMedianOffMs = 450L,
+        toneFrequenciesHz = listOf(18_500)
     )
 
     @Test
@@ -339,15 +345,24 @@ class SensorTechnicalGroupsTest {
             latitude = null,
             longitude = null
         )
-        val signature = TrackerDatabase.ULTRASONIC_SIGNATURES.first()
         val rows = listOf(
-            UltrasonicBeaconRow(beacon(true), "Tracking Beacon", ThreatLevel.HIGH, signature, anomaly),
-            UltrasonicBeaconRow(beacon(false).copy(latitude = null, firstDetected = 0L), "SilverPush", null, null, null)
+            UltrasonicBeaconRow(beacon(true), "Coded Ultrasonic Signal", ThreatLevel.HIGH, 3, anomaly),
+            UltrasonicBeaconRow(
+                beacon(false).copy(
+                    latitude = null, firstDetected = 0L, lastMedianOnMs = null, toneFrequenciesHz = emptyList()
+                ),
+                "Pulsed carrier", null, 0, null
+            )
         )
         for (row in rows) {
             assertShown(ultrasonicBeaconRows(row), ultrasonicBeaconTechGroups(row))
         }
-        assertEquals("1 min", ultrasonicBeaconRows(rows[0]).toMap()["Heard for"])
+        val first = ultrasonicBeaconRows(rows[0]).toMap()
+        assertEquals("1 min", first["Heard for"])
+        assertEquals("300 ms on · 450 ms off", first["On / off timing"])
+        assertEquals("3", first["Separate places"])
+        // No vendor attribution rows
+        assertTrue(first.keys.none { it == "Known signature" || it == "Manufacturer" })
     }
 
     @Test
@@ -360,20 +375,34 @@ class SensorTechnicalGroupsTest {
             activeBeaconCount = 1,
             peakFrequency = 19_000,
             peakAmplitudeDb = -40.0,
-            threatLevel = ThreatLevel.MEDIUM
+            threatLevel = ThreatLevel.MEDIUM,
+            captureHealthy = false,
+            captureIssue = "The microphone is delivering silence.",
+            sampleRateHz = 48_000,
+            audioSource = "unprocessed",
+            analysedLowHz = 17_500,
+            analysedHighHz = 22_000,
+            framesAnalysed = 0,
+            framesSilent = 58,
+            nearUltrasoundDeclared = true
         )
-        val lists = UltrasonicLists(matchedSignatureCount = 1, spectrumHeardHz = listOf(18_500, 19_000))
+        val lists = UltrasonicLists(spectrumHeardHz = listOf(18_500, 19_000))
         val counts = UltrasonicRawCounts(anomalies = 3, beacons = 2, events = 5)
         for (s in listOf(status, null)) {
             for (refused in listOf(true, false)) {
                 val rows = ultrasonicTechnicalRows(s, true, refused, lists, counts).flatMap { it.second }
-                assertEquals(20, rows.size)
+                assertEquals(24, rows.size)
                 assertShown(rows, ultrasonicTechnicalGroups(s, true, refused, lists, counts))
             }
         }
         val rows = ultrasonicTechnicalRows(status, false, false, lists, counts).flatMap { it.second }.toMap()
         assertEquals("19000 Hz · -40.0 dBFS", rows["Peak"])
         assertEquals("3 (0 unique)", rows["Anomalies"])
+        // The capture setup and its health come from the detector, not from constants
+        assertEquals("48000 Hz · frame 4096", rows["Sample rate"])
+        assertEquals("No", rows["Capture working"])
+        assertEquals("The microphone is delivering silence.", rows["Capture issue"])
+        assertEquals("0 analysed · 0 clipped · 58 silent", rows["Frames (last scan)"])
     }
 
     // endregion

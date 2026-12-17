@@ -217,9 +217,9 @@ private fun otherProtocolFacts(enriched: EnrichedDetectorData?, add: AddFact) {
         }
         is EnrichedDetectorData.Ultrasonic -> enriched.analysis.let { a ->
             add("Frequency", "${a.frequencyHz} Hz", true)
-            add("Peak level", String.format(Locale.US, "%.1f dB", a.peakAmplitudeDb), true)
-            add("Signal to noise", String.format(Locale.US, "%.1f dB", a.snrDb), true)
-            add("Likely source", a.matchedSource.displayName, false)
+            add("Peak level", String.format(Locale.US, "%.1f dBFS", a.peakAmplitudeDb), true)
+            add("Above noise floor", String.format(Locale.US, "%.1f dB", a.snrDb), true)
+            add("Signal", a.signalType.displayName, false)
             add("Places heard", a.locationsDetected.toString(), true)
         }
         is EnrichedDetectorData.RfEnvironment -> {

@@ -1,733 +1,466 @@
 package com.flockyou.service
 
-import com.flockyou.data.model.*
+import android.content.Context
+import android.util.Log
+import com.flockyou.data.model.Detection
+import com.flockyou.data.model.DetectionMethod
+import com.flockyou.data.model.DetectionProtocol
+import com.flockyou.data.model.DeviceType
+import com.flockyou.data.model.SignalStrength
+import com.flockyou.data.model.ThreatLevel
+import com.flockyou.detection.config.DetectionConstants
+import com.flockyou.security.LegacyAudioKeySweep
+import com.flockyou.service.UltrasonicBeaconLogic.Hold
+import com.flockyou.service.UltrasonicDetector.AnomalyConfidence
+import com.flockyou.service.UltrasonicDetector.BeaconDetection
+import com.flockyou.service.UltrasonicDetector.LocationEntry
+import com.flockyou.service.UltrasonicDetector.UltrasonicAnomalyType
+import com.flockyou.service.UltrasonicFrameAnalysis.Modulation
+import com.flockyou.service.UltrasonicRecurrencePolicy.Action
+import com.flockyou.service.UltrasonicTestSignals.AMPLITUDE
+import com.flockyou.service.UltrasonicTestSignals.Tone
+import com.flockyou.service.UltrasonicTestSignals.heard
+import com.flockyou.service.UltrasonicTestSignals.pcm
+import com.flockyou.service.UltrasonicTestSignals.scan
+import com.flockyou.service.UltrasonicTestSignals.tone
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.mockkStatic
+import io.mockk.unmockkStatic
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
-import org.junit.Assert.*
 
 /**
- * Comprehensive E2E unit tests for UltrasonicDetector.
- * Tests validate ultrasonic beacon detection including tracking beacons,
- * advertising beacons, retail beacons, and cross-device tracking.
- *
- * NOTE (audit 102): only the three UltrasonicAnomalyType tests at the top use production code
- * (UltrasonicDetector.UltrasonicAnomalyType). Everything else - isUltrasonicFrequency,
- * classifyBeaconFrequency, isBeaconPersistent, isAboveNoiseFloor, isConsistentDetection,
- * goertzelMagnitude, calculateUltrasonicThreatLevel, classifyAnomalyType,
- * ultrasonicAnomalyToDetection and the local UltrasonicAnomaly / BeaconDetection types -
- * exercises LOCAL COPIES defined in this file. Production keeps that logic private
- * (UltrasonicDetector, UltrasonicSpectrum.goertzelMagnitude) or classifies via TrackerDatabase.
+ * Confirmation, classification, scoring, reporting and recurrence of ultrasonic carriers,
+ * against production code. Signals come from synthetic PCM run through the production
+ * spectrum and frame analysis (see [UltrasonicTestSignals]).
  */
 class UltrasonicDetectorTest {
 
-    // ==================== UltrasonicAnomalyType Tests ====================
+    private val floorDb = -94.0
+    private val t0 = 1_700_000_000_000L
+
+    @Before
+    fun setUp() {
+        mockkStatic(Log::class)
+        every { Log.d(any(), any()) } returns 0
+    }
+
+    @After
+    fun tearDown() {
+        unmockkStatic(Log::class)
+    }
+
+    private fun signalOf(vararg tones: Tone, seconds: Double = 6.0) = heard(scan(pcm(seconds, tones.toList()))).single()
+
+    private fun merged(signal: UltrasonicFrameAnalysis.Signal, existing: BeaconDetection? = null, now: Long = t0) =
+        UltrasonicBeaconLogic.merge(existing, signal, now, null, null, null)
+
+    private fun analysisOf(beacon: BeaconDetection) = UltrasonicBeaconLogic.analyze(beacon, floorDb, 0)
+
+    private val burst by lazy { signalOf(tone(1.5, 4.5, 18_500.0)) }
+    private val steady by lazy { signalOf(tone(0.0, 9.0, 20_000.0)) }
+    private val pulsed by lazy { signalOf(*(0 until 10).map { tone(it * 0.6, it * 0.6 + 0.3, 19_000.0) }.toTypedArray()) }
+    private val alternating by lazy {
+        signalOf(*(0 until 23).map { k -> tone(k * 0.27, (k + 1) * 0.27, if (k % 2 == 0) 18_000.0 else 18_400.0) }.toTypedArray())
+    }
+
+    // region Confirmation
 
     @Test
-    fun `UltrasonicAnomalyType TRACKING_BEACON has high base score`() {
-        val tracking = UltrasonicDetector.UltrasonicAnomalyType.TRACKING_BEACON
-        assertTrue(
-            "Tracking beacon should have base score >= 75",
-            tracking.baseScore >= 75
-        )
+    fun `a three second burst is confirmed by the one scan that caught it`() {
+        val beacon = merged(burst)
+        assertTrue(beacon.confirmed)
+        assertTrue(beacon.confirmedInScan)
+        assertEquals(1, beacon.detectionCount)
+        assertTrue(beacon.activeMs in 2_800L..3_300L)
+
+        val analysis = analysisOf(beacon)
+        assertEquals(UltrasonicAnomalyType.ADVERTISING_BEACON, analysis.signalType)
+        assertEquals(UltrasonicDetector.AmplitudeProfile.BURST, analysis.amplitudeProfile)
+        val decision = UltrasonicBeaconLogic.decide(beacon, analysis)
+        assertEquals(listOf(UltrasonicAnomalyType.ADVERTISING_BEACON), decision.reports)
+        assertNull(decision.hold)
     }
 
     @Test
-    fun `UltrasonicAnomalyType CROSS_DEVICE_TRACKING has highest base score`() {
-        val crossDevice = UltrasonicDetector.UltrasonicAnomalyType.CROSS_DEVICE_TRACKING
-        assertTrue(
-            "Cross-device tracking should have base score >= 80",
-            crossDevice.baseScore >= 80
-        )
-    }
-
-    @Test
-    fun `UltrasonicAnomalyType has valid display names and emojis`() {
-        UltrasonicDetector.UltrasonicAnomalyType.entries.forEach { type ->
-            assertTrue(
-                "UltrasonicAnomalyType ${type.name} should have display name",
-                type.displayName.isNotEmpty()
-            )
-            assertTrue(
-                "UltrasonicAnomalyType ${type.name} should have emoji",
-                type.emoji.isNotEmpty()
-            )
-            assertTrue(
-                "UltrasonicAnomalyType ${type.name} should have valid base score",
-                type.baseScore in 0..100
-            )
+    fun `a blip is not confirmed by one scan but is after five`() {
+        val blip = scan(pcm(6.0, listOf(tone(2.0, 2.3, 19_200.0)))).signals.maxByOrNull { it.activeFrames }!!
+        assertTrue(UltrasonicBeaconLogic.heardInScan(blip))
+        var beacon = merged(blip)
+        assertFalse(beacon.confirmed)
+        assertEquals(Hold.NOT_CONFIRMED, UltrasonicBeaconLogic.decide(beacon, analysisOf(beacon)).hold)
+        repeat(DetectionConstants.Ultrasonic.MIN_SCANS_TO_CONFIRM - 1) { i ->
+            beacon = merged(blip, beacon, t0 + (i + 1) * 20_000L)
         }
-    }
-
-    // ==================== Frequency Detection Tests ====================
-
-    @Test
-    fun `isUltrasonicFrequency detects ultrasonic range`() {
-        assertTrue(isUltrasonicFrequency(17500))  // Near ultrasonic
-        assertTrue(isUltrasonicFrequency(18000))  // SilverPush
-        assertTrue(isUltrasonicFrequency(19000))  // Advertising
-        assertTrue(isUltrasonicFrequency(20000))  // Cross-device
-        assertTrue(isUltrasonicFrequency(21000))  // Premium tracking
-        assertTrue(isUltrasonicFrequency(22000))  // Upper limit
+        assertTrue(beacon.confirmed)
+        assertFalse(beacon.confirmedInScan)
+        assertEquals(5, beacon.detectionCount)
     }
 
     @Test
-    fun `isUltrasonicFrequency rejects audible frequencies`() {
-        assertFalse(isUltrasonicFrequency(440))    // A440 concert pitch
-        assertFalse(isUltrasonicFrequency(1000))   // 1 kHz
-        assertFalse(isUltrasonicFrequency(8000))   // 8 kHz
-        assertFalse(isUltrasonicFrequency(16000))  // 16 kHz - still audible to many
+    fun `a signal in fewer than three frames is not counted as heard`() {
+        val on = listOf(UltrasonicFrameAnalysis.FramePeak(20_000, 20_000, -30.0))
+        val analysis = UltrasonicFrameAnalysis.analyze(List(2) { on } + List(20) { emptyList() }, 85.3)
+        assertFalse(UltrasonicBeaconLogic.heardInScan(analysis.signals.single()))
+    }
+
+    // endregion
+
+    // region Classification: every anomaly type has a producer
+
+    @Test
+    fun `a pulsed carrier is a repeating beacon`() {
+        val analysis = analysisOf(merged(pulsed))
+        assertEquals(UltrasonicAnomalyType.RETAIL_BEACON, analysis.signalType)
+        assertEquals(UltrasonicDetector.AmplitudeProfile.PULSING, analysis.amplitudeProfile)
+        assertTrue(analysis.burstCount >= 9)
+        assertNull("no modulation is claimed for on/off keying", analysis.modulationPatternType)
     }
 
     @Test
-    fun `isUltrasonicFrequency rejects frequencies above Nyquist`() {
-        // At 44.1kHz sample rate, Nyquist is 22050Hz
-        assertFalse(isUltrasonicFrequency(23000))
-        assertFalse(isUltrasonicFrequency(30000))
-    }
-
-    // ==================== Known Beacon Detection Tests ====================
-
-    @Test
-    fun `isKnownBeaconFrequency detects SilverPush primary`() {
-        val result = classifyBeaconFrequency(18000)
-        assertEquals("SilverPush/Ad Tracking", result)
+    fun `a burst that keeps returning scan after scan is a repeating beacon`() {
+        var beacon = merged(burst)
+        beacon = merged(burst, beacon, t0 + 20_000L)
+        beacon = merged(burst, beacon, t0 + 40_000L)
+        assertEquals(UltrasonicAnomalyType.RETAIL_BEACON, analysisOf(beacon).signalType)
     }
 
     @Test
-    fun `isKnownBeaconFrequency detects Alphonso primary`() {
-        val result = classifyBeaconFrequency(18500)
-        assertEquals("Alphonso/TV Tracking", result)
+    fun `alternating tones are a coded signal and are not penalised as noise`() {
+        val beacon = merged(alternating)
+        assertEquals(Modulation.ALTERNATING_TONES, beacon.modulation)
+        val analysis = analysisOf(beacon)
+        assertEquals(UltrasonicAnomalyType.TRACKING_BEACON, analysis.signalType)
+        assertEquals(Modulation.ALTERNATING_TONES.label, analysis.modulationPatternType)
+        assertFalse(analysis.isLikelyAmbientNoise)
+        assertEquals(0f, analysis.falsePositiveLikelihood, 0.001f)
+        assertEquals(AnomalyConfidence.HIGH, UltrasonicBeaconLogic.confidence(analysis))
+        assertEquals(2, analysis.toneFrequenciesHz.size)
     }
 
     @Test
-    fun `isKnownBeaconFrequency detects advertising beacon`() {
-        val result = classifyBeaconFrequency(19000)
-        assertEquals("Advertising Beacon", result)
+    fun `a sweep is a coded signal with its rate and is not called unstable or noise`() {
+        val sweep = signalOf(Tone(2.0, 4.0, AMPLITUDE) { t -> 18_000.0 + 1_000.0 * (t - 2.0) })
+        val beacon = merged(sweep)
+        val analysis = analysisOf(beacon)
+        assertEquals(Modulation.SWEPT.label, analysis.modulationPatternType)
+        assertTrue(analysis.sweepRateHzPerSec!! in 800.0..1_200.0)
+        assertFalse(analysis.isLikelyAmbientNoise)
+        assertTrue("fp ${analysis.falsePositiveLikelihood}", analysis.falsePositiveLikelihood <= 20f)
+        // A two second sweep that stopped: reported as a short burst, with the sweep in its details
+        assertEquals(UltrasonicAnomalyType.ADVERTISING_BEACON, analysis.signalType)
+        assertEquals(listOf(UltrasonicAnomalyType.ADVERTISING_BEACON), UltrasonicBeaconLogic.decide(beacon, analysis).reports)
     }
 
     @Test
-    fun `isKnownBeaconFrequency detects retail beacon`() {
-        val result = classifyBeaconFrequency(19500)
-        assertEquals("Retail Tracking", result)
+    fun `a steady plain tone is a near-ultrasonic carrier at medium confidence`() {
+        val beacon = merged(steady)
+        val analysis = analysisOf(beacon)
+        assertEquals(UltrasonicAnomalyType.UNKNOWN_ULTRASONIC, analysis.signalType)
+        assertNull("nothing about modulation is claimed", analysis.modulationPatternType)
+        assertTrue(analysis.isFrequencyStable)
+        assertTrue(analysis.isLikelyDeviceArtifact)
+        assertEquals(AnomalyConfidence.MEDIUM, UltrasonicBeaconLogic.confidence(analysis))
+        assertEquals(listOf(UltrasonicAnomalyType.UNKNOWN_ULTRASONIC), UltrasonicBeaconLogic.decide(beacon, analysis).reports)
     }
 
     @Test
-    fun `isKnownBeaconFrequency detects cross-device tracking`() {
-        val result = classifyBeaconFrequency(20000)
-        assertEquals("Cross-Device Tracking", result)
-    }
+    fun `a steady carrier present for five minutes is also reported as continuous, once`() {
+        var beacon = merged(steady)
+        beacon = UltrasonicBeaconLogic.markReported(beacon, UltrasonicAnomalyType.UNKNOWN_ULTRASONIC)
+        beacon = merged(steady, beacon, t0 + DetectionConstants.Ultrasonic.CONTINUOUS_MIN_MS - 1_000L)
+        assertTrue(UltrasonicBeaconLogic.decide(beacon, analysisOf(beacon)).reports.isEmpty())
 
-    @Test
-    fun `isKnownBeaconFrequency detects location beacon`() {
-        val result = classifyBeaconFrequency(20500)
-        assertEquals("Location Beacon", result)
-    }
-
-    @Test
-    fun `isKnownBeaconFrequency detects premium ad tracking`() {
-        val result = classifyBeaconFrequency(21000)
-        assertEquals("Premium Ad Tracking", result)
-    }
-
-    @Test
-    fun `isKnownBeaconFrequency handles unknown frequencies`() {
-        val result = classifyBeaconFrequency(17800)
-        assertEquals("Unknown Ultrasonic Source", result)
-    }
-
-    @Test
-    fun `isKnownBeaconFrequency uses frequency tolerance`() {
-        // Within 100Hz tolerance
-        assertEquals("SilverPush/Ad Tracking", classifyBeaconFrequency(17950))
-        assertEquals("SilverPush/Ad Tracking", classifyBeaconFrequency(18050))
-
-        // Outside tolerance
-        assertEquals("Unknown Ultrasonic Source", classifyBeaconFrequency(17800))
-    }
-
-    // ==================== Beacon Detection Analysis Tests ====================
-
-    @Test
-    fun `isBeaconDetected requires minimum persistence`() {
-        val detections = listOf(
-            FrequencyDetection(18000, -35.0, 100L),
-            FrequencyDetection(18000, -38.0, 200L),
-            FrequencyDetection(18000, -36.0, 300L),
-            FrequencyDetection(18000, -37.0, 400L),
-            FrequencyDetection(18000, -35.0, 600L)
-        )
-
-        // Duration = 600 - 100 = 500ms, should pass
-        assertTrue(isBeaconPersistent(detections, minDurationMs = 500))
-    }
-
-    @Test
-    fun `isBeaconDetected rejects transient signals`() {
-        val detections = listOf(
-            FrequencyDetection(18000, -35.0, 100L),
-            FrequencyDetection(18000, -38.0, 200L)
-        )
-
-        // Only 200ms, needs 500ms
-        assertFalse(isBeaconPersistent(detections, minDurationMs = 500))
-    }
-
-    @Test
-    fun `isBeaconAboveNoiseFloor validates amplitude`() {
-        val noiseFloor = -60.0
-
-        // isAboveNoiseFloor returns (amplitudeDb - noiseFloorDb) >= threshold
-        assertTrue(isAboveNoiseFloor(-35.0, noiseFloor, threshold = 20.0))  // 25dB above, need 20 -> true
-        assertTrue(isAboveNoiseFloor(-50.0, noiseFloor, threshold = 10.0))  // 10dB above, need 10 -> true
-        assertFalse(isAboveNoiseFloor(-65.0, noiseFloor, threshold = 10.0)) // -5dB (below), need 10 -> false
-    }
-
-    @Test
-    fun `isBeaconConsistent validates detection count`() {
-        val detections = listOf(
-            FrequencyDetection(18000, -35.0, 100L),
-            FrequencyDetection(18000, -36.0, 200L),
-            FrequencyDetection(18000, -35.0, 300L)
-        )
-
-        assertTrue(isConsistentDetection(detections, minCount = 3))
-        assertFalse(isConsistentDetection(detections, minCount = 5))
-    }
-
-    // ==================== Goertzel Algorithm Tests ====================
-
-    @Test
-    fun `goertzelMagnitude detects target frequency`() {
-        // Generate test tone at 18000Hz
-        val samples = generateTone(18000, 44100, 4096)
-        val magnitude = goertzelMagnitude(samples, 44100, 18000)
-
-        // Should have significant magnitude
-        assertTrue("Should detect 18kHz tone", magnitude > 0.5)
-    }
-
-    @Test
-    fun `goertzelMagnitude rejects non-target frequency`() {
-        // Generate test tone at 1000Hz
-        val samples = generateTone(1000, 44100, 4096)
-        val magnitude = goertzelMagnitude(samples, 44100, 18000)
-
-        // Should have much smaller magnitude at 18kHz compared to target
-        // The Goertzel algorithm may show some spectral leakage, so we compare relatively
-        val targetMagnitude = goertzelMagnitude(samples, 44100, 1000)
-        assertTrue("18kHz response should be much smaller than 1kHz response", magnitude < targetMagnitude)
-    }
-
-    @Test
-    fun `goertzelMagnitude handles silence`() {
-        val samples = ShortArray(4096) { 0 }
-        val magnitude = goertzelMagnitude(samples, 44100, 18000)
-
-        assertEquals(0.0, magnitude, 0.001)
-    }
-
-    // ==================== BeaconDetection Tests ====================
-
-    @Test
-    fun `BeaconDetection stores all required fields`() {
-        val beacon = BeaconDetection(
-            frequency = 18000,
-            firstDetected = 1000L,
-            lastDetected = 5000L,
-            peakAmplitudeDb = -35.0,
-            detectionCount = 10,
-            possibleSource = "SilverPush/Ad Tracking",
-            latitude = 47.6,
-            longitude = -122.3
-        )
-
-        assertEquals(18000, beacon.frequency)
-        assertEquals(-35.0, beacon.peakAmplitudeDb, 0.001)
-        assertEquals(10, beacon.detectionCount)
-        assertEquals("SilverPush/Ad Tracking", beacon.possibleSource)
-    }
-
-    @Test
-    fun `BeaconDetection duration calculation`() {
-        val beacon = BeaconDetection(
-            frequency = 18000,
-            firstDetected = 1000L,
-            lastDetected = 6000L,
-            peakAmplitudeDb = -35.0,
-            detectionCount = 5,
-            possibleSource = "Test",
-            latitude = null,
-            longitude = null
-        )
-
-        val duration = beacon.lastDetected - beacon.firstDetected
-        assertEquals(5000L, duration)
-    }
-
-    // ==================== UltrasonicAnomaly Tests ====================
-
-    @Test
-    fun `UltrasonicAnomaly has unique ID`() {
-        val anomaly1 = createTestUltrasonicAnomaly(UltrasonicAnomalyType.TRACKING_BEACON)
-        val anomaly2 = createTestUltrasonicAnomaly(UltrasonicAnomalyType.TRACKING_BEACON)
-        assertNotEquals(anomaly1.id, anomaly2.id)
-    }
-
-    @Test
-    fun `UltrasonicAnomaly stores all fields`() {
-        val anomaly = UltrasonicAnomaly(
-            type = UltrasonicAnomalyType.ADVERTISING_BEACON,
-            severity = ThreatLevel.HIGH,
-            confidence = AnomalyConfidence.HIGH,
-            description = "Advertising beacon detected",
-            technicalDetails = "18000Hz beacon from TV",
-            frequency = 18000,
-            amplitudeDb = -35.0,
-            latitude = 47.6,
-            longitude = -122.3,
-            contributingFactors = listOf("SilverPush frequency", "Persistent signal")
-        )
-
-        assertEquals(UltrasonicAnomalyType.ADVERTISING_BEACON, anomaly.type)
-        assertEquals(18000, anomaly.frequency)
-        assertEquals(-35.0, anomaly.amplitudeDb!!, 0.001)
-        assertEquals(2, anomaly.contributingFactors.size)
-    }
-
-    // ==================== UltrasonicStatus Tests ====================
-
-    @Test
-    fun `UltrasonicStatus calculates threat level`() {
-        // High threat - known beacon detected
-        assertEquals(ThreatLevel.HIGH, calculateUltrasonicThreatLevel(
-            hasKnownBeacon = true,
-            activeBeaconCount = 1
-        ))
-
-        // Medium threat - unknown beacon
-        assertEquals(ThreatLevel.MEDIUM, calculateUltrasonicThreatLevel(
-            hasKnownBeacon = false,
-            activeBeaconCount = 1
-        ))
-
-        // Low threat - detected but not beacon
-        assertEquals(ThreatLevel.LOW, calculateUltrasonicThreatLevel(
-            hasKnownBeacon = false,
-            activeBeaconCount = 0,
-            hasUltrasonicActivity = true
-        ))
-
-        // Info - no activity
-        assertEquals(ThreatLevel.INFO, calculateUltrasonicThreatLevel(
-            hasKnownBeacon = false,
-            activeBeaconCount = 0,
-            hasUltrasonicActivity = false
-        ))
-    }
-
-    // ==================== Anomaly Type Classification Tests ====================
-
-    @Test
-    fun `classifyAnomalyType identifies advertising beacons`() {
+        beacon = merged(steady, beacon, t0 + DetectionConstants.Ultrasonic.CONTINUOUS_MIN_MS)
         assertEquals(
-            UltrasonicAnomalyType.ADVERTISING_BEACON,
-            classifyAnomalyType("SilverPush/Ad Tracking", 18000)
+            listOf(UltrasonicAnomalyType.CONTINUOUS_ULTRASONIC),
+            UltrasonicBeaconLogic.decide(beacon, analysisOf(beacon)).reports
         )
-        assertEquals(
-            UltrasonicAnomalyType.ADVERTISING_BEACON,
-            classifyAnomalyType("Alphonso/TV Tracking", 18500)
-        )
+        beacon = UltrasonicBeaconLogic.markReported(beacon, UltrasonicAnomalyType.CONTINUOUS_ULTRASONIC)
+        assertTrue(UltrasonicBeaconLogic.decide(beacon, analysisOf(beacon)).reports.isEmpty())
     }
 
     @Test
-    fun `classifyAnomalyType identifies retail beacons`() {
-        assertEquals(
-            UltrasonicAnomalyType.RETAIL_BEACON,
-            classifyAnomalyType("Retail Tracking", 19500)
-        )
-    }
-
-    @Test
-    fun `classifyAnomalyType identifies cross-device tracking`() {
-        assertEquals(
-            UltrasonicAnomalyType.CROSS_DEVICE_TRACKING,
-            classifyAnomalyType("Cross-Device Tracking", 20000)
-        )
-    }
-
-    @Test
-    fun `classifyAnomalyType identifies tracking beacons`() {
-        assertEquals(
-            UltrasonicAnomalyType.TRACKING_BEACON,
-            classifyAnomalyType("Location Beacon", 20500)
-        )
-        assertEquals(
-            UltrasonicAnomalyType.TRACKING_BEACON,
-            classifyAnomalyType("Premium Ad Tracking", 21000)
-        )
-    }
-
-    @Test
-    fun `classifyAnomalyType identifies unknown sources`() {
-        assertEquals(
-            UltrasonicAnomalyType.UNKNOWN_ULTRASONIC,
-            classifyAnomalyType("Unknown Ultrasonic Source", 17800)
-        )
-    }
-
-    // ==================== E2E Anomaly to Detection Conversion Tests ====================
-
-    @Test
-    fun `anomalyToDetection converts TRACKING_BEACON correctly`() {
-        val anomaly = UltrasonicAnomaly(
-            type = UltrasonicAnomalyType.TRACKING_BEACON,
-            severity = ThreatLevel.HIGH,
-            confidence = AnomalyConfidence.HIGH,
-            description = "Tracking beacon detected at 20500Hz",
-            technicalDetails = "Location beacon, persistent signal",
-            frequency = 20500,
-            amplitudeDb = -35.0,
-            latitude = 47.6,
-            longitude = -122.3,
-            contributingFactors = listOf("Location beacon frequency", "500ms persistence")
-        )
-
-        val detection = ultrasonicAnomalyToDetection(anomaly)
-
-        assertEquals(DetectionProtocol.AUDIO, detection.protocol)
-        assertEquals(DetectionMethod.ULTRASONIC_TRACKING_BEACON, detection.detectionMethod)
-        assertEquals(DeviceType.ULTRASONIC_BEACON, detection.deviceType)
-        assertEquals("20500Hz", detection.ssid)
-        assertEquals(ThreatLevel.HIGH, detection.threatLevel)
-    }
-
-    @Test
-    fun `anomalyToDetection converts ADVERTISING_BEACON correctly`() {
-        val anomaly = UltrasonicAnomaly(
-            type = UltrasonicAnomalyType.ADVERTISING_BEACON,
-            severity = ThreatLevel.HIGH,
-            confidence = AnomalyConfidence.HIGH,
-            description = "SilverPush beacon detected",
-            technicalDetails = "18000Hz advertising beacon",
-            frequency = 18000,
-            amplitudeDb = -38.0,
-            latitude = null,
-            longitude = null,
-            contributingFactors = listOf("SilverPush frequency match")
-        )
-
-        val detection = ultrasonicAnomalyToDetection(anomaly)
-
-        assertEquals(DetectionMethod.ULTRASONIC_AD_BEACON, detection.detectionMethod)
-        assertEquals("18000Hz", detection.ssid)
-    }
-
-    @Test
-    fun `anomalyToDetection converts RETAIL_BEACON correctly`() {
-        val anomaly = UltrasonicAnomaly(
-            type = UltrasonicAnomalyType.RETAIL_BEACON,
-            severity = ThreatLevel.MEDIUM,
-            confidence = AnomalyConfidence.MEDIUM,
-            description = "Retail tracking beacon",
-            technicalDetails = "19500Hz retail beacon",
-            frequency = 19500,
-            amplitudeDb = -42.0,
-            latitude = null,
-            longitude = null,
-            contributingFactors = listOf("Retail frequency match")
-        )
-
-        val detection = ultrasonicAnomalyToDetection(anomaly)
-
-        assertEquals(DetectionMethod.ULTRASONIC_RETAIL_BEACON, detection.detectionMethod)
-    }
-
-    @Test
-    fun `anomalyToDetection converts CROSS_DEVICE_TRACKING correctly`() {
-        val anomaly = UltrasonicAnomaly(
-            type = UltrasonicAnomalyType.CROSS_DEVICE_TRACKING,
-            severity = ThreatLevel.HIGH,
-            confidence = AnomalyConfidence.CRITICAL,
-            description = "Cross-device tracking beacon",
-            technicalDetails = "20000Hz cross-device beacon",
-            frequency = 20000,
-            amplitudeDb = -33.0,
-            latitude = null,
-            longitude = null,
-            contributingFactors = listOf("Cross-device frequency")
-        )
-
-        val detection = ultrasonicAnomalyToDetection(anomaly)
-
-        assertEquals(DetectionMethod.ULTRASONIC_CROSS_DEVICE, detection.detectionMethod)
-    }
-
-    @Test
-    fun `anomalyToDetection maps all ultrasonic anomaly types`() {
-        val typeMethodMapping = mapOf(
-            UltrasonicAnomalyType.TRACKING_BEACON to DetectionMethod.ULTRASONIC_TRACKING_BEACON,
-            UltrasonicAnomalyType.ADVERTISING_BEACON to DetectionMethod.ULTRASONIC_AD_BEACON,
-            UltrasonicAnomalyType.RETAIL_BEACON to DetectionMethod.ULTRASONIC_RETAIL_BEACON,
-            UltrasonicAnomalyType.CONTINUOUS_ULTRASONIC to DetectionMethod.ULTRASONIC_CONTINUOUS,
-            UltrasonicAnomalyType.CROSS_DEVICE_TRACKING to DetectionMethod.ULTRASONIC_CROSS_DEVICE,
-            UltrasonicAnomalyType.UNKNOWN_ULTRASONIC to DetectionMethod.ULTRASONIC_UNKNOWN
-        )
-
-        typeMethodMapping.forEach { (anomalyType, expectedMethod) ->
-            val anomaly = createTestUltrasonicAnomaly(anomalyType)
-            val detection = ultrasonicAnomalyToDetection(anomaly)
-            assertEquals(
-                "UltrasonicAnomalyType $anomalyType should map to $expectedMethod",
-                expectedMethod,
-                detection.detectionMethod
-            )
+    fun `broadband noise is held back as noise`() {
+        val audio = pcm(6.0, emptyList())
+        val random = java.util.Random(5)
+        for (i in 2 * 48_000 until 4 * 48_000) {
+            audio[i] = (random.nextGaussian() * 2_500.0).toInt().coerceIn(-32768, 32767).toShort()
         }
+        val noise = heard(scan(audio)).single()
+        assertEquals(Modulation.WIDEBAND, noise.modulation)
+        var beacon = merged(noise)
+        assertTrue(analysisOf(beacon).isLikelyAmbientNoise)
+        assertFalse(analysisOf(beacon).isFrequencyStable)
+        assertTrue(UltrasonicBeaconLogic.decide(beacon, analysisOf(beacon)).reports.isEmpty())
+        // However often it comes back, toneless energy is never reported
+        repeat(6) { i -> beacon = merged(noise, beacon, t0 + (i + 1) * 20_000L) }
+        assertTrue(beacon.confirmed)
+        val decision = UltrasonicBeaconLogic.decide(beacon, analysisOf(beacon))
+        assertTrue(decision.reports.isEmpty())
+        assertEquals(Hold.LOW_LIKELIHOOD, decision.hold)
+    }
+
+    // endregion
+
+    // region Following
+
+    private fun place(index: Int, at: Long) = LocationEntry(at, 47.0 + index * 0.01, -122.0) // about 1.1 km apart
+
+    @Test
+    fun `fixes within a hundred metres are one place`() {
+        val near = listOf(
+            LocationEntry(0, 47.0, -122.0), LocationEntry(1, 47.0003, -122.0), LocationEntry(2, 47.0005, -122.0003)
+        )
+        assertEquals(1, UltrasonicBeaconLogic.distinctLocations(near))
+        assertEquals(3, UltrasonicBeaconLogic.distinctLocations(listOf(place(0, 0), place(1, 1), place(2, 2), place(0, 3))))
+        assertEquals(0, UltrasonicBeaconLogic.distinctLocations(emptyList()))
     }
 
     @Test
-    fun `anomalyToDetection sets signal strength from amplitude`() {
-        // Strong signal
-        val strongAnomaly = createTestUltrasonicAnomaly(
-            UltrasonicAnomalyType.TRACKING_BEACON,
-            amplitudeDb = -25.0
-        )
-        assertEquals(SignalStrength.EXCELLENT, ultrasonicAnomalyToDetection(strongAnomaly).signalStrength)
+    fun `a carrier already reported is escalated once it has been heard at three places`() {
+        var beacon = UltrasonicBeaconLogic.merge(null, steady, t0, place(0, t0), null, null)
+        assertEquals(listOf(UltrasonicAnomalyType.UNKNOWN_ULTRASONIC), UltrasonicBeaconLogic.decide(beacon, analysisOf(beacon)).reports)
+        beacon = UltrasonicBeaconLogic.markReported(beacon, UltrasonicAnomalyType.UNKNOWN_ULTRASONIC)
 
-        // Good signal
-        val goodAnomaly = createTestUltrasonicAnomaly(
-            UltrasonicAnomalyType.TRACKING_BEACON,
-            amplitudeDb = -35.0
-        )
-        assertEquals(SignalStrength.GOOD, ultrasonicAnomalyToDetection(goodAnomaly).signalStrength)
+        beacon = UltrasonicBeaconLogic.merge(beacon, steady, t0 + 60_000L, place(1, t0 + 60_000L), null, null)
+        assertTrue("two places are not following", UltrasonicBeaconLogic.decide(beacon, analysisOf(beacon)).reports.isEmpty())
 
-        // Medium signal
-        val mediumAnomaly = createTestUltrasonicAnomaly(
-            UltrasonicAnomalyType.TRACKING_BEACON,
-            amplitudeDb = -45.0
-        )
-        assertEquals(SignalStrength.MEDIUM, ultrasonicAnomalyToDetection(mediumAnomaly).signalStrength)
+        beacon = UltrasonicBeaconLogic.merge(beacon, steady, t0 + 120_000L, place(2, t0 + 120_000L), null, null)
+        val analysis = analysisOf(beacon)
+        assertTrue(analysis.followingUser)
+        assertEquals(3, analysis.locationsDetected)
+        assertEquals(UltrasonicAnomalyType.CROSS_DEVICE_TRACKING, analysis.signalType)
+        assertEquals(listOf(UltrasonicAnomalyType.CROSS_DEVICE_TRACKING), UltrasonicBeaconLogic.decide(beacon, analysis).reports)
+        assertTrue(UltrasonicBeaconLogic.confidence(analysis).toThreatLevel().severity >= ThreatLevel.HIGH.severity)
 
-        // Weak signal
-        val weakAnomaly = createTestUltrasonicAnomaly(
-            UltrasonicAnomalyType.TRACKING_BEACON,
-            amplitudeDb = -55.0
-        )
-        assertEquals(SignalStrength.WEAK, ultrasonicAnomalyToDetection(weakAnomaly).signalStrength)
+        beacon = UltrasonicBeaconLogic.markReported(beacon, UltrasonicAnomalyType.CROSS_DEVICE_TRACKING)
+        assertTrue(beacon.followingReported)
+        assertTrue(UltrasonicBeaconLogic.decide(beacon, analysisOf(beacon)).reports.isEmpty())
     }
 
-    // ==================== Helper Classes and Functions ====================
+    @Test
+    fun `the detector reports following after its first report of the same carrier`() {
+        val detector = UltrasonicDetector(mockk<Context>(relaxed = true))
+        var clock = 0L
+        detector.elapsedClock = { clock }
+        detector.noiseFloorDb = floorDb
+        val analysis = UltrasonicFrameAnalysis.ScanAnalysis(steady.totalFrames, steady.frameMs, listOf(steady))
 
-    enum class UltrasonicAnomalyType(
-        val displayName: String,
-        val baseScore: Int,
-        val emoji: String
-    ) {
-        TRACKING_BEACON("Tracking Beacon", 80, "📢"),
-        ADVERTISING_BEACON("Advertising Beacon", 70, "📺"),
-        RETAIL_BEACON("Retail Beacon", 65, "🏪"),
-        CONTINUOUS_ULTRASONIC("Continuous Ultrasonic", 75, "🔊"),
-        CROSS_DEVICE_TRACKING("Cross-Device Tracking", 85, "📲"),
-        UNKNOWN_ULTRASONIC("Unknown Ultrasonic", 60, "❓")
+        for (i in 0 until 3) {
+            clock = i * 70_000L
+            detector.updateLocation(47.0 + i * 0.01, -122.0, clock)
+            detector.processScan(analysis, t0 + i * 70_000L)
+        }
+
+        val types = detector.anomalies.value.map { it.type }
+        assertEquals(
+            listOf(UltrasonicAnomalyType.UNKNOWN_ULTRASONIC, UltrasonicAnomalyType.CROSS_DEVICE_TRACKING),
+            types
+        )
+        val following = detector.anomalies.value.last()
+        assertEquals(20_000, following.frequency)
+        assertTrue(following.severity.severity >= ThreatLevel.HIGH.severity)
+        assertEquals(DetectionMethod.ULTRASONIC_CROSS_DEVICE, detector.anomalyToDetection(following).detectionMethod)
+        // Both reports store under the same carrier key
+        assertEquals("20000Hz", detector.anomalyToDetection(detector.anomalies.value.first()).ssid)
+        assertEquals("20000Hz", detector.anomalyToDetection(following).ssid)
+
+        val tracked = detector.beaconsDetected.value.single()
+        assertTrue(tracked.anomalyReported && tracked.followingReported)
+        assertEquals(3, tracked.detectionCount)
     }
 
-    enum class AnomalyConfidence(val displayName: String) {
-        LOW("Low"),
-        MEDIUM("Medium"),
-        HIGH("High"),
-        CRITICAL("Critical")
+    @Test
+    fun `a stale location fix is not counted as a place the carrier was heard`() {
+        val detector = UltrasonicDetector(mockk<Context>(relaxed = true))
+        var clock = 0L
+        detector.elapsedClock = { clock }
+        detector.noiseFloorDb = floorDb
+        detector.updateLocation(47.0, -122.0, 0L)
+        clock = UltrasonicDetector.LOCATION_STALENESS_THRESHOLD_MS + 1
+        detector.processScan(UltrasonicFrameAnalysis.ScanAnalysis(steady.totalFrames, steady.frameMs, listOf(steady)), t0)
+        assertTrue(detector.beaconsDetected.value.single().locationHistory.isEmpty())
     }
 
-    data class UltrasonicAnomaly(
-        val id: String = java.util.UUID.randomUUID().toString(),
-        val timestamp: Long = System.currentTimeMillis(),
-        val type: UltrasonicAnomalyType,
-        val severity: ThreatLevel,
-        val confidence: AnomalyConfidence,
-        val description: String,
-        val technicalDetails: String,
-        val frequency: Int?,
-        val amplitudeDb: Double?,
-        val latitude: Double?,
-        val longitude: Double?,
-        val contributingFactors: List<String> = emptyList()
+    @Test
+    fun `tracked carriers are immutable snapshots replaced on every scan`() {
+        val detector = UltrasonicDetector(mockk<Context>(relaxed = true))
+        detector.elapsedClock = { 0L }
+        detector.noiseFloorDb = floorDb
+        val analysis = UltrasonicFrameAnalysis.ScanAnalysis(steady.totalFrames, steady.frameMs, listOf(steady))
+        detector.processScan(analysis, t0)
+        val first = detector.beaconsDetected.value.single()
+        detector.processScan(analysis, t0 + 20_000L)
+        val second = detector.beaconsDetected.value.single()
+        // The snapshot handed out earlier (to the IPC broadcaster) did not change underneath it
+        assertEquals(1, first.detectionCount)
+        assertEquals(1, first.amplitudeHistory.size)
+        assertEquals(2, second.detectionCount)
+        assertEquals(2, second.amplitudeHistory.size)
+    }
+
+    @Test
+    fun `a carrier not heard for two minutes is dropped`() {
+        val detector = UltrasonicDetector(mockk<Context>(relaxed = true))
+        detector.elapsedClock = { 0L }
+        detector.noiseFloorDb = floorDb
+        detector.processScan(UltrasonicFrameAnalysis.ScanAnalysis(steady.totalFrames, steady.frameMs, listOf(steady)), t0)
+        assertEquals(1, detector.beaconsDetected.value.size)
+        val empty = UltrasonicFrameAnalysis.ScanAnalysis(70, 85.3, emptyList())
+        detector.processScan(empty, t0 + DetectionConstants.Ultrasonic.BEACON_EXPIRY_MS - 1)
+        assertEquals(1, detector.beaconsDetected.value.size)
+        detector.processScan(empty, t0 + DetectionConstants.Ultrasonic.BEACON_EXPIRY_MS + 1)
+        assertTrue(detector.beaconsDetected.value.isEmpty())
+    }
+
+    @Test
+    fun `a report for one carrier does not hold back a report for another`() {
+        val detector = UltrasonicDetector(mockk<Context>(relaxed = true))
+        fun report(frequency: Int) = detector.reportAnomaly(
+            UltrasonicAnomalyType.UNKNOWN_ULTRASONIC, "d", "t", frequency, -30.0, AnomalyConfidence.MEDIUM, emptyList()
+        )
+        assertTrue(report(18_000))
+        assertTrue(report(19_000))
+        assertFalse("same kind, same carrier, within the cooldown", report(18_000))
+    }
+
+    // endregion
+
+    // region Scoring and wording
+
+    @Test
+    fun `confidence follows the likelihood and drops one step on a raised false positive estimate`() {
+        val base = analysisOf(merged(steady))
+        fun with(likelihood: Float, fp: Float) =
+            UltrasonicBeaconLogic.confidence(base.copy(trackingLikelihood = likelihood, falsePositiveLikelihood = fp))
+        assertEquals(AnomalyConfidence.CRITICAL, with(80f, 0f))
+        assertEquals(AnomalyConfidence.HIGH, with(60f, 0f))
+        assertEquals(AnomalyConfidence.MEDIUM, with(40f, 40f))
+        assertEquals(AnomalyConfidence.LOW, with(39f, 0f))
+        assertEquals(AnomalyConfidence.HIGH, with(80f, 41f))
+        assertEquals(AnomalyConfidence.LOW, with(40f, 41f))
+    }
+
+    @Test
+    fun `level steadiness is an absolute spread, the same for a loud and a quiet carrier`() {
+        val loud = merged(steady).copy(levelStdDb = 2.0, amplitudeHistory = listOf(-20.0))
+        val quiet = loud.copy(amplitudeHistory = listOf(-70.0), peakAmplitudeDb = -70.0)
+        assertEquals(analysisOf(loud).amplitudeProfile, analysisOf(quiet).amplitudeProfile)
+        assertEquals(analysisOf(loud).amplitudeVariance, analysisOf(quiet).amplitudeVariance, 0.0001f)
+        val wobbling = loud.copy(levelStdDb = DetectionConstants.Ultrasonic.ERRATIC_LEVEL_STD_DB + 1.0)
+        assertEquals(UltrasonicDetector.AmplitudeProfile.ERRATIC, analysisOf(wobbling).amplitudeProfile)
+    }
+
+    @Test
+    fun `no wording names a company or claims what the signal is doing`() {
+        val brands = listOf("SilverPush", "Alphonso", "Shopkick", "LISNR", "Signal360", "Zapr", "Samba", "TVision", "Realeyes")
+        val beacons = listOf(merged(burst), merged(steady), merged(pulsed), merged(alternating))
+        for (beacon in beacons) {
+            val analysis = analysisOf(beacon)
+            for (type in UltrasonicAnomalyType.values()) {
+                val a = analysis.copy(signalType = type)
+                val text = listOf(
+                    beacon.possibleSource, type.displayName, UltrasonicText.description(a),
+                    UltrasonicText.technicalDetails(a), UltrasonicText.recommendedAction(a)
+                ).joinToString("\n")
+                for (brand in brands) assertFalse("$brand in: $text", text.contains(brand, ignoreCase = true))
+                assertFalse(text, text.contains("FSK") || text.contains("PSK"))
+            }
+            assertTrue(UltrasonicText.technicalDetails(analysis).contains("Not decoded"))
+        }
+        assertEquals("Short burst", merged(burst).possibleSource)
+        assertEquals("Steady tone", merged(steady).possibleSource)
+        assertEquals("Pulsed carrier", merged(pulsed).possibleSource)
+        assertEquals("Alternating tones", merged(alternating).possibleSource)
+    }
+
+    // endregion
+
+    // region Stored recurrences
+
+    private fun stored(method: DetectionMethod, level: ThreatLevel, lastSeen: Long) = Detection(
+        deviceType = DeviceType.ULTRASONIC_BEACON,
+        protocol = DetectionProtocol.AUDIO,
+        detectionMethod = method,
+        ssid = "20000Hz",
+        rssi = -40,
+        signalStrength = SignalStrength.GOOD,
+        threatLevel = level,
+        threatScore = 60,
+        timestamp = lastSeen,
+        lastSeenTimestamp = lastSeen,
+        seenCount = 4,
+        userNote = "mine"
     )
 
-    data class BeaconDetection(
-        val frequency: Int,
-        val firstDetected: Long,
-        var lastDetected: Long,
-        var peakAmplitudeDb: Double,
-        var detectionCount: Int = 1,
-        val possibleSource: String,
-        val latitude: Double?,
-        val longitude: Double?
-    )
+    @Test
+    fun `a new carrier is stored and a quick repeat only refreshes the row`() {
+        val incoming = stored(DetectionMethod.ULTRASONIC_UNKNOWN, ThreatLevel.MEDIUM, t0 + 60_000L)
+        assertEquals(Action.INSERT, UltrasonicRecurrencePolicy.decide(null, incoming))
+        val existing = stored(DetectionMethod.ULTRASONIC_UNKNOWN, ThreatLevel.MEDIUM, t0)
+        assertEquals(Action.RESIGHT, UltrasonicRecurrencePolicy.decide(existing, incoming))
+    }
 
-    data class FrequencyDetection(
-        val frequency: Int,
-        val amplitudeDb: Double,
-        val timestamp: Long
-    )
+    @Test
+    fun `a carrier back after a long silence alerts again`() {
+        val gap = DetectionConstants.Ultrasonic.RECURRENCE_ALERT_GAP_MS
+        val existing = stored(DetectionMethod.ULTRASONIC_AD_BEACON, ThreatLevel.HIGH, t0)
+        val soon = stored(DetectionMethod.ULTRASONIC_AD_BEACON, ThreatLevel.HIGH, t0 + gap - 1)
+        val later = stored(DetectionMethod.ULTRASONIC_AD_BEACON, ThreatLevel.HIGH, t0 + gap)
+        assertEquals(Action.RESIGHT, UltrasonicRecurrencePolicy.decide(existing, soon))
+        assertEquals(Action.RESIGHT_AND_ALERT, UltrasonicRecurrencePolicy.decide(existing, later))
+        assertTrue(UltrasonicRecurrencePolicy.alerts(ThreatLevel.HIGH))
+        assertTrue(UltrasonicRecurrencePolicy.alerts(ThreatLevel.CRITICAL))
+        assertFalse(UltrasonicRecurrencePolicy.alerts(ThreatLevel.MEDIUM))
+    }
 
-    companion object {
-        // Constants
-        private const val ULTRASONIC_LOW = 17500
-        private const val ULTRASONIC_HIGH = 22000
-        private const val NYQUIST_LIMIT = 22050
-        private const val FREQUENCY_TOLERANCE = 100
+    @Test
+    fun `following and a higher level raise the stored row and never lower it`() {
+        val existing = stored(DetectionMethod.ULTRASONIC_UNKNOWN, ThreatLevel.MEDIUM, t0)
+        val following = stored(DetectionMethod.ULTRASONIC_CROSS_DEVICE, ThreatLevel.HIGH, t0 + 60_000L)
+        assertEquals(Action.ESCALATE, UltrasonicRecurrencePolicy.decide(existing, following))
+        val raised = UltrasonicRecurrencePolicy.escalated(existing, following)
+        assertEquals(existing.id, raised.id)
+        assertEquals(DetectionMethod.ULTRASONIC_CROSS_DEVICE, raised.detectionMethod)
+        assertEquals(ThreatLevel.HIGH, raised.threatLevel)
+        assertEquals(5, raised.seenCount)
+        assertEquals(t0 + 60_000L, raised.lastSeenTimestamp)
+        assertEquals(t0, raised.timestamp)
+        assertEquals("mine", raised.userNote)
 
-        // Known beacon frequencies
-        private val KNOWN_BEACON_FREQUENCIES = mapOf(
-            18000 to "SilverPush/Ad Tracking",
-            18500 to "Alphonso/TV Tracking",
-            19000 to "Advertising Beacon",
-            19500 to "Retail Tracking",
-            20000 to "Cross-Device Tracking",
-            20500 to "Location Beacon",
-            21000 to "Premium Ad Tracking"
+        // Following at a lower level than the stored row still becomes following; the level stays
+        val critical = stored(DetectionMethod.ULTRASONIC_TRACKING_BEACON, ThreatLevel.CRITICAL, t0)
+        assertEquals(Action.ESCALATE, UltrasonicRecurrencePolicy.decide(critical, following))
+        assertEquals(ThreatLevel.CRITICAL, UltrasonicRecurrencePolicy.escalated(critical, following).threatLevel)
+
+        // Already following: a repeat is a re-sighting, not another escalation
+        val alreadyFollowing = stored(DetectionMethod.ULTRASONIC_CROSS_DEVICE, ThreatLevel.HIGH, t0)
+        assertEquals(Action.RESIGHT, UltrasonicRecurrencePolicy.decide(alreadyFollowing, following))
+
+        // A lower-level repeat never lowers the stored row
+        val lower = stored(DetectionMethod.ULTRASONIC_UNKNOWN, ThreatLevel.LOW, t0 + 60_000L)
+        assertEquals(Action.RESIGHT, UltrasonicRecurrencePolicy.decide(existing, lower))
+
+        // A plain carrier that turned out to be continuous
+        val continuous = stored(DetectionMethod.ULTRASONIC_CONTINUOUS, ThreatLevel.MEDIUM, t0 + 60_000L)
+        assertEquals(Action.ESCALATE, UltrasonicRecurrencePolicy.decide(existing, continuous))
+    }
+
+    // endregion
+
+    @Test
+    fun `only the former audio buffer keys are swept from the keystore`() {
+        val aliases = listOf("secure_audio_buffer_1b2c", "flockyou_db_key", "secure_audio_buffer_", "other_secure_audio_buffer_x")
+        assertEquals(
+            listOf("secure_audio_buffer_1b2c", "secure_audio_buffer_"),
+            LegacyAudioKeySweep.legacyAliases(aliases)
         )
-
-        fun isUltrasonicFrequency(frequency: Int): Boolean {
-            return frequency in ULTRASONIC_LOW..minOf(ULTRASONIC_HIGH, NYQUIST_LIMIT)
-        }
-
-        fun classifyBeaconFrequency(frequency: Int): String {
-            for ((knownFreq, source) in KNOWN_BEACON_FREQUENCIES) {
-                if (kotlin.math.abs(frequency - knownFreq) <= FREQUENCY_TOLERANCE) {
-                    return source
-                }
-            }
-            return "Unknown Ultrasonic Source"
-        }
-
-        fun isBeaconPersistent(
-            detections: List<FrequencyDetection>,
-            minDurationMs: Long
-        ): Boolean {
-            if (detections.size < 2) return false
-            val duration = detections.maxOf { it.timestamp } - detections.minOf { it.timestamp }
-            return duration >= minDurationMs
-        }
-
-        fun isAboveNoiseFloor(
-            amplitudeDb: Double,
-            noiseFloorDb: Double,
-            threshold: Double
-        ): Boolean {
-            return (amplitudeDb - noiseFloorDb) >= threshold
-        }
-
-        fun isConsistentDetection(detections: List<FrequencyDetection>, minCount: Int): Boolean {
-            return detections.size >= minCount
-        }
-
-        fun goertzelMagnitude(samples: ShortArray, sampleRate: Int, targetFreq: Int): Double {
-            val normalizedFreq = targetFreq.toDouble() / sampleRate
-            val coeff = 2 * kotlin.math.cos(2 * Math.PI * normalizedFreq)
-
-            var s0: Double
-            var s1 = 0.0
-            var s2 = 0.0
-
-            for (sample in samples) {
-                s0 = sample / 32768.0 + coeff * s1 - s2
-                s2 = s1
-                s1 = s0
-            }
-
-            val power = s1 * s1 + s2 * s2 - s1 * s2 * coeff
-            return kotlin.math.sqrt(kotlin.math.abs(power))
-        }
-
-        fun generateTone(frequency: Int, sampleRate: Int, samples: Int): ShortArray {
-            val result = ShortArray(samples)
-            val omega = 2.0 * Math.PI * frequency / sampleRate
-
-            for (i in 0 until samples) {
-                val value = kotlin.math.sin(omega * i) * 32767
-                result[i] = value.toInt().toShort()
-            }
-
-            return result
-        }
-
-        fun calculateUltrasonicThreatLevel(
-            hasKnownBeacon: Boolean,
-            activeBeaconCount: Int,
-            hasUltrasonicActivity: Boolean = false
-        ): ThreatLevel {
-            return when {
-                hasKnownBeacon -> ThreatLevel.HIGH
-                activeBeaconCount > 0 -> ThreatLevel.MEDIUM
-                hasUltrasonicActivity -> ThreatLevel.LOW
-                else -> ThreatLevel.INFO
-            }
-        }
-
-        @Suppress("UNUSED_PARAMETER")
-        fun classifyAnomalyType(source: String, frequency: Int): UltrasonicAnomalyType {
-            return when {
-                source.contains("SilverPush") || source.contains("Alphonso") ->
-                    UltrasonicAnomalyType.ADVERTISING_BEACON
-                source.contains("Retail") ->
-                    UltrasonicAnomalyType.RETAIL_BEACON
-                source.contains("Cross-Device") ->
-                    UltrasonicAnomalyType.CROSS_DEVICE_TRACKING
-                source.contains("Location") || source.contains("Premium") ->
-                    UltrasonicAnomalyType.TRACKING_BEACON
-                else ->
-                    UltrasonicAnomalyType.UNKNOWN_ULTRASONIC
-            }
-        }
-
-        fun createTestUltrasonicAnomaly(
-            type: UltrasonicAnomalyType,
-            amplitudeDb: Double = -40.0
-        ): UltrasonicAnomaly {
-            return UltrasonicAnomaly(
-                type = type,
-                severity = ThreatLevel.MEDIUM,
-                confidence = AnomalyConfidence.MEDIUM,
-                description = "Test anomaly",
-                technicalDetails = "Test details",
-                frequency = 18000,
-                amplitudeDb = amplitudeDb,
-                latitude = null,
-                longitude = null
-            )
-        }
-
-        fun ultrasonicAnomalyToDetection(anomaly: UltrasonicAnomaly): Detection {
-            val detectionMethod = when (anomaly.type) {
-                UltrasonicAnomalyType.TRACKING_BEACON -> DetectionMethod.ULTRASONIC_TRACKING_BEACON
-                UltrasonicAnomalyType.ADVERTISING_BEACON -> DetectionMethod.ULTRASONIC_AD_BEACON
-                UltrasonicAnomalyType.RETAIL_BEACON -> DetectionMethod.ULTRASONIC_RETAIL_BEACON
-                UltrasonicAnomalyType.CONTINUOUS_ULTRASONIC -> DetectionMethod.ULTRASONIC_CONTINUOUS
-                UltrasonicAnomalyType.CROSS_DEVICE_TRACKING -> DetectionMethod.ULTRASONIC_CROSS_DEVICE
-                UltrasonicAnomalyType.UNKNOWN_ULTRASONIC -> DetectionMethod.ULTRASONIC_UNKNOWN
-            }
-
-            val signalStrength = when {
-                (anomaly.amplitudeDb ?: -100.0) > -30 -> SignalStrength.EXCELLENT
-                (anomaly.amplitudeDb ?: -100.0) > -40 -> SignalStrength.GOOD
-                (anomaly.amplitudeDb ?: -100.0) > -50 -> SignalStrength.MEDIUM
-                else -> SignalStrength.WEAK
-            }
-
-            return Detection(
-                deviceType = DeviceType.ULTRASONIC_BEACON,
-                protocol = DetectionProtocol.AUDIO,
-                detectionMethod = detectionMethod,
-                deviceName = "${anomaly.type.emoji} ${anomaly.type.displayName}",
-                macAddress = null,
-                ssid = anomaly.frequency?.let { "${it}Hz" },
-                rssi = anomaly.amplitudeDb?.toInt() ?: -50,
-                signalStrength = signalStrength,
-                latitude = anomaly.latitude,
-                longitude = anomaly.longitude,
-                threatLevel = anomaly.severity,
-                threatScore = anomaly.type.baseScore,
-                matchedPatterns = anomaly.contributingFactors.joinToString(", ")
-            )
-        }
     }
 }

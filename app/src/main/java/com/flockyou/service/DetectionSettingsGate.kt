@@ -194,8 +194,8 @@ object DetectionSettingsGate {
         "RETAIL_BEACON" -> UltrasonicPattern.RETAIL_ANALYTICS
         "CROSS_DEVICE_TRACKING" -> UltrasonicPattern.CROSS_DEVICE_LINKING
         "CONTINUOUS_ULTRASONIC" -> UltrasonicPattern.CONTINUOUS_MONITORING
-        // TRACKING_BEACON (a known beacon source outside the categories above) and
-        // UNKNOWN_ULTRASONIC (a stable tone from no known source) have no toggle on purpose:
+        // TRACKING_BEACON (a coded signal: several tones alternating, sweeping or together) and
+        // UNKNOWN_ULTRASONIC (a confirmed carrier with no further structure) have no toggle on purpose:
         // they stay reported whenever ultrasonic detection is on. Do not map them to a
         // category switch; that would silently drop them for everyone who has it off.
         else -> null

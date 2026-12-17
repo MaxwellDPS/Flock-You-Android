@@ -164,12 +164,12 @@ enum class DetectionMethod(val displayName: String, val description: String) {
     RF_SUBGHZ_REPLAY("Sub-GHz Code Repeated", "The same decoded sub-GHz code arrived in several separate transmissions within a minute"),
     IR_SIGNAL("Infrared Signal", "Infrared remote-control signal decoded by the Flipper Zero"),
     // Ultrasonic detection methods
-    ULTRASONIC_TRACKING_BEACON("Tracking Beacon", "Ultrasonic beacon for cross-device tracking"),
-    ULTRASONIC_AD_BEACON("Ad Beacon", "Advertising/TV tracking ultrasonic signal"),
-    ULTRASONIC_RETAIL_BEACON("Retail Beacon", "Retail location tracking ultrasonic"),
-    ULTRASONIC_CONTINUOUS("Continuous Ultrasonic", "Persistent ultrasonic transmission"),
-    ULTRASONIC_CROSS_DEVICE("Cross-Device Tracking", "Signal linking multiple devices"),
-    ULTRASONIC_UNKNOWN("Unknown Ultrasonic", "Unidentified ultrasonic source"),
+    ULTRASONIC_TRACKING_BEACON("Coded Ultrasonic Signal", "Several inaudible tones that alternate, sweep or sound together"),
+    ULTRASONIC_AD_BEACON("Short Ultrasonic Burst", "Inaudible burst of a few seconds that started and stopped by itself"),
+    ULTRASONIC_RETAIL_BEACON("Repeating Ultrasonic Beacon", "Inaudible carrier that pulses or keeps returning"),
+    ULTRASONIC_CONTINUOUS("Continuous Ultrasonic", "Steady inaudible tone present for five minutes or more"),
+    ULTRASONIC_CROSS_DEVICE("Ultrasonic Source Following", "Same inaudible carrier heard at several separate places"),
+    ULTRASONIC_UNKNOWN("Near-Ultrasonic Carrier", "Inaudible tone above the noise floor, source not identified"),
     // GNSS satellite detection methods
     GNSS_SPOOFING("GNSS Spoofing", "Fake satellite signals detected - position may be manipulated"),
     GNSS_JAMMING("GNSS Jamming", "Satellite signals being blocked or degraded"),

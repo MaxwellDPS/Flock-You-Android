@@ -24,7 +24,13 @@ internal object UltrasonicSpectrum {
         /** Interpolated frequency of the strongest bin in the bucket. */
         val peakFrequencyHz: Int,
         /** Amplitude of that bin in dBFS. */
-        val amplitudeDb: Double
+        val amplitudeDb: Double,
+        /**
+         * How far the strongest bin stands above the median bin of its own bucket, in dB.
+         * A tone is a few bins wide and reads tens of dB; noise that merely fills the bucket
+         * reads about 6 dB. Used to tell tones from band-limited noise.
+         */
+        val prominenceDb: Double = 0.0
     )
 
     data class Result(
@@ -75,12 +81,14 @@ internal object UltrasonicSpectrum {
             levelsDb[idx] = 20.0 * log10(amplitude + EPSILON)
         }
 
-        // Strongest bin per bucket
+        // Strongest bin per bucket, and every bin level of the bucket for the prominence
         val bestIndexByBucket = HashMap<Int, Int>()
+        val levelsByBucket = HashMap<Int, MutableList<Double>>()
         for (idx in 0 until binCount) {
             val freq = (kLow + idx) * binWidth
             val bucket = (freq / bucketHz).roundToInt() * bucketHz
             if (bucket < lowHz || bucket > highHz) continue
+            levelsByBucket.getOrPut(bucket) { ArrayList() }.add(levelsDb[idx])
             val current = bestIndexByBucket[bucket]
             if (current == null || levelsDb[idx] > levelsDb[current]) {
                 bestIndexByBucket[bucket] = idx
@@ -90,10 +98,13 @@ internal object UltrasonicSpectrum {
         val peaks = bestIndexByBucket.entries
             .sortedBy { it.key }
             .map { (bucket, idx) ->
+                val bucketLevels = levelsByBucket[bucket].orEmpty().sorted()
+                val bucketMedian = if (bucketLevels.isEmpty()) levelsDb[idx] else bucketLevels[bucketLevels.size / 2]
                 BucketPeak(
                     bucketHz = bucket,
                     peakFrequencyHz = interpolatePeakHz(levelsDb, idx, kLow, binWidth),
-                    amplitudeDb = levelsDb[idx]
+                    amplitudeDb = levelsDb[idx],
+                    prominenceDb = levelsDb[idx] - bucketMedian
                 )
             }
 

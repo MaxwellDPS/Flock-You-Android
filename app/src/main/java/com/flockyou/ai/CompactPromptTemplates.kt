@@ -264,14 +264,15 @@ JSON:"""
     ): String {
         val content = """$ABBREVIATION_LEGEND
 
-Ultrasonic beacon det. Respond JSON:
-{"is_tracking":true/false,"source":"${analysis.matchedSource.displayName}","conf":0-100,"following":${analysis.followingUser},"explain":"1-2 sentences","action":"what to do"}
+Near-ultrasonic carrier det (measured tone; not decoded; source unidentified). Respond JSON:
+{"is_tracking":true/false,"source":"unidentified","conf":0-100,"following":${analysis.followingUser},"explain":"1-2 sentences","action":"what to do"}
 
 BEACON_DATA:
 freq=${analysis.frequencyHz}Hz
-type=${analysis.matchedSource.displayName}
-cat=${analysis.sourceCategory.displayName}
-source_conf=${String.format("%.0f", analysis.sourceConfidence)}%
+kind=${analysis.signalType.displayName}
+modulation=${analysis.modulationPatternType ?: "none"}
+on_ms=${analysis.measuredActiveMs}
+duty=${String.format("%.0f", analysis.dutyCycle * 100)}%
 snr=${String.format("%.1f", analysis.snrDb)}dB
 following=${analysis.followingUser}
 locs=${analysis.locationsDetected}
@@ -279,7 +280,7 @@ persist=${String.format("%.0f", analysis.persistenceScore * 100)}%
 fp_pct=${String.format("%.0f", analysis.falsePositiveLikelihood)}%
 ambient_noise=${analysis.isLikelyAmbientNoise}
 
-RULES:fp_pct>50=likely noise not beacon
+RULES:fp_pct>50=likely noise not beacon;never name a company
 
 JSON:"""
 
@@ -451,7 +452,7 @@ JSON:"""
             }
             is EnrichedDetectorData.Ultrasonic -> {
                 val a = data.analysis
-                "SONIC:type=${a.matchedSource.displayName},track=${String.format("%.0f", a.trackingLikelihood)}%,follow=${a.followingUser},fp=${String.format("%.0f", a.falsePositiveLikelihood)}%"
+                "SONIC:kind=${a.signalType.displayName},track=${String.format("%.0f", a.trackingLikelihood)}%,follow=${a.followingUser},fp=${String.format("%.0f", a.falsePositiveLikelihood)}%"
             }
             is EnrichedDetectorData.WifiFollowing -> {
                 val a = data.analysis

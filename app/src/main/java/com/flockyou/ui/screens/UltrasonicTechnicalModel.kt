@@ -43,23 +43,27 @@ internal fun ultrasonicBeaconRows(row: UltrasonicBeaconRow): List<Pair<String, S
         add("Heard for" to ultrasonicDuration(beacon.lastDetected - beacon.firstDetected))
         add("First detected" to ultrasonicDateTime(beacon.firstDetected))
         add("Last detected" to ultrasonicDateTime(beacon.lastDetected))
-        add("Detection count" to beacon.detectionCount.toString())
-        add("Source" to beacon.possibleSource)
+        add("Scans heard in" to beacon.detectionCount.toString())
+        add("Signal" to beacon.possibleSource)
+        add("Confirmed" to yesNo(beacon.confirmed))
+        add("Measured on-time" to ultrasonicDuration(beacon.activeMs))
+        add("Longest run" to ultrasonicDuration(beacon.longestBurstMs))
+        add("Duty cycle (last scan)" to "${(beacon.lastDutyCycle * 100f).toInt()}%")
+        add("On-runs (last scan)" to beacon.lastBurstCount.toString())
+        add(
+            "On / off timing" to beacon.lastMedianOnMs?.let { on ->
+                beacon.lastMedianOffMs?.let { off -> "$on ms on · $off ms off" }
+            }
+        )
+        add("Modulation seen" to beacon.modulation.label)
+        add("Tones" to beacon.toneFrequenciesHz.takeIf { it.isNotEmpty() }?.joinToString(", ") { "$it Hz" })
         add("Location" to formatLatLon5(beacon.latitude, beacon.longitude))
-        add("Environment" to beacon.environmentalContext.displayName)
-        add("Seen at home" to yesNo(beacon.seenAtHomeLocation))
-        add("Other locations" to beacon.seenAtOtherLocations.toString())
+        add("Separate places" to row.separatePlaces.toString())
         add("Anomaly reported" to yesNo(beacon.anomalyReported))
         add(
             "History samples" to "amp ${beacon.amplitudeHistory.size} · loc ${beacon.locationHistory.size} · " +
                 "freq ${beacon.frequencyHistory.size}"
         )
-        row.signature?.let { signature ->
-            add("Known signature" to signature.name)
-            add("Manufacturer" to signature.manufacturer)
-            add("Modulation" to signature.modulationType.displayName)
-            add("Signature threat" to signature.threatLevel.name)
-        }
         row.anomaly?.let { anomaly ->
             add("Anomaly" to anomaly.type.displayName)
             add("Anomaly severity" to anomaly.severity.name)
@@ -69,7 +73,7 @@ internal fun ultrasonicBeaconRows(row: UltrasonicBeaconRow): List<Pair<String, S
     }
 }
 
-/** Advanced: the tone, how long and how often it was heard, where, the known signature and the anomaly. */
+/** Advanced: the tone, how long and how often it was heard, its on/off pattern, where, and the anomaly. */
 internal fun ultrasonicBeaconTechGroups(row: UltrasonicBeaconRow): List<TechGroup> {
     val beacon = row.beacon
     val rows = ultrasonicBeaconRows(row).toMap()
@@ -79,7 +83,7 @@ internal fun ultrasonicBeaconTechGroups(row: UltrasonicBeaconRow): List<TechGrou
             TechGroup(
                 "Beacon tone",
                 listOf(
-                    TechBlock.Stats(listOf(TechStat("Frequency", text("Frequency")), TechStat("Source", text("Source")))),
+                    TechBlock.Stats(listOf(TechStat("Frequency", text("Frequency")), TechStat("Signal", text("Signal")))),
                     dbfsBlock("Peak amplitude", beacon.peakAmplitudeDb)
                 )
             )
@@ -92,8 +96,27 @@ internal fun ultrasonicBeaconTechGroups(row: UltrasonicBeaconRow): List<TechGrou
                     TechBlock.Stats(
                         listOf(
                             TechStat("Heard for", text("Heard for")),
-                            TechStat("Detection count", text("Detection count")),
+                            TechStat("Scans heard in", text("Scans heard in")),
                             TechStat("History samples", text("History samples"))
+                        )
+                    )
+                )
+            )
+        )
+        add(
+            TechGroup(
+                "On/off pattern and modulation",
+                listOf(
+                    TechBlock.Flags(listOf(TechFlag("Confirmed", beacon.confirmed, TechTone.MEDIUM))),
+                    TechBlock.Stats(
+                        listOf(
+                            TechStat("Measured on-time", text("Measured on-time")),
+                            TechStat("Longest run", text("Longest run")),
+                            TechStat("Duty cycle (last scan)", text("Duty cycle (last scan)")),
+                            TechStat("On-runs (last scan)", text("On-runs (last scan)")),
+                            TechStat("On / off timing", text("On / off timing")),
+                            TechStat("Modulation seen", text("Modulation seen")),
+                            TechStat("Tones", text("Tones"))
                         )
                     )
                 )
@@ -105,36 +128,17 @@ internal fun ultrasonicBeaconTechGroups(row: UltrasonicBeaconRow): List<TechGrou
                 listOf(
                     TechBlock.Stats(
                         listOf(
-                            TechStat("Environment", text("Environment")),
                             TechStat(
-                                "Other locations",
-                                text("Other locations"),
-                                if (beacon.seenAtOtherLocations > 0) TechTone.HIGH else TechTone.NEUTRAL
+                                "Separate places",
+                                text("Separate places"),
+                                if (row.separatePlaces >= 3) TechTone.HIGH else TechTone.NEUTRAL
                             )
                         )
                     ),
-                    TechBlock.Flags(listOf(TechFlag("Seen at home", beacon.seenAtHomeLocation, TechTone.INFO))),
                     TechBlock.Fields(listOf("Location" to rows["Location"]))
                 )
             )
         )
-        row.signature?.let { signature ->
-            add(
-                TechGroup(
-                    "Known signature",
-                    listOf(
-                        TechBlock.Stats(
-                            listOf(
-                                TechStat("Known signature", text("Known signature")),
-                                TechStat("Manufacturer", text("Manufacturer")),
-                                TechStat("Modulation", text("Modulation")),
-                                TechStat("Signature threat", text("Signature threat"), signature.threatLevel.techTone())
-                            )
-                        )
-                    )
-                )
-            )
-        }
         add(
             TechGroup(
                 "Anomaly",
@@ -162,8 +166,20 @@ internal fun ultrasonicBeaconTechGroups(row: UltrasonicBeaconRow): List<TechGrou
 
 // region Screen-level technical details
 
-internal const val ULTRASONIC_SAMPLE_RATE_TEXT = "44 100 Hz · FFT 4096"
+/** Band analysed with default sliders, shown before the first scan reports the real one. */
 internal const val ULTRASONIC_BAND_TEXT = "17.5–22 kHz"
+
+/** Capture sample rate as reported by the detector; null before the first scan. */
+internal fun ultrasonicSampleRateText(status: UltrasonicDetector.UltrasonicStatus?): String? =
+    status?.sampleRateHz?.takeIf { it > 0 }?.let { "$it Hz · frame ${UltrasonicDetector.FFT_SIZE}" }
+
+/** Band analysed in the last scan (follows the sliders and the sample rate). */
+internal fun ultrasonicBandText(status: UltrasonicDetector.UltrasonicStatus?): String =
+    if (status != null && status.analysedHighHz > 0) {
+        "${formatKhz(status.analysedLowHz)}–${formatKhz(status.analysedHighHz)}"
+    } else {
+        ULTRASONIC_BAND_TEXT
+    }
 
 /** Rows of the screen-level Technical details as simple mode lists them, by subheading ("" = before any). */
 internal fun ultrasonicTechnicalRows(
@@ -174,7 +190,8 @@ internal fun ultrasonicTechnicalRows(
     rawCounts: UltrasonicRawCounts
 ): List<Pair<String, List<Pair<String, String?>>>> = listOf(
     "" to listOf(
-        "Sample rate" to ULTRASONIC_SAMPLE_RATE_TEXT,
+        "Sample rate" to ultrasonicSampleRateText(status),
+        "Audio source" to status?.audioSource,
         "Noise floor" to status?.noiseFloorDb?.let { formatDbfs(it) },
         "Peak" to status?.peakFrequency?.let { hz ->
             "$hz Hz" + (status?.peakAmplitudeDb?.let { " · ${formatDbfs(it)}" } ?: "")
@@ -190,17 +207,22 @@ internal fun ultrasonicTechnicalRows(
         "Service scanning" to yesNo(serviceScanning),
         "Microphone refused" to yesNo(microphoneRefused),
         "Threat level" to status?.threatLevel?.name,
-        "Last scan" to status?.lastScanTime?.let { ultrasonicDateTime(it) }
+        "Last scan" to status?.lastScanTime?.let { ultrasonicDateTime(it) },
+        "Capture working" to status?.captureHealthy?.let(::yesNo),
+        "Capture issue" to status?.let { it.captureIssue ?: "None" },
+        "Frames (last scan)" to status?.let {
+            "${it.framesAnalysed} analysed · ${it.framesClipped} clipped · ${it.framesSilent} silent"
+        }
     ),
     "Analysis" to listOf(
-        "Band" to ULTRASONIC_BAND_TEXT,
-        "Match tolerance" to "±${UltrasonicDetector.FREQUENCY_TOLERANCE} Hz"
+        "Band" to ultrasonicBandText(status),
+        "Bucket width" to "${UltrasonicDetector.FREQUENCY_TOLERANCE} Hz",
+        "Near-ultrasound microphone declared" to status?.nearUltrasoundDeclared?.let(::yesNo)
     ),
     "Counts" to listOf(
         "Anomalies" to "${rawCounts.anomalies} (${lists.anomalies.size} unique)",
         "Beacons" to "${rawCounts.beacons} (${lists.beacons.size} frequencies)",
         "Events" to "${rawCounts.events} (${lists.events.size} shown)",
-        "Known signatures matched" to lists.matchedSignatureCount.toString(),
         "Heard in last 10 min" to lists.spectrumHeardHz.size.toString()
     )
 )
@@ -229,13 +251,24 @@ internal fun ultrasonicTechnicalGroups(
                     )
                 ),
                 radioOptionalFlag("Detector scanning", status?.isScanning, TechTone.GOOD),
+                radioOptionalFlag("Capture working", status?.captureHealthy, TechTone.GOOD),
+                TechBlock.Fields(listOf("Capture issue" to rows["Capture issue"])),
                 radioOptionalFlag("Activity detected", status?.ultrasonicActivityDetected, TechTone.HIGH)
             )
         ),
         TechGroup(
             "Audio capture",
             listOf(
-                TechBlock.Stats(listOf(stat("Sample rate"), stat("Band"), stat("Match tolerance"))),
+                TechBlock.Stats(
+                    listOf(
+                        stat("Sample rate"),
+                        stat("Audio source"),
+                        stat("Band"),
+                        stat("Bucket width"),
+                        stat("Frames (last scan)")
+                    )
+                ),
+                radioOptionalFlag("Near-ultrasound microphone declared", status?.nearUltrasoundDeclared, TechTone.GOOD),
                 dbfsBlock("Noise floor", status?.noiseFloorDb)
             )
         ),
@@ -261,7 +294,6 @@ internal fun ultrasonicTechnicalGroups(
                         stat("Anomalies"),
                         stat("Beacons"),
                         stat("Events"),
-                        stat("Known signatures matched"),
                         stat("Heard in last 10 min")
                     )
                 )

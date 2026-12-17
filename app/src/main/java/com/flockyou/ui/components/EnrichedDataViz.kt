@@ -316,37 +316,45 @@ private fun ultrasonicGroups(data: EnrichedDetectorData.Ultrasonic): List<TechGr
     val a = data.analysis
     return listOf(
         TechGroup(
-            "Source",
+            "What was measured",
             listOf(
-                TechBlock.Note("Probable source", a.probableSourceDescription),
-                TechBlock.Stats(
-                    listOf(
-                        TechStat("Matched source", "${a.matchedSource.displayName} (${a.matchedSource.company})"),
-                        TechStat("Source category", a.sourceCategory.displayName)
-                    )
-                ),
-                TechBlock.Gauge("Source confidence", a.sourceConfidence, 0f, 100f, enrichedPercent(a.sourceConfidence), TechBands.trust),
-                TechBlock.Note("What it does", a.whatItDoes),
+                TechBlock.Note("Measured signal", a.probableSourceDescription),
+                TechBlock.Stats(listOf(TechStat("Signal type", a.signalType.displayName))),
+                TechBlock.Note("What it can mean", a.whatItDoes),
                 TechBlock.Note("Recommended action", a.recommendedAction, TechTone.MEDIUM)
             )
         ),
         TechGroup(
-            "Tracking",
+            "Likelihood and places",
             listOf(
-                riskGauge("Tracking likelihood", a.trackingLikelihood),
-                TechBlock.Flags(
-                    listOf(bad("Following user", a.followingUser), bad("Following across locations", a.isFollowingAcrossLocations))
-                ),
+                riskGauge("Beacon likelihood", a.trackingLikelihood),
+                TechBlock.Flags(listOf(bad("Heard at several places", a.followingUser))),
                 TechBlock.Stats(
                     listOf(
-                        TechStat("Locations detected", a.locationsDetected.toString()),
-                        TechStat("Total detections", a.totalDetectionCount.toString()),
-                        TechStat("Detection duration", enrichedDuration(a.detectionDurationMs)),
+                        TechStat("Separate places", a.locationsDetected.toString()),
+                        TechStat("Scans heard in", a.totalDetectionCount.toString()),
+                        TechStat("First to last heard", enrichedDuration(a.detectionDurationMs)),
                         TechStat("Persistence score", "%.2f".format(Locale.US, a.persistenceScore)),
-                        TechStat("Concurrent beacons", a.concurrentBeaconCount.toString())
+                        TechStat("Other signals in scan", a.concurrentBeaconCount.toString())
                     )
                 ),
                 TechBlock.Bullets("Risk indicators", a.riskIndicators, TechTone.HIGH)
+            )
+        ),
+        TechGroup(
+            "On/off timing",
+            listOf(
+                TechBlock.Stats(
+                    listOf(
+                        TechStat("Measured on-time", enrichedDuration(a.measuredActiveMs)),
+                        TechStat("Longest run", enrichedDuration(a.longestBurstMs)),
+                        TechStat("Duty cycle (last scan)", enrichedPercent(a.dutyCycle * 100f)),
+                        TechStat("On-runs (last scan)", a.burstCount.toString()),
+                        TechStat("Typical on time", v(a.medianOnMs?.let { "$it ms" })),
+                        TechStat("Typical off time", v(a.medianOffMs?.let { "$it ms" }))
+                    )
+                ),
+                TechBlock.Flags(listOf(info("Confirmed within one scan", a.confirmedInScan)))
             )
         ),
         TechGroup(
@@ -355,29 +363,32 @@ private fun ultrasonicGroups(data: EnrichedDetectorData.Ultrasonic): List<TechGr
                 TechBlock.Stats(
                     listOf(
                         TechStat("Frequency", "${a.frequencyHz} Hz"),
-                        TechStat("Peak amplitude", "%.1f dB".format(Locale.US, a.peakAmplitudeDb)),
-                        TechStat("Average amplitude", "%.1f dB".format(Locale.US, a.avgAmplitudeDb)),
-                        TechStat("Noise floor", "%.1f dB".format(Locale.US, a.noiseFloorDb)),
-                        TechStat("SNR", "%.1f dB".format(Locale.US, a.snrDb)),
-                        TechStat("Amplitude variance", "%.2f".format(Locale.US, a.amplitudeVariance)),
-                        TechStat("Amplitude profile", a.amplitudeProfile.displayName),
-                        TechStat("Frequency stability", "%.1f Hz".format(Locale.US, a.frequencyStabilityHz)),
-                        TechStat("Modulation pattern type", v(a.modulationPatternType)),
-                        TechStat("Environmental context", a.environmentalContext.displayName)
+                        TechStat("Tones", v(ultrasonicTonesText(a.toneFrequenciesHz))),
+                        TechStat("Peak amplitude", "%.1f dBFS".format(Locale.US, a.peakAmplitudeDb)),
+                        TechStat("Average amplitude", "%.1f dBFS".format(Locale.US, a.avgAmplitudeDb)),
+                        TechStat("Noise floor", "%.1f dBFS".format(Locale.US, a.noiseFloorDb)),
+                        TechStat("Above noise floor", "%.1f dB".format(Locale.US, a.snrDb)),
+                        TechStat("Level variance", "%.2f dB²".format(Locale.US, a.amplitudeVariance)),
+                        TechStat("Level pattern", a.amplitudeProfile.displayName),
+                        TechStat("Frequency spread", "%.1f Hz".format(Locale.US, a.frequencyStabilityHz)),
+                        TechStat("Modulation seen", v(a.modulationPatternType)),
+                        TechStat("Sweep rate", v(a.sweepRateHzPerSec?.let { "%.0f Hz/s".format(Locale.US, it) }))
                     )
                 ),
-                TechBlock.Flags(
-                    listOf(info("Frequency stable", a.isFrequencyStable), bad("Known modulation pattern", a.hasKnownModulationPattern))
-                )
+                TechBlock.Flags(listOf(info("Frequency stable", a.isFrequencyStable)))
             )
         ),
         fpGroup(
             a.falsePositiveLikelihood,
             a.fpIndicators,
-            listOf(good("Likely ambient noise", a.isLikelyAmbientNoise), good("Likely device artifact", a.isLikelyDeviceArtifact))
+            listOf(good("Wideband, no distinct tone", a.isLikelyAmbientNoise), good("Steady unmodulated tone", a.isLikelyDeviceArtifact))
         )
     )
 }
+
+/** "18000 Hz, 18400 Hz", or null when there are no tones. Shared with the advanced rows. */
+internal fun ultrasonicTonesText(tones: List<Int>): String? =
+    tones.takeIf { it.isNotEmpty() }?.joinToString(", ") { "$it Hz" }
 
 // endregion
 

@@ -148,7 +148,7 @@ class SignalVariationTest {
 
     @Test
     fun `scenario beacons stay above the detector's minimum amplitude when varied`() {
-        // UltrasonicDetectionHandler threshold: min amplitude -35 dB
+        // Ultrasonic sensitivity slider default: -35 dB
         val variation = SignalVariation(LowestRandom)
         val provider = TestScenarioProvider()
         val beacons = provider.getAllScenarios().flatMap { provider.getScenarioData(it).audioBeacons }

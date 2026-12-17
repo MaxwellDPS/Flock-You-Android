@@ -279,12 +279,12 @@ class SatelliteRegistryHandler @Inject constructor(
 }
 
 /**
- * Registry adapter for Ultrasonic detection.
+ * Registry entry for ultrasonic detection. Detection itself runs in
+ * [com.flockyou.service.UltrasonicDetector], which is started by the scanning service.
  */
 @Singleton
 class UltrasonicRegistryHandler @Inject constructor(
-    @ApplicationContext private val context: Context,
-    private val ultrasonicDetectionHandler: UltrasonicDetectionHandler
+    @ApplicationContext private val context: Context
 ) : BaseDetectionHandler<DetectionContext.Audio>() {
 
     override val protocol: DetectionProtocol = DetectionProtocol.AUDIO
@@ -297,12 +297,12 @@ class UltrasonicRegistryHandler @Inject constructor(
         DetectionMethod.ULTRASONIC_TRACKING_BEACON,
         DetectionMethod.ULTRASONIC_AD_BEACON,
         DetectionMethod.ULTRASONIC_RETAIL_BEACON,
-        DetectionMethod.ULTRASONIC_CROSS_DEVICE
+        DetectionMethod.ULTRASONIC_CONTINUOUS,
+        DetectionMethod.ULTRASONIC_CROSS_DEVICE,
+        DetectionMethod.ULTRASONIC_UNKNOWN
     )
 
     override val displayName: String = "Ultrasonic Detection Handler"
-
-    fun getHandler(): UltrasonicDetectionHandler = ultrasonicDetectionHandler
 
     override fun analyze(context: DetectionContext.Audio): DetectionResult? {
         return null

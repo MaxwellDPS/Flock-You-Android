@@ -237,9 +237,9 @@ object DescriptionGenerator {
                 dataCollection = "Does not collect data, but denies GPS service to devices in range"
             )
             DeviceType.ULTRASONIC_BEACON -> DeviceInfoForDescription(
-                summary = "Ultrasonic tracking beacon",
-                purpose = "Emits inaudible sound (18-22 kHz) to track users across devices for advertising attribution",
-                dataCollection = "Cross-device identity linking, app usage correlation, physical location presence"
+                summary = "Near-ultrasonic carrier (inaudible tone, source not identified)",
+                purpose = "Inaudible tones around 18-22 kHz are used as audio beacons that listening apps can pick up; ordinary electronics also produce them",
+                dataCollection = "A beacon lets a listening app learn that the device was near the emitter; this app cannot tell whether any app listened"
             )
             DeviceType.RING_DOORBELL -> DeviceInfoForDescription(
                 summary = "Amazon Ring smart doorbell/camera",
@@ -315,9 +315,10 @@ object DescriptionGenerator {
             is EnrichedDetectorData.Ultrasonic -> {
                 val analysis = enrichedData.analysis
                 if (analysis.followingUser) {
-                    indicators.add("Same beacon detected at ${analysis.locationsDetected} different locations you visited")
+                    indicators.add("Same carrier heard at ${analysis.locationsDetected} separate places you visited")
                 }
-                indicators.add("Frequency: ${analysis.frequencyHz} Hz matches ${analysis.matchedSource.displayName} signature")
+                indicators.add(analysis.probableSourceDescription.ifEmpty { "Near-ultrasonic carrier at ${analysis.frequencyHz} Hz" })
+                analysis.modulationPatternType?.let { indicators.add("Modulation seen: $it") }
             }
             is EnrichedDetectorData.WifiFollowing -> {
                 val analysis = enrichedData.analysis
@@ -419,7 +420,7 @@ object DescriptionGenerator {
             is EnrichedDetectorData.Ultrasonic -> {
                 val analysis = enrichedData.analysis
                 confidence = analysis.trackingLikelihood.toInt()
-                reasons.add("Tracking likelihood: ${analysis.trackingLikelihood.toInt()}%")
+                reasons.add("Beacon likelihood from measured traits: ${analysis.trackingLikelihood.toInt()}%")
             }
             is EnrichedDetectorData.RfEnvironment -> {
                 confidence = enrichedData.rfThreatScore
@@ -558,10 +559,10 @@ object DescriptionGenerator {
             is EnrichedDetectorData.Ultrasonic -> {
                 val analysis = enrichedData.analysis
                 if (analysis.isLikelyAmbientNoise) {
-                    reasons.add("Ambient ultrasonic noise (electronics, HVAC, etc.)")
+                    reasons.add("Wideband energy without a distinct tone (typical of noise)")
                 }
                 if (analysis.isLikelyDeviceArtifact) {
-                    reasons.add("Audio artifact from your device's hardware")
+                    reasons.add("Steady unmodulated tone, as ordinary electronics also produce")
                 }
                 reasons.addAll(analysis.fpIndicators)
             }
@@ -796,9 +797,10 @@ object DescriptionGenerator {
                 val a = enrichedData.analysis
                 details.appendLine("\n=== Ultrasonic Analysis ===")
                 details.appendLine("Frequency: ${a.frequencyHz} Hz")
-                details.appendLine("Matched Source: ${a.matchedSource.displayName}")
-                details.appendLine("Source Category: ${a.sourceCategory.displayName}")
-                details.appendLine("Tracking Likelihood: ${String.format("%.0f", a.trackingLikelihood)}%")
+                details.appendLine("Signal: ${a.signalType.displayName} (source not identified)")
+                details.appendLine("Measured on-time: ${a.measuredActiveMs} ms, duty cycle ${String.format("%.0f", a.dutyCycle * 100)}%")
+                details.appendLine("Modulation seen: ${a.modulationPatternType ?: "none"}")
+                details.appendLine("Beacon Likelihood: ${String.format("%.0f", a.trackingLikelihood)}%")
                 details.appendLine("SNR: ${String.format("%.1f", a.snrDb)} dB")
                 details.appendLine("Persistence: ${String.format("%.0f", a.persistenceScore * 100)}%")
             }
