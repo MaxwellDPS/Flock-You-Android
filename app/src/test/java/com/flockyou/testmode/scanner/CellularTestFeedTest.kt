@@ -185,19 +185,17 @@ class CellularTestFeedTest {
             cellId = 999999, lac = 65535, mcc = 310, mnc = 260, signalStrength = -50,
             networkType = "LTE", anomalyType = CellularAnomalyType.SIGNAL_SPIKE
         )
-        CellularTestFeed(context).feed(spike, handler)
-        // A real report of the same method and level right after is not deferred by the test one
-        val live = handler.evaluateAnomaly(
-            com.flockyou.service.CellularMonitor.CellularAnomaly(
-                type = com.flockyou.service.CellularMonitor.AnomalyType.SIGNAL_SPIKE,
-                severity = ThreatLevel.MEDIUM,
-                confidence = com.flockyou.service.CellularMonitor.AnomalyConfidence.MEDIUM,
-                description = "real", technicalDetails = "", cellId = 1L, previousCellId = 2L,
-                signalStrength = -80, previousSignalStrength = -90, networkType = "LTE",
-                previousNetworkType = "LTE", mccMnc = "310-260", latitude = null, longitude = null,
-                contributingFactors = listOf("real")
-            )
-        )
+        val feed = CellularTestFeed(context)
+        val stored = feed.feed(spike, handler)
+        // The anomaly test mode just stored, raised again as a real one (new id, same method,
+        // level and monitor score): had the test detection been recorded in the live limiter,
+        // this same-severity repeat inside its window would be Deferred
+        assertTrue(stored.toString(), stored.any { it.detectionMethod == DetectionMethod.CELL_SIGNAL_ANOMALY })
+        val tested = feed.replayMonitor!!.anomalies.value.first { anomaly ->
+            anomaly.type == com.flockyou.service.CellularMonitor.AnomalyType.SIGNAL_SPIKE &&
+                anomaly.severity.severity >= ThreatLevel.MEDIUM.severity
+        }
+        val live = handler.evaluateAnomaly(tested.copy(id = "live-${tested.id}"))
         assertTrue(live.toString(), live is com.flockyou.detection.handler.CellularEvaluation.Reported)
     }
 }
