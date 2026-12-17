@@ -110,6 +110,45 @@ class GnssCrossChecksTest {
         assertEquals(State.CONSISTENT, check.assess(t).state)
     }
 
+    /** Agree at the start, then from [divergeAtMs] three comparisons a minute apart. */
+    private fun agreeThenDiverge(
+        divergeAtMs: Long,
+        gnssLat: Double,
+        networkOffsetM: Double
+    ): GnssPositionCrossCheck.Assessment {
+        val check = GnssPositionCrossCheck()
+        check.onGnssFix(gnssFix(10_000L))
+        check.onNetworkFix(networkFix(10_000L, offsetM = 20.0))
+        var t = divergeAtMs
+        for (i in 0 until 3) {
+            check.onGnssFix(gnssFix(t, lat = gnssLat))
+            check.onNetworkFix(networkFix(t, offsetM = networkOffsetM))
+            t += 30_000L
+        }
+        return check.assess(t - 30_000L)
+    }
+
+    @Test
+    fun `agreement counts only when recent and at the place of the divergence`() {
+        val sixKmNorth = 52.0 + 6_000.0 / 111_195.0
+        // Spoofer: the GNSS position walks off, the network position stays where they agreed
+        val spoof = agreeThenDiverge(70_000L, gnssLat = sixKmNorth, networkOffsetM = 20.0)
+        assertEquals(State.SUSTAINED, spoof.state)
+        assertTrue(spoof.agreedBefore)
+
+        // The same, but they last agreed an hour earlier: says nothing about now
+        val stale = agreeThenDiverge(10_000L + 3_600_000L, gnssLat = sixKmNorth, networkOffsetM = 20.0)
+        assertEquals(State.SUSTAINED, stale.state)
+        assertFalse(stale.agreedBefore)
+
+        // Agreed at home, a few minutes later at a cafe 5 km away whose access point the
+        // database still places 6 km further on: neither position is where they agreed
+        val fiveKm = 52.0 + 5_000.0 / 111_195.0
+        val cafe = agreeThenDiverge(310_000L, gnssLat = fiveKm, networkOffsetM = 11_000.0)
+        assertEquals(State.SUSTAINED, cafe.state)
+        assertFalse(cafe.agreedBefore)
+    }
+
     @Test
     fun `fixes that cannot be compared are not compared`() {
         val check = GnssPositionCrossCheck()

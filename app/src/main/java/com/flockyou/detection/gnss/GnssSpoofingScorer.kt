@@ -17,11 +17,18 @@ import com.flockyou.monitoring.GnssSatelliteMonitor.SpoofingRiskLevel
  *
  * Weights are chosen so that:
  *  - flat signal strength across the sky alone reaches [HIGH_THRESHOLD];
- *  - flat strength plus any second independent indicator reaches [CRITICAL_THRESHOLD];
+ *  - flat strength plus a second independent indicator of weight 20 or more (a position
+ *    jump, a receiver clock or GNSS time step, a sustained disagreement with the network
+ *    position, strong signals at the horizon, a second band missing, Doppler common mode,
+ *    code against carrier) reaches [CRITICAL_THRESHOLD]; flat plus only a 10-15 point
+ *    indicator (a mock location app, a missing constellation, ephemeris not yet downloaded,
+ *    a signal over the ceiling, a second flat constellation of the same transmitter) stays
+ *    HIGH, because those are either part of the same observation or common without spoofing;
  *  - no single weak indicator (a mock location app, a missing constellation, ephemeris not
- *    yet downloaded) reports anything by itself;
+ *    yet downloaded) reports anything by itself, and weak indicators together are capped at
+ *    [WEAK_INDICATORS_MAX], below [HIGH_THRESHOLD] (see [score]);
  *  - a GNSS position that keeps disagreeing with the network-derived position, after the two
- *    agreed earlier in the session, reaches [HIGH_THRESHOLD] alone
+ *    agreed recently and at the same place, reaches [HIGH_THRESHOLD] alone
  *    ([GnssPositionCrossCheck]); the same disagreement present from the first comparison
  *    (which a relocated Wi-Fi access point also produces) needs one more indicator;
  *  - the raw-measurement, dual-band and barometer cross-checks ([GnssRawConsistency],
@@ -34,6 +41,18 @@ object GnssSpoofingScorer {
     const val HIGH_THRESHOLD = 60f
     const val MEDIUM_THRESHOLD = 40f
     const val LOW_THRESHOLD = 20f
+
+    /**
+     * Most that weak indicators can add up to (MEDIUM). Under a roof or in a car near-flat
+     * strength (30), a missing second band (20) and missing constellations (10) occur together
+     * for ordinary reasons and used to add up to a HIGH spoofing alert with nothing else.
+     * Detection-lowering: a spoof that shows ONLY weak indicators is now at most MEDIUM risk
+     * (shown, not reported); any strong indicator (flat sky, position jump, clock / time step,
+     * sustained network disagreement, strong horizon signals, signals over the ceiling) is
+     * added in full on top, so a real spoof that flattens the sky or moves the position is
+     * still reported as before.
+     */
+    const val WEAK_INDICATORS_MAX = 50f
 
     const val WEIGHT_FLAT = 60f
     const val WEIGHT_NEAR_FLAT = 30f
@@ -82,7 +101,7 @@ object GnssSpoofingScorer {
         val mockProvider: Boolean = false,
         /** GNSS position against the network-derived position. */
         val networkPosition: GnssPositionCrossCheck.State = GnssPositionCrossCheck.State.NOT_ASSESSABLE,
-        /** The two positions agreed earlier in the session (only read when SUSTAINED). */
+        /** The two positions agreed shortly before at this place (only read when SUSTAINED). */
         val networkAgreedBefore: Boolean = false,
         /** Doppler changes are common to every satellite while the device is being moved. */
         val dopplerCommonMode: Boolean = false,
@@ -94,44 +113,47 @@ object GnssSpoofingScorer {
     )
 
     fun score(e: Evidence): Float {
-        var score = 0f
+        // Strong: each has no common innocent cause, or is a whole-sky observation
+        var strong = 0f
+        // Weak: each has an ordinary explanation indoors, in a vehicle or on some receivers
+        var weak = 0f
         when (e.flatness) {
             GnssCn0Flatness.Verdict.FLAT -> {
-                score += WEIGHT_FLAT
-                if (e.flatConstellations >= 2) score += WEIGHT_FLAT_EXTRA_CONSTELLATION
+                strong += WEIGHT_FLAT
+                if (e.flatConstellations >= 2) strong += WEIGHT_FLAT_EXTRA_CONSTELLATION
             }
-            GnssCn0Flatness.Verdict.NEAR_FLAT -> score += WEIGHT_NEAR_FLAT
+            GnssCn0Flatness.Verdict.NEAR_FLAT -> weak += WEIGHT_NEAR_FLAT
             else -> {}
         }
         if (e.lowElevHighSignalCount > LOW_ELEV_HIGH_SIGNAL_MIN_COUNT) {
-            score += (e.lowElevHighSignalCount * WEIGHT_LOW_ELEV_HIGH_SIGNAL_EACH)
+            strong += (e.lowElevHighSignalCount * WEIGHT_LOW_ELEV_HIGH_SIGNAL_EACH)
                 .coerceAtMost(WEIGHT_LOW_ELEV_HIGH_SIGNAL_MAX)
         }
-        if (e.overCeilingCount > 0) score += WEIGHT_OVER_CEILING
-        if (e.recentPositionJump) score += WEIGHT_POSITION_JUMP
-        if (e.recentGnssTimeStep) score += WEIGHT_GNSS_TIME_STEP
-        else if (e.recentClockStep) score += WEIGHT_CLOCK_STEP
-        if (e.agcDropWithHealthyFix) score += WEIGHT_AGC_DROP_HEALTHY_FIX
-        if (e.noEphemeris) score += WEIGHT_NO_EPHEMERIS
-        if (e.missingExpectedConstellations) score += WEIGHT_MISSING_CONSTELLATIONS
-        if (e.mockProvider) score += WEIGHT_MOCK_PROVIDER
-        score += when (e.networkPosition) {
+        if (e.overCeilingCount > 0) strong += WEIGHT_OVER_CEILING
+        if (e.recentPositionJump) strong += WEIGHT_POSITION_JUMP
+        if (e.recentGnssTimeStep) strong += WEIGHT_GNSS_TIME_STEP
+        else if (e.recentClockStep) strong += WEIGHT_CLOCK_STEP
+        if (e.agcDropWithHealthyFix) weak += WEIGHT_AGC_DROP_HEALTHY_FIX
+        if (e.noEphemeris) weak += WEIGHT_NO_EPHEMERIS
+        if (e.missingExpectedConstellations) weak += WEIGHT_MISSING_CONSTELLATIONS
+        if (e.mockProvider) weak += WEIGHT_MOCK_PROVIDER
+        when (e.networkPosition) {
             GnssPositionCrossCheck.State.SUSTAINED ->
-                if (e.networkAgreedBefore) WEIGHT_NETWORK_SUSTAINED_AFTER_AGREEMENT else WEIGHT_NETWORK_SUSTAINED
-            GnssPositionCrossCheck.State.DIVERGENT -> WEIGHT_NETWORK_DIVERGENT_ONCE
+                strong += if (e.networkAgreedBefore) WEIGHT_NETWORK_SUSTAINED_AFTER_AGREEMENT else WEIGHT_NETWORK_SUSTAINED
+            GnssPositionCrossCheck.State.DIVERGENT -> weak += WEIGHT_NETWORK_DIVERGENT_ONCE
             GnssPositionCrossCheck.State.CONSISTENT,
-            GnssPositionCrossCheck.State.NOT_ASSESSABLE -> 0f
+            GnssPositionCrossCheck.State.NOT_ASSESSABLE -> {}
         }
-        if (e.dopplerCommonMode) score += WEIGHT_DOPPLER_COMMON_MODE
-        if (e.codeCarrierMismatch) score += WEIGHT_CODE_CARRIER_MISMATCH
-        score += when (e.dualBand) {
-            GnssDualBandCheck.Verdict.SECOND_BAND_MISSING -> WEIGHT_SECOND_BAND_MISSING
-            GnssDualBandCheck.Verdict.BAND_GAP_SHIFT -> WEIGHT_BAND_GAP_SHIFT
+        if (e.dopplerCommonMode) weak += WEIGHT_DOPPLER_COMMON_MODE
+        if (e.codeCarrierMismatch) weak += WEIGHT_CODE_CARRIER_MISMATCH
+        when (e.dualBand) {
+            GnssDualBandCheck.Verdict.SECOND_BAND_MISSING -> weak += WEIGHT_SECOND_BAND_MISSING
+            GnssDualBandCheck.Verdict.BAND_GAP_SHIFT -> weak += WEIGHT_BAND_GAP_SHIFT
             GnssDualBandCheck.Verdict.CONSISTENT,
-            GnssDualBandCheck.Verdict.NOT_ASSESSABLE -> 0f
+            GnssDualBandCheck.Verdict.NOT_ASSESSABLE -> {}
         }
-        if (e.altitudeMismatch) score += WEIGHT_ALTITUDE_MISMATCH
-        return score.coerceIn(0f, 100f)
+        if (e.altitudeMismatch) weak += WEIGHT_ALTITUDE_MISMATCH
+        return (strong + weak.coerceAtMost(WEAK_INDICATORS_MAX)).coerceIn(0f, 100f)
     }
 
     /**

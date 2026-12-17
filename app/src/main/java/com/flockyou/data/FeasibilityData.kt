@@ -237,7 +237,8 @@ object FeasibilityData {
         // GNSS feasibility is the same across all modes - hardware limitation
         return ProtocolFeasibility(
             level = FeasibilityLevel.DEGRADED,
-            summary = "C/N0 analysis available but high false positive rate in urban environments. Disabled by default",
+            summary = "C/N0 analysis available but high false positive rate in urban environments. Disabled by default. " +
+                "While on, it keeps the GPS receiver running (a fix every few seconds), which costs battery",
             whatWorks = listOf(
                 "C/N0 signal quality analysis",
                 "Multi-constellation cross-validation",

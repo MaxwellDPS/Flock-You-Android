@@ -29,7 +29,16 @@ import kotlin.math.sqrt
  *    agree by chance;
  *  - signals are compared within one frequency band (L1 and L5 differ systematically by
  *    several dB), both pooled and per constellation, because an L1-only or GPS-only spoofer
- *    leaves the other signals real.
+ *    leaves the other signals real. A per-constellation group alone needs more signals than
+ *    the pooled sky before it can say FLAT (see [assess] and [MIN_SATELLITES_SINGLE_GROUP]).
+ *
+ * Detection-lowering (false alarms under roofs and in cars): a small single-constellation
+ * group that is flat while the rest of the sky is not is now NEAR_FLAT (weak) instead of
+ * FLAT (HIGH alone). A spoofer of one constellation with fewer than ten of its satellites in
+ * view, next to real signals of the others, is therefore no longer reported by flatness
+ * alone; it still adds to the score, and the position, clock and raw-measurement checks it
+ * cannot avoid can carry it to a report. A spoofer of the whole sky, or of most
+ * constellations, is unaffected.
  *
  * Uniformly WEAK signals (mean below [MIN_MEAN_CN0_DBHZ]) are what a building does to every
  * signal, and a spoofer has to out-power the real signals to capture the receiver, so that
@@ -40,6 +49,12 @@ object GnssCn0Flatness {
 
     const val MIN_SATELLITES = 6
     const val MIN_ELEVATION_SPAN_DEG = 30.0
+
+    /**
+     * Signals one constellation-and-band group needs before its own FLAT verdict counts
+     * while the other groups disagree (see [assess]).
+     */
+    const val MIN_SATELLITES_SINGLE_GROUP = 10
 
     /** Standard deviation (dB) at or below which the signals are "flat". */
     const val FLAT_STDDEV_DB = 1.5
@@ -95,15 +110,31 @@ object GnssCn0Flatness {
     fun assess(samples: List<Sample>): Result {
         if (samples.size < MIN_SATELLITES) return NOT_ASSESSABLE
 
+        // The whole tracked sky of each band: every verdict counts
         val pooled = samples.groupBy { it.band }.map { (band, s) -> assessGroup(band, s) }
+
+        // Per constellation and band. Under a roof or in a car the strength-versus-elevation
+        // pattern is scrambled; with a true spread of 2.5 dB a group of six comes out at or
+        // under 1.5 dB in roughly one frame in six, and several such groups are tested per
+        // frame. A single transmitter flattens every signal it produces, not one small group,
+        // so a per-constellation FLAT only counts as FLAT when most assessable groups agree,
+        // or when the group alone is large ([MIN_SATELLITES_SINGLE_GROUP]; same spread, ten
+        // signals: about one frame in sixteen, and the report gate then needs an unbroken run
+        // of frames). Otherwise it is NEAR_FLAT, which scores as a weak indicator only. A
+        // per-constellation NEAR_FLAT is not a verdict at all: with six signals it is what a
+        // scrambled sky shows most of the time.
         val perConstellation = samples.groupBy { it.constellation to it.band }
-            .map { (key, s) -> assessGroup("${key.first} ${key.second}", s) }
+            .map { (key, s) -> key.first to assessGroup("${key.first} ${key.second}", s) }
+        val assessable = perConstellation.filter { it.second.verdict != Verdict.NOT_ASSESSABLE }
+        val flatGroups = perConstellation.filter { it.second.verdict == Verdict.FLAT }
+        // Strictly more than half: with two groups one flat by chance is not "most"
+        val mostAgree = assessable.size >= 2 && flatGroups.size * 2 > assessable.size
+        val fromConstellations = flatGroups.map { (_, r) ->
+            if (mostAgree || r.satellites >= MIN_SATELLITES_SINGLE_GROUP) r else r.copy(verdict = Verdict.NEAR_FLAT)
+        }
+        val flatConstellations = flatGroups.map { it.first }.toSet()
 
-        val flatConstellations = samples.groupBy { it.constellation to it.band }
-            .filter { (key, s) -> assessGroup("${key.first} ${key.second}", s).verdict == Verdict.FLAT }
-            .keys.map { it.first }.toSet()
-
-        val best = (pooled + perConstellation).maxWithOrNull(
+        val best = (pooled + fromConstellations).maxWithOrNull(
             compareBy<Result> { rank(it.verdict) }.thenBy { it.satellites }
         ) ?: return NOT_ASSESSABLE
         return best.copy(flatConstellations = flatConstellations)

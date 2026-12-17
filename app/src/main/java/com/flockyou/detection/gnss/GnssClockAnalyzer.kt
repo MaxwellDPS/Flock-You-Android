@@ -75,7 +75,11 @@ class GnssClockAnalyzer {
      * @param fullBiasNanos GnssClock.fullBiasNanos
      * @param biasNanos GnssClock.biasNanos, 0 when absent
      * @param discontinuityCount GnssClock.hardwareClockDiscontinuityCount
-     * @param elapsedRealtimeNanos monotonic time of the sample
+     * @param elapsedRealtimeNanos monotonic time of the sample as the GNSS hardware stamped it
+     *        (GnssClock.elapsedRealtimeNanos, API 29+), or null when the receiver does not
+     *        provide one. Check B is then skipped: the time the callback arrived is not a
+     *        substitute, because delivery can be delayed by more than the 250 ms threshold
+     *        (for example after the processor wakes), which read as a GNSS time step.
      * @param hasFix whether a position fix is held (gates check B)
      * @param nowMs monotonic milliseconds, for the step history
      * @return steps found in this sample (empty in the normal case)
@@ -85,7 +89,7 @@ class GnssClockAnalyzer {
         fullBiasNanos: Long,
         biasNanos: Double,
         discontinuityCount: Int?,
-        elapsedRealtimeNanos: Long,
+        elapsedRealtimeNanos: Long?,
         hasFix: Boolean,
         nowMs: Long
     ): List<Step> {
@@ -125,7 +129,10 @@ class GnssClockAnalyzer {
         if (discontinuityCount != null) lastDiscontinuity = discontinuityCount
 
         // ---- B: GNSS time against the monotonic clock ----
-        if (hasFix) {
+        if (elapsedRealtimeNanos == null) {
+            lastOffsetNs = null
+            lastOffsetElapsedNs = null
+        } else if (hasFix) {
             // fullBiasNanos carries the large part exactly; biasNanos is below 1 ns
             val offset = timeNanos - fullBiasNanos - elapsedRealtimeNanos
             val prevOffset = lastOffsetNs

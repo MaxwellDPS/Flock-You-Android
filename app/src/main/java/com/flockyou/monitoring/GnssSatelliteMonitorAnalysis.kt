@@ -38,12 +38,6 @@ import java.util.Locale
 
 // Frame and fix analysis of GnssSatelliteMonitor: interference episodes, spoofing evidence and anomaly reporting.
 
-/** How far back GNSS speed is looked at to decide whether the device was moving at an onset. */
-private const val SPEED_BEFORE_ONSET_WINDOW_MS = 45_000L
-
-/** Accelerometer stillness must predate an onset by this much to count as "not moving". */
-private const val STILL_BEFORE_ONSET_MS = 15_000L
-
 /**
  * An episode opens once every frame of the recent window shows the loss, i.e. at least
  * RECENT_WINDOW_MS after the signals went, and an AGC sample counts as fresh for
@@ -107,7 +101,9 @@ internal fun GnssSatelliteMonitor.processSatelliteFrame(
             strongCn0DbHz = GnssSignalTimeline.strongCn0(cn0Values),
             constellations = byConstellation.mapValues { (_, sats) ->
                 GnssSignalTimeline.ConstellationState(sats.size, sats.map { it.cn0DbHz.toDouble() }.average())
-            }
+            },
+            // Keeps a slowly ramping jammer out of the C/N0 baseline (GnssSignalTimeline)
+            agcDepressed = (agcTracker.evidence(nowMs).maxDropDb ?: 0.0) >= GnssSignalLossClassifier.AGC_JAMMING_DROP_DB
         )
         timeline.add(frame)
 
@@ -243,7 +239,22 @@ private fun GnssSatelliteMonitor.updateInterferenceEpisode(
 ): InterferenceState? {
     var current = episode
     if (current == null) {
-        val change = timeline.assessChange(nowMs, minSatellitesForFix, jammingMinSignalDropDb)
+        var change = timeline.assessChange(nowMs, minSatellitesForFix, jammingMinSignalDropDb)
+        var agcOpened = false
+        if (change.kind == GnssSignalTimeline.ChangeKind.NONE &&
+            jammingMinSignalDropDb > GnssSignalLossClassifier.AGC_CORROBORATED_MIN_DROP_DB &&
+            (agcTracker.evidence(nowMs).maxDropDb ?: 0.0) >= GnssSignalLossClassifier.AGC_JAMMING_DROP_DB
+        ) {
+            // Receiver gain fell and signals weakened together: direct interference evidence
+            // even when the C/N0 fall is below the collapse threshold
+            val moderate = timeline.assessChange(
+                nowMs, minSatellitesForFix, GnssSignalLossClassifier.AGC_CORROBORATED_MIN_DROP_DB
+            )
+            if (moderate.kind != GnssSignalTimeline.ChangeKind.NONE) {
+                change = moderate
+                agcOpened = true
+            }
+        }
         if (change.kind == GnssSignalTimeline.ChangeKind.NONE) return null
         current = InterferenceEpisode(
             id = nowMs,
@@ -253,7 +264,8 @@ private fun GnssSatelliteMonitor.updateInterferenceEpisode(
             onsetMs = nowMs,
             baselineStrongCn0 = change.baselineStrongCn0,
             signalDropDb = change.dropDb,
-            stationaryAtOnset = stationaryBefore(nowMs)
+            stationaryAtOnset = stationaryBefore(nowMs),
+            agcOpened = agcOpened
         )
         episode = current
         addTimelineEvent(
@@ -263,14 +275,23 @@ private fun GnssSatelliteMonitor.updateInterferenceEpisode(
         )
     } else {
         val lost = frame.tracked < minSatellitesForFix
-        val weak = frame.strongCn0DbHz <= current.baselineStrongCn0 - jammingMinSignalDropDb / 2
+        val openedAt = if (current.agcOpened) GnssSignalLossClassifier.AGC_CORROBORATED_MIN_DROP_DB else jammingMinSignalDropDb
+        val weak = frame.strongCn0DbHz <= current.baselineStrongCn0 - openedAt / 2
+        // An episode opened by the gain fall lasts while the gain stays down
+        val gainStillDown = current.agcOpened && frame.agcDepressed
         when {
             lost -> current.kind = GnssSignalLossClassifier.Kind.TOTAL_LOSS
-            weak -> current.kind = GnssSignalLossClassifier.Kind.PARTIAL_COLLAPSE
+            weak || gainStillDown -> current.kind = GnssSignalLossClassifier.Kind.PARTIAL_COLLAPSE
             else -> {
                 episode = null
                 return null
             }
+        }
+        // An episode opened below the collapse threshold is graded on how far it has fallen
+        // since (median of the recent frames against the baseline held under the gain drop)
+        if (current.agcOpened && !lost) {
+            val deeper = timeline.assessChange(nowMs, minSatellitesForFix, 0.0).dropDb
+            if (deeper > current.signalDropDb) current.signalDropDb = deeper
         }
     }
 
@@ -295,6 +316,15 @@ private fun GnssSatelliteMonitor.updateInterferenceEpisode(
     } else current.postOnsetAgcDropDb
     val awaitingAgc = drop != null && agcDropForGrading == null
 
+    // Motion through the loss: a device carried or driven in is not "stationary"
+    if (!current.movedDuringLoss && GnssSignalLossClassifier.movedDuringLoss(
+            accelerometerReporting = stillness.isReporting(nowMs),
+            stillSinceMs = stillness.stillSinceMs(nowMs),
+            onsetMs = current.onsetMs - GnssSignalTimeline.RECENT_WINDOW_MS
+        )
+    ) current.movedDuringLoss = true
+    val stationary = if (current.movedDuringLoss) false else current.stationaryAtOnset
+
     val assessment = GnssSignalLossClassifier.assess(
         GnssSignalLossClassifier.Evidence(
             kind = current.kind,
@@ -302,27 +332,31 @@ private fun GnssSatelliteMonitor.updateInterferenceEpisode(
             signalDropDb = current.signalDropDb,
             agcDropDb = agcDropForGrading,
             agcResponsive = current.agcResponsive,
-            stationaryAtOnset = current.stationaryAtOnset
+            stationaryAtOnset = stationary,
+            belowCollapseThreshold = current.agcOpened && current.signalDropDb < jammingMinSignalDropDb
         )
     )
     return InterferenceState(current, assessment, agcDropForGrading, awaitingAgc)
 }
 
 /**
- * Whether the device was not moving just before [nowMs]: from the receiver's own speed when
- * enough recent fixes carry it, otherwise from the accelerometer; null when neither knows.
+ * Whether the device was not moving when the signals went (episode opening at [nowMs]): from
+ * the receiver's speed in the last few fixes, otherwise from the accelerometer; null when
+ * neither knows. See [GnssSignalLossClassifier.stationaryAtOnset].
  */
-private fun GnssSatelliteMonitor.stationaryBefore(nowMs: Long): Boolean? {
-    val speed = jumpDetector.medianSpeedBefore(nowMs, SPEED_BEFORE_ONSET_WINDOW_MS)
-    if (speed != null) return speed < GnssSignalLossClassifier.STATIONARY_MAX_SPEED_MPS
-    val stillSince = stillness.stillSinceMs(nowMs) ?: return null
-    return if (nowMs - stillSince >= STILL_BEFORE_ONSET_MS) true else null
-}
+private fun GnssSatelliteMonitor.stationaryBefore(nowMs: Long): Boolean? =
+    GnssSignalLossClassifier.stationaryAtOnset(
+        recentSpeedsMps = jumpDetector.recentSpeeds(
+            nowMs, GnssSignalLossClassifier.ONSET_SPEED_LOOKBACK_MS, GnssSignalLossClassifier.ONSET_SPEED_FIXES
+        ),
+        stillSinceMs = stillness.stillSinceMs(nowMs),
+        onsetMs = nowMs
+    )
 
 /**
  * Publish the reported interference episode while it lasts (see
  * [GnssSatelliteMonitor.interferenceEpisode]): on the first report, when a later report
- * replaces it (escalation), and then every EPISODE_KEEPALIVE_MS. Call under the lock.
+ * changes its type, and then every EPISODE_KEEPALIVE_MS. Call under the lock.
  */
 private fun GnssSatelliteMonitor.publishInterferenceEpisode(nowMs: Long) {
     val ep = episode
@@ -334,7 +368,7 @@ private fun GnssSatelliteMonitor.publishInterferenceEpisode(nowMs: Long) {
     }
     val published = _interferenceEpisode.value
     val wallNow = System.currentTimeMillis()
-    if (published != null && published.anomalyId == anomalyId &&
+    if (published != null && published.anomalyId == anomalyId && published.type == type &&
         wallNow - published.lastSeenAt in 0 until GnssSatelliteMonitor.EPISODE_KEEPALIVE_MS
     ) return
     _interferenceEpisode.value = GnssSatelliteMonitor.InterferenceEpisodeInfo(
@@ -526,6 +560,9 @@ private fun GnssSatelliteMonitor.runAnomalyDetection(
         )
     }
 
+    // A frame without the condition breaks the run the gate counts (GnssReportGate.SUSTAINED_TYPES)
+    if (!reportSpoofing) reportGate.miss(GnssAnomalyType.SPOOFING_DETECTED)
+
     // ---- Independent cross-checks (listed in the spoofing report when that goes out) ----
     if (!reportSpoofing) reportCrossChecks(spoofing.crossChecks, { analysis }, affected, nowMs)
 
@@ -577,6 +614,7 @@ private fun GnssSatelliteMonitor.runAnomalyDetection(
             GnssCn0Flatness.Verdict.NEAR_FLAT -> spoofing.score >= GnssSpoofingScorer.MEDIUM_THRESHOLD
             else -> false
         }
+        if (!reportUniformity) reportGate.miss(GnssAnomalyType.SIGNAL_UNIFORMITY)
         if (reportUniformity) {
             val isFlat = flat.verdict == GnssCn0Flatness.Verdict.FLAT
             val context = if (isFlat) {
@@ -747,7 +785,13 @@ internal fun GnssSatelliteMonitor.reportAnomaly(
     }
     if (!reportGate.allow(type, severity, nowMs, episodeId)) return
 
+    // Every report of one interference episode belongs to the row of its first report
+    val current = episode
+    val inEpisode = episodeId != null && current != null && current.id == episodeId
+    val rowKey = if (inEpisode) current?.reportedAnomalyId else null
+
     val anomaly = GnssAnomaly(
+        rowKey = rowKey,
         type = type,
         severity = severity,
         confidence = confidence,
@@ -760,12 +804,13 @@ internal fun GnssSatelliteMonitor.reportAnomaly(
         analysis = analysis
     )
 
-    val current = episode
-    if (episodeId != null && current != null && current.id == episodeId) {
-        current.reportedAnomalyId = anomaly.id
+    if (inEpisode && current != null) {
+        if (current.reportedAnomalyId == null) current.reportedAnomalyId = anomaly.id
         current.reportedType = type
     }
 
+    // An escalation replaces the episode's earlier report in the list (one entry, one row)
+    if (rowKey != null) detectedAnomalies.removeAll { it.storedRowKey == rowKey }
     detectedAnomalies.add(0, anomaly)
     if (detectedAnomalies.size > HISTORY_SIZE) {
         detectedAnomalies.removeAt(detectedAnomalies.size - 1)

@@ -627,6 +627,7 @@ class ScanningService : Service() {
                         // Fleet-router positions and the rate limit of the WiFi signature handler
                         wifiDetectionHandler.clearHistory()
                         SubGhzIdentityMemory.ledger.clear() // places of sub-GHz transmitters
+                        clearGnssMemory() // GNSS anomalies, events and fix buffers carry positions
                         com.flockyou.surface.SurfaceUpdater.onHistoryCleared(applicationContext)
                         broadcastLastDetection()
                         broadcastStateToClients()

@@ -14,15 +14,20 @@ import com.flockyou.monitoring.GnssSatelliteMonitor.GnssAnomalyType
  *
  *  - **Receiver gain (AGC) fell** in some band (see [GnssAgcTracker]): strong in-band power
  *    arrived. Total loss -> CRITICAL, partial collapse -> HIGH.
- *  - **The device was not moving when the signals went** (GNSS speed before the onset near
- *    zero, see [Evidence.stationaryAtOnset]): a structure cannot appear around a device that
- *    stays where it is. Total loss -> HIGH once it has lasted [STATIONARY_CONFIRM_MS],
- *    partial collapse -> MEDIUM. Closing a garage door or a lift door on a stationary phone
- *    produces the same picture, so this evidence does not reach CRITICAL.
+ *  - **The device was not moving when the signals went** (see [stationaryAtOnset] and
+ *    [movedDuringLoss]): a structure cannot appear around a device that stays where it is.
+ *    Total loss -> HIGH once it has lasted [STATIONARY_CONFIRM_MS], partial collapse ->
+ *    MEDIUM. Closing a garage door or a lift door on a stationary phone produces the same
+ *    picture, so this evidence does not reach CRITICAL.
+ *
+ * A loss with neither kind of evidence is a SUDDEN_SIGNAL_LOSS (stored as GNSS_SIGNAL_LOSS),
+ * not JAMMING_DETECTED: the stored method has to say what was measured, and the cross-detector
+ * rule (ai/correlation/BroadbandJammingRule.kt) treats GNSS_JAMMING as direct jamming evidence
+ * and GNSS_SIGNAL_LOSS as supporting only. Its level is unchanged (MEDIUM for a total loss).
  *
  * Counter-evidence demotes: when a responsive AGC is being reported and it did NOT fall, the
  * power reaching the antenna did not rise, which is obstruction. A total loss is then a LOW
- * "signal loss" (not "jamming") and a partial collapse is not reported at all.
+ * "signal loss" (not "jamming"), and so is a partial collapse.
  *
  * Detection-lowering changes against the previous classifier, and why real jamming stays
  * visible:
@@ -35,6 +40,12 @@ import com.flockyou.monitoring.GnssSatelliteMonitor.GnssAnomalyType
  *     is now LOW signal loss. A jammer strong enough to remove every signal raises in-band
  *     power by tens of dB, which a responsive AGC cannot fail to show; a receiver whose AGC
  *     value never moves is treated as having no AGC, not as counter-evidence.
+ *  3. A loss with no AGC and no stationary evidence is stored as a signal loss instead of
+ *     jamming, at the same MEDIUM level. Nothing measured says "jamming"; the row is still
+ *     stored and shown, it simply stops counting as a jamming band in the cross-detector
+ *     rule, where an underground car park next to a 2G fallback produced a HIGH finding.
+ *     A jammer is still graded jamming by the AGC fall it causes, or by the device being
+ *     still.
  */
 object GnssSignalLossClassifier {
 
@@ -50,6 +61,22 @@ object GnssSignalLossClassifier {
     /** GNSS speed (m/s) below which the device counts as not moving. */
     const val STATIONARY_MAX_SPEED_MPS = 0.5
 
+    /**
+     * A C/N0 fall this large (dB) together with an AGC fall of [AGC_JAMMING_DROP_DB] opens an
+     * interference episode even below the user's collapse threshold: the two measurements
+     * agree that in-band power rose, which an obstruction cannot do.
+     */
+    const val AGC_CORROBORATED_MIN_DROP_DB = 5.0
+
+    /** Fixes before the onset looked at for motion: those of this window before the episode opened. */
+    const val ONSET_SPEED_LOOKBACK_MS = 12_000L
+
+    /** The most recent fixes (with speed) of that window that are used. */
+    const val ONSET_SPEED_FIXES = 3
+
+    /** Accelerometer stillness must predate the onset by this much to count as "not moving". */
+    const val STILL_BEFORE_ONSET_MS = 15_000L
+
     /** Longer than a tunnel, lift or garage ramp; only used in the wording. */
     const val STRUCTURE_ENTRY_WINDOW_MS = 180_000L
 
@@ -59,8 +86,10 @@ object GnssSignalLossClassifier {
      * @param agcDropDb largest AGC fall below baseline, latched over the episode; null when
      *        the device reports no usable AGC
      * @param agcResponsive whether the AGC has shown that its level can move
-     * @param stationaryAtOnset true / false when GNSS speed before the onset is known, null
-     *        when it is not
+     * @param stationaryAtOnset true / false when the motion around the onset is known (see
+     *        [stationaryAtOnset], false as well once [movedDuringLoss]), null when it is not
+     * @param belowCollapseThreshold the episode was opened by an AGC fall with a C/N0 fall
+     *        smaller than the user's collapse threshold (see [AGC_CORROBORATED_MIN_DROP_DB])
      */
     data class Evidence(
         val kind: Kind,
@@ -68,11 +97,44 @@ object GnssSignalLossClassifier {
         val signalDropDb: Double,
         val agcDropDb: Double?,
         val agcResponsive: Boolean,
-        val stationaryAtOnset: Boolean?
+        val stationaryAtOnset: Boolean?,
+        val belowCollapseThreshold: Boolean = false
     )
 
+    /**
+     * Whether the device was standing still when the signals went.
+     *
+     * Only the motion immediately before the onset counts: [recentSpeedsMps] are the speeds of
+     * the last [ONSET_SPEED_FIXES] fixes of the [ONSET_SPEED_LOOKBACK_MS] before the episode
+     * opened (oldest first). All of them must be below [STATIONARY_MAX_SPEED_MPS]. A median
+     * over 45 s used to read "waited 30 s at a car park barrier, then drove in" as stationary
+     * and graded the loss HIGH jamming. Without at least two such fixes, accelerometer
+     * stillness of [STILL_BEFORE_ONSET_MS] before [onsetMs] counts; otherwise unknown.
+     *
+     * @param stillSinceMs accelerometer stillness start, null when moving or no data
+     */
+    fun stationaryAtOnset(recentSpeedsMps: List<Double>, stillSinceMs: Long?, onsetMs: Long): Boolean? {
+        if (recentSpeedsMps.size >= 2) return recentSpeedsMps.all { it < STATIONARY_MAX_SPEED_MPS }
+        if (stillSinceMs != null && onsetMs - stillSinceMs >= STILL_BEFORE_ONSET_MS) return true
+        return null
+    }
+
+    /**
+     * True when the accelerometer, while delivering data, shows the device moving at some
+     * point after [onsetMs] (it is not at rest now, or its rest began after the onset). A
+     * device carried or driven into a structure is moving through the loss; one that is not
+     * delivering accelerometer data is not judged.
+     *
+     * Detection-lowering: a phone held in the hand (never "at rest" to the accelerometer)
+     * no longer gets the HIGH "was not moving" grading from GNSS speed alone. That grading is
+     * a claim that nothing moved; a moving accelerometer contradicts it. The loss is still
+     * reported (MEDIUM), and a receiver-gain fall still makes it CRITICAL jamming.
+     */
+    fun movedDuringLoss(accelerometerReporting: Boolean, stillSinceMs: Long?, onsetMs: Long): Boolean =
+        accelerometerReporting && (stillSinceMs == null || stillSinceMs > onsetMs)
+
     data class Assessment(
-        /** JAMMING_DETECTED, SUDDEN_SIGNAL_LOSS, or null when nothing should be reported. */
+        /** JAMMING_DETECTED or SUDDEN_SIGNAL_LOSS; null when nothing should be reported. */
         val type: GnssAnomalyType?,
         val confidence: AnomalyConfidence,
         val agcEvidence: Boolean,
@@ -111,8 +173,14 @@ object GnssSignalLossClassifier {
                     "Probable GNSS jamming: all signals were lost while the device " +
                         "was not moving, so no structure came between it and the sky"
                 )
-                else -> Triple(
+                stationary -> Triple(
                     GnssAnomalyType.JAMMING_DETECTED,
+                    AnomalyConfidence.MEDIUM,
+                    "Possible GNSS jamming: all signals were lost while the device was not moving"
+                )
+                // No interference evidence: a signal loss, at the level it always had
+                else -> Triple(
+                    GnssAnomalyType.SUDDEN_SIGNAL_LOSS,
                     AnomalyConfidence.MEDIUM,
                     if (e.durationMs >= STRUCTURE_ENTRY_WINDOW_MS) {
                         "GNSS signals lost for ${String.format(java.util.Locale.US, "%.1f", minutes)} min - " +
@@ -124,16 +192,26 @@ object GnssSignalLossClassifier {
                 )
             }
             Kind.PARTIAL_COLLAPSE -> when {
+                agcEvidence && e.belowCollapseThreshold -> Triple(
+                    GnssAnomalyType.JAMMING_DETECTED,
+                    AnomalyConfidence.MEDIUM,
+                    "Possible GNSS interference: receiver gain fell $agcText dB while signal " +
+                        "strength fell $dropText dB (in-band power rose)"
+                )
                 agcEvidence -> Triple(
                     GnssAnomalyType.JAMMING_DETECTED,
                     AnomalyConfidence.HIGH,
                     "GNSS interference: signal strength fell $dropText dB and receiver " +
                         "gain fell $agcText dB while satellites were still tracked (partial jamming)"
                 )
+                // Reported (LOW) rather than dropped: a jammer that lowers C/N0 by this much
+                // raises the noise power at the antenna by about as much, which a responsive
+                // AGC shows, so this is almost certainly obstruction; but the row costs nothing
+                // and keeps the episode visible if the AGC reading is wrong.
                 agcCounter -> Triple(
-                    null,
+                    GnssAnomalyType.SUDDEN_SIGNAL_LOSS,
                     AnomalyConfidence.LOW,
-                    "Signal strength fell $dropText dB with receiver gain unchanged - obstruction"
+                    "Signal strength fell $dropText dB with receiver gain unchanged - most likely obstruction"
                 )
                 stationary -> Triple(
                     GnssAnomalyType.JAMMING_DETECTED,
@@ -168,7 +246,7 @@ object GnssSignalLossClassifier {
                 else -> add("Receiver gain (AGC) not available from this device right now - cannot tell blocking from jamming by gain")
             }
             when (e.stationaryAtOnset) {
-                true -> add("Device was not moving when the signals went (GNSS speed near zero, or accelerometer at rest, before the loss)")
+                true -> add("Device was not moving when the signals went (GNSS speed near zero in the last seconds, or accelerometer at rest) and has not moved since")
                 false -> add("Device was moving when the signals went - entering a structure is a likely cause")
                 null -> add("Movement before the loss unknown")
             }

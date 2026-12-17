@@ -29,8 +29,13 @@ import kotlin.math.min
  *    network fix does this, so it is weak evidence.
  *  - [State.SUSTAINED]: at least [SUSTAINED_MIN_COMPARISONS] consecutive network fixes over at
  *    least [SUSTAINED_MIN_MS] all diverge. [Assessment.agreedBefore] tells whether the two
- *    positions agreed earlier in this session: if they did, the place itself is not the
- *    explanation.
+ *    positions agreed shortly before ([AGREEMENT_MAX_AGE_MS] before the divergence began) at
+ *    the place where the divergence is seen (the agreed position is within
+ *    [AGREEMENT_MAX_DISTANCE_M] of the current GNSS or the current network position, i.e.
+ *    one of the two has not moved since): if they did, the place itself is not the
+ *    explanation. Agreeing hours earlier, or somewhere neither position is now, says nothing
+ *    about this place: the session-wide flag it replaces made a relocated access point at a
+ *    café count as "after agreement" because the two had agreed at home in the morning.
  *
  * Known innocent cause: the network position is looked up from a database of access-point
  * and cell locations. An access point that was moved (a router taken to a new home, a
@@ -67,6 +72,15 @@ class GnssPositionCrossCheck {
         /** A comparison older than this says nothing about the present. */
         const val RESULT_FRESH_MS = 180_000L
 
+        /** An agreement older than this, at the start of the divergence, does not count. */
+        const val AGREEMENT_MAX_AGE_MS = 10 * 60_000L
+
+        /**
+         * Largest distance between the network positions of the agreement and of the latest
+         * divergent comparison for the agreement to be "at the same place".
+         */
+        const val AGREEMENT_MAX_DISTANCE_M = 1_000.0
+
         /** How long a GNSS fix is kept for pairing. */
         const val GNSS_HISTORY_MS = 60_000L
     }
@@ -91,7 +105,13 @@ class GnssPositionCrossCheck {
         val gnssAccuracyM: Double,
         val networkAccuracyM: Double,
         val pairGapMs: Long,
-        val divergent: Boolean
+        val divergent: Boolean,
+        /** The network fix of the comparison (the position that does not depend on GNSS). */
+        val networkLatitude: Double = 0.0,
+        val networkLongitude: Double = 0.0,
+        /** The GNSS fix of the comparison. */
+        val gnssLatitude: Double = 0.0,
+        val gnssLongitude: Double = 0.0
     ) {
         val excessM: Double get() = distanceM - allowanceM
     }
@@ -104,7 +124,11 @@ class GnssPositionCrossCheck {
         val divergentComparisons: Int,
         /** Time from the first to the latest comparison of the divergent run. */
         val divergentForMs: Long,
-        /** The two positions agreed at least once earlier in this session. */
+        /**
+         * When divergent: the two positions agreed recently and at the place of the divergence
+         * (see [AGREEMENT_MAX_AGE_MS], [AGREEMENT_MAX_DISTANCE_M]). True when they agree now,
+         * false when nothing is assessed.
+         */
         val agreedBefore: Boolean
     )
 
@@ -116,7 +140,8 @@ class GnssPositionCrossCheck {
     private var latest: Comparison? = null
     private var divergentRunStartMs: Long? = null
     private var divergentRunCount = 0
-    private var everAgreed = false
+    /** The latest agreeing comparison. */
+    private var lastAgreement: Comparison? = null
 
     fun onGnssFix(fix: Fix) {
         gnssFixes.addLast(fix)
@@ -159,7 +184,11 @@ class GnssPositionCrossCheck {
             gnssAccuracyM = gnssAccuracy,
             networkAccuracyM = networkAccuracy,
             pairGapMs = gap,
-            divergent = distance - allowance >= minDivergenceM
+            divergent = distance - allowance >= minDivergenceM,
+            networkLatitude = fix.latitude,
+            networkLongitude = fix.longitude,
+            gnssLatitude = gnss.latitude,
+            gnssLongitude = gnss.longitude
         )
         latest = comparison
         if (comparison.divergent) {
@@ -168,17 +197,32 @@ class GnssPositionCrossCheck {
         } else {
             divergentRunStartMs = null
             divergentRunCount = 0
-            everAgreed = true
+            lastAgreement = comparison
         }
         return comparison
+    }
+
+    /** Whether the latest agreement was recent and local relative to the divergent run. */
+    private fun agreedRecentlyHere(last: Comparison): Boolean {
+        val agreement = lastAgreement ?: return false
+        val runStart = divergentRunStartMs ?: return false
+        if (runStart - agreement.timeMs !in 0..AGREEMENT_MAX_AGE_MS) return false
+        // When they agreed the two positions were one place; take the network one
+        val toNetwork = GnssPositionJumpDetector.haversineMeters(
+            agreement.networkLatitude, agreement.networkLongitude, last.networkLatitude, last.networkLongitude
+        )
+        val toGnss = GnssPositionJumpDetector.haversineMeters(
+            agreement.networkLatitude, agreement.networkLongitude, last.gnssLatitude, last.gnssLongitude
+        )
+        return minOf(toNetwork, toGnss) <= AGREEMENT_MAX_DISTANCE_M
     }
 
     fun assess(nowMs: Long): Assessment {
         val last = latest
         if (last == null || nowMs - last.timeMs > RESULT_FRESH_MS || nowMs < last.timeMs - MAX_PAIR_GAP_MS) {
-            return Assessment(State.NOT_ASSESSABLE, null, 0, 0L, everAgreed)
+            return Assessment(State.NOT_ASSESSABLE, null, 0, 0L, false)
         }
-        if (!last.divergent) return Assessment(State.CONSISTENT, last, 0, 0L, everAgreed)
+        if (!last.divergent) return Assessment(State.CONSISTENT, last, 0, 0L, true)
         val runMs = last.timeMs - (divergentRunStartMs ?: last.timeMs)
         val sustained = divergentRunCount >= SUSTAINED_MIN_COMPARISONS && runMs >= SUSTAINED_MIN_MS
         return Assessment(
@@ -186,7 +230,7 @@ class GnssPositionCrossCheck {
             latest = last,
             divergentComparisons = divergentRunCount,
             divergentForMs = runMs,
-            agreedBefore = everAgreed
+            agreedBefore = agreedRecentlyHere(last)
         )
     }
 
@@ -196,6 +240,6 @@ class GnssPositionCrossCheck {
         latest = null
         divergentRunStartMs = null
         divergentRunCount = 0
-        everAgreed = false
+        lastAgreement = null
     }
 }

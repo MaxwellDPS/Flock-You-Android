@@ -49,9 +49,30 @@ class GnssReportGate(val cooldownMs: Long = DEFAULT_COOLDOWN_MS) {
             GnssAnomalyType.DUAL_BAND_MISMATCH to Pair(8, 300_000L),
             GnssAnomalyType.ALTITUDE_MISMATCH to Pair(6, 120_000L)
         )
+
+        /**
+         * Conditions judged frame by frame from signal strength across the sky. Their count
+         * must come from an unbroken run of frames (see [miss]), not any N frames in the
+         * window: under a roof a scrambled sky comes out flat in scattered frames, while a
+         * transmitter keeps it flat in every frame. A uniform spoof is still reported after
+         * six consecutive frames, about six seconds, as before.
+         */
+        val SUSTAINED_TYPES: Set<GnssAnomalyType> = setOf(
+            GnssAnomalyType.SPOOFING_DETECTED,
+            GnssAnomalyType.SIGNAL_UNIFORMITY
+        )
     }
 
     private class Pending(val firstMs: Long, var lastCountedMs: Long, var count: Int)
+
+    /**
+     * Stage 1 for a [SUSTAINED_TYPES] condition: the frame was analysed and did NOT show it,
+     * so the run of frames that did is broken and counting starts again. A gap with no frames
+     * at all (receiver duty-cycled off) is not a miss: it says nothing either way.
+     */
+    fun miss(type: GnssAnomalyType) {
+        if (type in SUSTAINED_TYPES) pending.remove(type)
+    }
 
     private val pending = HashMap<GnssAnomalyType, Pending>()
     private val lastReportMs = HashMap<GnssAnomalyType, Long>()
