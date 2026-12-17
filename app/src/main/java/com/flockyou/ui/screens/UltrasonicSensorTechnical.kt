@@ -65,7 +65,7 @@ internal fun UltrasonicBeaconsCard(rows: List<UltrasonicBeaconRow>) {
     ) {
         Column {
             rows.forEachIndexed { index, row ->
-                key(row.beacon.frequency) {
+                key(row.beacon.trackId.ifEmpty { row.beacon.frequency.toString() }) {
                     if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                     UltrasonicBeaconRowItem(row)
                 }

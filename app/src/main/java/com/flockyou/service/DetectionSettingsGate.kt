@@ -163,6 +163,7 @@ object DetectionSettingsGate {
         DetectionMethod.ULTRASONIC_RETAIL_BEACON -> UltrasonicPattern.RETAIL_ANALYTICS
         DetectionMethod.ULTRASONIC_CROSS_DEVICE -> UltrasonicPattern.CROSS_DEVICE_LINKING
         DetectionMethod.ULTRASONIC_CONTINUOUS -> UltrasonicPattern.CONTINUOUS_MONITORING
+        DetectionMethod.ULTRASONIC_MIC_JAMMER -> UltrasonicPattern.MIC_JAMMER
         // ULTRASONIC_TRACKING_BEACON / ULTRASONIC_UNKNOWN: see ultrasonicAnomalyPattern
         else -> null
     }
@@ -197,6 +198,7 @@ object DetectionSettingsGate {
         "RETAIL_BEACON" -> UltrasonicPattern.RETAIL_ANALYTICS
         "CROSS_DEVICE_TRACKING" -> UltrasonicPattern.CROSS_DEVICE_LINKING
         "CONTINUOUS_ULTRASONIC" -> UltrasonicPattern.CONTINUOUS_MONITORING
+        "MICROPHONE_JAMMER" -> UltrasonicPattern.MIC_JAMMER
         // TRACKING_BEACON (a coded signal: several tones alternating, sweeping or together) and
         // UNKNOWN_ULTRASONIC (a confirmed carrier with no further structure) have no toggle on purpose:
         // they stay reported whenever ultrasonic detection is on. Do not map them to a

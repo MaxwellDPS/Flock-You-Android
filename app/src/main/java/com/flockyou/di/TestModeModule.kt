@@ -112,8 +112,9 @@ object TestModeModule {
     /**
      * Provide the MockAudioScanner singleton.
      *
-     * MockAudioScanner simulates ultrasonic beacon detection for testing
-     * cross-device tracking detection (SilverPush, Alphonso, etc.).
+     * MockAudioScanner emits mock near-ultrasonic carriers (frequency, level, duration and
+     * a signal shape) so the storage and display of ultrasonic findings can be exercised
+     * without a microphone. It names no product: the real detector cannot identify one.
      */
     @Provides
     @Singleton

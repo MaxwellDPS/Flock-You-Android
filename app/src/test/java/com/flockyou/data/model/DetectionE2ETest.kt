@@ -397,7 +397,7 @@ class DetectionE2ETest {
             longitude = null,
             threatLevel = ThreatLevel.HIGH,
             threatScore = 80,
-            matchedPatterns = "SilverPush frequency, 500ms persistence"
+            matchedPatterns = "Short burst of 0.5 s that then stopped"
         )
 
         assertEquals(DetectionProtocol.AUDIO, detection.protocol)

@@ -62,8 +62,18 @@ internal object UltrasonicTestSignals {
 
     fun frameMs(rate: Int = RATE): Double = FRAME * 1000.0 / rate
 
-    /** Runs the production frame pipeline over [pcm] with the built-in band and threshold. */
-    fun scan(pcm: ShortArray, rate: Int = RATE, thresholdDb: Double = 20.0): UltrasonicFrameAnalysis.ScanAnalysis {
+    /**
+     * Runs the production frame pipeline over [pcm] with the built-in band and threshold.
+     *
+     * @param response when given, the per-bucket microphone response is learnt and applied
+     *   frame by frame, as the detector does
+     */
+    fun scan(
+        pcm: ShortArray,
+        rate: Int = RATE,
+        thresholdDb: Double = 20.0,
+        response: UltrasonicMicResponse? = null
+    ): UltrasonicFrameAnalysis.ScanAnalysis {
         var floor = -60.0
         var seeded = false
         val frames = ArrayList<List<UltrasonicFrameAnalysis.FramePeak>>()
@@ -77,10 +87,43 @@ internal object UltrasonicTestSignals {
             val spectrum = UltrasonicSpectrum.analyze(frame, FRAME, rate, 17_500, 22_000, 100)
             floor = UltrasonicCapture.updatedNoiseFloor(floor, seeded, spectrum.medianDb)
             if (spectrum.medianDb != null) seeded = true
-            frames.add(UltrasonicFrameAnalysis.framePeaks(spectrum, floor, thresholdDb))
+            if (response != null) {
+                response.learn(spectrum)
+                val offsets = response.snapshot()
+                frames.add(UltrasonicFrameAnalysis.framePeaks(spectrum, floor, thresholdDb) { offsets[it] ?: 0.0 })
+            } else {
+                frames.add(UltrasonicFrameAnalysis.framePeaks(spectrum, floor, thresholdDb))
+            }
         }
         return UltrasonicFrameAnalysis.analyze(frames, frameMs(rate))
     }
+
+    /** The band levels the microphone-jammer check gets from [pcm], frame by frame, as the detector takes them. */
+    fun jammerFrames(pcm: ShortArray, rate: Int = RATE): List<UltrasonicJammerLogic.Frame> {
+        val bands = UltrasonicJammerLogic.bands(rate) ?: return emptyList()
+        val frames = ArrayList<UltrasonicJammerLogic.Frame>()
+        for (i in 0 until pcm.size / FRAME) {
+            val frame = pcm.copyOfRange(i * FRAME, (i + 1) * FRAME)
+            val health = UltrasonicCapture.inspect(frame, FRAME)
+            if (health.allZero || health.clipped) continue
+            UltrasonicJammerLogic.frame(
+                UltrasonicSpectrum.bandMedians(
+                    frame, FRAME, rate, bands.asList(),
+                    com.flockyou.detection.config.DetectionConstants.Ultrasonic.JAMMER_BINS_PER_BAND
+                )
+            )?.let { frames.add(it) }
+        }
+        return frames
+    }
+
+    /**
+     * Eight tones swept at random-looking rates over 22.0-23.8 kHz, the part of a recording
+     * blocker's output that a 48 kHz capture holds, on from [startS] to [endS].
+     */
+    fun jammerTones(startS: Double, endS: Double, amplitude: Double = AMPLITUDE): List<Tone> =
+        (0 until 8).map { k ->
+            Tone(startS, endS, amplitude) { t -> 22_900.0 + 900.0 * sin(2.0 * PI * (5.0 + k) * t + k * PI / 4.0) }
+        }
 
     /** The signals of a scan that were present in enough frames to count. */
     fun heard(analysis: UltrasonicFrameAnalysis.ScanAnalysis): List<UltrasonicFrameAnalysis.Signal> =

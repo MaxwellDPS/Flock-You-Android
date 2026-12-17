@@ -762,6 +762,12 @@ private fun getComprehensiveDeviceInfoLegacy(deviceType: DeviceType): DeviceInfo
             legalFramework = "FTC has taken action against undisclosed tracking"
         )
 
+        DeviceType.ULTRASONIC_JAMMER -> DeviceInfo(
+            description = "Possible ultrasonic microphone jammer: strong energy filling the very top of the microphone's range (22-24 kHz at 48 kHz capture) in several scans, well above the band below it. A recording blocker leaves this pattern when part of its output falls inside what the phone captures; steady added noise in the audible range at the same time corroborates it. The source is not identified: any strong emitter filling that band reads the same, and an emitter wholly above 24 kHz is not seen at all.",
+            category = "Audio Interference",
+            surveillanceType = "Recording Denial"
+        )
+
         // Satellite
         DeviceType.SATELLITE_NTN -> DeviceInfo(
             description = "Non-terrestrial network (satellite) device detected. Could be legitimate satellite connectivity or spoofed signal.",

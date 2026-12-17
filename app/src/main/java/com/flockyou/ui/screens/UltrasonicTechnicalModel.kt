@@ -34,6 +34,20 @@ private fun dbfsBlock(label: String, db: Double?): TechBlock =
 
 // region Beacon details
 
+/**
+ * The measured coding of a carrier in one line: fingerprint, symbol duration, repeating
+ * sequence length. Null for a plain carrier. Describes the signal shape; nothing is decoded.
+ */
+internal fun ultrasonicFingerprintText(beacon: UltrasonicDetector.BeaconDetection): String? {
+    val coding = beacon.coding ?: return null
+    val id = beacon.emitterId ?: coding.id
+    return buildString {
+        append(id)
+        append(coding.symbolMs?.let { " · symbols ~$it ms" } ?: " · symbol timing not resolved")
+        if (coding.repeatingUnitHz.isNotEmpty()) append(" · repeats every ${coding.repeatingUnitHz.size} symbols")
+    }
+}
+
 /** Rows of a beacon's opened details as simple mode lists them. `null` value: drawn as a dash. */
 internal fun ultrasonicBeaconRows(row: UltrasonicBeaconRow): List<Pair<String, String?>> {
     val beacon = row.beacon
@@ -57,6 +71,8 @@ internal fun ultrasonicBeaconRows(row: UltrasonicBeaconRow): List<Pair<String, S
         )
         add("Modulation seen" to beacon.modulation.label)
         add("Tones" to beacon.toneFrequenciesHz.takeIf { it.isNotEmpty() }?.joinToString(", ") { "$it Hz" })
+        // A hash of the measured signal shape, not a decoded identity
+        add("Signal fingerprint" to ultrasonicFingerprintText(beacon))
         add("Location" to formatLatLon5(beacon.latitude, beacon.longitude))
         add("Separate places" to row.separatePlaces.toString())
         add("Anomaly reported" to yesNo(beacon.anomalyReported))
@@ -118,7 +134,8 @@ internal fun ultrasonicBeaconTechGroups(row: UltrasonicBeaconRow): List<TechGrou
                             TechStat("Modulation seen", text("Modulation seen")),
                             TechStat("Tones", text("Tones"))
                         )
-                    )
+                    ),
+                    TechBlock.Fields(listOf("Signal fingerprint" to rows["Signal fingerprint"]))
                 )
             )
         )
@@ -181,6 +198,15 @@ internal fun ultrasonicBandText(status: UltrasonicDetector.UltrasonicStatus?): S
         ULTRASONIC_BAND_TEXT
     }
 
+/** The per-bucket noise floor learnt for this microphone (memory only), in one line. */
+internal fun ultrasonicMicResponseText(status: UltrasonicDetector.UltrasonicStatus): String =
+    if (status.micResponseLearnedFrames <= 0) {
+        "Not learnt yet (one floor for the whole band)"
+    } else {
+        "Learnt from ${status.micResponseLearnedFrames} frames" +
+            (status.micResponseRangeDb?.let { String.format(java.util.Locale.US, " · bucket floors span %.1f dB", it) } ?: "")
+    }
+
 /** Rows of the screen-level Technical details as simple mode lists them, by subheading ("" = before any). */
 internal fun ultrasonicTechnicalRows(
     status: UltrasonicDetector.UltrasonicStatus?,
@@ -217,7 +243,9 @@ internal fun ultrasonicTechnicalRows(
     "Analysis" to listOf(
         "Band" to ultrasonicBandText(status),
         "Bucket width" to "${UltrasonicDetector.FREQUENCY_TOLERANCE} Hz",
-        "Near-ultrasound microphone declared" to status?.nearUltrasoundDeclared?.let(::yesNo)
+        "Near-ultrasound microphone declared" to status?.nearUltrasoundDeclared?.let(::yesNo),
+        "Microphone response" to status?.let(::ultrasonicMicResponseText),
+        "Jammer check" to status?.jammerCheck
     ),
     "Counts" to listOf(
         "Anomalies" to "${rawCounts.anomalies} (${lists.anomalies.size} unique)",
@@ -269,7 +297,13 @@ internal fun ultrasonicTechnicalGroups(
                     )
                 ),
                 radioOptionalFlag("Near-ultrasound microphone declared", status?.nearUltrasoundDeclared, TechTone.GOOD),
-                dbfsBlock("Noise floor", status?.noiseFloorDb)
+                dbfsBlock("Noise floor", status?.noiseFloorDb),
+                TechBlock.Fields(
+                    listOf(
+                        "Microphone response" to rows["Microphone response"],
+                        "Jammer check" to rows["Jammer check"]
+                    )
+                )
             )
         ),
         TechGroup(

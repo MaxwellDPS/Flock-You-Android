@@ -35,6 +35,28 @@ internal object UltrasonicText {
         else -> "${ms / 60_000} min"
     }
 
+    /**
+     * The measured coding in words. Says what the fingerprint is made of, so nobody reads
+     * it as a decoded identity.
+     */
+    private fun codingText(symbolMs: Long?, repeatingUnitSymbols: Int): String = buildString {
+        append("tone set")
+        if (symbolMs != null) append(", symbols of about $symbolMs ms") else append(", symbol timing not resolved")
+        if (repeatingUnitSymbols > 0) append(", repeating sequence of $repeatingUnitSymbols symbols")
+    }
+
+    /** Contributing factor for a carrier whose coding was measured. */
+    fun fingerprintFactor(coding: UltrasonicFingerprint.Coding, emitterId: String?): String =
+        "Signal fingerprint ${emitterId ?: coding.id} (${codingText(coding.symbolMs, coding.repeatingUnitHz.size)})"
+
+    /** One sentence on the fingerprint of [a]; null for a carrier without one. */
+    fun fingerprintSentence(a: BeaconAnalysis): String? {
+        val id = a.fingerprintId ?: return null
+        return "Its signal shape (${codingText(a.symbolMs, a.repeatingUnitHz.size)}) is recorded as fingerprint $id, " +
+            "so the same shape is recognised when it is heard again. The fingerprint describes the signal; " +
+            "it is not a decoded message and does not identify the sender."
+    }
+
     /** One line: what was measured. */
     fun sourceDescription(a: BeaconAnalysis): String {
         val tones = a.toneFrequenciesHz
@@ -56,6 +78,9 @@ internal object UltrasonicText {
                 "Continuous near-ultrasonic carrier $where, present for ${duration(a.detectionDurationMs)}"
             UltrasonicAnomalyType.UNKNOWN_ULTRASONIC ->
                 "Near-ultrasonic carrier $where"
+            // Worded from its own measurements in UltrasonicJammerLogic; this is the generic line
+            UltrasonicAnomalyType.MICROPHONE_JAMMER ->
+                "Strong energy filling the top of the microphone's range"
         }
     }
 
@@ -83,6 +108,9 @@ internal object UltrasonicText {
         UltrasonicAnomalyType.UNKNOWN_ULTRASONIC ->
             "An inaudible tone above the noise floor with no further structure measured. " +
                 "A plain tone can come from a beacon or from ordinary electronics."
+        UltrasonicAnomalyType.MICROPHONE_JAMMER ->
+            "An ultrasonic microphone jammer leaves this pattern when part of its output falls inside " +
+                "what this phone captures. Any other strong emitter that fills this band looks the same."
     }
 
     fun recommendedAction(a: BeaconAnalysis): String = when (a.signalType) {
@@ -98,12 +126,21 @@ internal object UltrasonicText {
         UltrasonicAnomalyType.CONTINUOUS_ULTRASONIC,
         UltrasonicAnomalyType.UNKNOWN_ULTRASONIC ->
             "Move around: the level rises toward the source. Review which apps hold microphone permission."
+        UltrasonicAnomalyType.MICROPHONE_JAMMER ->
+            "If you rely on a recording or a call here, check that it is intelligible. Moving away from the " +
+                "source reduces the effect."
     }
 
     /** Description of an anomaly: the measurement, then what it can mean. */
     fun description(a: BeaconAnalysis): String = buildString {
         append(sourceDescription(a)).append(". ")
         append(whatItMeans(a))
+        if (a.placesByFingerprint) {
+            append(" A signal with this fingerprint was heard at ${a.locationsDetected} separate places within a day. ")
+            append("Either the same emitter was at each of them (something you carry or travel in), or the same ")
+            append("broadcast or the same kind of installed system was.")
+        }
+        fingerprintSentence(a)?.let { append(" ").append(it) }
         if (a.falsePositiveLikelihood > UltrasonicDetector.FALSE_POSITIVE_DOWNGRADE && a.fpIndicators.isNotEmpty()) {
             append(" Reasons it may be harmless: ")
             append(a.fpIndicators.joinToString("; "))
@@ -134,9 +171,13 @@ internal object UltrasonicText {
         appendLine("Level pattern: ${a.amplitudeProfile.displayName}")
         appendLine(String.format(Locale.US, "Frequency spread: %.1f Hz", a.frequencyStabilityHz))
         appendLine("Modulation seen: ${a.modulationPatternType ?: "none"}")
+        a.fingerprintId?.let { id ->
+            appendLine("Fingerprint: $id (${codingText(a.symbolMs, a.repeatingUnitHz.size)})")
+            if (a.repeatingUnitHz.isNotEmpty()) appendLine("Repeating sequence: ${a.repeatingUnitHz.joinToString(" ")} Hz")
+        }
         a.sweepRateHzPerSec?.let { appendLine(String.format(Locale.US, "Sweep rate: %.0f Hz/s", it)) }
         appendLine("Heard in ${a.totalDetectionCount} scan(s) over ${duration(a.detectionDurationMs)}")
-        appendLine("Separate places: ${a.locationsDetected}")
+        appendLine("Separate places: ${a.locationsDetected}" + if (a.placesByFingerprint) " (linked by fingerprint across sightings)" else "")
         appendLine(String.format(Locale.US, "Beacon likelihood: %.0f%%, false-positive estimate: %.0f%%", a.trackingLikelihood, a.falsePositiveLikelihood))
         append("Not decoded; source not identified.")
     }

@@ -383,6 +383,99 @@ object DetectionConstants {
 
         /** Failed AudioRecord.read() calls in one scan after which the scan is abandoned. */
         const val MAX_READ_ERRORS = 3
+
+        // --- Coded-signal fingerprint (service/UltrasonicFingerprint.kt) ---
+
+        /** Frames a multi-tone signal must be on in within one scan before its coding is measured. */
+        const val FINGERPRINT_MIN_FRAMES = 6
+
+        /** Tones are rounded to this step for the fingerprint (Hz); half a bucket. */
+        const val FINGERPRINT_TONE_STEP_HZ = 50
+
+        /** Two measured tones this close are the same tone when two fingerprints are compared (Hz). */
+        const val FINGERPRINT_TONE_TOLERANCE_HZ = 35
+
+        /** Symbol durations are rounded to this step for the fingerprint (ms); about half a frame. */
+        const val FINGERPRINT_SYMBOL_STEP_MS = 50L
+
+        /** Symbol durations this close are the same when two fingerprints are compared (ms); about one frame. */
+        const val FINGERPRINT_SYMBOL_TOLERANCE_MS = 90L
+
+        /** Symbols a burst must hold before its sequence is looked at. */
+        const val FINGERPRINT_MIN_SEQUENCE_SYMBOLS = 4
+
+        /** Longest sequence kept (symbols); longer bursts are cut to this. */
+        const val FINGERPRINT_MAX_SEQUENCE_SYMBOLS = 64
+
+        /**
+         * How long the places a fingerprinted signal was heard at are remembered, in memory
+         * only, after it stopped being heard (ms). Plain carriers have no such memory: a
+         * frequency bucket alone does not say that two sightings are the same emitter.
+         */
+        const val FINGERPRINT_MEMORY_MS = 24 * 60 * 60_000L
+
+        /** Fingerprints remembered at most. */
+        const val FINGERPRINT_MEMORY_MAX = 64
+
+        // --- Per-device microphone response (service/UltrasonicMicResponse.kt) ---
+
+        /** Share of a frame's reading that moves a bucket's learnt floor offset. */
+        const val RESPONSE_LEARN_RATE = 0.02
+
+        /**
+         * Furthest a bucket's floor may be learnt away from the band's median floor (dB).
+         * Bounded so that a persistent signal that is mistaken for floor can lose at most
+         * this much of its margin: a carrier more than threshold + this above the band
+         * floor is always seen.
+         */
+        const val RESPONSE_MAX_OFFSET_DB = 12.0
+
+        // --- Microphone-jammer signature (service/UltrasonicJammerLogic.kt) ---
+
+        /** Lowest capture rate at which the band above 22 kHz exists at all (Hz). */
+        const val JAMMER_MIN_SAMPLE_RATE = 48_000
+
+        /** Top band: from here to just under the Nyquist limit (Hz). */
+        const val JAMMER_TOP_LOW_HZ = 22_000
+        const val JAMMER_TOP_NYQUIST_MARGIN_HZ = 200
+
+        /** Reference band the top band is compared with (Hz). */
+        const val JAMMER_REFERENCE_LOW_HZ = 18_000
+        const val JAMMER_REFERENCE_HIGH_HZ = 21_000
+
+        /** Audible band sampled for intermodulation noise (Hz). */
+        const val JAMMER_AUDIBLE_LOW_HZ = 1_000
+        const val JAMMER_AUDIBLE_HIGH_HZ = 8_000
+
+        /** Spectrum bins evaluated per band and frame (evenly spaced). */
+        const val JAMMER_BINS_PER_BAND = 48
+
+        /**
+         * Rise of the top band's median level over the reference band's, beyond this
+         * device's own learnt tilt, from which a frame carries the signature (dB).
+         */
+        const val JAMMER_TOP_RISE_DB = 20.0
+
+        /** The learnt tilt is never taken to be more than this (dB), so learning cannot hide a jammer. */
+        const val JAMMER_MAX_LEARNT_TILT_DB = 10.0
+
+        /** Share of a scan's analysed frames that must carry the signature. */
+        const val JAMMER_MIN_FRAME_SHARE = 0.8f
+
+        /** Analysed frames a scan needs before it is judged at all. */
+        const val JAMMER_MIN_FRAMES = 20
+
+        /** Consecutive scans with the signature before it is reported. */
+        const val JAMMER_MIN_SCANS = 2
+
+        /** Rise of the audible band's level over its level before the signature appeared that counts as corroboration (dB). */
+        const val JAMMER_AUDIBLE_RISE_DB = 10.0
+
+        /** Frame-to-frame spread of the audible level up to which it is steady noise, not speech or music (dB). */
+        const val JAMMER_AUDIBLE_MAX_STD_DB = 4.0
+
+        /** Share of a quiet scan's reading that moves the learnt tilt and audible baseline. */
+        const val JAMMER_BASELINE_LEARN_RATE = 0.2
     }
 
     // ==================== DRONE REMOTE ID: FLIGHT TRACK AND PATTERNS ====================

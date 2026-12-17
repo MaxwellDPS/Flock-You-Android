@@ -1,5 +1,6 @@
 package com.flockyou.service
 
+import com.flockyou.data.model.DetectionAddress
 import com.flockyou.detection.config.DetectionConstants
 import com.flockyou.service.UltrasonicDetector.AmplitudeProfile
 import com.flockyou.service.UltrasonicDetector.AnomalyConfidence
@@ -32,12 +33,85 @@ internal object UltrasonicBeaconLogic {
 
     // ---------------------------------------------------------------- tracking
 
-    /** The tracked carrier [signal] belongs to: one that shares a bucket with it. */
+    /**
+     * The tracked carrier [signal] belongs to.
+     *
+     * A signal whose coding was measured belongs to the carrier with the same fingerprint,
+     * wherever its strongest tone happened to fall in this scan. Otherwise it belongs to a
+     * carrier that shares a bucket with it, unless both have a measured coding and the two
+     * differ: those are two emitters on one frequency and are tracked apart.
+     */
     fun findExisting(beacons: Collection<BeaconDetection>, signal: Signal): BeaconDetection? {
+        val coding = signal.coding
+        if (coding != null) {
+            beacons.firstOrNull { beacon ->
+                beacon.coding?.let { UltrasonicFingerprint.sameEmitter(it, coding) } == true
+            }?.let { return it }
+        }
         val members = signal.memberBucketsHz.toSet()
         return beacons.firstOrNull { beacon ->
-            beacon.frequency in members || beacon.memberFrequencies.any { it in members }
+            (beacon.frequency in members || beacon.memberFrequencies.any { it in members }) &&
+                (coding == null || beacon.coding == null)
         }
+    }
+
+    // ---------------------------------------------------------------- identity
+
+    /** Row key of the microphone-jammer finding (there is one such row). */
+    const val JAMMER_ROW_KEY = DetectionAddress.ULTRASONIC_ROW_PREFIX + "jammer"
+    private const val FINGERPRINT_ROW_PREFIX = DetectionAddress.ULTRASONIC_ROW_PREFIX + "fp:"
+    private const val BUCKET_ROW_PREFIX = DetectionAddress.ULTRASONIC_ROW_PREFIX + "hz:"
+
+    /**
+     * Key of the stored row of [beacon]: its fingerprint when it has one, so the same coded
+     * signal finds its row again whichever of its tones is strongest, and a different
+     * coded signal on the same frequency gets a row of its own; else its bucket.
+     */
+    fun rowKey(beacon: BeaconDetection): String =
+        beacon.emitterId?.let { FINGERPRINT_ROW_PREFIX + it } ?: (BUCKET_ROW_PREFIX + beacon.frequency)
+
+    /** True for the key of a plain carrier: only those take over a row stored before row keys existed. */
+    fun isBucketRowKey(key: String?): Boolean = key != null && key.startsWith(BUCKET_ROW_PREFIX)
+
+    /** What is kept of a fingerprinted signal after it went quiet. Memory only. */
+    data class Remembered(
+        val coding: UltrasonicFingerprint.Coding,
+        val emitterId: String,
+        val lastHeard: Long,
+        val locationHistory: List<LocationEntry>
+    )
+
+    /**
+     * What to remember of [beacon] when it expires; null when it is not to be remembered.
+     *
+     * Only signals with a measured symbol duration are remembered. A bare set of tones
+     * (or a single frequency) is too common a shape to say that a sighting hours later
+     * is the same emitter.
+     */
+    fun remember(beacon: BeaconDetection): Remembered? {
+        val coding = beacon.coding ?: return null
+        val id = beacon.emitterId ?: return null
+        if (!coding.timingResolved) return null
+        return Remembered(coding, id, beacon.lastDetected, beacon.locationHistory)
+    }
+
+    /**
+     * [beacon], newly tracked, with the places of an earlier sighting of the same
+     * fingerprint (within [DetectionConstants.Ultrasonic.FINGERPRINT_MEMORY_MS]) put in
+     * front of its own; null when there is no such sighting.
+     */
+    fun recall(memory: Collection<Remembered>, beacon: BeaconDetection, now: Long): BeaconDetection? {
+        val coding = beacon.coding ?: return null
+        if (!coding.timingResolved) return null
+        val known = memory
+            .filter { now - it.lastHeard <= U.FINGERPRINT_MEMORY_MS && UltrasonicFingerprint.sameEmitter(it.coding, coding) }
+            .maxByOrNull { it.lastHeard } ?: return null
+        return beacon.copy(
+            locationHistory = (known.locationHistory + beacon.locationHistory).takeLast(MAX_LOCATION_HISTORY),
+            emitterId = known.emitterId,
+            emitterIdFixed = true,
+            recalledPlaces = known.locationHistory.isNotEmpty()
+        )
     }
 
     /** True when [signal] was present in enough frames to count as heard in its scan. */
@@ -72,6 +146,9 @@ internal object UltrasonicBeaconLogic {
         val count = base.detectionCount + 1
         // Modulation, once seen, stays: a later scan that only caught one tone does not undo it
         val modulation = if (signal.modulation != Modulation.NONE) signal.modulation else base.modulation
+        // The coding that says most so far. The identity follows it until the carrier is
+        // reported (or was recalled); from then on it stays, so its stored row is found again.
+        val coding = UltrasonicFingerprint.richer(base.coding, signal.coding)
         val merged = base.copy(
             lastDetected = now,
             peakAmplitudeDb = maxOf(base.peakAmplitudeDb, signal.peakAmplitudeDb),
@@ -101,7 +178,12 @@ internal object UltrasonicBeaconLogic {
             modulation = modulation,
             sweepRateHzPerSec = signal.sweepRateHzPerSec ?: base.sweepRateHzPerSec,
             toneFrequenciesHz = (base.toneFrequenciesHz + signal.toneFrequenciesHz).distinct().sorted(),
-            memberFrequencies = (base.memberFrequencies + signal.memberBucketsHz).distinct().sorted()
+            memberFrequencies = (base.memberFrequencies + signal.memberBucketsHz).distinct().sorted(),
+            coding = coding,
+            emitterId = if (base.emitterIdFixed) base.emitterId else coding?.id,
+            trackId = base.trackId.ifEmpty {
+                signal.coding?.id?.let { "fp:$it" } ?: "hz:${signal.keyBucketHz}"
+            }
         )
         return merged.copy(possibleSource = UltrasonicText.signalLabel(merged))
     }
@@ -172,7 +254,11 @@ internal object UltrasonicBeaconLogic {
         else -> AmplitudeProfile.STEADY
     }
 
-    /** The one producer of every [UltrasonicAnomalyType] except CONTINUOUS_ULTRASONIC (see [decide]). */
+    /**
+     * The one producer of every carrier type of [UltrasonicAnomalyType] except
+     * CONTINUOUS_ULTRASONIC (see [decide]). MICROPHONE_JAMMER is not a carrier type; it
+     * comes from [UltrasonicJammerLogic].
+     */
     fun classify(beacon: BeaconDetection, following: Boolean): UltrasonicAnomalyType = when {
         following -> UltrasonicAnomalyType.CROSS_DEVICE_TRACKING
         isShortBurst(beacon) -> UltrasonicAnomalyType.ADVERTISING_BEACON
@@ -192,7 +278,18 @@ internal object UltrasonicBeaconLogic {
      */
     fun analyze(beacon: BeaconDetection, noiseFloorDb: Double, concurrentCount: Int): BeaconAnalysis {
         val locations = distinctLocations(beacon.locationHistory)
-        val following = locations >= U.FOLLOWING_MIN_LOCATIONS
+        val severalPlaces = locations >= U.FOLLOWING_MIN_LOCATIONS
+        // Places linked by fingerprint across separate sightings are weaker evidence than a
+        // carrier heard without a break while moving: the same broadcast or the same
+        // installed system at each place gives the same fingerprint. If the places of this
+        // sighting alone are enough, it is judged as before.
+        val placesByFingerprint = severalPlaces && beacon.recalledPlaces &&
+            distinctLocations(beacon.locationHistory.filter { it.timestamp >= beacon.firstDetected }) <
+            U.FOLLOWING_MIN_LOCATIONS
+        // "Following" (its own report kind) is the continuous case only. Fingerprint-linked
+        // places raise the likelihood of the carrier's own report and are stated as such.
+        val following = severalPlaces && !placesByFingerprint
+        val coding = beacon.coding
         val type = classify(beacon, following)
         val coded = isCoded(beacon)
         val wideband = isWideband(beacon)
@@ -255,12 +352,18 @@ internal object UltrasonicBeaconLogic {
             score += 20f
             risk.add("${beacon.modulation.label}: ${beacon.toneFrequenciesHz.joinToString(", ")} Hz")
         }
+        if (coding != null) risk.add(UltrasonicText.fingerprintFactor(coding, beacon.emitterId))
         score = score.coerceAtMost(79f)
         // Toneless energy stays below the reporting threshold however often it recurs
         // (a fan, a hiss): persistence is evidence of a beacon only for a tone. Being
         // heard at several places still counts, below.
         if (wideband) score = score.coerceAtMost(TRACKING_LIKELIHOOD_LOW - 1f)
-        if (following) {
+        if (placesByFingerprint) {
+            // New evidence that did not exist before fingerprints: scored below the
+            // continuous case and kept under the "following" (critical) band
+            score = (score + 20f).coerceAtMost(TRACKING_LIKELIHOOD_HIGH - 1f)
+            risk.add("Same signal fingerprint heard at $locations separate places within a day")
+        } else if (following) {
             score += 35f
             risk.add("Same carrier heard at $locations separate places")
         }
@@ -295,6 +398,7 @@ internal object UltrasonicBeaconLogic {
         }
         if (coded) fp -= 25f
         if (following) fp -= 30f
+        if (placesByFingerprint) fp -= 15f
         if (pulsed) fp -= 10f
         fp = fp.coerceIn(0f, 100f)
 
@@ -330,7 +434,11 @@ internal object UltrasonicBeaconLogic {
             medianOffMs = beacon.lastMedianOffMs,
             toneFrequenciesHz = beacon.toneFrequenciesHz,
             sweepRateHzPerSec = beacon.sweepRateHzPerSec,
-            confirmedInScan = beacon.confirmedInScan
+            confirmedInScan = beacon.confirmedInScan,
+            fingerprintId = beacon.emitterId,
+            symbolMs = coding?.symbolMs,
+            repeatingUnitHz = coding?.repeatingUnitHz.orEmpty(),
+            placesByFingerprint = placesByFingerprint
         )
         return draft.copy(
             probableSourceDescription = UltrasonicText.sourceDescription(draft),
@@ -393,14 +501,17 @@ internal object UltrasonicBeaconLogic {
 
     /** [beacon] after [type] was reported for it. */
     fun markReported(beacon: BeaconDetection, type: UltrasonicAnomalyType): BeaconDetection = when (type) {
+        // Once reported, the identity the report went out under stays (emitterIdFixed)
         UltrasonicAnomalyType.CROSS_DEVICE_TRACKING ->
-            beacon.copy(anomalyReported = true, followingReported = true)
+            beacon.copy(anomalyReported = true, followingReported = true, emitterIdFixed = true)
         UltrasonicAnomalyType.CONTINUOUS_ULTRASONIC ->
-            beacon.copy(continuousReported = true)
+            beacon.copy(continuousReported = true, emitterIdFixed = true)
         UltrasonicAnomalyType.TRACKING_BEACON,
         UltrasonicAnomalyType.ADVERTISING_BEACON,
         UltrasonicAnomalyType.RETAIL_BEACON,
         UltrasonicAnomalyType.UNKNOWN_ULTRASONIC ->
-            beacon.copy(anomalyReported = true)
+            beacon.copy(anomalyReported = true, emitterIdFixed = true)
+        // Not a report about a carrier (UltrasonicJammerLogic keeps its own state)
+        UltrasonicAnomalyType.MICROPHONE_JAMMER -> beacon
     }
 }

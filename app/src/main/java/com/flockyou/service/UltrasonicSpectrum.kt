@@ -117,6 +117,60 @@ internal object UltrasonicSpectrum {
         return Result(peaks, median)
     }
 
+    /**
+     * Median bin level (dBFS) of each of [bands], estimated from up to [binsPerBand] evenly
+     * spaced bins per band. A median says how much of a band is filled: a few tones do not
+     * move it, energy spread over most of the band does.
+     *
+     * Used for the microphone-jammer check, which compares whole bands (one of them in the
+     * audible range) and has no use for individual peaks. Only these per-band numbers leave
+     * the function; nothing in them describes what was said or played.
+     *
+     * @return one entry per band, null where the band lies outside what [sampleRate] holds
+     */
+    fun bandMedians(
+        samples: ShortArray,
+        count: Int,
+        sampleRate: Int,
+        bands: List<IntRange>,
+        binsPerBand: Int
+    ): List<Double?> {
+        val n = minOf(count, samples.size)
+        if (n < MIN_SAMPLES || sampleRate <= 0 || binsPerBand <= 0) return bands.map { null }
+
+        val windowed = DoubleArray(n)
+        var windowSum = 0.0
+        val denom = (n - 1).toDouble()
+        for (i in 0 until n) {
+            val w = 0.5 - 0.5 * cos(2.0 * PI * i / denom)
+            windowed[i] = samples[i] / 32768.0 * w
+            windowSum += w
+        }
+        if (windowSum <= 0.0) return bands.map { null }
+
+        val binWidth = sampleRate.toDouble() / n
+        val nyquistBin = n / 2 - 1
+        val result: List<Double?> = bands.map { band ->
+            val kLow = kotlin.math.ceil(band.first / binWidth).toInt().coerceAtLeast(1)
+            val kHigh = kotlin.math.floor(band.last / binWidth).toInt().coerceAtMost(nyquistBin)
+            if (kHigh < kLow) return@map null
+            val step = maxOf(1, (kHigh - kLow + 1) / binsPerBand)
+            val levels = ArrayList<Double>()
+            var k = kLow
+            while (k <= kHigh) {
+                val amplitude = 2.0 * goertzelMagnitude(windowed, k, n) / windowSum
+                levels.add(20.0 * log10(amplitude + EPSILON))
+                k += step
+            }
+            levels.sort()
+            levels[levels.size / 2]
+        }
+
+        // Wipe the plaintext copy of the audio frame
+        windowed.fill(0.0)
+        return result
+    }
+
     /** Goertzel magnitude |X[k]| of an already-windowed frame at DFT bin [k]. */
     private fun goertzelMagnitude(x: DoubleArray, k: Int, n: Int): Double {
         val coeff = 2.0 * cos(2.0 * PI * k / n)

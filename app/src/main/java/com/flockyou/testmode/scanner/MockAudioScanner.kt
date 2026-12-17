@@ -33,9 +33,9 @@ data class UltrasonicDetection(
 /**
  * Mock audio/ultrasonic scanner for test mode.
  *
- * This scanner simulates ultrasonic beacon detection for testing
- * cross-device tracking detection scenarios without requiring actual
- * microphone access or audio permissions.
+ * Emits mock near-ultrasonic carriers (frequency, level, duration and the measured shape
+ * they stand for; see MockAudioBeacon) without microphone access or audio permissions.
+ * It names no product: the real detector cannot identify one.
  */
 class MockAudioScanner(
     private val variation: SignalVariation = SignalVariation()

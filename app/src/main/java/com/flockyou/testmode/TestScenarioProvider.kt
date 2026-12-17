@@ -190,21 +190,21 @@ class TestScenarioProvider @Inject constructor() {
     private fun createUltrasonicBeaconData(): TestScenarioData {
         return TestScenarioData(
             audioBeacons = listOf(
-                // SilverPush-style cross-device tracking
+                // Short burst: 18.0 kHz, on for 3 s, then off (stored as a short ultrasonic burst)
                 MockAudioBeacon(
                     frequencyHz = 18000,
                     amplitudeDb = -25.0,
                     durationMs = 3000,
                     beaconType = MockAudioBeacon.TYPE_AD_TRACKING
                 ),
-                // Alphonso TV attribution
+                // Coded signal: 19.5 kHz, on for 5 s (stored as a coded ultrasonic signal)
                 MockAudioBeacon(
                     frequencyHz = 19500,
                     amplitudeDb = -30.0,
                     durationMs = 5000,
                     beaconType = MockAudioBeacon.TYPE_TV_ATTRIBUTION
                 ),
-                // Shopkick retail beacon
+                // Repeating carrier: 20.0 kHz, 2 s on-runs that keep returning (stored as a repeating beacon)
                 MockAudioBeacon(
                     frequencyHz = 20000,
                     amplitudeDb = -28.0,
