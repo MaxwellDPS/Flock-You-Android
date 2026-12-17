@@ -128,7 +128,7 @@ internal object DetectionListFingerprint {
  * The coalescers of the detection pushes, one set per service instance.
  *
  * Windows. The active list message carries up to [IpcPayloadLimits.MAX_DETECTIONS] detections,
- * up to [IpcPayloadLimits.MAX_JSON_CHARS] characters (about 256 KB parcelled), and a change of
+ * up to [IpcPayloadLimits.MAX_JSON_CHARS] characters (about 128 KB parcelled), and a change of
  * the in-memory list is one or more chunks of up to [EphemeralSync.MAX_CHUNK_CHARS], so they
  * get the longest window; a list a couple of seconds behind is fine, and the alert itself is
  * raised by the service, not by the UI. The last-detection and refresh messages are small but

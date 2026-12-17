@@ -8,7 +8,7 @@ package com.flockyou.adsb.live
  */
 object AdsbIpc {
     /** Same bound as the other IPC payloads (IpcPayloadLimits.MAX_JSON_CHARS). */
-    const val MAX_JSON_CHARS = 128_000
+    const val MAX_JSON_CHARS = com.flockyou.service.IpcPayloadLimits.MAX_JSON_CHARS
     /** Aircraft kept when a payload was still refused as too large. */
     const val TRUNCATED_AIRCRAFT = 10
     /** Trail points kept per aircraft when the full trails do not fit. */

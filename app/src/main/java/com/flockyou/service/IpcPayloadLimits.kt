@@ -22,8 +22,19 @@ internal object IpcPayloadLimits {
     /** Cap used when a payload was still rejected as too large. */
     const val TRUNCATED_LIST_ITEMS = 10
 
-    /** Upper bound on one serialised list (characters); about 256 KB once parcelled. */
-    const val MAX_JSON_CHARS = 128_000
+    /**
+     * Upper bound on one serialised list (characters); about 128 KB once parcelled.
+     *
+     * Pushes to clients are one-way Binder calls. They share the receiver's asynchronous
+     * buffer, which is half of its ~1 MB transaction buffer, and wait there until the receiver
+     * handles them. The earlier bound (128,000 characters, ~256 KB) let two pushes fill that
+     * buffer: on a drive with 250 active detections every push of the list was rejected
+     * ("Binder buffer full", parcels of 218-267 KB, seen on a Pixel 9 Pro XL on 2026-12-17)
+     * and the client got the 10-item fallback instead. A failed one-way call over 200 KB is
+     * also what the platform reports as TransactionTooLargeException. Half the old bound
+     * keeps one list under that mark and leaves room for the other pushes in flight.
+     */
+    const val MAX_JSON_CHARS = 64_000
 
     /** Picks at most `n` items to keep from a list, preserving their order. */
     fun interface Selector<T> {
@@ -48,9 +59,10 @@ internal object IpcPayloadLimits {
     }
 
     /**
-     * Serialise at most [maxItems] items of [list] chosen by [selector]. If the result is still
-     * longer than [maxChars] the number of items is halved until it fits (an empty list always
-     * does), so one oversized entry cannot make the whole update fail.
+     * Serialise at most [maxItems] items of [list] chosen by [selector]. If that is longer than
+     * [maxChars], the largest number of items that fits is sent (an empty list always does), so
+     * one oversized entry cannot make the whole update fail and a long list loses only as many
+     * items as it must. The size is found by bisection: [toJson] runs about log2(n) + 2 times.
      */
     fun <T> boundedJson(
         list: List<T>,
@@ -59,12 +71,20 @@ internal object IpcPayloadLimits {
         maxChars: Int = MAX_JSON_CHARS,
         toJson: (List<T>) -> String
     ): String {
-        var n = minOf(list.size, maxItems.coerceAtLeast(0))
-        while (true) {
-            val json = toJson(selector.select(list, n))
-            if (json.length <= maxChars || n == 0) return json
-            n /= 2
+        val all = minOf(list.size, maxItems.coerceAtLeast(0))
+        val whole = toJson(selector.select(list, all))
+        if (whole.length <= maxChars || all == 0) return whole
+
+        // Invariant: `fits` items are known to fit (0 = the empty list), `tooMany` are known not to
+        var fits = 0
+        var tooMany = all
+        while (tooMany - fits > 1) {
+            val mid = (fits + tooMany) / 2
+            if (toJson(selector.select(list, mid)).length <= maxChars) fits = mid else tooMany = mid
         }
+        // Serialised last on purpose: callers that watch the selector or the encoder (to learn
+        // what was sent) see the returned selection as the final one.
+        return toJson(selector.select(list, fits))
     }
 
     private val tooLargeLogged: MutableSet<Int> = java.util.concurrent.ConcurrentHashMap.newKeySet()
