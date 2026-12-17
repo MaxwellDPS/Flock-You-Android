@@ -154,6 +154,13 @@ struct SubGhzScanner {
     volatile uint32_t high_rssi_first;   // When the carrier first appeared on this visit (bounds the hop hold)
     volatile bool jamming_detected;
 
+    // Noise floor of the current visit (subghz_scanner_get_visit_floor).
+    // Written by the worker, read by the scheduler, both under `mutex`.
+    int8_t visit_floor_dbm;      // Lowest RSSI sampled (valid when visit_samples > 0)
+    uint8_t visit_samples;       // Samples behind it, saturating
+    uint8_t visit_decodes;       // Frames decoded during the visit, saturating
+    bool visit_settled;          // The first sample after a retune was skipped
+
     // Thread
     FuriThread* worker_thread;
     FuriMutex* mutex;

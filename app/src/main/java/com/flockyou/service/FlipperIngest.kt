@@ -112,12 +112,28 @@ internal suspend fun ScanningService.ingestFlipperDetection(detection: Detection
     when (decision) {
         FlipperIngestDecision.NOT_SCANNING ->
             return FlipperIngestReply(FlipperIngestWire.STATUS_NOT_SCANNING, null, false)
-        FlipperIngestDecision.SUPPRESSED ->
+        FlipperIngestDecision.SUPPRESSED -> {
+            // The decoded-signal toggle is off, so no row for this sighting. Transmitter
+            // following has its own toggle and still needs to know where it was heard. With
+            // that toggle off too, nothing is noted: positions are not kept for no use.
+            val followingOn = com.flockyou.data.RfPattern.SUBGHZ_FOLLOWING in currentDetectionSettings.enabledRfPatterns
+            val positioned = withServiceLocation(detection, currentLocation?.latitude, currentLocation?.longitude)
+            if (followingOn) noteSubGhzIdentity(positioned)?.let { (identity, result) ->
+                if (result.kind == SubGhzRecurrenceKind.FOLLOWING) {
+                    applySubGhzRecurrence(positioned, null, identity, result)
+                }
+            }
             return FlipperIngestReply(FlipperIngestWire.STATUS_SUPPRESSED, null, false)
+        }
         FlipperIngestDecision.PROCESS -> Unit
     }
 
-    val located = withServiceLocation(detection, currentLocation?.latitude, currentLocation?.longitude)
+    val positioned = withServiceLocation(detection, currentLocation?.latitude, currentLocation?.longitude)
+    // A decoded sub-GHz transmitter with an identity: note where it was heard. One that has
+    // only ever been heard at this one place, on several occasions, is rated as ambient
+    // (SubGhzIdentityRecurrence.kt).
+    val recurrence = noteSubGhzIdentity(positioned)
+    val located = recurrence?.let { SubGhzRecurrenceRule.asAmbient(positioned, it.second) } ?: positioned
     // A Flipper row is keyed by its address (the BSSID / BLE address, or the synthetic
     // sub-GHz / IR / TPMS key), like every row of a subsystem monitor.
     val before = findStoredDetection(located.macAddress, located.ssid)
@@ -125,7 +141,9 @@ internal suspend fun ScanningService.ingestFlipperDetection(detection: Detection
     // Processed, but no row under this address: merged into another row by the deduplicator,
     // or dropped by the rapid-detection throttle. Not a failure: the sender must not store it again.
     val stored = findStoredDetection(located.macAddress, located.ssid)
-        ?: return FlipperIngestReply(FlipperIngestWire.STATUS_STORED, null, false)
+    // Ambient: lower a row stored before that was known. Following: its own detection.
+    recurrence?.let { (identity, result) -> applySubGhzRecurrence(located, stored, identity, result) }
+    if (stored == null) return FlipperIngestReply(FlipperIngestWire.STATUS_STORED, null, false)
 
     val isNew = before == null
     // RF automation: sub-GHz, infrared and TPMS detections are announced like the RF

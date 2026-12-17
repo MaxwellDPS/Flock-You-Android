@@ -441,8 +441,8 @@ private val HELP_SECTIONS = listOf(
         "Detects GPS spoofing, jamming, and satellite anomalies. C/N0 measures signal quality; deviations " +
         "indicate interference.",
     "RF Analysis" to
-        "Detects jammers, drones, and hidden transmitters. Requires Flipper Zero or system privileges for " +
-        "sub-GHz scanning.",
+        "Infers jamming, drone Wi-Fi and camera clusters from Wi-Fi scans. Sub-GHz signals, a raised noise " +
+        "floor and transmitters that turn up at several of your places need a Flipper Zero.",
     "Ultrasonic" to
         "Detects inaudible ultrasonic beacons used for ad tracking and cross-device linking. Privacy consent " +
         "required."

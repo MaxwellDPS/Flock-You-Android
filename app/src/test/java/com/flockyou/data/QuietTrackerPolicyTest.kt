@@ -354,13 +354,12 @@ class QuietTrackerPolicyTest {
             val ids = QuietTrackerPolicy.correlatedIds(listOf(correlation(type, a, camera())))
             assertEquals(type.name, type !in coPresence, "a" in ids)
         }
-        // so exactly these release a held-back alert today (MULTI_BAND_JAMMING has no tracker
-        // members: GnssJammingCorroboration only joins GNSS, RF, WiFi-flood and cellular rows)
+        // so exactly these release a held-back alert today (a jamming finding has jamming,
+        // GNSS loss and cellular rows as members, never a tracker: BroadbandJammingRule)
         assertEquals(
             setOf(
-                CorrelationType.FOLLOWING_PATTERN,
-                CorrelationType.IMSI_CATCHER_COMBO,
-                CorrelationType.MULTI_BAND_JAMMING
+                CorrelationType.FOLLOWING_PATTERN, CorrelationType.IMSI_CATCHER_COMBO,
+                CorrelationType.BROADBAND_JAMMING
             ),
             CorrelationType.values().toSet() - coPresence.toSet()
         )

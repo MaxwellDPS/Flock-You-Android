@@ -67,7 +67,60 @@ data class FlipperSubGhzDetection(
      * The firmware's own classification of the record (jamming, replay, remote, sensor, pager).
      * UNKNOWN when the firmware predates the signal-type tail of the scan result message.
      */
-    val signalType: SubGhzSignalType = SubGhzSignalType.UNKNOWN
+    val signalType: SubGhzSignalType = SubGhzSignalType.UNKNOWN,
+    /**
+     * Stable identity of the decoded transmitter, computed on the Flipper. Null when nothing
+     * was decoded, the frame has no stable part, or the firmware predates the identity tail.
+     */
+    val identity: SubGhzIdentity? = null
+)
+
+/**
+ * Identity of a decoded sub-GHz transmitter (firmware `subghz_identity.c`): a 64-bit FNV-1a
+ * hash of the decoder name and the part of the frame that does not change from one
+ * transmission to the next (serial number / ID, or the fixed part of a rolling code, or the
+ * whole key of a static-code protocol). The code itself never reaches the phone.
+ */
+data class SubGhzIdentity(val hash: Long, val flags: Int) {
+    /** 16 lower-case hex digits. */
+    val hex: String get() = "%016x".format(hash)
+
+    /** From a field of fewer than five digits (e.g. an 8-bit weather sensor ID): shared by many devices. */
+    val isWeak: Boolean get() = flags and FLAG_WEAK != 0
+    val isRollingCode: Boolean get() = flags and FLAG_ROLLING != 0
+
+    /** What the identity was taken from, for the detail text. */
+    val basis: String
+        get() = when {
+            flags and FLAG_SERIAL != 0 -> "serial number / ID field"
+            flags and FLAG_FIX != 0 -> "fixed part of the rolling code"
+            flags and FLAG_KEY != 0 -> "static key"
+            else -> "decoded frame"
+        }
+
+    companion object {
+        // SUBGHZ_IDENTITY_FLAG_* of the firmware (scanners/subghz/subghz_identity.h)
+        const val FLAG_PRESENT = 0x01
+        const val FLAG_SERIAL = 0x02
+        const val FLAG_FIX = 0x04
+        const val FLAG_KEY = 0x08
+        const val FLAG_WEAK = 0x10
+        const val FLAG_ROLLING = 0x20
+    }
+}
+
+/**
+ * Noise floor of one finished visit to a hop frequency (floor tail of the scan status):
+ * the lowest RSSI the Flipper sampled while it sat on [frequency] with [preset].
+ */
+data class SubGhzFloorReading(
+    val frequency: Long,
+    val floorDbm: Int,
+    /** RSSI samples behind the minimum (about 20 per second of dwell; saturates at 255). */
+    val samples: Int,
+    /** Frames decoded during the visit. */
+    val decodes: Int,
+    val preset: Int
 )
 
 /**
@@ -132,7 +185,9 @@ data class FlipperSubGhzScanStatus(
     val currentRssi: Int,         // Current RSSI reading (dBm)
     val hopCount: Long,           // Total frequency hops since start
     val detectionCount: Long,     // Total protocol detections since start
-    val dwellTimeMs: Long         // Dwell time per frequency (ms)
+    val dwellTimeMs: Long,        // Dwell time per frequency (ms)
+    /** Noise floor of the visit that just ended; null on a heartbeat and from older firmware. */
+    val floor: SubGhzFloorReading? = null
 ) {
     val presetName: String
         get() = when (currentPreset) {

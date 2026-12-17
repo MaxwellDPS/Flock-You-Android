@@ -185,7 +185,7 @@ class GnssSatelliteMonitor(
      * [EPISODE_KEEPALIVE_MS] with a new [InterferenceEpisodeInfo.lastSeenAt], so the scanning
      * service can keep the stored detection's last-seen time current and the cross-domain
      * analysis sees GNSS interference as present for as long as it is
-     * (ai/correlation/GnssJammingCorroboration.kt).
+     * (ai/correlation/BroadbandJammingRule.kt).
      */
     internal val _interferenceEpisode = MutableStateFlow<InterferenceEpisodeInfo?>(null)
     val interferenceEpisode: StateFlow<InterferenceEpisodeInfo?> = _interferenceEpisode.asStateFlow()

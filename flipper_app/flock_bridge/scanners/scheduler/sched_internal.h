@@ -149,6 +149,7 @@ static inline uint32_t sched_subghz_freq_at(const DetectionScheduler* scheduler,
 void scheduler_subghz_callback_impl(
     const FlockSubGhzDetection* detection,
     SubGhzSignalType signal_type,
+    const FlockSubGhzIdentity* identity,
     void* context);
 
 void scheduler_subghz_decoded_callback_impl(

@@ -46,6 +46,8 @@ class FlipperScannerManager @Inject constructor(
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var flipperClient: FlipperClient? = null
     private val detectionAdapter = FlipperDetectionAdapter()
+    // Fed from the single message collector only
+    private val floorJammingDetector = SubGhzFloorJammingDetector()
 
     // State flows
     private val _isRunning = MutableStateFlow(false)
@@ -743,6 +745,14 @@ class FlipperScannerManager @Inject constructor(
             is FlipperMessage.SubGhzScanStatus -> {
                 // Update live Sub-GHz scan status (frequency, RSSI, hop count, etc.)
                 _subGhzScanStatus.update { message.status }
+                // Noise floor of the visit that just ended: jamming when it is raised on
+                // several frequencies for a sustained time (SubGhzFloorJamming.kt)
+                val floor = message.status.floor
+                if (floor != null && acceptsResults(FlipperScanType.SUB_GHZ)) {
+                    floorJammingDetector.onReading(floor, timestamp)?.let { verdict ->
+                        saveDetection(SubGhzFloorJamming.toDetection(verdict, timestamp))
+                    }
+                }
             }
 
             is FlipperMessage.SubGhzDecoded -> {

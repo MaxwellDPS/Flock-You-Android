@@ -106,6 +106,12 @@ object FlipperProtocol {
     // Fixed record sizes of the variable-count results (the wire layout is unchanged)
     private const val SUBGHZ_RESULT_HEADER = 13   // timestamp + freq start + freq end + count
     private const val SUBGHZ_RECORD_SIZE = 29     // freq 4 + rssi 1 + mod 1 + dur 2 + bw 4 + proto 1 + name 16
+    // Identity tail of a single-record scan result (flock_protocol.h): version, flags, hash u64 LE
+    internal const val SUBGHZ_IDENTITY_TAIL_VERSION = 1
+    internal const val SUBGHZ_IDENTITY_TAIL_SIZE = 10
+    // Floor tail after the 28-byte scan status: version, frequency u32 LE, floor i8, samples, decodes, preset
+    internal const val SUBGHZ_FLOOR_TAIL_VERSION = 1
+    internal const val SUBGHZ_FLOOR_TAIL_SIZE = 9
     private const val IR_RESULT_HEADER = 5        // timestamp + count
     private const val IR_RECORD_SIZE = 31         // ts 4 + proto 1 + name 16 + addr 4 + cmd 4 + repeat 1 + signal 1
     private const val NFC_RESULT_HEADER = 5       // timestamp + count
@@ -544,6 +550,19 @@ object FlipperProtocol {
                 val type = SubGhzSignalType.fromWire(buffer.get(recordsEnd + index).toInt() and 0xFF)
                 detections[index] = detections[index].copy(signalType = type)
             }
+
+            // Identity tail (firmware with FLOCK_SUBGHZ_IDENTITY_TAIL_VERSION): follows the type
+            // tail of a single-record result. Absent, shorter or another version: no identity.
+            val tailStart = recordsEnd + detectionCount
+            if (detectionCount == 1 && payloadLength >= tailStart + SUBGHZ_IDENTITY_TAIL_SIZE &&
+                (buffer.get(tailStart).toInt() and 0xFF) == SUBGHZ_IDENTITY_TAIL_VERSION
+            ) {
+                val flags = buffer.get(tailStart + 1).toInt() and 0xFF
+                val hash = buffer.getLong(tailStart + 2)
+                if (flags and SubGhzIdentity.FLAG_PRESENT != 0 && hash != 0L) {
+                    detections[0] = detections[0].copy(identity = SubGhzIdentity(hash, flags))
+                }
+            }
         }
 
         return FlipperMessage.SubGhzScanResult(FlipperSubGhzScanResult(timestamp * 1000, frequencyStart, frequencyEnd, detections))
@@ -588,6 +607,21 @@ object FlipperProtocol {
             val detectionCount = buffer.int.toLong() and 0xFFFFFFFFL
             val dwellTimeMs = buffer.int.toLong() and 0xFFFFFFFFL
 
+            // Floor tail (firmware with FLOCK_SUBGHZ_FLOOR_TAIL_VERSION). Absent, shorter or
+            // another version: no floor reading.
+            val floor = if (buffer.remaining() >= SUBGHZ_FLOOR_TAIL_SIZE &&
+                (buffer.get(buffer.position()).toInt() and 0xFF) == SUBGHZ_FLOOR_TAIL_VERSION
+            ) {
+                buffer.get() // version
+                val floorFrequency = buffer.int.toLong() and 0xFFFFFFFFL
+                val floorDbm = buffer.get().toInt()
+                val samples = buffer.get().toInt() and 0xFF
+                val decodes = buffer.get().toInt() and 0xFF
+                val preset = buffer.get().toInt() and 0xFF
+                SubGhzFloorReading(floorFrequency, floorDbm, samples, decodes, preset)
+                    .takeIf { samples > 0 && floorFrequency > 0 }
+            } else null
+
             FlipperMessage.SubGhzScanStatus(
                 FlipperSubGhzScanStatus(
                     timestamp = timestamp * 1000,
@@ -601,7 +635,8 @@ object FlipperProtocol {
                     currentRssi = currentRssi,
                     hopCount = hopCount,
                     detectionCount = detectionCount,
-                    dwellTimeMs = dwellTimeMs
+                    dwellTimeMs = dwellTimeMs,
+                    floor = floor
                 )
             )
         } catch (e: Exception) {

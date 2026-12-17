@@ -55,7 +55,7 @@ data class CorrelatedThreat(
             CorrelationType.TRACKER_NETWORK -> "Network of tracking devices detected"
             CorrelationType.TIMING_CORRELATION -> "Synchronized surveillance activity"
             CorrelationType.SPATIAL_CLUSTERING -> "Concentrated surveillance zone"
-            CorrelationType.MULTI_BAND_JAMMING -> "Interference on several radios at once"
+            CorrelationType.BROADBAND_JAMMING -> "Jamming on several radios at once"
         }
 
     /**
@@ -154,14 +154,16 @@ enum class CorrelationType(
     ),
 
     /**
-     * GNSS signals lost or jammed while another radio shows jamming evidence
-     * (GnssJammingCorroboration). A tunnel explains the first, not both.
+     * Jamming evidence on several radios at once: sub-GHz, WiFi and GNSS jamming reports as
+     * independent bands, a GNSS signal loss and a 2G fallback as supporting evidence
+     * (BroadbandJammingRule, which also replaces the GNSS-only GnssJammingCorroboration). Last
+     * on purpose: the ordinal is the notification id.
      */
-    MULTI_BAND_JAMMING(
+    BROADBAND_JAMMING(
         displayName = "Jamming on Several Radios",
-        description = "Satellite signals were lost or jammed while another radio showed jamming evidence. " +
-                "Several bands disturbed together point to a transmitter nearby.",
-        severityMultiplier = 1.6f
+        description = "Jamming indicators on several unrelated radios at the same time. " +
+                "A tunnel or building explains one of them, not all; together they point to an interference source nearby.",
+        severityMultiplier = 2.0f
     )
 }
 

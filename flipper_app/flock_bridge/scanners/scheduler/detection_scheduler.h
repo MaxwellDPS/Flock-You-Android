@@ -106,10 +106,13 @@ static const uint32_t SUBGHZ_FREQUENCIES[] = {
 // Callbacks
 // ============================================================================
 
-// signal_type is the scanner's SubGhzSignalType for the record (subghz_scanner.h)
+// signal_type is the scanner's SubGhzSignalType for the record (subghz_scanner.h).
+// identity: stable identity of a decoded transmitter, or NULL (not decoded,
+// or the frame has no stable part). Only valid during the call.
 typedef void (*SubGhzDetectionCallback)(
     const FlockSubGhzDetection* detection,
     uint8_t signal_type,
+    const FlockSubGhzIdentity* identity,
     void* context);
 
 typedef void (*SubGhzDecodedFrameCallback)(
@@ -146,8 +149,11 @@ typedef void (*WifiDeauthCallback)(
     uint32_t count,
     void* context);
 
+// floor: noise floor of the visit that just ended (sent on a hop in default
+// hopping), or NULL (heartbeat, listener profile, nothing sampled).
 typedef void (*SubGhzScanStatusCallback)(
     const FlockSubGhzScanStatus* status,
+    const FlockSubGhzFloor* floor,
     void* context);
 
 // ============================================================================

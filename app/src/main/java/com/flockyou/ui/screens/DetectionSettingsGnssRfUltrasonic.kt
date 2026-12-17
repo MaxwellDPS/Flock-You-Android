@@ -188,6 +188,7 @@ private val RF_GROUPS = patternGroups(
     ),
     "Flipper Zero receivers" to listOf(
         RfPattern.SUBGHZ_SIGNAL,
+        RfPattern.SUBGHZ_FOLLOWING,
         RfPattern.TPMS_FOLLOWING,
         RfPattern.HIDDEN_TRANSMITTER
     )

@@ -322,7 +322,7 @@ internal fun RfExplainer(flipperEnabled: Boolean) {
     val advanced = LocalAdvancedMode.current
     SensorExplainerCard(
         body = buildString {
-            append("Radio jammers, drones, hidden transmitters and unusual activity on the sub-GHz bands.")
+            append("Jamming indicators, drone Wi-Fi, and remotes, sensors and repeated codes on the sub-GHz bands.")
             if (flipperEnabled) append(" Sub-GHz scanning needs a Flipper Zero connected by USB or Bluetooth.")
             append(
                 " Without one, RF analysis (beta) uses Wi-Fi scans as a proxy for the radio environment. Drones " +

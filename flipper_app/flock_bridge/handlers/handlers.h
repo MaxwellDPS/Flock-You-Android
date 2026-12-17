@@ -19,8 +19,15 @@
 // Note: FlockSubGhzDetection, FlockBleDevice, FlockIrDetection, FlockNfcDetection
 // are defined in protocol/flock_protocol.h which is included above.
 
-void on_subghz_detection(const FlockSubGhzDetection* detection, uint8_t signal_type, void* context);
-void on_subghz_scan_status(const FlockSubGhzScanStatus* status, void* context);
+void on_subghz_detection(
+    const FlockSubGhzDetection* detection,
+    uint8_t signal_type,
+    const FlockSubGhzIdentity* identity,
+    void* context);
+void on_subghz_scan_status(
+    const FlockSubGhzScanStatus* status,
+    const FlockSubGhzFloor* floor,
+    void* context);
 void on_subghz_decoded(const FlockSubGhzDetection* detection, const char* decoded_text, void* context);
 void on_subghz_activity(const FlockSubGhzActivity* activity, void* context);
 void on_ble_detection(const FlockBleDevice* device, void* context);

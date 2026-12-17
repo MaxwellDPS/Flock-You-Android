@@ -493,7 +493,7 @@ IMPORTANT: Factor these limitations into your analysis:
 - BLE: Duty-cycled scanning (25s/5s). MAC addresses RANDOMIZED. AirTag shares data with all Apple devices.
 - Cellular: Heuristic anomaly detection only. CANNOT confirm IMSI capture. No IMEI/IMSI access. No null cipher detection. No silent SMS detection. Shannon SDM diagnostic access NOT available.
 - GNSS: C/N0 analysis available but high urban false positive rate.
-- RF: WiFi-proxy inference ONLY. No true RF measurement without Flipper Zero.
+- RF: The phone measures no radio spectrum. RF findings without a Flipper Zero are inferred from WiFi scans; sub-GHz, tyre-sensor and infrared findings are received by a connected Flipper Zero.
 - Ultrasonic: MEMS microphone sensitivity drops 10-20dB above 18kHz.
 If confidence depends on capabilities this app CANNOT confirm, LOWER your confidence score and mention this limitation.""".trimIndent()
 
@@ -505,7 +505,7 @@ Enhanced over sideload but still limited:
 - BLE: Continuous scanning available. Real MACs possible if PEERS_MAC_ADDRESS granted.
 - Cellular: Enhanced monitoring but still heuristic. CANNOT confirm IMSI capture. No IMEI/IMSI access. No Shannon SDM.
 - GNSS: C/N0 analysis available but high urban false positive rate.
-- RF: WiFi-proxy inference ONLY. No true RF measurement without Flipper Zero.
+- RF: The phone measures no radio spectrum. RF findings without a Flipper Zero are inferred from WiFi scans; sub-GHz, tyre-sensor and infrared findings are received by a connected Flipper Zero.
 - Ultrasonic: MEMS microphone sensitivity drops 10-20dB above 18kHz.
 If confidence depends on capabilities this app CANNOT confirm, LOWER your confidence score and mention this limitation.""".trimIndent()
 
@@ -529,13 +529,13 @@ Shannon SDM detections are DEFINITIVE modem-level evidence, not heuristic infere
 -wifi:4/2min,no monitor
 -ble:duty-cycled,MAC rand
 -cell:heuristic,NO IMSI confirm,NO Shannon SDM
--rf:wifi-proxy only
+-rf:inferred from wifi scans;sub-GHz/IR only via Flipper
 Lower conf if unconfirmable"""
             is PrivilegeMode.System -> """LIMITS:system
 -wifi:no monitor
 -ble:continuous,MACs possible
 -cell:heuristic,NO IMSI confirm,NO Shannon SDM
--rf:wifi-proxy only
+-rf:inferred from wifi scans;sub-GHz/IR only via Flipper
 Lower conf if unconfirmable"""
             is PrivilegeMode.OEM -> """MODE:OEM(full)
 -IMEI/IMSI access

@@ -47,6 +47,8 @@ internal fun ScanningService.clearWifiRfAnomalies() {
     clearWifiPlaceSightings()
     // Ultrasonic carriers and the places a signal fingerprint was heard at (memory only)
     ultrasonicDetector?.clearHistory()
+    // Where decoded sub-GHz transmitters were heard (memory only, SubGhzIdentityRecurrence.kt)
+    SubGhzIdentityMemory.ledger.clear()
 }
 
 /**
@@ -112,6 +114,8 @@ internal suspend fun ScanningService.enforceEphemeralRetention(now: Long = Syste
     val cutoff = now - currentPrivacySettings.retentionPeriod.hours * 3_600_000L
     // The sighting series of a row does not outlive the retention period either (both modes)
     sightingLog.pruneOlderThan(cutoff)
+    // Nor does the place history of sub-GHz transmitters (memory only, both modes)
+    SubGhzIdentityMemory.ledger.pruneOlderThan(cutoff)
     // By last seen, the rule deleteOldDetections applies: a device still being seen is kept
     val expired = ephemeralRepository.getAllDetectionsSnapshot().filter {
         com.flockyou.data.repository.DetectionUpsertPolicy.lastSeenAt(it) < cutoff

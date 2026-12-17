@@ -320,6 +320,24 @@ typedef struct __attribute__((packed)) {
     uint32_t dwell_time_ms;       // Current dwell time per frequency
 } FlockSubGhzScanStatus;
 
+// Noise floor of one finished visit to a hop frequency. Not a wire struct: it
+// is sent as the floor tail of the scan status (see
+// flock_protocol_serialize_subghz_status_with_floor).
+typedef struct {
+    uint32_t frequency;  // Hz, the frequency that was just left
+    int8_t floor_dbm;    // Lowest RSSI sampled during the visit
+    uint8_t samples;     // RSSI samples behind it (saturates at 255)
+    uint8_t decodes;     // Frames decoded during the visit (saturates at 255)
+    uint8_t preset;      // SubGhzPresetType the receiver ran with
+} FlockSubGhzFloor;
+
+// Stable identity of a decoded transmitter (scanners/subghz/subghz_identity.h).
+// Not a wire struct: sent as the identity tail of the scan result.
+typedef struct {
+    uint8_t flags;   // SUBGHZ_IDENTITY_FLAG_*; 0 = no identity
+    uint64_t hash;   // FNV-1a 64 of decoder name + stable frame part
+} FlockSubGhzIdentity;
+
 // BLE device detection structure
 typedef struct __attribute__((packed)) {
     uint8_t mac_address[6];    // MAC address
@@ -636,6 +654,23 @@ size_t flock_protocol_serialize_subghz_status(
     size_t buffer_size);
 
 /**
+ * Scan status with the floor tail: the unchanged 28-byte status followed by
+ *   [tail_version u8 = 1][frequency u32 LE][floor_dbm i8][samples u8]
+ *   [decodes u8][preset u8]                                  (9 bytes)
+ * A reader that predates the tail reads the first 28 bytes and ignores the
+ * rest; a reader that knows it treats a 28-byte payload as "no floor", and a
+ * tail with another version as absent. A later version may only append.
+ * With floor == NULL this is flock_protocol_serialize_subghz_status().
+ */
+#define FLOCK_SUBGHZ_FLOOR_TAIL_VERSION 1
+#define FLOCK_SUBGHZ_FLOOR_TAIL_SIZE 9
+size_t flock_protocol_serialize_subghz_status_with_floor(
+    const FlockSubGhzScanStatus* status,
+    const FlockSubGhzFloor* floor,
+    uint8_t* buffer,
+    size_t buffer_size);
+
+/**
  * Serialize a status response into a buffer.
  * Returns the number of bytes written, or 0 on error.
  */
@@ -770,10 +805,23 @@ bool flock_protocol_parse_tpms_listen_window_data(
  * it as "type unknown". The 29-byte record itself is unchanged.
  */
 #define FLOCK_SUBGHZ_SIGNAL_TYPE_TAIL 1
+/*
+ * Identity tail: when `identity` is given and has an identity, the type tail
+ * is followed by
+ *   [tail_version u8 = 1][flags u8][hash u64 LE]             (10 bytes)
+ * for the single record. It is shorter than a record, so a reader that
+ * predates it still counts one record and never reads it; a reader that knows
+ * it treats a payload without it (or with another version) as "no identity".
+ * Without an identity the frame is byte-identical to the one before the tail
+ * existed.
+ */
+#define FLOCK_SUBGHZ_IDENTITY_TAIL_VERSION 1
+#define FLOCK_SUBGHZ_IDENTITY_TAIL_SIZE 10
 size_t flock_protocol_serialize_single_subghz(
     uint32_t timestamp,
     const FlockSubGhzDetection* detection,
     uint8_t signal_type,
+    const FlockSubGhzIdentity* identity,
     uint8_t* buffer,
     size_t buffer_size);
 

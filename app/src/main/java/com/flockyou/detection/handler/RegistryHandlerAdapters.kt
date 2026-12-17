@@ -392,6 +392,7 @@ class RfRegistryHandler @Inject constructor(
         DetectionMethod.RF_INTERFERENCE,
         DetectionMethod.RF_SUBGHZ_SIGNAL,
         DetectionMethod.RF_SUBGHZ_REPLAY,
+        DetectionMethod.RF_SUBGHZ_FOLLOWING,
         DetectionMethod.IR_SIGNAL,
         DetectionMethod.RF_TPMS_FOLLOWING,
         DetectionMethod.RF_TPMS_SIGHTING
