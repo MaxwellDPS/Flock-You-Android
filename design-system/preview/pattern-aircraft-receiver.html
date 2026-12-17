@@ -674,7 +674,7 @@ h1, h2, h3, p { margin: 0; }
 <header class="ds-head">
 <p class="ds-group">Patterns</p>
 <h1>Screen pattern: aircraft receiver</h1>
-<p class="ds-desc">Page built (data/AdsbSettings.kt, ui/screens/settings/AdsbSettingsScreen.kt); the USB driver is not (docs/ADSB_RECEIVER.md, phase 2), so the page appears only with the developer demo traffic on, the gain slider and the battery note are hidden, and &quot;USB permission needed&quot; cannot occur yet. The Settings page of the USB aircraft receiver and the receiver status card with every state the subsystem reports. Built from SettingsGroup, SwitchRow, SliderRow and StatusChip.</p>
+<p class="ds-desc">Page built (data/AdsbSettings.kt, ui/screens/settings/AdsbSettingsScreen.kt) with the USB driver of phase 2 (docs/ADSB_RECEIVER.md; adsb/source/RtlSdrUsbAccess.kt, service/AdsbUsbReceiver.kt, not yet run on a real stick). The page appears when the driver is in the build or the developer demo traffic is on; &quot;Allow USB access&quot; asks Android for permission for the stick. The Settings page of the USB aircraft receiver and the receiver status card with every state the subsystem reports. Built from SettingsGroup, SwitchRow, SliderRow and StatusChip.</p>
 </header>
 <main class="ds-pair">
 <section class="ds-panel theme-dark" aria-label="Dark theme">
