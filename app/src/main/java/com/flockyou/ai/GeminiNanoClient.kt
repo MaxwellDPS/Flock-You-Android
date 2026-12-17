@@ -625,7 +625,7 @@ class GeminiNanoClient @Inject constructor(
 
                 AiAnalysisResult(
                     success = true,
-                    analysis = formatAnalysisResponse(analysisText, detection),
+                    analysis = formatAnalysisResponse(analysisText, detection, enrichedData),
                     confidence = 0.9f,
                     processingTimeMs = System.currentTimeMillis() - startTime,
                     modelUsed = "gemini-nano",
@@ -736,17 +736,18 @@ class GeminiNanoClient @Inject constructor(
     }
 
     /**
-     * Format the analysis response with a header
+     * The model's JSON reply as card text. A reply that cannot be read as JSON or prose is
+     * shown as it came, under a heading.
      */
-    private fun formatAnalysisResponse(response: String, detection: Detection): String {
-        return buildString {
-            appendLine("## ${detection.deviceType.displayName} - AI Analysis")
-            appendLine()
-            appendLine("*Analyzed by Gemini Nano on-device*")
-            appendLine()
-            append(response.trim())
-        }
-    }
+    private fun formatAnalysisResponse(
+        response: String,
+        detection: Detection,
+        enrichedData: EnrichedDetectorData?
+    ): String = AnalysisResponseFormatter.format(
+        response,
+        detection,
+        DescriptionGenerator.estimateFalsePositiveLikelihood(detection, enrichedData)
+    ) ?: "## ${detection.deviceType.displayName} - AI Analysis\n\n${response.trim()}"
 
     /**
      * Clean up resources

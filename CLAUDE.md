@@ -613,6 +613,7 @@ All paths below are under `ui/screens/` unless they start with `ui/`.
 | `flipper_app/flock_bridge/scanners/subghz/subghz_profiles.c`, `scanners/subghz/protocols/` (repo root) | ~400 | Sub-GHz listener profiles (frequency lists, presets, decode or activity) and own decoders (POCSAG, ERT SCM, Acurite, LaCrosse, Honeywell 5800, TPMS); host tests in `tests/unit/` |
 | `data/MultiProcessDataStore.kt` | 80 | `multiProcessPreferencesDataStore(name)` delegate; required for every preferences store |
 | `data/repository/DatabaseKeyMigration.kt` | 283 | SQLCipher key migration/verification; quarantines an unreadable DB as `*.unreadable-<ts>` |
+| `ai/AnalysisResponseFormatter.kt` | ~180 | Turns a local model's JSON reply (code fence, heading, cut-off end tolerated) into card text; the app's own false-alarm estimate sets the tone |
 | `ai/PromptSanitizer.kt` | 91 | Strips prompt-injection markers from detection text before it reaches the LLM |
 | `ai/GemmaPromptFraming.kt` | ~120 | Prompt cleaning that keeps the template's own Gemma turn markers and strips control tokens from the body only; `sanitizeUnframed` gives the body alone for LiteRT-LM, which applies the chat template itself |
 | `ai/FpVerdictParser.kt` | ~25 | Reads `FALSE_POSITIVE: YES/NO` from an LLM reply; an echoed "YES or NO" format line is not a verdict |
