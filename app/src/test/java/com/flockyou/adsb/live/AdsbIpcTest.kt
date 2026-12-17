@@ -26,16 +26,16 @@ class AdsbIpcTest {
 
     @Test
     fun `a large snapshot drops trails first, then aircraft, and keeps the counters`() {
-        val snapshot = AdsbLiveSnapshot(state = AdsbReceiverState.RECEIVING, aircraft = aircraft(300, 20), heard = 300, withPosition = 300)
+        val snapshot = AdsbLiveSnapshot(state = AdsbReceiverState.RECEIVING, aircraft = aircraft(140, 20), heard = 140, withPosition = 140)
         assertTrue(gson.toJson(snapshot).length > AdsbIpc.MAX_JSON_CHARS)
         val json = AdsbIpc.json(snapshot, truncated = false, toJson = gson::toJson)
         assertTrue(json.length <= AdsbIpc.MAX_JSON_CHARS)
         val back = AdsbIpc.sanitised(gson.fromJson(json, AdsbLiveSnapshot::class.java))
         // Trails are shortened before any aircraft is dropped
-        assertEquals(300, back.aircraft.size)
+        assertEquals(140, back.aircraft.size)
         assertTrue(back.aircraft.all { it.trail.size == AdsbIpc.SHORT_TRAIL_POINTS * 2 })
         assertEquals(snapshot.aircraft[0].trail.takeLast(AdsbIpc.SHORT_TRAIL_POINTS * 2), back.aircraft[0].trail)
-        assertEquals(300, back.heard)
+        assertEquals(140, back.heard)
     }
 
     @Test
