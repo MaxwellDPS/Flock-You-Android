@@ -4,7 +4,6 @@ import android.util.Log
 import com.flockyou.data.DetectionSettingsRepository
 import com.flockyou.data.model.DetectionAddress
 import com.flockyou.data.model.ThreatLevel
-import com.flockyou.detection.DetectionDeduplicator
 import com.flockyou.detection.handler.SatelliteDetectionHandler
 import com.flockyou.monitoring.SatelliteMonitor.AnomalySeverity
 import com.flockyou.monitoring.SatelliteMonitor.SatelliteAnomaly
