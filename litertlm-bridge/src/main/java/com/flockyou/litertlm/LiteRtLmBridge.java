@@ -27,7 +27,7 @@ import java.util.concurrent.CancellationException;
 public final class LiteRtLmBridge implements AutoCloseable {
 
     /** Version of the bundled LiteRT-LM runtime. */
-    public static final String RUNTIME_VERSION = "0.16.1";
+    public static final String RUNTIME_VERSION = "0.19.1";
 
     /** Thrown by {@link #generate} when {@link #cancel} stopped it. */
     public static final class GenerationCancelledException extends RuntimeException {
