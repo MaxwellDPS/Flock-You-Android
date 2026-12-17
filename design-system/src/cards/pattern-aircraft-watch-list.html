@@ -1,0 +1,89 @@
+<!-- card
+group: Patterns
+title: Screen pattern: aircraft watch lists
+description: Built (ui/screens/settings/AdsbWatchListScreen.kt; docs/ADSB_RECEIVER.md, phase 4). Settings &gt; Aircraft receiver &gt; Watch lists. A watch list is a signature pack whose entries are aircraft addresses (icao_address, docs/SIGNATURE_PACKS.md), imported from a file and verified against the trusted publisher keys like every pack. Built from SettingsGroup, StatusChip, EmptyStateView and ConfirmDialog. All names, addresses and fingerprints here are made up.
+height: 4300
+-->
+<p class="ds-label">Settings &gt; Aircraft receiver &gt; Watch lists - two lists imported</p>
+<div class="phone">
+  <div class="appbar nav"><span class="icon-btn" role="img" aria-label="Back">{{icon:arrow_back}}</span><span class="grow">Watch lists</span></div>
+  <div class="screen" style="gap:var(--fy-space-md)">
+    <div class="t-body-medium muted">An aircraft whose address is on a list you imported is flagged when the receiver hears it. Lists are files you choose; nothing is downloaded or looked up online.</div>
+    <div class="row between wrap"><div class="section-header" style="margin:0">Imported lists</div><span class="btn filled">{{icon:add}}Import watch list</span></div>
+    <div class="card pad stack">
+      <div class="row" style="align-items:flex-start;gap:var(--fy-space-md)">
+        <span class="row" style="color:var(--fy-primary)">{{icon:flight}}</span>
+        <div class="grow"><div class="t-title-small">Example surveillance aircraft</div><div class="t-body-small muted">v4 &middot; 2026-11-30 &middot; by Example publisher</div></div>
+        <span class="switch on" role="switch" aria-checked="true" aria-label="Use Example surveillance aircraft"></span>
+      </div>
+      <div class="row wrap" style="gap:var(--fy-space-xs)"><span class="chip tone-warning">{{icon:warning}}Surveillance list</span><span class="chip tone-active">{{icon:shield}}Verified &middot; Example key</span><span class="chip tone-info">412 aircraft</span></div>
+      <div class="t-body-small muted">A match is rated High. Circling over you as well stays High.</div>
+      <div class="row" style="gap:var(--fy-space-sm)"><span class="btn text">View aircraft</span><span class="btn text danger">{{icon:delete}}Remove</span></div>
+    </div>
+    <div class="card pad stack">
+      <div class="row" style="align-items:flex-start;gap:var(--fy-space-md)">
+        <span class="muted row">{{icon:flight}}</span>
+        <div class="grow"><div class="t-title-small">Club aircraft</div><div class="t-body-small muted">v1 &middot; 2026-10-02 &middot; by A friend</div></div>
+        <span class="switch on" role="switch" aria-checked="true" aria-label="Use Club aircraft"></span>
+      </div>
+      <div class="row wrap" style="gap:var(--fy-space-xs)"><span class="chip tone-inactive">Other list</span><span class="chip tone-warning">{{icon:warning}}Unverified</span><span class="chip tone-info">12 aircraft</span></div>
+      <div class="t-body-small muted">A match is rated Medium, High when the aircraft also circles over you.</div>
+      <div class="row" style="gap:var(--fy-space-sm)"><span class="btn text">View aircraft</span><span class="btn text danger">{{icon:delete}}Remove</span></div>
+    </div>
+    <div class="row" style="align-items:flex-start;gap:var(--fy-space-sm)"><span class="muted row">{{icon:info_outline sm}}</span><div class="t-body-small muted grow">ADS-B is not authenticated. Any transmitter can send an address that is on your list, so a match is an indication, not proof.</div></div>
+    <div class="settings-group">
+      <div class="settings-row">{{icon:lock}}<div class="grow"><div class="title">Trusted publisher keys</div><div class="subtitle">2 keys &middot; shared with signature packs</div></div><span class="trail">{{icon:chevron_right}}</span></div>
+    </div>
+  </div>
+</div>
+<p class="ds-label">No list imported yet - the page says what still works without one</p>
+<div class="card"><div class="state">{{icon:flight}}<div class="title">No watch lists</div><div class="message">Aircraft are flagged only when they circle over you. Import a list of aircraft addresses to also flag the aircraft on it.</div><span class="btn filled">{{icon:add}}Import watch list</span></div></div>
+<p class="ds-label">Import - verified surveillance list (one tap)</p>
+<div class="scrim"><div class="dialog has-icon">{{icon:shield}}<div class="title">Import watch list?</div><div class="message">
+  <div class="t-title-small" style="color:var(--fy-on-surface)">Example surveillance aircraft</div>
+  <div class="t-body-small">Version 4 &middot; 412 aircraft &middot; 2026-11-30</div>
+  <div class="row wrap" style="gap:var(--fy-space-xs);margin:var(--fy-space-sm) 0"><span class="chip tone-active">{{icon:shield}}Verified &middot; Example key</span><span class="chip tone-warning">{{icon:warning}}Surveillance list</span></div>
+  <div class="t-body-small">Aircraft on this list are rated High when heard. Replaces version 3, which is installed.</div>
+</div><div class="actions"><span class="btn text">Cancel</span><span class="btn text">Import</span></div></div></div>
+<p class="ds-label">Import - unverified list (warning and an explicit tick)</p>
+<div class="scrim"><div class="dialog destructive has-icon">{{icon:warning}}<div class="title">Unverified list</div><div class="message">
+  <div class="t-body-small">This list is not signed by a key you trust. Anyone could have written it, and its addresses may be wrong.</div>
+  <div class="row" style="gap:var(--fy-space-sm);margin-top:var(--fy-space-md);align-items:flex-start"><span class="switch" role="checkbox" aria-checked="false" aria-label="I understand"></span><span class="t-body-small" style="color:var(--fy-on-surface)">I understand. Use it anyway.</span></div>
+</div><div class="actions"><span class="btn text">Cancel</span><span class="btn text disabled">Import</span></div></div></div>
+<p class="ds-label">Verification failed - nothing is imported, and the reason is said</p>
+<div class="card"><div class="state error">{{icon:error_outline}}<div class="title">Not imported</div><div class="message">The signature does not match the publisher key it names. The file may have been changed after it was signed. Your lists have not been changed.</div><span class="btn outlined">Choose another file</span></div></div>
+<div class="card pad stack" style="background:var(--fy-error-container);color:var(--fy-on-error-container)">
+  <div class="row" style="gap:var(--fy-space-md)">{{icon:error_outline}}<div class="grow"><div class="t-title-small">Unreadable list (not loaded)</div><div class="t-body-small">example-list.sigpack: entry 7: pattern rejected: an aircraft address is six hex digits</div></div><span class="icon-btn" role="img" aria-label="Delete unreadable list file">{{icon:delete}}</span></div>
+</div>
+<p class="ds-label">View aircraft - the entries as imported, addresses in IBM Plex Mono</p>
+<div class="scrim"><div class="dialog"><div class="title">Club aircraft</div><div class="message">
+  <div class="kv t-body-small"><span>Example glider</span><span class="t-data-medium">ABC123</span></div>
+  <div class="kv t-body-small"><span>Example tow plane</span><span class="t-data-medium">ABC124</span></div>
+  <div class="kv t-body-small"><span>ABC125</span><span class="t-data-medium">ABC125</span></div>
+  <div class="t-body-small" style="margin-top:var(--fy-space-sm)">Names are what the list says. They are not checked.</div>
+</div><div class="actions"><span class="btn text">Close</span></div></div></div>
+<p class="ds-label">Remove</p>
+<div class="scrim"><div class="dialog destructive has-icon">{{icon:delete}}<div class="title">Remove watch list?</div><div class="message">Club aircraft and its 12 aircraft addresses will be removed. Detections already made are kept.</div><div class="actions"><span class="btn text">Cancel</span><span class="btn text danger">Remove</span></div></div></div>
+<p class="ds-label">The way in - a row on the Aircraft receiver page</p>
+<div class="settings-group">
+  <div class="settings-row">{{icon:shield}}<div class="grow"><div class="title">Watch lists</div><div class="subtitle">2 lists &middot; 424 aircraft</div></div><span class="trail">{{icon:chevron_right}}</span></div>
+  <div class="settings-divider"></div>
+  <div class="settings-row">{{icon:shield}}<div class="grow"><div class="title">Watch lists</div><div class="subtitle">None imported</div></div><span class="trail">{{icon:chevron_right}}</span></div>
+</div>
+<h3 class="ds-sub">States of a list</h3>
+<table class="tok compact"><thead><tr><th>State</th><th>Chips</th><th>What it does</th></tr></thead><tbody>
+  <tr><td>Verified, surveillance</td><td><code>WARNING</code> "Surveillance list", <code>ACTIVE</code> "Verified &middot; key name"</td><td>a match is High</td></tr>
+  <tr><td>Verified, other</td><td><code>INACTIVE</code> "Other list", <code>ACTIVE</code> "Verified"</td><td>a match is Medium; with an orbit over you, High</td></tr>
+  <tr><td>Unverified</td><td><code>WARNING</code> "Unverified"</td><td>used only after the warning was accepted for exactly this file; never above High (as for every unverified pack)</td></tr>
+  <tr><td>Switched off</td><td>switch off, chips unchanged</td><td>not matched; the file stays</td></tr>
+  <tr><td>Signature does not match</td><td>none: not imported</td><td>refused at import; a stored file that stops verifying is listed as unreadable</td></tr>
+</tbody></table>
+<h3 class="ds-sub">Rules</h3>
+<table class="tok compact"><tbody>
+  <tr><td>Source</td><td>a file chosen with the system picker. No network, no lookup of registration, owner or type</td></tr>
+  <tr><td>Trust</td><td>the signature-pack trust model and keys; the keys row opens the Signature packs page</td></tr>
+  <tr><td>Wording</td><td>"Surveillance list" or "Other list" is what the publisher marked; the page says what a match is rated, in words</td></tr>
+  <tr><td>Honesty line</td><td>"can send an address that is on your list" stays on the page whenever a list is imported</td></tr>
+  <tr><td>Removing</td><td>removes the file; detections already made stay. The emergency wipe erases lists with all other files</td></tr>
+  <tr><td>Empty state</td><td>says that orbit detection works without a list</td></tr>
+</tbody></table>
