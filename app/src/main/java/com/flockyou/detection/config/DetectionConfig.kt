@@ -119,7 +119,6 @@ private val Context.detectionConfigDataStore: DataStore<Preferences> by multiPro
 //   WifiProtocolConfig.deauthThresholdPerMinute
 //   WifiProtocolConfig.enableHiddenNetworkDetection
 //   WifiProtocolConfig.enableKarmaDetection
-//   CellularProtocolConfig.movementSpeedThreshold
 //   CellularProtocolConfig.enableEncryptionDowngradeDetection
 //   CellularProtocolConfig.enableImsiCatcherDetection
 //   CellularProtocolConfig.suspiciousMccMncCodes
@@ -444,9 +443,6 @@ data class CellularProtocolConfig(
         .filter { it.defaultEnabled }
         .map { it.name }
         .toSet(),
-
-    /** Movement speed threshold for stationary vs moving */
-    val movementSpeedThreshold: Float = 0.0005f,
 
     /** Enable encryption downgrade detection */
     val enableEncryptionDowngradeDetection: Boolean = true,

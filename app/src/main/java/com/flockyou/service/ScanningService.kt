@@ -1168,6 +1168,8 @@ class ScanningService : Service() {
                     setNumOfMatches(ScanSettings.MATCH_NUM_MAX_ADVERTISEMENT)
                     setCallbackType(ScanSettings.CALLBACK_TYPE_ALL_MATCHES)
                 }
+                // Bluetooth 5 extended advertisements for every BLE detector (BleExtendedScan.kt)
+                configureExtendedBleScan(this)
                 // Bluetooth 5 extended / long-range advertising (drone Remote ID)
                 configureRemoteIdBleScan(this)
             }

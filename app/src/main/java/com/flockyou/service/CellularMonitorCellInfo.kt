@@ -77,7 +77,7 @@ private fun IntArray.bandList(prefix: String): String? =
 
 /** Radio details of [cell], the registered cell the serving snapshot was taken from. */
 internal fun CellularMonitor.extractServingRadio(cell: CellInfo, cellId: Long?): ServingRadio? = try {
-    val (simSlot, subId) = defaultDataSim()
+    val (simSlot, subId) = simIdentity()
     when {
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && cell is CellInfoNr -> {
             val id = cell.cellIdentity as? CellIdentityNr
@@ -138,16 +138,6 @@ internal fun CellularMonitor.extractServingRadio(cell: CellInfo, cellId: Long?):
     null
 }
 
-/** (slot index, subscription id) of the default data SIM; nulls when unknown. No permission needed. */
-private fun defaultDataSim(): Pair<Int?, Int?> {
-    val subId = SubscriptionManager.getDefaultDataSubscriptionId()
-        .takeIf { it != SubscriptionManager.INVALID_SUBSCRIPTION_ID }
-    val slot = if (subId != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-        SubscriptionManager.getSlotIndex(subId).takeIf { it >= 0 }
-    } else null
-    return slot to subId
-}
-
 /** Radio details of [snapshot]'s cell, or null if the latest CellInfo described another cell. */
 internal fun CellularMonitor.radioFor(snapshot: CellSnapshot?): ServingRadio? {
     val radio = servingRadio ?: return null
@@ -202,7 +192,7 @@ internal fun CellularMonitor.withServingCellContext(
     val prevGeneration = previousNetworkGeneration
         ?: previous?.let { getNetworkGeneration(it.networkType) }
             ?.takeIf { it != generation }?.let { generationName(it) }
-    val operatorName = try { telephonyManager.networkOperatorName?.takeIf { it.isNotBlank() } } catch (e: Exception) { null }
+    val operatorName = try { simTelephony.networkOperatorName?.takeIf { it.isNotBlank() } } catch (e: Exception) { null }
     return event.copy(
         mcc = if (describesCell) cell?.mcc else null,
         mnc = if (describesCell) cell?.mnc else null,

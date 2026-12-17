@@ -28,6 +28,7 @@ internal fun SatelliteMonitor.checkDeviceSatelliteSupport() {
     } catch (e: Exception) {
         false
     }
+    satelliteFeatureDeclared = satelliteManagerSupported
     Log.i(TAG, "Satellite system feature: $satelliteManagerSupported (API ${Build.VERSION.SDK_INT})")
 
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
@@ -43,8 +44,7 @@ internal fun SatelliteMonitor.checkDeviceSatelliteSupport() {
                     }
                 }
                 queryBoolean(manager, managerClass, executor, "requestIsEnabled") { enabled ->
-                    satelliteEnabled = enabled
-                    publishModemState()
+                    satelliteManagerListener.onEnabledChanged(enabled)
                 }
                 registerSatelliteManagerListeners(manager, managerClass, executor)
             }
@@ -109,8 +109,9 @@ private fun queryBoolean(
 /**
  * Register SatelliteManager listeners (modem state, NTN signal strength, provisioning,
  * enablement) through [SatelliteManagerBridge]. All but the Android 16 public enablement
- * listener need SATELLITE_COMMUNICATION, so on sideload installs this registers nothing
- * about the link and the telephony registration / names remain the only source.
+ * listener need SATELLITE_COMMUNICATION. On sideload installs that listener is the only one
+ * registered: it tells the monitor that the satellite radio was switched on (a satellite
+ * session started), not whether a satellite was reached.
  */
 private fun SatelliteMonitor.registerSatelliteManagerListeners(manager: Any, managerClass: Class<*>, executor: Executor) {
     try {

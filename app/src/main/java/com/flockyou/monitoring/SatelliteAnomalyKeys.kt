@@ -33,6 +33,21 @@ object SatelliteAnomalyKeys {
 
     /** Boolean: the name-only network is on the SIM's own carrier (see [SatelliteClassification.unknownNetworkVerdict]). */
     const val HOME_CARRIER = "homeCarrier"
+
+    /** Boolean: the link is the user's own expected satellite service (see [SatelliteExpectation]). */
+    const val EXPECTED_SERVICE = "expectedService"
+
+    /** Forced-to-satellite: how many of the three evidence sources agree (Int, 1-3). */
+    const val FORCED_SIGNS = "forcedSigns"
+
+    /** Forced-to-satellite: name of the cellular anomaly seen shortly before (String). */
+    const val FORCED_CELLULAR = "cellularAnomalyBefore"
+
+    /** Forced-to-satellite: name of the GNSS / RF jamming report (String). */
+    const val FORCED_JAMMING = "jammingReported"
+
+    /** Forced-to-satellite: trusted terrestrial cells known near the place (Int). */
+    const val FORCED_TRUSTED_CELLS = "trustedCellsNearby"
 }
 
 /**
@@ -204,14 +219,21 @@ object SatelliteClassification {
             return UnknownNetworkVerdict.NONE
         }
         if (legacyRadio) return UnknownNetworkVerdict.UNKNOWN
-        val homePlmn = servingPlmn.isNotBlank() && servingPlmn == simPlmn
-        val carrierBrand = SatelliteNameMatcher.sharesBrandToken(networkName, simOperatorName)
-        return if (homePlmn || carrierBrand) {
+        return if (isHomeCarrier(networkName, servingPlmn, simPlmn, simOperatorName)) {
             UnknownNetworkVerdict.UNVERIFIED_HOME_CARRIER
         } else {
             UnknownNetworkVerdict.UNKNOWN
         }
     }
+
+    /**
+     * The serving network is the SIM's own carrier: the registered PLMN is the SIM's home
+     * PLMN, or the network name carries the SIM operator's brand ("Rogers Satellite" on a
+     * Rogers SIM).
+     */
+    fun isHomeCarrier(networkName: String, servingPlmn: String, simPlmn: String, simOperatorName: String): Boolean =
+        (servingPlmn.isNotBlank() && servingPlmn == simPlmn) ||
+            SatelliteNameMatcher.sharesBrandToken(networkName, simOperatorName)
 
     /**
      * Whether an NR cell outside the 3GPP NTN bands is worth reporting on a link classified

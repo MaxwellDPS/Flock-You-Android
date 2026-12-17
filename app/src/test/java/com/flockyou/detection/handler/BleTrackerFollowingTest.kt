@@ -24,8 +24,9 @@ class BleTrackerFollowingTest {
     private var now = 1_000_000_000L
     private val min = 60_000L
 
-    // Find My "offline finding", separated state (type 0x12, length 0x19), made-up payload
-    private val findMy = mapOf(BleDetectionHandler.MANUFACTURER_ID_APPLE to "1219" + "00".repeat(25))
+    // Find My "offline finding", separated state (type 0x12, length 0x19), status 0x10
+    // (device class AirTag), made-up key octets
+    private val findMy = mapOf(BleDetectionHandler.MANUFACTURER_ID_APPLE to "121910" + "00".repeat(24))
 
     @Before
     fun setUp() {

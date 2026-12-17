@@ -245,8 +245,11 @@ private const val COMPANY_APPLE = 0x004C
 /** SIG company identifier of Tile, Inc. (Bluetooth SIG assigned numbers, company identifiers: 0x067C). */
 private const val COMPANY_TILE = 0x067C
 
-/** Tile service UUIDs, as in TrackerDatabase's "tile_tracker" signature. */
-private val TILE_SERVICE_UUIDS = setOf("FEED", "FE5A")
+/**
+ * Tile service UUIDs, as in TrackerDatabase's "tile_tracker" signature: the three Bluetooth SIG
+ * member UUIDs of Tile, Inc. (0xFE5A, listed before, is Cronologics Corporation's).
+ */
+private val TILE_SERVICE_UUIDS = setOf("FEED", "FEEC", "FD84")
 
 private val TILE_NAME = Regex("^Tile.*", RegexOption.IGNORE_CASE)
 

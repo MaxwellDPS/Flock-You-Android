@@ -133,6 +133,8 @@ internal fun satelliteOverviewModel(
         if (connected && state != null) {
             add("Type" to satConnectionTypeLabel(state.connectionType))
             add("Signal" to (state.signalStrength?.let { "Level $it of 4" } ?: "Not reported"))
+            // Only when it is: the user's own declared service on a confirmed or home-carrier link
+            if (state.expectedService) add("Expected" to "Yes, your satellite service")
         }
         if (advanced || sat.satelliteStatus !is SubsystemStatus.Active) {
             add("Monitoring" to sat.satelliteStatus.presentation().oneLine())

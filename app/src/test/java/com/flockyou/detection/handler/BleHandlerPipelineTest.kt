@@ -128,9 +128,9 @@ class BleHandlerPipelineTest {
     // ---- Tile member UUIDs ----
 
     @Test
-    fun `each of the four Tile member UUIDs is a Tile tracker`() {
-        assertEquals(4, BleDetectionHandler.TILE_SERVICE_UUIDS.size)
-        listOf("FEED", "FEEC", "FD84", "FD83").forEachIndexed { i, short ->
+    fun `each of the three Tile member UUIDs is a Tile tracker`() {
+        assertEquals(3, BleDetectionHandler.TILE_SERVICE_UUIDS.size)
+        listOf("FEED", "FEEC", "FD84").forEachIndexed { i, short ->
             val uuid = UUID.fromString("0000$short-0000-1000-8000-00805F9B34FB")
             val result = handler.handleDetection(advert("D8:00:00:00:01:0$i", uuids = listOf(uuid)))
             assertEquals(short, DeviceType.TILE_TRACKER, result?.detection?.deviceType)
@@ -150,6 +150,13 @@ class BleHandlerPipelineTest {
         assertTrue(result.detection.deviceName!!.contains("unconfirmed"))
         assertTrue(result.detection.matchedPatterns!!.contains("UNCONFIRMED"))
         assertFalse(result.detection.manufacturer!!.contains("Axon"))
+    }
+
+    @Test
+    fun `0xFD83 belongs to another company and is not a Tile`() {
+        // Bluetooth SIG member UUIDs: 0xFD83 is iNFORM Technology GmbH
+        val uuid = UUID.fromString("0000FD83-0000-1000-8000-00805F9B34FB")
+        assertNull(handler.handleDetection(advert("D8:00:00:00:01:09", uuids = listOf(uuid))))
     }
 
     @Test

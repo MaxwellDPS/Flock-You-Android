@@ -278,14 +278,26 @@ internal fun RogueWifiMonitor.evaluateEvilTwin(
         val overpowering = suspectRssi != null && establishedMax != null && suspectRssi > establishedMax
         // The user's "strong signal" slider: default -50 dBm
         val close = suspectRssi != null && suspectRssi >= effectiveThresholds.strongSignalRssi
+        // What the access points broadcast about their hardware (Android 11+): a late access
+        // point that carries the network's vendor prefix but not its hardware profile has
+        // copied the prefix. Only compared within one band; nothing known = no difference.
+        val hardware = hardwareComparison(suspect, apDetails.filter { it !in late })
         // HIGH (alerts): other hardware arrived late and now out-shouts the network it copies
         // from close by. Same vendor prefix stays MEDIUM: a prefix can be copied, but a node
-        // of the same make added later is the far more common reason.
-        val high = lateOtherVendor && overpowering && close
+        // of the same make added later is the far more common reason. When the two name
+        // different manufacturers in their WPS elements, that reason is gone. Other
+        // differences (model, chipset, radio generation) are listed but do not raise it: a
+        // newer node of the same make has them too.
+        val high = (lateOtherVendor || hardware.manufacturerDiffers) && overpowering && close
         val factors = baseFactors.toMutableList()
         factors += "Access point ${suspect.bssid} appeared after the network's other access point(s)"
         if (suspect.bssid.take(8) !in establishedOuis) factors += "Vendor prefix not used by the established access points"
         if (overpowering) factors += "The late access point is received stronger than the established one(s)"
+        if (hardware.differentHardware) {
+            factors += "Hardware profile differs from the established access point: ${hardware.differences.first()}"
+        } else if (hardware.sameHardware) {
+            factors += "Information elements match an established access point (same hardware profile)"
+        }
         reportAnomaly(
             type = WifiAnomalyType.EVIL_TWIN,
             description = "Access point that appeared later is advertising the name of an established network",
@@ -325,6 +337,7 @@ internal fun RogueWifiMonitor.evaluateEvilTwin(
     // becomes MEDIUM/HIGH as soon as an arrival order, a security difference or a copied
     // address is observed.
     val confidence = if (addressCopy) AnomalyConfidence.MEDIUM else AnomalyConfidence.LOW
+    val hardware = hardwareComparison(suspect, apDetails.filter { it !== suspect })
     reportAnomaly(
         type = WifiAnomalyType.EVIL_TWIN,
         description = if (addressCopy) {
@@ -343,11 +356,32 @@ internal fun RogueWifiMonitor.evaluateEvilTwin(
         rssi = suspect.rssi,
         confidence = confidence,
         contributingFactors = baseFactors +
-            if (addressCopy) listOf("Near-identical BSSIDs received at different levels") else
-                listOf("Arrival order unknown: all access points first seen together"),
+            (if (addressCopy) listOf("Near-identical BSSIDs received at different levels") else
+                listOf("Arrival order unknown: all access points first seen together")) +
+            when {
+                hardware.differentHardware -> listOf("Hardware profiles differ: ${hardware.differences.first()}")
+                hardware.sameHardware -> listOf("Information elements match (same hardware profile)")
+                else -> emptyList()
+            },
         relatedNetworks = bssids.toList(),
         threatScore = if (addressCopy) 60 else 35
     )
+}
+
+/**
+ * [suspect]'s information elements against those of [others] on the same band
+ * ([WifiIeTwinRules]). "Same hardware" as soon as it matches one of them (a network may mix
+ * models); "different" only when it matches none it could be compared with.
+ */
+internal fun RogueWifiMonitor.hardwareComparison(suspect: ApDetails, others: List<ApDetails>): WifiIeTwinRules.Comparison {
+    val own = ieProfiles[suspect.bssid] ?: return WifiIeTwinRules.Comparison(false, emptyList())
+    val band = getFrequencyBand(suspect.frequency)
+    val results = others
+        .filter { band != FrequencyBand.UNKNOWN && getFrequencyBand(it.frequency) == band }
+        .map { WifiIeTwinRules.compare(own, ieProfiles[it.bssid]) }
+        .filter { it.comparable }
+    return results.firstOrNull { it.sameHardware } ?: results.firstOrNull { !it.manufacturerDiffers }
+        ?: results.firstOrNull() ?: WifiIeTwinRules.Comparison(false, emptyList())
 }
 
 /**

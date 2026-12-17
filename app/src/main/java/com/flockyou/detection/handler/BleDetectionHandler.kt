@@ -35,10 +35,13 @@ import javax.inject.Singleton
  * - **Named devices**: the BLE name pattern table (police equipment, forensics tools, smart
  *   home cameras, hacking tools, trackers)
  * - **Consumer trackers** (AirTag / Find My, Tile, SmartTag) by service UUID or manufacturer
- *   data, with following analysis over the [TrackerFollowingLedger]
+ *   data, with following analysis over the [TrackerFollowingLedger]. A Find My frame is
+ *   decoded ([FindMyFrame]): AirTag, AirPods, accessory or offline Apple device; separated
+ *   from its owner or not; battery
+ * - **Trackers known by a standard frame** (BleFrameChecks.kt): the cross-vendor
+ *   unwanted-tracking advertisement and Google's Find My Device network; same analysis
  * - **Vendor signatures**: Bluetooth SIG company IDs / member UUIDs, and MAC address blocks
- *
- * There is no iBeacon / Eddystone frame detection here; beacons are only matched by name.
+ * - **Proximity beacons**: iBeacon and Eddystone frames (INFO), next to the beacon names
  *
  * ## User settings
  * The four BLE sliders arrive through [applyThresholds]. Pattern toggles are not applied here:
@@ -109,29 +112,53 @@ class BleDetectionHandler @Inject constructor(
         fun advertisedName(recordName: String?, cachedName: String?): String? =
             recordName?.takeIf { it.isNotBlank() } ?: cachedName
 
+        /**
+         * The 16-bit-UUID service data of [record] as [BleDetectionContext.serviceData16]
+         * wants it. Service data under 32- and 128-bit UUIDs is left out.
+         */
+        fun serviceData16Hex(record: android.bluetooth.le.ScanRecord?): Map<Int, String> {
+            val data = record?.serviceData ?: return emptyMap()
+            if (data.isEmpty()) return emptyMap()
+            val out = LinkedHashMap<Int, String>()
+            for ((uuid, bytes) in data) {
+                val short = uuid?.uuid?.let { shortUuid16OrNull(it) } ?: continue
+                out[short] = bytes?.joinToString("") { "%02X".format(it) } ?: continue
+            }
+            return out
+        }
+
+        /**
+         * [BleDetectionContext.serviceData16] from a complete advertising payload in hex (a
+         * recorded capture); empty when the hex is absent or malformed.
+         */
+        fun serviceData16FromRawHex(rawHex: String?): Map<Int, String> {
+            val bytes = hexToBytesOrNull(rawHex ?: return emptyMap()) ?: return emptyMap()
+            return com.flockyou.scanner.esp.EspBleAdData.parse(bytes).serviceData16
+        }
+
         // ==================== SERVICE UUIDS ====================
 
         /**
          * Service UUID of the AirTag / Find My accessory GATT service. Kept as a match for
          * devices that list it; a Find My tracker is normally recognised by its manufacturer
-         * data ([isLikelyAirTag]), not by this UUID.
+         * data ([FindMyFrame]), not by this UUID.
          */
         val UUID_APPLE_FIND_MY: UUID = UUID.fromString("7DFC9000-7D1C-4951-86AA-8D9728F8D66C")
 
         /**
-         * Tile, Inc. member service UUIDs 0xFEED, 0xFEEC, 0xFD84 and 0xFD83: Bluetooth SIG
-         * assigned numbers (bitbucket.org/bluetooth-SIG/public, assigned_numbers/uuids/
-         * member_uuids.yaml; the same four values as recorded with the 2026-12-09 registry
-         * check on DetectionConstants.Ble.MANUFACTURER_ID_TILE and used by
-         * UnwantedTrackingDetector). Only 0xFEED was matched here before, so a Tile
-         * advertising one of the newer UUIDs without Tile manufacturer data or a "Tile" name
-         * was not seen as a tracker.
+         * Tile, Inc. member service UUIDs 0xFEED, 0xFEEC and 0xFD84: Bluetooth SIG assigned
+         * numbers (bitbucket.org/bluetooth-SIG/public, assigned_numbers/uuids/
+         * member_uuids.yaml, read 2026-12-16: exactly these three entries are "Tile, Inc.").
+         *
+         * 0xFD83 was listed here as a fourth Tile UUID. That list assigns 0xFD83 to iNFORM
+         * Technology GmbH, so it is removed: it reported another company's products as Tile
+         * trackers. No Tile is lost by it; a Tile is matched by the three UUIDs above, by
+         * Tile's company ID and by its name.
          */
         val TILE_SERVICE_UUIDS: Set<UUID> = setOf(
             UUID.fromString("0000FEED-0000-1000-8000-00805F9B34FB"),
             UUID.fromString("0000FEEC-0000-1000-8000-00805F9B34FB"),
-            UUID.fromString("0000FD84-0000-1000-8000-00805F9B34FB"),
-            UUID.fromString("0000FD83-0000-1000-8000-00805F9B34FB")
+            UUID.fromString("0000FD84-0000-1000-8000-00805F9B34FB")
         )
 
         /** Samsung SmartTag service UUID */
@@ -220,6 +247,17 @@ class BleDetectionHandler @Inject constructor(
      */
     @Volatile
     internal var onTrackerSightingRecorded: ((TrackerFollowingLedger.SightingRecord) -> Unit)? = null
+
+    /**
+     * False while the user has the trackers toggle (BlePattern.CONSUMER_TRACKERS) off: no
+     * tracker sighting is then written to [trackerLedger] or handed to
+     * [onTrackerSightingRecorded], so nothing about trackers is kept in memory or stored.
+     * The toggle only stopped the detection before; the sightings (address, time, position)
+     * were still collected. Set by the scanning service (service/BleTrackerPersistence.kt),
+     * which also drops the history when the toggle goes off.
+     */
+    @Volatile
+    var trackerHistoryEnabled: Boolean = true
 
     /**
      * Axon Signal activation tracking for correlation analysis.
@@ -407,10 +445,13 @@ class BleDetectionHandler @Inject constructor(
      * 3. Raven service UUID matching, then Flock camera hardware signatures
      * 4. BLE device name pattern matching (includes Flipper Zero; named trackers go through
      *    the tracker following analysis)
-     * 5. Tracker service UUIDs, then SIG company ID / member UUID vendor signatures
+     * 5. Tracker service UUIDs, then the standard tracker frames (unwanted-tracking
+     *    advertisement, Find My Device network), then SIG company ID / member UUID vendor
+     *    signatures
      * 6. MAC prefix matching
-     * 7. Consumer tracker manufacturer data (AirTag, Tile, SmartTag)
+     * 7. Consumer tracker manufacturer data (Find My, Tile, SmartTag)
      * 8. Advertising rate spike of a device not identified as Axon (reported as unconfirmed)
+     * 9. iBeacon / Eddystone proximity beacon frames
      *
      * @param context The BLE detection context
      * @return BleDetectionResult if a detection was made, null otherwise
@@ -448,11 +489,13 @@ class BleDetectionHandler @Inject constructor(
             ?: checkFlockHardware(context)                    // 3b: Flock camera hardware
             ?: context.deviceName?.let { checkDeviceNamePattern(context, it) } // 4: names
             ?: checkServiceUuidPatterns(context)              // 5: tracker service UUIDs
+            ?: checkStandardTrackerFrames(context)            // 5a: DULT / Find My Device frames
             ?: checkVendorSignatures(context)                 // 5b: SIG company ID / member UUID
             ?: checkMacPrefix(context)                        // 6: MAC prefix
             ?: checkConsumerTrackers(context)                 // 7: tracker manufacturer data
             // 8: a rate burst from a device nothing above identified
             ?: checkAdvertisingRateSpike(context, AxonSpikeEvidence.Level.UNCONFIRMED)
+            ?: checkBeaconFrames(context)                     // 9: iBeacon / Eddystone
             ?: return null
 
         lastDetectionTime[context.macAddress] = now
@@ -547,20 +590,6 @@ class BleDetectionHandler @Inject constructor(
     // ==================== HELPER METHODS ====================
 
     /**
-     * Check if manufacturer data looks like an AirTag.
-     * AirTags have specific manufacturer data patterns.
-     */
-    internal fun isLikelyAirTag(manufacturerData: String): Boolean {
-        if (manufacturerData.length < 4) return false
-
-        // Find My "offline finding" advertisement: type 0x12 followed by length 0x19
-        // (separated from owner - the stalking-relevant state) or 0x02 (near owner).
-        // Type 0x07 is AirPods-style proximity pairing, not a tracker, and is not matched.
-        val typeBytes = manufacturerData.take(4).uppercase()
-        return typeBytes == "1219" || typeBytes == "1202"
-    }
-
-    /**
      * Check if device type is a consumer tracker (AirTag, Tile, SmartTag, etc.)
      */
     internal fun isConsumerTracker(deviceType: DeviceType): Boolean {
@@ -586,6 +615,13 @@ class BleDetectionHandler @Inject constructor(
             appendLine("Manufacturer Data (${context.manufacturerData.size}):")
             context.manufacturerData.forEach { (id, data) ->
                 appendLine("  0x${"%04X".format(id)}: $data")
+            }
+            if (context.serviceData16.isNotEmpty()) {
+                appendLine()
+                appendLine("Service Data (${context.serviceData16.size}):")
+                context.serviceData16.forEach { (uuid, data) ->
+                    appendLine("  0x${"%04X".format(uuid)}: $data")
+                }
             }
         }
     }

@@ -84,15 +84,18 @@ private fun ConnectionParameters(state: SatelliteConnectionState) {
     KeyValueRow(label = "Network name", value = state.networkName ?: "Unknown")
     KeyValueRow(label = "Operator", value = state.operatorName ?: "Unknown")
     KeyValueRow(label = "Identified by", value = satIdentifiedByText(state), mono = false)
+    KeyValueRow(label = "Expected service", value = satExpectedServiceText(state), mono = false)
     val nrarfcn = state.nrarfcn
     KeyValueRow(label = "Frequency", value = satFrequencyText(nrarfcn))
     if (nrarfcn != null) {
-        val valid = NtnBands.isValidNtnArfcn(nrarfcn)
-        KeyValueRow(
-            label = "NR-ARFCN",
-            value = nrarfcn.toString(),
-            emphasis = if (valid) FlockTheme.colors.statusActive else FlockTheme.colors.statusWarning
-        )
+        // Warning tint only where the band-mismatch check would report the cell: a
+        // direct-to-cell or Android-confirmed link is outside the NTN ranges by design
+        val emphasis: Color? = when {
+            NtnBands.isValidNtnArfcn(nrarfcn) -> FlockTheme.colors.statusActive
+            satArfcnIsSuspect(state) -> FlockTheme.colors.statusWarning
+            else -> null
+        }
+        KeyValueRow(label = "NR-ARFCN", value = nrarfcn.toString(), emphasis = emphasis)
         KeyValueRow(
             label = "NTN band (from NR-ARFCN)",
             value = NtnBands.getNtnBandFromArfcn(nrarfcn) ?: "Outside the NTN ranges"

@@ -101,6 +101,8 @@ enum class DetectionMethod(val displayName: String, val description: String) {
     CELL_LAC_TAC_ANOMALY("Location Area Anomaly", "LAC/TAC changed unexpectedly"),
     CELL_NEIGHBOUR_COLLAPSE("Neighbour Cells Disappeared", "Phone stopped seeing neighbour cells while its serving cell is strong"),
     CELL_TIMING_ADVANCE_NEAR_ZERO("Cell Unusually Close", "Strong serving cell not yet trusted reports a distance near zero"),
+    CELL_NEIGHBOURHOOD_ANOMALY("Cell Does Not Fit This Place", "Serving cell does not match the cells this phone recorded at this place"),
+    CELL_TIMING_ADVANCE_MISMATCH("Cell Distance Changed", "Serving cell's timing advance is far from its earlier readings at this spot"),
     // Privileged telephony sources (system / OEM builds, service/telephony/)
     CELL_MODEM_NULL_CIPHER("Modem Null/Weak Cipher", "Modem reported an unencrypted or broken-cipher connection"),
     CELL_IDENTIFIER_DISCLOSURE("Identifier Disclosure", "Modem reported IMSI/IMEI sent to the network unencrypted"),
@@ -123,10 +125,11 @@ enum class DetectionMethod(val displayName: String, val description: String) {
     // Not produced: Android exposes no NTN link timing. Kept only for rows stored by older versions.
     SAT_TIMING_ANOMALY("Satellite Timing Anomaly", "Legacy record; satellite link timing is not measured"),
     SAT_DOWNGRADE("Satellite Despite Strong Coverage", "Switched to satellite out of steady, strong terrestrial coverage"),
+    SAT_FORCED_FALLBACK("Forced to Satellite", "Switched to satellite together with other detectors' evidence that terrestrial service was disrupted"),
     // WiFi rogue AP detection methods
     WIFI_EVIL_TWIN("Evil Twin AP", "Same SSID broadcast from multiple different MAC addresses"),
     WIFI_DEAUTH_ATTACK("Deauth Attack", "Deauthentication frames observed by a monitor-mode receiver"),
-    WIFI_FORCED_DISCONNECT("Repeated WiFi Disconnects", "The phone was dropped from its WiFi network several times within a minute"),
+    WIFI_FORCED_DISCONNECT("Forced WiFi Disconnect", "The phone was dropped from its WiFi network several times within a minute, or dropped and then rejoined the same name on another access point or with weaker security"),
     WIFI_HIDDEN_CAMERA("Hidden Camera", "WiFi network matching hidden camera patterns"),
     WIFI_ROGUE_AP("Rogue AP", "Suspicious or unauthorized access point"),
     WIFI_SIGNAL_ANOMALY("WiFi Signal Anomaly", "Unusual WiFi signal behavior"),
@@ -181,6 +184,10 @@ enum class DetectionMethod(val displayName: String, val description: String) {
     GNSS_MULTIPATH("GNSS Multipath", "Severe signal reflection interference"),
     GNSS_CONSTELLATION_ANOMALY("Constellation Anomaly", "Unexpected satellite constellation behavior"),
     GNSS_POSITION_JUMP("GNSS Position Jump", "GNSS position or speed changed faster than physically possible"),
+    GNSS_POSITION_MISMATCH("GNSS Position Mismatch", "Satellite position keeps disagreeing with the position derived from cell towers and Wi-Fi"),
+    GNSS_MEASUREMENT_INCONSISTENCY("GNSS Measurement Inconsistency", "Raw satellite measurements disagree with each other (Doppler common to all satellites, or code against carrier)"),
+    GNSS_DUAL_BAND_MISMATCH("GNSS Frequency Bands Disagree", "Satellites strong on L1 are missing or out of step on their second frequency"),
+    GNSS_ALTITUDE_MISMATCH("GNSS Altitude Mismatch", "Satellite altitude changed without the pressure sensor seeing it"),
     // Smart home/IoT detection methods
     IOT_DOORBELL("Smart Doorbell", "Smart doorbell device detected via WiFi/BLE"),
     IOT_CAMERA("Smart Camera", "Smart home camera detected via WiFi/BLE"),
@@ -190,10 +197,10 @@ enum class DetectionMethod(val displayName: String, val description: String) {
     AIRTAG_DETECTED("AirTag Detected", "Apple AirTag tracker detected via BLE"),
     TILE_DETECTED("Tile Detected", "Tile tracker detected via BLE"),
     SMARTTAG_DETECTED("SmartTag Detected", "Samsung SmartTag tracker detected via BLE"),
-    UNKNOWN_TRACKER("Unknown Tracker", "Unknown BLE tracker following pattern"),
+    UNKNOWN_TRACKER("Other Tracker", "Location tracker other than an AirTag, Tile or SmartTag: Find My accessory or AirPods, Find My Device network device, or an unwanted-tracking standard advertisement"),
     TRACKER_FOLLOWING("Tracker Following", "Tracker device detected at multiple locations"),
     // Retail/commercial detection methods
-    RETAIL_BEACON_DETECTED("Retail Beacon", "Retail tracking beacon detected"),
+    RETAIL_BEACON_DETECTED("Proximity Beacon", "iBeacon or Eddystone proximity beacon frame"),
     CROWD_SENSOR("Crowd Sensor", "Crowd analytics or people counting sensor"),
     FACIAL_REC_SYSTEM("Facial Recognition", "Facial recognition camera system detected"),
     // Traffic enforcement detection methods

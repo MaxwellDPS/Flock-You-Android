@@ -15,6 +15,7 @@ import com.flockyou.data.model.DetectionProtocol
 import com.flockyou.data.model.DeviceType
 import com.flockyou.data.model.ThreatLevel
 import com.flockyou.detection.config.ThresholdMapping
+import com.flockyou.monitoring.ForcedSatelliteCorrelation
 import com.flockyou.monitoring.SatelliteAnomalyKeys
 import com.flockyou.monitoring.SatelliteAnomalyRules
 import com.flockyou.monitoring.SatelliteClassification.UnknownNetworkVerdict
@@ -25,6 +26,7 @@ import com.flockyou.monitoring.SatelliteMonitor.SatelliteCellInfo
 import com.flockyou.monitoring.SatelliteMonitor.SatelliteConnectionEvent
 import com.flockyou.monitoring.SatelliteMonitor.SatelliteConnectionState
 import com.flockyou.monitoring.SatelliteMonitor.SatelliteConnectionType
+import com.flockyou.monitoring.SatelliteMonitor.SatelliteEvidence
 import com.flockyou.monitoring.SatelliteMonitor.SatelliteProvider
 import com.flockyou.monitoring.TerrestrialBaseline
 import com.google.gson.JsonParser
@@ -95,8 +97,17 @@ class EssentialSatellitePresetTest {
             recent = events,
             thresholds = thresholds,
             nowMs = now
-        ) + listOfNotNull(SatelliteAnomalyRules.bandAnomaly(session, terrestrialArfcn, now))
+        ) + listOfNotNull(SatelliteAnomalyRules.bandAnomaly(session, terrestrialArfcn, now)) + forced(
+            ForcedSatelliteCorrelation.Evidence(
+                cellularAnomalies = listOf(ForcedSatelliteCorrelation.Event("Downgrade to 2G", now - 40_000)),
+                trustedCellsNearby = 2
+            )
+        )
     }
+
+    /** The forced-to-satellite finding the production correlation raises for [evidence] at this attach. */
+    private fun forced(evidence: ForcedSatelliteCorrelation.Evidence): SatelliteAnomaly =
+        ForcedSatelliteCorrelation.anomaly(session, ForcedSatelliteCorrelation.assess(now, evidence)!!, now, now)
 
     private fun raised(type: SatelliteAnomalyType) = raised.single { it.type == type }
 
@@ -124,7 +135,8 @@ class EssentialSatellitePresetTest {
         assertEquals(
             setOf(
                 DetectionMethod.SAT_UNEXPECTED_CONNECTION, DetectionMethod.SAT_DOWNGRADE,
-                DetectionMethod.SAT_SUSPICIOUS_NTN, DetectionMethod.SAT_FORCED_HANDOFF
+                DetectionMethod.SAT_SUSPICIOUS_NTN, DetectionMethod.SAT_FORCED_HANDOFF,
+                DetectionMethod.SAT_FORCED_FALLBACK
             ),
             methods
         )
@@ -160,6 +172,85 @@ class EssentialSatellitePresetTest {
         assertNotNull(h.handleAnomaly(raised(SatelliteAnomalyType.SATELLITE_IN_COVERED_AREA), session))
         assertNotNull(h.handleAnomaly(raised(SatelliteAnomalyType.UNKNOWN_SATELLITE_NETWORK), session))
         assertNotNull(h.handleAnomaly(raised(SatelliteAnomalyType.NRARFCN_NTN_BAND_INVALID), session))
+        assertNotNull(h.handleAnomaly(raised(SatelliteAnomalyType.FORCED_TO_SATELLITE), session))
+    }
+
+    // ---------- Forced to satellite, and the LOW level ----------
+
+    @Test
+    fun `a forced-to-satellite finding is stored at the level of its agreeing signs`() = runBlocking {
+        val h = handlerWith(DetectionSettings())
+        val event = ForcedSatelliteCorrelation.Event("GNSS Jamming", now - 20_000)
+        val skylo = session.copy(
+            connectionType = SatelliteConnectionType.SKYLO_NTN, networkName = "Skylo", provider = SatelliteProvider.SKYLO,
+            platformConfirmed = true
+        )
+        val byCount = listOf(
+            ForcedSatelliteCorrelation.Evidence(trustedCellsNearby = 1) to ThreatLevel.LOW,
+            ForcedSatelliteCorrelation.Evidence(jamming = listOf(event)) to ThreatLevel.MEDIUM,
+            ForcedSatelliteCorrelation.Evidence(jamming = listOf(event), trustedCellsNearby = 1) to ThreatLevel.HIGH,
+            ForcedSatelliteCorrelation.Evidence(listOf(event), listOf(event), 3) to ThreatLevel.CRITICAL
+        )
+        for ((evidence, level) in byCount) {
+            val anomaly = ForcedSatelliteCorrelation.anomaly(skylo, ForcedSatelliteCorrelation.assess(now, evidence)!!, now, now)
+            val d = h.handleAnomaly(anomaly, skylo)
+            assertNotNull("one weak sign is still stored", d)
+            assertEquals(level, d!!.threatLevel)
+            assertEquals(DetectionMethod.SAT_FORCED_FALLBACK, d.detectionMethod)
+            assertEquals(DeviceType.SATELLITE_NTN, d.deviceType)
+            assertEquals("Forced to Satellite", d.deviceName)
+            assertTrue(SatelliteDetectionHandler.detectionMatchesAnomalyType(d, SatelliteAnomalyType.FORCED_TO_SATELLITE))
+        }
+        // Its own toggle
+        val off = DetectionSettings().let {
+            it.copy(enabledSatellitePatterns = it.enabledSatellitePatterns - SatellitePattern.FORCED_TO_SATELLITE)
+        }
+        assertNull(handlerWith(off).handleAnomaly(raised(SatelliteAnomalyType.FORCED_TO_SATELLITE), session))
+    }
+
+    @Test
+    fun `an unexpected connection on the expected service is stored at LOW, the switchover never`() = runBlocking {
+        val h = handlerWith(DetectionSettings())
+        val expected = session.copy(
+            connectionType = SatelliteConnectionType.T_MOBILE_STARLINK, networkName = "T-Mobile SpaceX",
+            provider = SatelliteProvider.STARLINK, platformConfirmed = true, expectedService = true
+        )
+        val thresholds = ThresholdMapping.satellite(SatelliteThresholds())
+        val baseline = TerrestrialBaseline().also { it.record(now - 2_000, -97) }
+        val anomalies = SatelliteAnomalyRules.onConnection(
+            expected, baseline.assess(now, thresholds.minTerrestrialDbm, thresholds.unexpectedWindowMs),
+            UnknownNetworkVerdict.NONE, emptyList(), thresholds, now
+        )
+        val unexpected = anomalies.single { it.type == SatelliteAnomalyType.UNEXPECTED_SATELLITE_CONNECTION }
+        assertEquals(AnomalySeverity.LOW, unexpected.severity)
+        val stored = h.handleAnomaly(unexpected, expected)
+        assertNotNull(stored)
+        assertEquals(ThreatLevel.LOW, stored!!.threatLevel)
+        assertNull(h.handleAnomaly(anomalies.single { it.type == SatelliteAnomalyType.SATELLITE_SWITCHOVER }, expected))
+
+        val enriched = h.buildEnrichedData(unexpected, expected.copy(evidence = setOf(SatelliteEvidence.REGISTRATION_FLAG)))
+        assertEquals("Android registration flag", enriched.metadata["identifiedBy"])
+        assertTrue(enriched.metadata.containsKey("expectedService"))
+    }
+
+    @Test
+    fun `the expected-service setting is unset by default, stored as chosen and reset with the sensor`() {
+        val key = booleanPreferencesKey("satellite_service_expected")
+        assertNull(DetectionSettings().satelliteServiceExpected)
+        val prefs = mutablePreferencesOf()
+        assertNull(repo.parse(prefs).satelliteServiceExpected)
+        prefs[key] = false
+        assertEquals(false, repo.parse(prefs).satelliteServiceExpected)
+        prefs[key] = true
+        assertEquals(true, repo.parse(prefs).satelliteServiceExpected)
+        // In no preset: applying one neither sets nor clears it
+        for (preset in ProtectionPreset.entries) {
+            repo.applyPresetTo(prefs, preset)
+            assertEquals(preset.name, true, repo.parse(prefs).satelliteServiceExpected)
+            assertEquals(true, DetectionSettings(satelliteServiceExpected = true).withPreset(preset).satelliteServiceExpected)
+        }
+        repo.applyProtocolReset(prefs, DetectionSettingsRepository.ProtocolReset.SATELLITE)
+        assertNull("reset returns it to automatic", repo.parse(prefs).satelliteServiceExpected)
     }
 
     @Test
@@ -287,8 +378,11 @@ class EssentialSatellitePresetTest {
 
     @Test
     fun `stored lists naming removed patterns are read without error`() {
-        // Every pattern that still exists was switched off in that store
-        assertEquals(emptySet<SatellitePattern>(), repo.parse(legacyEssentialStore()).enabledSatellitePatterns)
+        // Every pattern that existed then was switched off in that store. A pattern added
+        // since (not in its known list) takes the store's preset: ESSENTIAL includes it.
+        assertEquals(
+            setOf(SatellitePattern.FORCED_TO_SATELLITE), repo.parse(legacyEssentialStore()).enabledSatellitePatterns
+        )
     }
 
     @Test
@@ -322,7 +416,11 @@ class EssentialSatellitePresetTest {
         val storedEdited = edited[disabledKey]
         repo.migrateEssentialSatellitePatterns(edited)
         assertEquals(storedEdited, edited[disabledKey])
-        assertEquals(setOf(SatellitePattern.UNEXPECTED_SATELLITE), repo.parse(edited).enabledSatellitePatterns)
+        // (plus the pattern added since, which the stored list could not name)
+        assertEquals(
+            setOf(SatellitePattern.UNEXPECTED_SATELLITE, SatellitePattern.FORCED_TO_SATELLITE),
+            repo.parse(edited).enabledSatellitePatterns
+        )
 
         // Fresh install: nothing stored, nothing written but the marker
         val fresh = mutablePreferencesOf()

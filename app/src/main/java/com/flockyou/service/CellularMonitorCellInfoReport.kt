@@ -72,7 +72,10 @@ private fun CellularMonitor.buildCellInfoReport(cellInfoList: List<CellInfo>): C
             try { telephonyManager.networkOperatorName } catch (e: Exception) { null },
             try { telephonyManager.networkOperator } catch (e: Exception) { null }, null, null, null))
     }
+    // The list is the per-SIM lists put together; a device that hands every SIM the
+    // combined list would otherwise show each cell once per SIM.
     val details = cellInfoList.map { toCellDetail(it) }
+        .distinctBy { listOf(it.rat, it.isRegistered, it.cellId, it.pci, it.psc, it.arfcn, it.mcc, it.mnc, it.lac, it.tac) }
     val serving = details.filter { it.isRegistered }
     val neighbours = details.filterNot { it.isRegistered }
 

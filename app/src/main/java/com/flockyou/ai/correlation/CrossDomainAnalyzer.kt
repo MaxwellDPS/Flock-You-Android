@@ -214,7 +214,7 @@ class CrossDomainAnalyzer @Inject constructor(
             val spatialClusters = detectSpatialClustering(windowedDetections)
             correlations.addAll(spatialClusters)
 
-            // 7. Jamming indicators on unrelated bands (BroadbandJammingRule.kt)
+            // 7. Jamming evidence on several radios (BroadbandJammingRule.kt; one finding at most)
             correlations.addAll(BroadbandJammingRule.correlate(windowedDetections))
 
             // Filter by minimum correlation score (ids are stable, keep one per id)

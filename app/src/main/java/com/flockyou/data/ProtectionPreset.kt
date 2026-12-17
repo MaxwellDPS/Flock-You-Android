@@ -55,7 +55,8 @@ enum class ProtectionPreset(
             SatellitePattern.UNEXPECTED_SATELLITE,      // Critical: on satellite despite terrestrial signal
             SatellitePattern.SATELLITE_IN_COVERAGE,     // Critical: on satellite out of strong coverage
             SatellitePattern.UNKNOWN_SATELLITE_NETWORK, // Critical: unrecognised satellite network
-            SatellitePattern.NTN_BAND_MISMATCH          // Critical: "satellite" on a terrestrial band
+            SatellitePattern.NTN_BAND_MISMATCH,         // Critical: "satellite" on a terrestrial band
+            SatellitePattern.FORCED_TO_SATELLITE        // Critical: on satellite with signs of disrupted terrestrial service
         )
         BALANCED -> SatellitePattern.values().filter { it.defaultEnabled }.toSet()
         PARANOID -> SatellitePattern.values().toSet()
@@ -190,8 +191,7 @@ enum class ProtectionPreset(
             // (ESSENTIAL would otherwise get 5 / 1.5 = 3). PARANOID still asks for more.
             trustedCellThreshold = (default.trustedCellThreshold / multiplier).toInt()
                 .coerceAtLeast(default.trustedCellThreshold),
-            minAnomalyIntervalMs = (default.minAnomalyIntervalMs * multiplier).toLong(),
-            movementSpeedThreshold = default.movementSpeedThreshold // Keep same
+            minAnomalyIntervalMs = (default.minAnomalyIntervalMs * multiplier).toLong()
         )
     }
 

@@ -376,7 +376,10 @@ class DetectionBatcher @Inject constructor() {
         return when (method) {
             // BLE Methods
             DetectionMethod.BLE_DEVICE_NAME, DetectionMethod.BLE_SERVICE_UUID,
-            DetectionMethod.RAVEN_SERVICE_UUID -> "BLE"
+            DetectionMethod.RAVEN_SERVICE_UUID,
+            // The Axon rate burst (stored as BLE_SERVICE_UUID before it had its own method)
+            // and beacon frames are read from Bluetooth adverts like the three above
+            DetectionMethod.AXON_SIGNAL_ACTIVATION, DetectionMethod.RETAIL_BEACON_DETECTED -> "BLE"
 
             // WiFi Methods
             DetectionMethod.SSID_PATTERN, DetectionMethod.BEACON_FRAME,
@@ -394,14 +397,17 @@ class DetectionBatcher @Inject constructor() {
             DetectionMethod.CELL_ENCRYPTION_DOWNGRADE, DetectionMethod.CELL_SUSPICIOUS_NETWORK,
             DetectionMethod.CELL_TOWER_CHANGE, DetectionMethod.CELL_RAPID_SWITCHING,
             DetectionMethod.CELL_SIGNAL_ANOMALY, DetectionMethod.CELL_LAC_TAC_ANOMALY,
-            DetectionMethod.CELL_NEIGHBOUR_COLLAPSE, DetectionMethod.CELL_TIMING_ADVANCE_NEAR_ZERO -> "CELLULAR"
+            DetectionMethod.CELL_NEIGHBOUR_COLLAPSE, DetectionMethod.CELL_TIMING_ADVANCE_NEAR_ZERO,
+            DetectionMethod.CELL_NEIGHBOURHOOD_ANOMALY, DetectionMethod.CELL_TIMING_ADVANCE_MISMATCH -> "CELLULAR"
 
             // GNSS Methods
             DetectionMethod.GNSS_SPOOFING, DetectionMethod.GNSS_JAMMING,
             DetectionMethod.GNSS_SIGNAL_ANOMALY, DetectionMethod.GNSS_GEOMETRY_ANOMALY,
             DetectionMethod.GNSS_SIGNAL_LOSS, DetectionMethod.GNSS_CLOCK_ANOMALY,
             DetectionMethod.GNSS_MULTIPATH, DetectionMethod.GNSS_CONSTELLATION_ANOMALY,
-            DetectionMethod.GNSS_POSITION_JUMP -> "GNSS"
+            DetectionMethod.GNSS_POSITION_JUMP, DetectionMethod.GNSS_POSITION_MISMATCH,
+            DetectionMethod.GNSS_MEASUREMENT_INCONSISTENCY, DetectionMethod.GNSS_DUAL_BAND_MISMATCH,
+            DetectionMethod.GNSS_ALTITUDE_MISMATCH -> "GNSS"
 
             // RF Methods
             DetectionMethod.RF_JAMMER, DetectionMethod.RF_DRONE, DetectionMethod.RF_SURVEILLANCE_AREA,

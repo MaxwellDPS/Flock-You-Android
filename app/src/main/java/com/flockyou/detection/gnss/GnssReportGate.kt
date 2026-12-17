@@ -42,7 +42,12 @@ class GnssReportGate(val cooldownMs: Long = DEFAULT_COOLDOWN_MS) {
             GnssAnomalyType.CONSTELLATION_DROPOUT to Pair(8, 300_000L),
             GnssAnomalyType.CN0_SPIKE to Pair(6, 120_000L),
             GnssAnomalyType.ELEVATION_ANOMALY to Pair(8, 300_000L),
-            GnssAnomalyType.POSITION_JUMP to Pair(1, 60_000L)
+            GnssAnomalyType.POSITION_JUMP to Pair(1, 60_000L),
+            // Already sustained over several network fixes by GnssPositionCrossCheck itself
+            GnssAnomalyType.POSITION_MISMATCH to Pair(1, 60_000L),
+            GnssAnomalyType.MEASUREMENT_INCONSISTENCY to Pair(6, 120_000L),
+            GnssAnomalyType.DUAL_BAND_MISMATCH to Pair(8, 300_000L),
+            GnssAnomalyType.ALTITUDE_MISMATCH to Pair(6, 120_000L)
         )
     }
 

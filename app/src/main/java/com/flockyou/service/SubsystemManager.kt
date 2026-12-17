@@ -358,6 +358,11 @@ internal fun ScanningService.startSatelliteMonitoring() {
         }
     }
 
+    // What the other detectors know around a satellite attach (forced-to-satellite
+    // correlation), and the user's "I have satellite service" choice
+    satelliteMonitor?.forcedEvidenceProvider = { attachWallMs -> collectForcedSatelliteEvidence(attachWallMs) }
+    satelliteMonitor?.setServiceExpected(currentDetectionSettings.satelliteServiceExpected)
+
     // Collectors are subscribed - now start the monitor
     satelliteMonitor?.startMonitoring()
 }
@@ -385,6 +390,8 @@ internal fun ScanningService.startRogueWifiMonitoring() {
     Log.d(TAG, "Starting rogue WiFi monitoring")
 
     rogueWifiMonitor?.startMonitoring()
+    // Fleet-router matches of the WiFi handler use the monitor's place memory as movement evidence
+    wifiDetectionHandler.placeSpreadProvider = { bssid -> rogueWifiMonitor?.placeSpreadMeters(bssid) ?: 0.0 }
     // Network-layer checks of the joined network; reports through rogueWifiMonitor's anomalies
     startJoinedNetworkMonitoring()
 
@@ -817,6 +824,21 @@ internal fun ScanningService.startGnssMonitoring() {
     // Note: processedGnssAnomalyIds is now a class-level property to persist across restarts
 
     gnssAnomalyJob = serviceScope.launch {
+        // While a reported loss / jamming episode lasts, keep its stored row's last-seen time
+        // current (about once a minute), so the cross-domain analysis sees the interference
+        // as present for the whole episode and not only at the moment it was first reported
+        launch {
+            gnssSatelliteMonitor?.interferenceEpisode?.collect { info ->
+                if (info == null) return@collect
+                val existing = findStoredDetection(info.anomalyId, null) ?: return@collect
+                if (info.lastSeenAt > maxOf(existing.timestamp, existing.lastSeenTimestamp)) {
+                    recordSubsystemResighting(
+                        existing,
+                        existing.copy(timestamp = info.lastSeenAt, lastSeenTimestamp = info.lastSeenAt)
+                    )
+                }
+            }
+        }
         gnssSatelliteMonitor?.anomalies?.collect { anomalies ->
             ScanningServiceState.gnssAnomalies.value = anomalies
             broadcastGnssData()

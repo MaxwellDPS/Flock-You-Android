@@ -45,6 +45,12 @@ private val GNSS_GROUPS = patternGroups(
     "Position and constellations" to listOf(
         GnssPattern.POSITION_JUMP,
         GnssPattern.CONSTELLATION_CROSSCHECK
+    ),
+    "Independent cross-checks" to listOf(
+        GnssPattern.NETWORK_POSITION_CROSSCHECK,
+        GnssPattern.RAW_MEASUREMENT_CONSISTENCY,
+        GnssPattern.DUAL_FREQUENCY,
+        GnssPattern.BARO_ALTITUDE
     )
 )
 

@@ -458,6 +458,22 @@ object FeasibilityData {
                 level = FeasibilityLevel.DEGRADED,
                 note = "Difficult to distinguish from real urban multipath"
             )
+            GnssPattern.NETWORK_POSITION_CROSSCHECK -> PatternFeasibility(
+                level = FeasibilityLevel.DEGRADED,
+                note = "Only compares network positions (cell/Wi-Fi) the system delivers for other apps; never requests one, so it does not assess when none arrive"
+            )
+            GnssPattern.RAW_MEASUREMENT_CONSISTENCY -> PatternFeasibility(
+                level = FeasibilityLevel.DEGRADED,
+                note = "Needs raw GNSS measurements; the Doppler part only sees a transmitter while the phone is being moved"
+            )
+            GnssPattern.DUAL_FREQUENCY -> PatternFeasibility(
+                level = FeasibilityLevel.DEGRADED,
+                note = "Needs a dual-frequency receiver; a receiver saving power also drops its second frequency"
+            )
+            GnssPattern.BARO_ALTITUDE -> PatternFeasibility(
+                level = FeasibilityLevel.DEGRADED,
+                note = "Needs a pressure sensor; GNSS altitude is imprecise, so this is weak evidence alone"
+            )
             else -> null
         }
     }
@@ -563,7 +579,7 @@ SDM detections=DEFINITIVE modem evidence"""
             com.flockyou.data.model.DetectionMethod.WIFI_DEAUTH_ATTACK ->
                 "Counted from deauthentication frames heard by a monitor-mode receiver (OEM image capture, ESP32 or Flipper WiFi board). The frames are unauthenticated, so their sender address proves nothing about who sent them."
             com.flockyou.data.model.DetectionMethod.WIFI_FORCED_DISCONNECT ->
-                "Detected via disconnect frequency heuristic from the phone's own link state. The phone's WiFi cannot observe deauthentication frames, and weak coverage or a router restart cause the same drops."
+                "Heuristic from the phone's own link state: how often it dropped, and which access point and security it came back on. The phone's WiFi cannot observe deauthentication frames, and weak coverage, roaming or a router restart cause the same drops."
             com.flockyou.data.model.DetectionMethod.WIFI_KARMA_ATTACK ->
                 "Inferred from probe response behavior. Cannot confirm true karma attack without monitor mode."
             com.flockyou.data.model.DetectionMethod.WIFI_NETWORK_MITM,

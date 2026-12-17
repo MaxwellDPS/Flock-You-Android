@@ -221,6 +221,7 @@ internal fun ScanningService.startSettingsCollectors(isRestart: Boolean = false)
             // Satellite: thresholds first (the monitor is their only reader), then the master
             // switch, which starts / stops the monitor itself.
             satelliteMonitor?.applyThresholds(settings.satelliteThresholds)
+            satelliteMonitor?.setServiceExpected(settings.satelliteServiceExpected)
             if (isFirstEmission || previous.enableSatelliteDetection != settings.enableSatelliteDetection) {
                 stopSatelliteMonitoring()
                 startSatelliteMonitoring() // sets Disabled status itself when off
@@ -252,6 +253,10 @@ internal fun ScanningService.startSettingsCollectors(isRestart: Boolean = false)
                 neighbourCollapse = com.flockyou.data.CellularPattern.NEIGHBOUR_LIST_COLLAPSE in settings.enabledCellularPatterns,
                 timingAdvance = com.flockyou.data.CellularPattern.TIMING_ADVANCE_NEAR_ZERO in settings.enabledCellularPatterns
             )
+            cellularMonitor?.setNeighbourhoodRules(
+                neighbourhood = com.flockyou.data.CellularPattern.CELL_NEIGHBOURHOOD_ANOMALY in settings.enabledCellularPatterns,
+                timingAdvanceMismatch = com.flockyou.data.CellularPattern.TIMING_ADVANCE_MISMATCH in settings.enabledCellularPatterns
+            )
             // Opt-in WiFi Aware receiver for drone Remote ID follows its toggle at once
             updateRemoteIdNanScanner(settings)
             // Monitor-mode capture (OEM images with the sniffer daemon) follows its switch
@@ -263,6 +268,8 @@ internal fun ScanningService.startSettingsCollectors(isRestart: Boolean = false)
             // Apply the user's threshold sliders to the detectors (they were saved but never
             // read). Default sliders reproduce the built-in thresholds exactly.
             bleDetectionHandler.applyThresholds(settings.bleThresholds)
+            // Tracker sightings are only kept while the trackers toggle is on
+            applyTrackerHistoryToggle(com.flockyou.data.BlePattern.CONSUMER_TRACKERS in settings.enabledBlePatterns)
             wifiDetectionHandler.applyThresholds(settings.wifiThresholds)
             rogueWifiMonitor?.applyThresholds(settings.wifiThresholds)
             joinedNetworkMonitor?.enabled =

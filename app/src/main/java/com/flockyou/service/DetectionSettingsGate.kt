@@ -140,6 +140,10 @@ object DetectionSettingsGate {
         DetectionMethod.GNSS_MULTIPATH -> GnssPattern.MULTIPATH
         DetectionMethod.GNSS_POSITION_JUMP -> GnssPattern.POSITION_JUMP
         DetectionMethod.GNSS_CONSTELLATION_ANOMALY -> GnssPattern.CONSTELLATION_CROSSCHECK
+        DetectionMethod.GNSS_POSITION_MISMATCH -> GnssPattern.NETWORK_POSITION_CROSSCHECK
+        DetectionMethod.GNSS_MEASUREMENT_INCONSISTENCY -> GnssPattern.RAW_MEASUREMENT_CONSISTENCY
+        DetectionMethod.GNSS_DUAL_BAND_MISMATCH -> GnssPattern.DUAL_FREQUENCY
+        DetectionMethod.GNSS_ALTITUDE_MISMATCH -> GnssPattern.BARO_ALTITUDE
         else -> null
     }
 
@@ -180,6 +184,10 @@ object DetectionSettingsGate {
         "MULTIPATH_SEVERE" -> GnssPattern.MULTIPATH
         "POSITION_JUMP" -> GnssPattern.POSITION_JUMP
         "CONSTELLATION_DROPOUT" -> GnssPattern.CONSTELLATION_CROSSCHECK
+        "POSITION_MISMATCH" -> GnssPattern.NETWORK_POSITION_CROSSCHECK
+        "MEASUREMENT_INCONSISTENCY" -> GnssPattern.RAW_MEASUREMENT_CONSISTENCY
+        "DUAL_BAND_MISMATCH" -> GnssPattern.DUAL_FREQUENCY
+        "ALTITUDE_MISMATCH" -> GnssPattern.BARO_ALTITUDE
         else -> null
     }
 
@@ -214,13 +222,13 @@ object DetectionSettingsGate {
     fun wifiAnomalyPattern(typeName: String): WifiPattern? = when (typeName) {
         "SURVEILLANCE_VAN" -> WifiPattern.SURVEILLANCE_VAN
         "EVIL_TWIN" -> WifiPattern.EVIL_TWIN
-        "DEAUTH_ATTACK", "FORCED_DISCONNECTS" -> WifiPattern.DEAUTH_DISCONNECT
+        "DEAUTH_ATTACK", "FORCED_DISCONNECTS", "FORCED_RECONNECT" -> WifiPattern.DEAUTH_DISCONNECT
         "KARMA_ATTACK" -> WifiPattern.KARMA_ATTACK
         "FOLLOWING_NETWORK" -> WifiPattern.FOLLOWING_NETWORK
         "HIDDEN_CAMERA" -> WifiPattern.HIDDEN_CAMERA_WIFI
         "SUSPICIOUS_OPEN_NETWORK" -> WifiPattern.GENERIC_SUSPECT
-        "NETWORK_MITM", "GATEWAY_CHANGE", "DNS_TAMPERING", "SECURITY_DOWNGRADE", "LINK_STATE_ANOMALY" ->
-            WifiPattern.JOINED_NETWORK_MITM
+        "NETWORK_MITM", "GATEWAY_CHANGE", "DNS_TAMPERING", "SECURITY_DOWNGRADE", "LINK_STATE_ANOMALY",
+        "ACCESS_POINT_CHANGE" -> WifiPattern.JOINED_NETWORK_MITM
         else -> null
     }
 

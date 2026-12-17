@@ -308,12 +308,60 @@ class JoinedNetworkAnalyzerTest {
     }
 
     @Test
-    fun `roam without a security change is not an indicator`() {
+    fun `roam within the vendor or to a remembered access point is not an indicator`() {
         val a = JoinedNetworkAnalyzer()
         a.settle(home(0))
-        assertNull(a.onSnapshot(home(60_000).copy(bssid = "00:11:22:33:44:55"), null).assessment)
+        assertNull(a.onSnapshot(home(60_000).copy(bssid = "aa:bb:cc:99:88:77"), null).assessment)
+        // Another vendor, but this network is remembered with it (router plus extender)
+        val other = home(80_000).copy(bssid = "00:11:22:33:44:55")
+        assertNull(a.onSnapshot(other, NetworkFingerprint(key = keyOf(other)!!), keyOf).assessment)
         // Stronger security is not one either
-        assertNull(a.onSnapshot(home(80_000).copy(bssid = "00:11:22:33:44:55", security = WifiSecurity.WPA3_SAE), null).assessment)
+        assertNull(a.onSnapshot(other.copy(timestampMs = 90_000, security = WifiSecurity.WPA3_SAE), null).assessment)
+    }
+
+    @Test
+    fun `roam to another vendor's access point that is not remembered is a LOW access point change`() {
+        val a = JoinedNetworkAnalyzer()
+        a.settle(home(0))
+        val r = a.onSnapshot(home(60_000).copy(bssid = "00:11:22:33:44:55"), null).assessment!!
+        assertEquals(setOf(T.ROAM_TO_NEW_VENDOR), types(r))
+        assertEquals(ThreatLevel.LOW, r.level)
+        assertEquals(RogueWifiMonitor.WifiAnomalyType.ACCESS_POINT_CHANGE, JoinedNetworkReport.anomalyType(r))
+        assertEquals(
+            com.flockyou.data.model.DetectionMethod.WIFI_ROGUE_AP,
+            JoinedNetworkReport.detectionMethod(RogueWifiMonitor.WifiAnomalyType.ACCESS_POINT_CHANGE)
+        )
+        assertTrue(JoinedNetworkReport.description(r).contains("hardware not seen on it before"))
+        // Reported once, not at every later evaluation
+        assertNull(a.onSnapshot(home(80_000).copy(bssid = "00:11:22:33:44:55"), null).assessment)
+    }
+
+    @Test
+    fun `known name on a new vendor with weaker security is compared with the name-wide fingerprint`() {
+        val nameWide = NetworkFingerprint(key = JoinedNetworkStore.nameKeyFor("HomeNet")!!).mergedNameWide(home(0))
+        assertEquals(listOf("WPA_PSK"), nameWide.securities)
+        assertTrue("only what holds for every access point of a name", nameWide.gateways.isEmpty() && nameWide.dnsServers.isEmpty())
+
+        val twin = home(0).copy(bssid = "00:11:22:33:44:55", security = WifiSecurity.OPEN, captivePortal = true, validated = false)
+        val a = JoinedNetworkAnalyzer()
+        assertNull(a.onSnapshot(twin, null, keyOf, knownForName = nameWide).assessment)
+        val r = a.onSnapshot(twin.copy(timestampMs = 30_000), null, keyOf, knownForName = nameWide).assessment!!
+        assertEquals(setOf(T.SECURITY_DOWNGRADE, T.CAPTIVE_PORTAL_ON_KNOWN, T.KNOWN_NAME_NEW_VENDOR), types(r))
+        assertTrue(r.level.severity >= ThreatLevel.MEDIUM.severity)
+
+        // The same without a name-wide fingerprint is a first sight
+        val b = JoinedNetworkAnalyzer()
+        b.onSnapshot(twin, null, keyOf)
+        assertNull(b.onSnapshot(twin.copy(timestampMs = 30_000), null, keyOf).assessment)
+    }
+
+    @Test
+    fun `known name on a new vendor with the same security is not reported`() {
+        val nameWide = NetworkFingerprint(key = JoinedNetworkStore.nameKeyFor("HomeNet")!!).mergedNameWide(home(0))
+        val other = home(0).copy(bssid = "00:11:22:33:44:55")
+        val a = JoinedNetworkAnalyzer()
+        a.onSnapshot(other, null, keyOf, knownForName = nameWide)
+        assertNull(a.onSnapshot(other.copy(timestampMs = 30_000), null, keyOf, knownForName = nameWide).assessment)
     }
 
     @Test

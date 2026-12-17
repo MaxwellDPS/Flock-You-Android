@@ -895,7 +895,9 @@ internal fun ScanningService.processBleWithHandler(
             ensureStarted(this@processBleWithHandler)
             lastMotionAtOrNull()
         },
-        fastPairServiceData = com.flockyou.detection.handler.BleDetectionHandler.fastPairServiceDataHex(scanResult.scanRecord)
+        motionMonitoredSinceMs = com.flockyou.detection.framework.DeviceMotionMonitor.monitoringSinceOrNull(),
+        fastPairServiceData = com.flockyou.detection.handler.BleDetectionHandler.fastPairServiceDataHex(scanResult.scanRecord),
+        serviceData16 = com.flockyou.detection.handler.BleDetectionHandler.serviceData16Hex(scanResult.scanRecord)
     )
 
     // Delegate to the handler

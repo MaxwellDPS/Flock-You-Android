@@ -11,7 +11,10 @@ import com.flockyou.service.LinkIndicatorType as T
  * the same connection (mid-session changes), with the last snapshot of the previous
  * connection to the same SSID (reconnect to a weaker access point) and, once per connection,
  * with the remembered [NetworkFingerprint] of the network (first sight is never an alert, a
- * later difference is).
+ * later difference is). The fingerprint is per network name and access point vendor; when
+ * the name is known but this vendor's access point is not, the name-wide fingerprint
+ * (security levels, captive portal) is used instead, so a copy of a known network on other
+ * hardware is not treated as a first sight.
  *
  * Scoring is conservative: every indicator type counts once, the score is the sum of the
  * types active inside [correlationWindowMs], and a single category of evidence cannot reach
@@ -33,7 +36,9 @@ class JoinedNetworkAnalyzer(
         /** Non-null when new indicators fired and the score reaches at least LOW. */
         val assessment: LinkAssessment? = null,
         /** Non-null when the caller should store this as the network's fingerprint. */
-        val learn: NetworkFingerprint? = null
+        val learn: NetworkFingerprint? = null,
+        /** The snapshot [learn] was made from, for the name-wide fingerprint. */
+        val learnedFrom: LinkSnapshot? = null
     )
 
     private class Session(val handle: Long, val ssid: String?, val startMs: Long, var last: LinkSnapshot) {
@@ -67,7 +72,9 @@ class JoinedNetworkAnalyzer(
     fun onSnapshot(
         cur: LinkSnapshot,
         known: NetworkFingerprint?,
-        keyOf: (LinkSnapshot) -> String? = { null }
+        keyOf: (LinkSnapshot) -> String? = { null },
+        /** Fingerprint of the network name across all access point vendors, if any. */
+        knownForName: NetworkFingerprint? = null
     ): Result {
         var s = session
         if (s == null || s.handle != cur.networkHandle || (s.ssid != null && cur.ssid != null && s.ssid != cur.ssid)) {
@@ -99,10 +106,16 @@ class JoinedNetworkAnalyzer(
             s.prior?.let { prior ->
                 accessPointChecks(prior, cur, found)
                 gatewayMacChecks(prior, cur, found)
+                newVendorCheck(prior, cur, known, found)
             }
-            if (known != null) compareWithKnown(cur, known, found)
+            if (known != null) {
+                compareWithKnown(cur, known, found)
+            } else if (knownForName != null) {
+                compareWithKnownName(cur, knownForName, found)
+            }
         } else {
             diff(s.last, cur, s.everValidated, found)
+            newVendorCheck(s.last, cur, known, found)
         }
         duplicateGatewayMac(cur, found)
 
@@ -128,7 +141,7 @@ class JoinedNetworkAnalyzer(
                 learn = (known ?: NetworkFingerprint(key = key)).mergedWith(cur)
             }
         }
-        return Result(assessment, learn)
+        return Result(assessment, learn, cur.takeIf { learn != null })
     }
 
     // ==================== Scoring ====================
@@ -303,7 +316,46 @@ class JoinedNetworkAnalyzer(
         }
     }
 
+    /**
+     * The phone moved (roam or quick reconnect) to an access point whose vendor prefix is
+     * another one and for which nothing is remembered: the hardware behind the name changed.
+     * Not raised next to [T.ROAM_DIFFERENT_VENDOR], which says the same about a weaker one.
+     *
+     * @param known fingerprint of the current access point's name + vendor, null when none
+     */
+    private fun newVendorCheck(prev: LinkSnapshot, cur: LinkSnapshot, known: NetworkFingerprint?, out: MutableList<LinkIndicator>) {
+        if (known != null) return
+        if (out.any { it.type == T.ROAM_DIFFERENT_VENDOR || it.type == T.KNOWN_NAME_NEW_VENDOR }) return
+        val oldVendor = Addr.vendorPrefix(prev.bssid) ?: return
+        val newVendor = Addr.vendorPrefix(cur.bssid) ?: return
+        if (oldVendor == newVendor) return
+        out += LinkIndicator(T.ROAM_TO_NEW_VENDOR, cur.timestampMs, "$oldVendor -> $newVendor (${prev.bssid} -> ${cur.bssid})")
+    }
+
     // ==================== Comparison with the remembered fingerprint ====================
+
+    /**
+     * The network name is known, this access point's vendor is not. Compared with what holds
+     * for the name everywhere: its security and whether it shows a captive portal.
+     */
+    private fun compareWithKnownName(cur: LinkSnapshot, name: NetworkFingerprint, out: MutableList<LinkIndicator>) {
+        val now = cur.timestampMs
+        val weakestKnown = name.securities
+            .mapNotNull { n -> WifiSecurity.entries.firstOrNull { it.name == n } }
+            .minByOrNull { it.rank }
+        if (weakestKnown != null && cur.security != WifiSecurity.UNKNOWN && cur.security.rank < weakestKnown.rank) {
+            out += LinkIndicator(
+                if (cur.security.isInsecure) T.SECURITY_DOWNGRADE else T.SECURITY_WEAKENED,
+                now, "${weakestKnown.label} -> ${cur.security.label} (access point of another vendor: ${cur.bssid ?: "?"})"
+            )
+        }
+        if (cur.captivePortal && !name.captivePortalSeen) {
+            out += LinkIndicator(T.CAPTIVE_PORTAL_ON_KNOWN, now, "")
+        }
+        if (out.none { it.type == T.ROAM_TO_NEW_VENDOR || it.type == T.ROAM_DIFFERENT_VENDOR }) {
+            out += LinkIndicator(T.KNOWN_NAME_NEW_VENDOR, now, Addr.vendorPrefix(cur.bssid).orEmpty())
+        }
+    }
 
     private fun compareWithKnown(cur: LinkSnapshot, known: NetworkFingerprint, out: MutableList<LinkIndicator>) {
         val now = cur.timestampMs

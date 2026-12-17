@@ -231,7 +231,7 @@ internal fun CellularMonitor.buildCellularAnalysis(
         networkGenerationChange = networkGenChange,
         lacTacChanged = lacTacChanged,
         operatorChanged = operatorChanged,
-        isRoaming = telephonyManager.isNetworkRoaming,
+        isRoaming = simTelephony.isNetworkRoaming,
         signalDeltaDbm = signalDelta,
         signalSpikeDetected = signalSpiked,
         currentSignalDbm = current.signalStrength,

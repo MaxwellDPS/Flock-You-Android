@@ -123,6 +123,8 @@ fun CellularMonitor.AnomalyType.icon(): ImageVector = when (this) {
     CellularMonitor.AnomalyType.SUSPICIOUS_EMERGENCY_ALERT -> Icons.Filled.Emergency
     CellularMonitor.AnomalyType.NEIGHBOUR_LIST_COLLAPSE -> Icons.Filled.SignalCellularOff
     CellularMonitor.AnomalyType.TIMING_ADVANCE_NEAR_ZERO -> Icons.Filled.NearMe
+    CellularMonitor.AnomalyType.NEIGHBOURHOOD_ANOMALY -> Icons.Filled.CellTower
+    CellularMonitor.AnomalyType.TIMING_ADVANCE_MISMATCH -> Icons.Filled.NearMe
 }
 
 // endregion
@@ -135,6 +137,8 @@ fun RogueWifiMonitor.WifiAnomalyType.icon(): ImageVector = when (this) {
     RogueWifiMonitor.WifiAnomalyType.HIDDEN_CAMERA -> Icons.Filled.Videocam
     RogueWifiMonitor.WifiAnomalyType.SUSPICIOUS_OPEN_NETWORK -> Icons.Filled.LockOpen
     RogueWifiMonitor.WifiAnomalyType.FORCED_DISCONNECTS -> Icons.Filled.LinkOff
+    RogueWifiMonitor.WifiAnomalyType.FORCED_RECONNECT -> Icons.Filled.Sync
+    RogueWifiMonitor.WifiAnomalyType.ACCESS_POINT_CHANGE -> Icons.Filled.SwapHoriz
     RogueWifiMonitor.WifiAnomalyType.FOLLOWING_NETWORK -> Icons.Filled.AirportShuttle
     RogueWifiMonitor.WifiAnomalyType.SURVEILLANCE_VAN -> Icons.Filled.DirectionsCar
     RogueWifiMonitor.WifiAnomalyType.KARMA_ATTACK -> Icons.Filled.TheaterComedy
@@ -233,6 +237,10 @@ fun GnssSatelliteMonitor.GnssAnomalyType.icon(): ImageVector = when (this) {
     GnssSatelliteMonitor.GnssAnomalyType.CN0_SPIKE -> Icons.AutoMirrored.Filled.TrendingUp
     GnssSatelliteMonitor.GnssAnomalyType.ELEVATION_ANOMALY -> Icons.Filled.SquareFoot
     GnssSatelliteMonitor.GnssAnomalyType.POSITION_JUMP -> Icons.Filled.WrongLocation
+    GnssSatelliteMonitor.GnssAnomalyType.POSITION_MISMATCH -> Icons.Filled.WrongLocation
+    GnssSatelliteMonitor.GnssAnomalyType.MEASUREMENT_INCONSISTENCY -> Icons.Filled.Equalizer
+    GnssSatelliteMonitor.GnssAnomalyType.DUAL_BAND_MISMATCH -> Icons.Filled.LinkOff
+    GnssSatelliteMonitor.GnssAnomalyType.ALTITUDE_MISMATCH -> Icons.Filled.SquareFoot
 }
 
 // endregion
@@ -247,6 +255,7 @@ fun SatelliteMonitor.SatelliteAnomalyType.icon(): ImageVector = when (this) {
     SatelliteMonitor.SatelliteAnomalyType.UNKNOWN_SATELLITE_NETWORK -> Icons.Filled.SatelliteAlt
     SatelliteMonitor.SatelliteAnomalyType.RAPID_SATELLITE_SWITCHING -> Icons.Filled.Psychology
     SatelliteMonitor.SatelliteAnomalyType.NRARFCN_NTN_BAND_INVALID -> Icons.Filled.SignalCellular4Bar
+    SatelliteMonitor.SatelliteAnomalyType.FORCED_TO_SATELLITE -> Icons.Filled.Warning
 }
 
 /** Satellite anomaly severity: the same distinct glyph per level as [com.flockyou.data.model.ThreatLevel]. */

@@ -226,7 +226,9 @@ class CellularRegistryHandler @Inject constructor(
         DetectionMethod.CELL_RAPID_SWITCHING,
         DetectionMethod.CELL_SIGNAL_ANOMALY,
         DetectionMethod.CELL_NEIGHBOUR_COLLAPSE,
-        DetectionMethod.CELL_TIMING_ADVANCE_NEAR_ZERO
+        DetectionMethod.CELL_TIMING_ADVANCE_NEAR_ZERO,
+        DetectionMethod.CELL_NEIGHBOURHOOD_ANOMALY,
+        DetectionMethod.CELL_TIMING_ADVANCE_MISMATCH
     )
 
     override val displayName: String = "Cellular Detection Handler"
@@ -262,7 +264,8 @@ class SatelliteRegistryHandler @Inject constructor(
         DetectionMethod.SAT_UNEXPECTED_CONNECTION,
         DetectionMethod.SAT_FORCED_HANDOFF,
         DetectionMethod.SAT_SUSPICIOUS_NTN,
-        DetectionMethod.SAT_DOWNGRADE
+        DetectionMethod.SAT_DOWNGRADE,
+        DetectionMethod.SAT_FORCED_FALLBACK
     )
 
     override val displayName: String = "Satellite Detection Handler"
@@ -339,7 +342,11 @@ class GnssRegistryHandler @Inject constructor(
         DetectionMethod.GNSS_CLOCK_ANOMALY,
         DetectionMethod.GNSS_MULTIPATH,
         DetectionMethod.GNSS_CONSTELLATION_ANOMALY,
-        DetectionMethod.GNSS_POSITION_JUMP
+        DetectionMethod.GNSS_POSITION_JUMP,
+        DetectionMethod.GNSS_POSITION_MISMATCH,
+        DetectionMethod.GNSS_MEASUREMENT_INCONSISTENCY,
+        DetectionMethod.GNSS_DUAL_BAND_MISMATCH,
+        DetectionMethod.GNSS_ALTITUDE_MISMATCH
     )
 
     override val displayName: String = "GNSS Detection Handler"

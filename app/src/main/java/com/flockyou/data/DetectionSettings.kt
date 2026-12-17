@@ -55,6 +55,8 @@ enum class CellularPattern(val displayName: String, val description: String, val
     UNKNOWN_CELL_TOWER("Unknown Cell Tower", "Untrusted cell: unknown where the area is known, reached without moving, or faster than you could have travelled", true),
     NEIGHBOUR_LIST_COLLAPSE("Neighbour Cells Disappeared", "Phone normally sees nearby cells but now reports none while its cell is strong. Weak hint; can be normal next to a tower or indoors", true),
     TIMING_ADVANCE_NEAR_ZERO("Cell Unusually Close", "Strong 4G cell this phone does not know reports a distance near zero. Weak hint; can be normal indoors or with a small cell nearby", true),
+    CELL_NEIGHBOURHOOD_ANOMALY("Cell Does Not Fit This Place", "At a place this phone has learned: a serving cell that is not in its record of the place, a known radio identity with a different cell ID, or only 2G where 4G/5G was normal. Learned in memory, needs location", true),
+    TIMING_ADVANCE_MISMATCH("Cell Distance Changed", "A cell reports a distance (timing advance) far from its own earlier readings at the same spot. Weak hint; needs location and an active connection", true),
     // Shannon SDM modem-level patterns (OEM only, requires /dev/umts_dm0 access)
     SDM_NULL_CIPHER("SDM Null Cipher", "Modem-level: the network switched encryption or integrity protection off", true),
     SDM_IMSI_PAGING("SDM Identity Request", "Modem-level: the network asked for the IMSI, or for the IMEI before encryption", true),
@@ -70,15 +72,17 @@ enum class CellularPattern(val displayName: String, val description: String, val
  * SUSPICIOUS_NTN_PARAMS, TIMING_ANOMALY, DOWNGRADE_TO_SATELLITE. Android exposes no handoff
  * cause, NTN radio parameters or link timing to an app, so these toggles switched nothing.
  * What can be observed of a forced move to satellite is covered by UNEXPECTED_SATELLITE and
- * SATELLITE_IN_COVERAGE. Stored lists that still name them are read without error
- * (PatternStateCodec ignores unknown names).
+ * SATELLITE_IN_COVERAGE (the phone's own signal record) and by FORCED_TO_SATELLITE (what the
+ * cellular, GNSS and RF detectors reported around the switch). Stored lists that still name
+ * the removed ones are read without error (PatternStateCodec ignores unknown names).
  */
 enum class SatellitePattern(val displayName: String, val description: String, val defaultEnabled: Boolean = true) {
     UNEXPECTED_SATELLITE("Unexpected Satellite", "Switched to satellite shortly after a usable terrestrial signal", true),
     UNKNOWN_SATELLITE_NETWORK("Unknown Satellite Network", "Satellite-looking network name with no known provider, not confirmed by Android", true),
     SATELLITE_IN_COVERAGE("Satellite in Coverage Area", "Switched to satellite out of steady, strong terrestrial coverage", true),
     RAPID_SATELLITE_SWITCHING("Rapid Satellite Switching", "Repeated switches to satellite in a short time", true),
-    NTN_BAND_MISMATCH("NTN Band Mismatch", "Network named as satellite while its 5G cell is on a terrestrial frequency", true)
+    NTN_BAND_MISMATCH("NTN Band Mismatch", "Network named as satellite while its 5G cell is on a terrestrial frequency", true),
+    FORCED_TO_SATELLITE("Forced to Satellite", "Switched to satellite right after a cellular anomaly or reported jamming, or at a place where trusted mobile cells are known", true)
 }
 
 /**
@@ -102,12 +106,12 @@ enum class BlePattern(val displayName: String, val description: String, val defa
     GENERIC_SURVEILLANCE("Generic Surveillance", "Other surveillance device patterns", true),
     // Detections that had no switch before (they were always reported). All default on and in
     // every preset, so nothing is reported less than before unless the user turns one off.
-    CONSUMER_TRACKERS("Trackers (AirTag, Tile, SmartTag)", "AirTags, Tile, Samsung SmartTags and other Bluetooth trackers, including the alert when one follows you", true),
+    CONSUMER_TRACKERS("Trackers (AirTag, Tile, SmartTag)", "AirTags and other Find My devices, Tile, Samsung SmartTags, Google Find My Device network and other Bluetooth trackers, including the alert when one follows you. When off, no tracker sightings are kept", true),
     BLE_SPAM("Bluetooth Spam Attacks", "Floods of forged Apple or Fast Pair pairing advertisements (Flipper Zero and similar tools)", true),
     HACKING_TOOLS("Hacking Tools", "Flipper Zero, Hak5 tools, HackRF, Proxmark and similar devices by name", true),
     POLICE_EQUIPMENT("Police Vehicles and Body Cameras", "Body cameras, police radios, police and fleet vehicle systems by Bluetooth name", true),
     SMART_HOME_CAMERAS("Smart Home Cameras", "Ring, Nest, Wyze, Arlo, Eufy, Blink and other consumer cameras, Amazon Sidewalk devices", true),
-    BEACONS("Beacons and Retail Trackers", "Bluetooth beacons, retail and crowd analytics trackers", true)
+    BEACONS("Beacons and Retail Trackers", "Bluetooth beacons (by name, and iBeacon / Eddystone frames), retail and crowd analytics trackers", true)
 }
 
 /**
@@ -115,11 +119,11 @@ enum class BlePattern(val displayName: String, val description: String, val defa
  */
 enum class WifiPattern(val displayName: String, val description: String, val defaultEnabled: Boolean = true) {
     POLICE_HOTSPOT("Police Mobile Hotspot", "Law enforcement mobile hotspot SSIDs", true),
-    SURVEILLANCE_VAN("Surveillance Van", "Known surveillance vehicle WiFi patterns", true),
+    SURVEILLANCE_VAN("Surveillance Van", "Fleet and vehicle router names; rated higher when the router moves with you, turns up at several of your places or pulls up while you stay put", true),
     STINGRAY_WIFI("StingRay WiFi", "Cell site simulator WiFi signatures", true),
     BODY_CAM_WIFI("Body Camera WiFi", "Body-worn camera WiFi hotspots", true),
     DRONE_WIFI("Drone WiFi", "Police/surveillance drone WiFi patterns", true),
-    JOINED_NETWORK_MITM("Joined Network Interception", "Gateway, DNS, captive-portal, proxy and security changes on the WiFi network you are connected to", true),
+    JOINED_NETWORK_MITM("Joined Network Interception", "Gateway, DNS, captive-portal, proxy, security and access-point hardware changes on the WiFi network you are connected to", true),
     DRONE_REMOTE_ID("Drone Remote ID (WiFi beacon)", "Drones broadcasting ASTM F3411 Remote ID in WiFi beacons (Android 11+): shows drone and operator position", true),
     DRONE_APPROACH("Drone Approaching (WiFi Remote ID)", "Alert when a Remote ID drone flies a closing course towards your position. Needs this phone's location; WiFi positions arrive too rarely for this on builds without system privileges", true),
     DRONE_CIRCLING("Drone Circling (WiFi Remote ID)", "Alert when a Remote ID drone orbits your position. Needs this phone's location; WiFi positions arrive too rarely for this on builds without system privileges", true),
@@ -128,10 +132,10 @@ enum class WifiPattern(val displayName: String, val description: String, val def
     CHANNEL_RESERVATION_FLOOD("Long Channel Reservations (RTS/CTS)", "Many RTS/CTS frames that each reserve a WiFi channel for close to the maximum time; at flood rate nothing else can transmit. Needs raw-frame capture (monitor mode)", true),
     PROBE_REQUEST_MATCH("Devices Looking for Surveillance Networks", "A nearby device asks by name for a network matching a police, forensics or camera signature: it has used such a network before. Needs raw-frame capture (monitor mode). Other devices' probe requests are not stored", true),
     EVIL_TWIN("Evil Twin Access Point", "One network name from access points that do not belong together: an open copy of a protected network, an access point that appeared later, a copied address", true),
-    DEAUTH_DISCONNECT("Deauthentication and Forced Disconnects", "This phone's WiFi link dropping repeatedly at good signal; with raw-frame capture (monitor mode) also deauthentication frame floods", true),
+    DEAUTH_DISCONNECT("Deauthentication and Forced Disconnects", "This phone's WiFi link dropping repeatedly at good signal, or dropping and coming back on another access point or with weaker security; with raw-frame capture (monitor mode) also deauthentication frame floods", true),
     KARMA_ATTACK("Karma Access Point", "An access point that answers requests for any network name. Needs raw-frame capture (monitor mode)", true),
     FOLLOWING_NETWORK("Network Following You", "The same access point heard at places far apart, on one trip or on different days. Needs this phone's location", true),
-    HIDDEN_CAMERA_WIFI("Hidden Camera WiFi", "Access points with a camera maker's address or a camera-style name", true),
+    HIDDEN_CAMERA_WIFI("Hidden Camera WiFi", "Access points with a camera maker's address or a camera-style name, or that describe themselves as a camera (Android 11+)", true),
     // Name kept (stored in settings); it now gates the open-network finding
     GENERIC_SUSPECT("Strong Open Network", "An unencrypted network first seen at very strong signal (a few metres away). Low priority, no notification", true)
 }
@@ -148,7 +152,11 @@ enum class GnssPattern(val displayName: String, val description: String, val def
     CLOCK_ANOMALY("Clock Anomaly", "Receiver clock or GNSS time stepping without the receiver announcing a reset. Needs raw GNSS measurements", true),
     MULTIPATH("Multipath Detection", "Nearly every signal flagged as reflected by the receiver. Common between buildings", false),
     POSITION_JUMP("Position Jump", "The GNSS position or speed changes faster than is physically possible, or moves while the phone lies still", true),
-    CONSTELLATION_CROSSCHECK("Constellation Cross-Check", "One satellite system disappears while the others carry on, or each system shows the same flat signal strength", true)
+    CONSTELLATION_CROSSCHECK("Constellation Cross-Check", "One satellite system disappears while the others carry on, or each system shows the same flat signal strength", true),
+    NETWORK_POSITION_CROSSCHECK("Network Position Cross-Check", "The satellite position keeps disagreeing with the position your phone derives from cell towers and Wi-Fi, by far more than both accuracies allow. Only uses network positions the phone already has for other apps; it never requests one, so it may not run when nothing else is using location", true),
+    RAW_MEASUREMENT_CONSISTENCY("Raw Measurement Consistency", "Doppler changes that are identical on every satellite while the phone moves, or code and carrier measurements that disagree. Needs raw GNSS measurements", true),
+    DUAL_FREQUENCY("Dual-Frequency Check", "Satellites strong on L1 but missing or out of step on their second frequency (L5/E5a). Needs a dual-frequency receiver", true),
+    BARO_ALTITUDE("Barometer Altitude Check", "The satellite altitude changes and the pressure sensor does not see it. Needs a pressure sensor", true)
 }
 
 /**
@@ -190,8 +198,9 @@ data class CellularThresholds(
     val rapidSwitchCountStationary: Int = 3,      // Max switches/min while stationary
     val rapidSwitchCountMoving: Int = 8,          // Max switches/min while moving
     val trustedCellThreshold: Int = 5,            // Times seen before cell is trusted
-    val minAnomalyIntervalMs: Long = 60000L,      // Min time between same anomaly
-    val movementSpeedThreshold: Float = 0.0005f   // Movement detection threshold
+    val minAnomalyIntervalMs: Long = 60000L       // Min time between same anomaly
+    // movementSpeedThreshold was removed: it was never stored, shown or read. Movement is
+    // decided from the speed between location fixes (CellularMonitor.MovementType).
 )
 
 /**
@@ -264,6 +273,12 @@ data class DetectionSettings(
     // Satellite patterns
     val enabledSatellitePatterns: Set<SatellitePattern> = SatellitePattern.values().filter { it.defaultEnabled }.toSet(),
     val satelliteThresholds: SatelliteThresholds = SatelliteThresholds(),
+    /**
+     * "My carrier or phone has satellite service". null = not chosen: the phone's declared
+     * satellite feature decides (SatelliteExpectation.serviceExpected). In no preset. What it
+     * lowers, and what it never touches, is documented on SatelliteExpectation.
+     */
+    val satelliteServiceExpected: Boolean? = null,
 
     // BLE patterns
     val enabledBlePatterns: Set<BlePattern> = BlePattern.values().filter { it.defaultEnabled }.toSet(),
@@ -381,6 +396,7 @@ class DetectionSettingsRepository @Inject constructor(
         // Global toggles
         val ENABLE_CELLULAR = booleanPreferencesKey("detection_cellular_enabled")
         val ENABLE_SATELLITE = booleanPreferencesKey("detection_satellite_enabled")
+        val SATELLITE_SERVICE_EXPECTED = booleanPreferencesKey("satellite_service_expected")
         val ENABLE_BLE = booleanPreferencesKey("detection_ble_enabled")
         val ENABLE_WIFI = booleanPreferencesKey("detection_wifi_enabled")
         val ENABLE_HIDDEN_NETWORK_RF_ANOMALY = booleanPreferencesKey("detection_hidden_network_rf_anomaly_enabled")
@@ -885,6 +901,16 @@ class DetectionSettingsRepository @Inject constructor(
         }
     }
 
+    /**
+     * "My carrier or phone has satellite service" (SatelliteExpectation). The scanning service
+     * reads it from this store and applies it to the satellite monitor at once.
+     */
+    suspend fun setSatelliteServiceExpected(expected: Boolean) {
+        context.detectionDataStore.edit { prefs ->
+            prefs[Keys.SATELLITE_SERVICE_EXPECTED] = expected
+        }
+    }
+
     /** Modem diagnostics (Shannon): the scanning service starts / stops the diag session at once. */
     suspend fun setShannonDiagnosticsEnabled(enabled: Boolean) {
         context.detectionDataStore.edit { prefs ->
@@ -1043,6 +1069,7 @@ class DetectionSettingsRepository @Inject constructor(
                 enableHiddenNetworkRfAnomaly = prefs[Keys.ENABLE_HIDDEN_NETWORK_RF_ANOMALY] ?: false,
                 enableWifiMonitorMode = prefs[Keys.ENABLE_WIFI_MONITOR_MODE] ?: false,
                 enableShannonDiagnostics = prefs[Keys.ENABLE_SHANNON_DIAGNOSTICS] ?: true,
+                satelliteServiceExpected = prefs[Keys.SATELLITE_SERVICE_EXPECTED],
                 quietAirTags = prefs[Keys.QUIET_AIRTAGS] ?: false,
                 quietTiles = prefs[Keys.QUIET_TILES] ?: false,
                 quietSmartTags = prefs[Keys.QUIET_SMARTTAGS] ?: false,
@@ -1126,7 +1153,7 @@ class DetectionSettingsRepository @Inject constructor(
                     Keys.CELL_TRUSTED_THRESHOLD, Keys.CELL_ANOMALY_INTERVAL, Keys.ENABLE_SHANNON_DIAGNOSTICS)
                 ProtocolReset.SATELLITE -> satelliteSpec to listOf<Preferences.Key<*>>(
                     Keys.SAT_UNEXPECTED_THRESHOLD, Keys.SAT_RAPID_HANDOFF_THRESHOLD, Keys.SAT_MIN_TERRESTRIAL_SIGNAL,
-                    Keys.SAT_RAPID_SWITCH_WINDOW, Keys.SAT_RAPID_SWITCH_COUNT)
+                    Keys.SAT_RAPID_SWITCH_WINDOW, Keys.SAT_RAPID_SWITCH_COUNT, Keys.SATELLITE_SERVICE_EXPECTED)
                 ProtocolReset.BLE -> bleSpec to listOf<Preferences.Key<*>>(
                     Keys.BLE_MIN_RSSI, Keys.BLE_PROXIMITY_RSSI, Keys.BLE_TRACKING_DURATION, Keys.BLE_TRACKING_COUNT)
                 ProtocolReset.WIFI -> wifiSpec to listOf<Preferences.Key<*>>(

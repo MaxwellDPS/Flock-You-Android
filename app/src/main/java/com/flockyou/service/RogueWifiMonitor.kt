@@ -20,10 +20,13 @@ import java.util.UUID
  * What it reports ([WifiAnomalyType]):
  * 1. Evil twin: one network name from access points that do not belong together
  *    (RogueWifiEvilTwinDetection.kt)
- * 2. Repeated disconnects: the phone keeps being dropped from its network
- *    (RogueWifiDisconnects.kt). Deauthentication frames themselves are only seen by the
- *    monitor-mode path (WifiMonitorSubsystem.kt), which reports DEAUTH_ATTACK.
- * 3. Hidden camera WiFi: camera-maker address or camera-style name (RogueWifiHiddenCamera.kt)
+ * 2. Repeated disconnects: the phone keeps being dropped from its network, and forced
+ *    reconnection: a drop followed by rejoining the same name on another access point or with
+ *    weaker security (RogueWifiDisconnects.kt). Deauthentication frames themselves are only
+ *    seen by the raw-frame paths (WifiMonitorSubsystem.kt), which report DEAUTH_ATTACK.
+ * 3. Hidden camera WiFi: camera-maker address or camera-style name (RogueWifiHiddenCamera.kt),
+ *    or an access point that describes itself as a camera in its information elements
+ *    (WifiInformationElements.kt, Android 11+)
  * 4. Open network first seen at very strong signal (RogueWifiNetworkAnalysis.kt)
  * 5. Network following the user: the same access point at places far apart
  *    (WifiFollowingScorer.kt, WifiPlaceMemory.kt)
@@ -392,6 +395,37 @@ class RogueWifiMonitor(
      * of following detection. Memory only.
      */
     internal val joinedBssids: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+    /** When each of [joinedBssids] was first seen connected by this monitor instance. */
+    private val joinedSince = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    /**
+     * Access points joined on earlier runs: `(bssid, beforeMs) -> joined before that time`.
+     * Set by [JoinedNetworkMonitor], which keeps them (hashed) in [JoinedNetworkStore], so the
+     * file follows that store's ephemeral / purge rules. Null until that monitor exists.
+     */
+    @Volatile internal var joinedBssidLookup: ((String, Long) -> Boolean)? = null
+
+    /** This phone has been connected to [bssid], now or on an earlier run. */
+    internal fun isJoinedBssid(bssid: String): Boolean = bssid in joinedBssids || lookupJoined(bssid, Long.MAX_VALUE)
+
+    /** This phone was connected to [bssid] before [beforeMs]. */
+    internal fun hasJoinedBefore(bssid: String, beforeMs: Long): Boolean =
+        (joinedSince[bssid]?.let { it < beforeMs } ?: false) || lookupJoined(bssid, beforeMs)
+
+    private fun lookupJoined(bssid: String, beforeMs: Long): Boolean = try {
+        joinedBssidLookup?.invoke(bssid, beforeMs) == true
+    } catch (e: Exception) {
+        false
+    }
+
+    /**
+     * Information-element profile of each access point (Android 11+, WifiInformationElements.kt).
+     * Memory only; pruned and cleared with [networkHistory].
+     */
+    internal val ieProfiles = java.util.concurrent.ConcurrentHashMap<String, WifiIeProfile>()
+
+    /** Whether the phone is staying in one place, for the vehicle-arrival evidence (RogueWifiVehicleRules.kt). */
+    internal val stationary = WifiStationaryTracker()
     private val anomalyCooldown = KeyedCooldown<Pair<WifiAnomalyType, String?>>(ANOMALY_COOLDOWN_MS)
     /** Per network and rating: a camera access point that stays in range is not re-reported every 2 minutes. */
     internal val hiddenCameraCooldown = KeyedCooldown<String>(HiddenCameraWifiRules.REPORT_COOLDOWN_MS)
@@ -408,31 +442,91 @@ class RogueWifiMonitor(
     /** BSSID / SSID of that network; null when Android does not disclose them. */
     @Volatile private var lastConnectedBssid: String? = null
     @Volatile private var lastConnectedSsid: String? = null
+    /** Security of that network: from WifiInfo on Android 12+, else from its scan result. */
+    @Volatile private var lastConnectedSecurity: WifiSecurity = WifiSecurity.UNKNOWN
+    /** The last drop of the link, until the reconnection that follows it has been rated. */
+    @Volatile private var pendingDrop: WifiReconnectRules.Drop? = null
     private val anomalyReportLock = Any()
+
+    /** A report of [type] for this network name or access point within [windowMs] before [now]. */
+    internal fun anomalySeen(type: WifiAnomalyType, ssid: String?, bssid: String?, now: Long, windowMs: Long): Boolean =
+        detectedAnomalies.any {
+            it.type == type && now - it.timestamp in 0..windowMs &&
+                ((ssid != null && it.ssid == ssid) || (bssid != null && it.bssid.equals(bssid, ignoreCase = true)))
+        }
+
+    /** Drops of the phone's link within [WifiDisconnectRules.WINDOW_MS] before [now]. */
+    internal fun recentDropCount(now: Long): Int =
+        disconnectHistory.count { now - it.timestamp in 0..WifiDisconnectRules.WINDOW_MS }
 
     /**
      * Remember the connected network's RSSI and identity, so a later disconnect report can
      * name the network and say how strong it was when the link dropped.
      */
     @Suppress("DEPRECATION")
-    private fun refreshConnectedRssi() {
+    private fun refreshConnectedRssi(): WifiReconnectRules.Reconnect? {
         val info = (try {
             wifiManager.connectionInfo?.takeIf { it.networkId != -1 }
         } catch (e: Exception) {
             null
-        }) ?: return
+        }) ?: return null
         // -127 is WifiInfo.INVALID_RSSI; 0 and above are not valid readings either
         val rssi = info.rssi
         if (rssi in -126..-1) lastConnectedRssi = rssi
         // Without location permission Android reports 02:00:00:00:00:00 and "<unknown ssid>"
         val bssid = info.bssid?.uppercase()?.takeIf { it != "02:00:00:00:00:00" && it != "00:00:00:00:00:00" }
         if (bssid != null) {
-            if (bssid != lastConnectedBssid) lastConnectedRssi = rssi.takeIf { it in -126..-1 }
+            if (bssid != lastConnectedBssid) {
+                lastConnectedRssi = rssi.takeIf { it in -126..-1 }
+                lastConnectedSecurity = WifiSecurity.UNKNOWN
+            }
             lastConnectedBssid = bssid
-            if (joinedBssids.size < MAX_JOINED_BSSIDS) joinedBssids.add(bssid)
+            if (joinedBssids.size < MAX_JOINED_BSSIDS && joinedBssids.add(bssid)) {
+                joinedSince[bssid] = System.currentTimeMillis()
+            }
         }
         val ssid = info.ssid?.removeSurrounding("\"")?.takeIf { it.isNotEmpty() && it != "<unknown ssid>" }
         if (ssid != null) lastConnectedSsid = ssid
+        if (bssid == null) return null
+        // WifiInfo.getCurrentSecurityType() is API 31; below that the capability string of
+        // the access point's last scan result, and unknown when it was never scanned
+        var security = WifiSecurity.UNKNOWN
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            security = try {
+                WifiSecurity.fromSecurityType(info.currentSecurityType)
+            } catch (e: Exception) {
+                WifiSecurity.UNKNOWN
+            }
+        }
+        if (security == WifiSecurity.UNKNOWN) {
+            security = networkHistory[bssid]?.capabilities?.takeIf { it.isNotBlank() }
+                ?.let { WifiSecurity.fromCapabilities(it) } ?: WifiSecurity.UNKNOWN
+        }
+        if (security != WifiSecurity.UNKNOWN) lastConnectedSecurity = security
+        if (ssid == null) return null
+        return WifiReconnectRules.Reconnect(
+            timestamp = System.currentTimeMillis(), bssid = bssid, ssid = ssid, security = security,
+            rssi = rssi.takeIf { it in -126..-1 }
+        )
+    }
+
+    /**
+     * The link is up again. When it dropped less than [WifiReconnectRules.WINDOW_MS] ago, rate
+     * the pair (RogueWifiDisconnects.kt). The drop is consumed: one drop, one rating.
+     */
+    private fun onConnected() {
+        val drop = pendingDrop
+        // The security of the previous link must not be reported as this one's when the
+        // new one cannot be read
+        if (drop != null) lastConnectedSecurity = WifiSecurity.UNKNOWN
+        val reconnect = refreshConnectedRssi()
+        if (drop == null || reconnect == null) return
+        pendingDrop = null
+        try {
+            checkForcedReconnect(drop, reconnect)
+        } catch (e: Exception) {
+            Log.e(TAG, "Error rating the reconnection", e)
+        }
     }
 
     // Tracking networks that appear to be following - use concurrent map
@@ -469,7 +563,12 @@ class RogueWifiMonitor(
         val locationHistory: MutableList<Pair<Double, Double>> = mutableListOf(),
         var isOpen: Boolean = false,
         var capabilities: String = "",
-        var frequency: Int = 0
+        var frequency: Int = 0,
+        /**
+         * How long the phone had been in one place, with scans running, when this access point
+         * was first heard; null when it had not ([WifiStationaryTracker.watchedFor]).
+         */
+        val stationaryBeforeFirstSeenMs: Long? = null
     )
 
     data class SignalSample(
@@ -591,6 +690,8 @@ class RogueWifiMonitor(
         DEAUTH_ATTACK("Deauth Attack", 90, "⚡"),
         /** The phone's own link dropping repeatedly; no frames are seen (RogueWifiDisconnects.kt). */
         FORCED_DISCONNECTS("Repeated WiFi Disconnects", 55, "🔌"),
+        /** A drop followed by rejoining the same name elsewhere or weaker (RogueWifiDisconnects.kt). */
+        FORCED_RECONNECT("Forced WiFi Reconnection", 58, "🔁"),
         HIDDEN_CAMERA("Hidden Camera WiFi", 75, "📹"),
         SUSPICIOUS_OPEN_NETWORK("Suspicious Open Network", 60, "🔓"),
         FOLLOWING_NETWORK("Network Following You", 80, "🚐"),
@@ -601,6 +702,8 @@ class RogueWifiMonitor(
         GATEWAY_CHANGE("Gateway Identity Change", 60, "🚪"),
         DNS_TAMPERING("DNS Change on Joined Network", 45, "🧭"),
         SECURITY_DOWNGRADE("WiFi Security Downgrade", 75, "🔓"),
+        /** Joined network moved to unfamiliar access point hardware, security unchanged. */
+        ACCESS_POINT_CHANGE("Joined Network Access Point Change", 35, "📶"),
         LINK_STATE_ANOMALY("Connectivity State Anomaly", 40, "🌐")
     }
 
@@ -713,6 +816,7 @@ class RogueWifiMonitor(
         currentLatitude = latitude
         currentLongitude = longitude
         currentFixTimeMs = fixTimeMs
+        stationary.onLocation(latitude, longitude, System.currentTimeMillis())
     }
 
     /**
@@ -774,7 +878,15 @@ class RogueWifiMonitor(
 
             // Update network history
             val history = networkHistory.getOrPut(bssid) {
-                NetworkHistory(bssid = bssid, ssid = ssid)
+                // New to the monitor: note whether the phone had been in one place for a while
+                NetworkHistory(bssid = bssid, ssid = ssid, stationaryBeforeFirstSeenMs = stationary.watchedFor(now))
+            }
+            // Android 11+: what the access point says about itself and its hardware
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                WifiInformationElements.profile(readInformationElements(result))?.let { fresh ->
+                    // The WPS strings are only in probe responses: a later beacon keeps them
+                    ieProfiles[bssid] = if (fresh.wps == null) fresh.copy(wps = ieProfiles[bssid]?.wps) else fresh
+                }
             }
             history.lastSeen = now
             history.seenCount++
@@ -845,6 +957,8 @@ class RogueWifiMonitor(
             }
         }
 
+        stationary.onScan(now)
+
         // Check for evil twins
         checkForEvilTwins(results)
 
@@ -892,6 +1006,7 @@ class RogueWifiMonitor(
             WifiDisconnectRules.Disconnect(now, lastConnectedRssi, lastConnectedBssid, lastConnectedSsid)
         )
         disconnectHistory.removeAll { now - it.timestamp > WifiDisconnectRules.WINDOW_MS }
+        pendingDrop = WifiReconnectRules.Drop(now, lastConnectedRssi, lastConnectedBssid, lastConnectedSsid, lastConnectedSecurity)
 
         addTimelineEvent(
             type = WifiEventType.DISCONNECT_DETECTED,
@@ -933,7 +1048,10 @@ class RogueWifiMonitor(
             it.type == WifiAnomalyType.EVIL_TWIN && it.ssid == network.ssid &&
                 now - it.timestamp in 0..DISCONNECT_TWIN_WINDOW_MS
         }
-        val verdict = WifiDisconnectRules.verdict(recent, now, twinSeen) ?: return
+        // Frames counted by a raw-frame receiver (a USB sniffer board runs next to the phone's
+        // own WiFi) for the network the phone keeps being dropped from
+        val framesSeen = anomalySeen(WifiAnomalyType.DEAUTH_ATTACK, network.ssid, network.bssid, now, DISCONNECT_TWIN_WINDOW_MS)
+        val verdict = WifiDisconnectRules.verdict(recent, now, twinSeen, framesSeen) ?: return
         val key = network.bssid ?: network.ssid
         reportAnomaly(
             type = WifiAnomalyType.FORCED_DISCONNECTS,
@@ -1125,7 +1243,7 @@ class RogueWifiMonitor(
                     when (state) {
                         android.net.NetworkInfo.DetailedState.CONNECTED -> {
                             wasWifiConnected = true
-                            refreshConnectedRssi()
+                            onConnected()
                         }
                         android.net.NetworkInfo.DetailedState.DISCONNECTED -> {
                             if (wasWifiConnected) {
@@ -1210,6 +1328,7 @@ class RogueWifiMonitor(
         for (bssid in stale) {
             val removed = networkHistory.remove(bssid)
             followingNetworks.remove(bssid)
+            ieProfiles.remove(bssid)
             removed?.ssid?.takeIf { it.isNotEmpty() }?.let { ssid ->
                 ssidToBssids[ssid]?.let { set ->
                     set.remove(bssid)
@@ -1250,6 +1369,11 @@ class RogueWifiMonitor(
         // Memory only; the stored places are deleted by the purge paths (WifiPlacePersistence.kt)
         placeMemory.clear()
         joinedBssids.clear()
+        joinedSince.clear()
+        ieProfiles.clear()
+        stationary.clear()
+        pendingDrop = null
+        lastConnectedSecurity = WifiSecurity.UNKNOWN
         disconnectHistory.clear()
         lastConnectedBssid = null
         lastConnectedSsid = null
@@ -1272,13 +1396,14 @@ class RogueWifiMonitor(
             WifiAnomalyType.EVIL_TWIN -> DetectionMethod.WIFI_EVIL_TWIN
             WifiAnomalyType.DEAUTH_ATTACK -> DetectionMethod.WIFI_DEAUTH_ATTACK
             WifiAnomalyType.HIDDEN_CAMERA -> DetectionMethod.WIFI_HIDDEN_CAMERA
-            WifiAnomalyType.FORCED_DISCONNECTS -> DetectionMethod.WIFI_FORCED_DISCONNECT
+            WifiAnomalyType.FORCED_DISCONNECTS, WifiAnomalyType.FORCED_RECONNECT -> DetectionMethod.WIFI_FORCED_DISCONNECT
             WifiAnomalyType.SUSPICIOUS_OPEN_NETWORK -> DetectionMethod.WIFI_ROGUE_AP
             WifiAnomalyType.FOLLOWING_NETWORK -> DetectionMethod.WIFI_FOLLOWING
             WifiAnomalyType.SURVEILLANCE_VAN -> DetectionMethod.WIFI_SURVEILLANCE_VAN
             WifiAnomalyType.KARMA_ATTACK -> DetectionMethod.WIFI_KARMA_ATTACK
             WifiAnomalyType.NETWORK_MITM, WifiAnomalyType.GATEWAY_CHANGE, WifiAnomalyType.DNS_TAMPERING,
-            WifiAnomalyType.SECURITY_DOWNGRADE, WifiAnomalyType.LINK_STATE_ANOMALY ->
+            WifiAnomalyType.SECURITY_DOWNGRADE, WifiAnomalyType.ACCESS_POINT_CHANGE,
+            WifiAnomalyType.LINK_STATE_ANOMALY ->
                 JoinedNetworkReport.detectionMethod(anomaly.type) ?: DetectionMethod.WIFI_ROGUE_AP
         }
 

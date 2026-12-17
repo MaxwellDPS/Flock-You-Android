@@ -53,6 +53,7 @@ internal fun CellularDetectionHandler.buildRawDataString(context: CellularDetect
         if (context.contributingFactors.isNotEmpty()) {
             appendLine("Contributing Factors: ${context.contributingFactors.joinToString(", ")}")
         }
+        context.twoGGuidance?.let { appendLine(it) }
     }
 }
 
@@ -68,6 +69,8 @@ internal fun CellularDetectionHandler.mapAnomalyTypeToMethod(type: CellularMonit
         CellularMonitor.AnomalyType.UNKNOWN_CELL_FAMILIAR_AREA -> DetectionMethod.CELL_TOWER_CHANGE
         CellularMonitor.AnomalyType.NEIGHBOUR_LIST_COLLAPSE -> DetectionMethod.CELL_NEIGHBOUR_COLLAPSE
         CellularMonitor.AnomalyType.TIMING_ADVANCE_NEAR_ZERO -> DetectionMethod.CELL_TIMING_ADVANCE_NEAR_ZERO
+        CellularMonitor.AnomalyType.NEIGHBOURHOOD_ANOMALY -> DetectionMethod.CELL_NEIGHBOURHOOD_ANOMALY
+        CellularMonitor.AnomalyType.TIMING_ADVANCE_MISMATCH -> DetectionMethod.CELL_TIMING_ADVANCE_MISMATCH
         CellularMonitor.AnomalyType.MODEM_NULL_CIPHER -> DetectionMethod.CELL_MODEM_NULL_CIPHER
         CellularMonitor.AnomalyType.IDENTIFIER_DISCLOSURE -> DetectionMethod.CELL_IDENTIFIER_DISCLOSURE
         CellularMonitor.AnomalyType.REGISTRATION_REJECT -> DetectionMethod.CELL_REGISTRATION_REJECT
@@ -99,6 +102,8 @@ internal fun CellularDetectionHandler.getAnomalyBaseScore(type: CellularMonitor.
         // enum (see CellularMonitor.AnomalyType)
         CellularMonitor.AnomalyType.NEIGHBOUR_LIST_COLLAPSE,
         CellularMonitor.AnomalyType.TIMING_ADVANCE_NEAR_ZERO,
+        CellularMonitor.AnomalyType.NEIGHBOURHOOD_ANOMALY,
+        CellularMonitor.AnomalyType.TIMING_ADVANCE_MISMATCH,
         CellularMonitor.AnomalyType.MODEM_NULL_CIPHER,
         CellularMonitor.AnomalyType.IDENTIFIER_DISCLOSURE,
         CellularMonitor.AnomalyType.REGISTRATION_REJECT,
@@ -120,6 +125,8 @@ internal fun CellularDetectionHandler.getAnomalyEmoji(type: CellularMonitor.Anom
         CellularMonitor.AnomalyType.STATIONARY_CELL_CHANGE -> "🚫"
         CellularMonitor.AnomalyType.NEIGHBOUR_LIST_COLLAPSE,
         CellularMonitor.AnomalyType.TIMING_ADVANCE_NEAR_ZERO,
+        CellularMonitor.AnomalyType.NEIGHBOURHOOD_ANOMALY,
+        CellularMonitor.AnomalyType.TIMING_ADVANCE_MISMATCH,
         CellularMonitor.AnomalyType.MODEM_NULL_CIPHER,
         CellularMonitor.AnomalyType.IDENTIFIER_DISCLOSURE,
         CellularMonitor.AnomalyType.REGISTRATION_REJECT,
@@ -141,6 +148,8 @@ internal fun CellularDetectionHandler.getAnomalyDisplayName(type: CellularMonito
         CellularMonitor.AnomalyType.STATIONARY_CELL_CHANGE -> "Cell Changed While Stationary"
         CellularMonitor.AnomalyType.NEIGHBOUR_LIST_COLLAPSE,
         CellularMonitor.AnomalyType.TIMING_ADVANCE_NEAR_ZERO,
+        CellularMonitor.AnomalyType.NEIGHBOURHOOD_ANOMALY,
+        CellularMonitor.AnomalyType.TIMING_ADVANCE_MISMATCH,
         CellularMonitor.AnomalyType.MODEM_NULL_CIPHER,
         CellularMonitor.AnomalyType.IDENTIFIER_DISCLOSURE,
         CellularMonitor.AnomalyType.REGISTRATION_REJECT,
