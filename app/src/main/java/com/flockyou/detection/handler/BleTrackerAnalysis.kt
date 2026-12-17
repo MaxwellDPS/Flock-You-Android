@@ -24,19 +24,9 @@ private const val TAG = "BleDetectionHandler"
  * Check for consumer trackers by manufacturer data.
  */
 internal fun BleDetectionHandler.checkConsumerTrackers(context: BleDetectionContext): BleDetectionResult? {
-    // Check Apple manufacturer data for potential AirTag
-    if (context.manufacturerData.containsKey(MANUFACTURER_ID_APPLE)) {
-        val data = context.manufacturerData[MANUFACTURER_ID_APPLE] ?: ""
-        if (isLikelyAirTag(data)) {
-            return createTrackerDetection(
-                context = context,
-                deviceType = DeviceType.AIRTAG,
-                detectionMethod = DetectionMethod.AIRTAG_DETECTED,
-                manufacturer = "Apple",
-                description = "Likely Apple AirTag (manufacturer data pattern)",
-                threatScore = 60
-            )
-        }
+    // Apple Find My frame (AirTag, AirPods, Find My accessories, offline Apple devices)
+    FindMyFrame.parse(context.manufacturerData[MANUFACTURER_ID_APPLE])?.let { frame ->
+        return createFindMyDetection(context, frame)
     }
 
     // Check Samsung manufacturer data for SmartTag.
@@ -70,6 +60,57 @@ internal fun BleDetectionHandler.checkConsumerTrackers(context: BleDetectionCont
 
     return null
 }
+
+/**
+ * A device advertising an Apple Find My frame, told apart by the frame's status octet
+ * ([FindMyFrame]): AirTag, AirPods, a Find My accessory, or an Apple device that is offline.
+ *
+ * Every Find My frame used to be stored as "Likely Apple AirTag", score 60. Now:
+ *  - the row is named after the class the frame states, and only an AirTag (or a frame too
+ *    short to carry the class) keeps the method AIRTAG_DETECTED; the others are stored as
+ *    UNKNOWN_TRACKER ("Other Tracker"). The device type stays AIRTAG for all of them: it is
+ *    the Find My family that the trackers toggle, the "quiet AirTags" switch, the locate
+ *    screen and the following ledger key on.
+ *  - AirPods, Find My accessories and offline Apple devices start at 55 instead of 60. They
+ *    were at 60 only because they were taken for AirTags; 55 is what Tile and SmartTag get.
+ *    The level stays MEDIUM, and following, presence and possession raise them exactly as
+ *    they raise an AirTag, so one that travels with the user is reported no later.
+ *  - a tracker whose frame says it is separated from its owner gets 5 more (and 10 more
+ *    suspicion in the analysis): that is the state a planted tracker is in, while a
+ *    near-owner frame means the owner's iPhone is in range. A near-owner tracker is not
+ *    lowered: the owner may be the person following.
+ */
+internal fun BleDetectionHandler.createFindMyDetection(
+    context: BleDetectionContext,
+    frame: FindMyFrame
+): BleDetectionResult {
+    val deviceClass = frame.deviceClass
+    val isAirTag = deviceClass == null || deviceClass == FindMyFrame.DeviceClass.AIRTAG
+    val description = when (deviceClass) {
+        null -> "Apple Find My advertisement (device class not carried)"
+        FindMyFrame.DeviceClass.AIRTAG -> "Apple AirTag (Find My advertisement)"
+        FindMyFrame.DeviceClass.AIRPODS -> "AirPods broadcasting to the Find My network"
+        FindMyFrame.DeviceClass.FIND_MY_ACCESSORY -> "Find My network accessory (a third-party tag or an AirTag)"
+        FindMyFrame.DeviceClass.APPLE_DEVICE ->
+            "Apple device broadcasting to the Find My network (an iPhone / iPad / Mac / Watch that is offline)"
+    }
+    val extra = listOfNotNull(frame.battery?.let { "Battery: ${it.label}" })
+    return createTrackerDetection(
+        context = context,
+        deviceType = DeviceType.AIRTAG,
+        detectionMethod = if (isAirTag) DetectionMethod.AIRTAG_DETECTED else DetectionMethod.UNKNOWN_TRACKER,
+        manufacturer = "Apple",
+        description = description,
+        threatScore = (if (isAirTag) 60 else 55) + separatedBonus(frame.ownerState),
+        ownerState = frame.ownerState,
+        displayName = deviceClass?.label,
+        extraPatterns = extra
+    )
+}
+
+/** Added to the stored score of a tracker whose own frame says it is away from its owner. */
+internal fun separatedBonus(ownerState: TrackerOwnerState): Int =
+    if (ownerState == TrackerOwnerState.SEPARATED) 5 else 0
 
 /**
  * A consumer tracker identified by its advertised name ([pattern] is the BLE name pattern that
@@ -107,13 +148,19 @@ internal fun BleDetectionHandler.createTrackerDetection(
     manufacturer: String,
     description: String,
     threatScore: Int,
-    lowerWhenPassingBy: Boolean = true
+    lowerWhenPassingBy: Boolean = true,
+    /** What the tracker's frame says about its owner; UNKNOWN when the format has no such field. */
+    ownerState: TrackerOwnerState = TrackerOwnerState.UNKNOWN,
+    /** Row name when the advert carries no name of its own; default is the device type's. */
+    displayName: String? = null,
+    /** Further "Label: value" pattern lines read from the frame (no commas). */
+    extraPatterns: List<String> = emptyList()
 ): BleDetectionResult {
     // Record sighting for tracking analysis
     recordTrackerSighting(context, deviceType)
 
     // Perform comprehensive tracker analysis
-    val analysis = analyzeTracker(context, deviceType)
+    val analysis = analyzeTracker(context, deviceType, ownerState)
 
     // Adjust threat score based on stalking analysis
     val adjustedThreatScore = when {
@@ -125,13 +172,14 @@ internal fun BleDetectionHandler.createTrackerDetection(
     }
 
     // Build display name - NEVER null
-    val displayName = context.getDisplayName(deviceType)
+    val rowName = context.deviceName?.takeIf { it.isNotBlank() } ?: displayName ?: context.getDisplayName(deviceType)
 
     Log.d(TAG, "Tracker detected: $deviceType " +
             "(suspicion: ${analysis.suspicionScore}, threat: $adjustedThreatScore)")
 
     // Build comprehensive matched patterns including analysis
     val patterns = mutableListOf(description)
+    patterns.addAll(extraPatterns)
     patterns.addAll(analysis.suspicionReasons)
     if (analysis.isFollowingUser) {
         patterns.add("FOLLOWING: Detected at ${analysis.distinctLocationsCount} distinct locations")
@@ -145,7 +193,7 @@ internal fun BleDetectionHandler.createTrackerDetection(
         protocol = DetectionProtocol.BLUETOOTH_LE,
         detectionMethod = if (analysis.isFollowingUser) DetectionMethod.TRACKER_FOLLOWING else detectionMethod,
         deviceType = deviceType,
-        deviceName = displayName,
+        deviceName = rowName,
         macAddress = context.macAddress,
         rssi = context.rssi,
         signalStrength = rssiToSignalStrength(context.rssi),
@@ -170,8 +218,12 @@ internal fun BleDetectionHandler.createTrackerDetection(
  * The position is left out when the fix is stale ([BleTrackerSignal.isFixUsable]: old, and the
  * phone has moved since); the sighting then still counts for presence and signal, not as a
  * place.
+ *
+ * Nothing is recorded (ledger or, through the listener, the database) while the trackers
+ * toggle is off ([BleDetectionHandler.trackerHistoryEnabled]).
  */
 internal fun BleDetectionHandler.recordTrackerSighting(context: BleDetectionContext, deviceType: DeviceType) {
+    if (!trackerHistoryEnabled) return
     val now = trackerClock()
     val fixUsable = BleTrackerSignal.isFixUsable(context.locationAgeMs, context.lastMotionAtMs, now)
     val record = com.flockyou.detection.framework.TrackerFollowingLedger.SightingRecord(
@@ -269,15 +321,28 @@ internal object BleTrackerSignal {
 
 /**
  * Advert format family of a tracker: manufacturer company IDs, service UUIDs and, for Apple,
- * the Find My message type and length octets (the two octets [BleDetectionHandler.isLikelyAirTag]
- * reads). This describes the advert format, not the individual device: a new address is only
+ * the Find My message type and length octets ([FindMyFrame]) plus the fixed fields of the
+ * tracker frames. This describes the advert format, not the individual device: a new address is only
  * linked to a device of the same family, never across formats (e.g. near-owner vs separated).
  */
 internal fun trackerAdvertFamily(context: BleDetectionContext, deviceType: DeviceType): String {
     val companies = context.manufacturerData.keys.sorted().joinToString(",")
     val uuids = context.serviceUuids.map { it.toString().lowercase() }.sorted().joinToString(",")
-    val appleHead = context.manufacturerData[MANUFACTURER_ID_APPLE]?.take(4)?.uppercase().orEmpty()
-    return "${deviceType.name}|$companies|$uuids|$appleHead"
+    val apple = context.manufacturerData[MANUFACTURER_ID_APPLE]
+    val appleHead = apple?.take(4)?.uppercase().orEmpty()
+    val base = "${deviceType.name}|$companies|$uuids|$appleHead"
+    // Fixed fields of the tracker frames (BleTrackerFrames.kt). Service-data frames list no
+    // service UUID, so without this every DULT / Find My Device tracker was one family.
+    val frames = buildString {
+        FindMyFrame.parse(apple)?.deviceClass?.let { append("fm").append(it.ordinal) }
+        DultFrame.parse(context.serviceData16[DultFrame.SERVICE_UUID_16])?.let {
+            append("dult").append(it.networkId).append('.').append(it.ownerState.ordinal)
+        }
+        FmdnFrame.parse(context.serviceData16[FmdnFrame.SERVICE_UUID_16])?.let {
+            append("fmdn").append(it.keyBits).append('.').append(if (it.unwantedTrackingProtection) 1 else 0)
+        }
+    }
+    return if (frames.isEmpty()) base else "$base|$frames"
 }
 
 /**
@@ -332,18 +397,38 @@ internal object TrackerFollowingRule {
  *    +40, and the detection is stored as TRACKER_FOLLOWING (a number lowered to 2 also needs
  *    the places to span 15 minutes, see [TrackerFollowingRule]); otherwise at 2 places +20
  *  - presence: [BleDetectionHandler.SUSPICIOUS_DURATION_MINUTES] (30) minutes or more since the
- *    presence started +25, 15 minutes or more +10 (whether the phone moved is not checked)
+ *    presence started +25, 15 minutes or more +10. When the significant-motion sensor shows
+ *    that the phone has not moved in all that time ([TrackerMotionEvidence.phoneMotion]) the
+ *    term is +10 at most: see below
  *  - signal, over the readings of the last 30 minutes ([BleTrackerSignal]): three or more
  *    readings averaging stronger than [BleDetectionHandler.TRACKER_POSSESSION_RSSI] (-55 dBm)
- *    with variance under 36 dB^2: +30 ("may be on your person"); otherwise an average
- *    stronger than -60 dBm: +15
+ *    with variance under 36 dB^2, or staying that strong across movement of the phone
+ *    ([TrackerMotionEvidence.staysCloseAcrossMotion], whatever the variance): +30 ("may be on
+ *    your person"); otherwise an average stronger than -60 dBm: +15
+ *  - owner: a frame that says the tracker is separated from its owner ([ownerState]) +10
  *  - passing by: at one place only, present under 15 minutes, and average weaker than -75 dBm
- *    or variance over 64 dB^2: the score is multiplied by 0.3
+ *    or variance over 64 dB^2: the score is multiplied by 0.3. Never for a tracker that stays
+ *    strong across movement
+ *
+ * ## Presence on a phone that did not move (the one term that is lowered)
+ * "Present for 40 minutes" was worth +25 wherever the phone was. For a phone lying still that
+ * long it shows that a tracker is within range of that spot, which a neighbour's tracker, a
+ * flatmate's keys or a parked bicycle are for days. It does not show that the tracker is with
+ * the user. So while the sensor reports no movement since the presence began, the term is
+ * capped at +10. Nothing is masked: the tracker is still reported at its full base score; the
+ * signal term (+30 for a tracker that really is next to the phone) is untouched; and with
+ * the first movement the cap is gone, the full +25 applies for the whole presence, and places
+ * start to count. Without the sensor, or when the presence began before this process watched
+ * it, the term is +25 as before.
  * createTrackerDetection then raises the stored score to at least 90 / 75 / 60 for a
  * suspicion score of 80 / 60 / 40 and caps a passing tracker at 30. Nothing else (time of
  * day, home or work location, who is nearby) enters the rule.
  */
-internal fun BleDetectionHandler.analyzeTracker(context: BleDetectionContext, deviceType: DeviceType): TrackerAnalysis {
+internal fun BleDetectionHandler.analyzeTracker(
+    context: BleDetectionContext,
+    deviceType: DeviceType,
+    ownerState: TrackerOwnerState = TrackerOwnerState.UNKNOWN
+): TrackerAnalysis {
     val now = trackerClock()
 
     // Sighting history of the device (all of its linked addresses) from the shared ledger.
@@ -355,17 +440,24 @@ internal fun BleDetectionHandler.analyzeTracker(context: BleDetectionContext, de
     val durationMinutes = (now - firstSeen) / (60 * 1000)
 
     // RSSI statistics of the last 30 minutes
-    val recentRssi = summary?.sightings.orEmpty()
-        .filter { now - it.timestamp < 30 * 60 * 1000 }
-        .map { it.rssi }
+    val recent = summary?.sightings.orEmpty().filter { now - it.timestamp < 30 * 60 * 1000 }
+    val recentRssi = recent.map { it.rssi }
     val avgRssi = if (recentRssi.isNotEmpty()) recentRssi.average().toInt() else context.rssi
     val rssiVariance = BleTrackerSignal.variance(recentRssi)
 
+    // The phone's own motion (significant-motion sensor), see TrackerMotionEvidence
+    val phoneMotion = TrackerMotionEvidence.phoneMotion(firstSeen, context.lastMotionAtMs, context.motionMonitoredSinceMs)
+    val closeAcrossMotion = TrackerMotionEvidence.staysCloseAcrossMotion(
+        recent.map { TrackerMotionEvidence.Reading(it.timestamp, it.rssi, it.lastMotionAt) },
+        TRACKER_POSSESSION_RSSI
+    )
+
     // Determine signal characteristics
-    val isPossessionSignal = BleTrackerSignal.isPossession(
+    val isPossessionSignal = closeAcrossMotion || BleTrackerSignal.isPossession(
         avgRssi, rssiVariance, recentRssi.size, TRACKER_POSSESSION_RSSI
     )
-    val isPassingBy = BleTrackerSignal.isPassingBy(avgRssi, rssiVariance, distinctLocations, durationMinutes)
+    val isPassingBy = !closeAcrossMotion &&
+        BleTrackerSignal.isPassingBy(avgRssi, rssiVariance, distinctLocations, durationMinutes)
 
     // Calculate suspicion score and reasons
     val suspicionReasons = mutableListOf<String>()
@@ -385,19 +477,33 @@ internal fun BleDetectionHandler.analyzeTracker(context: BleDetectionContext, de
         suspicionReasons.add("Detected at $distinctLocations distinct locations")
     }
 
-    // Duration-based scoring
+    // Duration-based scoring. One "Present for ..." line, so a newer one replaces it in the
+    // stored row; what the phone did in that time is part of the same line.
+    val phoneStill = phoneMotion == TrackerMotionEvidence.PhoneMotion.STATIONARY
+    val motionNote = when (phoneMotion) {
+        TrackerMotionEvidence.PhoneMotion.STATIONARY -> " (this phone has not moved in that time)"
+        TrackerMotionEvidence.PhoneMotion.MOVED -> " (this phone moved in that time)"
+        TrackerMotionEvidence.PhoneMotion.UNKNOWN -> ""
+    }
     if (durationMinutes >= SUSPICIOUS_DURATION_MINUTES) {
-        suspicionScore += 25
-        suspicionReasons.add("Present for ${durationMinutes} minutes")
+        suspicionScore += if (phoneStill) 10 else 25
+        suspicionReasons.add("Present for ${durationMinutes} minutes$motionNote")
     } else if (durationMinutes >= 15) {
         suspicionScore += 10
-        suspicionReasons.add("Present for ${durationMinutes} minutes")
+        suspicionReasons.add("Present for ${durationMinutes} minutes$motionNote")
     }
+
+    // What the tracker's own frame says about its owner
+    if (ownerState == TrackerOwnerState.SEPARATED) suspicionScore += 10
+    ownerState.label?.let { suspicionReasons.add("Owner state: $it") }
 
     // Proximity-based scoring
     if (isPossessionSignal) {
         suspicionScore += 30
-        suspicionReasons.add("Signal stays strong (average $avgRssi dBm over ${recentRssi.size} readings) - may be in your possession")
+        suspicionReasons.add(
+            if (closeAcrossMotion) "Signal stays strong while this phone moves (average $avgRssi dBm over ${recentRssi.size} readings) - may be in your possession"
+            else "Signal stays strong (average $avgRssi dBm over ${recentRssi.size} readings) - may be in your possession"
+        )
     } else if (avgRssi > -60) {
         suspicionScore += 15
         suspicionReasons.add("Strong signal indicating close proximity")
@@ -421,6 +527,8 @@ internal fun BleDetectionHandler.analyzeTracker(context: BleDetectionContext, de
         isPossessionSignal = isPossessionSignal,
         isPassingBy = isPassingBy,
         suspicionScore = suspicionScore.coerceIn(0, 100),
-        suspicionReasons = suspicionReasons
+        suspicionReasons = suspicionReasons,
+        ownerState = ownerState,
+        phoneMotion = phoneMotion
     )
 }

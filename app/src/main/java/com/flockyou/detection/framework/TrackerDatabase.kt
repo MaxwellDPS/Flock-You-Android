@@ -207,8 +207,18 @@ object TrackerDatabase {
             threatLevel = ThreatLevel.HIGH,
             description = "Tile Bluetooth tracker detected"
         ),
-        "0000FE5A-0000-1000-8000-00805F9B34FB" to ServiceUuidInfo(
-            name = "Tile Tracker (Alt)",
+        // 0xFE5A was listed here as "Tile Tracker (Alt)". The Bluetooth SIG member UUID list
+        // (bitbucket.org/bluetooth-SIG/public, assigned_numbers/uuids/member_uuids.yaml, read
+        // 2026-12-16) assigns it to Cronologics Corporation, not Tile: removed. Tile's other
+        // member UUIDs, from the same list:
+        "0000FEEC-0000-1000-8000-00805F9B34FB" to ServiceUuidInfo(
+            name = "Tile Tracker",
+            category = TrackerCategory.PERSONAL_TRACKER,
+            threatLevel = ThreatLevel.HIGH,
+            description = "Tile Bluetooth tracker detected"
+        ),
+        "0000FD84-0000-1000-8000-00805F9B34FB" to ServiceUuidInfo(
+            name = "Tile Tracker",
             category = TrackerCategory.PERSONAL_TRACKER,
             threatLevel = ThreatLevel.HIGH,
             description = "Tile Bluetooth tracker detected"
@@ -328,9 +338,11 @@ object TrackerDatabase {
             threatLevel = ThreatLevel.HIGH,
             description = "Tile Bluetooth tracker",
             manufacturerIds = setOf(ManufacturerIds.TILE),
+            // Tile, Inc. member UUIDs (Bluetooth SIG member_uuids.yaml, read 2026-12-16)
             serviceUuids = setOf(
                 "0000FEED-0000-1000-8000-00805F9B34FB",
-                "0000FE5A-0000-1000-8000-00805F9B34FB"
+                "0000FEEC-0000-1000-8000-00805F9B34FB",
+                "0000FD84-0000-1000-8000-00805F9B34FB"
             ),
             namePatterns = listOf(
                 Regex("^Tile.*", RegexOption.IGNORE_CASE)

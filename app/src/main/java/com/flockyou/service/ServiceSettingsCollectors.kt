@@ -263,6 +263,8 @@ internal fun ScanningService.startSettingsCollectors(isRestart: Boolean = false)
             // Apply the user's threshold sliders to the detectors (they were saved but never
             // read). Default sliders reproduce the built-in thresholds exactly.
             bleDetectionHandler.applyThresholds(settings.bleThresholds)
+            // Tracker sightings are only kept while the trackers toggle is on
+            applyTrackerHistoryToggle(com.flockyou.data.BlePattern.CONSUMER_TRACKERS in settings.enabledBlePatterns)
             wifiDetectionHandler.applyThresholds(settings.wifiThresholds)
             rogueWifiMonitor?.applyThresholds(settings.wifiThresholds)
             joinedNetworkMonitor?.enabled =

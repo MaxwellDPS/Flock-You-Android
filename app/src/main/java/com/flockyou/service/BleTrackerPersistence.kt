@@ -84,21 +84,67 @@ internal fun ScanningService.startTrackerSightingPersistence() {
 
 /** Replay the stored sightings of the last 24 hours into the handler's ledger. */
 internal fun ScanningService.restoreTrackerSightings() {
-    if (!mayStoreTrackerSightingNow()) return
+    if (!mayStoreTrackerSightingNow() || !bleDetectionHandler.trackerHistoryEnabled) return
     val writer = BleTrackerSightingStore.writer(this)
     serviceScope.launch {
         try {
             val now = System.currentTimeMillis()
             val stored = writer.load(now)
-            // The mode may have been switched or a replay started while the rows were read
-            if (stored.isEmpty() || !mayStoreTrackerSightingNow()) return@launch
+            // The mode may have been switched or a replay started while the rows were read,
+            // or the trackers toggle turned out to be off (its history is being deleted)
+            if (stored.isEmpty() || !mayStoreTrackerSightingNow() || !bleDetectionHandler.trackerHistoryEnabled) return@launch
             val replayed = bleDetectionHandler.trackerLedger.restore(stored, now)
+            // The toggle went off between the check above and the replay: keep nothing
+            if (!bleDetectionHandler.trackerHistoryEnabled) {
+                bleDetectionHandler.trackerLedger.clear()
+                return@launch
+            }
             Log.i(TAG, "Tracker following history restored: $replayed sightings")
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.w(TAG, "Could not restore the tracker following history: ${e.message}")
         }
+    }
+}
+
+/**
+ * What a change of the trackers toggle (BlePattern.CONSUMER_TRACKERS) means for the tracker
+ * following history. Pure, for tests.
+ *
+ * The toggle used to stop only the detection: sightings of every tracker (address, time,
+ * signal, position) were still written to the ledger and the database. Storage follows the
+ * toggle now: off means nothing is recorded and what was recorded is deleted; on again means
+ * the history starts empty (deleted rows are gone) and, at the start of scanning, that the
+ * rows of the last 24 hours are loaded as before.
+ */
+internal object TrackerHistoryToggle {
+    enum class Action { NONE, CLEAR, RESTORE }
+
+    /**
+     * @param wasEnabled the handler's flag before this settings emission (true at process start)
+     * @param enabled the toggle now
+     */
+    fun onToggle(wasEnabled: Boolean, enabled: Boolean): Action = when {
+        wasEnabled && !enabled -> Action.CLEAR
+        !wasEnabled && enabled -> Action.RESTORE
+        else -> Action.NONE
+    }
+}
+
+/** Apply the trackers toggle to the handler's sighting history; see [TrackerHistoryToggle]. */
+internal fun ScanningService.applyTrackerHistoryToggle(enabled: Boolean) {
+    val action = TrackerHistoryToggle.onToggle(bleDetectionHandler.trackerHistoryEnabled, enabled)
+    bleDetectionHandler.trackerHistoryEnabled = enabled
+    when (action) {
+        TrackerHistoryToggle.Action.CLEAR -> {
+            Log.i(TAG, "Trackers toggle off: tracker sighting history dropped")
+            clearTrackerSightingHistory()
+        }
+        // Nothing is stored while the toggle is off, so this finds rows only when the delete
+        // above has not run yet; then the load waits for it (one writer, serialised)
+        TrackerHistoryToggle.Action.RESTORE -> restoreTrackerSightings()
+        TrackerHistoryToggle.Action.NONE -> Unit
     }
 }
 

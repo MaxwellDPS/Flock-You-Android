@@ -41,7 +41,18 @@ data class BleDetectionContext(
      * Age of the position fix in milliseconds; null when not known (then it is taken as
      * current, as before). See [BleDetectionHandler.MAX_TRACKER_FIX_AGE_MS].
      */
-    val locationAgeMs: Long? = null
+    val locationAgeMs: Long? = null,
+    /**
+     * Service data (AD type 0x16) by 16-bit service UUID, as upper-case hex without the UUID.
+     * Read for the unwanted-tracking (0xFCB2), Find My Device network and Eddystone (0xFEAA)
+     * frames, see BleTrackerFrames.kt.
+     */
+    val serviceData16: Map<Int, String> = emptyMap(),
+    /**
+     * Since when [lastMotionAtMs] has been watched (DeviceMotionMonitor.monitoringSinceOrNull);
+     * null when not known. "No motion" is only known for the time after it.
+     */
+    val motionMonitoredSinceMs: Long? = null
 ) {
     /**
      * Get a display-safe device name, never returning null.
@@ -117,7 +128,12 @@ data class TrackerAnalysis(
 
     // Threat assessment
     val suspicionScore: Int,          // 0-100
-    val suspicionReasons: List<String>
+    val suspicionReasons: List<String>,
+
+    /** What the tracker's own frame says about its owner (Find My, DULT, Find My Device network). */
+    val ownerState: TrackerOwnerState = TrackerOwnerState.UNKNOWN,
+    /** Whether this phone moved while the tracker was present ([TrackerMotionEvidence]). */
+    val phoneMotion: TrackerMotionEvidence.PhoneMotion = TrackerMotionEvidence.PhoneMotion.UNKNOWN
 )
 
 // ==================== BLE SPAM DETECTION DATA CLASSES ====================

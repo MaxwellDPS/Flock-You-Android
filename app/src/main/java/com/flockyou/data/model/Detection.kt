@@ -189,10 +189,10 @@ enum class DetectionMethod(val displayName: String, val description: String) {
     AIRTAG_DETECTED("AirTag Detected", "Apple AirTag tracker detected via BLE"),
     TILE_DETECTED("Tile Detected", "Tile tracker detected via BLE"),
     SMARTTAG_DETECTED("SmartTag Detected", "Samsung SmartTag tracker detected via BLE"),
-    UNKNOWN_TRACKER("Unknown Tracker", "Unknown BLE tracker following pattern"),
+    UNKNOWN_TRACKER("Other Tracker", "Location tracker other than an AirTag, Tile or SmartTag: Find My accessory or AirPods, Find My Device network device, or an unwanted-tracking standard advertisement"),
     TRACKER_FOLLOWING("Tracker Following", "Tracker device detected at multiple locations"),
     // Retail/commercial detection methods
-    RETAIL_BEACON_DETECTED("Retail Beacon", "Retail tracking beacon detected"),
+    RETAIL_BEACON_DETECTED("Proximity Beacon", "iBeacon or Eddystone proximity beacon frame"),
     CROWD_SENSOR("Crowd Sensor", "Crowd analytics or people counting sensor"),
     FACIAL_REC_SYSTEM("Facial Recognition", "Facial recognition camera system detected"),
     // Traffic enforcement detection methods

@@ -52,10 +52,14 @@ internal object ThreatAdvice {
 
     private const val SIGNAL_LEAD = "Do not rely on GPS or the affected wireless link here"
 
-    /** Detection methods that mean "this device has been following you". */
+    /**
+     * Detection methods that mean "this device has been following you". UNKNOWN_TRACKER is not
+     * one: it is a tracker of another kind that was heard (a Find My accessory, a Find My
+     * Device network or unwanted-tracking standard advert, a Flipper-relayed generic tracker).
+     * One that does follow is stored as TRACKER_FOLLOWING like every other tracker.
+     */
     private val trackerFollowingMethods = setOf(
-        DetectionMethod.TRACKER_FOLLOWING,
-        DetectionMethod.UNKNOWN_TRACKER
+        DetectionMethod.TRACKER_FOLLOWING
     )
 
     fun isFollowingMethod(method: DetectionMethod): Boolean =
