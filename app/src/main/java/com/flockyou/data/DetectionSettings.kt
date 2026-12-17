@@ -150,7 +150,11 @@ enum class GnssPattern(val displayName: String, val description: String, val def
     CLOCK_ANOMALY("Clock Anomaly", "Receiver clock or GNSS time stepping without the receiver announcing a reset. Needs raw GNSS measurements", true),
     MULTIPATH("Multipath Detection", "Nearly every signal flagged as reflected by the receiver. Common between buildings", false),
     POSITION_JUMP("Position Jump", "The GNSS position or speed changes faster than is physically possible, or moves while the phone lies still", true),
-    CONSTELLATION_CROSSCHECK("Constellation Cross-Check", "One satellite system disappears while the others carry on, or each system shows the same flat signal strength", true)
+    CONSTELLATION_CROSSCHECK("Constellation Cross-Check", "One satellite system disappears while the others carry on, or each system shows the same flat signal strength", true),
+    NETWORK_POSITION_CROSSCHECK("Network Position Cross-Check", "The satellite position keeps disagreeing with the position your phone derives from cell towers and Wi-Fi, by far more than both accuracies allow. Only uses network positions the phone already has for other apps; it never requests one, so it may not run when nothing else is using location", true),
+    RAW_MEASUREMENT_CONSISTENCY("Raw Measurement Consistency", "Doppler changes that are identical on every satellite while the phone moves, or code and carrier measurements that disagree. Needs raw GNSS measurements", true),
+    DUAL_FREQUENCY("Dual-Frequency Check", "Satellites strong on L1 but missing or out of step on their second frequency (L5/E5a). Needs a dual-frequency receiver", true),
+    BARO_ALTITUDE("Barometer Altitude Check", "The satellite altitude changes and the pressure sensor does not see it. Needs a pressure sensor", true)
 }
 
 /**

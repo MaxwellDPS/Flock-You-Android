@@ -611,7 +611,8 @@ internal fun MainUiState.toGnssUiState(now: Long = System.currentTimeMillis()): 
             anomalies,
             { it.timestamp },
             { it.severity.severity }
-        ))
+        )),
+        detectorAnalyses = gnssStatus?.detectorState
     )
 }
 

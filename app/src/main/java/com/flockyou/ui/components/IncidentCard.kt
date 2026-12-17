@@ -450,4 +450,5 @@ fun CorrelationType.toIcon() = when (this) {
     CorrelationType.TRACKER_NETWORK -> Icons.Default.Sensors
     CorrelationType.SPATIAL_CLUSTERING -> Icons.Default.LocationOn
     CorrelationType.TIMING_CORRELATION -> Icons.Default.Schedule
+    CorrelationType.MULTI_BAND_JAMMING -> Icons.Default.Warning
 }
