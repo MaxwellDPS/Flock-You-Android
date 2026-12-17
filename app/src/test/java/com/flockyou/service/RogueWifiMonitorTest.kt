@@ -253,6 +253,7 @@ class RogueWifiMonitorTest {
             WifiAnomalyType.EVIL_TWIN to DetectionMethod.WIFI_EVIL_TWIN,
             WifiAnomalyType.DEAUTH_ATTACK to DetectionMethod.WIFI_DEAUTH_ATTACK,
             WifiAnomalyType.FORCED_DISCONNECTS to DetectionMethod.WIFI_FORCED_DISCONNECT,
+            WifiAnomalyType.FORCED_RECONNECT to DetectionMethod.WIFI_FORCED_DISCONNECT,
             WifiAnomalyType.HIDDEN_CAMERA to DetectionMethod.WIFI_HIDDEN_CAMERA,
             WifiAnomalyType.SUSPICIOUS_OPEN_NETWORK to DetectionMethod.WIFI_ROGUE_AP,
             WifiAnomalyType.FOLLOWING_NETWORK to DetectionMethod.WIFI_FOLLOWING,

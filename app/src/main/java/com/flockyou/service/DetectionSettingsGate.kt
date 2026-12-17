@@ -213,13 +213,13 @@ object DetectionSettingsGate {
     fun wifiAnomalyPattern(typeName: String): WifiPattern? = when (typeName) {
         "SURVEILLANCE_VAN" -> WifiPattern.SURVEILLANCE_VAN
         "EVIL_TWIN" -> WifiPattern.EVIL_TWIN
-        "DEAUTH_ATTACK", "FORCED_DISCONNECTS" -> WifiPattern.DEAUTH_DISCONNECT
+        "DEAUTH_ATTACK", "FORCED_DISCONNECTS", "FORCED_RECONNECT" -> WifiPattern.DEAUTH_DISCONNECT
         "KARMA_ATTACK" -> WifiPattern.KARMA_ATTACK
         "FOLLOWING_NETWORK" -> WifiPattern.FOLLOWING_NETWORK
         "HIDDEN_CAMERA" -> WifiPattern.HIDDEN_CAMERA_WIFI
         "SUSPICIOUS_OPEN_NETWORK" -> WifiPattern.GENERIC_SUSPECT
-        "NETWORK_MITM", "GATEWAY_CHANGE", "DNS_TAMPERING", "SECURITY_DOWNGRADE", "LINK_STATE_ANOMALY" ->
-            WifiPattern.JOINED_NETWORK_MITM
+        "NETWORK_MITM", "GATEWAY_CHANGE", "DNS_TAMPERING", "SECURITY_DOWNGRADE", "LINK_STATE_ANOMALY",
+        "ACCESS_POINT_CHANGE" -> WifiPattern.JOINED_NETWORK_MITM
         else -> null
     }
 

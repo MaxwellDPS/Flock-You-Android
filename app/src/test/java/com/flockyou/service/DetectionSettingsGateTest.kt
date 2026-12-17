@@ -135,6 +135,8 @@ class DetectionSettingsGateTest {
             "EVIL_TWIN" to WifiPattern.EVIL_TWIN,
             "DEAUTH_ATTACK" to WifiPattern.DEAUTH_DISCONNECT,
             "FORCED_DISCONNECTS" to WifiPattern.DEAUTH_DISCONNECT,
+            "FORCED_RECONNECT" to WifiPattern.DEAUTH_DISCONNECT,
+            "ACCESS_POINT_CHANGE" to WifiPattern.JOINED_NETWORK_MITM,
             "KARMA_ATTACK" to WifiPattern.KARMA_ATTACK,
             "FOLLOWING_NETWORK" to WifiPattern.FOLLOWING_NETWORK,
             "HIDDEN_CAMERA" to WifiPattern.HIDDEN_CAMERA_WIFI,

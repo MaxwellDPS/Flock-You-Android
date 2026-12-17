@@ -563,7 +563,7 @@ SDM detections=DEFINITIVE modem evidence"""
             com.flockyou.data.model.DetectionMethod.WIFI_DEAUTH_ATTACK ->
                 "Counted from deauthentication frames heard by a monitor-mode receiver (OEM image capture, ESP32 or Flipper WiFi board). The frames are unauthenticated, so their sender address proves nothing about who sent them."
             com.flockyou.data.model.DetectionMethod.WIFI_FORCED_DISCONNECT ->
-                "Detected via disconnect frequency heuristic from the phone's own link state. The phone's WiFi cannot observe deauthentication frames, and weak coverage or a router restart cause the same drops."
+                "Heuristic from the phone's own link state: how often it dropped, and which access point and security it came back on. The phone's WiFi cannot observe deauthentication frames, and weak coverage, roaming or a router restart cause the same drops."
             com.flockyou.data.model.DetectionMethod.WIFI_KARMA_ATTACK ->
                 "Inferred from probe response behavior. Cannot confirm true karma attack without monitor mode."
             com.flockyou.data.model.DetectionMethod.WIFI_NETWORK_MITM,

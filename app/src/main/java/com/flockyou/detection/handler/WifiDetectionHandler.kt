@@ -122,6 +122,25 @@ class WifiDetectionHandler @Inject constructor(
     private val fleetMobility = WifiApMobilityTracker()
 
     /**
+     * How far apart (metres) an access point's remembered places are, over days and restarts.
+     * Set by the scanning service from the rogue-WiFi monitor's persisted place memory; the
+     * half-hour tracker above forgets a fleet router that was also heard somewhere else
+     * yesterday. Null until the service has set it.
+     */
+    @Volatile
+    var placeSpreadProvider: ((String) -> Double)? = null
+
+    /** Movement evidence for the vehicle rules: the larger of the recent and the remembered spread. */
+    private fun vehicleSpreadMeters(bssid: String, nowMs: Long): Double {
+        val remembered = try {
+            placeSpreadProvider?.invoke(bssid) ?: 0.0
+        } catch (e: Exception) {
+            0.0
+        }
+        return maxOf(fleetMobility.spreadMeters(bssid, nowMs), remembered)
+    }
+
+    /**
      * Enriched data produced by processData(), keyed by detection ID, waiting to be stored in
      * [com.flockyou.ai.EnrichedDataCache] for LLM analysis.
      *
@@ -356,7 +375,7 @@ class WifiDetectionHandler @Inject constructor(
         // Police / fire / EMS vehicle router names (VehicleWifiRules). A corroborated match
         // wins over the pattern table; a name-only one is used when no table pattern matches.
         val emergency = VehicleWifiRules.emergencyVehicleVerdict(
-            context.ssid, context.bssid, fleetMobility.spreadMeters(context.bssid, context.timestamp)
+            context.ssid, context.bssid, vehicleSpreadMeters(context.bssid, context.timestamp)
         )
         val tablePattern = DetectionPatterns.matchSsidPattern(context.ssid)
         val useEmergency = emergency != null && (emergency.corroborated || tablePattern == null)
@@ -415,7 +434,7 @@ class WifiDetectionHandler @Inject constructor(
             VehicleWifiRules.fleetOuiVerdict(
                 tableScore = macPrefix.threatScore,
                 ssid = context.ssid,
-                spreadMeters = fleetMobility.spreadMeters(context.bssid, context.timestamp)
+                spreadMeters = vehicleSpreadMeters(context.bssid, context.timestamp)
             )
         } else {
             null

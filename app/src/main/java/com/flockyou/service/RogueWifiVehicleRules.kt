@@ -30,6 +30,14 @@ import com.flockyou.data.model.PatternType
  * - the access point moved: it was seen at points at least [MOBILE_MIN_SPREAD_M] apart. The
  *   phone places a network at its own position, and no fixed access point is heard over that
  *   distance, so the router is travelling with the user (a vehicle).
+ * - the access point was heard at two or more places at least [MOBILE_MIN_SPREAD_M] apart on
+ *   separate occasions ([recurringPlaces]; the places come from the persisted place memory,
+ *   `WifiPlaceMemory`, so this also holds across days and restarts). One trip together can be
+ *   a bus the user rode; turning up again somewhere else hours later is not.
+ * - the access point appeared while the phone had been in one place for a while and then
+ *   stayed ([arrivalEvidence]): a vehicle that pulled up and parked. Fixed routers do not
+ *   arrive. On its own this makes a bland name MEDIUM (a neighbour's car hotspot does the
+ *   same every evening); with a fleet-router default name it is HIGH.
  * Without corroboration the match is still recorded, at LOW, with the reason in its patterns,
  * so the user can see it and a later corroborated sighting escalates the stored row.
  */
@@ -109,6 +117,73 @@ object VehicleWifiRules {
         return farthestFrom(far).second
     }
 
+    /** Occasions at two places count as separate when this much time lies between them. */
+    const val SEPARATE_OCCASION_MS = 6 * 60 * 60_000L
+
+    /** The phone must have been in one place, with scans running, this long before the access point appeared. */
+    const val ARRIVAL_MIN_STATIONARY_MS = 10 * 60_000L
+
+    /** ...and the access point must have stayed this long since. */
+    const val ARRIVAL_MIN_STAY_MS = 10 * 60_000L
+
+    /** ...and be received at least this strongly (a marginal network drifts in and out by itself). */
+    const val ARRIVAL_MIN_RSSI = -75
+
+    /** Bland vehicle name whose only support is that it arrived and stayed (MEDIUM band). */
+    const val GENERIC_VEHICLE_ARRIVED_SCORE = 55
+
+    /** One place an access point was heard at ([WifiPlaceMemory]). */
+    data class PlaceVisit(val latitude: Double, val longitude: Double, val firstSeen: Long, val lastSeen: Long)
+
+    /** Behaviour of the access point, besides its name and address. */
+    data class VanMobility(
+        /** Places at least [MOBILE_MIN_SPREAD_M] apart where it was heard on separate occasions. */
+        val recurringPlaces: Int = 0,
+        /** It appeared while the phone was staying in one place, and stayed ([arrivalEvidence]). */
+        val arrivedAndStayed: Boolean = false,
+        val stationaryBeforeMs: Long = 0L,
+        val stayedMs: Long = 0L
+    ) {
+        companion object {
+            val NONE = VanMobility()
+        }
+    }
+
+    /**
+     * Number of [visits] that have another visit at least [MOBILE_MIN_SPREAD_M] away and at
+     * least [SEPARATE_OCCASION_MS] earlier or later. 0 or at least 2.
+     */
+    fun recurringPlaces(visits: List<PlaceVisit>): Int = visits.count { a ->
+        visits.any { b ->
+            a !== b &&
+                (b.firstSeen - a.lastSeen >= SEPARATE_OCCASION_MS || a.firstSeen - b.lastSeen >= SEPARATE_OCCASION_MS) &&
+                PlaceBaselinePolicy.distanceMeters(a.latitude, a.longitude, b.latitude, b.longitude) >= MOBILE_MIN_SPREAD_M
+        }
+    }
+
+    /**
+     * Whether an access point arrived next to a stationary user and stayed.
+     *
+     * @param stationaryBeforeFirstSeenMs how long the phone had been in one place, with scans
+     *   running, when the access point was first heard; null when it had not
+     * @param stillStationarySince since when the phone has been in its current place; null
+     *   when it is moving or its position is not known any more
+     * @param rssi the access point's signal now; null when not measured
+     */
+    fun arrivalEvidence(
+        stationaryBeforeFirstSeenMs: Long?,
+        firstSeen: Long,
+        seenCount: Int,
+        stillStationarySince: Long?,
+        rssi: Int?,
+        now: Long
+    ): Boolean =
+        stationaryBeforeFirstSeenMs != null && stationaryBeforeFirstSeenMs >= ARRIVAL_MIN_STATIONARY_MS &&
+            // Still in the place it arrived at
+            stillStationarySince != null && stillStationarySince <= firstSeen - ARRIVAL_MIN_STATIONARY_MS &&
+            now - firstSeen >= ARRIVAL_MIN_STAY_MS && seenCount >= 3 &&
+            rssi != null && WifiRssi.isMeasured(rssi) && rssi >= ARRIVAL_MIN_RSSI
+
     /** Result of the surveillance-van SSID check. */
     data class VanVerdict(
         /** True: more than a bland name (vendor default SSID, or a name plus MAC / movement). */
@@ -128,7 +203,9 @@ object VehicleWifiRules {
      * Surveillance-van verdict for an SSID that matched a vehicle pattern, or null when it did
      * not match. [spreadMeters] is how far apart the network has been seen ([spreadMeters]).
      */
-    fun surveillanceVanVerdict(ssid: String, bssid: String, spreadMeters: Double): VanVerdict? {
+    fun surveillanceVanVerdict(
+        ssid: String, bssid: String, spreadMeters: Double, mobility: VanMobility = VanMobility.NONE
+    ): VanVerdict? {
         // Reported as a police / emergency vehicle instead (emergencyVehicleVerdict)
         if (isVehicleRouterOnVendorMac(ssid, bssid)) return null
         val strong = isFleetRouterDefaultSsid(ssid)
@@ -140,10 +217,22 @@ object VehicleWifiRules {
         factors += if (strong) "SSID matches fleet router default name" else "SSID matches generic vehicle naming"
         if (fleetOui) factors += "Fleet router vendor MAC (${DetectionPatterns.matchMacPrefix(bssid)?.manufacturer})"
         if (mobile) factors += "Seen over ${spreadMeters.toInt()} m - travelling with you"
-        if (strong || fleetOui || mobile) {
+        val recurring = mobility.recurringPlaces >= 2
+        val arrived = mobility.arrivedAndStayed
+        if (recurring) factors += "Heard at ${mobility.recurringPlaces} places far apart on separate occasions"
+        if (arrived) {
+            factors += "Appeared after you had been in one place for ${mobility.stationaryBeforeMs / 60_000} min " +
+                "and has stayed ${mobility.stayedMs / 60_000} min"
+        }
+        if (strong || fleetOui || mobile || recurring || arrived) {
+            // A bland name that merely arrived and stayed is MEDIUM: a neighbour's car does
+            // that too. Everything else keeps the type's base score.
+            val supported = fleetOui || mobile || recurring || (arrived && strong)
             return VanVerdict(
-                corroborated = true, threatScore = null, factors = factors,
-                supportedBeyondName = fleetOui || mobile
+                corroborated = true,
+                threatScore = if (!supported && !strong) GENERIC_VEHICLE_ARRIVED_SCORE else null,
+                factors = factors,
+                supportedBeyondName = supported
             )
         }
 
@@ -295,5 +384,80 @@ object VehicleWifiRules {
                     "(no vehicle SSID, not seen moving)"
             )
         )
+    }
+}
+
+/**
+ * Whether the phone is staying in one place: the anchor is the first position, and a position
+ * more than [radiusMeters] from it starts a new stay. Fed by the location updates and scan
+ * passes [RogueWifiMonitor] gets anyway (no sensor of its own). Wall-clock times.
+ *
+ * Used for one thing: "this access point was not here while I was already standing still,
+ * then it appeared" ([VehicleWifiRules.arrivalEvidence]). That needs scans to have run while
+ * standing still, so they are counted, and a position that is not too old.
+ */
+internal class WifiStationaryTracker(
+    private val radiusMeters: Double = RADIUS_M,
+    private val staleAfterMs: Long = STALE_AFTER_MS
+) {
+    private var anchorLatitude = 0.0
+    private var anchorLongitude = 0.0
+    private var sinceMs: Long? = null
+    private var lastFixMs = 0L
+    private var scans = 0
+    private var firstScanMs: Long? = null
+
+    @Synchronized
+    fun onLocation(latitude: Double, longitude: Double, nowMs: Long) {
+        val since = sinceMs
+        val moved = since == null ||
+            PlaceBaselinePolicy.distanceMeters(anchorLatitude, anchorLongitude, latitude, longitude) > radiusMeters
+        // A position after a long gap says nothing about the time in between
+        if (moved || nowMs - lastFixMs > staleAfterMs) {
+            anchorLatitude = latitude
+            anchorLongitude = longitude
+            sinceMs = nowMs
+            scans = 0
+            firstScanMs = null
+        }
+        lastFixMs = nowMs
+    }
+
+    @Synchronized
+    fun onScan(nowMs: Long) {
+        if (sinceMs == null) return
+        if (firstScanMs == null) firstScanMs = nowMs
+        scans++
+    }
+
+    /** Since when the phone has been in its current place; null when moving or the position is stale. */
+    @Synchronized
+    fun stationarySince(nowMs: Long): Long? = sinceMs?.takeIf { nowMs - lastFixMs <= staleAfterMs }
+
+    /**
+     * How long scans have been running in the current place (from the first scan there), or
+     * null when the phone is not known to be staying or fewer than [MIN_SCANS] scans ran: an
+     * access point "appearing" in the first scans after arriving was simply not looked for.
+     */
+    @Synchronized
+    fun watchedFor(nowMs: Long): Long? {
+        stationarySince(nowMs) ?: return null
+        val first = firstScanMs ?: return null
+        return if (scans >= MIN_SCANS) nowMs - first else null
+    }
+
+    @Synchronized
+    fun clear() {
+        sinceMs = null
+        lastFixMs = 0L
+        scans = 0
+        firstScanMs = null
+    }
+
+    companion object {
+        /** Larger than GPS scatter indoors, smaller than a move to the next building. */
+        const val RADIUS_M = 75.0
+        const val STALE_AFTER_MS = 10 * 60_000L
+        const val MIN_SCANS = 3
     }
 }

@@ -127,7 +127,7 @@ enum class DetectionMethod(val displayName: String, val description: String) {
     // WiFi rogue AP detection methods
     WIFI_EVIL_TWIN("Evil Twin AP", "Same SSID broadcast from multiple different MAC addresses"),
     WIFI_DEAUTH_ATTACK("Deauth Attack", "Deauthentication frames observed by a monitor-mode receiver"),
-    WIFI_FORCED_DISCONNECT("Repeated WiFi Disconnects", "The phone was dropped from its WiFi network several times within a minute"),
+    WIFI_FORCED_DISCONNECT("Forced WiFi Disconnect", "The phone was dropped from its WiFi network several times within a minute, or dropped and then rejoined the same name on another access point or with weaker security"),
     WIFI_HIDDEN_CAMERA("Hidden Camera", "WiFi network matching hidden camera patterns"),
     WIFI_ROGUE_AP("Rogue AP", "Suspicious or unauthorized access point"),
     WIFI_SIGNAL_ANOMALY("WiFi Signal Anomaly", "Unusual WiFi signal behavior"),

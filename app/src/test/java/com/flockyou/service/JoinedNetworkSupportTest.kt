@@ -239,6 +239,46 @@ class JoinedNetworkSupportTest {
     }
 
     @Test
+    fun `name-wide and joined access point keys hide what they are made from`() {
+        val name = JoinedNetworkStore.nameKeyFor("HomeNet")!!
+        assertFalse(name.contains("HomeNet"))
+        assertNotEquals(name, JoinedNetworkStore.keyFor("HomeNet", "aa:bb:cc:11:22:33"))
+        assertNotEquals(name, JoinedNetworkStore.nameKeyFor("Other"))
+        assertNull(JoinedNetworkStore.nameKeyFor(null))
+        assertNull(JoinedNetworkStore.nameKeyFor(""))
+
+        val ap = JoinedNetworkStore.bssidKeyFor("AA:BB:CC:11:22:33")!!
+        assertEquals(ap, JoinedNetworkStore.bssidKeyFor("aa-bb-cc-11-22-33"))
+        assertFalse(ap.contains("aa:bb", ignoreCase = true))
+        assertNotEquals(ap, JoinedNetworkStore.bssidKeyFor("aa:bb:cc:11:22:34"))
+        assertNull(JoinedNetworkStore.bssidKeyFor(null))
+        assertNull(JoinedNetworkStore.bssidKeyFor("00:00:00:00:00:00"))
+    }
+
+    @Test
+    fun `joined access points survive a reload, without the address in the file, and are cleared`() {
+        val file = File(tmp.root, "joined.json")
+        val store = JoinedNetworkStore(file)
+        store.noteJoinedBssid("AA:BB:CC:11:22:33", 1_000)
+        // Staying connected does not rewrite the entry or move its first-seen time
+        store.noteJoinedBssid("AA:BB:CC:11:22:33", 2_000)
+        store.noteJoinedBssid(null, 2_000)
+        assertEquals(1, store.size())
+        assertFalse(file.readText().contains("aa:bb:cc", ignoreCase = true))
+
+        val reloaded = JoinedNetworkStore(file)
+        assertTrue(reloaded.wasJoinedBefore("aa:bb:cc:11:22:33", Long.MAX_VALUE))
+        assertTrue(reloaded.wasJoinedBefore("aa:bb:cc:11:22:33", 1_001))
+        assertFalse("first joined at that moment is not before it", reloaded.wasJoinedBefore("aa:bb:cc:11:22:33", 1_000))
+        assertFalse(reloaded.wasJoinedBefore("aa:bb:cc:11:22:34", Long.MAX_VALUE))
+        assertFalse(reloaded.wasJoinedBefore(null, Long.MAX_VALUE))
+
+        reloaded.clear()
+        assertFalse(reloaded.wasJoinedBefore("aa:bb:cc:11:22:33", Long.MAX_VALUE))
+        assertFalse(JoinedNetworkStore(file).wasJoinedBefore("aa:bb:cc:11:22:33", Long.MAX_VALUE))
+    }
+
+    @Test
     fun `store is bounded and drops the least recently seen network`() {
         val store = JoinedNetworkStore(null)
         for (i in 0..JoinedNetworkStore.MAX_NETWORKS) {
