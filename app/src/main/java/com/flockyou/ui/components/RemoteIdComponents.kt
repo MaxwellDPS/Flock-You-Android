@@ -27,6 +27,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import com.flockyou.data.model.DeviceType
+import com.flockyou.detection.remoteid.RemoteIdCodes
 import com.flockyou.detection.remoteid.RemoteIdSnapshot
 import com.flockyou.detection.remoteid.RemoteIdUaType
 import com.flockyou.detection.uwb.UwbCapability
@@ -55,6 +56,8 @@ fun RemoteIdDetailSection(snapshot: RemoteIdSnapshot, modifier: Modifier = Modif
             snapshot.idTypeEnum?.let { RemoteIdRow("ID type", it.displayName) }
             snapshot.uaTypeEnum?.takeIf { it != RemoteIdUaType.NONE }?.let { RemoteIdRow("Type", it.displayName) }
             snapshot.statusEnum?.let { RemoteIdRow("Status", it.displayName) }
+            snapshot.otherIds.forEach { (type, id) -> RemoteIdRow(type?.displayName ?: "Other ID", id, monospace = true) }
+            snapshot.euClassification?.let { RemoteIdRow("EU classification", it) }
 
             Spacer(modifier = Modifier.height(FlockTheme.spacing.sm))
             RemoteIdGroupTitle("Drone position")
@@ -66,6 +69,7 @@ fun RemoteIdDetailSection(snapshot: RemoteIdSnapshot, modifier: Modifier = Modif
                     monospace = true
                 )
                 snapshot.distanceToDroneM?.let { RemoteIdRow("Distance from you", RemoteIdSnapshot.formatDistance(it)) }
+                RemoteIdCodes.horizontalAccuracy(snapshot.horizontalAccuracyCode)?.let { RemoteIdRow("Stated accuracy", it) }
             } else {
                 RemoteIdRow("Coordinates", "Not received")
             }
@@ -95,7 +99,25 @@ fun RemoteIdDetailSection(snapshot: RemoteIdSnapshot, modifier: Modifier = Modif
                 RemoteIdRow("Coordinates", "Not received")
             }
             snapshot.operatorId?.takeIf { it.isNotBlank() }?.let { RemoteIdRow("Operator ID", it, monospace = true) }
-            snapshot.selfId?.takeIf { it.isNotBlank() }?.let { RemoteIdRow("Description", it) }
+            snapshot.selfId?.takeIf { it.isNotBlank() }?.let {
+                val kind = snapshot.selfIdType?.takeIf { t -> t != RemoteIdCodes.DESCRIPTION_TEXT }
+                    ?.let { t -> RemoteIdCodes.descriptionType(t) }
+                RemoteIdRow(kind ?: "Description", it)
+            }
+            if ((snapshot.areaCount ?: 0) > 1 || (snapshot.areaRadiusM ?: 0) > 0) {
+                Spacer(modifier = Modifier.height(FlockTheme.spacing.sm))
+                RemoteIdGroupTitle("Operating area")
+                snapshot.areaCount?.takeIf { it > 0 }?.let { RemoteIdRow("Aircraft in the area", it.toString()) }
+                snapshot.areaRadiusM?.takeIf { it > 0 }?.let { RemoteIdRow("Radius", "$it m") }
+                snapshot.areaCeilingM?.let { RemoteIdRow("Ceiling (geodetic)", "${it.toInt()} m") }
+                snapshot.areaFloorM?.let { RemoteIdRow("Floor (geodetic)", "${it.toInt()} m") }
+            }
+            snapshot.authSummary?.let {
+                Spacer(modifier = Modifier.height(FlockTheme.spacing.sm))
+                RemoteIdGroupTitle("Authentication")
+                RemoteIdRow("Sends", it)
+                RemoteIdRow("Checked by this app", "No: it has no keys to check a signature against")
+            }
 
             Spacer(modifier = Modifier.height(FlockTheme.spacing.sm))
             RemoteIdGroupTitle("Reception")
@@ -127,6 +149,19 @@ private fun RemoteIdTechnicalDetails(snapshot: RemoteIdSnapshot) {
         snapshot.altitudeBaroM?.let { KeyValueRow("Altitude (barometric)", "${it.toInt()} m") }
         snapshot.verticalSpeedMps?.let { KeyValueRow("Vertical speed", "%+.1f m/s".format(Locale.US, it)) }
         snapshot.directionDeg?.let { KeyValueRow("Track", "${it.toInt()}°") }
+        RemoteIdCodes.verticalAccuracy(snapshot.verticalAccuracyCode)?.let { KeyValueRow("Altitude accuracy (geodetic)", it, mono = false) }
+        RemoteIdCodes.verticalAccuracy(snapshot.baroAccuracyCode)?.let { KeyValueRow("Altitude accuracy (barometric)", it, mono = false) }
+        RemoteIdCodes.speedAccuracy(snapshot.speedAccuracyCode)?.let { KeyValueRow("Speed accuracy", it, mono = false) }
+        RemoteIdCodes.timeInHour(snapshot.droneTimestampTenths)?.let { time ->
+            val accuracy = RemoteIdCodes.timestampAccuracy(snapshot.droneTimestampAccuracyTenths)
+            KeyValueRow("Drone's clock at that position", time + (accuracy?.let { ", $it" } ?: ""), mono = false)
+        }
+        snapshot.systemTimestampEpochSeconds?.let {
+            KeyValueRow("Drone's date and time (UTC)", formatUtc(it), mono = false)
+        }
+        snapshot.authTimestampEpochSeconds?.let {
+            KeyValueRow("Authentication signed (UTC)", formatUtc(it), mono = false)
+        }
         if (snapshot.hasOperatorPosition) {
             snapshot.operatorLocationTypeEnum?.let { KeyValueRow("Operator position is", it.displayName, mono = false) }
         }
@@ -190,6 +225,11 @@ private fun RemoteIdRow(label: String, value: String, monospace: Boolean = false
         )
     }
 }
+
+private fun formatUtc(epochSeconds: Long): String =
+    SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
+        .apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }
+        .format(Date(epochSeconds * 1000L))
 
 private fun formatClock(timeMillis: Long): String =
     SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date(timeMillis))
