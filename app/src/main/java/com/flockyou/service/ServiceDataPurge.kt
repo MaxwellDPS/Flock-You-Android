@@ -116,6 +116,9 @@ internal suspend fun ScanningService.enforceEphemeralRetention(now: Long = Syste
     sightingLog.pruneOlderThan(cutoff)
     // Nor does the place history of sub-GHz transmitters (memory only, both modes)
     SubGhzIdentityMemory.ledger.pruneOlderThan(cutoff)
+    // Nor the BLE tracker following ledger (positions and times of tracker sightings). Its own
+    // window is 24 hours; a shorter retention period (4 hours) applies to it as to the rest
+    bleDetectionHandler.trackerLedger.pruneOlderThan(cutoff)
     // By last seen, the rule deleteOldDetections applies: a device still being seen is kept
     val expired = ephemeralRepository.getAllDetectionsSnapshot().filter {
         com.flockyou.data.repository.DetectionUpsertPolicy.lastSeenAt(it) < cutoff

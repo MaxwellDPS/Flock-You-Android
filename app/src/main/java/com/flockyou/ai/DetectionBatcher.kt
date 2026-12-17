@@ -305,7 +305,7 @@ class DetectionBatcher @Inject constructor() {
     private fun getDeviceTypeCategory(deviceType: DeviceType): String {
         return when (deviceType) {
             // BLE Trackers
-            DeviceType.AIRTAG, DeviceType.TILE_TRACKER, DeviceType.SAMSUNG_SMARTTAG,
+            DeviceType.AIRTAG, DeviceType.APPLE_FIND_MY_DEVICE, DeviceType.TILE_TRACKER, DeviceType.SAMSUNG_SMARTTAG,
             DeviceType.GENERIC_BLE_TRACKER -> "BLE_TRACKER"
 
             // ALPR/Traffic Cameras

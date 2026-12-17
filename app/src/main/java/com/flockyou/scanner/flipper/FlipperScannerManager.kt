@@ -27,7 +27,12 @@ class FlipperScannerManager @Inject constructor(
     private val settingsRepository: FlipperSettingsRepository,
     private val patternUpdateService: PatternUpdateService,
     /** TPMS tail detection: fed with decoded Sub-GHz frames, also read by the Flipper tab. */
-    val tpmsMonitor: TpmsMonitor
+    val tpmsMonitor: TpmsMonitor,
+    /**
+     * Read for the trackers toggle only (BlePattern.CONSUMER_TRACKERS): whether the adapter may
+     * keep BLE sightings. Null in tests; the adapter then keeps none.
+     */
+    private val detectionSettingsRepository: com.flockyou.data.DetectionSettingsRepository? = null
 ) {
     companion object {
         private const val TAG = "FlipperScannerManager"
@@ -212,6 +217,29 @@ class FlipperScannerManager @Inject constructor(
     private val SCAN_COOLDOWN_MS = 3000L
 
     init {
+        // Tracker sightings of the Flipper path follow the trackers toggle (FlipperDetectionAdapter
+        // .trackerHistoryEnabled): none are kept until the setting is read, none while it is off
+        detectionSettingsRepository?.let { repository ->
+            scope.launch {
+                try {
+                    repository.settings
+                        .map { com.flockyou.data.BlePattern.CONSUMER_TRACKERS in it.enabledBlePatterns }
+                        .distinctUntilChanged()
+                        .collect { detectionAdapter.setTrackerHistoryEnabled(it) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // Unreadable settings: keep nothing (the adapter's default)
+                    detectionAdapter.setTrackerHistoryEnabled(false)
+                }
+            }
+        }
+        // Every wipe of the detection history, from whichever process, clears what the adapter
+        // holds in this one (TrackerHistoryWipeSignal)
+        com.flockyou.detection.framework.TrackerHistoryWipeSignal.register(context) {
+            detectionAdapter.clearTrackerHistory()
+        }
+
         // Observe settings changes
         scope.launch {
             settingsRepository.settings.collect { settings ->

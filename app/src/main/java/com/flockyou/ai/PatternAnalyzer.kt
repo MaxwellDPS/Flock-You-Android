@@ -588,6 +588,12 @@ private fun getComprehensiveDeviceInfoLegacy(deviceType: DeviceType): DeviceInfo
             typicalOperator = "Private individuals",
             legalFramework = "Apple added anti-stalking alerts; illegal to track without consent"
         )
+        DeviceType.APPLE_FIND_MY_DEVICE -> DeviceInfo(
+            description = "Device of Apple's Find My network that is not an AirTag: AirPods, a third-party Find My tag, or an iPhone / iPad / Mac / Watch that is offline. A third-party tag can track like an AirTag; AirPods and offline Apple devices are usually someone's own belongings. If you don't own it and see it repeatedly, check your belongings.",
+            category = "Personal Tracker",
+            surveillanceType = "Location Tracking",
+            typicalOperator = "Private individuals"
+        )
         DeviceType.TILE_TRACKER -> DeviceInfo(
             description = "Tile Bluetooth tracker. Uses Tile's network for location tracking. Check your belongings if you see this repeatedly and don't own a Tile.",
             category = "Personal Tracker",
@@ -1227,7 +1233,7 @@ internal fun detectAnomalies(detections: List<Detection>): List<String> {
     }
 
     val trackers = recentDetections.filter {
-        it.deviceType in listOf(DeviceType.AIRTAG, DeviceType.TILE_TRACKER, DeviceType.SAMSUNG_SMARTTAG)
+        it.deviceType in listOf(DeviceType.AIRTAG, DeviceType.APPLE_FIND_MY_DEVICE, DeviceType.TILE_TRACKER, DeviceType.SAMSUNG_SMARTTAG)
     }
     if (trackers.size > 1) {
         anomalies.add("Multiple personal trackers detected - possible tracking attempt")

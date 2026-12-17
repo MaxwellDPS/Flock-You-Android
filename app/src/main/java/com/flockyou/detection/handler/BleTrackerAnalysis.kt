@@ -22,12 +22,20 @@ private const val TAG = "BleDetectionHandler"
 
 /**
  * Check for consumer trackers by manufacturer data.
+ *
+ * @param standard what a standard tracker frame in the same advert says (checkStandardTrackerFrames
+ *   calls this first, so a known make keeps its make); its owner state and lines go onto the row
  */
-internal fun BleDetectionHandler.checkConsumerTrackers(context: BleDetectionContext): BleDetectionResult? {
+internal fun BleDetectionHandler.checkConsumerTrackers(
+    context: BleDetectionContext,
+    standard: StandardFrameEvidence? = null
+): BleDetectionResult? {
     // Apple Find My frame (AirTag, AirPods, Find My accessories, offline Apple devices)
     FindMyFrame.parse(context.manufacturerData[MANUFACTURER_ID_APPLE])?.let { frame ->
-        return createFindMyDetection(context, frame)
+        return createFindMyDetection(context, frame, standard)
     }
+    val ownerState = standard?.ownerState ?: TrackerOwnerState.UNKNOWN
+    val extra = standard?.patterns.orEmpty()
 
     // Check Samsung manufacturer data for SmartTag.
     // Company ID 0x0075 alone is carried by every Galaxy phone, watch, earbud and TV, so
@@ -42,7 +50,9 @@ internal fun BleDetectionHandler.checkConsumerTrackers(context: BleDetectionCont
             detectionMethod = DetectionMethod.SMARTTAG_DETECTED,
             manufacturer = "Samsung",
             description = "Samsung SmartTag (manufacturer data)",
-            threatScore = 55
+            threatScore = 55 + separatedBonus(ownerState),
+            ownerState = ownerState,
+            extraPatterns = extra
         )
     }
 
@@ -54,7 +64,9 @@ internal fun BleDetectionHandler.checkConsumerTrackers(context: BleDetectionCont
             detectionMethod = DetectionMethod.TILE_DETECTED,
             manufacturer = "Tile",
             description = "Tile tracker (manufacturer data)",
-            threatScore = 55
+            threatScore = 55 + separatedBonus(ownerState),
+            ownerState = ownerState,
+            extraPatterns = extra
         )
     }
 
@@ -67,10 +79,14 @@ internal fun BleDetectionHandler.checkConsumerTrackers(context: BleDetectionCont
  *
  * Every Find My frame used to be stored as "Likely Apple AirTag", score 60. Now:
  *  - the row is named after the class the frame states, and only an AirTag (or a frame too
- *    short to carry the class) keeps the method AIRTAG_DETECTED; the others are stored as
- *    UNKNOWN_TRACKER ("Other Tracker"). The device type stays AIRTAG for all of them: it is
- *    the Find My family that the trackers toggle, the "quiet AirTags" switch, the locate
- *    screen and the following ledger key on.
+ *    short to carry the class) keeps the method AIRTAG_DETECTED and the device type AIRTAG;
+ *    the others are stored as UNKNOWN_TRACKER ("Other Tracker") with the device type
+ *    APPLE_FIND_MY_DEVICE ("Apple Find My Network Device"), so no card, notification, prompt
+ *    or rule-based text calls AirPods or an offline iPhone an AirTag. Both types are one
+ *    family: the trackers toggle, the "quiet AirTags" switch, the locate screen, correlation
+ *    and the following analysis treat them alike (BleDetectionHandler.CONSUMER_TRACKER_TYPES,
+ *    QuietTrackerPolicy). In the ledger a device keeps one type, since the class is part of
+ *    its advert family anyway ([trackerAdvertFamily]).
  *  - AirPods, Find My accessories and offline Apple devices start at 55 instead of 60. They
  *    were at 60 only because they were taken for AirTags; 55 is what Tile and SmartTag get.
  *    The level stays MEDIUM, and following, presence and possession raise them exactly as
@@ -82,7 +98,9 @@ internal fun BleDetectionHandler.checkConsumerTrackers(context: BleDetectionCont
  */
 internal fun BleDetectionHandler.createFindMyDetection(
     context: BleDetectionContext,
-    frame: FindMyFrame
+    frame: FindMyFrame,
+    /** A standard tracker frame in the same advert (unwanted-tracking / Find My Device). */
+    standard: StandardFrameEvidence? = null
 ): BleDetectionResult {
     val deviceClass = frame.deviceClass
     val isAirTag = deviceClass == null || deviceClass == FindMyFrame.DeviceClass.AIRTAG
@@ -94,15 +112,16 @@ internal fun BleDetectionHandler.createFindMyDetection(
         FindMyFrame.DeviceClass.APPLE_DEVICE ->
             "Apple device broadcasting to the Find My network (an iPhone / iPad / Mac / Watch that is offline)"
     }
-    val extra = listOfNotNull(frame.battery?.let { "Battery: ${it.label}" })
+    val extra = listOfNotNull(frame.battery?.let { "Battery: ${it.label}" }) + standard?.patterns.orEmpty()
+    val ownerState = mergeOwnerState(frame.ownerState, standard?.ownerState)
     return createTrackerDetection(
         context = context,
-        deviceType = DeviceType.AIRTAG,
+        deviceType = if (isAirTag) DeviceType.AIRTAG else DeviceType.APPLE_FIND_MY_DEVICE,
         detectionMethod = if (isAirTag) DetectionMethod.AIRTAG_DETECTED else DetectionMethod.UNKNOWN_TRACKER,
         manufacturer = "Apple",
         description = description,
-        threatScore = (if (isAirTag) 60 else 55) + separatedBonus(frame.ownerState),
-        ownerState = frame.ownerState,
+        threatScore = (if (isAirTag) 60 else 55) + separatedBonus(ownerState),
+        ownerState = ownerState,
         displayName = deviceClass?.label,
         extraPatterns = extra
     )

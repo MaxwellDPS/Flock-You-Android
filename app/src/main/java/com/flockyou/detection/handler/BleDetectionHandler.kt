@@ -218,6 +218,7 @@ class BleDetectionHandler @Inject constructor(
         /** Consumer tracker device types */
         val CONSUMER_TRACKER_TYPES = setOf(
             DeviceType.AIRTAG,
+            DeviceType.APPLE_FIND_MY_DEVICE,
             DeviceType.TILE_TRACKER,
             DeviceType.SAMSUNG_SMARTTAG,
             DeviceType.GENERIC_BLE_TRACKER
@@ -260,10 +261,23 @@ class BleDetectionHandler @Inject constructor(
     var trackerHistoryEnabled: Boolean = true
 
     /**
+     * Whether [trackerHistoryEnabled] reflects the stored toggle. The scanning service sets both
+     * to false at each start of scanning, before anything is restored or recorded, and back once
+     * the toggle is read (service/BleTrackerPersistence.kt): no sighting is kept on the strength
+     * of the default above. An instance nobody configures (tests, capture replays outside the
+     * service) keeps the default and records.
+     */
+    @Volatile
+    var trackerHistorySettingKnown: Boolean = true
+
+    /**
      * Axon Signal activation tracking for correlation analysis.
      * Key: MAC address, Value: List of activation events
      */
     internal val axonActivations = ConcurrentHashMap<String, CopyOnWriteArrayList<AxonActivationEvent>>()
+
+    /** Unconfirmed advertising bursts, one row per burst episode (BleSignatureChecks.kt). */
+    internal val unconfirmedBurstEpisodes = UnconfirmedBurstEpisodes()
 
     // ==================== BLE Spam Detection State ====================
 
@@ -348,6 +362,7 @@ class BleDetectionHandler @Inject constructor(
         axonActivations.entries.removeIf { entry -> entry.value.none { it.timestamp >= trackerCutoff } }
         deviceNameHistory.entries.removeIf { entry -> entry.value.none { it.timestamp >= spamCutoff } }
         spamSourceTracker.prune(now)
+        unconfirmedBurstEpisodes.prune(now)
     }
 
     /** Number of addresses the per-address rate limit currently remembers (tests, dumps). */
@@ -424,6 +439,7 @@ class BleDetectionHandler @Inject constructor(
         lastDetectionTime.clear()
         trackerLedger.clear()
         axonActivations.clear()
+        unconfirmedBurstEpisodes.clear()
         // Clear BLE spam detection state
         appleAdvertisements.clear()
         fastPairAdvertisements.clear()
@@ -548,19 +564,21 @@ class BleDetectionHandler @Inject constructor(
      * Check service UUIDs against the tracker services.
      */
     private fun checkServiceUuidPatterns(context: BleDetectionContext): BleDetectionResult? {
-        // Check for Find My network (AirTag-like)
+        // Find My accessory service: a Find My network device, not known to be an AirTag (the
+        // service carries no device class; AirTags are told apart by their Find My frame).
+        // Same score as before; only the name no longer claims an AirTag.
         if (context.serviceUuids.any { it == UUID_APPLE_FIND_MY }) {
             return createTrackerDetection(
                 context = context,
-                deviceType = DeviceType.AIRTAG,
-                detectionMethod = DetectionMethod.AIRTAG_DETECTED,
+                deviceType = DeviceType.APPLE_FIND_MY_DEVICE,
+                detectionMethod = DetectionMethod.UNKNOWN_TRACKER,
                 manufacturer = "Apple",
                 description = "Apple Find My network device detected",
                 threatScore = 60
             )
         }
 
-        // Check for a Tile service (any of Tile's four member UUIDs)
+        // Check for a Tile service (any of Tile's three member UUIDs, TILE_SERVICE_UUIDS)
         if (context.serviceUuids.any { it in TILE_SERVICE_UUIDS }) {
             return createTrackerDetection(
                 context = context,

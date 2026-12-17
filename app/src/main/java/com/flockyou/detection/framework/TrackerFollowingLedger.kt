@@ -172,6 +172,26 @@ class TrackerFollowingLedger(
         byMac.entries.removeIf { it.value in dead }
     }
 
+    /**
+     * The user's retention period: drop every sighting before [cutoff], including the newest
+     * counted place that [prune] keeps past the age limit, and every address last heard before
+     * it. Devices left without a sighting are forgotten. Unlike the age limit this keeps
+     * nothing older than the cutoff: what the retention period promises is gone.
+     */
+    fun pruneOlderThan(cutoff: Long) = synchronized(lock) {
+        byMac.values.toSet().forEach { device ->
+            device.sightings.removeAll { it.timestamp < cutoff }
+            // Older addresses of the device that were last heard before the cutoff; the
+            // newest stays while the device has sightings (it is the one being heard)
+            val stale = device.chain.dropLast(1).filter { it.lastSeen < cutoff }
+            if (stale.isNotEmpty()) {
+                device.chain.removeAll(stale)
+                stale.forEach { byMac.remove(it.mac) }
+            }
+        }
+        byMac.entries.removeIf { it.value.sightings.isEmpty() }
+    }
+
     fun clear() = synchronized(lock) { byMac.clear() }
 
     /**

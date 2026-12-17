@@ -272,7 +272,8 @@ private fun hexBytes(hex: String): ByteArray? {
 
 /**
  * The quietable tracker brand of a nearby device tagged "Tracker", from its advert: an Apple Find
- * My payload is AIRTAG (every Find My advert is classified AIRTAG, third-party tags included), the
+ * My payload is AIRTAG (the switch of the whole Find My family: the AirTag switch also quiets
+ * APPLE_FIND_MY_DEVICE rows), the
  * SmartTag service SAMSUNG_SMARTTAG, the Tile company id / service / name TILE_TRACKER; otherwise
  * [patternType] when it is a tracker type, else null (generic trackers are never quieted).
  */

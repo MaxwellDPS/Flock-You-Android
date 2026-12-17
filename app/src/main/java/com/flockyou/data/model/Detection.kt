@@ -286,6 +286,13 @@ enum class DeviceType(val displayName: String, val emoji: String) {
     FACIAL_RECOGNITION("Facial Recognition System", "🤖"),
     // AirTag/tracker devices
     AIRTAG("Apple AirTag", "🍎"),
+    /**
+     * A device of Apple's Find My network whose frame says it is not an AirTag: AirPods, a
+     * Find My accessory (third-party tag; possibly a second-generation AirTag) or an offline
+     * iPhone / iPad / Mac / Watch (BleTrackerAnalysis.createFindMyDetection). Same tracker
+     * family as AIRTAG everywhere the family matters (toggle, quiet switch, following).
+     */
+    APPLE_FIND_MY_DEVICE("Apple Find My Network Device", "🍏"),
     TILE_TRACKER("Tile Tracker", "🔲"),
     SAMSUNG_SMARTTAG("Samsung SmartTag", "📱"),
     GENERIC_BLE_TRACKER("BLE Tracker", "📡"),

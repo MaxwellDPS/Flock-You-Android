@@ -595,6 +595,7 @@ class FalsePositiveAnalyzer @Inject constructor(
      */
     private val trackerDeviceTypes = setOf(
         DeviceType.AIRTAG,
+        DeviceType.APPLE_FIND_MY_DEVICE,
         DeviceType.TILE_TRACKER,
         DeviceType.SAMSUNG_SMARTTAG,
         DeviceType.GENERIC_BLE_TRACKER,

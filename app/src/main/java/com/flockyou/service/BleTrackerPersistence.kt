@@ -6,6 +6,7 @@ import com.flockyou.data.repository.FlockYouDatabase
 import com.flockyou.data.repository.TrackerSightingRepository
 import com.flockyou.data.repository.TrackerSightingWriter
 import com.flockyou.detection.framework.TrackerFollowingLedger
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
@@ -22,6 +23,23 @@ private const val TAG = "BleTrackerPersistence"
 internal object BleTrackerSightingStore {
     @Volatile
     private var writer: TrackerSightingWriter? = null
+
+    @Volatile
+    private var wipeListenerRegistered = false
+
+    /**
+     * Listen once per process for [com.flockyou.detection.framework.TrackerHistoryWipeSignal]:
+     * a wipe started in the main process while this service was not bound (quick wipe from the
+     * tile, ephemeral mode) deletes the rows there, and [onWipe] drops the memory copy here.
+     */
+    fun ensureWipeListener(context: android.content.Context, onWipe: () -> Unit) {
+        if (wipeListenerRegistered) return
+        synchronized(this) {
+            if (wipeListenerRegistered) return
+            wipeListenerRegistered =
+                com.flockyou.detection.framework.TrackerHistoryWipeSignal.register(context, onWipe) != null
+        }
+    }
 
     fun writer(context: android.content.Context): TrackerSightingWriter =
         writer ?: synchronized(this) {
@@ -59,6 +77,13 @@ private fun ScanningService.mayStoreTrackerSightingNow(): Boolean = mayStoreTrac
  */
 internal fun ScanningService.startTrackerSightingPersistence() {
     val writer = BleTrackerSightingStore.writer(this)
+    // Nothing is recorded, stored or restored until the trackers toggle is known: the handler's
+    // own default (on) would otherwise reload and write sightings that a toggle switched off
+    // while scanning was stopped no longer allows, until the first settings emission
+    bleDetectionHandler.trackerHistoryEnabled = false
+    bleDetectionHandler.trackerHistorySettingKnown = false
+    val handler = bleDetectionHandler
+    BleTrackerSightingStore.ensureWipeListener(this) { dropTrackerMemory(handler.trackerLedger, writer) }
     bleDetectionHandler.onTrackerSightingRecorded = { record: TrackerFollowingLedger.SightingRecord ->
         // Cheap pre-check on the scan thread; the writer checks again at write time
         if (mayStoreTrackerSightingNow()) {
@@ -79,10 +104,40 @@ internal fun ScanningService.startTrackerSightingPersistence() {
             }
         }
     }
-    restoreTrackerSightings()
+    // Read the toggle now, before anything is restored or recorded. RESTORE (on) replays the
+    // stored rows; CLEAR (off) deletes what a toggle switched off while scanning was stopped
+    // left behind. Unreadable: stays off and unknown until the first settings emission.
+    readTrackerToggleAtStart()?.let { applyTrackerHistoryToggle(it) }
 }
 
-/** Replay the stored sightings of the last 24 hours into the handler's ledger. */
+/**
+ * A wipe announced from another process: the rows were deleted there, so drop the memory copy
+ * and every write queued before it (a sighting made before the wipe must not land after it).
+ */
+internal fun dropTrackerMemory(ledger: TrackerFollowingLedger, writer: TrackerSightingWriter) {
+    ledger.clear()
+    writer.invalidatePending()
+}
+
+/** The trackers toggle as stored, or null when it cannot be read in time. */
+private fun ScanningService.readTrackerToggleAtStart(): Boolean? = try {
+    kotlinx.coroutines.runBlocking {
+        kotlinx.coroutines.withTimeoutOrNull(TRACKER_TOGGLE_READ_TIMEOUT_MS) {
+            detectionSettingsRepository.settings.first()
+        }
+    }?.let { com.flockyou.data.BlePattern.CONSUMER_TRACKERS in it.enabledBlePatterns }
+} catch (e: Exception) {
+    Log.w(TAG, "Trackers toggle unreadable at start: ${e.message}")
+    null
+}
+
+/** As long as the start of scanning waits for the stored privacy settings. */
+private const val TRACKER_TOGGLE_READ_TIMEOUT_MS = 2_000L
+
+/**
+ * Replay the stored sightings of the last 24 hours (or of the retention period, when shorter)
+ * into the handler's ledger.
+ */
 internal fun ScanningService.restoreTrackerSightings() {
     if (!mayStoreTrackerSightingNow() || !bleDetectionHandler.trackerHistoryEnabled) return
     val writer = BleTrackerSightingStore.writer(this)
@@ -94,6 +149,9 @@ internal fun ScanningService.restoreTrackerSightings() {
             // or the trackers toggle turned out to be off (its history is being deleted)
             if (stored.isEmpty() || !mayStoreTrackerSightingNow() || !bleDetectionHandler.trackerHistoryEnabled) return@launch
             val replayed = bleDetectionHandler.trackerLedger.restore(stored, now)
+            // Rows older than a retention period shorter than a day may still be in the table
+            // until the retention job runs: they are not kept in memory either
+            bleDetectionHandler.trackerLedger.pruneOlderThan(trackerRetentionCutoff(now))
             // The toggle went off between the check above and the replay: keep nothing
             if (!bleDetectionHandler.trackerHistoryEnabled) {
                 bleDetectionHandler.trackerLedger.clear()
@@ -122,10 +180,14 @@ internal object TrackerHistoryToggle {
     enum class Action { NONE, CLEAR, RESTORE }
 
     /**
-     * @param wasEnabled the handler's flag before this settings emission (true at process start)
+     * @param wasEnabled the handler's flag before this settings emission
      * @param enabled the toggle now
+     * @param wasKnown false until the toggle was read once in this start of scanning: then
+     *   "off" deletes (rows a toggle switched off while scanning was stopped left behind) and
+     *   "on" loads, whatever the flag said
      */
-    fun onToggle(wasEnabled: Boolean, enabled: Boolean): Action = when {
+    fun onToggle(wasEnabled: Boolean, enabled: Boolean, wasKnown: Boolean = true): Action = when {
+        !wasKnown -> if (enabled) Action.RESTORE else Action.CLEAR
         wasEnabled && !enabled -> Action.CLEAR
         !wasEnabled && enabled -> Action.RESTORE
         else -> Action.NONE
@@ -134,8 +196,11 @@ internal object TrackerHistoryToggle {
 
 /** Apply the trackers toggle to the handler's sighting history; see [TrackerHistoryToggle]. */
 internal fun ScanningService.applyTrackerHistoryToggle(enabled: Boolean) {
-    val action = TrackerHistoryToggle.onToggle(bleDetectionHandler.trackerHistoryEnabled, enabled)
+    val action = TrackerHistoryToggle.onToggle(
+        bleDetectionHandler.trackerHistoryEnabled, enabled, bleDetectionHandler.trackerHistorySettingKnown
+    )
     bleDetectionHandler.trackerHistoryEnabled = enabled
+    bleDetectionHandler.trackerHistorySettingKnown = true
     when (action) {
         TrackerHistoryToggle.Action.CLEAR -> {
             Log.i(TAG, "Trackers toggle off: tracker sighting history dropped")
@@ -155,6 +220,8 @@ internal fun ScanningService.applyTrackerHistoryToggle(enabled: Boolean) {
  */
 internal fun ScanningService.clearTrackerSightingHistory() {
     bleDetectionHandler.trackerLedger.clear()
+    // The Flipper link's copy lives in the main process (FlipperDetectionAdapter)
+    com.flockyou.detection.framework.TrackerHistoryWipeSignal.announce(this)
     val writer = BleTrackerSightingStore.writer(this)
     if (!ScanningServiceState.isDatabaseAvailable.value) {
         writer.invalidatePending()
@@ -170,3 +237,13 @@ internal fun ScanningService.clearTrackerSightingHistory() {
         }
     }
 }
+
+/**
+ * Oldest sighting the tracker ledger may hold at [now]: the user's retention period. The
+ * ledger's own window (24 hours) applies on top, so only a shorter period changes anything.
+ */
+internal fun ScanningService.trackerRetentionCutoff(now: Long): Long =
+    trackerRetentionCutoff(now, currentPrivacySettings.retentionPeriod.hours)
+
+/** Pure form of [ScanningService.trackerRetentionCutoff], for tests. */
+internal fun trackerRetentionCutoff(now: Long, retentionHours: Int): Long = now - retentionHours * 3_600_000L

@@ -133,6 +133,7 @@ object OwnDeviceMatcher {
     /** Consumer tracker types: marking one never uses its name, only its exact address. */
     val trackerDeviceTypes: Set<DeviceType> = setOf(
         DeviceType.AIRTAG,
+        DeviceType.APPLE_FIND_MY_DEVICE,
         DeviceType.TILE_TRACKER,
         DeviceType.SAMSUNG_SMARTTAG,
         DeviceType.GENERIC_BLE_TRACKER,

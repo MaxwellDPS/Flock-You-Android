@@ -116,6 +116,7 @@ fun DeviceType.toIcon(): ImageVector = when (this) {
     DeviceType.FACIAL_RECOGNITION -> Icons.Default.Face
     // AirTag/tracker devices
     DeviceType.AIRTAG -> Icons.Default.LocationOn
+    DeviceType.APPLE_FIND_MY_DEVICE -> Icons.Default.LocationOn
     DeviceType.TILE_TRACKER -> Icons.Default.LocationSearching
     DeviceType.SAMSUNG_SMARTTAG -> Icons.Default.LocationOn
     DeviceType.GENERIC_BLE_TRACKER -> Icons.Default.BluetoothSearching
