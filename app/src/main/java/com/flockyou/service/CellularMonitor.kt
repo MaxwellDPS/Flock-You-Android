@@ -41,7 +41,7 @@ import java.util.UUID
  */
 class CellularMonitor(
     internal val context: Context,
-    private val errorCallback: DetectorCallback? = null
+    internal val errorCallback: DetectorCallback? = null
 ) {
     
     companion object {
@@ -72,7 +72,6 @@ class CellularMonitor(
         // A camped cell's tower row is rewritten at most this often
         internal const val SEEN_TOWER_WRITE_INTERVAL_MS = 60_000L
         internal const val MIN_SPEED_SAMPLE_INTERVAL_MS = 5_000L // Shortest baseline for a GPS speed estimate
-        internal const val EDGE_TRIGGERED_ANOMALY_INTERVAL_MS = 10_000L // Rate limit for one-shot events
         internal const val TRUSTED_CELL_LOCATION_RADIUS = 0.002 // ~200m in lat/lon (was 500m - too broad)
 
         // Rapid switching thresholds - more lenient
@@ -137,8 +136,9 @@ class CellularMonitor(
             "000-00", "000-01",
             // Additional test codes sometimes seen
             "002-01", "002-02",
-            // Codes that should never be broadcast
-            "901-01", "901-18"  // International networks - shouldn't appear as primary
+            // MCC 901 (901-01, 901-18, ...) is NOT here: it is the shared international range
+            // used by real satellite, maritime and global operators. It is unusual-network
+            // evidence, not definitive (CellularScoring.isSharedInternationalMcc).
         )
 
         // There is deliberately no list of "legitimate" US MNCs here. The former lists were
@@ -177,10 +177,7 @@ class CellularMonitor(
             return false
         }
 
-        // Very strong signal threshold - signals stronger than this are suspicious
-        // especially if they appear suddenly or are from an unknown cell
-        // DRTbox (airplane-mounted) often produces -50 dBm or stronger
-        internal const val SUSPICIOUSLY_STRONG_SIGNAL_DBM = -55
+        // "Very strong signal" is judged per radio technology: CellularScoring.unusuallyStrongThresholdDbm
         internal const val UNAVAILABLE_INT = Int.MAX_VALUE // CellInfo.UNAVAILABLE
 
         // Carriers known to have aggressive handoffs (reduce FPs)
@@ -441,6 +438,14 @@ class CellularMonitor(
     // Place-based neighbour rules and timing advance history (CellularMonitorNeighbourhood.kt)
     @Volatile internal var neighbourhoodRuleEnabled = true
     @Volatile internal var timingAdvanceMismatchRuleEnabled = true
+    // The user's cellular pattern toggles; null = all on (replay, before settings arrive).
+    // Indicators of a disabled pattern add nothing to a report (CellularMonitorEvidence.kt).
+    @Volatile internal var enabledCellularPatterns: Set<com.flockyou.data.CellularPattern>? = null
+    // Cell listeners registered (CellularMonitorSubscriptions.kt); false after a failed registration
+    internal val _listenersRegistered = MutableStateFlow(true)
+    val listenersRegistered: StateFlow<Boolean> = _listenersRegistered.asStateFlow()
+    /** Unit tests only: replaces the platform listener registration. */
+    internal var registerListenerHook: ((SimTrack) -> Unit)? = null
     internal var pendingNeighbourCollapseReport: Boolean
         get() = sim.pendingNeighbourCollapseReport
         set(value) { sim.pendingNeighbourCollapseReport = value }
@@ -485,7 +490,9 @@ class CellularMonitor(
         // of the same operator in the list (null = list not readable), and the serving
         // cell's timing advance as a distance (LTE and GSM; null when not reported).
         val neighbours: List<CellSight>? = null,
-        val timingAdvanceDistance: TimingAdvanceDistance? = null
+        val timingAdvanceDistance: TimingAdvanceDistance? = null,
+        // Accuracy (metres) of the location fix in latitude / longitude; null when not known
+        val locationAccuracyM: Float? = null
     )
     
     /** This snapshot as a scan-capture event at capture time [t] (ms since recording start). */
@@ -677,7 +684,14 @@ class CellularMonitor(
         val tac: Int? = null,
         // Downgrades to 2G: what is known about the system "Allow 2G" setting and where it
         // is (TwoGGuidance). Null for every other anomaly and when there is nothing to say.
-        val twoGGuidance: String? = null
+        val twoGGuidance: String? = null,
+        // Anomaly types of every indicator the report combines (ServingCellEvidence). The
+        // handler accepts the report when any of their patterns is enabled. Nullable: anomalies
+        // restored or received from older builds carry none.
+        val contributingTypes: List<AnomalyType>? = null,
+        // A re-sighting of the anomaly with this id (same camped test-network cell): it updates
+        // that anomaly's stored detection and raises no new alert
+        val resightingOf: String? = null
     )
     
     /**
@@ -1046,6 +1060,7 @@ class CellularMonitor(
             // Learned from where the user was: goes with the history
             track.neighbourhood.clear()
             track.timingAdvanceHistory.clear()
+            track.cellEvidence.clear()
         }
         seenCellTowerMap.clear()
         _seenCellTowers.value = emptyList()
@@ -1217,6 +1232,8 @@ class CellularMonitor(
         if (previous != null) {
             analyzeForAnomaliesImproved(previous, snapshot)
         }
+        // The generation to compare the next snapshot with when its predecessor has none
+        if (getNetworkGeneration(snapshot.networkType) > 0) sim.lastKnownNetworkType = snapshot.networkType
         settleTrustSighting(snapshot, trustCounted, passStartedAt)
 
         lastKnownCell = snapshot

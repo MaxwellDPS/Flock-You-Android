@@ -250,9 +250,57 @@ class CellularScoringTest {
         assertTrue(CellularScoring.imsiScore(base.copy(operatorChanged = true), gsmCell) >= 90)
         assertTrue(CellularScoring.imsiScore(base.copy(impossibleSpeed = true), gsmCell) >= 90)
         assertTrue(CellularScoring.imsiScore(base, gsmCell.copy(lac = 1)) >= 90)
-        assertTrue(
-            CellularScoring.imsiScore(base.copy(currentSignalDbm = -50), gsmCell.copy(signalStrength = -50)) >= 90
+        // A 3G cell with an unusually strong pilot (RSCP) is the strong-signal indicator
+        val umtsCell = cell(networkType = umts, tac = null, lac = 4100, signal = -40)
+        assertTrue(CellularScoring.imsiScore(base.copy(currentSignalDbm = -40), umtsCell) >= 90)
+    }
+
+    @Test
+    fun `stationary rural 2G fallback next to a mast stays HIGH, not CRITICAL`() {
+        // GSM RSSI saturates at -51 dBm near any mast: no strong-signal term for GSM
+        val a = analysis(
+            chain = listOf("4G", "2G"), current = EncryptionStrength.WEAK, generationChange = "4G -> 2G",
+            downgradeWithNewTower = true, trust = 10, movementKnown = true, signal = -50
         )
+        val score = CellularScoring.imsiScore(a, cell(networkType = gsm, tac = null, lac = 4100, signal = -50))
+        assertEquals(85, score)
+        assertEquals(ThreatLevel.HIGH, CellularScoring.severityForScore(score))
+        // Never below MEDIUM (the 2G floor stays)
+        assertTrue(CellularScoring.downgradeScore(0) >= 50)
+    }
+
+    @Test
+    fun `unusually strong is judged per radio technology`() {
+        assertTrue(CellularScoring.isUnusuallyStrong(lte, -55))
+        assertFalse(CellularScoring.isUnusuallyStrong(lte, -56))
+        assertTrue(CellularScoring.isUnusuallyStrong(nr, -50))
+        assertTrue(CellularScoring.isUnusuallyStrong(umts, -45))
+        assertFalse(CellularScoring.isUnusuallyStrong(umts, -50))
+        assertFalse(CellularScoring.isUnusuallyStrong(gsm, -51))
+        assertFalse(CellularScoring.isUnusuallyStrong(unknown, -30))
+    }
+
+    @Test
+    fun `network codes from the operator string, and the last known generation behind an unknown one`() {
+        assertEquals("001" to "01", CellularScoring.splitPlmn("00101"))
+        assertEquals("310" to "260", CellularScoring.splitPlmn("310260"))
+        assertNull(CellularScoring.splitPlmn(""))
+        assertNull(CellularScoring.splitPlmn("31026a"))
+        assertNull(CellularScoring.splitPlmn(null))
+        // LTE -> unknown -> GSM is still a downgrade
+        val reference = CellularScoring.generationReference(unknown, lte)
+        assertTrue(CellularScoring.isDowngradeTo2g(reference, gsm))
+        assertEquals(umts, CellularScoring.generationReference(umts, lte))
+        assertEquals(unknown, CellularScoring.generationReference(unknown, null))
+    }
+
+    @Test
+    fun `clone floor needs a trusted cell and a user standing still`() {
+        assertEquals(0, CellularScoring.trustedCellCloneFloor(false, true, true, true))
+        assertEquals(0, CellularScoring.trustedCellCloneFloor(true, false, true, true))
+        assertEquals(ThreatLevel.MEDIUM, CellularScoring.severityForScore(CellularScoring.trustedCellCloneFloor(true, true, true, false)))
+        assertEquals(ThreatLevel.MEDIUM, CellularScoring.severityForScore(CellularScoring.trustedCellCloneFloor(true, true, false, true)))
+        assertEquals(ThreatLevel.HIGH, CellularScoring.severityForScore(CellularScoring.trustedCellCloneFloor(true, true, true, true)))
     }
 
     @Test
@@ -350,5 +398,16 @@ class CellularScoringTest {
         assertEquals(listOf("b", "c"), CellTrust.overflowKeys(entries, 2))
         assertEquals(emptyList<String>(), CellTrust.overflowKeys(entries, 4))
         assertEquals(emptyList<String>(), CellTrust.overflowKeys(entries, 9))
+    }
+
+    @Test
+    fun `impossible speed needs two accurate fixes and allows for their error`() {
+        // 5 km in 30 s = 600 km/h
+        assertTrue(CellularScoring.isImpossibleWithAccuracy(5_000.0, 30_000L, 10f, 10f))
+        // A fix without accuracy, or a coarse (cell / WiFi) fix, cannot show it
+        assertFalse(CellularScoring.isImpossibleWithAccuracy(5_000.0, 30_000L, null, 10f))
+        assertFalse(CellularScoring.isImpossibleWithAccuracy(5_000.0, 30_000L, 10f, 1_500f))
+        // 3 km in 30 s (360 km/h) is within reach once 100 m of error on each side is allowed for
+        assertFalse(CellularScoring.isImpossibleWithAccuracy(3_000.0, 30_000L, 100f, 100f))
     }
 }

@@ -317,6 +317,8 @@ object RadioWatchScoring {
     fun score(baseScore: Int, neighbourCollapse: Boolean, timingAdvanceNear: Boolean, otherFactors: Int): Int {
         if (!neighbourCollapse && !timingAdvanceNear) return baseScore
         val raised = (baseScore + points(neighbourCollapse, timingAdvanceNear)).coerceIn(0, 100)
-        return if (otherFactors > 0) raised else minOf(raised, c.RADIO_RULES_ALONE_MAX_SCORE)
+        // The cap limits what these weak rules can ADD; a base score already above it (earned
+        // by other terms) is kept, it used to be cut down to 69 (HIGH lowered to MEDIUM).
+        return if (otherFactors > 0) raised else minOf(raised, maxOf(c.RADIO_RULES_ALONE_MAX_SCORE, baseScore))
     }
 }

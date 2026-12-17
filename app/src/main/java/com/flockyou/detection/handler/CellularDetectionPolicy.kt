@@ -32,10 +32,11 @@ sealed class CellularEvaluation {
 /**
  * Per-[DetectionMethod] rate limit for cellular detections.
  *
- * CellularMonitor already rate-limits each anomaly type (10 s for an encryption downgrade,
- * at most 30 s otherwise), so this only damps repeated reports of the same or lower severity.
- * It never holds back:
- *  - an encryption downgrade or a suspicious network ID (one-shot transitions),
+ * CellularMonitor already rate-limits each anomaly type (3 s; none for a downgrade, which is a
+ * self-limiting transition, and a test network ID is reported once per camped cell, see
+ * anomalyTypeIntervalMs and CampedTestNetworkReports), so this only damps repeated reports of
+ * the same or lower severity. It never holds back:
+ *  - an encryption downgrade or a suspicious network ID (deduplicated at the monitor),
  *  - an anomaly from the privileged modem/telephony sources (per-event verdicts),
  *  - anything more severe than the last report of the same method.
  *
@@ -89,6 +90,17 @@ class CellularReportRateLimiter(
         ThreatLevel.CRITICAL -> 4
     }
 }
+
+/**
+ * Key a cellular anomaly's detection is stored under (Detection.macAddress): a re-sighting
+ * (same camped test-network cell) updates the detection of the anomaly it re-sights instead
+ * of storing and alerting a new one.
+ */
+internal fun cellularStoreKey(anomaly: CellularMonitor.CellularAnomaly): String = anomaly.resightingOf ?: anomaly.id
+
+/** A cellular detection alerts the user when it is new (no stored row) and HIGH or CRITICAL. */
+internal fun cellularDetectionAlerts(isNew: Boolean, level: ThreatLevel): Boolean =
+    isNew && level.severity >= ThreatLevel.HIGH.severity
 
 /**
  * Pick the IMSI catcher score for an anomaly: the monitor's own composite score when it

@@ -5,7 +5,6 @@ import com.flockyou.data.model.ThreatLevel
 import com.flockyou.detection.config.DetectionConstants
 import com.flockyou.service.CellularMonitor.CellSnapshot
 import com.flockyou.service.CellularMonitor.CellularAnomalyAnalysis
-import com.flockyou.service.CellularMonitor.Companion.SUSPICIOUSLY_STRONG_SIGNAL_DBM
 import com.flockyou.service.CellularMonitor.Companion.SUSPICIOUS_LAC_VALUES
 import com.flockyou.service.CellularMonitor.Companion.SUSPICIOUS_TAC_VALUES
 import com.flockyou.service.CellularMonitor.Companion.isSuspiciousCellIdPattern
@@ -78,6 +77,85 @@ internal object CellularScoring {
     /** A step from 3G/4G/5G down to 2G. Unknown generations never count. */
     fun isDowngradeTo2g(previousNetworkType: Int, currentNetworkType: Int): Boolean =
         generation(previousNetworkType) >= 3 && generation(currentNetworkType) == 2
+
+    /**
+     * The radio type to compare the current snapshot's generation against. A snapshot whose
+     * radio type the modem did not report (generation 0) between LTE and GSM used to hide the
+     * downgrade: LTE -> unknown -> GSM compared GSM with "unknown". The last snapshot with a
+     * known generation stands in for it. Generations only: signal levels are never compared
+     * across this substitution.
+     */
+    fun generationReference(previousNetworkType: Int, lastKnownNetworkType: Int?): Int =
+        if (generation(previousNetworkType) == 0 && lastKnownNetworkType != null) lastKnownNetworkType
+        else previousNetworkType
+
+    /**
+     * MCC and MNC from TelephonyManager.getNetworkOperator() ("MCC+MNC", 5 or 6 digits; the
+     * MCC is always 3). Used where CellIdentity*.getMccString()/getMncString() is not
+     * available (API 26/27) or returns null. Null for anything that is not 5-6 digits.
+     */
+    fun splitPlmn(networkOperator: String?): Pair<String, String>? {
+        val op = networkOperator?.trim() ?: return null
+        if (op.length !in 5..6 || !op.all { it.isDigit() }) return null
+        return op.substring(0, 3) to op.substring(3)
+    }
+
+    /**
+     * MCC 901 is the shared international range of ITU-T E.212: real satellite, maritime,
+     * in-flight and global IoT operators use it. It is not a test code, so it is not treated as
+     * definitive; which operator holds which 901 code is deliberately not listed here (it would
+     * be written from memory). A land cell announcing it is unusual, and counts as one
+     * corroborating indicator (CellFact.UNUSUAL_NETWORK).
+     */
+    fun isSharedInternationalMcc(mcc: String?): Boolean = mcc == "901"
+
+    /**
+     * Level from which the serving cell counts as "unusually strong", per quantity reported by
+     * CellSignalStrength*.getDbm(); null where no level is meaningful. The quantities differ,
+     * so one threshold for all (it was -55 dBm) does not work:
+     *  - LTE RSRP and NR SS-RSRP (signal family 4): power of one 15 kHz (SSB: one) reference
+     *    resource element. -55 dBm is within tens of metres of a macro antenna; ordinary
+     *    "excellent" coverage is -80 dBm and up. Kept at -55.
+     *  - UMTS / TD-SCDMA RSCP (family 3): power of the pilot channel over the whole 3.84 MHz
+     *    carrier, which reads roughly 10 dB above an RSRP at the same distance (rating tables
+     *    put "excellent" at RSCP -70 vs RSRP -80). -45 dBm.
+     *  - GSM RSSI (family 1): CellSignalStrengthGsm reports -113..-51 dBm (RXLEV / ASU 0..31,
+     *    31 = "-51 dBm or more"), whole-carrier power. Any phone within a few hundred metres of
+     *    a mast sits at the top of that scale, so a level near it says nothing about a fake
+     *    cell: null. (A rural 2G fallback next to a mast used to score CRITICAL from this.)
+     *  - CDMA RSSI (family 2): whole-carrier power of networks shut down in most markets; no
+     *    level could be justified: null.
+     */
+    fun unusuallyStrongThresholdDbm(networkType: Int): Int? = when (signalFamily(networkType)) {
+        4 -> -55
+        3 -> -45
+        else -> null
+    }
+
+    fun isUnusuallyStrong(networkType: Int, dbm: Int): Boolean =
+        unusuallyStrongThresholdDbm(networkType)?.let { dbm >= it } ?: false
+
+    /**
+     * Score floor of a cell this phone trusts whose identity is unchanged (a full-key clone of
+     * it cannot be told apart by identity) when the only available evidence of a copy appears
+     * while the user stands still: its timing advance jumps away from a long record at this spot
+     * ([TimingAdvanceHistory] solid history: SOLID_MIN_READINGS readings over SOLID_MIN_SPAN_MS)
+     * or its neighbour list collapses (the phone has learned it normally reports neighbours at
+     * strong signal). One of them: MEDIUM (stored). Both: HIGH. 0 when the conditions are not met.
+     */
+    fun trustedCellCloneFloor(
+        trusted: Boolean,
+        stationary: Boolean,
+        solidTimingAdvanceMismatch: Boolean,
+        neighbourCollapse: Boolean
+    ): Int {
+        if (!trusted || !stationary) return 0
+        return when {
+            solidTimingAdvanceMismatch && neighbourCollapse -> DetectionConstants.Cellular.IMSI_HIGH_THRESHOLD
+            solidTimingAdvanceMismatch || neighbourCollapse -> DetectionConstants.Cellular.IMSI_MEDIUM_THRESHOLD
+            else -> 0
+        }
+    }
 
     /** A step to a lower known generation (4G to 3G counts; anything to or from unknown does not). */
     fun isGenerationDowngrade(previousNetworkType: Int, currentNetworkType: Int): Boolean {
@@ -152,6 +230,25 @@ internal object CellularScoring {
         return if (mcc.isNullOrBlank() || mnc.isNullOrBlank()) null else "$mcc-$mnc"
     }
 
+    /** Worst fix accuracy (metres) with which a speed estimate can count as impossible movement. */
+    const val IMPOSSIBLE_SPEED_MAX_ACCURACY_M = 100f
+
+    /** Speed above which movement is impossible on the ground (MovementType.HIGH_SPEED_VEHICLE). */
+    private const val IMPOSSIBLE_SPEED_KMH = 350.0
+
+    /**
+     * Impossible movement between two fixes [intervalMs] apart, judged only when both fixes
+     * report an accuracy of at most [IMPOSSIBLE_SPEED_MAX_ACCURACY_M], and on the smallest
+     * distance the two accuracy circles allow (distance minus both radii).
+     */
+    fun isImpossibleWithAccuracy(distanceMeters: Double, intervalMs: Long, accuracyA: Float?, accuracyB: Float?): Boolean {
+        if (accuracyA == null || accuracyB == null || intervalMs <= 0) return false
+        if (accuracyA > IMPOSSIBLE_SPEED_MAX_ACCURACY_M || accuracyB > IMPOSSIBLE_SPEED_MAX_ACCURACY_M) return false
+        val minDistance = (distanceMeters - accuracyA - accuracyB).coerceAtLeast(0.0)
+        val kmh = (minDistance / 1000.0) / (intervalMs / 3_600_000.0)
+        return kmh >= IMPOSSIBLE_SPEED_KMH
+    }
+
     /** LAC or TAC changed while the cell ID stayed the same (zero / unknown values ignored). */
     fun isLacTacAnomaly(previous: CellSnapshot, current: CellSnapshot): Boolean {
         val lacChanged = previous.lac != null && current.lac != null &&
@@ -201,12 +298,16 @@ internal object CellularScoring {
         if (chainEndsInDowngradeTo2g(analysis.encryptionDowngradeChain)) score += 30
         if (analysis.currentEncryption == EncryptionStrength.WEAK ||
             analysis.currentEncryption == EncryptionStrength.NONE) score += 25
-        if (analysis.downgradeWithSignalSpike) score += 20
+        // Per-technology "unusually strong" (see unusuallyStrongThresholdDbm)
+        val strong = isUnusuallyStrong(current.networkType, current.signalStrength)
+        // A downgrade onto a jump or an unusually strong cell. The strength itself is scored
+        // just below; only a same-technology jump adds here, so one fact is not scored twice.
+        if (analysis.downgradeWithSignalSpike && !strong) score += 20
         if (analysis.downgradeWithNewTower) score += 15
 
         // ---- Signal
-        if (analysis.currentSignalDbm >= SUSPICIOUSLY_STRONG_SIGNAL_DBM) score += 20
-        if (current.signalStrength >= SUSPICIOUSLY_STRONG_SIGNAL_DBM && analysis.cellTrustScore < 30) score += 15
+        if (strong) score += 20
+        if (strong && analysis.cellTrustScore < 30) score += 15
 
         // ---- Movement. Stationary only with a fresh location fix: no GPS is not "not moving"
         if (analysis.impossibleSpeed) score += 15
@@ -248,6 +349,11 @@ internal object CellularScoring {
      * three of them reached about 43 (LOW), which the handler never stores.
      *
      * Three agreeing indicators: MEDIUM (stored). Four or more: HIGH (alert).
+     *
+     * [indicatorCount] counts distinct facts about one serving cell, collected over the time
+     * the phone stays on it (ServingCellEvidence, CellFact): restatements of one fact (a
+     * stationary change and "unknown cell in a familiar area"; a signal jump and a strong
+     * signal) count once.
      */
     fun corroborationFloor(indicatorCount: Int): Int = when {
         indicatorCount >= 4 -> DetectionConstants.Cellular.IMSI_HIGH_THRESHOLD

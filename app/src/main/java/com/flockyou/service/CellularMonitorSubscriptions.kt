@@ -18,6 +18,7 @@ import com.flockyou.service.CellularMonitor.CellSnapshot
 import com.flockyou.service.CellularMonitor.Companion.TAG
 import com.flockyou.service.CellularMonitor.StationaryCellChangeEvent
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlinx.coroutines.launch
 
 // One watcher per active SIM.
 //
@@ -77,6 +78,13 @@ internal class SimTrack(val subscriptionId: Int) {
     @Volatile var pendingNeighbourhoodReport = false
     @Volatile var pendingTimingAdvanceMismatchReport = false
 
+    // Indicators per serving cell, across passes (CellularEvidence.kt)
+    val cellEvidence = ServingCellEvidence()
+    // One report per camped test-network cell (CellularEvidence.kt)
+    val testNetworkCamps = CampedTestNetworkReports()
+    /** Radio type of the last snapshot whose generation was known (CellularScoring.generationReference). */
+    @Volatile var lastKnownNetworkType: Int? = null
+
     // Listener handles
     var telephonyCallback: Any? = null // TelephonyCallback, API 31+
     @Suppress("DEPRECATION")
@@ -101,6 +109,9 @@ internal class SimTrack(val subscriptionId: Int) {
         timingAdvanceHistory.clear()
         pendingNeighbourhoodReport = false
         pendingTimingAdvanceMismatchReport = false
+        cellEvidence.clear()
+        testNetworkCamps.clear()
+        lastKnownNetworkType = null
     }
 }
 
@@ -194,8 +205,18 @@ private fun CellularMonitor.readPlan(): Pair<SimWatchPlan.Plan, Map<Int, Int>> {
  */
 internal fun CellularMonitor.registerSimWatchers() {
     val (plan, slots) = readPlan()
-    watchedPlan = plan
+    applyWatchPlan(plan, slots)
+    registerSubscriptionListener()
+}
 
+/**
+ * Register the listeners of [plan]. [watchedPlan] is recorded only once the primary watcher is
+ * registered: it used to be recorded first, so after a failed re-registration every later
+ * identical plan returned early and the monitor stayed without a listener while its status said
+ * Active. A failure of the primary is thrown, after marking [CellularMonitor.listenersRegistered] false.
+ */
+internal fun CellularMonitor.applyWatchPlan(plan: SimWatchPlan.Plan, slots: Map<Int, Int>) {
+    watchedPlan = null
     val primary = primarySim
     if (primary.subscriptionId != plan.primary) {
         // Another SIM became the default: what was learned about the old one's serving cell
@@ -204,8 +225,13 @@ internal fun CellularMonitor.registerSimWatchers() {
         primarySim = replacement
     }
     primarySim.slotIndex = slots[plan.primary]
-    primarySim.telephony = telephonyFor(plan.primary)
-    registerListener(primarySim)
+    try {
+        primarySim.telephony = telephonyFor(plan.primary)
+        registerTrack(primarySim)
+    } catch (e: Exception) {
+        _listenersRegistered.value = false
+        throw e
+    }
 
     secondarySims.clear()
     for (subId in plan.secondary) {
@@ -213,14 +239,21 @@ internal fun CellularMonitor.registerSimWatchers() {
         track.slotIndex = slots[subId]
         try {
             track.telephony = telephonyFor(subId)
-            registerListener(track)
+            registerTrack(track)
             secondarySims[subId] = track
         } catch (e: Exception) {
             Log.w(TAG, "Could not watch a second SIM: ${e.javaClass.simpleName}")
         }
     }
     if (plan.secondary.isNotEmpty()) Log.d(TAG, "Watching ${secondarySims.size + 1} SIMs")
-    registerSubscriptionListener()
+    watchedPlan = plan
+    _listenersRegistered.value = true
+}
+
+/** Register through the test hook when one is set (unit tests), otherwise for real. */
+private fun CellularMonitor.registerTrack(track: SimTrack) {
+    val hook = registerListenerHook
+    if (hook != null) hook(track) else registerListener(track)
 }
 
 internal fun CellularMonitor.unregisterSimWatchers() {
@@ -229,6 +262,8 @@ internal fun CellularMonitor.unregisterSimWatchers() {
     secondarySims.clear()
     latestCellInfoBySim.clear()
     watchedPlan = null
+    // Stopped on purpose: not a failure to report
+    _listenersRegistered.value = true
 }
 
 private fun CellularMonitor.telephonyFor(subscriptionId: Int): TelephonyManager? =
@@ -334,15 +369,56 @@ private fun CellularMonitor.unregisterSubscriptionListener() {
 /** The callback fires for many unrelated changes; listeners are re-registered only when the plan differs. */
 private fun CellularMonitor.onSubscriptionsChangedForWatchers() {
     if (!isMonitoring || !hasPermissions()) return
-    val (plan, _) = readPlan()
-    if (plan == watchedPlan) return
+    val (plan, slots) = readPlan()
+    replanWatchers(plan, slots)
+}
+
+/** How long a failed (re-)registration waits before it is tried again. */
+internal const val WATCHER_RETRY_MS = 30_000L
+
+/**
+ * Re-register the watchers for [plan] unless it is the one already watched with a listener in
+ * place. On failure the monitor is reported unhealthy (status Error through
+ * [CellularMonitor.listenersRegistered], detector health through the error callback) and the
+ * registration is retried after [WATCHER_RETRY_MS]: an identical plan is not "already done"
+ * while no listener is registered.
+ *
+ * @return true when the watchers are registered for [plan] afterwards
+ */
+internal fun CellularMonitor.replanWatchers(plan: SimWatchPlan.Plan, slots: Map<Int, Int>): Boolean {
+    if (plan == watchedPlan && listenersRegistered.value) return true
     Log.d(TAG, "Active SIMs changed: re-registering the cell watchers")
-    try {
-        allSims().forEach { unregisterListener(it) }
-        secondarySims.clear()
-        latestCellInfoBySim.clear()
-        registerSimWatchers()
+    allSims().forEach { unregisterListener(it) }
+    secondarySims.clear()
+    latestCellInfoBySim.clear()
+    return try {
+        applyWatchPlan(plan, slots)
+        errorCallback?.onScanSuccess(DetectorHealthStatus.DETECTOR_CELLULAR)
+        true
     } catch (e: Exception) {
         Log.e(TAG, "Failed to re-register the cell watchers", e)
+        watchedPlan = null
+        _listenersRegistered.value = false
+        errorCallback?.onError(
+            DetectorHealthStatus.DETECTOR_CELLULAR,
+            "No cell listener registered after a SIM change: ${e.javaClass.simpleName}",
+            recoverable = false
+        )
+        scheduleWatcherRetry()
+        false
     }
+}
+
+private fun CellularMonitor.scheduleWatcherRetry() {
+    persistenceScope.launch {
+        kotlinx.coroutines.delay(WATCHER_RETRY_MS)
+        runOnCallbackThread(Runnable { retryWatchersIfDown() })
+    }
+}
+
+/** Retry the registration while monitoring and no listener is registered. */
+internal fun CellularMonitor.retryWatchersIfDown() {
+    if (!isMonitoring || listenersRegistered.value || !hasPermissions()) return
+    val (plan, slots) = readPlan()
+    replanWatchers(plan, slots)
 }

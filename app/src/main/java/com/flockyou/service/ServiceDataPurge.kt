@@ -41,6 +41,9 @@ internal fun ScanningService.clearWifiRfAnomalies() {
     // path does not clear the cellular history first, so drop the live cellular snapshots too.
     clearCellularSnapshots()
     clearStoredCellSightings()
+    // The monitor's in-memory place records, timing advance readings (exact positions), cell
+    // evidence and snapshot history; the nuke path does not stop the monitor before this
+    cellularMonitor?.forgetLocationTraces()
     // BLE tracker following history, in memory and stored (BleTrackerPersistence.kt)
     clearTrackerSightingHistory()
     // Where WiFi networks were heard (following detection): memory and stored rows
@@ -116,6 +119,8 @@ internal suspend fun ScanningService.enforceEphemeralRetention(now: Long = Syste
     sightingLog.pruneOlderThan(cutoff)
     // Nor does the place history of sub-GHz transmitters (memory only, both modes)
     SubGhzIdentityMemory.ledger.pruneOlderThan(cutoff)
+    // Nor do the cellular monitor's place records and timing advance readings (memory only)
+    cellularMonitor?.pruneLocationTraces(currentPrivacySettings.retentionPeriod.hours * 3_600_000L)
     // By last seen, the rule deleteOldDetections applies: a device still being seen is kept
     val expired = ephemeralRepository.getAllDetectionsSnapshot().filter {
         com.flockyou.data.repository.DetectionUpsertPolicy.lastSeenAt(it) < cutoff

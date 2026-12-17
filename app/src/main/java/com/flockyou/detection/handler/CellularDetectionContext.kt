@@ -56,5 +56,8 @@ data class CellularDetectionContext(
     val generationChain: List<String>? = null,
 
     // Downgrades to 2G: state of / way to the system "Allow 2G" setting (TwoGGuidance)
-    val twoGGuidance: String? = null
+    val twoGGuidance: String? = null,
+
+    // Anomaly types of every indicator a combined report is made of (pattern gate)
+    val contributingTypes: List<CellularMonitor.AnomalyType> = emptyList()
 )

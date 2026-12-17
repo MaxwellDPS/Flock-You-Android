@@ -307,7 +307,7 @@ class CrossDomainAnalyzer @Inject constructor(
                             confidenceFactors = buildList {
                                 add("Cell anomaly within ${timeDiff / 1000}s of GNSS anomaly")
                                 if (cellular.detectionMethod == DetectionMethod.CELL_ENCRYPTION_DOWNGRADE) {
-                                    add("Encryption downgrade detected (classic IMSI catcher signature)")
+                                    add("Downgraded to 2G (cipher unknown); forcing phones onto 2G is a classic IMSI catcher technique")
                                 }
                                 if (gnss.deviceType == DeviceType.GNSS_JAMMER) {
                                     add("GPS jamming detected (common StingRay deployment pattern)")
@@ -924,7 +924,7 @@ class CrossDomainAnalyzer @Inject constructor(
             appendLine()
             appendLine("### Why This Is Serious")
             if (metadata.encryptionDowngradeDetected == true) {
-                appendLine("- Your phone's encryption was DOWNGRADED, meaning calls and texts can be intercepted")
+                appendLine("- Your phone was downgraded to 2G (cipher unknown). On 2G the phone cannot verify the tower and the network can weaken or switch off encryption, which makes interception of calls and texts possible; the app cannot see whether that happened")
             }
             if (metadata.gnssJammingScore != null && metadata.gnssJammingScore > 0.5f) {
                 appendLine("- GPS jamming detected - this prevents your phone from logging its location")
