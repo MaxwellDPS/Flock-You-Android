@@ -147,7 +147,7 @@ data class AdsbUi(
 
 @HiltViewModel
 class AdsbViewModel @Inject constructor(
-    serviceConnection: ScanningServiceConnection,
+    private val serviceConnection: ScanningServiceConnection,
     @ApplicationContext private val appContext: Context,
 ) : ViewModel() {
     private val repository = AdsbSettingsRepository(appContext)
@@ -180,6 +180,8 @@ class AdsbViewModel @Inject constructor(
     fun setDemoTraffic(demo: Boolean) = edit { setDemoTraffic(demo) }
     /** "Try again" on the status card: the service starts the receiver afresh. */
     fun retry() = edit { requestRestart() }
+    /** "Allow USB access": the scanning service, which opens the stick, asks Android for it. */
+    fun allowUsb() = serviceConnection.requestAdsbUsbPermission()
 
     private fun edit(block: suspend AdsbSettingsRepository.() -> Unit) {
         viewModelScope.launch { repository.block() }

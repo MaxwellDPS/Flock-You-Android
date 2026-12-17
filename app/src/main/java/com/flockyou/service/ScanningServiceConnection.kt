@@ -811,6 +811,15 @@ class ScanningServiceConnection(private val context: Context) {
         _ephemeralEvictedCount.update { 0 }
     }
 
+    /** "Allow USB access" for the aircraft receiver: the service shows the USB permission dialog. */
+    fun requestAdsbUsbPermission() {
+        try {
+            serviceMessenger?.send(Message.obtain(null, ScanningServiceIpc.MSG_ADSB_REQUEST_USB_PERMISSION))
+        } catch (e: RemoteException) {
+            Log.e(tag, "Failed to send ADS-B USB permission request", e)
+        }
+    }
+
     /** Wipe the service-side WiFi / RF anomaly and event lists (SSIDs, BSSIDs, locations). */
     fun clearWifiRfAnomalies() {
         try {

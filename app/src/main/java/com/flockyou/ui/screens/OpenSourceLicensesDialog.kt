@@ -35,6 +35,15 @@ private val BUNDLED_LICENSES = listOf(
     BundledLicense(
         title = "IBM Plex Sans and IBM Plex Mono: SIL Open Font License 1.1",
         assetPath = "licenses/IBM-Plex-OFL.txt"
+    ),
+    // Aircraft receiver USB driver (app/src/main/cpp/third_party, see NOTICE.md)
+    BundledLicense(
+        title = "librtlsdr (Osmocom rtl-sdr): GNU GPL version 2 or later",
+        assetPath = "licenses/librtlsdr-COPYING.txt"
+    ),
+    BundledLicense(
+        title = "libusb: GNU LGPL version 2.1 or later",
+        assetPath = "licenses/libusb-COPYING.txt"
     )
 )
 
@@ -48,7 +57,8 @@ private fun readAsset(context: Context, path: String): String =
 
 /**
  * Shows the app's own notices (NOTICE.md: GPL-3.0-or-later, the upstream MIT notice, libraries, fonts)
- * followed by the licences of components bundled in the APK (the IBM Plex fonts), with their full text.
+ * followed by the licences of components bundled in the APK (the IBM Plex fonts, librtlsdr and libusb),
+ * with their full text.
  * The text is read from assets off the main thread.
  */
 @Composable

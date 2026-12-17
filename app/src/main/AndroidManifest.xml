@@ -167,6 +167,12 @@
     <uses-feature android:name="android.hardware.camera.front" android:required="false" />
     <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
     <uses-feature android:name="android.hardware.camera.flash" android:required="false" />
+    <!-- USB host: Flipper Zero, ESP32 sniffer boards and the aircraft receiver's RTL-SDR stick
+         are optional peripherals; the app must stay installable on devices without host mode.
+         The RTL-SDR stick has no USB_DEVICE_ATTACHED intent filter on purpose: plugging it in
+         must not launch anything. The scanning service finds it (res/xml/adsb_device_filter.xml)
+         and asks for permission when the user taps "Allow USB access". -->
+    <uses-feature android:name="android.hardware.usb.host" android:required="false" />
 
     <!-- Android Auto is optional - app works without it -->
     <uses-feature android:name="android.hardware.type.automotive" android:required="false" />

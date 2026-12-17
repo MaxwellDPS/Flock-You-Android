@@ -17,6 +17,8 @@ import kotlinx.coroutines.launch
  * - MSG_UPDATE_EPHEMERAL_DETECTION / MSG_DELETE_EPHEMERAL_DETECTION: the in-memory detection
  *   list lives in the service process, so the UI cannot edit it directly.
  * - MSG_LEARN_DEVICE_SIGNATURE: learned signatures are matched in the service process.
+ * - MSG_ADSB_REQUEST_USB_PERMISSION: the aircraft receiver's USB stick is opened by the
+ *   service, so the permission dialog is asked for there (AdsbSubsystem.kt).
  */
 
 private const val TAG = "ScanningService"
@@ -30,6 +32,10 @@ internal fun ScanningService.handleDetectionIpcMessage(msg: Message): Boolean {
     return when (msg.what) {
         ScanningServiceIpc.MSG_CLEAR_WIFI_RF_ANOMALIES -> {
             clearWifiRfAnomalies()
+            true
+        }
+        ScanningServiceIpc.MSG_ADSB_REQUEST_USB_PERMISSION -> {
+            requestAdsbUsbPermission()
             true
         }
         ScanningServiceIpc.MSG_UPDATE_EPHEMERAL_DETECTION -> {
