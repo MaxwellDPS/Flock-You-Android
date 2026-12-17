@@ -57,6 +57,7 @@ fun MapScreen(
     val timeRange by viewModel.timeRange.collectAsStateWithLifecycle()
     // Quiet trackers (QuietTrackerPolicy): hidden markers and the "Show" row of the overlay
     val quietState by viewModel.quietState.collectAsStateWithLifecycle()
+    val emptyKind by viewModel.emptyKind.collectAsStateWithLifecycle()
     // Spoken map summary (marker / group counts), built off the main thread in the view model
     val mapDescription by viewModel.mapContentDescription.collectAsStateWithLifecycle()
     var mapView by remember { mutableStateOf<MapView?>(null) }
@@ -223,18 +224,16 @@ fun MapScreen(
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        val hasLocationData = summary.hasLocationData
         val filteredEmpty = summary.filteredCount == 0
         // Detections exist but the active filters match none of them. Keep the map on
         // screen and say why it is empty.
         val filtersHideEverything = filteredEmpty && summary.unfilteredCount > 0
 
-        // The known-camera layer needs the map even when there is no detection to show
-        val noLocationState = !hasLocationData && !filteredEmpty && !knownCamerasVisible &&
+        // Nothing can be placed on the map (every detection on it has a position, so an empty
+        // filtered list without hiding filters means none has one). The known-camera, drone and
+        // aircraft layers need the map even then. Which empty state: [MapViewModel.emptyKind].
+        val showEmptyState = filteredEmpty && !filtersHideEverything && !knownCamerasVisible &&
             !liveDrones.layerVisible && !aircraft.layerVisible // drone-map and aircraft-map wiring
-        val noDetectionsState = filteredEmpty && !filtersHideEverything && !knownCamerasVisible &&
-            !liveDrones.layerVisible && !aircraft.layerVisible // drone-map and aircraft-map wiring
-        val showEmptyState = noLocationState || noDetectionsState
 
         // The map is composed the first time there is something to show and then stays in
         // composition: an empty state is drawn over it instead of tearing it down.
@@ -310,8 +309,12 @@ fun MapScreen(
                     }
             ) {
                 MapEmptyState(
-                    hasDetections = noLocationState,
-                    onRequestPermissions = if (noLocationState) requestLocationPermissions else startScanning
+                    kind = emptyKind,
+                    onAction = when (emptyKind) {
+                        MapEmptyKind.LOCATION_NOT_SAVED -> viewModel::enableStoreLocation
+                        MapEmptyKind.NO_POSITIONS -> requestLocationPermissions
+                        MapEmptyKind.SCANNING, MapEmptyKind.NOT_SCANNING -> startScanning
+                    }
                 )
             }
         }

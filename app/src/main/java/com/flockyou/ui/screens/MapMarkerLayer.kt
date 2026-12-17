@@ -402,15 +402,50 @@ internal fun GpsStatusIndicator(
     }
 }
 
+/** Texts and button of one map empty state; [actionLabel] null = no button. */
+internal data class MapEmptyContent(
+    val title: String,
+    val body: String,
+    val actionLabel: String?
+)
+
+internal fun mapEmptyContent(kind: MapEmptyKind): MapEmptyContent = when (kind) {
+    MapEmptyKind.LOCATION_NOT_SAVED -> MapEmptyContent(
+        title = "Locations Are Not Saved",
+        body = "\"Store location with detections\" is off in Privacy settings, so detections " +
+            "have no position to show on the map. Switch it on to place new detections; " +
+            "the ones already found stay without a position.",
+        actionLabel = "Save Locations"
+    )
+    MapEmptyKind.NO_POSITIONS -> MapEmptyContent(
+        title = "No Location Data",
+        body = "Detections were found but none has a position. Allow location access and " +
+            "new detections will appear on the map once the phone has a fix.",
+        actionLabel = "Enable Location"
+    )
+    MapEmptyKind.SCANNING -> MapEmptyContent(
+        title = "No Detections Yet",
+        body = "Scanning. Surveillance devices will appear on the map when found.",
+        actionLabel = null
+    )
+    MapEmptyKind.NOT_SCANNING -> MapEmptyContent(
+        title = "No Detections Yet",
+        body = "Start scanning to detect surveillance devices. They will appear on the map when found.",
+        actionLabel = "Start Scanning"
+    )
+}
+
 /**
  * Empty state for the map screen
  */
 @Composable
 internal fun MapEmptyState(
-    hasDetections: Boolean,
-    onRequestPermissions: () -> Unit,
+    kind: MapEmptyKind,
+    onAction: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val content = mapEmptyContent(kind)
+    val noPosition = kind == MapEmptyKind.LOCATION_NOT_SAVED || kind == MapEmptyKind.NO_POSITIONS
     Box(
         modifier = modifier.fillMaxSize(),
         contentAlignment = Alignment.Center
@@ -425,7 +460,7 @@ internal fun MapEmptyState(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Icon(
-                    imageVector = if (hasDetections) Icons.Default.LocationOff else Icons.Default.Map,
+                    imageVector = if (noPosition) Icons.Default.LocationOff else Icons.Default.Map,
                     contentDescription = null,
                     modifier = Modifier.size(64.dp),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
@@ -434,10 +469,7 @@ internal fun MapEmptyState(
                 Spacer(modifier = Modifier.height(16.dp))
 
                 Text(
-                    text = if (hasDetections)
-                        "No Location Data"
-                    else
-                        "No Detections Yet",
+                    text = content.title,
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.semantics {
@@ -449,32 +481,24 @@ internal fun MapEmptyState(
                 Spacer(modifier = Modifier.height(8.dp))
 
                 Text(
-                    text = if (hasDetections)
-                        "Detections were found but none have location data. Enable GPS permission to see detections on the map."
-                    else
-                        "Start scanning to detect surveillance devices. They will appear on the map when found.",
+                    text = content.body,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(horizontal = 16.dp)
                 )
 
-                Spacer(modifier = Modifier.height(24.dp))
+                if (content.actionLabel != null) {
+                    Spacer(modifier = Modifier.height(24.dp))
 
-                Button(
-                    onClick = onRequestPermissions
-                ) {
-                    Icon(
-                        imageVector = if (hasDetections) Icons.Default.LocationOn else Icons.Default.PlayArrow,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = if (hasDetections)
-                            "Enable Location"
-                        else
-                            "Start Scanning"
-                    )
+                    Button(onClick = onAction) {
+                        Icon(
+                            imageVector = if (noPosition) Icons.Default.LocationOn else Icons.Default.PlayArrow,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(text = content.actionLabel)
+                    }
                 }
             }
         }
