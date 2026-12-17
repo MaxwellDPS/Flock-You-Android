@@ -80,10 +80,12 @@ data class CorrelatedThreat(
 /**
  * Types of correlation patterns that can be detected across domains.
  */
+// No severity multiplier: each rule sets combinedThreatLevel itself. The per-type multipliers
+// (1.3-2.5) that used to be declared here were never read anywhere, so nothing was ever
+// multiplied; applying them now would re-rate every correlation rule, so they were removed.
 enum class CorrelationType(
     val displayName: String,
-    val description: String,
-    val severityMultiplier: Float
+    val description: String
 ) {
     /**
      * Same device seen at 3+ distinct locations where the user has been.
@@ -92,8 +94,7 @@ enum class CorrelationType(
     FOLLOWING_PATTERN(
         displayName = "Following Pattern",
         description = "Same device detected at multiple locations you have visited. " +
-                "This is a strong indicator that a tracker is following you.",
-        severityMultiplier = 1.5f
+                "This is a strong indicator that a tracker is following you."
     ),
 
     /**
@@ -103,8 +104,7 @@ enum class CorrelationType(
     COORDINATED_SURVEILLANCE(
         displayName = "Coordinated Surveillance",
         description = "Multiple different surveillance technologies detected working together. " +
-                "This pattern suggests an organized surveillance operation.",
-        severityMultiplier = 2.0f
+                "This pattern suggests an organized surveillance operation."
     ),
 
     /**
@@ -116,8 +116,7 @@ enum class CorrelationType(
         displayName = "IMSI Catcher Combo",
         description = "Cell site simulator detected alongside GNSS interference. " +
                 "This is a classic pattern for StingRay/IMSI catcher deployment, " +
-                "where GPS is jammed to prevent location logging.",
-        severityMultiplier = 2.5f
+                "where GPS is jammed to prevent location logging."
     ),
 
     /**
@@ -127,8 +126,7 @@ enum class CorrelationType(
     TRACKER_NETWORK(
         displayName = "Tracker Network",
         description = "Multiple Bluetooth trackers detected with similar behavior patterns. " +
-                "This could indicate multiple trackers planted by the same person.",
-        severityMultiplier = 1.8f
+                "This could indicate multiple trackers planted by the same person."
     ),
 
     /**
@@ -138,8 +136,7 @@ enum class CorrelationType(
     TIMING_CORRELATION(
         displayName = "Timing Correlation",
         description = "Multiple surveillance devices activated at the same time. " +
-                "This synchronization suggests coordinated surveillance.",
-        severityMultiplier = 1.4f
+                "This synchronization suggests coordinated surveillance."
     ),
 
     /**
@@ -149,8 +146,7 @@ enum class CorrelationType(
     SPATIAL_CLUSTERING(
         displayName = "Spatial Clustering",
         description = "High concentration of surveillance devices in a small area. " +
-                "This location appears to be a surveillance hotspot.",
-        severityMultiplier = 1.3f
+                "This location appears to be a surveillance hotspot."
     ),
 
     /**
@@ -162,8 +158,7 @@ enum class CorrelationType(
     BROADBAND_JAMMING(
         displayName = "Jamming on Several Radios",
         description = "Jamming indicators on several unrelated radios at the same time. " +
-                "A tunnel or building explains one of them, not all; together they point to an interference source nearby.",
-        severityMultiplier = 2.0f
+                "A tunnel or building explains one of them, not all; together they point to an interference source nearby."
     )
 }
 

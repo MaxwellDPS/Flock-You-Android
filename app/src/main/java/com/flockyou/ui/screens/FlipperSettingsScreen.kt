@@ -379,6 +379,13 @@ private fun FapInstallationCard(
                     FeatureRow(icon = Icons.Default.Bluetooth, text = "BLE scanning")
                     FeatureRow(icon = Icons.Default.Sensors, text = "IR/NFC detection")
                     FeatureRow(icon = Icons.Default.Security, text = "WIPS intrusion detection")
+                    Text(
+                        text = "What a connected Flipper finds is stored under its own toggles in " +
+                            "Detection Settings > RF. The RF master switch there only starts the " +
+                            "phone's WiFi-derived analysis and is not needed for Flipper findings.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
 

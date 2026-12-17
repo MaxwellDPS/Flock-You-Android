@@ -67,6 +67,7 @@ size_t flock_protocol_serialize_wifi_result(
 // Sub-GHz Serialization
 // ============================================================================
 
+// Never sent by the firmware, and without a signal-type tail: see flock_protocol.h.
 size_t flock_protocol_serialize_subghz_result(
     const FlockSubGhzScanResult* result,
     uint8_t* buffer,
@@ -417,8 +418,9 @@ size_t flock_protocol_serialize_single_subghz(
 
     if (!detection || !buffer) return 0;
 
-    // Identity tail only when there is an identity (flag bit 0 = present)
-    bool with_identity = identity && (identity->flags & 0x01);
+    // Identity tail when any flag is set: an identity (flag bit 0 = present),
+    // or only the rolling-code flag of a frame with no stable part
+    bool with_identity = identity && identity->flags != 0;
 
     // Payload: timestamp(4) + freq_start(4) + freq_end(4) + count(1) + detection
     //          + signal-type tail (1 byte per detection, see flock_protocol.h)

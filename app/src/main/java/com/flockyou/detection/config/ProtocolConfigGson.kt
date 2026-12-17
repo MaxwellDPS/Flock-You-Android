@@ -38,7 +38,7 @@ internal class ProtocolConfigWrapperAdapter :
         json: JsonElement,
         typeOfT: Type,
         context: JsonDeserializationContext
-    ): ProtocolConfigWrapper {
+    ): ProtocolConfigWrapper? {
         if (!json.isJsonObject) throw JsonParseException("ProtocolConfigWrapper must be an object")
         val obj = json.asJsonObject
         val typeName = obj.get(FIELD_TYPE)?.takeIf { it.isJsonPrimitive }?.asString
@@ -48,6 +48,9 @@ internal class ProtocolConfigWrapperAdapter :
         } catch (e: IllegalArgumentException) {
             throw JsonParseException("Unknown protocol config type: $typeName")
         }
+        // Retired type (RfProtocolConfig was never read): an older file's entry loads as null
+        // and DetectionConfig.withoutRetiredProtocols() drops it
+        if (type == ProtocolConfigType.RF) return null
         val configJson = obj.get(FIELD_CONFIG)
         val config: ProtocolConfig? = if (configJson != null && configJson.isJsonObject) {
             context.deserialize(configJson, concreteClass(type))
@@ -64,7 +67,7 @@ internal class ProtocolConfigWrapperAdapter :
         ProtocolConfigType.SATELLITE -> SatelliteProtocolConfig::class.java
         ProtocolConfigType.ULTRASONIC -> UltrasonicProtocolConfig::class.java
         ProtocolConfigType.GNSS -> GnssProtocolConfig::class.java
-        ProtocolConfigType.RF -> RfProtocolConfig::class.java
+        ProtocolConfigType.RF -> error("RF protocol config is retired")
     }
 
     private fun defaultFor(type: ProtocolConfigType): ProtocolConfig = when (type) {
@@ -74,13 +77,23 @@ internal class ProtocolConfigWrapperAdapter :
         ProtocolConfigType.SATELLITE -> SatelliteProtocolConfig()
         ProtocolConfigType.ULTRASONIC -> UltrasonicProtocolConfig()
         ProtocolConfigType.GNSS -> GnssProtocolConfig()
-        ProtocolConfigType.RF -> RfProtocolConfig()
+        ProtocolConfigType.RF -> error("RF protocol config is retired")
     }
 
     private companion object {
         const val FIELD_TYPE = "type"
         const val FIELD_CONFIG = "config"
     }
+}
+
+/**
+ * Drop protocol entries that loaded as null (a retired type such as RF from an older saved or
+ * exported file), so nothing downstream sees a null wrapper behind a non-null type.
+ */
+internal fun DetectionConfig.withoutRetiredProtocols(): DetectionConfig {
+    @Suppress("USELESS_CAST")
+    val kept = protocolConfigs.filter { (_, wrapper) -> (wrapper as ProtocolConfigWrapper?) != null }
+    return if (kept.size == protocolConfigs.size) this else copy(protocolConfigs = kept)
 }
 
 /** Register the polymorphic [ProtocolConfigWrapper] adapter on a Gson builder. */

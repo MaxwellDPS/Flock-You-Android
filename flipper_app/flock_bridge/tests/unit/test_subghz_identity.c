@@ -90,6 +90,20 @@ int main(void) {
     CHECK((a.flags & SUBGHZ_IDENTITY_FLAG_PRESENT) && (a.flags & SUBGHZ_IDENTITY_FLAG_WEAK),
           "short sensor ID is an identity, marked weak");
 
+    // Strength is the value's, not its printed width: a zero-padded 8-bit ID
+    // stays weak, and 17 significant bits (0x10000 and up) are strong
+    a = id_of("Acurite-Tower", "Acurite-Tower\nId:0000003F\nCh:1\n", SubGhzIdentityCodeUnknown);
+    CHECK((a.flags & SUBGHZ_IDENTITY_FLAG_PRESENT) && (a.flags & SUBGHZ_IDENTITY_FLAG_WEAK),
+          "zero-padded short ID is still weak");
+    a = id_of("X", "X\nId:0x0000FFFF\n", SubGhzIdentityCodeStatic);
+    CHECK(a.flags & SUBGHZ_IDENTITY_FLAG_WEAK, "16 significant bits are weak");
+    a = id_of("X", "X\nId:0x00010000\n", SubGhzIdentityCodeStatic);
+    CHECK((a.flags & SUBGHZ_IDENTITY_FLAG_PRESENT) && !(a.flags & SUBGHZ_IDENTITY_FLAG_WEAK),
+          "17 significant bits are strong");
+    a = id_of("X", "X\nFix:0x00000ABC\n", SubGhzIdentityCodeRolling);
+    CHECK((a.flags & SUBGHZ_IDENTITY_FLAG_FIX) && (a.flags & SUBGHZ_IDENTITY_FLAG_WEAK),
+          "zero-padded short fixed part is weak");
+
     // Leading zeros do not make two identities
     a = id_of("X", "X\nId:0000ABCDE\n", SubGhzIdentityCodeStatic);
     b = id_of("X", "X\nId:abcde\n", SubGhzIdentityCodeStatic);

@@ -53,6 +53,29 @@ class SubGhzFirmwareParityTest {
     }
 
     @Test
+    fun `hop timing is the firmware's`() {
+        // The dwell the app configures (flock_bridge.c), not the scheduler default it replaces
+        val app = firmwareFile("flock_bridge.c")
+        val dwell = Regex("\\.subghz_hop_interval_ms\\s*=\\s*(\\d+)").find(app)
+        assertEquals(SubGhzHopTiming.DWELL_MS, checkNotNull(dwell) { "subghz_hop_interval_ms not set" }.groupValues[1].toLong())
+
+        val sched = firmwareFile("scanners/scheduler/sched_internal.h")
+        assertEquals(SubGhzHopTiming.MAX_HOP_DEFER_MS, define(sched, "SUBGHZ_MAX_HOP_DEFER_MS").toLong())
+
+        val table = firmwareFile("scanners/scheduler/detection_scheduler.h")
+        val body = checkNotNull(Regex("SUBGHZ_FREQUENCIES\\[\\]\\s*=\\s*\\{([^}]*)\\}").find(table)) { "hop table not found" }
+            .groupValues[1]
+        val frequencies = body.lineSequence().map { it.substringBefore("//").trim().trimEnd(',') }
+            .filter { it.isNotEmpty() }.toList()
+        assertEquals(SubGhzHopTiming.FREQUENCY_COUNT, frequencies.size)
+
+        assertEquals(SubGhzHopTiming.PRESET_COUNT, parseEnum("SubGhzPresetType").getValue("SubGhzPresetTypeCount"))
+
+        // The floor rule's freshness window covers two worst-case rotations
+        assertTrue(SubGhzFloorConfig().freshMs >= 2 * SubGhzHopTiming.WORST_ROTATION_MS)
+    }
+
+    @Test
     fun `protocol ids are the firmware's`() {
         val firmware = parseEnum("SubGhzProtocolId").mapKeys { it.key.removePrefix("SubGhzProto") }
         assertTrue("firmware enum parsed", firmware.size >= 19)
@@ -72,6 +95,21 @@ class SubGhzFirmwareParityTest {
         assertEquals("KeeLoq", SubGhzProtocols.getName(firmware.getValue("SubGhzProtoKeeloq")))
         assertEquals("Princeton", SubGhzProtocols.getName(firmware.getValue("SubGhzProtoPrinceton")))
         assertEquals("CAME", SubGhzProtocols.getName(firmware.getValue("SubGhzProtoCame")))
+    }
+
+    @Test
+    fun `rolling-code table is the firmware's`() {
+        // The numbered protocols the firmware treats as rolling (identity_code_kind in
+        // subghz_decoder.c); the app falls back on its table when the firmware sends no flag
+        val decoder = firmwareFile("scanners/subghz/subghz_decoder.c")
+        val start = decoder.indexOf("static bool identity_code_kind(")
+        assertTrue("identity_code_kind found", start >= 0)
+        val body = decoder.substring(start, decoder.indexOf("default:", start))
+        val firmware = Regex("case\\s+SubGhzProto(\\w+)\\s*:").findAll(body)
+            .map { checkNotNull(SubGhzProtocols.FIRMWARE_IDS[it.groupValues[1]]) { "unknown ${it.groupValues[1]}" } }
+            .toSet()
+        assertTrue("firmware rolling list parsed", firmware.size >= 5)
+        assertEquals(firmware, SubGhzProtocols.ROLLING_CODE)
     }
 
     @Test

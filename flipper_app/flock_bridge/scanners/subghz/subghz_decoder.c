@@ -523,6 +523,11 @@ void subghz_decoder_receiver_callback(
                 name, furi_string_get_cstr(protocol_data), code_kind, &computed)) {
             identity.flags = computed.flags;
             identity.hash = computed.hash;
+        } else if (code_kind == SubGhzIdentityCodeRolling) {
+            // No stable part to hash, but the phone still needs to know the
+            // code rolls: a repeated rolling code is a replay, a repeated
+            // fixed code is normal use. Flag only, no PRESENT bit, hash 0.
+            identity.flags = SUBGHZ_IDENTITY_FLAG_ROLLING;
         }
     }
 

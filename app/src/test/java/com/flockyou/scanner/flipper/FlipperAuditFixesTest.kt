@@ -5,6 +5,7 @@ import com.flockyou.data.model.SignalStrength
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.nio.ByteBuffer
@@ -148,15 +149,16 @@ class FlipperAuditFixesTest {
     fun `scan interval defaults have one source`() {
         val defaults = FlipperSettings()
         assertEquals(FlipperSettings.DEFAULT_WIFI_SCAN_INTERVAL_SECONDS, defaults.wifiScanIntervalSeconds)
-        assertEquals(FlipperSettings.DEFAULT_SUBGHZ_SCAN_INTERVAL_SECONDS, defaults.subGhzScanIntervalSeconds)
         assertEquals(FlipperSettings.DEFAULT_BLE_SCAN_INTERVAL_SECONDS, defaults.bleScanIntervalSeconds)
         val status = ScanSchedulerStatus()
         assertEquals(defaults.wifiScanIntervalSeconds, status.wifiScanIntervalSeconds)
-        assertEquals(defaults.subGhzScanIntervalSeconds, status.subGhzScanIntervalSeconds)
         assertEquals(defaults.bleScanIntervalSeconds, status.bleScanIntervalSeconds)
         // What an install with nothing stored has always been given
-        assertEquals(listOf(20, 10, 15), listOf(
-            defaults.wifiScanIntervalSeconds, defaults.subGhzScanIntervalSeconds, defaults.bleScanIntervalSeconds
-        ))
+        assertEquals(listOf(20, 15), listOf(defaults.wifiScanIntervalSeconds, defaults.bleScanIntervalSeconds))
+        // Sub-GHz has no interval: the firmware hops continuously, and the loop says so
+        val subGhz = com.flockyou.ui.screens.flipperScanLoops(status).single { it.type == FlipperScanType.SUB_GHZ }
+        assertTrue(subGhz.continuous)
+        assertNull(subGhz.intervalSeconds)
+        assertFalse(subGhz.onDemand)
     }
 }

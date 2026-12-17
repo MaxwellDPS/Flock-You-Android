@@ -130,7 +130,8 @@ enum class ProtectionPreset(
     fun getEnabledRfPatterns(): Set<RfPattern> = when (this) {
         ESSENTIAL -> setOf(
             RfPattern.JAMMER,           // Critical: RF jammer detection
-            RfPattern.DRONE             // Critical: Surveillance drone detection
+            RfPattern.DRONE,            // Critical: Surveillance drone detection
+            RfPattern.SUBGHZ_REPLAY     // Attack evidence: a captured remote code replayed
         )
         BALANCED -> RfPattern.values().filter { it.defaultEnabled }.toSet()
         PARANOID -> RfPattern.values().toSet()
@@ -283,8 +284,7 @@ enum class ProtectionPreset(
         val default = RfThresholds()
         return RfThresholds(
             hiddenNetworkThreshold = (default.hiddenNetworkThreshold * multiplier).toInt().coerceAtLeast(1),
-            jammerDetectionThreshold = (default.jammerDetectionThreshold * multiplier).toInt().coerceAtLeast(5),
-            subGhzFrequencies = default.subGhzFrequencies // Keep same
+            jammerDetectionThreshold = (default.jammerDetectionThreshold * multiplier).toInt().coerceAtLeast(5)
         )
     }
 
@@ -329,16 +329,6 @@ enum class ProtectionPreset(
         CUSTOM -> false     // Default
     }
 
-    /**
-     * Returns whether hidden network RF anomaly detection should be enabled for this preset.
-     */
-    fun getEnableHiddenNetworkRfAnomaly(): Boolean = when (this) {
-        ESSENTIAL -> false  // High false positive rate
-        BALANCED -> false   // High false positive rate
-        PARANOID -> true    // Enable everything
-        CUSTOM -> false     // Default
-    }
-
     companion object {
         /**
          * Determines which preset best matches the given settings.
@@ -365,8 +355,7 @@ enum class ProtectionPreset(
                     settings.enabledWifiPatterns == preset.getEnabledWifiPatterns() &&
                     settings.enabledGnssPatterns == preset.getEnabledGnssPatterns() &&
                     settings.enabledRfPatterns == preset.getEnabledRfPatterns() &&
-                    settings.enabledUltrasonicPatterns == preset.getEnabledUltrasonicPatterns() &&
-                    settings.enableHiddenNetworkRfAnomaly == preset.getEnableHiddenNetworkRfAnomaly()
+                    settings.enabledUltrasonicPatterns == preset.getEnabledUltrasonicPatterns()
         }
     }
 }

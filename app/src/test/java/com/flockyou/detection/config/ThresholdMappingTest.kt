@@ -58,7 +58,6 @@ class ThresholdMappingTest {
         assertEquals(25, e.jammerSignalDropDb)
         assertEquals(15, e.hiddenNetworkMinCount)
         assertEquals(5, e.hiddenNetworkBurstCount)
-        assertEquals(listOf(315, 433, 868, 915), e.subGhzFrequenciesMhz)
     }
 
     @Test
@@ -135,16 +134,6 @@ class ThresholdMappingTest {
         assertEquals(16, e.jammerSignalDropDb)
         assertEquals(30, e.hiddenNetworkMinCount)
         assertEquals(10, e.hiddenNetworkBurstCount)
-    }
-
-    @Test
-    fun `sub-GHz list is parsed and junk is dropped`() {
-        assertEquals(listOf(315, 433, 868), ThresholdMapping.parseSubGhzFrequencies(" 315, 433.92 ;868,abc,,0,315"))
-        // An unusable list falls back to the defaults instead of monitoring nothing
-        assertEquals(
-            listOf(315, 433, 868, 915),
-            ThresholdMapping.rf(RfThresholds(subGhzFrequencies = "nope")).subGhzFrequenciesMhz
-        )
     }
 
     @Test

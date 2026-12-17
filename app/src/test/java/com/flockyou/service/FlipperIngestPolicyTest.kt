@@ -60,12 +60,14 @@ class FlipperIngestPolicyTest {
     fun `each Flipper RF detection follows its own toggle`() {
         assertEquals(RfPattern.JAMMER, DetectionSettingsGate.patternFor(jamming))
         assertEquals(RfPattern.SUBGHZ_SIGNAL, DetectionSettingsGate.patternFor(remote))
-        assertEquals(RfPattern.SUBGHZ_SIGNAL, DetectionSettingsGate.patternFor(replay))
+        assertEquals(RfPattern.SUBGHZ_REPLAY, DetectionSettingsGate.patternFor(replay))
         assertEquals(RfPattern.HIDDEN_TRANSMITTER, DetectionSettingsGate.patternFor(infrared))
 
         val noSignals = without(RfPattern.SUBGHZ_SIGNAL)
         assertFalse(DetectionSettingsGate.allows(remote, noSignals))
-        assertFalse(DetectionSettingsGate.allows(replay, noSignals))
+        // Replay is attack evidence with its own toggle: turning off ordinary signals keeps it
+        assertTrue(DetectionSettingsGate.allows(replay, noSignals))
+        assertFalse(DetectionSettingsGate.allows(replay, without(RfPattern.SUBGHZ_REPLAY)))
         // Jamming is not an ordinary signal: it has its own toggle
         assertTrue(DetectionSettingsGate.allows(jamming, noSignals))
         assertFalse(DetectionSettingsGate.allows(jamming, without(RfPattern.JAMMER)))
@@ -74,13 +76,29 @@ class FlipperIngestPolicyTest {
     }
 
     @Test
-    fun `sub-GHz toggle is on by default and jamming passes in every preset`() {
+    fun `sub-GHz toggle is on by default and jamming and replay pass in every preset`() {
         assertTrue(RfPattern.SUBGHZ_SIGNAL.defaultEnabled)
+        assertTrue(RfPattern.SUBGHZ_REPLAY.defaultEnabled)
         assertTrue(DetectionSettingsGate.allows(remote, DetectionSettings()))
         ProtectionPreset.values().forEach { preset ->
             val settings = DetectionSettings().copy(enabledRfPatterns = preset.getEnabledRfPatterns())
             assertTrue(preset.name, DetectionSettingsGate.allows(jamming, settings))
+            // ESSENTIAL leaves SUBGHZ_SIGNAL out; replay must still pass there
+            assertTrue(preset.name, DetectionSettingsGate.allows(replay, settings))
         }
+    }
+
+    @Test
+    fun `the RF master switch does not silence Flipper findings`() {
+        // enableRfDetection governs the phone's WiFi-derived analysis only (default off)
+        val off = DetectionSettings(enableRfDetection = false)
+        listOf(jamming, remote, replay, infrared).forEach {
+            assertTrue(it.detectionMethod.name, DetectionSettingsGate.allows(it, off))
+        }
+        // Tyre-sensor following too: its toggle alone decides
+        val tpmsOn = off.copy(enabledRfPatterns = off.enabledRfPatterns + RfPattern.TPMS_FOLLOWING)
+        assertTrue(com.flockyou.detection.tpms.tpmsFollowingEnabled(tpmsOn))
+        assertFalse(com.flockyou.detection.tpms.tpmsFollowingEnabled(tpmsOn.copy(enabledRfPatterns = tpmsOn.enabledRfPatterns - RfPattern.TPMS_FOLLOWING)))
     }
 
     @Test
@@ -148,6 +166,8 @@ class FlipperIngestPolicyTest {
         // Not scanning, failed, no answer: the detection is still kept, by the local path
         assertEquals(FlipperIngestRoute.LOCAL, flipperIngestRoute(reply(FlipperIngestWire.STATUS_NOT_SCANNING)))
         assertEquals(FlipperIngestRoute.LOCAL, flipperIngestRoute(reply(FlipperIngestWire.STATUS_FAILED)))
+        // Refused as past its deadline: the service never processes it, so it is stored here
+        assertEquals(FlipperIngestRoute.LOCAL, flipperIngestRoute(reply(FlipperIngestWire.STATUS_EXPIRED)))
         assertEquals(FlipperIngestRoute.LOCAL, flipperIngestRoute(null))
     }
 
@@ -156,9 +176,10 @@ class FlipperIngestPolicyTest {
         assertNull(prepareLocalFlipperDetection(remote, without(RfPattern.SUBGHZ_SIGNAL)))
         val kept = prepareLocalFlipperDetection(jamming, without(RfPattern.SUBGHZ_SIGNAL))
         assertNotNull(kept)
-        assertEquals(ThreatLevel.HIGH, kept!!.threatLevel)
-        // HIGH band (ThreatScoring.reconcile); the adapter leaves the score at its default
-        assertTrue("score ${kept.threatScore}", kept.threatScore in 70..89)
+        // A single held carrier with no episode context starts at MEDIUM (HeldCarrierLadder)
+        assertEquals(ThreatLevel.MEDIUM, kept!!.threatLevel)
+        // MEDIUM band (ThreatScoring.reconcile); the adapter leaves the score at its default
+        assertTrue("score ${kept.threatScore}", kept.threatScore in 50..69)
     }
 
     // ---- Link held by the scanning service ----

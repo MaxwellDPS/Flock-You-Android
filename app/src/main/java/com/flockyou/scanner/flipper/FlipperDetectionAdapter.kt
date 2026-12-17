@@ -177,9 +177,11 @@ class FlipperDetectionAdapter {
         detection: FlipperSubGhzDetection,
         timestamp: Long,
         latitude: Double?,
-        longitude: Double?
+        longitude: Double?,
+        /** The episode of a jamming report ([HeldCarrierEpisodeTracker]); null for other records. */
+        heldCarrier: HeldCarrierEpisode? = null
     ): Detection {
-        val assessment = FlipperSubGhzClassifier.assess(detection)
+        val assessment = FlipperSubGhzClassifier.assess(detection, heldCarrier)
 
         // Only what was measured goes into the raw data: the firmware never measures a
         // bandwidth, and a duration only for a held carrier (0 = not measured).

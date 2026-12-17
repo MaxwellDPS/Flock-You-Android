@@ -199,4 +199,31 @@ class BroadbandJammingRuleTest {
         val b = BroadbandJammingRule.correlate(listOf(flipperFloor(t0 + minute), gnssJam(t0 + minute))).single()
         assertEquals(a.id, b.id)
     }
+
+    /** A held-carrier row as the Flipper adapter builds it, for an episode with [reports] on [frequencies]. */
+    private fun heldCarrier(at: Long, reports: Int, frequencies: Set<Long>, spanMs: Long): Detection {
+        val episode = com.flockyou.scanner.flipper.HeldCarrierEpisode(at - spanMs, reports, frequencies, spanMs)
+        val record = com.flockyou.scanner.flipper.FlipperSubGhzDetection(
+            frequencies.first(), -40, com.flockyou.scanner.flipper.SubGhzModulation.UNKNOWN, 1100, 0L, 0, "JAMMING",
+            com.flockyou.scanner.flipper.SubGhzSignalType.JAMMING
+        )
+        return com.flockyou.scanner.flipper.FlipperDetectionAdapter().subGhzDetectionToDetection(record, at, null, null, episode)
+    }
+
+    @Test
+    fun `one held carrier on one frequency is not a jammed band until it is HIGH`() {
+        val single = heldCarrier(t0, reports = 1, frequencies = setOf(433_920_000L), spanMs = 0L)
+        assertEquals(ThreatLevel.MEDIUM, single.threatLevel)
+        assertNull(BroadbandJammingRule.bandOf(single))
+        assertNull(BroadbandJammingRule.evaluate(listOf(single, gnssJam(t0))))
+
+        val spread = heldCarrier(t0, reports = 3, frequencies = setOf(315_000_000L, 433_920_000L, 868_350_000L), spanMs = 5_000L)
+        assertEquals(ThreatLevel.HIGH, spread.threatLevel)
+        assertEquals(BroadbandJammingRule.Band.SUB_GHZ, BroadbandJammingRule.bandOf(spread))
+        assertEquals(2, BroadbandJammingRule.evaluate(listOf(spread, gnssJam(t0)))!!.bands.size)
+
+        // The start-up floor report (LOW, no baseline) is not band evidence; the rise-based one is
+        assertNull(BroadbandJammingRule.bandOf(flipperFloor(t0, SubGhzFloorVerdict.Step.UNLEARNT)))
+        assertEquals(BroadbandJammingRule.Band.SUB_GHZ, BroadbandJammingRule.bandOf(flipperFloor(t0)))
+    }
 }

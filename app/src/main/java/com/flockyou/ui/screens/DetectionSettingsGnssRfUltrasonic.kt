@@ -188,6 +188,7 @@ private val RF_GROUPS = patternGroups(
     ),
     "Flipper Zero receivers" to listOf(
         RfPattern.SUBGHZ_SIGNAL,
+        RfPattern.SUBGHZ_REPLAY,
         RfPattern.SUBGHZ_FOLLOWING,
         RfPattern.TPMS_FOLLOWING,
         RfPattern.HIDDEN_TRANSMITTER
@@ -224,11 +225,11 @@ internal fun RfSettingsContent(
     }
     SensorSettingsList(
         showMasterSwitch = showMasterSwitch,
-        // What the switch starts: the WiFi-scan analyser and the tyre-sensor watch. Flipper
-        // sub-GHz and infrared results follow their own toggles below and the Flipper's
-        // scan switches, whether or not this is on.
+        // What the switch starts: the WiFi-scan analyser only. Flipper Zero results (sub-GHz,
+        // replays, jamming, tyre sensors, infrared) follow their own toggles below and the
+        // Flipper's scan switches, whether or not this is on (DetectionSettingsGate.allows).
         masterTitle = "RF Analysis (WiFi-derived)",
-        masterDescription = "Infers jamming, drone WiFi and camera clusters from WiFi scans, and watches tyre-sensor IDs from a Flipper Zero. The phone measures no radio spectrum itself",
+        masterDescription = "Infers jamming, drone WiFi and camera clusters from the phone's WiFi scans. The phone measures no radio spectrum itself. Flipper Zero findings do not need this switch: they follow their own toggles below while a Flipper is connected",
         masterIcon = Icons.Default.Radio,
         sensorEnabled = settings.enableRfDetection,
         onToggleGlobal = onToggleGlobal,
@@ -273,19 +274,20 @@ private fun RfThresholdsContent(
     )
 
     ThresholdSlider(
-        label = "WiFi Signal Drop (jamming)",
+        label = "WiFi Signal Drop (one jamming check)",
         value = jammerDetection,
         valueRange = 10f..60f,
-        unit = "dB",
-        description = "How far nearby WiFi networks must weaken together to count as a jamming indicator",
+        unit = "",
+        // What the slider moves (ThresholdMapping.rf, JammerRule.looksLikeJamming): only the
+        // average-signal check, and the drop is the value minus 5 dB
+        description = "Once nearby WiFi networks have fallen to a third, a scan counts as a jamming reading if strong steady networks vanished, if none are left, or if the average signal of those left fell by this value minus 5 dB (default 30 = 25 dB). Only that last check moves with the slider",
         onValueChange = { jammerDetection = it },
         onValueChangeFinished = { onUpdateJammerDetectionThreshold(jammerDetection.toInt()) },
         defaultValue = RF_DEFAULTS.jammerDetectionThreshold.toFloat()
     )
 
-    // No sub-GHz frequency list: the RF analyser never read it (the Flipper decides
-    // which frequencies are scanned), so the stored value reached nothing. It is still
-    // listed in Technical details (raw thresholds) in advanced mode.
+    // No sub-GHz frequency list: nothing read it (the Flipper firmware has its own hop list),
+    // so the setting was removed.
 }
 
 // ==================== Ultrasonic Settings ====================

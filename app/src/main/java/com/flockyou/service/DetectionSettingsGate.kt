@@ -32,7 +32,15 @@ object DetectionSettingsGate {
     /** Prefix put in matchedPatterns by detections from user custom rules. */
     const val CUSTOM_RULE_MARKER = "[CUSTOM_RULE]"
 
-    /** True when [detection] may be stored, alerted and broadcast. */
+    /**
+     * True when [detection] may be stored, alerted and broadcast.
+     *
+     * The RF master switch (DetectionSettings.enableRfDetection) is not checked here on
+     * purpose. It governs the phone-side RF inference from WiFi scans (RfSignalAnalyzer), which
+     * only runs while it is on, so nothing of it reaches this gate otherwise. Findings made from
+     * a Flipper Zero's receivers (sub-GHz signals, replays, jamming, TPMS, infrared) are opted
+     * into by attaching the Flipper and are governed by their own pattern toggles alone.
+     */
     fun allows(
         detection: Detection,
         settings: DetectionSettings,
@@ -153,8 +161,9 @@ object DetectionSettingsGate {
         DetectionMethod.RF_DRONE -> RfPattern.DRONE
         DetectionMethod.RF_SURVEILLANCE_AREA -> RfPattern.SURVEILLANCE_AREA
         // Flipper sub-GHz (RF_SPECTRUM_ANOMALY is what these were stored as before)
-        DetectionMethod.RF_SUBGHZ_SIGNAL, DetectionMethod.RF_SUBGHZ_REPLAY,
-        DetectionMethod.RF_SPECTRUM_ANOMALY -> RfPattern.SUBGHZ_SIGNAL
+        DetectionMethod.RF_SUBGHZ_SIGNAL, DetectionMethod.RF_SPECTRUM_ANOMALY -> RfPattern.SUBGHZ_SIGNAL
+        // Replay is attack evidence: its own switch, in every preset
+        DetectionMethod.RF_SUBGHZ_REPLAY -> RfPattern.SUBGHZ_REPLAY
         DetectionMethod.RF_INTERFERENCE -> RfPattern.INTERFERENCE
         DetectionMethod.RF_UNUSUAL_ACTIVITY -> RfPattern.HIDDEN_NETWORK
         // Flipper infrared (RF_HIDDEN_TRANSMITTER is what these were stored as before)

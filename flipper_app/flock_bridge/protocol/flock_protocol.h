@@ -638,6 +638,14 @@ size_t flock_protocol_serialize_wifi_result(
 /**
  * Serialize a Sub-GHz scan result into a buffer.
  * Returns the number of bytes written, or 0 on error.
+ *
+ * Not used by the firmware: every detection is sent as a single-record frame
+ * by flock_protocol_serialize_single_subghz() (handlers/detection_callbacks.c),
+ * which carries the signal-type and identity tails. FlockSubGhzScanResult has
+ * no per-record signal type, so this frame has no signal-type tail and the
+ * phone reads its records as type unknown. Kept for the host tests and the
+ * golden frames (app/src/test/resources/flipper/subghz_golden_frames.txt).
+ * Give the struct a type per record and write the tail before sending it.
  */
 size_t flock_protocol_serialize_subghz_result(
     const FlockSubGhzScanResult* result,
@@ -806,13 +814,17 @@ bool flock_protocol_parse_tpms_listen_window_data(
  */
 #define FLOCK_SUBGHZ_SIGNAL_TYPE_TAIL 1
 /*
- * Identity tail: when `identity` is given and has an identity, the type tail
- * is followed by
+ * Identity tail: when `identity` is given and has any flag set, the type
+ * tail is followed by
  *   [tail_version u8 = 1][flags u8][hash u64 LE]             (10 bytes)
  * for the single record. It is shorter than a record, so a reader that
  * predates it still counts one record and never reads it; a reader that knows
  * it treats a payload without it (or with another version) as "no identity".
- * Without an identity the frame is byte-identical to the one before the tail
+ * flags without SUBGHZ_IDENTITY_FLAG_PRESENT (hash 0) carry only the code
+ * kind: SUBGHZ_IDENTITY_FLAG_ROLLING for a rolling-code frame with no stable
+ * part to hash (e.g. a dynamic decoder that prints no serial or Fix field),
+ * so the phone can rate a repeated code of it. Readers ignore the hash then.
+ * With no flag at all the frame is byte-identical to the one before the tail
  * existed.
  */
 #define FLOCK_SUBGHZ_IDENTITY_TAIL_VERSION 1

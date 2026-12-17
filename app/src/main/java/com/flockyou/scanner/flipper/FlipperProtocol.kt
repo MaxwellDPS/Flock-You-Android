@@ -559,8 +559,13 @@ object FlipperProtocol {
             ) {
                 val flags = buffer.get(tailStart + 1).toInt() and 0xFF
                 val hash = buffer.getLong(tailStart + 2)
+                // The rolling flag also comes alone (no PRESENT bit, hash 0): a rolling-code
+                // frame with nothing stable to hash
+                val rolling = flags and SubGhzIdentity.FLAG_ROLLING != 0
                 if (flags and SubGhzIdentity.FLAG_PRESENT != 0 && hash != 0L) {
-                    detections[0] = detections[0].copy(identity = SubGhzIdentity(hash, flags))
+                    detections[0] = detections[0].copy(identity = SubGhzIdentity(hash, flags), firmwareRollingCode = rolling)
+                } else if (rolling) {
+                    detections[0] = detections[0].copy(firmwareRollingCode = true)
                 }
             }
         }
