@@ -237,6 +237,11 @@ internal class WifiPlaceMemory(
     fun positions(bssid: String): List<Pair<Double, Double>> =
         places[bssid]?.map { it.latitude to it.longitude }.orEmpty()
 
+    /** The places of [bssid] with the time span it was heard at each (vehicle mobility evidence). */
+    @Synchronized
+    fun visits(bssid: String): List<VehicleWifiRules.PlaceVisit> =
+        places[bssid]?.map { VehicleWifiRules.PlaceVisit(it.latitude, it.longitude, it.firstSeen, it.lastSeen) }.orEmpty()
+
     /**
      * The places of [bssid] as sightings older than [before], oldest first: the first and the
      * last sighting at each place. Sightings from [before] on are held in full by the caller

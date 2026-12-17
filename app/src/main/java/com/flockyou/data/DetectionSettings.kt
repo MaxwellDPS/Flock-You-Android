@@ -115,11 +115,11 @@ enum class BlePattern(val displayName: String, val description: String, val defa
  */
 enum class WifiPattern(val displayName: String, val description: String, val defaultEnabled: Boolean = true) {
     POLICE_HOTSPOT("Police Mobile Hotspot", "Law enforcement mobile hotspot SSIDs", true),
-    SURVEILLANCE_VAN("Surveillance Van", "Known surveillance vehicle WiFi patterns", true),
+    SURVEILLANCE_VAN("Surveillance Van", "Fleet and vehicle router names; rated higher when the router moves with you, turns up at several of your places or pulls up while you stay put", true),
     STINGRAY_WIFI("StingRay WiFi", "Cell site simulator WiFi signatures", true),
     BODY_CAM_WIFI("Body Camera WiFi", "Body-worn camera WiFi hotspots", true),
     DRONE_WIFI("Drone WiFi", "Police/surveillance drone WiFi patterns", true),
-    JOINED_NETWORK_MITM("Joined Network Interception", "Gateway, DNS, captive-portal, proxy and security changes on the WiFi network you are connected to", true),
+    JOINED_NETWORK_MITM("Joined Network Interception", "Gateway, DNS, captive-portal, proxy, security and access-point hardware changes on the WiFi network you are connected to", true),
     DRONE_REMOTE_ID("Drone Remote ID (WiFi beacon)", "Drones broadcasting ASTM F3411 Remote ID in WiFi beacons (Android 11+): shows drone and operator position", true),
     DRONE_APPROACH("Drone Approaching (WiFi Remote ID)", "Alert when a Remote ID drone flies a closing course towards your position. Needs this phone's location; WiFi positions arrive too rarely for this on builds without system privileges", true),
     DRONE_CIRCLING("Drone Circling (WiFi Remote ID)", "Alert when a Remote ID drone orbits your position. Needs this phone's location; WiFi positions arrive too rarely for this on builds without system privileges", true),
@@ -128,10 +128,10 @@ enum class WifiPattern(val displayName: String, val description: String, val def
     CHANNEL_RESERVATION_FLOOD("Long Channel Reservations (RTS/CTS)", "Many RTS/CTS frames that each reserve a WiFi channel for close to the maximum time; at flood rate nothing else can transmit. Needs raw-frame capture (monitor mode)", true),
     PROBE_REQUEST_MATCH("Devices Looking for Surveillance Networks", "A nearby device asks by name for a network matching a police, forensics or camera signature: it has used such a network before. Needs raw-frame capture (monitor mode). Other devices' probe requests are not stored", true),
     EVIL_TWIN("Evil Twin Access Point", "One network name from access points that do not belong together: an open copy of a protected network, an access point that appeared later, a copied address", true),
-    DEAUTH_DISCONNECT("Deauthentication and Forced Disconnects", "This phone's WiFi link dropping repeatedly at good signal; with raw-frame capture (monitor mode) also deauthentication frame floods", true),
+    DEAUTH_DISCONNECT("Deauthentication and Forced Disconnects", "This phone's WiFi link dropping repeatedly at good signal, or dropping and coming back on another access point or with weaker security; with raw-frame capture (monitor mode) also deauthentication frame floods", true),
     KARMA_ATTACK("Karma Access Point", "An access point that answers requests for any network name. Needs raw-frame capture (monitor mode)", true),
     FOLLOWING_NETWORK("Network Following You", "The same access point heard at places far apart, on one trip or on different days. Needs this phone's location", true),
-    HIDDEN_CAMERA_WIFI("Hidden Camera WiFi", "Access points with a camera maker's address or a camera-style name", true),
+    HIDDEN_CAMERA_WIFI("Hidden Camera WiFi", "Access points with a camera maker's address or a camera-style name, or that describe themselves as a camera (Android 11+)", true),
     // Name kept (stored in settings); it now gates the open-network finding
     GENERIC_SUSPECT("Strong Open Network", "An unencrypted network first seen at very strong signal (a few metres away). Low priority, no notification", true)
 }

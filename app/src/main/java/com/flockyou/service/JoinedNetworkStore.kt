@@ -10,7 +10,11 @@ import java.security.MessageDigest
  * first time a network is seen is not an alert but a later change is.
  *
  * An app-private JSON file (no Room table, read and written by the `:scanning` process only).
- * Entries are keyed by a SHA-256 of SSID + BSSID vendor prefix; the SSID is not stored. The
+ * Entries are keyed by a SHA-256 of SSID + BSSID vendor prefix; the SSID is not stored. Two
+ * more kinds of entry share the file and its rules: one per network name across vendors
+ * ([nameKeyFor]: security levels and captive portal only) and one per access point the phone
+ * has been connected to ([bssidKeyFor]: nothing but the hashed address and times; it lets the
+ * following-network detection leave the user's own networks alone across restarts). The
  * file lives in `filesDir`, which the nuke wipes; [clear] is called by the data purges.
  *
  * With [persist] false (ephemeral mode) nothing is read from or written to disk.
@@ -77,6 +81,32 @@ class JoinedNetworkStore(private val file: File?, persist: Boolean = true) {
                 .forEach { entries.remove(it.key) }
         }
         save()
+    }
+
+    /**
+     * Remember that the phone was connected to [bssid]. Kept as an entry of its own under a
+     * hash of the address ([bssidKeyFor]); the address itself is not stored. Rewritten at most
+     * once per [JOINED_TOUCH_MS] while the phone stays on the access point.
+     */
+    @Synchronized
+    fun noteJoinedBssid(bssid: String?, nowMs: Long) {
+        val key = bssidKeyFor(bssid) ?: return
+        ensureLoaded()
+        val old = entries[key]
+        if (old != null && nowMs - old.lastSeenMs in 0 until JOINED_TOUCH_MS) return
+        put(
+            (old ?: NetworkFingerprint(key = key, firstSeenMs = nowMs)).copy(
+                lastSeenMs = nowMs, sessions = (old?.sessions ?: 0) + 1
+            )
+        )
+    }
+
+    /** True when [bssid] was noted as joined ([noteJoinedBssid]) before [beforeMs]. */
+    @Synchronized
+    fun wasJoinedBefore(bssid: String?, beforeMs: Long): Boolean {
+        val key = bssidKeyFor(bssid) ?: return false
+        ensureLoaded()
+        return entries[key]?.let { it.firstSeenMs < beforeMs } ?: false
     }
 
     @Synchronized
@@ -149,7 +179,23 @@ class JoinedNetworkStore(private val file: File?, persist: Boolean = true) {
 
     companion object {
         const val FILE_NAME = "joined_network_fingerprints.json"
-        const val MAX_NETWORKS = 200
+        /** All three kinds of entry together (network + vendor, network name, joined access point). */
+        const val MAX_NETWORKS = 400
+        const val JOINED_TOUCH_MS = 24 * 60 * 60_000L
+
+        /** Key of a network name across access point vendors; null when the SSID is not readable. */
+        fun nameKeyFor(ssid: String?): String? {
+            if (ssid.isNullOrEmpty()) return null
+            val digest = MessageDigest.getInstance("SHA-256").digest("name|$ssid".toByteArray(Charsets.UTF_8))
+            return "n" + digest.joinToString("") { "%02x".format(it) }
+        }
+
+        /** Key of one joined access point; null when the BSSID is not readable. */
+        fun bssidKeyFor(bssid: String?): String? {
+            val mac = JoinedNetworkAddresses.normalizeMac(bssid) ?: return null
+            val digest = MessageDigest.getInstance("SHA-256").digest("ap|$mac".toByteArray(Charsets.UTF_8))
+            return "b" + digest.joinToString("") { "%02x".format(it) }
+        }
 
         /**
          * Key of a network: hash of SSID + BSSID vendor prefix. Null when the SSID or BSSID is

@@ -385,6 +385,8 @@ internal fun ScanningService.startRogueWifiMonitoring() {
     Log.d(TAG, "Starting rogue WiFi monitoring")
 
     rogueWifiMonitor?.startMonitoring()
+    // Fleet-router matches of the WiFi handler use the monitor's place memory as movement evidence
+    wifiDetectionHandler.placeSpreadProvider = { bssid -> rogueWifiMonitor?.placeSpreadMeters(bssid) ?: 0.0 }
     // Network-layer checks of the joined network; reports through rogueWifiMonitor's anomalies
     startJoinedNetworkMonitoring()
 

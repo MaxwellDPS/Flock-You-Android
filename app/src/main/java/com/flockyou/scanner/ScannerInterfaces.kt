@@ -258,19 +258,3 @@ enum class CellularAnomalyType {
     /** Unknown anomaly */
     UNKNOWN
 }
-
-/**
- * Combined scanner status for monitoring.
- */
-data class ScannerStatus(
-    val wifiActive: Boolean = false,
-    val wifiThrottled: Boolean = true,
-    val bleActive: Boolean = false,
-    val bleDutyCycled: Boolean = true,
-    val cellularActive: Boolean = false,
-    val cellularRateLimited: Boolean = true,
-    val privilegeMode: String = "Sideload",
-    val lastWifiScan: Long? = null,
-    val lastBleScan: Long? = null,
-    val lastCellUpdate: Long? = null
-)

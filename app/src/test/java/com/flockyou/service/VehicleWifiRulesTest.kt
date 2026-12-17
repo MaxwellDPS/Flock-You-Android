@@ -196,4 +196,122 @@ class VehicleWifiRulesTest {
         // and it is still a fleet router default name for the surveillance-van check
         assertTrue(VehicleWifiRules.surveillanceVanVerdict("IBR1100-1a2", globalMac, 0.0)!!.corroborated)
     }
+
+    // ==================== Mobility evidence ====================
+
+    private val min = 60_000L
+    private val hour = 60 * min
+    private val t = 1_800_000_000_000L
+
+    private fun visit(lat: Double, first: Long, last: Long = first + 20 * min) =
+        VehicleWifiRules.PlaceVisit(lat, -122.0, first, last)
+
+    @Test
+    fun `places far apart on separate occasions recur, one trip or one neighbourhood does not`() {
+        // 0.02 degrees of latitude is about 2.2 km
+        assertEquals(2, VehicleWifiRules.recurringPlaces(listOf(visit(37.00, t), visit(37.02, t + 8 * hour))))
+        assertEquals(3, VehicleWifiRules.recurringPlaces(listOf(visit(37.00, t), visit(37.02, t + 8 * hour), visit(37.04, t + 30 * hour))))
+        // Same trip: an hour later
+        assertEquals(0, VehicleWifiRules.recurringPlaces(listOf(visit(37.00, t), visit(37.02, t + hour))))
+        // Next day, 300 m away
+        assertEquals(0, VehicleWifiRules.recurringPlaces(listOf(visit(37.000, t), visit(37.003, t + 24 * hour))))
+        assertEquals(0, VehicleWifiRules.recurringPlaces(listOf(visit(37.00, t))))
+        assertEquals(0, VehicleWifiRules.recurringPlaces(emptyList()))
+    }
+
+    private fun arrived(
+        stationaryBefore: Long? = 15 * min, seenCount: Int = 5, stillSince: Long? = t - 20 * min,
+        rssi: Int? = -60, now: Long = t + 12 * min
+    ) = VehicleWifiRules.arrivalEvidence(stationaryBefore, firstSeen = t, seenCount = seenCount,
+        stillStationarySince = stillSince, rssi = rssi, now = now)
+
+    @Test
+    fun `arrival needs a stationary user before and since, a stay and a usable signal`() {
+        assertTrue(arrived())
+        assertFalse("not known to be stationary when it appeared", arrived(stationaryBefore = null))
+        assertFalse("had only just stopped", arrived(stationaryBefore = 4 * min))
+        assertFalse("user moved since", arrived(stillSince = t + min))
+        assertFalse("position unknown now", arrived(stillSince = null))
+        assertFalse("has not stayed", arrived(now = t + 5 * min))
+        assertFalse("heard twice", arrived(seenCount = 2))
+        assertFalse("marginal signal drifts in and out by itself", arrived(rssi = -82))
+        assertFalse("no signal reading", arrived(rssi = null))
+    }
+
+    @Test
+    fun `bland vehicle name that arrived and stayed is MEDIUM, with a fleet default name HIGH`() {
+        val mobility = VehicleWifiRules.VanMobility(arrivedAndStayed = true, stationaryBeforeMs = 15 * min, stayedMs = 12 * min)
+        val generic = VehicleWifiRules.surveillanceVanVerdict("Car-8812", randomizedMac, 0.0, mobility)!!
+        assertTrue(generic.corroborated)
+        assertFalse("a neighbour's car does the same", generic.supportedBeyondName)
+        assertEquals(VehicleWifiRules.GENERIC_VEHICLE_ARRIVED_SCORE, generic.threatScore)
+        assertTrue(generic.threatScore!! in 50..69)
+        assertTrue(generic.factors.any { it.contains("in one place for 15 min") && it.contains("stayed 12 min") })
+
+        val fleet = VehicleWifiRules.surveillanceVanVerdict("MP70_1A2B3C", randomizedMac, 0.0, mobility)!!
+        assertTrue(fleet.supportedBeyondName)
+        assertNull(fleet.threatScore)
+    }
+
+    @Test
+    fun `vehicle name heard at several of the user's places is HIGH, name alone stays LOW`() {
+        val recurring = VehicleWifiRules.surveillanceVanVerdict(
+            "Car-8812", randomizedMac, 0.0, VehicleWifiRules.VanMobility(recurringPlaces = 2)
+        )!!
+        assertTrue(recurring.corroborated && recurring.supportedBeyondName)
+        assertNull(recurring.threatScore)
+        assertTrue(recurring.factors.any { it.contains("2 places far apart on separate occasions") })
+
+        val alone = VehicleWifiRules.surveillanceVanVerdict("Car-8812", randomizedMac, 0.0, VehicleWifiRules.VanMobility.NONE)!!
+        assertFalse(alone.corroborated)
+        assertTrue(alone.threatScore!! in 30..49)
+        // No vehicle name: mobility alone is not this detection
+        assertNull(VehicleWifiRules.surveillanceVanVerdict("Hollis742", globalMac, 0.0, VehicleWifiRules.VanMobility(recurringPlaces = 3)))
+    }
+
+    // ==================== Stationary tracker ====================
+
+    @Test
+    fun `tracker reports how long scans ran in one place`() {
+        val tracker = WifiStationaryTracker()
+        assertNull(tracker.stationarySince(t))
+        tracker.onScan(t) // no position yet: not counted
+        tracker.onLocation(37.0, -122.0, t)
+        assertEquals(t, tracker.stationarySince(t))
+        assertNull("no scans yet", tracker.watchedFor(t))
+        tracker.onScan(t + min)
+        tracker.onScan(t + 2 * min)
+        assertNull("an access point in the first scans was simply not looked for", tracker.watchedFor(t + 2 * min))
+        tracker.onScan(t + 3 * min)
+        // GPS scatter of a few metres is the same place
+        tracker.onLocation(37.0001, -122.0, t + 8 * min)
+        tracker.onLocation(37.0, -122.0001, t + 15 * min)
+        assertEquals(t, tracker.stationarySince(t + 15 * min))
+        assertEquals(14 * min, tracker.watchedFor(t + 15 * min))
+    }
+
+    @Test
+    fun `moving, a stale position and clear restart the stay`() {
+        val tracker = WifiStationaryTracker()
+        tracker.onLocation(37.0, -122.0, t)
+        repeat(3) { tracker.onScan(t + it * min) }
+        assertEquals(5 * min, tracker.watchedFor(t + 5 * min))
+
+        // 0.01 degrees: about 1.1 km
+        tracker.onLocation(37.01, -122.0, t + 6 * min)
+        assertEquals(t + 6 * min, tracker.stationarySince(t + 6 * min))
+        assertNull(tracker.watchedFor(t + 6 * min))
+
+        // No position for longer than the stale limit: not known to be staying
+        repeat(3) { tracker.onScan(t + 7 * min + it * min) }
+        val late = t + 6 * min + WifiStationaryTracker.STALE_AFTER_MS + 1
+        assertNull(tracker.stationarySince(late))
+        assertNull(tracker.watchedFor(late))
+        // The next position, at the same spot, starts a new stay: nothing is known about the gap
+        tracker.onLocation(37.01, -122.0, late + min)
+        assertEquals(late + min, tracker.stationarySince(late + min))
+
+        tracker.clear()
+        assertNull(tracker.stationarySince(late + min))
+    }
 }
