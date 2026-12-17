@@ -236,7 +236,8 @@ class GnssCrossChecksTest {
         discontinuityAtS: Int = Int.MAX_VALUE,
         timeValid: Boolean = true,
         rateUncertainty: Double = 0.05,
-        elevation: (Int) -> Double = { i -> elevationDeg(i) }
+        elevation: (Int) -> Double = { i -> elevationDeg(i) },
+        driftNanosPerSecond: Double? = null
     ): GnssRawConsistency.Result {
         val pseudorange = DoubleArray(satelliteCount) { 2.0e7 + it * 1.0e5 }
         var result = check.assess(0L)
@@ -268,11 +269,70 @@ class GnssCrossChecksTest {
                     nowMs = 1_000L * (t + 100),
                     timeNanos = timeNanos,
                     discontinuityCount = if (t >= discontinuityAtS) 1 else 0,
-                    measurements = measurements
+                    measurements = measurements,
+                    driftNanosPerSecond = driftNanosPerSecond
                 )
             )
         }
         return result
+    }
+
+    // A receiver that removes its clock drift from the reported rate: the code-derived range
+    // still grows with the hardware clock, so every satellite shows c * drift (here 45 m/s)
+    private val driftNs = 150.0
+    private val driftMps = GnssRawConsistency.SPEED_OF_LIGHT_MPS * 1e-9 * driftNs
+
+    @Test
+    fun `a receiver that removes its clock drift from the rate is not a code-carrier mismatch`() {
+        val result = feed(
+            GnssRawConsistency(), 25, rate = { i, t -> satelliteRate(i, t) },
+            extraCodeRate = driftMps, driftNanosPerSecond = driftNs
+        )
+        assertEquals(GnssRawConsistency.CodeRate.CONSISTENT, result.codeRate.verdict)
+        assertEquals(0, result.codeRate.mismatched)
+        assertEquals(GnssRawConsistency.RateConvention.DRIFT_REMOVED, result.codeRate.convention)
+        assertEquals(driftMps, result.codeRate.rawMedianResidualMps, 0.2)
+        assertEquals(driftMps, result.codeRate.clockTermMps!!, 0.01)
+        assertTrue(kotlin.math.abs(result.codeRate.medianResidualMps) < 0.2)
+
+        // The same with the drift sign the other way round
+        val inverted = feed(
+            GnssRawConsistency(), 25, rate = { i, t -> satelliteRate(i, t) },
+            extraCodeRate = -driftMps, driftNanosPerSecond = driftNs
+        )
+        assertEquals(GnssRawConsistency.CodeRate.CONSISTENT, inverted.codeRate.verdict)
+        assertEquals(GnssRawConsistency.RateConvention.DRIFT_REMOVED_INVERTED, inverted.codeRate.convention)
+    }
+
+    @Test
+    fun `a stated drift does not hide a code-carrier offset that is not the clock`() {
+        // Documented convention, rate uncorrected: the drift is in both sides and cancels
+        val honest = feed(
+            GnssRawConsistency(), 25, rate = { i, t -> satelliteRate(i, t) + driftMps },
+            driftNanosPerSecond = driftNs
+        )
+        assertEquals(GnssRawConsistency.CodeRate.CONSISTENT, honest.codeRate.verdict)
+        assertEquals(GnssRawConsistency.RateConvention.UNCORRECTED, honest.codeRate.convention)
+
+        // An incoherent generator: 8 m/s between code and carrier is none of 0, +45, -45
+        val spoof = feed(
+            GnssRawConsistency(), 25, rate = { i, t -> satelliteRate(i, t) },
+            extraCodeRate = 8.0, driftNanosPerSecond = driftNs
+        )
+        assertEquals(GnssRawConsistency.CodeRate.MISMATCH, spoof.codeRate.verdict)
+        assertEquals(satelliteCount, spoof.codeRate.mismatched)
+
+        // ... also on top of a drift-removing receiver
+        val spoofOnRemoved = feed(
+            GnssRawConsistency(), 25, rate = { i, t -> satelliteRate(i, t) },
+            extraCodeRate = driftMps + 8.0, driftNanosPerSecond = driftNs
+        )
+        assertEquals(GnssRawConsistency.CodeRate.MISMATCH, spoofOnRemoved.codeRate.verdict)
+
+        // No stated drift: only the documented convention is tried, as before
+        val noDrift = feed(GnssRawConsistency(), 25, rate = { i, t -> satelliteRate(i, t) }, extraCodeRate = driftMps)
+        assertEquals(GnssRawConsistency.CodeRate.MISMATCH, noDrift.codeRate.verdict)
+        assertEquals(null, noDrift.codeRate.clockTermMps)
     }
 
     @Test

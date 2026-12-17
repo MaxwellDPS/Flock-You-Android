@@ -480,15 +480,38 @@ class GnssDetectionLogicTest {
                 gate.miss(GnssAnomalyType.SPOOFING_DETECTED)
             }
         }
-        // A transmitter: six frames in a row, about six seconds
+        // A transmitter: thirty frames in a row, about thirty seconds
         var confirmedAt = -1
-        for (s in 0 until 10) {
+        for (s in 0 until 40) {
             if (gate.confirm(GnssAnomalyType.SPOOFING_DETECTED, false, 200_000L + s * 1_000L)) {
                 confirmedAt = s
                 break
             }
         }
-        assertEquals(5, confirmedAt)
+        assertEquals(29, confirmedAt)
+        assertFalse("a run with non-critical frames is not CRITICAL", gate.lastRunAllCritical(GnssAnomalyType.SPOOFING_DETECTED))
+
+        // CRITICAL confidence does not shorten the run (three seconds of a flat indoor sky
+        // raised a CRITICAL alert on a phone lying still), and the run is CRITICAL only when
+        // every frame was
+        val crit = GnssReportGate()
+        for (s in 0 until 29) assertFalse(crit.confirm(GnssAnomalyType.SPOOFING_DETECTED, true, s * 1_000L))
+        assertTrue(crit.confirm(GnssAnomalyType.SPOOFING_DETECTED, true, 29_000L))
+        assertTrue(crit.lastRunAllCritical(GnssAnomalyType.SPOOFING_DETECTED))
+
+        // Estimator noise: a real flat sky drops the odd frame; rare, short misses keep the run
+        val noisy = GnssReportGate()
+        var noisyAt = -1
+        for (s in 0 until 60) {
+            if (s == 12 || s == 13 || s == 25) { noisy.miss(GnssAnomalyType.SPOOFING_DETECTED); continue }
+            if (noisy.confirm(GnssAnomalyType.SPOOFING_DETECTED, false, s * 1_000L)) { noisyAt = s; break }
+        }
+        assertEquals(32, noisyAt)
+        // Three misses in a row break it
+        val broken = GnssReportGate()
+        for (s in 0 until 20) broken.confirm(GnssAnomalyType.SPOOFING_DETECTED, false, s * 1_000L)
+        repeat(3) { broken.miss(GnssAnomalyType.SPOOFING_DETECTED) }
+        assertEquals(0, broken.pendingCount(GnssAnomalyType.SPOOFING_DETECTED))
 
         // Other conditions still count any observations in their window
         val jam = GnssReportGate()

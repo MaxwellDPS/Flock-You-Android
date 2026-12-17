@@ -44,6 +44,24 @@ import kotlin.math.sqrt
  * counterfeit one, breaks the equality. A coherent simulator does NOT break it, so a clean
  * result here says nothing about spoofing.
  *
+ * Receiver clock convention. The equality above holds when the pseudorange rate is
+ * "uncorrected", as the Android documentation defines it. A receiver that removes its own
+ * clock frequency error from the reported rate leaves the hardware clock drift in P only,
+ * and every satellite then shows the same residual, `c * drift`, for as long as it runs.
+ * A Pixel 9 Pro XL (Samsung S.LSI receiver) reported a mismatch on 9 of 9 satellites every
+ * five minutes while lying still with a steady position, which is what that looks like; the
+ * residuals themselves were not recorded, so the cause is NOT confirmed. The verdict is
+ * therefore taken under three conventions, using the drift the receiver states
+ * (GnssClock.driftNanosPerSecond, integrated over the window): rate uncorrected (nothing
+ * subtracted), rate corrected (`c * drift` subtracted) and rate corrected with the drift
+ * sign inverted. The convention with the fewest mismatched satellites is used, and is
+ * reported with the raw median so a device log can settle which one a receiver follows.
+ * Detection-lowering: an incoherent generator whose common code-against-carrier offset
+ * happens to equal plus or minus `c * drift` of the victim's oscillator (tens to hundreds of
+ * m/s, known only to the receiver) within the tolerance is no longer flagged by this check.
+ * The drift is derived from the Doppler side, so an offset between a generator's code and
+ * carrier is not absorbed by it. Without a stated drift only the first convention is tried.
+ *
  * A window is dropped when the hardware clock discontinuity count changes, when two epochs
  * are more than [MAX_EPOCH_GAP_S] apart, when the transmit time runs backwards (week or day
  * rollover) and when the two sides differ by more than [AMBIGUITY_GUARD_M] (a code-phase
@@ -142,8 +160,13 @@ class GnssRawConsistency {
         val timeNanos: Long,
         /** GnssClock.hardwareClockDiscontinuityCount. */
         val discontinuityCount: Int,
-        val measurements: List<Measurement>
+        val measurements: List<Measurement>,
+        /** GnssClock.driftNanosPerSecond, or null when the receiver does not state it. */
+        val driftNanosPerSecond: Double? = null
     )
+
+    /** How the receiver's pseudorange rate relates to its clock drift (see the class comment). */
+    enum class RateConvention { UNCORRECTED, DRIFT_REMOVED, DRIFT_REMOVED_INVERTED }
 
     enum class CodeRate { NOT_ASSESSABLE, CONSISTENT, MISMATCH }
 
@@ -152,10 +175,15 @@ class GnssRawConsistency {
         /** Signals with a fresh residual. */
         val assessed: Int,
         val mismatched: Int,
-        /** Median residual of the assessed signals, m/s. */
+        /** Median residual of the assessed signals under [convention], m/s. */
         val medianResidualMps: Double,
-        /** Largest |residual| among the assessed signals, m/s. */
-        val maxResidualMps: Double
+        /** Largest |residual| among the assessed signals under [convention], m/s. */
+        val maxResidualMps: Double,
+        /** Median residual with nothing subtracted, m/s. */
+        val rawMedianResidualMps: Double = medianResidualMps,
+        /** Median `c * drift` over the windows, m/s; null when the receiver states no drift. */
+        val clockTermMps: Double? = null,
+        val convention: RateConvention = RateConvention.UNCORRECTED
     )
 
     enum class CommonMode { NOT_ASSESSABLE, NORMAL, COMMON_ONLY }
@@ -181,6 +209,9 @@ class GnssRawConsistency {
         var uncertaintySumMps = 0.0
         var samples = 0
         var windowOpen = false
+        /** Integral of the stated clock drift over the window, ns; NaN once an epoch had none. */
+        var driftIntegralNs = 0.0
+        var lastDrift = Double.NaN
         // last two epochs (check 2)
         var lastTimeNanos = 0L
         var lastSvNanos = 0L
@@ -193,7 +224,13 @@ class GnssRawConsistency {
         var hasPrev = false
     }
 
-    private class Residual(val timeMs: Long, val residualMps: Double, val toleranceMps: Double)
+    private class Residual(
+        val timeMs: Long,
+        val residualMps: Double,
+        val toleranceMps: Double,
+        /** `c * drift` averaged over the window, m/s; NaN when the drift was not stated throughout. */
+        val clockRateMps: Double
+    )
     private class CommonSample(val timeMs: Long, val common: Double, val motion: Double, val satellites: Int)
 
     private val tracks = HashMap<String, Track>()
@@ -209,6 +246,7 @@ class GnssRawConsistency {
         }
         lastDiscontinuityCount = epoch.discontinuityCount
 
+        val drift = epoch.driftNanosPerSecond?.takeIf { it.isFinite() } ?: Double.NaN
         val seen = HashSet<String>()
         val secondDifferences = ArrayList<DoubleArray>()   // d, azimuth rad, elevation rad
         for (m in epoch.measurements) {
@@ -230,6 +268,7 @@ class GnssRawConsistency {
                 openWindow(track, epoch.timeNanos, m)
             } else {
                 track.integralM += 0.5 * (track.lastRate + m.pseudorangeRateMps) * dt
+                track.driftIntegralNs += 0.5 * (track.lastDrift + drift) * dt   // NaN propagates
                 track.uncertaintySumMps += rateUncertainty
                 track.samples++
                 val spanS = (epoch.timeNanos - track.anchorTimeNanos) * 1e-9
@@ -246,7 +285,8 @@ class GnssRawConsistency {
                         residuals[m.key] = Residual(
                             timeMs = epoch.nowMs,
                             residualMps = difference / spanS,
-                            toleranceMps = max(CODE_RATE_MIN_MISMATCH_MPS, CODE_RATE_SIGMAS * sigma)
+                            toleranceMps = max(CODE_RATE_MIN_MISMATCH_MPS, CODE_RATE_SIGMAS * sigma),
+                            clockRateMps = SPEED_OF_LIGHT_MPS * 1e-9 * track.driftIntegralNs / spanS
                         )
                     }
                     openWindow(track, epoch.timeNanos, m)
@@ -279,6 +319,7 @@ class GnssRawConsistency {
             track.lastSvNanos = m.receivedSvTimeNanos
             track.lastRate = m.pseudorangeRateMps
             track.lastRateUsable = rateUsable
+            track.lastDrift = drift
         }
         // A signal missing from this epoch starts again from nothing
         tracks.keys.retainAll(seen)
@@ -302,13 +343,24 @@ class GnssRawConsistency {
         track.integralM = 0.0
         track.uncertaintySumMps = m.pseudorangeRateUncertaintyMps
         track.samples = 1
+        track.driftIntegralNs = 0.0
     }
 
     /** The verdicts as they stand at [nowMs] (results age out without new epochs). */
     fun assess(nowMs: Long): Result {
         residuals.values.removeAll { nowMs - it.timeMs > RESIDUAL_FRESH_MS || nowMs < it.timeMs }
         val fresh = residuals.values.toList()
-        val mismatched = fresh.count { abs(it.residualMps) > it.toleranceMps }
+        // The receiver clock convention with the fewest mismatches; ties go to the documented one
+        val driftKnown = fresh.isNotEmpty() && fresh.all { it.clockRateMps.isFinite() }
+        val conventions = if (driftKnown) RateConvention.values().toList() else listOf(RateConvention.UNCORRECTED)
+        fun adjusted(r: Residual, c: RateConvention) = when (c) {
+            RateConvention.UNCORRECTED -> r.residualMps
+            RateConvention.DRIFT_REMOVED -> r.residualMps - r.clockRateMps
+            RateConvention.DRIFT_REMOVED_INVERTED -> r.residualMps + r.clockRateMps
+        }
+        val convention = conventions.minByOrNull { c -> fresh.count { abs(adjusted(it, c)) > it.toleranceMps } }
+            ?: RateConvention.UNCORRECTED
+        val mismatched = fresh.count { abs(adjusted(it, convention)) > it.toleranceMps }
         val codeVerdict = when {
             fresh.size < CODE_RATE_MIN_SATELLITES -> CodeRate.NOT_ASSESSABLE
             mismatched >= CODE_RATE_MIN_MISMATCHED && mismatched * 2 >= fresh.size -> CodeRate.MISMATCH
@@ -318,8 +370,11 @@ class GnssRawConsistency {
             verdict = codeVerdict,
             assessed = fresh.size,
             mismatched = mismatched,
-            medianResidualMps = median(fresh.map { it.residualMps }),
-            maxResidualMps = fresh.maxOfOrNull { abs(it.residualMps) } ?: 0.0
+            medianResidualMps = median(fresh.map { adjusted(it, convention) }),
+            maxResidualMps = fresh.maxOfOrNull { abs(adjusted(it, convention)) } ?: 0.0,
+            rawMedianResidualMps = median(fresh.map { it.residualMps }),
+            clockTermMps = if (driftKnown) median(fresh.map { it.clockRateMps }) else null,
+            convention = convention
         )
 
         val window = commonSamples.filter { nowMs - it.timeMs in 0..COMMON_MODE_WINDOW_MS }

@@ -27,7 +27,8 @@ import com.flockyou.testmode.MockSatellite
 class GnssTestFeed(private val context: Context) {
 
     companion object {
-        const val FRAMES_PER_FEED = 10
+        // Longer than the spoofing run of GnssReportGate (30 counted frames)
+        const val FRAMES_PER_FEED = 35
         const val BASELINE_FRAMES = 30
         const val FRAME_INTERVAL_MS = 1_000L
 
