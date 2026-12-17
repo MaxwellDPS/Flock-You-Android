@@ -254,6 +254,8 @@ private class DetailBodyModel(
     /** Any Remote ID row (plain broadcast or a flight-pattern method); see DroneFlightPattern.isRemoteIdMethod. */
     val isRemoteIdDrone: Boolean,
     val hasUwb: Boolean,
+    /** A surveillance-aircraft row (adsb/detect/): gets the Aircraft section. */
+    val isAircraft: Boolean,
     val reliabilityNote: String?,
     val description: String,
     val capabilities: List<String>,
@@ -279,8 +281,13 @@ private fun buildDetailBodyModel(
         remoteId = RemoteIdSnapshot.fromRawData(detection.rawData),
         isRemoteIdDrone = com.flockyou.detection.remoteid.DroneFlightPattern.isRemoteIdMethod(detection.detectionMethod),
         hasUwb = com.flockyou.detection.uwb.UwbCapability.trackerUwb(detection.deviceType) != null,
+        isAircraft = com.flockyou.adsb.detect.AircraftDetectionText.isAircraft(detection),
         reliabilityNote = detectionReliabilityNote(detection, privilegeMode),
-        description = info.fullDescription,
+        description = if (com.flockyou.adsb.detect.AircraftDetectionText.isAircraft(detection)) {
+            com.flockyou.adsb.detect.AircraftDetectionText.summary(
+                detection, com.flockyou.adsb.detect.AircraftSnapshot.fromRawData(detection.rawData)
+            ) + "\n\n" + info.fullDescription
+        } else info.fullDescription,
         capabilities = info.capabilities,
         privacyConcerns = info.privacyConcerns,
         timelineEvents = sightingTimelineEvents(detection, state.sightings),
@@ -370,6 +377,7 @@ private fun DetectionDetailBody(
             }
             detailItem("remote_id") { DetectionRemoteIdSection(remoteId) }
         }
+        if (model.isAircraft) detailItem("aircraft") { DetectionAircraftSection(detection) }
         if (model.hasUwb) detailItem("uwb") { DetectionUwbNote(detection.deviceType) }
         if (model.reliabilityNote != null) detailItem("reliability") { DetectionReliabilityNote(model.reliabilityNote) }
         actions.onLocate?.let { locate -> detailItem("locate") { DetectionLocateButton(onLocate = locate) } }

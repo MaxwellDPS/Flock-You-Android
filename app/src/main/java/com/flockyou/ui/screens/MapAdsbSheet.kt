@@ -35,6 +35,7 @@ import com.flockyou.ui.components.StatusChip
 import com.flockyou.ui.components.StatusTone
 import com.flockyou.ui.components.TechnicalDetailsSection
 import com.flockyou.ui.components.rawFieldsOf
+import com.flockyou.ui.components.toIcon
 import com.flockyou.ui.theme.FlockTheme
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -91,7 +92,12 @@ internal fun aircraftFields(a: LiveAircraft, user: GroundPosition?, nowMs: Long)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun AdsbAircraftSheetContent(state: AdsbMapState, icaoHex: String, onDismiss: () -> Unit) {
+internal fun AdsbAircraftSheetContent(
+    state: AdsbMapState,
+    icaoHex: String,
+    onDismiss: () -> Unit,
+    onOpenDetection: (String) -> Unit = {}
+) {
     val aircraft = state.ui.snapshot.aircraft.firstOrNull { it.icaoHex == icaoHex }
     val spacing = FlockTheme.spacing
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
@@ -141,7 +147,10 @@ internal fun AdsbAircraftSheetContent(state: AdsbMapState, icaoHex: String, onDi
             }
             IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, contentDescription = "Close") }
         }
+        val flagged = aircraft.flaggedLevel
         FlowRow(horizontalArrangement = Arrangement.spacedBy(spacing.sm), verticalArrangement = Arrangement.spacedBy(spacing.xs)) {
+            // Also a detection: the usual badge carries the severity
+            if (flagged != null) com.flockyou.ui.components.ThreatBadge(flagged)
             val age = aircraft.positionAgeS
             if (age == null) {
                 StatusChip("No position sent", StatusTone.INACTIVE)
@@ -156,6 +165,17 @@ internal fun AdsbAircraftSheetContent(state: AdsbMapState, icaoHex: String, onDi
                 )
             }
             if (state.ui.snapshot.isDemo) StatusChip("Demo traffic", StatusTone.WARNING)
+        }
+        val detectionId = aircraft.detectionId
+        if (flagged != null && detectionId != null) {
+            AircraftDetectionBanner(
+                level = flagged,
+                headline = aircraft.detectionHeadline ?: "Flagged as a surveillance aircraft",
+                onOpen = {
+                    onDismiss()
+                    onOpenDetection(detectionId)
+                }
+            )
         }
         val fields = remember(aircraft, state.ui.user, state.ui.nowMs) {
             aircraftFields(aircraft, state.ui.user, state.ui.nowMs)
@@ -212,6 +232,43 @@ private fun AircraftFieldRow(field: AircraftField) {
                     Text(it, style = FlockTheme.typography.dataSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.End)
                 }
+            }
+        }
+    }
+}
+
+/**
+ * Severity banner of an aircraft that is also a detection (design card "aircraft sheet"): what
+ * it was flagged for, that ADS-B can be faked, and the way to the detection.
+ */
+@Composable
+private fun AircraftDetectionBanner(level: com.flockyou.data.model.ThreatLevel, headline: String, onOpen: () -> Unit) {
+    val colors = FlockTheme.colors.threat(level)
+    androidx.compose.material3.Surface(
+        color = colors.container,
+        contentColor = colors.onContainer,
+        shape = FlockTheme.shapes.sm,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(FlockTheme.spacing.md), verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xs)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm), verticalAlignment = Alignment.Top) {
+                Icon(
+                    imageVector = level.toIcon(),
+                    contentDescription = null,
+                    tint = colors.onContainer,
+                    modifier = Modifier.size(FlockTheme.sizes.iconSm)
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(headline, style = MaterialTheme.typography.titleSmall, color = colors.onContainer)
+                    Text(
+                        "An aircraft can send any address and any position, so this is an indication, not proof.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onContainer
+                    )
+                }
+            }
+            androidx.compose.material3.TextButton(onClick = onOpen, modifier = Modifier.align(Alignment.End)) {
+                Text("Open detection")
             }
         }
     }

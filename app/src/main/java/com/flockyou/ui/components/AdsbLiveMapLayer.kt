@@ -48,6 +48,9 @@ internal data class AdsbOverlayStyle(
     val selectedBackground: Int,
     val selectedText: Int,
     val warningText: Int,
+    /** ThreatBadge colours by level (container, on-container), for an aircraft that is a detection. */
+    val threatContainer: Map<com.flockyou.data.model.ThreatLevel, Int> = emptyMap(),
+    val threatOnContainer: Map<com.flockyou.data.model.ThreatLevel, Int> = emptyMap(),
 )
 
 internal class AdsbOverlay(
@@ -76,6 +79,10 @@ internal class AdsbOverlay(
         textSize = 11f * density * fontScale
         typeface = Typeface.MONOSPACE
     }
+    private val badgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textSize = 10f * density * fontScale
+        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+    }
     private val dotted = DashPathEffect(floatArrayOf(2f * density, 6f * density), 0f)
     private val dashedRing = DashPathEffect(floatArrayOf(4f * density, 4f * density), 0f)
     private val geo = GeoPoint(0.0, 0.0)
@@ -99,14 +106,18 @@ internal class AdsbOverlay(
         list.firstOrNull { it.icaoHex == selected }?.let { drawMarker(canvas, projection, it, true) }
 
         // Labels that would overlap are dropped (the marker stays and a tap still opens the
-        // sheet): the selected aircraft first, then the nearest to the middle of the map
+        // sheet): the selected aircraft first, then detections, then the nearest to the middle of the map
         placed.clear()
         val cx = canvas.width / 2f
         val cy = canvas.height / 2f
         val order = list.sortedBy {
-            if (it.icaoHex == selected) -1f else {
-                toPixel(projection, it.latitude!!, it.longitude!!, pixel)
-                hypot(pixel.x - cx, pixel.y - cy)
+            when {
+                it.icaoHex == selected -> -2f
+                it.flaggedLevel != null -> -1f
+                else -> {
+                    toPixel(projection, it.latitude!!, it.longitude!!, pixel)
+                    hypot(pixel.x - cx, pixel.y - cy)
+                }
             }
         }
         for (a in order) drawLabel(canvas, projection, a, a.icaoHex == selected)
@@ -210,8 +221,13 @@ internal class AdsbOverlay(
         val pad = 4f * density
         val titleHeight = titlePaint.descent() - titlePaint.ascent()
         val lineHeight = textPaint.descent() - textPaint.ascent()
-        val width = maxOf(titlePaint.measureText(a.title), lines.maxOf { textPaint.measureText(it) }) + 2 * pad
-        val height = titleHeight + lines.size * lineHeight + 2 * pad
+        val level = a.flaggedLevel
+        val badgePad = 3f * density
+        val glyphSize = textPaint.textSize * 0.8f
+        val badgeWidth = level?.let { badgePaint.measureText(it.name) + glyphSize + 3 * badgePad } ?: 0f
+        val badgeHeight = if (level != null) badgePaint.descent() - badgePaint.ascent() + 2 * badgePad else 0f
+        val width = maxOf(titlePaint.measureText(a.title), lines.maxOf { textPaint.measureText(it) }, badgeWidth) + 2 * pad
+        val height = titleHeight + lines.size * lineHeight + 2 * pad + (if (level != null) badgeHeight + pad / 2 else 0f)
         // To the right of the marker; on its left when that would leave the map
         val offset = 20f * density
         var left = pixel.x + offset
@@ -236,6 +252,42 @@ internal class AdsbOverlay(
             }
             canvas.drawText(line, left + pad, baseline, textPaint)
             baseline += lineHeight
+        }
+        // ThreatBadge (compact) last when the aircraft is a detection: glyph shape + word on the
+        // level's container colour, so severity does not rest on colour alone
+        if (level != null) {
+            // `baseline` is now where a next text line would sit: its top is baseline + ascent
+            val badgeTop = baseline + textPaint.ascent() + pad / 2
+            box.set(left + pad, badgeTop, left + pad + badgeWidth, badgeTop + badgeHeight)
+            fill.color = style.threatContainer[level] ?: style.labelBackground
+            fill.alpha = 255
+            canvas.drawRoundRect(box, 2f * density, 2f * density, fill)
+            val on = style.threatOnContainer[level] ?: style.labelText
+            drawSeverityGlyph(canvas, level, box.left + badgePad + glyphSize / 2, box.centerY(), glyphSize / 2, on)
+            badgePaint.color = on
+            canvas.drawText(level.name, box.left + 2 * badgePad + glyphSize, box.top + badgePad - badgePaint.ascent(), badgePaint)
+        }
+    }
+
+    /** Triangle for High and Critical, filled disc for Medium, ring for Low and Info. */
+    private fun drawSeverityGlyph(canvas: Canvas, level: com.flockyou.data.model.ThreatLevel, cx: Float, cy: Float, r: Float, color: Int) {
+        fill.color = color
+        stroke.pathEffect = null
+        when {
+            level.severity >= com.flockyou.data.model.ThreatLevel.HIGH.severity -> {
+                path.rewind()
+                path.moveTo(cx, cy - r)
+                path.lineTo(cx + r, cy + r * 0.85f)
+                path.lineTo(cx - r, cy + r * 0.85f)
+                path.close()
+                canvas.drawPath(path, fill)
+            }
+            level.severity == com.flockyou.data.model.ThreatLevel.MEDIUM.severity -> canvas.drawCircle(cx, cy, r * 0.9f, fill)
+            else -> {
+                stroke.color = color
+                stroke.strokeWidth = 1.5f * density
+                canvas.drawCircle(cx, cy, r * 0.8f, stroke)
+            }
         }
     }
 
@@ -290,6 +342,8 @@ fun AdsbLiveMapLayer(
         selectedBackground = MaterialTheme.colorScheme.inverseSurface.toArgb(),
         selectedText = MaterialTheme.colorScheme.inverseOnSurface.toArgb(),
         warningText = FlockTheme.colors.statusWarning.toArgb(),
+        threatContainer = com.flockyou.data.model.ThreatLevel.values().associateWith { FlockTheme.colors.threat(it).container.toArgb() },
+        threatOnContainer = com.flockyou.data.model.ThreatLevel.values().associateWith { FlockTheme.colors.threat(it).onContainer.toArgb() },
     )
     val click by rememberUpdatedState(onAircraftClick)
     var overlay by remember { mutableStateOf<AdsbOverlay?>(null) }
