@@ -254,9 +254,9 @@ Format as:
             """
 === FALSE POSITIVE ANALYSIS ===
 FP Likelihood: ${String.format("%.0f", analysis.falsePositiveLikelihood)}%
-Concurrent Beacons: ${analysis.concurrentBeaconCount} (detected at same time)
-Likely Ambient Noise: ${if (analysis.isLikelyAmbientNoise) "YES" else "No"}
-Likely Device Artifact: ${if (analysis.isLikelyDeviceArtifact) "YES" else "No"}
+Other signals in the same scan: ${analysis.concurrentBeaconCount}
+Wideband energy without a distinct tone: ${if (analysis.isLikelyAmbientNoise) "YES" else "No"}
+Steady unmodulated tone: ${if (analysis.isLikelyDeviceArtifact) "YES" else "No"}
 FP Indicators:
 ${analysis.fpIndicators.joinToString("\n") { "- $it" }.ifEmpty { "- None" }}
 
@@ -264,67 +264,64 @@ IMPORTANT: This detection has a ${String.format("%.0f", analysis.falsePositiveLi
 Consider these FP indicators when analyzing. If FP likelihood > 50%, lean toward dismissing as noise."""
         } else ""
 
-        val content = """Analyze this ultrasonic tracking beacon detection.
+        val content = """Analyze this near-ultrasonic carrier detection. The app measured an inaudible tone with the
+microphone. It did NOT decode it and does NOT know who emits it. Use only the data below.
 
-=== BEACON FINGERPRINT ===
+=== MEASURED SIGNAL ===
+Kind: ${analysis.signalType.displayName}
 Frequency: ${analysis.frequencyHz} Hz
-Beacon Type: ${analysis.matchedSource.displayName}
-Category: ${analysis.sourceCategory.displayName}
-Source Confidence: ${String.format("%.0f", analysis.sourceConfidence)}%
-Frequency Stable: ${if (analysis.isFrequencyStable) "YES (within +/-10Hz - beacon characteristic)" else "No (drifting - may be environmental noise)"}
-Frequency Stability: ${String.format("%.1f", analysis.frequencyStabilityHz)} Hz variance
-${if (analysis.hasKnownModulationPattern) "Modulation Pattern: ${analysis.modulationPatternType} (data encoding detected)" else "Modulation Pattern: None detected"}
+Tones: ${analysis.toneFrequenciesHz.joinToString(", ").ifEmpty { analysis.frequencyHz.toString() }} Hz
+Frequency Stable: ${if (analysis.isFrequencyStable) "YES" else "No"} (spread ${String.format("%.1f", analysis.frequencyStabilityHz)} Hz)
+Modulation seen across frames: ${analysis.modulationPatternType ?: "None"}
+${analysis.sweepRateHzPerSec?.let { "Sweep rate: ${String.format("%.0f", it)} Hz/s" } ?: ""}
 
-=== AMPLITUDE ANALYSIS ===
-Peak Amplitude: ${String.format("%.1f", analysis.peakAmplitudeDb)} dB
-Average Amplitude: ${String.format("%.1f", analysis.avgAmplitudeDb)} dB
-Amplitude Variance: ${String.format("%.2f", analysis.amplitudeVariance)}
-Amplitude Profile: ${analysis.amplitudeProfile.displayName}
-SNR: ${String.format("%.1f", analysis.snrDb)} dB
+=== LEVEL ===
+Peak: ${String.format("%.1f", analysis.peakAmplitudeDb)} dBFS
+Average: ${String.format("%.1f", analysis.avgAmplitudeDb)} dBFS
+Noise Floor: ${String.format("%.1f", analysis.noiseFloorDb)} dBFS
+Above Noise Floor: ${String.format("%.1f", analysis.snrDb)} dB
+Level Pattern: ${analysis.amplitudeProfile.displayName}
 
-=== CROSS-LOCATION TRACKING ===
-Following User: ${if (analysis.followingUser) "YES - Detected at multiple of your locations" else "No"}
-Cross-Location Following: ${if (analysis.isFollowingAcrossLocations) "YES - Same beacon seen at home and other locations" else "No"}
-Locations Detected: ${analysis.locationsDetected}
-Total Detections: ${analysis.totalDetectionCount}
-Detection Duration: ${analysis.detectionDurationMs / 60000} minutes
-Persistence Score: ${String.format("%.0f", analysis.persistenceScore * 100)}%
+=== TIMING (measured on audio frames of about 90 ms) ===
+Measured On-Time: ${analysis.measuredActiveMs} ms
+Longest Uninterrupted Run: ${analysis.longestBurstMs} ms
+Duty Cycle (last scan): ${String.format("%.0f", analysis.dutyCycle * 100)}%
+On-Runs (last scan): ${analysis.burstCount}
+Typical On / Off: ${analysis.medianOnMs?.let { "$it ms" } ?: "n/a"} / ${analysis.medianOffMs?.let { "$it ms" } ?: "n/a"}
+Scans Heard In: ${analysis.totalDetectionCount}
+First To Last Heard: ${analysis.detectionDurationMs / 1000} s
 
-=== ENVIRONMENT CONTEXT ===
-Environment: ${analysis.environmentalContext.displayName}
-Noise Floor: ${String.format("%.1f", analysis.noiseFloorDb)} dB
+=== PLACES ===
+Separate Places Heard At: ${analysis.locationsDetected}
+Heard At Several Places: ${if (analysis.followingUser) "YES" else "No"}
 $fpSection
 
-=== SOURCE INTELLIGENCE ===
-Probable Source: ${analysis.probableSourceDescription.ifEmpty { "Unknown" }}
-What It Does: ${analysis.whatItDoes.ifEmpty { "Unknown" }}
-Recommended Action: ${analysis.recommendedAction.ifEmpty { "Monitor and verify" }}
+=== APP'S READING ===
+Measured: ${analysis.probableSourceDescription.ifEmpty { "Near-ultrasonic carrier" }}
+What It Can Mean: ${analysis.whatItDoes.ifEmpty { "Not determined" }}
+Suggested Action: ${analysis.recommendedAction.ifEmpty { "Monitor" }}
 
-=== RISK ASSESSMENT ===
-Tracking Likelihood: ${String.format("%.0f", analysis.trackingLikelihood)}%
-Risk Indicators:
+=== ASSESSMENT ===
+Beacon Likelihood: ${String.format("%.0f", analysis.trackingLikelihood)}%
+Indicators:
 ${analysis.riskIndicators.joinToString("\n") { "- $it" }.ifEmpty { "- None" }}
 
-Based on this enriched data, explain:
-1. What this ultrasonic beacon is doing (in plain English) - OR explain why this is likely a false positive
-2. How it tracks users across devices (if applicable)
-3. What company/technology is likely behind it (or "Likely not a real beacon" if FP)
-4. How to stop or avoid this tracking (or "No action needed" if FP)
+Explain in plain English:
+1. What was measured
+2. What such a signal can be, including harmless sources (electronics, sensors)
+3. What the user can do
 
-CRITICAL: If FP Likelihood > 50%, you MUST conclude this is likely NOT a real tracking beacon.
-Common false positives include: ambient ultrasonic noise, electronic interference, device speaker/microphone artifacts.
+RULES: Do not name any company or product. Do not say the signal is tracking the user; say what it could be.
+If FP Likelihood > 50%, conclude it is probably not a beacon.
 
 Format as:
-## What's Happening
-[Explanation of the beacon OR why it's a false positive]
+## What Was Measured
+[The measurements in plain words]
 
-## How It Tracks You
-[Tracking mechanism OR "Not applicable - likely false positive"]
+## What It Could Be
+[Possibilities, harmless ones included]
 
-## Likely Source
-[Who is behind this OR "Environmental noise / device artifact"]
-
-## Protection Steps
+## What You Can Do
 1. [Step 1 OR "No action needed"]
 2. [Step 2]
 3. [Step 3]"""

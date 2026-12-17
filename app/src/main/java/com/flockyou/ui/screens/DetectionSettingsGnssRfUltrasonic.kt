@@ -267,11 +267,11 @@ private val ULTRASONIC_PATTERNS: Array<UltrasonicPattern> = UltrasonicPattern.va
 
 private val ULTRASONIC_GROUPS = patternGroups(
     ULTRASONIC_PATTERNS,
-    "Advertising beacons" to listOf(
+    "Bursts and following" to listOf(
         UltrasonicPattern.AD_TRACKING,
         UltrasonicPattern.CROSS_DEVICE_LINKING
     ),
-    "Location and monitoring" to listOf(
+    "Repeating and continuous carriers" to listOf(
         UltrasonicPattern.RETAIL_ANALYTICS,
         UltrasonicPattern.CONTINUOUS_MONITORING
     )
@@ -350,11 +350,14 @@ private fun UltrasonicThresholdsContent(
     var freqEnd by remember(thresholds.frequencyRangeEnd) { mutableStateOf(thresholds.frequencyRangeEnd.toFloat()) }
 
     ThresholdSlider(
-        label = "Minimum Amplitude",
+        label = "Detection Sensitivity",
         value = minAmplitude,
         valueRange = -50f..-20f,
         unit = "dB",
-        description = "Minimum signal amplitude for detection",
+        // What it does (ThresholdMapping.ultrasonic): shifts how far a tone must stand above the
+        // noise floor. -35 = 20 dB above the floor; each dB on the slider moves that by one dB.
+        description = "How far a tone must stand above the background noise to count. " +
+            "-35 is the default (20 dB above the noise floor); lower values are more sensitive.",
         onValueChange = { minAmplitude = it },
         onValueChangeFinished = { onUpdateMinAmplitude(minAmplitude.toDouble()) },
         defaultValue = ULTRASONIC_DEFAULTS.minAmplitude.toFloat()

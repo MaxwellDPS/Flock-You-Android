@@ -146,12 +146,12 @@ enum class RfPattern(val displayName: String, val description: String, val defau
  * Ultrasonic/audio detection pattern identifiers
  */
 enum class UltrasonicPattern(val displayName: String, val description: String, val defaultEnabled: Boolean = true) {
-    // TV attribution / smart-TV beacons (Alphonso, Zapr, Samba TV, TVision) are reported as
-    // advertising beacons, so this is the switch that controls them
-    AD_TRACKING("Ad Tracking Beacons", "Detects ultrasonic ad tracking and TV attribution signals", true),
-    RETAIL_ANALYTICS("Retail Analytics", "Detects in-store tracking beacons", true),
-    CROSS_DEVICE_LINKING("Cross-Device Linking", "Detects cross-device tracking beacons", true),
-    CONTINUOUS_MONITORING("Continuous Monitoring", "Persistent ultrasonic monitoring detection", false)
+    // Each switch gates one measured signal shape (UltrasonicBeaconLogic.classify); the names of
+    // the values are persisted and stay. The detector cannot tell who emits a signal.
+    AD_TRACKING("Short Ultrasonic Bursts", "A burst of a few seconds that starts and stops by itself, the form of beacons embedded in adverts and broadcasts", true),
+    RETAIL_ANALYTICS("Repeating Ultrasonic Beacons", "A carrier that pulses on and off or keeps returning, the form of fixed beacons that mark a place", true),
+    CROSS_DEVICE_LINKING("Ultrasonic Source Following You", "The same carrier heard at three or more separate places", true),
+    CONTINUOUS_MONITORING("Continuous Ultrasonic Carriers", "A steady tone present for five minutes or more (also produced by ordinary electronics)", false)
 }
 
 /**

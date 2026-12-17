@@ -1,0 +1,78 @@
+package com.flockyou.service
+
+import com.flockyou.data.model.Detection
+import com.flockyou.data.model.DetectionMethod
+import com.flockyou.data.model.ThreatLevel
+import com.flockyou.detection.config.DetectionConstants
+
+/**
+ * What to do with an ultrasonic report whose carrier (same frequency key) is already stored.
+ * Pure; used by the ultrasonic collector in SubsystemManager.kt.
+ *
+ * Before this, a stored carrier swallowed every later report for good: its row was
+ * refreshed, but the user was never told again, however long it had been gone, and a
+ * carrier first stored as a plain tone could never become "following you".
+ */
+object UltrasonicRecurrencePolicy {
+
+    enum class Action {
+        /** No stored row: store it. */
+        INSERT,
+        /** The stored row is raised to the new report's kind and level. */
+        ESCALATE,
+        /** Heard again after a long silence: refresh the row and alert again. */
+        RESIGHT_AND_ALERT,
+        /** Heard again shortly after: refresh last seen and count only. */
+        RESIGHT
+    }
+
+    fun decide(existing: Detection?, incoming: Detection): Action {
+        if (existing == null) return Action.INSERT
+        if (escalates(existing, incoming)) return Action.ESCALATE
+        val silentFor = incoming.timestamp - existing.lastSeenTimestamp
+        return if (silentFor >= DetectionConstants.Ultrasonic.RECURRENCE_ALERT_GAP_MS) {
+            Action.RESIGHT_AND_ALERT
+        } else {
+            Action.RESIGHT
+        }
+    }
+
+    private fun escalates(existing: Detection, incoming: Detection): Boolean {
+        if (incoming.threatLevel.severity > existing.threatLevel.severity) return true
+        // Heard at several places: a finding in its own right, whatever the stored level
+        if (incoming.detectionMethod == DetectionMethod.ULTRASONIC_CROSS_DEVICE &&
+            existing.detectionMethod != DetectionMethod.ULTRASONIC_CROSS_DEVICE
+        ) return true
+        // A plain carrier that turned out to be continuous
+        return incoming.detectionMethod == DetectionMethod.ULTRASONIC_CONTINUOUS &&
+            existing.detectionMethod == DetectionMethod.ULTRASONIC_UNKNOWN
+    }
+
+    /**
+     * The stored row after an escalation. The row keeps its id, first-seen time and user
+     * fields; the level only ever goes up.
+     */
+    fun escalated(existing: Detection, incoming: Detection): Detection {
+        val level = if (incoming.threatLevel.severity >= existing.threatLevel.severity) {
+            incoming.threatLevel
+        } else {
+            existing.threatLevel
+        }
+        return existing.copy(
+            detectionMethod = incoming.detectionMethod,
+            deviceName = incoming.deviceName,
+            threatLevel = level,
+            threatScore = maxOf(existing.threatScore, incoming.threatScore),
+            matchedPatterns = incoming.matchedPatterns ?: existing.matchedPatterns,
+            rssi = incoming.rssi,
+            signalStrength = incoming.signalStrength,
+            latitude = incoming.latitude ?: existing.latitude,
+            longitude = incoming.longitude ?: existing.longitude,
+            lastSeenTimestamp = incoming.timestamp,
+            seenCount = existing.seenCount + 1
+        )
+    }
+
+    /** Only high and critical findings alert, as on first storage. */
+    fun alerts(level: ThreatLevel): Boolean = level.severity >= ThreatLevel.HIGH.severity
+}

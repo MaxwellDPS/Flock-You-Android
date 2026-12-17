@@ -13,7 +13,6 @@ import com.flockyou.detection.handler.RfDetectionHandler
 import com.flockyou.detection.handler.RfRegistryHandler
 import com.flockyou.detection.handler.SatelliteDetectionHandler
 import com.flockyou.detection.handler.SatelliteRegistryHandler
-import com.flockyou.detection.handler.UltrasonicDetectionHandler
 import com.flockyou.detection.handler.UltrasonicRegistryHandler
 import com.flockyou.detection.handler.WifiDetectionHandler
 import com.flockyou.detection.handler.WifiRegistryHandler
@@ -48,7 +47,6 @@ object DetectionModule {
     // ================================================================
 
     // CellularDetectionHandler - has @Inject constructor (no dependencies)
-    // UltrasonicDetectionHandler - has @Inject constructor (no dependencies)
     // GnssDetectionHandler - has @Inject constructor (no dependencies)
     // RfDetectionHandler - has @Inject constructor (no dependencies)
     // SatelliteDetectionHandler - requires DetectionSettingsRepository
@@ -117,10 +115,9 @@ object DetectionModule {
     @Singleton
     @IntoSet
     fun provideUltrasonicHandler(
-        @ApplicationContext context: Context,
-        ultrasonicDetectionHandler: UltrasonicDetectionHandler
+        @ApplicationContext context: Context
     ): DetectionHandler<*> {
-        return UltrasonicRegistryHandler(context, ultrasonicDetectionHandler)
+        return UltrasonicRegistryHandler(context)
     }
 
     /**

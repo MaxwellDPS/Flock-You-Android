@@ -35,7 +35,6 @@ import com.flockyou.service.DetectorHealthStatus
 import com.flockyou.service.UltrasonicDetector
 import com.flockyou.ui.components.KeyValueRow
 import com.flockyou.ui.components.LocalAdvancedMode
-import com.flockyou.ui.components.RawField
 import com.flockyou.ui.components.RawFieldsSection
 import com.flockyou.ui.components.TechnicalDetailsSection
 import com.flockyou.ui.components.ThreatBadge
@@ -142,8 +141,7 @@ private fun UltrasonicBeaconRowItem(row: UltrasonicBeaconRow) {
 @Composable
 private fun UltrasonicBeaconDetails(row: UltrasonicBeaconRow, advanced: Boolean) {
     val beacon = row.beacon
-    val signature = row.signature
-    val whereHeard = ultrasonicLocationSummary(beacon.seenAtHomeLocation, beacon.seenAtOtherLocations)
+    val whereHeard = ultrasonicLocationSummary(row.separatePlaces)
     Column(
         modifier = Modifier.padding(
             start = FlockTheme.spacing.lg,
@@ -168,9 +166,6 @@ private fun UltrasonicBeaconDetails(row: UltrasonicBeaconRow, advanced: Boolean)
         }
         if (advanced) {
             RawFieldsSection(obj = beacon, title = "Beacon · all fields", initiallyExpanded = false)
-            if (signature != null) {
-                RawFieldsSection(obj = signature, title = "Signature · all fields", initiallyExpanded = false)
-            }
         }
     }
 }
@@ -204,18 +199,12 @@ internal fun UltrasonicTechnicalSection(
             }
             sections.forEach { (heading, rows) ->
                 if (heading.isNotEmpty()) UltrasonicSubheading(heading)
-                rows.forEach { (label, value) -> KeyValueRow(label = label, value = value, mono = label != "Monitor") }
+                rows.forEach { (label, value) -> KeyValueRow(label = label, value = value, mono = label != "Monitor" && label != "Capture issue") }
             }
         }
 
         if (advanced) {
             if (status != null) RawFieldsSection(obj = status, title = "Status · all fields", initiallyExpanded = false)
-            val unmatched = remember(lists.unmatchedFrequencies) {
-                lists.unmatchedFrequencies.map { RawField("$it Hz", "no known signature") }
-            }
-            if (unmatched.isNotEmpty()) {
-                RawFieldsSection(fields = unmatched, title = "Unmatched frequencies", initiallyExpanded = false)
-            }
         }
     }
 }
@@ -241,7 +230,7 @@ internal fun UltrasonicDiagnostics(healthFlow: StateFlow<SensorHealthUiState>) {
 
 /** Beacon detail rows drawn in the body font (prose) rather than mono, as before. */
 private val BEACON_PROSE_LABELS = setOf(
-    "Source", "Environment", "Known signature", "Manufacturer", "Modulation", "Anomaly", "Anomaly confidence"
+    "Signal", "Modulation seen", "Anomaly", "Anomaly confidence"
 )
 
 @Composable

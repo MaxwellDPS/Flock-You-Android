@@ -157,30 +157,26 @@ object DeviceTypeProfileRegistry {
             // ==================== Ultrasonic ====================
             DeviceType.ULTRASONIC_BEACON to DeviceTypeProfile(
                 deviceType = DeviceType.ULTRASONIC_BEACON,
-                description = "Ultrasonic tracking beacon detected. Uses inaudible sound (18-22 kHz) to track users across devices. Detection analysis includes: amplitude fingerprinting (steady vs pulsing vs modulated patterns), source attribution against known beacon types (SilverPush, Alphonso, Signal360, LISNR, Shopkick), cross-location correlation to detect beacons following the user across multiple locations, signal-to-noise ratio analysis, and tracking likelihood scoring (0-100%). Often used for advertising attribution and cross-device identity resolution.",
+                description = "Near-ultrasonic carrier detected: an inaudible tone (about 17.5-22 kHz) above the noise floor. Such tones are used as audio beacons that apps with microphone access can pick up, and they are also produced by ordinary electronics. The detector measures frequency, level above the noise floor, on-time, duty cycle and on/off timing, whether several tones alternate, sweep or sound together, and whether the same carrier is heard at several separate places. It does not decode the signal and cannot identify who emits it.",
                 category = "Cross-Device Tracking",
                 surveillanceType = "Ultrasonic Tracking",
                 typicalOperator = "Advertisers, retailers, app developers",
                 legalFramework = "FTC has taken action against undisclosed tracking",
+                // What an audio beacon can let a listening app infer; not measured by this app
                 dataCollected = listOf(
-                    "Cross-device tracking identifiers",
-                    "Physical location association with retail/venue presence",
-                    "Advertising/content attribution across devices",
-                    "App usage correlation and engagement patterns",
-                    "Precise indoor positioning via beacon triangulation",
-                    "Dwell time at specific locations/displays",
-                    "Multi-device identity linking (phone + tablet + laptop)",
-                    "Temporal patterns of user presence"
+                    "That a device with a listening app was near the emitter (presence at a place or near a broadcast)",
+                    "Linking of devices that heard the same beacon",
+                    "When and for how long the device was near the emitter"
                 ),
                 privacyImpact = PrivacyImpact.HIGH,
                 recommendations = listOf(
                     Recommendation(1, "Close apps with microphone permissions when not needed", RecommendationUrgency.HIGH),
-                    Recommendation(2, "Check technical details for source attribution (SilverPush, Alphonso, etc.)", RecommendationUrgency.MEDIUM),
-                    Recommendation(3, "If 'following user' flag is set, beacon may be tracking you across locations", RecommendationUrgency.HIGH),
+                    Recommendation(2, "Check the technical details: duration, on/off pattern and tones are measured; the source is not identified", RecommendationUrgency.MEDIUM),
+                    Recommendation(3, "If it was heard at several places, check whether one of your own devices emits it", RecommendationUrgency.HIGH),
                     Recommendation(4, "Consider disabling microphone access for advertising/shopping apps", RecommendationUrgency.MEDIUM),
-                    Recommendation(5, "High tracking likelihood indicates active cross-device surveillance", RecommendationUrgency.INFORMATIONAL)
+                    Recommendation(5, "A plain steady tone is often ordinary electronics; coded or bursting signals are more likely beacons", RecommendationUrgency.INFORMATIONAL)
                 ),
-                aiPromptTemplate = "Analyze this ultrasonic beacon detection. Consider: beacon source (SilverPush, Alphonso, retail), cross-device tracking implications, following pattern across locations, and app permission recommendations.",
+                aiPromptTemplate = "Analyze this near-ultrasonic carrier detection. Use only the measured traits (frequency, duration, on/off pattern, tones, places heard). Do not name a company or product: the source is not identified. Consider benign electronics as well as audio beacons, and give app permission recommendations.",
                 threatScoreBase = 65,
                 threatModifiers = listOf(
                     ThreatModifier("Following user across locations", 20, "Active tracking pattern"),

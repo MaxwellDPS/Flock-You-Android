@@ -655,7 +655,7 @@ internal fun ScanningService.startUltrasonicDetection() {
         return
     }
 
-    Log.d(TAG, "Starting ultrasonic beacon detection (user consented, audio encrypted in memory)")
+    Log.d(TAG, "Starting ultrasonic beacon detection (user consented; audio analysed in memory only)")
 
     ultrasonicDetector?.startMonitoring()
 
@@ -705,6 +705,7 @@ internal fun ScanningService.startUltrasonicDetection() {
                 detection?.let { det ->
                     // Use frequency (or anomaly ID) as unique identifier
                     val existing = findStoredDetection(det.macAddress, det.ssid)
+                    val recurrence = UltrasonicRecurrencePolicy.decide(existing, det)
                     if (existing == null) {
                         try {
                             // Store enriched heuristics data for LLM analysis
@@ -715,8 +716,7 @@ internal fun ScanningService.startUltrasonicDetection() {
 
                             insertDetectionWithAnalysis(det)
 
-                            if (anomaly.severity == ThreatLevel.CRITICAL ||
-                                anomaly.severity == ThreatLevel.HIGH) {
+                            if (UltrasonicRecurrencePolicy.alerts(anomaly.severity)) {
                                 alertUser(det)
                             }
 
@@ -732,9 +732,38 @@ internal fun ScanningService.startUltrasonicDetection() {
                         } catch (e: Exception) {
                             Log.e(TAG, "Error saving ultrasonic detection: ${e.message}", e)
                         }
+                    } else if (recurrence == UltrasonicRecurrencePolicy.Action.ESCALATE) {
+                        // The stored carrier is now a stronger finding (heard at several
+                        // places, continuous, or a higher level): raise its row and alert
+                        try {
+                            val raised = UltrasonicRecurrencePolicy.escalated(existing, applyPrivacySettings(det))
+                            anomaly.analysis?.let { enrichedDataCache.putUltrasonic(raised.id, it) }
+                            if (useEphemeralStorage) {
+                                ephemeralRepository.updateDetection(raised)
+                                broadcastEphemeralDetections()
+                            } else {
+                                repository.updateDetection(raised)
+                            }
+                            if (UltrasonicRecurrencePolicy.alerts(raised.threatLevel)) alertUser(raised)
+                            ScanningServiceState.lastDetection.value = raised
+                            broadcastLastDetection()
+                            broadcastDetectionRefresh()
+                            Log.w(TAG, "ULTRASONIC escalated: ${anomaly.type.displayName} - ${anomaly.frequency}Hz")
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            Log.e(TAG, "Error escalating ultrasonic detection: ${e.message}", e)
+                        }
                     } else {
-                        // Same beacon frequency heard again: refresh last seen / count / analysis
+                        // Same carrier heard again: refresh last seen / count / analysis
+                        anomaly.analysis?.let { enrichedDataCache.putUltrasonic(existing.id, it) }
                         recordSubsystemResighting(existing, det)
+                        // Back after a long silence: tell the user again, at the stored level
+                        if (recurrence == UltrasonicRecurrencePolicy.Action.RESIGHT_AND_ALERT &&
+                            UltrasonicRecurrencePolicy.alerts(existing.threatLevel)
+                        ) {
+                            alertUser(existing.copy(lastSeenTimestamp = det.timestamp))
+                        }
                     }
                 }
                 // Processed for good: the detector may now trim it from its bounded list

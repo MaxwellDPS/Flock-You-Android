@@ -441,23 +441,20 @@ ${if (a.isLikelyIndoorSignalLoss) "WARNING: LIKELY INDOOR SIGNAL ATTENUATION" el
                 val a = data.analysis
                 """
 === ENRICHED ULTRASONIC DATA ===
-Beacon Type: ${a.matchedSource.displayName}
-Category: ${a.sourceCategory.displayName}
+Signal: ${a.signalType.displayName} (measured; not decoded, source not identified)
 Frequency: ${a.frequencyHz} Hz
-Amplitude: ${String.format("%.1f", a.peakAmplitudeDb)} dB peak, ${String.format("%.1f", a.avgAmplitudeDb)} dB avg
-SNR: ${String.format("%.1f", a.snrDb)} dB
-Amplitude Profile: ${a.amplitudeProfile.displayName}
-Frequency Stable: ${if (a.isFrequencyStable) "YES" else "No (${String.format("%.1f", a.frequencyStabilityHz)}Hz drift)"}
-${if (a.hasKnownModulationPattern) "Modulation: ${a.modulationPatternType}" else ""}
-Environment: ${a.environmentalContext.displayName}
-Cross-Location: ${if (a.followingUser) "YES - ${a.locationsDetected} locations" else "No"}
-${if (a.isFollowingAcrossLocations) "WARNING: FOLLOWING ACROSS HOME + OTHER LOCATIONS" else ""}
-Tracking Likelihood: ${String.format("%.0f", a.trackingLikelihood)}%
-Persistence: ${String.format("%.0f", a.persistenceScore * 100)}%
-Duration: ${a.detectionDurationMs / 1000}s, ${a.totalDetectionCount} detections
+Level: ${String.format("%.1f", a.peakAmplitudeDb)} dBFS peak, ${String.format("%.1f", a.avgAmplitudeDb)} dBFS avg
+Above Noise Floor: ${String.format("%.1f", a.snrDb)} dB
+Level Pattern: ${a.amplitudeProfile.displayName}
+Frequency Stable: ${if (a.isFrequencyStable) "YES" else "No (${String.format("%.1f", a.frequencyStabilityHz)}Hz spread)"}
+Modulation Seen: ${a.modulationPatternType ?: "None"}
+Measured On-Time: ${a.measuredActiveMs} ms (longest run ${a.longestBurstMs} ms, duty ${String.format("%.0f", a.dutyCycle * 100)}%)
+Heard At Several Places: ${if (a.followingUser) "YES - ${a.locationsDetected} places" else "No"}
+Beacon Likelihood: ${String.format("%.0f", a.trackingLikelihood)}%
+Duration: ${a.detectionDurationMs / 1000}s, heard in ${a.totalDetectionCount} scans
 ${if (a.falsePositiveLikelihood > 30f) "WARNING: FP LIKELIHOOD: ${String.format("%.0f", a.falsePositiveLikelihood)}% - MAY BE NOISE" else ""}
-${if (a.isLikelyAmbientNoise) "WARNING: LIKELY AMBIENT NOISE (${a.concurrentBeaconCount} concurrent beacons)" else ""}
-${if (a.isLikelyDeviceArtifact) "WARNING: LIKELY DEVICE ARTIFACT" else ""}"""
+${if (a.isLikelyAmbientNoise) "WARNING: WIDEBAND ENERGY WITHOUT A DISTINCT TONE (LIKELY NOISE)" else ""}
+${if (a.isLikelyDeviceArtifact) "NOTE: STEADY UNMODULATED TONE (ALSO PRODUCED BY ELECTRONICS)" else ""}"""
             }
             is EnrichedDetectorData.WifiFollowing -> {
                 val a = data.analysis

@@ -360,43 +360,104 @@ object DetectionConstants {
 
     // ==================== ULTRASONIC PROTOCOL ====================
 
-    /** Ultrasonic-specific detection constants from UltrasonicDetectionHandler. */
+    /**
+     * Constants of the ultrasonic detector (service/UltrasonicDetector*.kt,
+     * service/UltrasonicFrameAnalysis.kt, service/UltrasonicCapture.kt).
+     *
+     * There is no table of "brand" frequencies: no source cited in this repository gives an
+     * emission frequency for any vendor, so a carrier is described by what is measured
+     * (frequency, duration, duty cycle, tones) and never attributed to a company.
+     */
     object Ultrasonic {
-        // --- Frequency matching ---
+        // --- Spectrum ---
 
-        /** Frequency tolerance for beacon signature matching (Hz) */
-        const val FREQUENCY_TOLERANCE_HZ = 100
+        /** Frame length in samples (85 ms at 48 kHz, 93 ms at 44.1 kHz). */
+        const val FFT_SIZE = 4096
 
-        // --- Known beacon source frequencies (Hz) ---
+        /** Width of one analysis bucket (Hz). A carrier is keyed by its bucket centre. */
+        const val BUCKET_HZ = 100
 
-        const val FREQ_SILVERPUSH = 18000
-        const val FREQ_SILVERPUSH_ALT = 18200
-        const val FREQ_ALPHONSO = 18500
-        const val FREQ_ZAPR = 17500
-        const val FREQ_SIGNAL360 = 19000
-        const val FREQ_REALEYES = 19200
-        const val FREQ_LISNR = 19500
-        const val FREQ_TVISION = 19800
-        const val FREQ_SHOPKICK = 20000
-        const val FREQ_SAMBA_TV = 20200
-        const val FREQ_RETAIL_BAND_1 = 20500
-        const val FREQ_RETAIL_BAND_2 = 21000
-        const val FREQ_INSCAPE = 21500
-        const val FREQ_DATA_PLUS_MATH = 22000
+        /**
+         * A bucket peak this far above its own bucket's median bin is a tone, not noise (dB).
+         * The strongest bin of plain noise stands about 9 dB above that median; a tone that
+         * clears the 20 dB detection threshold stands 20 dB or more above it.
+         */
+        const val TONAL_PROMINENCE_DB = 15.0
 
-        // --- Risk assessment thresholds ---
+        // --- Confirmation ---
 
-        /** Persistence score above which risk is elevated */
-        const val HIGH_PERSISTENCE_THRESHOLD = 0.7f
+        /** Frames a signal must be present in within one scan to count as heard in it. */
+        const val MIN_FRAMES_PER_SCAN = 3
 
-        /** Number of detected locations above which following is indicated */
-        const val FOLLOWING_LOCATION_THRESHOLD = 2
+        /**
+         * Measured on-time inside one scan that confirms a carrier (ms). Short bursts of a
+         * few seconds are confirmed on this, without waiting for further scans.
+         */
+        const val MIN_ACTIVE_MS_TO_CONFIRM = 1_000L
 
-        /** SNR above which signal is considered strong (dB) */
-        const val HIGH_SNR_THRESHOLD_DB = 20.0
+        /** Alternative for weak, intermittent carriers: heard in this many separate scans. */
+        const val MIN_SCANS_TO_CONFIRM = 5
 
-        /** Amplitude above which signal is considered strong (dB) */
-        const val STRONG_AMPLITUDE_THRESHOLD_DB = -35.0
+        // --- Signal shape (frame level) ---
+
+        /** Share of a scan's frames a carrier must be on in to be called steady. */
+        const val STEADY_MIN_DUTY = 0.9f
+
+        /** A burst that ended inside the scan and lasted at most this long is a short burst (ms). */
+        const val SHORT_BURST_MAX_MS = 10_000L
+
+        /** On/off runs inside one scan from which a carrier is called pulsed. */
+        const val PULSED_MIN_BURSTS = 3
+
+        /** Spread of the measured tone frequency up to which it is called stable (Hz). */
+        const val FREQUENCY_STABILITY_TOLERANCE_HZ = 10
+
+        /** Spread of the per-frame level above which the level is called irregular (dB). */
+        const val ERRATIC_LEVEL_STD_DB = 6.0
+
+        /** dB above the noise floor from which a carrier is called strong / below which weak. */
+        const val STRONG_SNR_DB = 30.0
+        const val WEAK_SNR_DB = 25.0
+
+        // --- Persistence and following ---
+
+        /** A steady carrier present this long is reported as continuous (ms). */
+        const val CONTINUOUS_MIN_MS = 5 * 60_000L
+
+        /** Separate places a carrier must be heard at to be reported as following. */
+        const val FOLLOWING_MIN_LOCATIONS = 3
+
+        /** Fixes closer than this are the same place (m). */
+        const val FOLLOWING_LOCATION_RADIUS_M = 100.0
+
+        /** A carrier not heard for this long is dropped from the live list (ms). */
+        const val BEACON_EXPIRY_MS = 120_000L
+
+        /** Minimum time between two reports of the same kind for the same carrier (ms). */
+        const val ANOMALY_COOLDOWN_MS = 60_000L
+
+        /**
+         * A stored carrier heard again after this long without being heard alerts again
+         * (ms); within it the stored row only has its last-seen time and count updated.
+         */
+        const val RECURRENCE_ALERT_GAP_MS = 30 * 60_000L
+
+        // --- Capture guards ---
+
+        /** |sample| at or above this is at full scale (16-bit PCM). */
+        const val CLIP_SAMPLE_LEVEL = 32_760
+
+        /** Share of a frame's samples at full scale from which the frame is discarded. */
+        const val CLIPPED_FRAME_FRACTION = 0.001f
+
+        /** Share of a scan's frames that are digital silence from which capture is reported silent. */
+        const val SILENT_SCAN_FRACTION = 0.9f
+
+        /** Share of a scan's frames that clip from which the scan is flagged as clipping. */
+        const val CLIPPING_SCAN_FRACTION = 0.5f
+
+        /** Failed AudioRecord.read() calls in one scan after which the scan is abandoned. */
+        const val MAX_READ_ERRORS = 3
     }
 
     // ==================== DRONE REMOTE ID: FLIGHT TRACK AND PATTERNS ====================

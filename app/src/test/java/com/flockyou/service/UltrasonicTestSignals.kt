@@ -1,0 +1,88 @@
+package com.flockyou.service
+
+import java.util.Random
+import kotlin.math.PI
+import kotlin.math.roundToInt
+import kotlin.math.sin
+
+/**
+ * Synthetic 16-bit PCM for the ultrasonic tests, and the production per-frame pipeline run
+ * over it (UltrasonicSpectrum -> noise floor -> UltrasonicFrameAnalysis), exactly as
+ * UltrasonicDetector runs it over microphone frames.
+ */
+internal object UltrasonicTestSignals {
+    const val RATE = 48_000
+    const val FRAME = 4096
+
+    /** Tone amplitude used by the tests: about -26 dBFS. */
+    const val AMPLITUDE = 1600.0
+
+    /** One tone: on from [startS] to [endS], frequency as a function of time, optional linear ramp. */
+    class Tone(
+        val startS: Double,
+        val endS: Double,
+        val amplitude: Double = AMPLITUDE,
+        val rampS: Double = 0.0,
+        val frequencyAt: (Double) -> Double
+    )
+
+    fun tone(startS: Double, endS: Double, hz: Double, amplitude: Double = AMPLITUDE, rampS: Double = 0.0) =
+        Tone(startS, endS, amplitude, rampS) { hz }
+
+    /** Whole frames of PCM: Gaussian noise of [noiseLsb] RMS plus [tones]. Deterministic. */
+    fun pcm(
+        durationS: Double,
+        tones: List<Tone>,
+        noiseLsb: Double = 20.0,
+        seed: Long = 1L,
+        rate: Int = RATE
+    ): ShortArray {
+        val random = Random(seed)
+        val n = (durationS * rate).toInt() / FRAME * FRAME
+        val out = ShortArray(n)
+        val phase = DoubleArray(tones.size)
+        for (i in 0 until n) {
+            val t = i.toDouble() / rate
+            var v = random.nextGaussian() * noiseLsb
+            for ((j, tone) in tones.withIndex()) {
+                phase[j] += 2.0 * PI * tone.frequencyAt(t) / rate
+                if (t >= tone.startS && t < tone.endS) {
+                    val envelope = if (tone.rampS > 0.0) {
+                        minOf(1.0, (t - tone.startS) / tone.rampS, (tone.endS - t) / tone.rampS)
+                    } else {
+                        1.0
+                    }
+                    v += tone.amplitude * envelope * sin(phase[j])
+                }
+            }
+            out[i] = v.roundToInt().coerceIn(-32768, 32767).toShort()
+        }
+        return out
+    }
+
+    fun frameMs(rate: Int = RATE): Double = FRAME * 1000.0 / rate
+
+    /** Runs the production frame pipeline over [pcm] with the built-in band and threshold. */
+    fun scan(pcm: ShortArray, rate: Int = RATE, thresholdDb: Double = 20.0): UltrasonicFrameAnalysis.ScanAnalysis {
+        var floor = -60.0
+        var seeded = false
+        val frames = ArrayList<List<UltrasonicFrameAnalysis.FramePeak>>()
+        for (i in 0 until pcm.size / FRAME) {
+            val frame = pcm.copyOfRange(i * FRAME, (i + 1) * FRAME)
+            val health = UltrasonicCapture.inspect(frame, FRAME)
+            if (health.allZero || health.clipped) {
+                frames.add(emptyList())
+                continue
+            }
+            val spectrum = UltrasonicSpectrum.analyze(frame, FRAME, rate, 17_500, 22_000, 100)
+            floor = UltrasonicCapture.updatedNoiseFloor(floor, seeded, spectrum.medianDb)
+            if (spectrum.medianDb != null) seeded = true
+            frames.add(UltrasonicFrameAnalysis.framePeaks(spectrum, floor, thresholdDb))
+        }
+        return UltrasonicFrameAnalysis.analyze(frames, frameMs(rate))
+    }
+
+    /** The signals of a scan that were present in enough frames to count. */
+    fun heard(analysis: UltrasonicFrameAnalysis.ScanAnalysis): List<UltrasonicFrameAnalysis.Signal> =
+        analysis.signals.filter { UltrasonicBeaconLogic.heardInScan(it) }
+}
