@@ -47,7 +47,7 @@ These come from the phone's hardware and from Android. No install type removes t
 
 | The phone cannot | So the app misses | Filled by |
 |---|---|---|
-| See raw WiFi frames. It only gets scan results (access points) | WiFi clients, probe requests, real deauth frames, karma, beacon inconsistency, RTS/CTS floods. Deauth is only guessed from the phone's own disconnects | ESP32 USB sniffer; Flipper + ESP32; OEM monitor mode |
+| See raw WiFi frames. It only gets scan results (access points) | WiFi clients, probe requests, real deauth frames, karma, beacon inconsistency, RTS/CTS floods. Without frames the app never reports a deauth attack: it reports the phone's own repeated disconnects and forced reconnections, and says no deauth frame was seen | ESP32 USB sniffer; Flipper + ESP32; OEM monitor mode |
 | Scan WiFi and stay connected freely on its one radio | Scan rate and dwell time are whatever Android allows | ESP32 USB sniffer (own radio; phone WiFi untouched) |
 | Receive below 1 GHz | Sub-GHz jammers, key-fob replay, TPMS (vehicle tailing), 315/433/868/915 MHz transmitters | Flipper Zero (decodes protocols); CC1101 on an ESP32 (signal level only) |
 | Receive 802.15.4 | Zigbee and Thread devices | ESP32-C5 or C6 USB sniffer |

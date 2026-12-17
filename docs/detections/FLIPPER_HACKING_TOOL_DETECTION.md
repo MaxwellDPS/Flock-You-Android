@@ -167,7 +167,7 @@ From `data/model/BleNamePatterns.kt`. A Flipper Zero is identified by its advert
 // Default Flipper Zero naming pattern
 pattern = "(?i)^flipper[_\\- ]?(zero)?[_\\- ]?.*"
 threatScore = 65
-description = "Flipper Zero multi-tool hacking device"
+description = "Flipper Zero multi-tool hacking device - Sub-GHz, RFID, NFC, IR, BLE capable"
 
 // Serial number format
 pattern = "(?i)^flip[_\\- ]?[0-9a-f]+.*"
@@ -181,7 +181,7 @@ description = "Flipper Zero (serial number format)"
 // Custom firmware naming patterns
 pattern = "(?i)^(unleashed|roguemaster|xtreme|momentum(?![_\\- ]?(\\d|true|sport|free|wireless|in-?ear|on-?ear)))[_\\- ]?.*"  // "momentum" excludes Sennheiser Momentum headphone names
 threatScore = 75  // Higher score for custom firmware
-description = "Flipper Zero with custom firmware - enhanced capabilities"
+description = "Flipper Zero with custom firmware (Unleashed/RogueMaster/Xtreme) - enhanced capabilities"
 ```
 
 #### BadUSB/BadBT Mode Detection
@@ -256,7 +256,7 @@ graph LR
 
 ### Capabilities
 
-As listed in the app's Flipper Zero device information (`FlipperCapabilities` in `detection/handler/BleDetectionModels.kt`, device info in `data/model/DeviceTypeInfoEntries.kt`):
+As listed in the app's Flipper Zero device information (`capabilities` of the `FLIPPER_ZERO` entry in `data/model/DeviceTypeInfoEntries.kt`; the concern level column is this document's own rating):
 
 | Capability | Frequency/Technology | Use Cases | Concern Level |
 |------------|---------------------|-----------|---------------|
@@ -298,7 +298,7 @@ const val SPAM_THREAT_SCORE_THRESHOLD = 70
 val UUID_GOOGLE_FAST_PAIR: UUID = UUID.fromString("0000FE2C-0000-1000-8000-00805F9B34FB")
 ```
 
-Crossing a count threshold is not enough on its own. The window is then scored (see [Spam Analysis Scoring](#spam-analysis-scoring)) and must reach 70, and the result must be confirmed (see [Confirmation, Cooldown and Attribution](#confirmation-cooldown-and-attribution)).
+Only spam-candidate advertisements are counted (see [Confirmation, Cooldown and Attribution](#confirmation-cooldown-and-attribution)). Crossing a count threshold is not enough on its own. The window is then scored (see [Spam Analysis Scoring](#spam-analysis-scoring)) and must reach 70, and the result must be confirmed (see [Confirmation, Cooldown and Attribution](#confirmation-cooldown-and-attribution)).
 
 ### BLE Spam Attack Flow
 
@@ -370,7 +370,7 @@ Other Apple manufacturer-data types are not counted.
 4. Battery drains from constant notification processing
 
 **Detection Method:**
-From `BleDetectionHandler.kt`:
+From `trackForBleSpam` in `BleSpamDetection.kt`:
 
 ```kotlin
 // Track Fast Pair advertisements
@@ -391,16 +391,14 @@ if (context.serviceUuids.any { it == UUID_GOOGLE_FAST_PAIR } ||
 3. Used for confusion, testing device responses, or triggering vulnerabilities
 
 **Detection Method:**
-From `BleDetectionHandler.kt`:
+From `checkBleSpamAttackLocked` in `BleSpamDetection.kt`. Each address keeps the names it advertised in the last 20 seconds (a name is added only when it differs from the previous one). Only the address of the current advertisement is checked:
 
 ```kotlin
-// Track device name changes from same MAC
-for ((mac, nameEvents) in deviceNameHistory) {
-    if (nameEvents.size >= DEVICE_NAME_CHANGE_THRESHOLD) {
-        val uniqueNames = nameEvents.map { it.deviceName }.toSet().size
-        if (uniqueNames >= DEVICE_NAME_CHANGE_THRESHOLD) {
-            // Impersonation detected
-        }
+// Name changes of this advert's address within the window
+if (nameEvents.size >= DEVICE_NAME_CHANGE_THRESHOLD) {
+    val uniqueNames = nameEvents.map { it.deviceName }.toSet().size
+    if (uniqueNames >= DEVICE_NAME_CHANGE_THRESHOLD) {
+        // Impersonation detected (score 80, then confirmation)
     }
 }
 ```
@@ -409,31 +407,31 @@ for ((mac, nameEvents) in deviceNameHistory) {
 
 ### Detection Decision Flowchart
 
+Every advertisement is first added to the spam windows and the spam check runs; only when it reports nothing (and the address is not rate-limited) are the per-device checks, among them the name patterns, applied.
+
 ```mermaid
 flowchart TD
-    A[BLE Device Detected] --> B{Check Device Name Pattern}
-
-    B -->|Matches Flipper Pattern| C[Flipper Zero Identified]
-    B -->|No Match| D{Check Advertising Rate}
-
-    C --> E{Check Firmware Type}
-    E -->|Official| F[Base Threat: 65]
-    E -->|Custom Firmware| G[Elevated Threat: 75]
-    E -->|BadUSB/BadBT Mode| H[High Threat: 85]
-
-    D --> I{Analyze Advertisement Volume}
+    A[BLE Advertisement] --> I{Analyze Advertisement Volume<br/>spam candidates, last 20 s}
 
     I -->|30+ Apple ads/20s| J[APPLE SPAM DETECTED]
     I -->|25+ Fast Pair ads/20s| K[FAST PAIR SPAM DETECTED]
-    I -->|Normal Rate| L{Check Name Changes}
+    I -->|Below thresholds| L{Check Name Changes<br/>of this address}
 
     J --> M[Score 70-100, level HIGH]
     K --> M
 
     L -->|12+ unique names from same MAC| N[IMPERSONATION DETECTED]
-    L -->|Normal| O[Continue Monitoring]
+    L -->|Normal| B{Check Device Name Pattern}
 
     N --> P[Score 80, level HIGH]
+
+    B -->|Matches Flipper Pattern| C[Flipper Zero Identified]
+    B -->|No Match| O[Other checks / Continue Monitoring]
+
+    C --> E{Which pattern?}
+    E -->|Flipper name| F[Base Threat: 65]
+    E -->|Custom Firmware| G[Elevated Threat: 75]
+    E -->|BadUSB/BadBT Mode| H[High Threat: 85]
 
     F --> Q[Log Detection]
     G --> Q
@@ -463,6 +461,9 @@ else if (eventsPerSecond > 4f) threatScore += 15   // "Elevated advertisement ra
 if (uniqueMacs.size > 8) threatScore += 20
 else if (uniqueMacs.size > 5) threatScore += 10
 
+// A new address per advertisement (BleSpamRotation)
+if (BleSpamRotation.isRotating(events.size, uniqueMacs.size, singleShotAddresses)) threatScore += 15
+
 // Many unique device names
 if (uniqueNames.size > 5) threatScore += 15
 else if (uniqueNames.size > 3) threatScore += 5
@@ -474,6 +475,8 @@ else if (uniqueMacs.size == 1 && events.size > 15) threatScore += 10  // "Concen
 val isLikelySpam = suspicionReasons.isNotEmpty() && threatScore >= SPAM_THREAT_SCORE_THRESHOLD  // 70
 ```
 
+The rotation bonus applies when at least 10 addresses were heard exactly once in the window, they are at least 70% of all addresses, and their advertisements are at least half of all advertisements. Spam tools send each forged advertisement from a fresh random address, while genuine accessories repeat their address; without this a duty-cycled scan of a slow spammer stopped at 60.
+
 A confirmed spam detection is stored with device type `FLIPPER_ZERO_SPAM`, threat level HIGH and this score as its threat score.
 
 ### Confirmation, Cooldown and Attribution
@@ -483,6 +486,7 @@ A confirmed spam detection is stored with device type `FLIPPER_ZERO_SPAM`, threa
 - **Cooldown**: after a spam alert, no further spam alert is raised for 3 minutes (`spamAlertCooldownMs = 180_000L`).
 - **Attribution** (`BleSpamAttribution.attribute`): the detection is not tied to whichever packet happened to cross the threshold. With one source address, that address and name are reported; with several, the address is left empty, the source is described as "multiple randomised sources", and the median RSSI of the spam events is shown.
 - **Order**: every advertisement is tracked for spam and the spam check runs before the per-device rate limit, so a single fixed-address spammer is not rate-limited away.
+- **Settings**: spam detections follow the "Bluetooth Spam Attacks" switch and name matches of hacking tools the "Hacking Tools" switch in Detection Settings (`BlePattern.BLE_SPAM`, `BlePattern.HACKING_TOOLS`, applied in `service/DetectionSettingsGate.kt`). Both are on by default.
 
 ---
 
@@ -759,7 +763,7 @@ stateDiagram-v2
 
 ### Context-Based Adjustments
 
-The system considers context in threat assessment:
+The app does not change a hacking tool's score by context: the stored score is the pattern score above wherever the device is seen. The contexts below are guidance for reading a detection, as is the state diagram above. (A device regularly seen at one of your saved places can have its notification lowered there, `baseline/PlaceBaselinePolicy.kt`; that changes the alert, not the score.)
 
 **Security Conference Context:**
 - Hacking tools expected
@@ -1379,11 +1383,9 @@ flowchart TB
     subgraph Analysis["Analysis Engine"]
         Pattern[Pattern Matching]
         Behavior[Behavioral Analysis]
-        Context[Context Assessment]
 
         Pattern --> Score[Threat Scoring]
         Behavior --> Score
-        Context --> Score
     end
 
     subgraph Devices["Detected Device Types"]
@@ -1435,9 +1437,10 @@ flowchart TB
 All under `app/src/main/java/com/flockyou/`.
 
 - **detection/handler/BleDetectionHandler.kt**: Main BLE detection logic, order of checks, spam state
-- **detection/handler/BleSpamDetection.kt**: Spam tracking, analysis, confirmation and the resulting detection
+- **detection/handler/BleSpamDetection.kt**: Spam tracking, analysis (including `BleSpamRotation`), confirmation and the resulting detection
 - **detection/handler/BleSpamAttribution.kt**: Which advertisements count as spam and which source is reported
-- **detection/handler/BleDetectionModels.kt**: Spam and Flipper data classes
+- **detection/handler/BleDetectionModels.kt**: Spam data classes
+- **service/DetectionSettingsGate.kt**: Maps each detection to its Detection Settings switch
 - **detection/config/DetectionConstants.kt**: Spam window and thresholds
 - **data/model/BleNamePatterns.kt**, **data/model/SsidPatterns.kt**: Name patterns for hacking tools
 - **data/model/Detection.kt**: Data models, `scoreToThreatLevel`

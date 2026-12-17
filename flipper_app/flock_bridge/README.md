@@ -32,7 +32,7 @@ Flock Bridge is a sophisticated Flipper Zero FAP (Flipper Application Package) t
 ## Features
 
 ### Passive Detection
-- **Sub-GHz Scanner** (315/433/868/915 MHz) - RF signal detection with protocol identification
+- **Sub-GHz Scanner** (10 hop frequencies, 300-925 MHz) - RF signal detection with protocol identification, jamming and noise-floor reports
 - **BLE Scanner** (2.4 GHz) - Bluetooth Low Energy device tracking and tracker detection
 - **WiFi Scanner** (2.4/5 GHz) - Network discovery via external ESP32
 - **IR Scanner** - Infrared signal capture and replay detection
@@ -206,7 +206,12 @@ Monitors Sub-GHz radio frequencies for RF signals.
 - Remote controls (car, garage)
 - Replay attacks (the same frame again; not reported while a listener profile runs, and
   never for sensors and pagers, which repeat by design)
-- RF jamming
+- RF jamming: a carrier above -50 dBm held for more than 1000 ms with no frame decoded
+  (`scanners/subghz/subghz_decoder.c`; not while an activity profile runs)
+- Noise floor: the lowest RSSI of each hop visit is sent to the phone (floor tail of
+  `0x40`). The Flipper draws no conclusion from it; the Android app reports noise-floor
+  jamming when the floor is raised on three or more frequencies at once
+  (`app/src/main/java/com/flockyou/scanner/flipper/SubGhzFloorJamming.kt`)
 - With a listener profile (below): weather sensors, tyre sensors, alarm sensors, utility
   meters, pager messages
 
@@ -218,6 +223,16 @@ Monitors Sub-GHz radio frequencies for RF signals.
   ERT-SCM, Acurite-592TXR, Acurite-606TX, LaCrosse-TX141THBv2, Honeywell-5800, TPMS-Ford,
   TPMS-Toyota. Each is tested on the host against recordings or published frames; none has
   been tried on air. Most need a listener profile to be heard (their own radio settings).
+
+**Transmitter identity** (`scanners/subghz/subghz_identity.c`): for a decoded frame the
+Flipper computes FNV-1a 64 over the decoder name and the part of the frame that does not
+change: a serial / ID field, else the fixed part of a rolling code, else the whole key of a
+static-code protocol of at least 24 bits. Counters, hop codes, buttons and sensor values are
+never part of it, and only the hash leaves the Flipper. Flags: `0x01` present, `0x02` serial,
+`0x04` fix, `0x08` key, `0x10` weak (field under 5 digits, shared by many transmitters),
+`0x20` rolling code. The phone uses it to recognise the same remote or sensor at different
+places; it ignores the identity of tyre sensors. Host-tested in
+`tests/unit/test_subghz_identity.c` / `.py`.
 
 ### Sub-GHz Listener Profiles (`0x20`)
 
@@ -611,8 +626,9 @@ cd flipper_app/esp32_firmware
 | ESP8266 | UART | WiFi scanning (limited) |
 | CC1101 | SPI (via ESP32) | Extended Sub-GHz |
 | nRF24L01+ | SPI (via ESP32) | 2.4 GHz sniffer/injection |
-| CC2500 | UART | 2.4 GHz proprietary |
-| SX1276/78 | UART | LoRa long-range |
+
+`helpers/external_radio.h` also names CC2500 and SX1276/78 board types, but no command or
+firmware uses them: they are not supported. LoRa is not received by any module here.
 
 ### Connection (GINTBN / ESP32)
 
@@ -865,6 +881,26 @@ listener. Each is answered with exactly one Passive Status (`0x46`):
 6 invalid request. All listeners are stopped when the phone disconnects (both USB and
 Bluetooth gone) and when the app exits.
 
+Two Flipper → App messages carry optional tails after their original payload
+(`protocol/flock_protocol.h`, written in `protocol/proto_serialize.c`). No message type was
+added for them. A reader that predates a tail ignores it; a reader that knows it treats a
+missing, short or other-version tail as "unknown".
+
+- **Sub-GHz Scan Result (`0x04`)**: `[timestamp u32][freq_start u32][freq_end u32][count u8]`
+  and `count` 29-byte records, then a signal-type tail of one byte per record, with no version
+  byte: 0 unknown, 1 remote, 2 sensor, 3 pager, 4 replay, 5 jamming. The firmware sends one
+  record per message; when that record has a transmitter identity, an identity tail follows:
+  `[version u8 = 1][flags u8][hash u64]` (10 bytes; flags and hash under
+  [Sub-GHz Scanner](#sub-ghz-scanner)). Without an identity the frame is unchanged.
+- **Sub-GHz Scan Status (`0x40`)**: the 28-byte status, then a floor tail of 9 bytes:
+  `[version u8 = 1][frequency u32][floor_dbm i8][samples u8][decodes u8][preset u8]`, the
+  noise floor (lowest RSSI) of the visit to the hop frequency just left, how many RSSI
+  samples and decoded frames it had, and the receiver preset.
+
+The app's protocol numbers, signal types, identity flags and tail constants are checked
+against the firmware headers by
+`app/src/test/java/com/flockyou/scanner/flipper/SubGhzFirmwareParityTest.kt`.
+
 ### Status Response (0x06)
 
 ```c
@@ -1027,7 +1063,8 @@ tests/
 ├── unit/                    # Unit tests
 │   ├── test_protocol.py     # Protocol encoding/decoding
 │   ├── test_passive_logic.c # Host test: strobe detector, loop arithmetic, ESB frames
-│   └── test_passive_logic.py # Builds and runs it with the host C compiler
+│   ├── test_passive_logic.py # Builds and runs it with the host C compiler
+│   └── test_subghz_identity.c/.py # Host test of the transmitter identity
 ├── e2e/                     # End-to-end tests
 │   ├── test_fap_communication.py # Real device communication
 │   └── test_subghz_ble.py   # Sub-GHz and BLE scanners
@@ -1088,6 +1125,7 @@ flock_bridge/
 │   │   ├── subghz_scanner.c
 │   │   ├── subghz_scanner.h
 │   │   ├── subghz_decoder.c
+│   │   ├── subghz_identity.c/.h  # Transmitter identity hash
 │   │   └── subghz_internal.h
 │   ├── ble/                    # BLE scanner
 │   │   ├── ble_scanner.c
