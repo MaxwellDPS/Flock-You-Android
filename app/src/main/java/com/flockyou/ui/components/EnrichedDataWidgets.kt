@@ -153,7 +153,7 @@ private fun CellularWidget(data: EnrichedDetectorData.Cellular) {
             }
         )
 
-        // Encryption chain
+        // Radio generation chain
         if (analysis.encryptionDowngradeChain.isNotEmpty()) {
             MetricRow(
                 icon = Icons.Default.Lock,

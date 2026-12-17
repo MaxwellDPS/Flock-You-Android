@@ -55,7 +55,7 @@ private fun cellularRows(data: EnrichedDetectorData.Cellular): List<RawField> {
     val a = data.analysis
     return rows {
         add("IMSI catcher score", "${a.imsiCatcherScore}/100")
-        add("Encryption chain", enrichedList(a.encryptionDowngradeChain, " -> "))
+        add("Generation chain", enrichedList(a.encryptionDowngradeChain, " -> "))
         add("Downgrade with signal spike", enrichedYesNo(a.downgradeWithSignalSpike))
         add("Downgrade with new tower", enrichedYesNo(a.downgradeWithNewTower))
         add("Generation downgraded", enrichedYesNo(a.encryptionDowngraded))
