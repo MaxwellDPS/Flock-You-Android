@@ -40,7 +40,7 @@ internal object SubGhzHopTiming {
 }
 
 /** One episode of held-carrier reports (firmware jamming verdicts). */
-internal data class HeldCarrierEpisode(
+data class HeldCarrierEpisode(
     /** First report of the episode; part of the row address. */
     val startMs: Long,
     val reports: Int,
