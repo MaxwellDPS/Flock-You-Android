@@ -149,4 +149,55 @@ class CellularTestFeedTest {
     fun `without a handler nothing is stored`() = runBlocking {
         assertTrue(CellularTestFeed(context).feed(stingray, null).isEmpty())
     }
+
+    @Test
+    fun `a signal spike scenario makes the production monitor see a spike`() = runBlocking {
+        val feed = CellularTestFeed(context)
+        val spike = MockCellularState(
+            cellId = 999999, lac = 65535, mcc = 310, mnc = 260, signalStrength = -50,
+            networkType = "LTE", anomalyType = CellularAnomalyType.SIGNAL_SPIKE
+        )
+        val stored = feed.feed(spike, handler)
+        val raised = feed.replayMonitor!!.anomalies.value
+        assertTrue(raised.toString(), raised.any { it.analysis?.signalSpikeDetected == true })
+        assertTrue(raised.toString(), raised.any { it.type == com.flockyou.service.CellularMonitor.AnomalyType.SIGNAL_SPIKE })
+        assertTrue(stored.toString(), stored.any { it.detectionMethod == DetectionMethod.CELL_SIGNAL_ANOMALY })
+    }
+
+    @Test
+    fun `a rapid switching scenario makes the production monitor see rapid switching`() = runBlocking {
+        val feed = CellularTestFeed(context)
+        val rapid = MockCellularState(
+            cellId = 7_340_001, lac = 4100, mcc = 310, mnc = 260, signalStrength = -85,
+            networkType = "LTE", anomalyType = CellularAnomalyType.RAPID_TOWER_SWITCHING
+        )
+        feed.feed(rapid, handler)
+        val raised = feed.replayMonitor!!.anomalies.value
+        assertTrue(
+            raised.map { it.type }.toString(),
+            raised.any { it.type == com.flockyou.service.CellularMonitor.AnomalyType.RAPID_CELL_SWITCHING }
+        )
+    }
+
+    @Test
+    fun `test traffic does not record into the live handler's limiter`() = runBlocking {
+        val spike = MockCellularState(
+            cellId = 999999, lac = 65535, mcc = 310, mnc = 260, signalStrength = -50,
+            networkType = "LTE", anomalyType = CellularAnomalyType.SIGNAL_SPIKE
+        )
+        CellularTestFeed(context).feed(spike, handler)
+        // A real report of the same method and level right after is not deferred by the test one
+        val live = handler.evaluateAnomaly(
+            com.flockyou.service.CellularMonitor.CellularAnomaly(
+                type = com.flockyou.service.CellularMonitor.AnomalyType.SIGNAL_SPIKE,
+                severity = ThreatLevel.MEDIUM,
+                confidence = com.flockyou.service.CellularMonitor.AnomalyConfidence.MEDIUM,
+                description = "real", technicalDetails = "", cellId = 1L, previousCellId = 2L,
+                signalStrength = -80, previousSignalStrength = -90, networkType = "LTE",
+                previousNetworkType = "LTE", mccMnc = "310-260", latitude = null, longitude = null,
+                contributingFactors = listOf("real")
+            )
+        )
+        assertTrue(live.toString(), live is com.flockyou.detection.handler.CellularEvaluation.Reported)
+    }
 }

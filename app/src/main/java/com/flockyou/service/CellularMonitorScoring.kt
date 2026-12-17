@@ -114,7 +114,10 @@ private fun CellularMonitor.getSignalQuality(signalDbm: Int): String {
  */
 internal fun CellularMonitor.buildCellularAnalysis(
     current: CellSnapshot,
-    previous: CellSnapshot?
+    previous: CellSnapshot?,
+    // Radio type the generation comparison uses (CellularScoring.generationReference): the
+    // previous snapshot's, or the last known one when the previous snapshot had none
+    previousGenerationType: Int? = previous?.networkType
 ): CellularAnomalyAnalysis {
     val now = wallClock()
 
@@ -157,14 +160,21 @@ internal fun CellularMonitor.buildCellularAnalysis(
     }
 
     val movementType = inferMovementType(speedKmh)
-    val impossibleSpeed = movementType == MovementType.IMPOSSIBLE
+    // Impossible movement counts as an indicator only when both fixes are accurate, and on the
+    // smallest distance the two fixes allow: a 2 km network fix next to a GPS fix taken
+    // seconds later otherwise reads as a teleport.
+    val impossibleSpeed = movementType == MovementType.IMPOSSIBLE && speedReference != null &&
+        CellularScoring.isImpossibleWithAccuracy(
+            distanceMeters, current.timestamp - speedReference.timestamp,
+            speedReference.locationAccuracyM, current.locationAccuracyM
+        )
 
     // Radio generation analysis. "Encryption" here is what the generation implies; the
     // cipher itself is not readable by the app. An unknown radio type is never a downgrade.
     val currentEncryption = CellularScoring.radioSecurity(current.networkType)
-    val previousEncryption = previous?.let { CellularScoring.radioSecurity(it.networkType) }
-    val encryptionDowngraded = previous != null &&
-        CellularScoring.isGenerationDowngrade(previous.networkType, current.networkType)
+    val previousEncryption = previousGenerationType?.let { CellularScoring.radioSecurity(it) }
+    val encryptionDowngraded = previousGenerationType != null &&
+        CellularScoring.isGenerationDowngrade(previousGenerationType, current.networkType)
 
     // Track and get downgrade chain
     trackDowngradeChain(current.networkType)
@@ -193,8 +203,8 @@ internal fun CellularMonitor.buildCellularAnalysis(
     val nearbyTrusted = countNearbyTrustedCells(current.latitude, current.longitude)
 
     // Network context
-    val networkGenChange = if (previous != null && getNetworkGeneration(previous.networkType) != getNetworkGeneration(current.networkType)) {
-        "${getNetworkGenerationName(previous.networkType)} → ${getNetworkGenerationName(current.networkType)}"
+    val networkGenChange = if (previousGenerationType != null && getNetworkGeneration(previousGenerationType) != getNetworkGeneration(current.networkType)) {
+        "${getNetworkGenerationName(previousGenerationType)} → ${getNetworkGenerationName(current.networkType)}"
     } else null
 
     val lacTacChanged = hasLacTacAnomaly(previous ?: current, current)
@@ -211,7 +221,12 @@ internal fun CellularMonitor.buildCellularAnalysis(
     // Build initial analysis to calculate IMSI score
     val prelimAnalysis = CellularAnomalyAnalysis(
         encryptionDowngradeChain = chain,
-        downgradeWithSignalSpike = encryptionDowngraded && signalSpiked,
+        // A downgrade onto a same-technology jump or onto an unusually strong cell (per
+        // technology). A plain jump could never be seen on a move to 2G, because the signal
+        // quantities of the two technologies differ (comparableSignalDelta is null). A move to
+        // 2G still leaves it false: GSM RSSI has no meaningful "unusually strong" level.
+        downgradeWithSignalSpike = encryptionDowngraded &&
+            (signalSpiked || CellularScoring.isUnusuallyStrong(current.networkType, current.signalStrength)),
         downgradeWithNewTower = encryptionDowngraded && cellTrustScore < 30,
         imsiCatcherScore = 0, // Will be calculated
         distanceMeters = distanceMeters,

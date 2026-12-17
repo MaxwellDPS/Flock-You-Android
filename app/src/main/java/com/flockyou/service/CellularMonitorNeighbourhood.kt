@@ -87,6 +87,8 @@ internal data class NeighbourhoodContribution(
     val identityReused: Boolean = false,
     val only2g: Boolean = false,
     val timingAdvanceMismatch: Boolean = false,
+    /** The timing advance record behind the mismatch is long (TimingAdvanceVerdict.solidHistory). */
+    val timingAdvanceSolid: Boolean = false,
     val factors: List<String> = emptyList(),
     /** A rule started to hold and has not been reported yet: worth a report of its own. */
     val reportType: AnomalyType? = null
@@ -114,6 +116,7 @@ internal fun CellularMonitor.neighbourhoodContribution(): NeighbourhoodContribut
         identityReused = hood.identityReused,
         only2g = hood.only2g,
         timingAdvanceMismatch = ta.mismatch,
+        timingAdvanceSolid = ta.mismatch && ta.solidHistory,
         factors = buildList {
             if (hood.servingNeverSeen) add(NeighbourhoodFactors.neverSeen(hood.knownCellsOnChannel))
             if (hood.identityReused) add(NeighbourhoodFactors.IDENTITY_REUSED)

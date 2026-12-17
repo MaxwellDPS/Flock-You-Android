@@ -78,7 +78,11 @@ class CellularDetectionHandler @Inject constructor(
     /**
      * Evaluate a context, telling a final rejection apart from a rate-limit deferral.
      */
-    suspend fun evaluate(context: CellularDetectionContext): CellularEvaluation {
+    suspend fun evaluate(
+        context: CellularDetectionContext,
+        // Test mode passes its own limiter so that test traffic never defers a real detection
+        limiter: CellularReportRateLimiter = rateLimiter
+    ): CellularEvaluation {
         val settings = detectionSettingsRepository.settings.first()
 
         // Check if cellular detection is enabled globally
@@ -94,10 +98,15 @@ class CellularDetectionHandler @Inject constructor(
         // DetectionMethod, because multiple anomaly types share the same DetectionMethod
         // (e.g., UNKNOWN_CELL_FAMILIAR_AREA and CELL_TOWER_CHANGE both map to
         // CELL_TOWER_CHANGE method).
-        val pattern = mapAnomalyToPattern(context.anomalyType)
-        if (pattern != null && pattern !in settings.enabledCellularPatterns) {
-            Log.d(TAG, "Detection pattern ${pattern.name} for anomaly ${context.anomalyType.name} is disabled, skipping")
-            return CellularEvaluation.Rejected("pattern ${pattern.name} disabled")
+        // A combined report (several indicators on one cell) passes when the pattern of any
+        // contributing indicator is enabled: its primary type alone used to decide, so on the
+        // ESSENTIAL preset a four-indicator report whose primary was e.g. rapid switching was
+        // rejected whole. The monitor leaves disabled patterns out of the score.
+        val patterns = (listOf(context.anomalyType) + context.contributingTypes)
+            .mapNotNull { mapAnomalyToPattern(it) }.distinct()
+        if (patterns.isNotEmpty() && patterns.none { it in settings.enabledCellularPatterns }) {
+            Log.d(TAG, "Detection patterns ${patterns.joinToString { it.name }} for anomaly ${context.anomalyType.name} are disabled, skipping")
+            return CellularEvaluation.Rejected("pattern ${patterns.first().name} disabled")
         }
 
         val thresholds = settings.cellularThresholds
@@ -121,7 +130,7 @@ class CellularDetectionHandler @Inject constructor(
 
         // Rate limiting, checked after the final filters so a dropped anomaly never starts
         // a window that would suppress a reportable one.
-        if (!rateLimiter.isAllowed(detectionMethod, context.anomalyType, context.severity,
+        if (!limiter.isAllowed(detectionMethod, context.anomalyType, context.severity,
                 thresholds.minAnomalyIntervalMs)) {
             Log.d(TAG, "Rate limiting detection ${detectionMethod.name}")
             return CellularEvaluation.Deferred("rate limited")
@@ -129,7 +138,7 @@ class CellularDetectionHandler @Inject constructor(
 
         // Build the detection
         val detection = buildDetection(context, detectionMethod)
-        rateLimiter.record(detectionMethod, detection.threatLevel)
+        limiter.record(detectionMethod, detection.threatLevel)
 
         Log.i(TAG, "Created detection: ${detection.deviceName}, threat=${detection.threatLevel}, " +
             "IMSI score=${context.imsiCatcherScore}%")
@@ -140,7 +149,10 @@ class CellularDetectionHandler @Inject constructor(
     /**
      * Evaluate a CellularAnomaly; see [CellularEvaluation] for the meaning of each outcome.
      */
-    suspend fun evaluateAnomaly(anomaly: CellularMonitor.CellularAnomaly): CellularEvaluation {
+    suspend fun evaluateAnomaly(
+        anomaly: CellularMonitor.CellularAnomaly,
+        limiter: CellularReportRateLimiter = rateLimiter
+    ): CellularEvaluation {
         // Build context from anomaly
         val context = CellularDetectionContext(
             anomalyType = anomaly.type,
@@ -174,10 +186,11 @@ class CellularDetectionHandler @Inject constructor(
             cellTrustScore = anomaly.analysis?.cellTrustScore,
             cellSeenCount = anomaly.analysis?.cellSeenCount,
             generationChain = anomaly.analysis?.encryptionDowngradeChain,
-            twoGGuidance = anomaly.twoGGuidance
+            twoGGuidance = anomaly.twoGGuidance,
+            contributingTypes = anomaly.contributingTypes.orEmpty()
         )
 
-        return evaluate(context)
+        return evaluate(context, limiter)
     }
 
     /**
@@ -332,7 +345,14 @@ class CellularDetectionHandler @Inject constructor(
      * ESSENTIAL), which silently switched off the two heuristics that can see a catcher that
      * keeps the phone on 4G/5G.
      */
-    internal fun mapAnomalyToPattern(type: CellularMonitor.AnomalyType): CellularPattern? {
+    internal fun mapAnomalyToPattern(type: CellularMonitor.AnomalyType): CellularPattern? = cellularPatternOf(type)
+}
+
+/**
+ * The CellularPattern toggle of an anomaly type; null for the privileged-source types. Shared
+ * by the handler and by CellularMonitor (which leaves disabled indicators out of its score).
+ */
+internal fun cellularPatternOf(type: CellularMonitor.AnomalyType): CellularPattern? {
         return when (type) {
             CellularMonitor.AnomalyType.ENCRYPTION_DOWNGRADE -> CellularPattern.ENCRYPTION_DOWNGRADE
             CellularMonitor.AnomalyType.SUSPICIOUS_NETWORK -> CellularPattern.SUSPICIOUS_NETWORK_ID
@@ -355,5 +375,4 @@ class CellularDetectionHandler @Inject constructor(
             CellularMonitor.AnomalyType.NETWORK_SCAN_FINDING,
             CellularMonitor.AnomalyType.SUSPICIOUS_EMERGENCY_ALERT -> null
         }
-    }
 }

@@ -117,7 +117,7 @@ Analysis:
 Device: IMSI Catcher (Cell Site Simulator)
 Signal: Strong (-45 dBm)
 Threat: CRITICAL
-Enriched: Encryption downgrade 5G→2G, IMSI Score 78%
+Enriched: Downgraded 5G→2G (cipher unknown), IMSI Score 78%
 
 Analysis:
 ## IMSI Catcher Detection
@@ -130,7 +130,7 @@ Analysis:
 - Real-time location
 - Potentially call/text content (on 2G)
 
-**Privacy Risk:** CRITICAL - Your phone has been forced to 2G with weak encryption. Communications may be intercepted.
+**Privacy Risk:** CRITICAL - Your phone was downgraded to 2G (cipher unknown). On 2G the phone cannot verify the tower and encryption can be weakened or switched off, so calls and texts could be intercepted; whether they were is not measured.
 
 **Actions:**
 1. IMMEDIATELY enable airplane mode

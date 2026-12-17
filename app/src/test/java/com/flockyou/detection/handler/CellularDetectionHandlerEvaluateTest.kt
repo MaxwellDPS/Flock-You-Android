@@ -254,4 +254,43 @@ class CellularDetectionHandlerEvaluateTest {
         assertTrue(raw, !raw.contains("A5/") && !raw.contains("AES"))
         assertTrue(det.deviceName ?: "", det.deviceName?.contains("cipher unknown") == true)
     }
+
+    @Test
+    fun `combined report passes on ESSENTIAL when any contributing pattern is enabled`() = runTest {
+        settingsFlow.value = DetectionSettings(
+            enabledCellularPatterns = com.flockyou.data.ProtectionPreset.ESSENTIAL.getEnabledCellularPatterns()
+        )
+        // Primary type rapid switching is not in ESSENTIAL; a contributing unknown-cell fact is
+        val combined = anomaly(AnomalyType.RAPID_CELL_SWITCHING, ThreatLevel.HIGH, 75).copy(
+            contributingTypes = listOf(AnomalyType.RAPID_CELL_SWITCHING, AnomalyType.UNKNOWN_CELL_FAMILIAR_AREA)
+        )
+        assertTrue(handler.evaluateAnomaly(combined) is CellularEvaluation.Reported)
+
+        // Made of disabled patterns only: still rejected
+        val disabledOnly = anomaly(AnomalyType.RAPID_CELL_SWITCHING, ThreatLevel.HIGH, 75).copy(
+            contributingTypes = listOf(AnomalyType.RAPID_CELL_SWITCHING, AnomalyType.SIGNAL_SPIKE)
+        )
+        assertTrue(handler.evaluateAnomaly(disabledOnly) is CellularEvaluation.Rejected)
+    }
+
+    @Test
+    fun `a separate limiter keeps test traffic out of the live limiter`() = runTest {
+        val testLimiter = CellularReportRateLimiter { nowMs }
+        val first = handler.evaluateAnomaly(anomaly(AnomalyType.SIGNAL_SPIKE, ThreatLevel.MEDIUM, 60), testLimiter)
+        assertTrue(first is CellularEvaluation.Reported)
+        // The live limiter recorded nothing: the same report right after is not deferred
+        val live = handler.evaluateAnomaly(anomaly(AnomalyType.SIGNAL_SPIKE, ThreatLevel.MEDIUM, 60))
+        assertTrue(live is CellularEvaluation.Reported)
+    }
+
+    @Test
+    fun `a re-sighting is stored under the anomaly it re-sights and does not alert`() {
+        val first = anomaly(AnomalyType.SUSPICIOUS_NETWORK, ThreatLevel.CRITICAL, 95)
+        val again = anomaly(AnomalyType.SUSPICIOUS_NETWORK, ThreatLevel.CRITICAL, 95).copy(resightingOf = first.id)
+        assertEquals(first.id, cellularStoreKey(first))
+        assertEquals(first.id, cellularStoreKey(again))
+        assertTrue(cellularDetectionAlerts(isNew = true, level = ThreatLevel.HIGH))
+        assertTrue(!cellularDetectionAlerts(isNew = false, level = ThreatLevel.CRITICAL))
+        assertTrue(!cellularDetectionAlerts(isNew = true, level = ThreatLevel.MEDIUM))
+    }
 }

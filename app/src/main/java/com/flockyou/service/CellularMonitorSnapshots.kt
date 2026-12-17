@@ -137,6 +137,15 @@ internal fun CellularMonitor.extractCellSnapshot(cellInfoList: List<CellInfo>): 
     if (signalDbm == UNAVAILABLE_INT || signalDbm > 0) {
         signalDbm = lastKnownCell?.signalStrength ?: -100
     }
+    // getMccString()/getMncString() exist from API 28 only, and may be null: fall back to this
+    // SIM's registered network (getNetworkOperator, API 1). Without it the test-network rule
+    // and the network-change rule could never fire on Android 8.x.
+    if (mcc == null || mnc == null) {
+        CellularScoring.splitPlmn(defaultPlmn)?.let { (opMcc, opMnc) ->
+            mcc = opMcc
+            mnc = opMnc
+        }
+    }
 
     // PCI / ARFCN / band / RSRP etc. of the same cell, for the status, tower and event records
     servingRadio = extractServingRadio(registeredCell, cellId)
@@ -162,7 +171,8 @@ internal fun CellularMonitor.extractCellSnapshot(cellInfoList: List<CellInfo>): 
         pci = servingRadio?.let { it.pci ?: it.psc },
         arfcn = servingRadio?.arfcn,
         neighbours = radio.neighbours,
-        timingAdvanceDistance = radio.timingAdvanceDistance
+        timingAdvanceDistance = radio.timingAdvanceDistance,
+        locationAccuracyM = currentLocationAccuracyM
     )
 }
 

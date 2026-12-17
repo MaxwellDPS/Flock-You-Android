@@ -276,11 +276,16 @@ class CellularNeighbourWatchTest {
     // ---- what the rules may raise ----
 
     @Test
-    fun `neither rule alone nor both together exceed MEDIUM`() {
+    fun `neither rule alone nor both together lift a score above MEDIUM, nor lower one`() {
         for (base in 0..100) {
             for ((neighbour, near) in listOf(true to false, false to true, true to true)) {
                 val score = RadioWatchScoring.score(base, neighbour, near, otherFactors = 0)
-                assertTrue("base $base -> $score", score < c.IMSI_HIGH_THRESHOLD)
+                if (base < c.IMSI_HIGH_THRESHOLD) {
+                    assertTrue("base $base -> $score", score < c.IMSI_HIGH_THRESHOLD)
+                } else {
+                    // A level already earned is never cut down by the cap
+                    assertEquals("base $base -> $score", base, score)
+                }
             }
         }
     }

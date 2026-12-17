@@ -244,6 +244,32 @@ class CellularNeighbourhoodWatchTest {
     }
 
     @Test
+    fun `a mismatch against an hour of readings has a solid history, against twelve minutes not`() {
+        val long = TimingAdvanceHistory()
+        repeat(13) { long.reading(10, stepMs = 5 * 60_000L) } // 60 minutes at about 800 m
+        repeat(2) { long.reading(40, stepMs = 20_000L) }
+        val verdict = long.reading(40, stepMs = 20_000L)
+        assertTrue(verdict.mismatch)
+        assertTrue(verdict.solidHistory)
+
+        val short = TimingAdvanceHistory()
+        repeat(12) { short.reading(10) } // 11 minutes
+        repeat(2) { short.reading(40, stepMs = 20_000L) }
+        val shortVerdict = short.reading(40, stepMs = 20_000L)
+        assertTrue(shortVerdict.mismatch)
+        assertFalse(shortVerdict.solidHistory)
+    }
+
+    @Test
+    fun `retention prunes timing advance readings and place records`() {
+        val history = TimingAdvanceHistory()
+        repeat(12) { history.reading(38) }
+        history.pruneOlderThan(now + 1)
+        // Nothing left to compare against
+        repeat(5) { assertFalse(history.reading(1, stepMs = 20_000L).mismatch) }
+    }
+
+    @Test
     fun `jitter of a few steps and idle gaps are not a mismatch`() {
         val history = TimingAdvanceHistory()
         repeat(12) { history.reading(38) }

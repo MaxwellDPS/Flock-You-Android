@@ -205,4 +205,69 @@ class CellularMonitorNeighbourhoodPipelineTest {
         }
         assertTrue(factors().toString(), NeighbourhoodFactors.IDENTITY_REUSED !in factors())
     }
+
+    // ==================== a 4G catcher at ordinary strength ====================
+
+    /** Cells A (7001001, PCI 101) and B (7001002, PCI 102) of TAC 4100, trusted for days at the test place. */
+    private fun seedTrustedCells() {
+        listOf(7_001_001L to 101, 7_001_002L to 102).forEach { (cellId, pci) ->
+            val snapshot = cell(cellId, pci = pci, arfcn = 1850, located = true)
+            val key = monitor.trustKey(snapshot)!!
+            monitor.trustedCells[key] = CellularMonitor.TrustedCellInfo(
+                cellId = key, seenCount = 25, firstSeen = clock - 5 * 24 * 3_600_000L, lastSeen = clock,
+                locations = java.util.concurrent.CopyOnWriteArrayList(listOf(lat to lon))
+            )
+            monitor.seenCellTowerMap[cellId.toString()] = CellularMonitor.SeenCellTower(
+                cellId = cellId.toString(), lac = null, tac = 4100, mcc = "734", mnc = "56", operator = null,
+                networkType = "LTE", networkGeneration = "4G", firstSeen = 0L, lastSeen = 0L, seenCount = 25,
+                minSignal = -100, maxSignal = -80, lastSignal = -95, latitude = lat, longitude = lon,
+                isTrusted = true, pci = pci, arfcn = 1850
+            )
+        }
+    }
+
+    private fun handler(): com.flockyou.detection.handler.CellularDetectionHandler {
+        val repo = mockk<com.flockyou.data.DetectionSettingsRepository>()
+        every { repo.settings } returns kotlinx.coroutines.flow.MutableStateFlow(com.flockyou.data.DetectionSettings())
+        return com.flockyou.detection.handler.CellularDetectionHandler(repo).also {
+            it.rateLimiter = com.flockyou.detection.handler.CellularReportRateLimiter { clock }
+        }
+    }
+
+    @Test
+    fun `LTE catcher at -75 dBm next to a standing user reaches a stored level`() = kotlinx.coroutines.test.runTest {
+        seedTrustedCells()
+        learnPlace()
+        // New cell ID and PCI on the place's channel, its own tracking area, ordinary strength
+        repeat(3) {
+            locatedStep {
+                cell(9_123_457L, tac = 4321, signal = -75, pci = 377, arfcn = 1850, located = true,
+                    neighbours = listOf(sight(4, 102, 1850)))
+            }
+        }
+
+        val handler = handler()
+        val stored = monitor.anomalies.value.mapNotNull { handler.evaluateAnomaly(it).detectionOrNull }
+        assertTrue(
+            "anomalies: ${monitor.anomalies.value.map { "${it.type} ${it.severity} ${it.contributingFactors}" }}",
+            stored.any { it.threatLevel.severity >= ThreatLevel.MEDIUM.severity }
+        )
+        assertTrue(factors().toString(), factors().any { it.startsWith("Tracking area code 4321 is not used") })
+    }
+
+    @Test
+    fun `a new small cell of the local tracking area does not reach HIGH`() {
+        seedTrustedCells()
+        learnPlace()
+        repeat(3) {
+            locatedStep {
+                cell(7_001_009L, tac = 4100, signal = -62, pci = 104, arfcn = 1850, located = true,
+                    neighbours = listOf(sight(4, 102, 1850)))
+            }
+        }
+        assertTrue(
+            monitor.anomalies.value.toString(),
+            monitor.anomalies.value.none { it.severity.severity >= ThreatLevel.HIGH.severity }
+        )
+    }
 }

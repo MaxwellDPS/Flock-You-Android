@@ -48,6 +48,9 @@ private const val TAG = "ScanningService"
 /** How long a rate-limited cellular anomaly waits before it is evaluated again. */
 private const val CELLULAR_DEFERRED_RETRY_MS = 10_000L
 
+/** SubsystemStatus.Error code: the cellular monitor has no cell listener registered. */
+internal const val CELLULAR_NO_LISTENER_ERROR = 1
+
 /** Cellular status right after start: Paused when location services are off. */
 internal fun cellularStatusForLocationState(locationServicesOn: Boolean): SubsystemStatus =
     if (locationServicesOn) SubsystemStatus.Active
@@ -90,6 +93,21 @@ internal fun ScanningService.startCellularMonitoring() {
             cellularMonitor?.cellInfoReport?.collect { report ->
                 ScanningServiceState.cellInfoReport.value = report
                 broadcastCellularData()
+            }
+        }
+        // No cell listener registered (a re-registration after a SIM change failed and is
+        // being retried): the status must not keep saying Active
+        launch {
+            cellularMonitor?.listenersRegistered?.collect { registered ->
+                val current = ScanningServiceState.cellularStatus.value
+                if (!registered && current !is SubsystemStatus.Error) {
+                    ScanningServiceState.cellularStatus.value =
+                        SubsystemStatus.Error(CELLULAR_NO_LISTENER_ERROR, "No cell listener registered; retrying")
+                    broadcastSubsystemStatus()
+                } else if (registered && current is SubsystemStatus.Error && current.code == CELLULAR_NO_LISTENER_ERROR) {
+                    ScanningServiceState.cellularStatus.value = cellularStatusForLocationState(isLocationServiceOn())
+                    broadcastSubsystemStatus()
+                }
             }
         }
         cellularMonitor?.cellStatus?.collect { status ->
@@ -154,8 +172,10 @@ internal fun ScanningService.startCellularMonitoring() {
                     continue
                 }
 
-                // Send broadcast for automation apps, once per anomaly
-                if (anomalyAllowed(cellularDetectionHandler.mapAnomalyToPattern(anomaly.type)) && broadcastIds.add(anomaly.id)) {
+                // Send broadcast for automation apps, once per anomaly (not for re-sightings
+                // of a camped test-network cell, which only refresh the stored detection)
+                if (anomaly.resightingOf == null &&
+                    anomalyAllowed(cellularDetectionHandler.mapAnomalyToPattern(anomaly.type)) && broadcastIds.add(anomaly.id)) {
                     sendCellularAnomalyBroadcast(anomaly)
                 }
 
@@ -169,9 +189,11 @@ internal fun ScanningService.startCellularMonitoring() {
                     cellularMonitor?.markAnomalyHandled(anomaly.id)
                 }
                 evaluation.detectionOrNull?.let { det ->
-                    // Check if we already have this detection (use anomaly ID)
-                    val detWithId = det.copy(macAddress = anomaly.id)
-                    val existing = findStoredDetection(anomaly.id, null)
+                    // Check if we already have this detection (stored under the anomaly id, or
+                    // under the id of the anomaly a re-sighting refers to)
+                    val storeKey = com.flockyou.detection.handler.cellularStoreKey(anomaly)
+                    val detWithId = det.copy(macAddress = storeKey)
+                    val existing = findStoredDetection(storeKey, null)
                     if (existing == null) {
                         try {
                             // Store enriched heuristics data for LLM analysis
@@ -184,9 +206,8 @@ internal fun ScanningService.startCellularMonitoring() {
                             processedCellularAnomalyIds.add(anomaly.id)
                             cellularMonitor?.markAnomalyHandled(anomaly.id)
 
-                            // Alert and vibrate for high-severity anomalies
-                            if (det.threatLevel == ThreatLevel.CRITICAL ||
-                                det.threatLevel == ThreatLevel.HIGH) {
+                            // Alert and vibrate for high-severity anomalies (new rows only)
+                            if (com.flockyou.detection.handler.cellularDetectionAlerts(isNew = true, level = det.threatLevel)) {
                                 alertUser(det)
                             }
 
@@ -231,7 +252,10 @@ internal fun ScanningService.startCellularMonitoring() {
     // (LocationFanout.kt). The fix's own time is passed, so the replay of a cached fix does
     // not make it fresh. Registering again (watchdog restart) replaces the listener.
     registerLocationListener(LocationFanout.KEY_CELLULAR) { loc ->
-        cellularMonitor?.updateLocation(loc.latitude, loc.longitude, loc.fixElapsedRealtimeMs())
+        cellularMonitor?.updateLocation(
+            loc.latitude, loc.longitude, loc.fixElapsedRealtimeMs(),
+            accuracyM = if (loc.hasAccuracy()) loc.accuracy else null
+        )
     }
 }
 

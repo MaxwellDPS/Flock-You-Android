@@ -193,6 +193,12 @@ class CellNeighbourhoodWatch {
         verdict = NeighbourhoodVerdict()
     }
 
+    /** Forget places not observed since [cutoffMs] (retention; same clock as the samples). */
+    @Synchronized
+    fun pruneOlderThan(cutoffMs: Long) {
+        places.values.removeAll { it.lastMs < cutoffMs }
+    }
+
     /** Forget everything, including the learned places (clear data, ephemeral mode, lock). */
     @Synchronized
     fun clear() {
@@ -428,7 +434,13 @@ data class TimingAdvanceVerdict(
     val fired: Boolean = false,
     val nowMeters: Int = 0,
     val earlierMinMeters: Int = 0,
-    val earlierMaxMeters: Int = 0
+    val earlierMaxMeters: Int = 0,
+    /**
+     * The record the mismatch is measured against is long: at least
+     * [TimingAdvanceHistory.SOLID_MIN_READINGS] readings at this spot spanning
+     * [TimingAdvanceHistory.SOLID_MIN_SPAN_MS]. Used by the trusted-cell clone rule.
+     */
+    val solidHistory: Boolean = false
 )
 
 /**
@@ -467,6 +479,20 @@ class TimingAdvanceHistory {
         resetStreak()
     }
 
+    /**
+     * Forget readings taken before [cutoffMs] (same clock as [TimingAdvanceSample.timeMs]).
+     * Readings carry the user's exact position, so they must not outlive the retention period.
+     */
+    @Synchronized
+    fun pruneOlderThan(cutoffMs: Long) {
+        val iter = byCell.entries.iterator()
+        while (iter.hasNext()) {
+            val readings = iter.next().value
+            while (readings.isNotEmpty() && readings.first().timeMs < cutoffMs) readings.removeFirst()
+            if (readings.isEmpty()) iter.remove()
+        }
+    }
+
     @Synchronized
     fun onSample(s: TimingAdvanceSample): TimingAdvanceVerdict {
         val age = s.infoAgeMs
@@ -495,6 +521,7 @@ class TimingAdvanceHistory {
         val low = here.minOfOrNull { it.meters } ?: 0
         val high = here.maxOfOrNull { it.meters } ?: 0
         val off = enough && (distance.meters < low - tolerance || distance.meters > high + tolerance)
+        val solid = here.size >= SOLID_MIN_READINGS && here.last().timeMs - here.first().timeMs >= SOLID_MIN_SPAN_MS
 
         if (off) {
             if (streakCount == 0) {
@@ -514,7 +541,7 @@ class TimingAdvanceHistory {
         val fired = holds && !reported
         if (fired) reported = true
         verdict = if (holds) {
-            TimingAdvanceVerdict(true, fired, distance.meters, low, high)
+            TimingAdvanceVerdict(true, fired, distance.meters, low, high, solidHistory = solid)
         } else TimingAdvanceVerdict()
         return verdict
     }
@@ -550,6 +577,13 @@ class TimingAdvanceHistory {
         /** Consecutive deviating readings, and the time they must span. */
         const val MISMATCH_MIN_SAMPLES = 3
         const val MISMATCH_MIN_DURATION_MS = 30_000L
+        /**
+         * A record long enough for the trusted-cell clone rule (CellularScoring
+         * .trustedCellCloneFloor): ten readings over at least an hour at this spot, i.e. the
+         * phone has sat here on this cell with an active connection on several occasions.
+         */
+        const val SOLID_MIN_READINGS = 10
+        const val SOLID_MIN_SPAN_MS = 60 * 60_000L
         const val MAX_CELLS = 300
         const val MAX_READINGS_PER_CELL = 40
     }

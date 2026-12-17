@@ -257,6 +257,8 @@ internal fun ScanningService.startSettingsCollectors(isRestart: Boolean = false)
                 neighbourhood = com.flockyou.data.CellularPattern.CELL_NEIGHBOURHOOD_ANOMALY in settings.enabledCellularPatterns,
                 timingAdvanceMismatch = com.flockyou.data.CellularPattern.TIMING_ADVANCE_MISMATCH in settings.enabledCellularPatterns
             )
+            // The other weak indicators too: a disabled pattern adds nothing to a combined report
+            cellularMonitor?.setEnabledCellularPatterns(settings.enabledCellularPatterns)
             // Opt-in WiFi Aware receiver for drone Remote ID follows its toggle at once
             updateRemoteIdNanScanner(settings)
             // Monitor-mode capture (OEM images with the sniffer daemon) follows its switch

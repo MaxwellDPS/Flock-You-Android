@@ -16,9 +16,7 @@ import com.flockyou.service.CellularMonitor.CellularAnomaly
 import com.flockyou.service.CellularMonitor.CellularAnomalyAnalysis
 import com.flockyou.service.CellularMonitor.CellularEventType
 import com.flockyou.service.CellularMonitor.Companion.AGGRESSIVE_HANDOFF_CARRIERS
-import com.flockyou.service.CellularMonitor.Companion.EDGE_TRIGGERED_ANOMALY_INTERVAL_MS
 import com.flockyou.service.CellularMonitor.Companion.NR_5G_MINIMUM_IMSI_SCORE_TO_REPORT
-import com.flockyou.service.CellularMonitor.Companion.SUSPICIOUSLY_STRONG_SIGNAL_DBM
 import com.flockyou.service.CellularMonitor.Companion.SUSPICIOUS_MCC_MNC
 import com.flockyou.service.CellularMonitor.Companion.TAG
 import com.flockyou.service.CellularMonitor.Companion.TRUSTED_CELL_LOCATION_RADIUS
@@ -45,9 +43,16 @@ internal fun CellularMonitor.analyzeForAnomaliesImproved(previous: CellSnapshot,
     val now = elapsedClock()
     if (current.cellId != previous.cellId) unknownCellNotedKey = null // a new visit
     val inGlobalCooldown = lastAnyAnomalyTime != 0L && now - lastAnyAnomalyTime < globalAnomalyCooldownMs
+    // Key of the serving cell for the indicators collected across passes (CellularEvidence.kt)
+    val cellKey = evidenceKey(current)
+    sim.testNetworkCamps.onServing(cellKey, now)
+
+    // The generation to compare with: the previous snapshot's, or the last known one when the
+    // modem reported no radio type for it (LTE -> unknown -> GSM is still a downgrade)
+    val generationReference = CellularScoring.generationReference(previous.networkType, sim.lastKnownNetworkType)
 
     // Build comprehensive analysis using enrichment functions
-    val analysis = buildCellularAnalysis(current, previous)
+    val analysis = buildCellularAnalysis(current, previous, generationReference)
 
     val contributingFactors = mutableListOf<String>()
     var totalScore = 0
@@ -62,8 +67,6 @@ internal fun CellularMonitor.analyzeForAnomaliesImproved(previous: CellSnapshot,
     val isStationary = movementKnown && (analysis.movementType == MovementType.STATIONARY ||
         analysis.movementType == MovementType.WALKING)
     val currentCellTrusted = analysis.cellTrustScore >= CellTrust.TRUSTED_SCORE
-    // Independent indicators that agree on this cell (CellularScoring.corroborationFloor)
-    var corroboratingIndicators = 0
 
     // Neighbour list collapse / timing advance near zero (CellularNeighbourWatch): weak
     // signals that corroborate whatever else is found below.
@@ -72,31 +75,42 @@ internal fun CellularMonitor.analyzeForAnomaliesImproved(previous: CellSnapshot,
     // phone recorded at this place, and its timing advance against its own history here.
     val hood = neighbourhoodContribution()
 
-    // 1. CRITICAL: Suspicious MCC/MNC - always flag
+    // 1. CRITICAL: test / reserved network ID. Reported once per camped cell (CampedTestNetworkReports).
     if (mccMnc in SUSPICIOUS_MCC_MNC) {
         val enrichedFactors = buildCellularContributingFactors(analysis) + listOf(
             "Test network MCC/MNC detected",
             "Network: $mccMnc"
         ) + radioWatch.factors + hood.factors
-        reportAnomalyImproved(
+        val campKey = cellKey ?: "plmn:$mccMnc"
+        // Severity is derived from the IMSI score, which has no term for a test network
+        // ID. Without the floor a test network on an otherwise quiet LTE cell scored
+        // under 30, was rated INFO and was dropped by the detection handler.
+        val scored = analysis.copy(imsiCatcherScore = suspiciousNetworkScore(analysis.imsiCatcherScore))
+        val decision = sim.testNetworkCamps.onTestNetwork(campKey, now)
+        if (decision is CampedTestNetworkReports.Decision.Quiet) {
+            holdTrustAfterAnomaly(current.cellId)
+            return
+        }
+        val id = reportAnomalyImproved(
             type = AnomalyType.SUSPICIOUS_NETWORK,
             description = "Connected to suspicious test network",
-            technicalDetails = buildCellularTechnicalDetails(analysis, current, previous),
+            technicalDetails = buildCellularTechnicalDetails(scored, current, previous),
             contributingFactors = enrichedFactors,
             confidence = AnomalyConfidence.CRITICAL,
             current = current,
             previous = previous,
-            // Severity is derived from the IMSI score, which has no term for a test network
-            // ID. Without the floor a test network on an otherwise quiet LTE cell scored
-            // under 30, was rated INFO and was dropped by the detection handler.
-            analysis = analysis.copy(imsiCatcherScore = suspiciousNetworkScore(analysis.imsiCatcherScore))
+            analysis = scored,
+            resightingOf = (decision as? CampedTestNetworkReports.Decision.Resight)?.anomalyId
         )
+        if (decision is CampedTestNetworkReports.Decision.Report && id != null) {
+            sim.testNetworkCamps.reported(campKey, id, now)
+        }
         return // Don't analyze further - this is definitive
     }
 
     // 2. Downgrade from 3G/4G/5G to 2G. What is measured is the radio generation; the
     // cipher in use is not readable by the app, and the wording says so.
-    if (CellularScoring.isDowngradeTo2g(previous.networkType, current.networkType)) {
+    if (CellularScoring.isDowngradeTo2g(generationReference, current.networkType)) {
         // Never below MEDIUM (CellularScoring.downgradeScore). Place-based rules that
         // already hold add their points (weights and reasons: NeighbourhoodScoring); most
         // can only hold a few samples after the change and then raise a follow-up report.
@@ -117,7 +131,10 @@ internal fun CellularMonitor.analyzeForAnomaliesImproved(previous: CellSnapshot,
 
         // Additional factors from enrichment
         if (analysis.downgradeWithSignalSpike) {
-            contributingFactors.add("Downgrade with signal spike (+${analysis.signalDeltaDbm} dBm)")
+            contributingFactors.add(
+                if (analysis.signalSpikeDetected) "Downgrade with signal spike (+${analysis.signalDeltaDbm} dBm)"
+                else "Downgrade onto an unusually strong cell (${current.signalStrength} dBm)"
+            )
             totalScore += 15
         }
         if (analysis.downgradeWithNewTower) {
@@ -168,6 +185,13 @@ internal fun CellularMonitor.analyzeForAnomaliesImproved(previous: CellSnapshot,
         return
     }
 
+    // Independent facts about this serving cell seen on this pass (CellFact). They are
+    // counted together with the facts of earlier passes on the same cell, below.
+    val facts = ArrayList<FactObservation>()
+    fun note(fact: CellFact, type: AnomalyType, factor: String) {
+        facts += FactObservation(fact, type, factor)
+    }
+
     // 3. Cell tower changed - check context with enriched analysis and pattern heuristics
     if (current.cellId != previous.cellId && current.cellId != null) {
         // Check if this is a 5G handoff - these are MUCH more frequent and normal
@@ -213,11 +237,14 @@ internal fun CellularMonitor.analyzeForAnomaliesImproved(previous: CellSnapshot,
             } else if (shouldSuppress5GHandoff) {
                 // Normal 5G handoff - don't report but log for debug
                 Log.d(TAG, "Suppressing 5G handoff alert: same carrier, IMSI=${analysis.imsiCatcherScore}%")
-            } else {
+            } else if (patternOn(AnomalyType.STATIONARY_CELL_CHANGE)) {
                 // Stationary + new cell = potentially suspicious, but calibrate score based on patterns
                 contributingFactors.add("Cell changed while ${analysis.movementType.displayName.lowercase()}")
                 contributingFactors.add("New cell tower (trust: ${analysis.cellTrustScore}%)")
-                corroboratingIndicators++
+                note(
+                    CellFact.NEW_CELL_HERE, AnomalyType.STATIONARY_CELL_CHANGE,
+                    "Cell changed while ${analysis.movementType.displayName.lowercase()} to a cell this phone does not trust (trust: ${analysis.cellTrustScore}%)"
+                )
 
                 // NEW: Score based on pattern, not just single event
                 val baseHandoffScore = AnomalyType.STATIONARY_CELL_CHANGE.baseScore // Now 15 (was 50)
@@ -254,7 +281,7 @@ internal fun CellularMonitor.analyzeForAnomaliesImproved(previous: CellSnapshot,
                 totalScore += patternScore.coerceAtLeast(0)
 
                 // Check for impossible movement (potential IMSI catcher mobility)
-                if (analysis.impossibleSpeed) {
+                if (analysis.impossibleSpeed && patternOn(AnomalyType.CELL_TOWER_CHANGE)) {
                     contributingFactors.add("IMPOSSIBLE movement: ${String.format("%.0f", analysis.speedKmh)} km/h")
                     totalScore += 25
                 }
@@ -273,7 +300,7 @@ internal fun CellularMonitor.analyzeForAnomaliesImproved(previous: CellSnapshot,
             // Don't report as anomaly - this is normal behavior
         } else if (!isStationary) {
             // Moving - cell changes are expected, but check for impossible speed
-            if (analysis.impossibleSpeed) {
+            if (analysis.impossibleSpeed && patternOn(AnomalyType.CELL_TOWER_CHANGE)) {
                 contributingFactors.add("IMPOSSIBLE movement speed: ${String.format("%.0f", analysis.speedKmh)} km/h")
                 totalScore += 30
             }
@@ -285,7 +312,7 @@ internal fun CellularMonitor.analyzeForAnomaliesImproved(previous: CellSnapshot,
     // Unknown movement keeps the stricter (stationary) switching threshold
     val switchThreshold = if (isStationary || !movementKnown) rapidSwitchCountStationary else rapidSwitchCountMoving
 
-    val rapidSwitching = recentChanges > switchThreshold
+    val rapidSwitching = recentChanges > switchThreshold && patternOn(AnomalyType.RAPID_CELL_SWITCHING)
     if (rapidSwitching) {
         contributingFactors.add("$recentChanges cell changes in last minute")
         contributingFactors.add("Movement: ${analysis.movementType.displayName}")
@@ -293,15 +320,15 @@ internal fun CellularMonitor.analyzeForAnomaliesImproved(previous: CellSnapshot,
 
         if (isStationary) {
             totalScore += 25 // Much more suspicious if not moving
-            corroboratingIndicators++
+            note(CellFact.RAPID_SWITCHING, AnomalyType.RAPID_CELL_SWITCHING, "$recentChanges cell changes in the last minute while standing still")
         }
     }
 
     // 5. Check for signal spike - now with enriched context
-    if (analysis.signalSpikeDetected) {
+    if (analysis.signalSpikeDetected && patternOn(AnomalyType.SIGNAL_SPIKE)) {
         contributingFactors.add("Signal spiked +${analysis.signalDeltaDbm}dBm in ${timeSinceLastSnapshot/1000}s")
         totalScore += AnomalyType.SIGNAL_SPIKE.baseScore
-        corroboratingIndicators++
+        note(CellFact.PROXIMITY, AnomalyType.SIGNAL_SPIKE, "Signal jumped +${analysis.signalDeltaDbm} dB in ${timeSinceLastSnapshot / 1000}s")
 
         // More suspicious if combined with cell change
         if (current.cellId != previous.cellId) {
@@ -311,44 +338,85 @@ internal fun CellularMonitor.analyzeForAnomaliesImproved(previous: CellSnapshot,
     }
 
     // 7. LAC/TAC anomaly
-    if (analysis.lacTacChanged) {
+    if (analysis.lacTacChanged && patternOn(AnomalyType.LAC_TAC_ANOMALY)) {
         contributingFactors.add("Location area code changed without cell change")
         totalScore += AnomalyType.LAC_TAC_ANOMALY.baseScore
-        corroboratingIndicators++
+        note(CellFact.AREA_CODE_CHANGE, AnomalyType.LAC_TAC_ANOMALY, "Location area code changed without a change of cell")
     }
 
     // 8. The network (MCC+MNC) changed between two consecutive snapshots
-    if (analysis.operatorChanged) {
-        contributingFactors.add("Network (MCC-MNC) changed: ${previous.mcc}-${previous.mnc} -> $mccMnc")
+    if (analysis.operatorChanged && patternOn(AnomalyType.CELL_TOWER_CHANGE)) {
+        val text = "Network (MCC-MNC) changed: ${previous.mcc}-${previous.mnc} -> $mccMnc"
+        contributingFactors.add(text)
         totalScore += 20
-        corroboratingIndicators++
+        note(CellFact.NETWORK_CHANGE, AnomalyType.CELL_TOWER_CHANGE, text)
+    }
+
+    // 8b. Shared international network code (MCC 901): unusual for a land cell, not definitive
+    // (CellularScoring.isSharedInternationalMcc). Starts a report once per cell; after that it
+    // joins reports other findings start.
+    if (CellularScoring.isSharedInternationalMcc(current.mcc) && patternOn(AnomalyType.SUSPICIOUS_NETWORK)) {
+        val text = "Network $mccMnc uses the shared international code range 901 (satellite, maritime and " +
+            "global operators), which is unusual for a land cell"
+        val firstTime = cellKey == null || !sim.cellEvidence.holds(cellKey, CellFact.UNUSUAL_NETWORK, now)
+        if (firstTime || contributingFactors.any { !it.startsWith("Note:") }) {
+            contributingFactors.add(text)
+            totalScore += 20
+        }
+        note(CellFact.UNUSUAL_NETWORK, AnomalyType.SUSPICIOUS_NETWORK, text)
     }
 
     // 6. Unknown cell in a familiar area. It raises a report of its own once per visit to
     // the cell; after that it only adds to a report something else started. It used to
     // re-fire on every signal update while camped on the cell, and since every anomaly holds
     // back the cell's trust, a new legitimate tower near home could never become trusted.
+    // The fact itself (NEW_CELL_HERE) is noted on every pass: it is the same fact as a change
+    // of cell while standing still and counts once with it.
     val otherFindings = contributingFactors.any { !it.startsWith("Note:") }
-    val cellKey = trustKey(current)
-    if (!currentCellTrusted && analysis.isInFamiliarArea && (otherFindings || cellKey != unknownCellNotedKey)) {
-        contributingFactors.add("Unknown cell (trust: ${analysis.cellTrustScore}%) in familiar area (${analysis.nearbyTrustedCells} trusted cells nearby)")
-        totalScore += AnomalyType.UNKNOWN_CELL_FAMILIAR_AREA.baseScore
-        corroboratingIndicators++
-        unknownCellNotedKey = cellKey
+    val trustCellKey = trustKey(current)
+    val unknownHere = !currentCellTrusted && analysis.isInFamiliarArea && patternOn(AnomalyType.UNKNOWN_CELL_FAMILIAR_AREA)
+    if (unknownHere) {
+        val text = "Unknown cell (trust: ${analysis.cellTrustScore}%) in familiar area (${analysis.nearbyTrustedCells} trusted cells nearby)"
+        if (otherFindings || trustCellKey != unknownCellNotedKey) {
+            contributingFactors.add(text)
+            totalScore += AnomalyType.UNKNOWN_CELL_FAMILIAR_AREA.baseScore
+            unknownCellNotedKey = trustCellKey
+        }
+        note(CellFact.NEW_CELL_HERE, AnomalyType.UNKNOWN_CELL_FAMILIAR_AREA, text)
     }
 
     // Indicators that are part of the IMSI score but had no factor of their own here. They
-    // join a report that has other findings; alone they start none.
+    // join a report that has other findings; alone they start none. They are noted as facts
+    // of the cell on every pass.
     val hasFindings = contributingFactors.any { !it.startsWith("Note:") }
-    if (analysis.impossibleSpeed) corroboratingIndicators++
-    if (hasFindings && !currentCellTrusted && current.signalStrength >= SUSPICIOUSLY_STRONG_SIGNAL_DBM) {
-        contributingFactors.add("Very strong signal (${current.signalStrength} dBm) from a cell this phone does not trust")
-        corroboratingIndicators++
+    if (analysis.impossibleSpeed && patternOn(AnomalyType.CELL_TOWER_CHANGE)) {
+        note(CellFact.IMPOSSIBLE_MOVE, AnomalyType.CELL_TOWER_CHANGE, "Impossible movement: ${String.format("%.0f", analysis.speedKmh)} km/h between accurate fixes")
     }
-    if (hasFindings && !currentCellTrusted && CellularScoring.hasSuspiciousIdentity(current)) {
-        contributingFactors.add("Area code or cell ID typical of test equipment (LAC/TAC ${current.tac ?: current.lac ?: "?"}, cell ${current.cellId ?: "?"})")
-        corroboratingIndicators++
+    if (!currentCellTrusted && CellularScoring.isUnusuallyStrong(current.networkType, current.signalStrength) &&
+        patternOn(AnomalyType.SIGNAL_SPIKE)) {
+        val text = "Very strong signal (${current.signalStrength} dBm) from a cell this phone does not trust"
+        if (hasFindings) contributingFactors.add(text)
+        note(CellFact.PROXIMITY, AnomalyType.SIGNAL_SPIKE, text)
     }
+    if (!currentCellTrusted && CellularScoring.hasSuspiciousIdentity(current) && patternOn(AnomalyType.CELL_TOWER_CHANGE)) {
+        val text = "Area code or cell ID typical of test equipment (LAC/TAC ${current.tac ?: current.lac ?: "?"}, cell ${current.cellId ?: "?"})"
+        if (hasFindings) contributingFactors.add(text)
+        note(CellFact.TEST_IDENTITY, AnomalyType.CELL_TOWER_CHANGE, text)
+    }
+    if (unknownHere) {
+        foreignAreaCodeFactor(current)?.let { text ->
+            if (hasFindings) contributingFactors.add(text)
+            note(CellFact.FOREIGN_AREA_CODE, AnomalyType.UNKNOWN_CELL_FAMILIAR_AREA, text)
+        }
+    }
+    // The weak radio and place rules are facts of the cell while they hold
+    if (radioWatch.neighbourCollapse) note(CellFact.NO_NEIGHBOURS, AnomalyType.NEIGHBOUR_LIST_COLLAPSE, NEIGHBOUR_COLLAPSE_FACTOR)
+    if (radioWatch.timingAdvanceNear) note(CellFact.PROXIMITY, AnomalyType.TIMING_ADVANCE_NEAR_ZERO, TIMING_ADVANCE_NEAR_FACTOR)
+    hood.factors.firstOrNull()?.let { first ->
+        if (hood.servingNeverSeen || hood.identityReused) note(CellFact.PLACE_MISMATCH, AnomalyType.NEIGHBOURHOOD_ANOMALY, first)
+    }
+    if (hood.only2g) note(CellFact.ONLY_2G, AnomalyType.NEIGHBOURHOOD_ANOMALY, hood.factors.first { it.startsWith("No 4G/5G") })
+    if (hood.timingAdvanceMismatch) note(CellFact.TIMING_MISMATCH, AnomalyType.TIMING_ADVANCE_MISMATCH, hood.factors.last())
 
     // 9. Neighbour list collapse / timing advance near zero. They join any report that has
     // other factors; on their own they are reported once, when a rule starts to hold.
@@ -359,18 +427,21 @@ internal fun CellularMonitor.analyzeForAnomaliesImproved(previous: CellSnapshot,
     val hoodCounts = hood.active && (otherFactorCount > 0 || hood.reportType != null)
     if (hoodCounts) contributingFactors.addAll(hood.factors)
 
+    // Everything known about this cell, this pass and earlier ones (CellularEvidence.kt).
+    // Distinct facts only: restatements of one fact count once.
+    val evidence = cellKey?.let { sim.cellEvidence.observe(it, now, facts) }
+    val indicatorCount = evidence?.count ?: facts.map { it.fact }.distinct().size
+
     // Determine if we should report based on total score and factors.
     // The IMSI score has no terms for rapid switching, signal spikes, unknown cells in a
     // familiar area, LAC/TAC anomalies or the stationary-pattern bonuses, so fold the
     // accumulated behaviour score in. Otherwise e.g. a dozen cell changes a minute while
     // stationary scores 10 and is never even logged.
     val behaviourScore = (analysis.imsiCatcherScore + totalScore / 3).coerceIn(0, 100)
-    if (radioWatchCounts) corroboratingIndicators++
-    if (hoodCounts) corroboratingIndicators += hood.indicators
     // Several weak indicators agreeing are rated MEDIUM / HIGH even when their sum is low:
     // this is the only way a catcher that keeps the phone on 4G/5G shows up at all.
     val scoreWithoutRadioWatch = maxOf(
-        analysis.imsiCatcherScore, behaviourScore, CellularScoring.corroborationFloor(corroboratingIndicators)
+        analysis.imsiCatcherScore, behaviourScore, CellularScoring.corroborationFloor(indicatorCount)
     )
     // Added on top, and capped at MEDIUM when nothing else was found (RadioWatchScoring)
     val scoreWithRadioWatch = if (radioWatchCounts) {
@@ -381,20 +452,35 @@ internal fun CellularMonitor.analyzeForAnomaliesImproved(previous: CellSnapshot,
     // The place-based rules are added on top as well. With nothing but weak rules found
     // their points cannot lift the score above MEDIUM; a score that is already higher (a
     // phone sitting on an untrusted 2G cell right after a downgrade) is kept.
-    val effectiveScore = if (hoodCounts) {
+    val weakRulesScore = if (hoodCounts) {
         NeighbourhoodScoring.withWeakRules(
             scoreWithRadioWatch, hood.points, otherFactorCount,
             com.flockyou.detection.config.DetectionConstants.Cellular.RADIO_RULES_ALONE_MAX_SCORE
         )
     } else scoreWithRadioWatch
+    // A cell this phone trusts with an unchanged identity: a full copy of it shows only as a
+    // timing advance jump against a long record here, or a neighbour list collapse, while the
+    // user stands still (CellularScoring.trustedCellCloneFloor).
+    val cloneFloor = CellularScoring.trustedCellCloneFloor(
+        trusted = currentCellTrusted,
+        stationary = isStationary,
+        solidTimingAdvanceMismatch = hood.timingAdvanceMismatch && hood.timingAdvanceSolid,
+        neighbourCollapse = radioWatch.neighbourCollapse
+    )
+    val effectiveScore = maxOf(weakRulesScore, cloneFloor)
     if (radioWatchCounts && effectiveScore >= 15) radioWatchReported()
     if (hoodCounts && effectiveScore >= 15) neighbourhoodReported()
     val scoredAnalysis = if (effectiveScore != analysis.imsiCatcherScore) {
         analysis.copy(imsiCatcherScore = effectiveScore)
     } else analysis
 
+    // The cell's evidence reached a higher level than was reported for it, also when this
+    // pass found nothing new of its own (an indicator that joined silently)
+    val severityNow = CellularScoring.severityForScore(effectiveScore).severity
+    val escalated = evidence != null && evidence.count >= 3 && severityNow > evidence.reportedSeverity
+
     // Only report if the score reaches at least LOW concern level (30+)
-    if (contributingFactors.isNotEmpty() && effectiveScore >= 30) {
+    if ((contributingFactors.isNotEmpty() || escalated) && effectiveScore >= 30) {
         // Determine confidence based on factor quality and count
         val confidence = when {
             effectiveScore >= 90 -> AnomalyConfidence.CRITICAL
@@ -404,7 +490,7 @@ internal fun CellularMonitor.analyzeForAnomaliesImproved(previous: CellSnapshot,
         }
 
         val primaryType = when {
-            analysis.impossibleSpeed -> AnomalyType.CELL_TOWER_CHANGE // Likely spoofing/IMSI catcher
+            analysis.impossibleSpeed && patternOn(AnomalyType.CELL_TOWER_CHANGE) -> AnomalyType.CELL_TOWER_CHANGE // Likely spoofing/IMSI catcher
             // Checked before the string matching below: the rapid-switching factor
             // "Movement: Stationary" would otherwise be read as a stationary cell change.
             rapidSwitching -> AnomalyType.RAPID_CELL_SWITCHING
@@ -412,7 +498,7 @@ internal fun CellularMonitor.analyzeForAnomaliesImproved(previous: CellSnapshot,
                 AnomalyType.STATIONARY_CELL_CHANGE
             contributingFactors.any { it.contains("signal spiked", ignoreCase = true) } ->
                 AnomalyType.SIGNAL_SPIKE
-            analysis.lacTacChanged -> AnomalyType.LAC_TAC_ANOMALY
+            analysis.lacTacChanged && patternOn(AnomalyType.LAC_TAC_ANOMALY) -> AnomalyType.LAC_TAC_ANOMALY
             contributingFactors.any { it.contains("unknown", ignoreCase = true) } ->
                 AnomalyType.UNKNOWN_CELL_FAMILIAR_AREA
             // Lowest priority: only when no existing type describes the report
@@ -420,22 +506,32 @@ internal fun CellularMonitor.analyzeForAnomaliesImproved(previous: CellSnapshot,
                 ?: if (radioWatch.neighbourCollapse) AnomalyType.NEIGHBOUR_LIST_COLLAPSE
                 else AnomalyType.TIMING_ADVANCE_NEAR_ZERO
             hoodCounts -> hood.reportType ?: hood.primaryType
+            // Raised by the cell's earlier evidence alone
+            contributingFactors.none { !it.startsWith("Note:") } && evidence != null && evidence.types.isNotEmpty() ->
+                evidence.types.first()
             else -> AnomalyType.CELL_TOWER_CHANGE
         }
 
         // Build a specific description based on the primary anomaly type and factors
         val specificDescription = buildSpecificAnomalyDescription(primaryType, analysis, contributingFactors)
 
-        reportAnomalyImproved(
+        // The report names everything known about the cell, also what earlier passes found
+        val reportFactors = contributingFactors.toMutableList()
+        evidence?.factors?.forEach { if (it !in reportFactors) reportFactors.add(it) }
+        if (cloneFloor > 0 && cloneFloor >= weakRulesScore) reportFactors.add(CLONE_FACTOR)
+
+        val id = reportAnomalyImproved(
             type = primaryType,
             description = specificDescription,
             technicalDetails = buildCellularTechnicalDetails(analysis, current, previous),
-            contributingFactors = contributingFactors,
+            contributingFactors = reportFactors,
             confidence = confidence,
             current = current,
             previous = previous,
-            analysis = scoredAnalysis
+            analysis = scoredAnalysis,
+            contributingTypes = ((evidence?.types ?: facts.map { it.type }) + primaryType).distinct()
         )
+        if (id != null && cellKey != null) sim.cellEvidence.markReported(cellKey, severityNow)
     } else if (contributingFactors.isNotEmpty() && effectiveScore >= 15) {
         // Low score (15-29) - log to timeline as informational, don't alert
         addTimelineEvent(
@@ -450,6 +546,13 @@ internal fun CellularMonitor.analyzeForAnomaliesImproved(previous: CellSnapshot,
     }
     // Below 15% IMSI score - don't report at all, this is normal network behavior
 }
+
+/** Wording of the trusted-cell clone rule (CellularScoring.trustedCellCloneFloor). */
+internal const val CLONE_FACTOR =
+    "This phone has trusted this cell for a long time and its identity is unchanged; while you stand still, " +
+        "this change is the only sign a copy of the cell would give. A network serving the cell from several " +
+        "sites, or nearby cells going off air, can cause it too"
+
 
 /**
  * Build a specific, contextual description for the anomaly instead of generic text.
@@ -513,6 +616,22 @@ private fun CellularMonitor.buildSpecificAnomalyDescription(
     return sb.toString()
 }
 
+/**
+ * Rate limit of the monitor's own anomaly list per anomaly type.
+ *  - ENCRYPTION_DOWNGRADE: none. Each report is a 3G/4G/5G -> 2G transition, which cannot recur
+ *    without the phone climbing back up first, so it limits itself; a second forced downgrade
+ *    a few seconds later must not be dropped. (The former "10 s edge-triggered" limit was
+ *    min(3 s, 10 s) = 3 s, i.e. never in effect.)
+ *  - SUSPICIOUS_NETWORK: none here; it is reported once per camped cell
+ *    (CampedTestNetworkReports), and the first report of a cell is never held back.
+ *  - everything else: [CellularMonitor.minAnomalyIntervalMs].
+ */
+internal fun anomalyTypeIntervalMs(type: AnomalyType, defaultIntervalMs: Long): Long = when (type) {
+    AnomalyType.ENCRYPTION_DOWNGRADE, AnomalyType.SUSPICIOUS_NETWORK -> 0L
+    else -> defaultIntervalMs
+}
+
+/** @return the id of the anomaly raised, or null when the rate limit held it back */
 private fun CellularMonitor.reportAnomalyImproved(
     type: AnomalyType,
     description: String,
@@ -521,23 +640,19 @@ private fun CellularMonitor.reportAnomalyImproved(
     confidence: AnomalyConfidence,
     current: CellSnapshot,
     previous: CellSnapshot,
-    analysis: CellularAnomalyAnalysis? = null
-) {
+    analysis: CellularAnomalyAnalysis? = null,
+    contributingTypes: List<AnomalyType>? = null,
+    resightingOf: String? = null
+): String? {
     val now = elapsedClock()
     // Before the rate limit: a suppressed repeat is still an anomaly of this cell
     holdTrustAfterAnomaly(current.cellId)
 
-    // Rate limit same anomaly type - thread-safe access.
-    // An encryption downgrade is a one-shot transition, so it only gets a short limit:
-    // a second forced downgrade a few seconds later must not be dropped.
-    val typeInterval = if (type == AnomalyType.ENCRYPTION_DOWNGRADE) {
-        minOf(minAnomalyIntervalMs, EDGE_TRIGGERED_ANOMALY_INTERVAL_MS)
-    } else {
-        minAnomalyIntervalMs
-    }
+    // Rate limit same anomaly type - thread-safe access (anomalyTypeIntervalMs)
+    val typeInterval = anomalyTypeIntervalMs(type, minAnomalyIntervalMs)
     val lastTime = synchronized(anomalyTimesLock) { lastAnomalyTimes[type] }
-    if (lastTime != null && now - lastTime < typeInterval) {
-        return
+    if (typeInterval > 0 && lastTime != null && now - lastTime < typeInterval) {
+        return null
     }
     synchronized(anomalyTimesLock) {
         lastAnomalyTimes[type] = now
@@ -580,10 +695,14 @@ private fun CellularMonitor.reportAnomalyImproved(
         analysis = analysis,  // Include full heuristics analysis for LLM
         lac = current.lac,
         tac = current.tac,
-        twoGGuidance = guidance
+        twoGGuidance = guidance,
+        contributingTypes = contributingTypes,
+        resightingOf = resightingOf
     )
 
     addDetectedAnomaly(anomaly)
+    // A re-sighting only refreshes the stored report: no timeline entry, no privileged follow-up
+    if (resightingOf != null) return anomaly.id
     // Let the privileged features react (network scan, optional 2G lockout)
     oemTelephonyMonitor.onHeuristicAnomaly(anomaly)
 
@@ -609,6 +728,7 @@ private fun CellularMonitor.reportAnomalyImproved(
     val imsiInfo = analysis?.let { " | IMSI Score: ${it.imsiCatcherScore}%" } ?: ""
     // No description: it can carry cell ids
     Log.w(TAG, "ANOMALY [${confidence.displayName}]: ${type.displayName} (${severity.name})$imsiInfo")
+    return anomaly.id
 }
 
 internal fun CellularMonitor.isInFamiliarArea(): Boolean {
