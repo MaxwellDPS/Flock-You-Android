@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-Flock-You is a privacy-first surveillance detection Android app ("Watch the Watchers"). All processing is 100% on-device with zero cloud connectivity. The app detects nearby surveillance equipment, trackers, IMSI catchers, and monitoring devices across 7 detection protocols and 75 device types (`DeviceType`), matched by 67 SSID and 66 BLE name patterns plus OUI, service-UUID and company-ID tables.
+Flock-You is a privacy-first surveillance detection Android app ("Watch the Watchers"). All processing is 100% on-device with zero cloud connectivity. The app detects nearby surveillance equipment, trackers, IMSI catchers, and monitoring devices across 7 detection protocols and 77 device types (`DeviceType`), matched by 67 SSID and 66 BLE name patterns plus OUI, service-UUID and company-ID tables.
 
 ## Build Commands
 
@@ -153,28 +153,28 @@ All paths relative to `app/src/main/java/com/flockyou/`.
 
 | File | Lines | Description |
 |------|------:|-------------|
-| `detection/handler/BleDetectionHandler.kt` | 639 | Bluetooth LE detection entry point (check order in `handleDetection`), thresholds; spam, tracker/following analysis and signature checks are in `BleSpamDetection.kt`, `BleTrackerAnalysis.kt`, `BleSignatureChecks.kt`
+| `detection/handler/BleDetectionHandler.kt` | 657 | Bluetooth LE detection entry point (check order in `handleDetection`), thresholds; spam, tracker/following analysis and signature checks are in `BleSpamDetection.kt`, `BleTrackerAnalysis.kt`, `BleSignatureChecks.kt`
 | `detection/handler/BleTrackerFrames.kt` | 279 | Pure decoders: Apple Find My (owner state, device class, battery), unwanted-tracking 0xFCB2, Find My Device network 0xFEAA, iBeacon / Eddystone |
-| `detection/handler/BleFrameChecks.kt` | 110 | Standard tracker frames and beacon frames as detections |
+| `detection/handler/BleFrameChecks.kt` | 154 | Standard tracker frames and beacon frames as detections |
 | `detection/handler/BleTrackerMotion.kt` | 81 | Tracker motion evidence from the significant-motion sensor (phone moved / stationary, stays close across motion) |
 | `detection/handler/WifiDetectionHandler.kt` | 628 | WiFi signature matching in one scan: SSID patterns, MAC prefixes, `VehicleWifiRules`, learned watch list. Behaviour (evil twin, disconnects, following, van, hidden camera) is in `service/RogueWifi*.kt` |
-| `detection/handler/CellularDetectionHandler.kt` | 359 | Cellular anomaly -> `Detection`: master switch, pattern toggles, severity gate, report rate limit (`CellularDetectionPolicy.kt`). Scoring is in `service/CellularScoring.kt` |
-| `detection/handler/SatelliteDetectionHandler.kt` | 422 | Satellite anomaly -> `Detection`: toggles, level, score, device type, `EnrichedDetectorData.Satellite` |
-| `detection/handler/RegistryHandlerAdapters.kt` | 410 | `DetectionRegistry` adapters per protocol; `analyze()` returns null for satellite, ultrasonic, GNSS and RF (their detection runs in the monitors) |
+| `detection/handler/CellularDetectionHandler.kt` | 378 | Cellular anomaly -> `Detection`: master switch, pattern toggles, severity gate, report rate limit (`CellularDetectionPolicy.kt`). Scoring is in `service/CellularScoring.kt` |
+| `detection/handler/SatelliteDetectionHandler.kt` | 452 | Satellite anomaly -> `Detection`: toggles, level, score, device type, `EnrichedDetectorData.Satellite` |
+| `detection/handler/RegistryHandlerAdapters.kt` | 411 | `DetectionRegistry` adapters per protocol; `analyze()` returns null for satellite, ultrasonic, GNSS and RF (their detection runs in the monitors) |
 | `detection/handler/DetectionHandler.kt` | 801 | Base detection handler interface and shared types (DetectionContext, DetectionResult, DeviceTypeProfile). `BaseDetectionHandler.generatePrompt` is a generic default with no production caller; the `Gnss`, `Audio`, `RfSpectrum` and `Satellite` contexts are not constructed anywhere |
 | `detection/gnss/` | ~2,500 | Pure GNSS checks (one object per file): `GnssCn0Flatness`, `GnssSpoofingScorer`, `GnssAgcTracker`, `GnssSignalLossClassifier`, `GnssReportGate`, `GnssPositionJumpDetector`, `GnssGeometry` (computed DOP, constellation dropout), `GnssClockAnalyzer`, `GnssConstellationMatcher`, `GnssPositionCrossCheck`, `GnssRawConsistency`, `GnssDualBandCheck`, `GnssBaroAltitudeCheck`, `GnssSignalTimeline` |
-| `ai/correlation/BroadbandJammingRule.kt` | 219 | `BROADBAND_JAMMING` correlation: jamming in two bands (sub-GHz, WiFi, GNSS), or one plus supporting evidence, within 5 min |
+| `ai/correlation/BroadbandJammingRule.kt` | 239 | `BROADBAND_JAMMING` correlation: jamming in two bands (sub-GHz, WiFi, GNSS), or one plus supporting evidence, within 5 min |
 | `detection/ThreatScoring.kt` | 618 | Threat score calculation: confidence adjustments, base likelihoods, severity levels, `reconcile` (impact factors are in `ImpactFactors.kt`)
-| `detection/ImpactFactors.kt` | 132 | The one impact-factor table, one entry per `DeviceType` (enforced by `ImpactFactorsTest`) |
+| `detection/ImpactFactors.kt` | 136 | The one impact-factor table, one entry per `DeviceType` (enforced by `ImpactFactorsTest`) |
 | `detection/DetectionRegistry.kt` | 397 | Registry that maps protocols and device types to their detection handlers |
 | `detection/handler/LearnedSignatureHandler.kt` | 762 | Matches user-confirmed (learned) device signatures |
-| `detection/handler/BleSignatureChecks.kt` | 392 | BLE signature checks (extension functions on `BleDetectionHandler`): Axon spike evidence (CONFIRMED / UNCONFIRMED), Raven |
-| `detection/handler/BleTrackerAnalysis.kt` | 534 | Tracker classification, possession signal and following analysis |
+| `detection/handler/BleSignatureChecks.kt` | 481 | BLE signature checks (extension functions on `BleDetectionHandler`): Axon spike evidence (CONFIRMED / UNCONFIRMED), Raven |
+| `detection/handler/BleTrackerAnalysis.kt` | 553 | Tracker classification, possession signal and following analysis |
 | `detection/handler/BleSpamDetection.kt` | 531 | BLE spam detection (Apple proximity / Fast Pair floods) |
-| `detection/config/DetectionConfig.kt` | 972 | Unified detection configuration: per-protocol configs, device overrides, import/export |
-| `detection/config/DetectionConstants.kt` | 671 | Centralized threshold and timing constants for all 7 detection protocols |
-| `detection/config/ThresholdMapping.kt` | 318 | Maps user threshold sliders to detector thresholds (defaults = built-in constants) |
-| `detection/config/ProtocolConfigGson.kt` | 88 | Gson adapters for per-protocol config import/export |
+| `detection/config/DetectionConfig.kt` | 917 | Unified detection configuration: per-protocol configs, device overrides, import/export |
+| `detection/config/DetectionConstants.kt` | 674 | Centralized threshold and timing constants for all 7 detection protocols |
+| `detection/config/ThresholdMapping.kt` | 304 | Maps user threshold sliders to detector thresholds (defaults = built-in constants) |
+| `detection/config/ProtocolConfigGson.kt` | 101 | Gson adapters for per-protocol config import/export |
 | `detection/handler/BleSpamAttribution.kt` | 159 | BLE spam: which adverts count (excludes bonded / steady long-lived accessories), source attribution, median RSSI |
 | `service/BleScannerAccess.kt` | ~60 | Fetches the BLE scanner from the adapter at every scan start (a scanner cached while Bluetooth was off stays null) and says why none is available |
 | `ai/correlation/CorrelationTiming.kt` | ~40 | Presence-overlap time spans for cross-domain correlation; recency uses `lastSeenTimestamp`, not first-seen |
@@ -189,8 +189,9 @@ All paths relative to `app/src/main/java/com/flockyou/`.
 | `detection/framework/TrackerDatabase.kt` | 749 | Tracker sighting history, following detection, location correlation |
 | `detection/framework/TrackerSignature.kt` | 481 | Tracker fingerprinting: stable IDs from randomized MACs, advertising payload hashing |
 | `detection/framework/BleAddressTracker.kt` | 770 | BLE address rotation tracking, locally administered bit detection |
-| `detection/framework/TrackerFollowingLedger.kt` | 445 | Per-device sighting history of consumer trackers; the one source of "N distinct locations"; `restore` replays the stored `tracker_sightings` at scan start |
-| `detection/framework/UnwantedTrackingDetector.kt` | 671 | Unwanted-tracking alert detection: trackers advertising as separated from their owner |
+| `detection/framework/TrackerFollowingLedger.kt` | 465 | Per-device sighting history of consumer trackers; the one source of "N distinct locations"; `restore` replays the stored `tracker_sightings` at scan start |
+| `detection/framework/TrackerHistoryWipeSignal.kt` | 56 | Package-local broadcast "tracker history wiped" so both processes (BLE ledger, Flipper adapter) clear their copies |
+| `detection/framework/UnwantedTrackingDetector.kt` | 688 | Unwanted-tracking alert detection: trackers advertising as separated from their owner |
 | `detection/framework/CrossDomainCorrelator.kt` | 664 | Correlates detections across BLE, WiFi, RF and ultrasonic |
 | `detection/framework/BeaconParser.kt` | 577 | Parses raw BLE advertisements into beacon formats |
 
@@ -198,17 +199,17 @@ All paths relative to `app/src/main/java/com/flockyou/`.
 
 | File | Lines | Description |
 |------|------:|-------------|
-| `data/model/DetectionPatterns.kt` | 1,287 | Core pattern database object: regex cache, lookups, `DeviceTypeInfo` dispatch; its data tables are in `DetectionPatternsIdentityTables.kt` (tracker specs, Raven UUIDs, MAC prefixes), `DetectionPatternsRfProfiles.kt`, `DetectionPatternsEquipmentProfiles.kt`, `DetectionPatternsVendorOuis.kt`
+| `data/model/DetectionPatterns.kt` | 1,222 | Core pattern database object: regex cache, lookups, `DeviceTypeInfo` dispatch; its data tables are in `DetectionPatternsIdentityTables.kt` (tracker specs, Raven UUIDs, MAC prefixes), `DetectionPatternsRfProfiles.kt`, `DetectionPatternsEquipmentProfiles.kt`, `DetectionPatternsVendorOuis.kt`
 | `data/model/SsidPatterns.kt` | 663 | WiFi SSID regex patterns: Flock Safety, police tech, forensics, smart home, traffic, pineapple |
 | `data/model/BleNamePatterns.kt` | 631 | BLE name regex patterns: body cameras, vehicle systems, trackers, Flipper, Hak5, SDR, RFID tools |
-| `data/model/DeviceTypeInfoEntries.kt` | 1,289 | Per-device-type descriptions, capabilities, privacy concerns, recommendations, source URLs |
-| `data/DetectionSettings.kt` | 1,256 | User-facing detection settings: per-protocol pattern enums, threshold configs, DataStore persistence |
-| `data/QuietTrackerPolicy.kt` | 185 | "Quiet trackers" rule: which tracker rows and pattern cards are quieted (see Key Constraints) |
+| `data/model/DeviceTypeInfoEntries.kt` | 1,326 | Per-device-type descriptions, capabilities, privacy concerns, recommendations, source URLs |
+| `data/DetectionSettings.kt` | 1,241 | User-facing detection settings: per-protocol pattern enums, threshold configs, DataStore persistence |
+| `data/QuietTrackerPolicy.kt` | 227 | "Quiet trackers" rule: which tracker rows and pattern cards are quieted (see Key Constraints) |
 | `data/NukeSettings.kt` | 745 | Nuke trigger settings (USB, failed auth, dead man's switch, network isolation, SIM removal, rapid reboot, geofence, duress PIN) |
-| `data/repository/Database.kt` | 1,260 | Room database with SQLCipher encryption, DAOs, migrations (schema version 16) |
+| `data/repository/Database.kt` | 1,270 | Room database with SQLCipher encryption, DAOs, migrations (schema version 16) |
 | `data/repository/TrackerSighting.kt` | 234 | Stored BLE tracker sightings (`tracker_sightings`, schema 15): entity, DAO, `MIGRATION_14_15`, repository, writer. At most 24 h and 60,000 rows; replayed into `TrackerFollowingLedger` at scan start so following survives a process restart; written by `service/BleTrackerPersistence.kt` |
 | `data/repository/WifiPlaceSighting.kt` | 151 | Stored WiFi place sightings (`wifi_place_sightings`, schema 16): one row per access point and place (the user's position), at most 30,000 rows and 30 days; read by `service/WifiPlaceMemory.kt` for following and van mobility |
-| `data/repository/DroneFlight.kt` | 157 | Recorded drone flights (`drone_flights`, schema 12): entity, DAO and `DroneFlightRepository`; the service writes, the Drones map reads. Drone positions only, never the phone's; deleted with the detection history (`DetectionRepository.deleteAllDetections` / `deleteOldDetections`) |
+| `data/repository/DroneFlight.kt` | 170 | Recorded drone flights (`drone_flights`, schema 12): entity, DAO and `DroneFlightRepository`; the service writes, the Drones map reads. Drone positions only, never the phone's; deleted with the detection history (`DetectionRepository.deleteAllDetections` / `deleteOldDetections`) |
 | `data/repository/CellSighting.kt` | ~200 | Stored cell sightings (`cell_sightings`, schema 13): entity, `CellSightingDao`, `CellSightingRepository` (500 rows per cell, 20,000 overall, trimmed on write; nothing in ephemeral mode) and `CellSightingWriter` (orders the service's writes against a clear). The user's position per serving cell, never a tower position; not exported; deleted with the detection history (`DetectionRepository.deleteAllDetections` / `deleteOldDetections`) and with the cellular history |
 | `ui/screens/cellhistory/CellHistoryViewModel.kt`, `CellTowerDetailViewModel.kt` | - | Cell history for the timeline and tower detail, built from the cell events and seen towers the scanning service holds (`ScanningServiceConnection`; restored by the service from `cellular_events` / `seen_cell_towers`). The tower detail's Sightings tab also reads `cell_sightings` directly through `CellSightingRepository` (`sightingsOf` merges them with the tower's located events); not in ephemeral mode |
 
@@ -216,91 +217,97 @@ All paths relative to `app/src/main/java/com/flockyou/`.
 
 | File | Lines | Description |
 |------|------:|-------------|
-| `ai/DetectionAnalyzer.kt` | 1,428 | Progressive analysis orchestrator: cache, rule-based, LLM fallback chain, enriched data integration (model list and download types in `DetectionAnalyzerModels.kt`, 736 lines)
-| `ai/PatternAnalyzer.kt` | 1,389 | Cross-detection pattern recognition: coordinated surveillance, following, timing, geographic clustering |
-| `ai/AnalysisHelpers.kt` | 814 | Contextual insight gathering, threat summary generation, detection history analysis |
-| `ai/PromptTemplates.kt` | 1,049 | Single-detection LLM prompts, data classes (ContextualInsights, FalsePositiveAnalysisResult, etc.) |
-| `ai/EnrichedPromptTemplates.kt` | 756 | Enriched prompts for detector-specific data (cellular analysis, GNSS analysis, beacon analysis) |
-| `ai/DescriptionGenerator.kt` | 906 | Rule-based (non-LLM) enterprise-grade detection descriptions: WHAT, WHY, CONFIDENCE, ACTION, CONTEXT |
-| `ai/BatchPromptTemplates.kt` | 611 | Multi-detection prompts: pattern recognition, daily summaries, batch analysis, cross-domain correlation |
+| `ai/DetectionAnalyzer.kt` | 1,433 | Progressive analysis orchestrator: cache, rule-based, LLM fallback chain, enriched data integration (model list and download types in `DetectionAnalyzerModels.kt`, 736 lines)
+| `ai/PatternAnalyzer.kt` | 1,394 | Cross-detection pattern recognition: coordinated surveillance, following, timing, geographic clustering |
+| `ai/AnalysisHelpers.kt` | 816 | Contextual insight gathering, threat summary generation, detection history analysis |
+| `ai/PromptTemplates.kt` | 1,061 | Single-detection LLM prompts, data classes (ContextualInsights, FalsePositiveAnalysisResult, etc.) |
+| `ai/EnrichedPromptTemplates.kt` | 771 | Enriched prompts for detector-specific data (cellular analysis, GNSS analysis, beacon analysis) |
+| `ai/DescriptionGenerator.kt` | 961 | Rule-based (non-LLM) enterprise-grade detection descriptions: WHAT, WHY, CONFIDENCE, ACTION, CONTEXT |
+| `ai/BatchPromptTemplates.kt` | 610 | Multi-detection prompts: pattern recognition, daily summaries, batch analysis, cross-domain correlation |
 | `ai/LlmOutputParser.kt` | 920 | LLM response parsing: structured extraction, JSON fallback, confidence calibration |
-| `ai/GeminiNanoClient.kt` | 1,039 | Gemini Nano integration: ML Kit AICore, session management, response streaming |
+| `ai/GeminiNanoClient.kt` | 1,054 | Gemini Nano integration: ML Kit AICore, session management, response streaming |
 | `ai/LlmEngineManager.kt` | 1,015 | Engine selection and fallback: AUTO mode, capability detection, engine lifecycle |
-| `ai/MediaPipeLlmClient.kt` | 797 | MediaPipe Gemma integration: .task/.bin model loading, CPU/GPU inference |
-| `ai/FalsePositiveAnalyzer.kt` | 1,280 | Multi-layer FP detection: location patterns, time-of-day, LLM-enhanced compact prompts |
-| `ai/correlation/CrossDomainAnalyzer.kt` | 1,053 | Cross-protocol correlation: IMSI combo, following, coordinated surveillance, tracker network, broadband jamming (`BroadbandJammingRule.kt`) |
+| `ai/MediaPipeLlmClient.kt` | 752 | MediaPipe Gemma integration: .task/.bin model loading, CPU/GPU inference |
+| `ai/FalsePositiveAnalyzer.kt` | 1,297 | Multi-layer FP detection: location patterns, time-of-day, LLM-enhanced compact prompts |
+| `ai/correlation/CrossDomainAnalyzer.kt` | 1,054 | Cross-protocol correlation: IMSI combo, following, coordinated surveillance, tracker network, broadband jamming (`BroadbandJammingRule.kt`) |
 
 ### Service & Scanning
 
 | File | Lines | Description |
 |------|------:|-------------|
-| `service/ScanningService.kt` | 1,440 | Foreground service lifecycle, IPC message handler, start/stop of scanning (`@Synchronized` members stay here)
+| `service/ScanningService.kt` | 1,446 | Foreground service lifecycle, IPC message handler, start/stop of scanning (`@Synchronized` members stay here)
 | `service/ScanningServiceScanLoop.kt` | 186 | Scan loop coroutine: BLE burst timing, per-cycle cleanup |
 | `service/ScanningServiceFeatureHooks.kt` | 96 | Detector creation/teardown and per-feature lifecycle hooks |
 | `service/ScanningServiceScanResults.kt` | 438 | BLE and WiFi scan-result processing, seen-device tracking, learned-signature checks |
 | `service/ScanningServiceHealth.kt` | 437 | Watchdog, detector health, periodic jobs |
 | `service/OemScanSupervisor.kt` | ~95 | OEM build, main process: binding (no auto-create) that watches the `:scanning` process and requests a restart when it dies |
 | `service/RestartAttemptBudget.kt` | ~30 | Restart attempts of the service watchdog: 10 per 30-minute window counted from the first attempt, so it always refills |
-| `service/ScanningServicePlatform.kt` | 328 | Wake lock, foreground notification and service type, wipe handling, battery state |
-| `service/ScanningServiceConnection.kt` | 1,169 | Client-side connection used by the UI process: binding, messaging, cross-process state sync |
-| `service/WifiScanController.kt` | 647 | WiFi scan request pacing (throttle budget, idle pause, monitor-mode hold-back); pure logic |
-| `service/ScanningServiceIpc.kt` | 375 | IPC protocol object: message and key constants shared by service and client
-| `service/ScanningServiceBroadcaster.kt` | 730 | IPC broadcast helpers: message serialization, client notification, dead client cleanup |
-| `service/SubsystemManager.kt` | 1,161 | Subsystem start/stop for all 7 detection protocols (cellular, satellite, GNSS, RF, ultrasonic, etc.) |
-| `service/DetectionProcessor.kt` | 1,072 | Detection result handling: database storage, privacy filtering, alerts, automation broadcasts |
-| `service/ScanningServiceState.kt` | 308 | Shared state flows for cross-process communication (process-local, synced via IPC) |
-| `service/ScanningServiceModels.kt` | 205 | Data classes: ScanConfig, SeenDevice, ScanStatus (extracted for testability). `SeenDevice` carries nullable raw fields for advanced Nearby: `txPowerLevel`, `isConnectable`, `addressType` (`bleAddressTypeOf`), `frequencyMhz`, `capabilities`, `channelWidth` (missing in old JSON = null) |
+| `service/ScanningServicePlatform.kt` | 350 | Wake lock, foreground notification and service type, wipe handling, battery state |
+| `service/ScanningServiceConnection.kt` | 1,484 | Client-side connection used by the UI process: binding, messaging, cross-process state sync |
+| `service/WifiScanController.kt` | 662 | WiFi scan request pacing (throttle budget, idle pause, monitor-mode hold-back); pure logic |
+| `service/ScanningServiceIpc.kt` | 462 | IPC protocol object: message and key constants shared by service and client
+| `service/ScanningServiceBroadcaster.kt` | 904 | IPC broadcast helpers: message serialization, client notification, dead client cleanup |
+| `service/SubsystemManager.kt` | 1,233 | Subsystem start/stop for all 7 detection protocols (cellular, satellite, GNSS, RF, ultrasonic, etc.) |
+| `service/DetectionProcessor.kt` | 1,081 | Detection result handling: database storage, privacy filtering, alerts, automation broadcasts |
+| `service/ScanningServiceState.kt` | 337 | Shared state flows for cross-process communication (process-local, synced via IPC) |
+| `service/ScanningServiceModels.kt` | 297 | Data classes: ScanConfig, SeenDevice, ScanStatus (extracted for testability). `SeenDevice` carries nullable raw fields for advanced Nearby: `txPowerLevel`, `isConnectable`, `addressType` (`bleAddressTypeOf`), `frequencyMhz`, `capabilities`, `channelWidth` (missing in old JSON = null) |
 | `service/ServiceFlags.kt` | ~100 | `ServiceFlags` (mic foreground refused, database available, high-activity devices, `shannonDiagStatus`) + `ServiceFlagsCodec`; sent service -> UI as `ScanningServiceIpc.MSG_SERVICE_FLAGS` (138), read by Home via `ScanningServiceConnection.serviceFlags` |
 | `service/LocationFanout.kt` | ~95 | Hands each location fix from `onLocationUpdated()` to the running monitors; a monitor registers on start (last fix replayed) and unregisters on stop. Replay after any `clearHistory()` that drops a monitor's location |
-| `service/CellularMonitor.kt` | 1,375 | Cell tower monitoring core, constants, `AnomalyType`; analysis, wording, persistence, snapshots, polling and per-SIM watchers are in `CellularMonitor*.kt`
-| `service/CellularScoring.kt` | 266 | Pure cellular scoring: generation, 2G downgrade, comparable signal delta (same signal family), PLMN change, LAC/TAC anomaly, IMSI score, corroboration floor (3+ independent weak indicators on one cell: MEDIUM, 4+: HIGH) |
+| `service/CellularMonitor.kt` | 1,392 | Cell tower monitoring core, constants, `AnomalyType`; analysis, wording, persistence, snapshots, polling and per-SIM watchers are in `CellularMonitor*.kt`
+| `service/CellularScoring.kt` | 372 | Pure cellular scoring: generation, 2G downgrade, comparable signal delta (same signal family), PLMN change, LAC/TAC anomaly, IMSI score, corroboration floor (3+ independent weak indicators on one cell: MEDIUM, 4+: HIGH) |
+| `service/CellularEvidence.kt` | 219 | Pure per-serving-cell facts (`CellFact`: new cell here, proximity, place mismatch, foreign area code, no neighbours, ...) kept 30 min, each counted once |
+| `service/CellularMonitorEvidence.kt` | 94 | Glue: evidence key per serving cell, pattern-toggle check for each contributing indicator |
 | `service/CellularMonitorPolling.kt` | 76 | `requestCellInfoUpdate` poll per watched SIM (Android 10+, default every 3 s, the user's cellular scan interval) |
-| `service/CellularMonitorSubscriptions.kt` | 348 | One `SimTrack` per active subscription (own history, generation chain, rules, rate limits); trust table, towers and timeline shared |
-| `service/CellularNeighbourhoodWatch.kt` | 604 | Pure place rules on a ~200 m grid (serving cell never seen there, PCI+ARFCN reused by another cell ID, only 2G where 4G/5G was listed), `TimingAdvanceHistory`, `NeighbourhoodScoring`; glue in `CellularMonitorNeighbourhood.kt` (152) |
+| `service/CellularMonitorSubscriptions.kt` | 424 | One `SimTrack` per active subscription (own history, generation chain, rules, rate limits); trust table, towers and timeline shared |
+| `service/CellularNeighbourhoodWatch.kt` | 638 | Pure place rules on a ~200 m grid (serving cell never seen there, PCI+ARFCN reused by another cell ID, only 2G where 4G/5G was listed), `TimingAdvanceHistory`, `NeighbourhoodScoring`; glue in `CellularMonitorNeighbourhood.kt` (152) |
 | `service/CellularTwoGGuidance.kt` | 63 | Advice about the system "Allow 2G" switch, attached to 2G-downgrade reports |
 | `service/CellularMonitorCellInfo.kt` | ~330 | `ServingRadio` (PCI/PSC, ARFCN + kind, bands, bandwidth, RSRP/RSRQ/SINR, TA, SIM slot), event context (`withServingCellContext`), generation / LAC-TAC transition events, per-cell sighting history (`CellSighting`, `recordSightingIfDue`, `persistCellSighting` writes through `CellularMonitor.sightingWriter`; nothing written in ephemeral mode) |
 | `service/CellSightingPolicy.kt` | ~65 | When a sighting is recorded: new cell, same cell after 15 min, or moved 200 m; pure, unit tested |
 | `service/IpcPayloadLimits.kt` | ~60 | Caps of the IPC JSON lists (item count, payload size) used by the broadcaster |
-| `service/CellularNeighbourWatch.kt` | 322 | Pure rules: neighbour-list collapse and LTE timing advance near zero, plus `RadioWatchScoring` (weak signals, capped at MEDIUM alone) |
+| `service/CellularNeighbourWatch.kt` | 324 | Pure rules: neighbour-list collapse and LTE timing advance near zero, plus `RadioWatchScoring` (weak signals, capped at MEDIUM alone) |
 | `service/CellularMonitorRadioWatch.kt` | 283 | CellInfo inputs (neighbour count, timing advance, info age), service-state reset and glue between `CellularMonitor` and the rules |
 | `service/RogueWifiHiddenCamera.kt` | ~140 | Rating of hidden-camera WiFi matches: maker-only or generic setup-mode name LOW, camera name MEDIUM, never HIGH; 30-minute per-network cooldown |
 | `service/telephony/ListenerSignatureCheck.kt` | ~45 | Reflection check that `OemSecurityCallback` implements the platform's hidden listener interfaces; a mismatch is logged and shown in the status |
 | `service/telephony/OemTelephonyMonitor.kt` | 789 | Cellular features that need system/OEM privileges: modem security events (null/weak cipher, identifier disclosure) and related monitors |
-| `service/UltrasonicDetector.kt` | 1,118 | Ultrasonic detector core: AudioRecord loop, state, `applyThresholds`, anomaly -> `Detection` (beacon logic, wording and per-scan processing in `UltrasonicDetector*.kt`)
-| `service/UltrasonicCapture.kt` | 136 | Audio source (UNPROCESSED when supported, then VOICE_RECOGNITION, MIC) and rate (48 kHz, 44.1 kHz fallback); capture health OK / CLIPPING / SILENT / FAILED |
-| `service/UltrasonicFrameAnalysis.kt` | 484 | Frame-by-frame tracking within one scan: tones, bursts and gaps, modulation (alternating tones, swept, multi-tone, wideband) |
+| `service/UltrasonicDetector.kt` | 1,233 | Ultrasonic detector core: AudioRecord loop, state, `applyThresholds`, anomaly -> `Detection` (beacon logic, wording and per-scan processing in `UltrasonicDetector*.kt`)
+| `service/UltrasonicCapture.kt` | 149 | Audio source (UNPROCESSED when supported, then VOICE_RECOGNITION, MIC) and rate (48 kHz, 44.1 kHz fallback); capture health OK / CLIPPING / SILENT / FAILED |
+| `service/UltrasonicFrameAnalysis.kt` | 532 | Frame-by-frame tracking within one scan: tones, bursts and gaps, modulation (alternating tones, swept, multi-tone, wideband) |
 | `service/UltrasonicFingerprint.kt` | 278 | Shape of a coded signal (tone set, symbol duration, repeating sequence) used as the emitter identity; not a decoder |
 | `service/UltrasonicJammerLogic.kt` | 271 | Microphone-jammer signature (rise above 22 kHz against 18-21 kHz; 48 kHz capture only) |
 | `service/UltrasonicMicResponse.kt` | 87 | Learnt per-bucket noise floor of this device's microphone |
 | `service/UltrasonicSpectrum.kt` | 202 | Hann-windowed spectrum of the ultrasonic band: dBFS peaks per 100 Hz bucket, median noise floor |
-| `service/ServiceSettingsCollectors.kt` | 324 | Settings collectors of the scanning service; applies detection settings and threshold sliders to detectors |
+| `service/ServiceSettingsCollectors.kt` | 326 | Settings collectors of the scanning service; applies detection settings and threshold sliders to detectors |
 | `service/nuke/NukeTriggerMonitor.kt` | 181 | Runtime relay of connectivity / USB-state events (not delivered to manifest receivers) to the nuke trigger receivers |
-| `service/RogueWifiMonitor.kt` | 1,440 | Rogue AP detection core, anomaly types, `applyThresholds`; evil twin and per-network/following analysis are in `RogueWifiEvilTwinDetection.kt` (697), `RogueWifiNetworkAnalysis.kt` (509)
-| `service/RogueWifiAnomalyPipeline.kt` | 199 | Every WiFi anomaly: pattern gate, broadcast, insert / escalate / re-sight the stored row, correlation, alert (HIGH and above) |
+| `service/RogueWifiMonitor.kt` | 1,447 | Rogue AP detection core, anomaly types, `applyThresholds`; evil twin and per-network/following analysis are in `RogueWifiEvilTwinDetection.kt` (697), `RogueWifiNetworkAnalysis.kt` (509)
+| `service/RogueWifiAnomalyPipeline.kt` | 278 | Every WiFi anomaly: pattern gate, broadcast, insert / escalate / re-sight the stored row, correlation, alert (HIGH and above) |
 | `service/RogueWifiDisconnects.kt` | 411 | `WifiDisconnectRules` (repeated drops of the phone's own link) and `WifiReconnectRules` (rejoin of the same name on other hardware or weaker security); never called deauth without frames |
 | `service/WifiInformationElements.kt` | 327 | Information-element parsing (HT, VHT, HE, vendor, WPS; Android 11+): camera self-description, hardware comparison for evil twin and reconnect |
-| `service/WifiPlaceMemory.kt` | 296 | Places per BSSID for following and van mobility; persisted through `WifiPlacePersistence.kt` (153) |
-| `service/RfSignalAnalyzer.kt` | 1,181 | RF inferences from WiFi scan results (it measures no spectrum): jammer (networks vanish, `RfJammerEvidence.kt`), drone and camera-maker SSIDs/OUIs, interference, hidden networks; mapping in `RfAnomalyDetections.kt`
-| `service/FlipperIngest.kt` | 193 | Scanning-service side of Flipper detections (`MSG_INGEST_FLIPPER_DETECTION`): service location, settings gate, `handleDetection`, sub-GHz identity recurrence, RF broadcast. The link runs in the main process (`FlipperLinkService`, bound by `FlipperLinkBinding.kt` while scanning) |
+| `service/WifiPlaceMemory.kt` | 307 | Places per BSSID for following and van mobility; persisted through `WifiPlacePersistence.kt` (153) |
+| `service/RfSignalAnalyzer.kt` | 1,202 | RF inferences from WiFi scan results (it measures no spectrum): jammer (networks vanish, `RfJammerEvidence.kt`), drone and camera-maker SSIDs/OUIs, interference, hidden networks; mapping in `RfAnomalyDetections.kt`
+| `service/FlipperIngest.kt` | 275 | Scanning-service side of Flipper detections (`MSG_INGEST_FLIPPER_DETECTION`): service location, settings gate, `handleDetection`, sub-GHz identity recurrence, RF broadcast. The link runs in the main process (`FlipperLinkService`, bound by `FlipperLinkBinding.kt` while scanning) |
+| `service/FlipperIngestExchange.kt` | 82 | Idempotent ingest: request id + deadline, "accepted" ack, at-most-once ledger in the service |
+| `service/RfAnomalyRows.kt` | 48 | One row per WiFi-inferred jamming episode; the confirmation raises the suspected row |
 | `service/SubGhzIdentityRecurrence.kt` | 291 | Decoded sub-GHz device identities in memory: FOLLOWING (3+ places, capped at MEDIUM) and AMBIENT (one place, lowered to INFO) |
-| `service/BleTrackerPersistence.kt` | 172 | Writes and restores `tracker_sightings`; nothing in ephemeral mode or replay; cleared with history and when Consumer trackers is switched off |
+| `service/BleTrackerPersistence.kt` | 249 | Writes and restores `tracker_sightings`; nothing in ephemeral mode or replay; pruned to the retention period when it is under 24 h; cleared with history, on `TrackerHistoryWipeSignal` and when Consumer trackers is switched off |
 | `service/BleExtendedScan.kt` | 43 | Non-legacy BLE scan (`setLegacy(false)`, all PHYs) when the adapter supports extended advertising or coded PHY |
-| `service/SatelliteForcedEvidence.kt` | 118 | Inputs of the forced-to-satellite correlation from the detection store and cellular trust records |
-| `service/DetectionSettingsGate.kt` | 279 | Pattern toggle per `DeviceType` / method / anomaly type for every protocol |
-| `service/WifiMonitorSubsystem.kt` | 349 | WiFi monitor-mode capture in the scanning service (OEM images with the sniffer daemon) |
-| `service/EspSnifferSubsystem.kt` | 300 | ESP32 USB sniffer boards in the scanning service |
+| `service/SatelliteForcedEvidence.kt` | 160 | Inputs of the forced-to-satellite correlation from the detection store and cellular trust records |
+| `service/DetectionSettingsGate.kt` | 289 | Pattern toggle per `DeviceType` / method / anomaly type for every protocol |
+| `service/WifiMonitorSubsystem.kt` | 382 | WiFi monitor-mode capture in the scanning service (OEM images with the sniffer daemon) |
+| `service/EspSnifferSubsystem.kt` | 328 | ESP32 USB sniffer boards in the scanning service |
 | `scanner/esp/flash/` | ~900 | Writes the bundled sniffer firmware to a board over USB: `EspRomProtocol.kt` / `EspRomLoader.kt` (the ROM bootloader protocol esptool speaks, no stub), `EspRomFlasher.kt` (erase, write, MD5 verify), `EspFirmwareBundle.kt` (`assets/esp_firmware/manifest.json`, built by `scripts/build-esp-firmware-bundle.sh`, never committed or downloaded), `EspResetSequence.kt`, `EspFirmwareFlasher.kt` (UI-process singleton; pauses the scanning service via `EspSnifferSettingsRepository.setFlashPause`). Protocol numbers come from esptool 5.4.0 and are cited; requests are tested against recorded esptool traffic (`tools/esp_flash_vectors/`) |
 
 ### Monitoring
 
 | File | Lines | Description |
 |------|------:|-------------|
-| `monitoring/SatelliteMonitor.kt` | 886 | NTN/satellite monitoring core: state, the one evaluation loop over all SIMs, connect and forced checks, SatelliteManager listener; per-SIM snapshots in `SatelliteMonitorConnection.kt` |
-| `monitoring/SatelliteDetermination.kt` | 468 | Pure: terrestrial baseline, connection state machine (UNCHANGED / CONNECTED / UPDATED / DISCONNECTED with evidence), `SatelliteAnomalyRules` |
-| `monitoring/SatelliteTransportWatcher.kt` | 147 | Passive `TRANSPORT_SATELLITE` network callback (API 35+, `ACCESS_NETWORK_STATE` only) |
+| `monitoring/SatelliteMonitor.kt` | 821 | NTN/satellite monitoring core: platform reads, the one evaluation loop over all SIMs, SatelliteManager listener, publishing; evaluation in `SatelliteTracker.kt`, per-SIM snapshots in `SatelliteMonitorConnection.kt` |
+| `monitoring/SatelliteTracker.kt` | 336 | Pure per-subscription evaluation: connection state, terrestrial baselines, history, connection anomalies, forced-to-satellite re-checks; device-level signals go with the primary SIM |
+| `monitoring/SatelliteDetermination.kt` | 554 | Pure: terrestrial baseline, connection state machine (UNCHANGED / CONNECTED / UPDATED / DISCONNECTED with evidence), `SatelliteAnomalyRules` |
+| `monitoring/SatelliteTransportWatcher.kt` | 164 | Passive `TRANSPORT_SATELLITE` network callback (API 35+, `ACCESS_NETWORK_STATE` only) |
 | `monitoring/SatelliteExpectation.kt`, `ForcedSatelliteCorrelation.kt` | 52 / 139 | Pure: "the user has satellite service" and whether this link is it; forced-to-satellite correlation |
-| `monitoring/GnssSatelliteMonitor.kt` | 1,134 | GNSS monitoring core, constants, `applyThresholds`, anomaly -> `Detection`; analysis, attack patterns, conversion, raw measurements and cross-checks are in `GnssSatelliteMonitor*.kt`, the pure checks in `detection/gnss/` |
-| `monitoring/GnssSatelliteMonitorCrossChecks.kt` | 489 | Feeds the network-position, raw-measurement, dual-band and barometer checks |
+| `monitoring/GnssSatelliteMonitor.kt` | 1,206 | GNSS monitoring core, constants, `applyThresholds`, anomaly -> `Detection`; analysis, attack patterns, conversion, raw measurements and cross-checks are in `GnssSatelliteMonitor*.kt`, the pure checks in `detection/gnss/` |
+| `monitoring/GnssSatelliteMonitorCrossChecks.kt` | 494 | Feeds the network-position, raw-measurement, dual-band and barometer checks |
+| `service/GnssEpisodeRowPolicy.kt` | 54 | One stored row per GNSS interference episode; a stronger report raises it, never lowers |
 | `monitoring/GnssAuxSources.kt`, `GnssMotionSensor.kt` | 169 / 77 | Passive network fixes (`PASSIVE_PROVIDER`, network-provider fixes only) and barometer; accelerometer for stillness |
 | `monitoring/ScannerThreadingMonitor.kt` | 820 | Scanner thread health monitoring: deadlock detection, duty cycle tracking |
 
@@ -310,13 +317,13 @@ UI line counts (this table and the three below) are `wc -l` counts taken in Phas
 
 | File | Lines | Description |
 |------|------:|-------------|
-| `ui/navigation/Route.kt` | 360 | Sealed `@Serializable` `Route` set, `legacyName` of every route, `Route.isEnabled()` (OEM flags), `isTabDestination`, `ProtectionSensors`, id / cell id / sensor validation |
-| `ui/navigation/AppNavHost.kt` | 593 | The NavHost: tab graph `Route.Main`, every pushed destination, deep links (`DeepLink.Detection`, `DeepLink.Correlation`), `MainViewModel` scoped to the `Route.Main` entry |
+| `ui/navigation/Route.kt` | 404 | Sealed `@Serializable` `Route` set, `legacyName` of every route, `Route.isEnabled()` (OEM flags), `isTabDestination`, `ProtectionSensors`, id / cell id / sensor validation |
+| `ui/navigation/AppNavHost.kt` | 623 | The NavHost: tab graph `Route.Main`, every pushed destination, deep links (`DeepLink.Detection`, `DeepLink.Correlation`), `MainViewModel` scoped to the `Route.Main` entry |
 | `ui/navigation/NavTransitions.kt` | 86 | Shared-axis transitions (`DesignTokens.Motion.standard`), honours reduced motion |
-| `ui/navigation/MainTabsScaffold.kt` | 156 | App scaffold around the NavHost: bottom bar only on tab destinations (`mainTabFor`), the app snackbar host, `userMessages` relay, bar insets |
+| `ui/navigation/MainTabsScaffold.kt` | 210 | App scaffold around the NavHost: bottom bar only on tab destinations (`mainTabFor`), the app snackbar host, `userMessages` relay, bar insets |
 | `ui/navigation/FlockBottomBar.kt` | 216 | `FlockBottomBar(selected, onSelect, detectionsBadgeCount)`, `MainTab`, `enabledMainTabs()` (OEM flags remove tabs); bar and items carry `UiTestTags` |
 | `ui/EmergencyAlertActivity.kt` | 398 | Full-screen alert activity: over the lock screen, never dismisses the keyguard itself, alarm sound / vibration, Silence, "Open detection" with the detection id |
-| `ui/EmergencyAlertScreen.kt` | 415 | Stateless themed alert UI: static severity tile, pinned actions, advanced Technical details with every intent extra |
+| `ui/EmergencyAlertScreen.kt` | 427 | Stateless themed alert UI: static severity tile, pinned actions, advanced Technical details with every intent extra |
 | `ui/EmergencyAlertContent.kt` | 227 | `buildEmergencyAlertExtras(detection)` / `readEmergencyAlertContent(...)`: the alert's intent extras (pure) |
 
 ### UI Screens
@@ -327,14 +334,14 @@ All paths below are under `ui/screens/` unless they start with `ui/`.
 
 | File | Lines | Description |
 |------|------:|-------------|
-| `HomeScreen.kt` | 282 | Home tab: hero, "Needs attention", sensor grid, "More" group (Flipper, Bug sweep, Route sweep), technical details; collects only `homeState` |
+| `HomeScreen.kt` | 253 | Home tab: hero, "Needs attention", sensor grid, "More" group (Flipper, Bug sweep, Route sweep), technical details; collects only `homeState` |
 | `HomeStatusHero.kt` | 476 | Status hero: headline, severity chips, last pass, system items (scan error, mic, DB, battery, Shannon, high activity), scan control |
 | `HomeSensorGrid.kt` | 493 | `homeSensorTiles()` (design order, OEM flags drop tiles, Paused kept) + grid; each tile pushes its sensor route |
-| `HomeTechnicalDetails.kt` | 163 | Advanced Home: scan status, every subsystem status + raw fields, recent errors, battery, `ServiceFlags`, raw `HomeUiState` fallback |
-| `DetectionsScreen.kt` | 472 | Detections tab: top bar search, sort/group and overflow menus ("All filters", Route sweep), swipe marks with undo snackbar, empty states |
+| `HomeTechnicalDetails.kt` | 251 | Advanced Home: scan status, every subsystem status + raw fields, recent errors, battery, `ServiceFlags`, raw `HomeUiState` fallback |
+| `DetectionsScreen.kt` | 522 | Detections tab: top bar search, sort/group and overflow menus ("All filters", Route sweep), swipe marks with undo snackbar, empty states |
 | `DetectionsFilterBar.kt` | 270 | Chip row: needs review, min threat, sensor, time range, FP / baseline hiding, device types, match all/any |
-| `DetectionsList.kt` | 253 | Date-grouped `SwipeableDetectionRow` list (stable keys + contentType, `UiTestTags.DETECTIONS_LIST` and per-row tags), safe rows dimmed |
-| `MainScreenHistoryList.kt` | 148 | `TimeGroupHeader` (sticky day header) and `ListOrderPill` ("list order kept" pill) of the Detections list |
+| `DetectionsList.kt` | 254 | Date-grouped `SwipeableDetectionRow` list (stable keys + contentType, `UiTestTags.DETECTIONS_LIST` and per-row tags), safe rows dimmed |
+| `MainScreenHistoryList.kt` | 161 | `TimeGroupHeader` (sticky day header) and `ListOrderPill` ("list order kept" pill) of the Detections list |
 | `StableListOrder.kt` | 131 | `reconcileOrder` / `orderIsStale`: the Detections list keeps its order until the user asks to re-sort |
 | `FilterBottomSheet.kt` | 286 | "All filters" sheet from the Detections overflow: threat level, device type, protocol, time range, signal strength, FP threshold |
 | `MainScreenDialogs.kt` | 159 | `AiAnalysisResultDialog` (result of an AI analysis started from the detail or debug actions) |
@@ -344,32 +351,32 @@ All paths below are under `ui/screens/` unless they start with `ui/`.
 
 | File | Lines | Description |
 |------|------:|-------------|
-| `DetectionDetailRoute.kt` | 404 | Detail host: per-id state, loading / not found, note + delete dialogs, share / export / navigate intents, AI result attribution |
+| `DetectionDetailRoute.kt` | 417 | Detail host: per-id state, loading / not found, note + delete dialogs, share / export / navigate intents, AI result attribution |
 | `DetectionDetailScreen.kt` | 550 | Stateless full-screen detail: section order, overflow menu, "Location, timeline and raw data", Technical details |
-| `DetectionDetailHeader.kt` | 353 | Hero: level, score, plain explanation, first/last/seen/confidence chips |
+| `DetectionDetailHeader.kt` | 439 | Hero: level, score, plain explanation, first/last/seen/confidence chips |
 | `DetectionDetailBottomBar.kt` | 182 | Sticky Safe / Threat bar showing the user's verdict |
-| `DetectionFlagReasons.kt` | 338 | "Why it was flagged": reasons with point estimates from the score basis |
+| `DetectionFlagReasons.kt` | 312 | "Why it was flagged": reasons with point estimates from the score basis |
 | `DetectionEvidence.kt` | 316 | "Evidence" facts per protocol (incl. parsed `rawData` key/values) |
 | `DetectionHeuristics.kt` | 26 | Heuristic labels (signal confidence, persistence) drawn by the "Threat score" technical group |
-| `DetectionLocationSection.kt` | 206 | Mini map (private tiles) and coordinates |
-| `DetectionDeviceInfoSections.kt` | 383 | About / capabilities / privacy concerns / recommendations, Remote ID, UWB, reliability note, Locate, details |
-| `DetectionAnalysisSection.kt` | 512 | FP verdict and category, AI analysis text, analysis and tips |
-| `DetectionRawTechnicalSection.kt` | 140 | Every raw `Detection` column (nulls shown) + raw hex dump |
+| `DetectionLocationSection.kt` | 261 | Mini map (private tiles) and coordinates |
+| `DetectionDeviceInfoSections.kt` | 366 | About / capabilities / privacy concerns / recommendations, Remote ID, UWB, reliability note, Locate, details |
+| `DetectionAnalysisSection.kt` | 485 | FP verdict and category, AI analysis text, analysis and tips |
+| `DetectionRawTechnicalSection.kt` | 126 | Every raw `Detection` column (nulls shown) + raw hex dump |
 | `DetectionShareExport.kt` | 130 | Share text and JSON export of a detection |
 
 **Nearby and Map**
 
 | File | Lines | Description |
 |------|------:|-------------|
-| `NearbyDevicesScreen.kt` | 571 | Nearby tab: live count line, "Hold list", `CountSegmentedRow` Bluetooth / Wi-Fi / Cell (+ "Zigbee / Thread" with the ESP32 sniffer; an old saved segment key falls back to Bluetooth), first-seen order; quieted trackers behind a `QuietTrackersHiddenRow` |
+| `NearbyDevicesScreen.kt` | 572 | Nearby tab: live count line, "Hold list", `CountSegmentedRow` Bluetooth / Wi-Fi / Cell (+ "Zigbee / Thread" with the ESP32 sniffer; an old saved segment key falls back to Bluetooth), first-seen order; quieted trackers behind a `QuietTrackersHiddenRow` |
 | `NearbyRows.kt` + `NearbyDeviceRow.kt` | 361 + 344 | Nearby row models (unique stable keys, tags, random-address shortening, hold-list snapshot) and the row (advanced raw fields) |
-| `NearbyDevicesCellularTab.kt` | 737 | Nearby "Cell" segment: serving cell, anomalies, seen towers (Material icons, no emoji) |
+| `NearbyDevicesCellularTab.kt` | 771 | Nearby "Cell" segment: serving cell, anomalies, seen towers (Material icons, no emoji) |
 | `NearbyDevicesDeviceCards.kt` | 35 | Icon tint and plain wording of a seen device's RSSI band |
 | `NearbyZigbeeSection.kt` | 347 | Nearby "Zigbee / Thread" segment: device keys "PAN/ADDRESS" from `MainViewModel.hardwareState`, parsed off the main thread, malformed keys kept |
-| `MapScreen.kt` | 478 | Map tab: one `MapView` kept alive, clustered detection markers, marker titles follow advanced mode, one bottom sheet; `UiTestTags.MAP_VIEW` |
-| `MapChrome.kt` | 442 | Floating chrome: pill bar, legend chip, map controls, summary sheet (stateless) |
-| `MapSheets.kt` | 698 | Map bottom sheets: detection (advanced: every field), known camera, filters; marker title and legend helpers |
-| `MapClusterSheet.kt` | 185 | Sheet for a tapped group marker: "N detections here", rows most severe first |
+| `MapScreen.kt` | 493 | Map tab: one `MapView` kept alive, clustered detection markers, marker titles follow advanced mode, one bottom sheet; `UiTestTags.MAP_VIEW` |
+| `MapChrome.kt` | 446 | Floating chrome: pill bar, legend chip, map controls, summary sheet (stateless) |
+| `MapSheets.kt` | 708 | Map bottom sheets: detection (advanced: every field), known camera, filters; marker title and legend helpers |
+| `MapClusterSheet.kt` | 186 | Sheet for a tapped group marker: "N detections here", rows most severe first |
 | `MapMarkerLayer.kt` | 483 | MapView side of the map: marker layer diffed in place, view fitting, tile source, marker sheet (no accuracy circle: it was estimated from signal strength) |
 | `MapMarkerClustering.kt` | 255 | Pure-Kotlin grid clustering of map markers; runs on `Dispatchers.Default` and in unit tests |
 | `MapKnownCameraLayer.kt` + `MapLiveDroneLayer.kt` | 436 + 384 | Imported camera dataset layer; live Remote ID drone mode (own view models) |
@@ -379,7 +386,7 @@ All paths below are under `ui/screens/` unless they start with `ui/`.
 
 | File | Lines | Description |
 |------|------:|-------------|
-| `CellularSensorScreen.kt` | 299 | Cellular sensor screen (`Route.Cellular`): alert banner, Connected now (opens Cell info), 24 h strip, recent towers (open Tower detail), timeline link, anomalies, explainer |
+| `CellularSensorScreen.kt` | 300 | Cellular sensor screen (`Route.Cellular`): alert banner, Connected now (opens Cell info), 24 h strip, recent towers (open Tower detail), timeline link, anomalies, explainer |
 | `CellularSensorSections.kt` + `CellularSensorTechnical.kt` | 515 + 155 | Cellular cards and pure text helpers; advanced Technical details (serving cell, cell info report, Shannon diag status with payload, export counts, sensor diagnostics) |
 | `CellInfoScreen.kt` + `CellInfoSections.kt` + `CellInfoFormat.kt` | 214 + 290 + 506 | Cell info page (`Route.CellInfo`): serving cell(s) per SIM, every neighbour, Shannon modem diag; UI model built off the main thread (missing values read "Unknown") |
 | `cellhistory/CellTimelineScreen.kt` | 351 | Tower timeline (`Route.CellTimeline`): search + chips, `ObservationMap` synced with the list (stacked / side by side from 600 dp), paging, private-mode banner, advanced list/map Technical details |
@@ -388,21 +395,21 @@ All paths below are under `ui/screens/` unless they start with `ui/`.
 | `cellhistory/CellTowerDetailScreen.kt` + `CellTowerDetailSections.kt` | 463 + 565 | Tower detail (`Route.CellTower(cellId)`): trust state, sightings map (user positions only), overview, paged sightings and events |
 | `WifiSecurityScreen.kt` | 484 | Wi-Fi sensor screen: tabs Now / Threats / Networks / Events, Paused (device idle) kept; lists prepared off the main thread (`prepareWifiScreenModel`) |
 | `WifiSensorSections.kt` + `WifiSensorScanning.kt` + `WifiSensorTechnical.kt` | 292 + 313 + 357 | Hero / anomaly / network cards; the "Scanning" card (idle pause, raw frame capture state); network details and advanced environment, scan statistics, rogue-WiFi export summary |
-| `WifiThrottleStatusSection.kt` | 183 | Wi-Fi scan throttle and device-idle state (`WifiIdleNotice`, `SubsystemStatus.Paused` wording) |
+| `WifiThrottleStatusSection.kt` | 229 | Wi-Fi scan throttle and device-idle state (`WifiIdleNotice`, `SubsystemStatus.Paused` wording) |
 | `BluetoothSensorScreen.kt` + `BluetoothSensorSections.kt` + `BluetoothSensorTechnical.kt` | 303 + 390 + 193 | Bluetooth LE sensor screen (`Route.Bluetooth`): hero, 24 h detections, nearby preview ("See all in Nearby"), read-only scan settings per privilege mode; Technical details and BLE diagnostics |
 | `SatelliteDetectionScreen.kt` | 326 | Satellite + GNSS sensor screen (`Route.SatelliteDetection`, `Route.Gnss` opens the GNSS tab): tabs Overview, GNSS, Anomalies, Coverage & rules |
 | `SatelliteOverviewTab.kt` + `SatelliteDetectionConnectionCards.kt` | 512 + 412 | Satellite link grid, connection history (simple: 24 h, advanced: every event) |
 | `SatelliteDetectionAnomaliesTab.kt` + `SatelliteDetectionCoverageRulesTab.kt` + `SatelliteDetectionSupportCards.kt` | 430 + 186 + 133 | Anomalies by category; direct-to-device carriers, Skylo SOS regions and rules; "What this sensor watches" and phone support |
 | `GnssSensorTab.kt` + `SatelliteDetectionGnssCards.kt` + `GnssSensorTechnical.kt` | 282 + 195 + 342 | GNSS tab items (hero, constellations, events, anomalies) and shared helpers; raw measurements, per-satellite C/N0, analyses in Technical details |
-| `SatelliteSensorTechnical.kt` | 348 | Satellite link Technical details: connection parameters, NR-ARFCN analysis, RTT / orbit (never measured), raw API state, satellite cell info, API support, data-collection matrix, diagnostics |
-| `UltrasonicDetectionScreen.kt` | 296 | Ultrasonic sensor screen: banners (mic refused, not scanning), hero, 18-22 kHz band card, 24 h strip, beacons, anomalies, events |
+| `SatelliteSensorTechnical.kt` | 215 | Satellite link Technical details: connection parameters, NR-ARFCN analysis, RTT / orbit (never measured), raw API state, satellite cell info, API support, data-collection matrix, diagnostics |
+| `UltrasonicDetectionScreen.kt` | 308 | Ultrasonic sensor screen: banners (mic refused, not scanning), hero, 18-22 kHz band card, 24 h strip, beacons, anomalies, events |
 | `UltrasonicSensorSections.kt` + `UltrasonicSensorTechnical.kt` + `UltrasonicFormat.kt` | 443 + 289 + 248 | Banners, hero, band card, event rows, anomaly cards, explainers; beacon cards and advanced Technical details; kHz / dB formatting |
-| `RfDetectionScreen.kt` | 285 | RF sensor screen: one list with RF analysis and the Flipper Zero section (`FLIPPER_ZERO_ENABLED`, also `Route.Flipper`); advanced overflow "Export debug info" |
+| `RfDetectionScreen.kt` | 289 | RF sensor screen: one list with RF analysis and the Flipper Zero section (`FLIPPER_ZERO_ENABLED`, also `Route.Flipper`); advanced overflow "Export debug info" |
 | `RfSensorSections.kt` + `RfFlaggedSignals.kt` + `RfSubGhzActivity.kt` + `RfFlipperConnection.kt` + `RfSensorTechnical.kt` | 347 + 231 + 216 + 169 + 306 | RF analysis lists (`rfAnalysisLists`), risk hero, drone cards; "Flagged signals" rows; sub-GHz band bars; Flipper connection card; noise / congestion / band details, RF diagnostics, debug export share |
 | `FlipperSensorTab.kt` + `FlipperSensorTechnical.kt` | 425 + 175 | Flipper items of the RF screen (connection, status, scheduler, FAP, TPMS); every Flipper state field through `RawFieldsSection` |
 | `MainScreenFlipperTab.kt` + `MainScreenFlipperConnection.kt` + `MainScreenFlipperStatus.kt` + `MainScreenFlipperScanControls.kt` | 121 + 651 + 195 + 290 | Flipper empty state and Flock Bridge FAP install card; connection, status and scan controls |
 | `MainScreenTabRoutes.kt` | 89 | `FlipperTabRoute` (Flipper state host used by the RF screen), `FilterSheetHost`, `AiAnalysisResultHost` |
-| `TpmsSensorsCard.kt` | 272 | TPMS sensor items (summary card and sensor rows) |
+| `TpmsSensorsCard.kt` | 356 | TPMS sensor items (summary card and sensor rows) |
 | `SensorHistory.kt` | 179 | Pure 24 h hourly bucketing for `SensorHistoryStrip` (called from `MainFeatureFlows.kt` off the main thread) |
 
 **Settings** (hub rows in `settings/SettingsHubSummary.kt`)
@@ -412,10 +419,10 @@ All paths below are under `ui/screens/` unless they start with `ui/`.
 | `settings/SettingsHubScreen.kt` + `SettingsHubSummary.kt` | 402 + 337 | Settings hub (`Route.Settings`): search field, five groups of `SettingsNavRow` with live subtitles (pure `buildSettingsHubState`), ARMED flag, About dialog, footer; advanced Technical details |
 | `settings/SettingsSearchIndex.kt` + `SettingsSearchResults.kt` | 270 + 119 | Settings search: every hub row and notable in-page setting with breadcrumb, keywords and route; ranking (`searchSettings`); results / no-match list |
 | `settings/ProtectionScreen.kt` + `ProtectionSections.kt` + `ProtectionSummary.kt` | 281 + 521 + 94 | Settings > Protection > Protection level (`Route.Protection`, also legacy `detection_settings`): preset cards (confirmed), Sensors card with switch, `SensitivitySlider`, quiet trackers (Bluetooth LE row), link to the sensor page; advanced Technical details |
-| `settings/ProtectionSensorScreen.kt` | 358 | One sensor's page (`Route.ProtectionSensor`): header switch, help, reset (confirmed), "Alerts by device type"; hosts the pattern toggles and every threshold slider |
+| `settings/ProtectionSensorScreen.kt` | 360 | One sensor's page (`Route.ProtectionSensor`): header switch, help, reset (confirmed), "Alerts by device type"; hosts the pattern toggles and every threshold slider |
 | `DetectionSettingsComponents.kt` + `DetectionSettingsBleWifi.kt` + `DetectionSettingsWifi.kt` + `DetectionSettingsCellularSatellite.kt` + `DetectionSettingsGnssRfUltrasonic.kt` | 623 + 453 + 387 + 379 + 467 | Per-sensor `*SettingsContent` (pattern lists, threshold sliders, Wi-Fi raw frame capture switch) and their shared pieces / advanced Technical details |
 | `QuietTrackersSetting.kt` + `ScanTimingSettingsState.kt` + `CooldownInput.kt` | 47 + 50 + 22 | Quiet trackers block with its own small ViewModel; persisted scan timing state; rule-editor cooldown input limits |
-| `AllDetectionsScreen.kt` | 504 | Detection rules (`Route.AllDetections`): built-in patterns, categories, custom rules, "Packs" action (Signature packs); advanced-only Technical details tab |
+| `AllDetectionsScreen.kt` | 524 | Detection rules (`Route.AllDetections`): built-in patterns, categories, custom rules, "Packs" action (Signature packs); advanced-only Technical details tab |
 | `AllDetectionsPatternsTab.kt` + `AllDetectionsRulesTabs.kt` + `AllDetectionsRuleSheets.kt` + `AllDetectionsTechnical.kt` | 559 + 405 + 450 + 369 | Patterns tab; Categories / Custom rules tabs; add / edit sheets; Technical details (pattern counts, Raven UUIDs, stored heuristic rules) |
 | `SignaturePacksScreen.kt` | 605 | Signature packs (`Route.SignaturePacks`): import (file picker only), keys, enable / remove (confirmed) |
 | `NotificationSettingsScreen.kt` + `NotificationSettingsSections.kt` | 275 + 438 | Notification settings per threat level and protocol, full-screen alerts, quiet hours |
@@ -426,21 +433,21 @@ All paths below are under `ui/screens/` unless they start with `ui/`.
 | `KnownCamerasSettingsScreen.kt` | 418 | Alerts > Known cameras: dataset import, info, clear, toggles |
 | `SecuritySettingsScreen.kt` + `SecuritySettingsSections.kt` | 650 + 385 | App lock: PIN, biometrics, lock timing; turning off / removing the PIN confirmed; advanced lock and lockout state (secrets as set / not set) |
 | `NukeSettingsScreen.kt` + `NukeTriggerSections.kt` + `NukeArmingPolicy.kt` | 547 + 657 + 159 | Emergency wipe: arm card (ARMED / not armed, arm only once a trigger can fire, confirmed), every trigger group editable while disarmed; pure arming rules |
-| `DangerZonePicker.kt` | 699 | Danger zone map picker (OSMDroid via `PrivateMapGate`, radius slider saved on release) and the coordinate-entry fallback |
+| `DangerZonePicker.kt` | 700 | Danger zone map picker (OSMDroid via `PrivateMapGate`, radius slider saved on release) and the coordinate-entry fallback |
 | `PrivacySettingsScreen.kt` + `PrivacySettingsSections.kt` | 448 + 422 | Data and retention: retention, ephemeral mode, location, Tor, privileged cellular options, microphone consent, clear data; every deleting change confirmed |
 | `OemCellularSettingsSection.kt` | 292 | Privileged cellular options group (self-contained, reads its own repository) |
-| `SettingsScreenSections.kt` | 668 | Shared sections of the settings pages: `NetworkPrivacySection` (Tor), `AutomationBroadcastSection`, `DangerZoneSection` (clear-data actions, confirmed) |
+| `SettingsScreenSections.kt` | 764 | Shared sections of the settings pages: `NetworkPrivacySection` (Tor), `AutomationBroadcastSection`, `DangerZoneSection` (clear-data actions, confirmed) |
 | `DeviceIntegrityScreen.kt` | 546 | Privacy and security > Device integrity: monitoring-app audit, mic/camera in use, USB, 2G; dismiss findings |
-| `FlipperSettingsScreen.kt` | 1,122 | Devices and AI > Flipper Zero: connection, FAP management, scan modules, WIPS, RF bands |
+| `FlipperSettingsScreen.kt` | 1,129 | Devices and AI > Flipper Zero: connection, FAP management, scan modules, WIPS, RF bands |
 | `FlipperSetupWizard.kt` + `FlipperOnboardingComponents.kt` | 795 + 814 | Flipper Zero setup wizard and its onboarding components |
-| `settings/EspSnifferSettingsScreen.kt` | 528 | Devices and AI > USB sniffer board (`Route.EspSniffer`, `ESP32_SNIFFER_ENABLED`): switch, capture roles, adapters, boards from `MainViewModel.hardwareState` |
-| `ActiveProbesScreen.kt` | 864 | Devices and AI > Active probes: authorisation dialog, probe configuration and status |
+| `settings/EspSnifferSettingsScreen.kt` | 533 | Devices and AI > USB sniffer board (`Route.EspSniffer`, `ESP32_SNIFFER_ENABLED`): switch, capture roles, adapters, boards from `MainViewModel.hardwareState` |
+| `ActiveProbesScreen.kt` | 974 | Devices and AI > Active probes: authorisation dialog, probe configuration and status |
 | `AiSettingsScreen.kt` + `AiSettingsEngineCards.kt` + `AiSettingsModelCards.kt` + `AiSettingsTechnical.kt` | 678 + 328 + 792 + 261 | AI settings: engine selection (Gemini Nano only with AICore), model download / delete (confirmed), analysis configuration; advanced Technical details |
 | `settings/BackgroundScanningScreen.kt` | 463 | System > Background scanning: battery optimisation, start on boot, scan interval sliders, seen-device tracking; advanced power / throttle state |
-| `ServiceHealthStatusScreen.kt` | 438 | System > Service health: summary, sensors card, threading, memory, battery |
+| `ServiceHealthStatusScreen.kt` | 449 | System > Service health: summary, sensors card, threading, memory, battery |
 | `ServiceHealthDashboard.kt` + `ServiceHealthDiagnostics.kt` + `ServiceHealthHardware.kt` + `ServiceHealthModel.kt` | 374 + 436 + 344 + 290 | Sensors card with filter chip and expandable rows; every per-scanner figure (manifest 15j); raw Wi-Fi capture and USB sniffer rows; pure screen model |
 | `settings/DeveloperSettingsScreen.kt` + `DeveloperSettingsSections.kt` | 374 + 475 | System > Developer (`Route.Developer`): the one Advanced mode switch, Test mode row, debug export / copy, OUI database, stop / force stop (confirmed); advanced build, flags, scan config, detection breakdown, learned signatures |
-| `OuiSettingsSection.kt` | 193 | OUI database rows of Developer (manifest 13: counts, last update, errors, interval); names the host a download contacts |
+| `OuiSettingsSection.kt` | 204 | OUI database rows of Developer (manifest 13: counts, last update, errors, interval); names the host a download contacts |
 | `TestModeSettingsScreen.kt` + `ScanCaptureSection.kt` | 396 + 518 | Developer > Test mode (`Route.TestMode`): scenarios, simulation settings, "Scan capture & replay" section |
 | `OpenSourceLicensesDialog.kt` | 98 | Settings dialog showing bundled licence texts (IBM Plex OFL) from `assets/licenses/` |
 
@@ -448,45 +455,45 @@ All paths below are under `ui/screens/` unless they start with `ui/`.
 
 | File | Lines | Description |
 |------|------:|-------------|
-| `TrackerLocateScreen.kt` | 750 | Locate a BLE tracker (`Route.TrackerLocate`): RSSI gauge, rotation follower, play sound |
+| `TrackerLocateScreen.kt` | 775 | Locate a BLE tracker (`Route.TrackerLocate`): RSSI gauge, rotation follower, play sound |
 | `BugSweepScreen.kt` + `BugSweepMagnetTab.kt` + `BugSweepIrTab.kt` | 229 + 464 + 370 | Bug sweep (`Route.BugSweep`): magnetometer sweep and IR camera spotter tabs |
 | `RouteSweepScreen.kt` + `RouteSweepTrace.kt` | 485 + 85 | Route sweep report (`Route.RouteSweep`, from the Map and Detections menus); trace drawn from coordinates only, no tiles |
 | `EvidenceBundleScreen.kt` | 585 | Evidence bundle export / import (`Route.EvidenceBundle`, from Route sweep) |
 | `onboarding/OnboardingScreen.kt` | 555 | Permission onboarding flow: welcome, one step per permission group (system dialog in context, background location last and only after foreground, microphone only with Ultrasonic on), essentials check, "Open settings" after a permanent denial |
 | `onboarding/OnboardingStepContent.kt` | 247 | `OnboardingStepLayout`: progress row, scrolling middle, pinned actions (also used by the battery step) |
-| `onboarding/OnboardingPermissionCatalog.kt` | 504 | Per-step copy, hue, and the detection methods each permission enables |
-| `onboarding/OnboardingTechnicalDetails.kt` | 244 | "What this lets Flock You detect" section; advanced Technical details (permission strings, grant state, rationale, minSdk, plan, privilege mode, raw map) |
+| `onboarding/OnboardingPermissionCatalog.kt` | 499 | Per-step copy, hue, and the detection methods each permission enables |
+| `onboarding/OnboardingTechnicalDetails.kt` | 289 | "What this lets Flock You detect" section; advanced Technical details (permission strings, grant state, rationale, minSdk, plan, privilege mode, raw map) |
 | `PermissionWizardLogic.kt` | 188 | Pure onboarding step model: `OnboardingStep`, plan, next / previous step, essentials, permanent-denial heuristic (unit-tested) |
 | `OnboardingGateScreens.kt` | 423 | Battery-optimisation step (in the onboarding layout), `PrivilegeModeInfoCard`, Getting Started dialog |
-| `LockScreen.kt` | 660 | App lock: PIN verification (duress looks like success), biometrics, device-credential fallback, lockout, REJECT haptic + shake on a wrong PIN |
+| `LockScreen.kt` | 678 | App lock: PIN verification (duress looks like success), biometrics, device-credential fallback, lockout, REJECT haptic + shake on a wrong PIN |
 | `LockScreenLayout.kt` | 223 | `pinDotCount` = max(4, entered), `lockScreenLayout` (two panes in short landscape windows, key sizing), `PinDots`, `NumberPad` |
 
 ### UI ViewModels
 
 | File | Lines | Description |
 |------|------:|-------------|
-| `ui/screens/MainViewModel.kt` | 1,287 | Core ViewModel (scoped to `Route.Main`): service connection, feature-slice flows, detection actions |
+| `ui/screens/MainViewModel.kt` | 1,319 | Core ViewModel (scoped to `Route.Main`): service connection, feature-slice flows, detection actions |
 | `ui/screens/MainFeatureState.kt` + `MainFeatureFlows.kt` | 396 + 722 | Feature-slice state classes of `MainUiState` and their builders off the main thread; filter / sort / grouping happens here, never in composition |
 | `ui/screens/HomeFeatureState.kt` + `HomeFeatureFlows.kt` | 131 + 208 | `HomeUiState` and its builder (`homeUiStateFlow`, `detectionsBadgeCountFlow`) |
 | `ui/screens/DetectionListArrangement.kt` | 47 | Pure grouping of the Detections list into sticky-header time groups |
-| `ui/screens/MainViewModelFilters.kt` | 496 | Filter/sort extension functions on MainViewModel |
+| `ui/screens/MainViewModelFilters.kt` | 515 | Filter/sort extension functions on MainViewModel |
 | `ui/screens/MainViewModelDetail.kt` + `MainViewModelDeepLink.kt` | 246 + 20 | `detectionDetailState(id)`: per-id cold flow (detection, enriched data, related up to 100, place tag, own device, AI state); deep-link lookup |
 | `ui/screens/MainViewModelSensors.kt` | 149 | Collectors of the sensor IPC streams into `MainUiState`; per-sensor On/Off switch of the sensor header (ultrasonic needs consent) |
-| `ui/screens/MainViewModelFlipper.kt` | 623 | Flipper Zero connection extension functions on MainViewModel |
-| `ui/screens/MainViewModelDebug.kt` | 755 | AI analysis and debug extension functions on MainViewModel |
+| `ui/screens/MainViewModelFlipper.kt` | 632 | Flipper Zero connection extension functions on MainViewModel |
+| `ui/screens/MainViewModelDebug.kt` | 770 | AI analysis and debug extension functions on MainViewModel |
 | `ui/screens/MainViewModelQuietTrackers.kt` + `MainViewModelOwnDevices.kt` + `MainViewModelPlaces.kt` | 166 + 69 + 76 | Quiet tracker filtering, "this is my device" actions, place tags |
 | `ui/screens/MainViewModelSettings.kt` | 23 | Pointer only: settings state and mutations moved to `SettingsViewModel.kt` |
-| `ui/screens/SettingsViewModel.kt` | 449 | Settings state and mutations: presets, patterns, OUI updates, Tor/Orbot, broadcasts, privacy, advanced mode |
+| `ui/screens/SettingsViewModel.kt` | 477 | Settings state and mutations: presets, patterns, OUI updates, Tor/Orbot, broadcasts, privacy, advanced mode |
 | `ui/screens/settings/SettingsHubViewModel.kt` + `ProtectionViewModel.kt` + `EspSnifferSettingsViewModel.kt` | 401 + 254 + 112 | Settings hub, Protection and USB sniffer page state |
 | `ui/screens/DetectionSettingsViewModel.kt` + `RuleSettingsViewModel.kt` | 276 + 81 | Sensor page patterns / thresholds; Detection rules |
-| `ui/screens/MapViewModel.kt` | 530 | Map state off the main thread (markers, clusters, location summary, quiet state, GPS status) |
+| `ui/screens/MapViewModel.kt` | 539 | Map state off the main thread (markers, clusters, location summary, quiet state, GPS status) |
 | `ui/screens/cellhistory/CellHistoryViewModel.kt` + `CellTowerDetailViewModel.kt` | 141 + 164 | Tower timeline and tower detail (own Hilt ViewModels, not `MainViewModel`) |
 | `ui/screens/BluetoothSensorSettingsViewModel.kt` | 109 | Read-only scan settings of the Bluetooth LE screen |
 | `ui/screens/AiSettingsViewModel.kt` + `FlipperSettingsViewModel.kt` + `ActiveProbesViewModel.kt` | 722 + 508 + 341 | AI, Flipper Zero and active-probe settings |
 | `ui/screens/TestModeSettingsViewModel.kt` + `ScanCaptureViewModel.kt` | 99 + 167 | Test mode; capture / replay requests to the service |
 | `ui/screens/PlacesViewModel.kt` + `KnownCamerasViewModel.kt` + `SignaturePacksViewModel.kt` + `DeviceIntegrityViewModel.kt` | 243 + 87 + 120 + 170 | Places, Known cameras, Signature packs, Device integrity |
 | `ui/screens/TrackerLocateViewModel.kt` + `BugSweepViewModel.kt` + `RouteSweepViewModel.kt` + `EvidenceBundleViewModel.kt` + `ActiveConfirmViewModel.kt` | 287 + 345 + 213 + 390 + 124 | Tools: tracker locate, bug sweep, route sweep, evidence bundle, Wi-Fi presence check |
-| `ui/components/OuiLookupViewModel.kt` | 79 | Shared OUI lookups with a cache |
+| `ui/components/OuiLookupViewModel.kt` | 94 | Shared OUI lookups with a cache |
 
 ### UI Components
 
@@ -500,21 +507,21 @@ All paths below are under `ui/screens/` unless they start with `ui/`.
 | `ui/components/SubsystemStatusPresentation.kt` | 52 | `SubsystemStatus.presentation()`: label, detail (pause reason, error code) and tone for every branch |
 | `ui/components/StatusComponents.kt` | 448 | `ScanningRadar`, `StatusCard`, `SubsystemIndicator` (Paused kept), `ErrorLogItem`, `StatItem` |
 | `ui/components/DetectionRow.kt` + `DetectionRowModel.kt` | 663 + 163 | List row of a detection (one merged TalkBack node with the full spoken summary); model built off the main thread; advanced mode adds identifier, dBm, FP score, analysis state |
-| `ui/components/SwipeableDetectionRow.kt` | 307 | `DetectionRow` with swipe right = reviewed, left = false positive (also TalkBack custom actions); snaps back, off once a verdict exists; tap opens detail |
+| `ui/components/SwipeableDetectionRow.kt` | 322 | `DetectionRow` with swipe right = reviewed, left = false positive (also TalkBack custom actions); snaps back, off once a verdict exists; tap opens detail |
 | `ui/components/DetectionFields.kt` + `DetectionTimeText.kt` + `CorrelationText.kt` | 182 + 100 + 35 | Labelled detection values (`detectionAddressLabel`, "Source key"); last-seen time text; pattern score wording |
 | `ui/components/DetectionInsights.kt` | 228 | Plain-language insights for a detection |
 | `ui/components/DetectionTimeline.kt` | 529 | Detection timeline of the detail screen |
 | `ui/components/RelatedDetections.kt` | 567 | Related detections of the detail screen ("See all" in simple mode) |
 | `ui/components/MatchedPatterns.kt` | 383 | `splitMatchedPatterns()` and the matched-patterns display |
 | `ui/components/MarkdownLite.kt` | 266 | `MarkdownLiteText`: the markdown subset of analysis text (radio strings as literals) |
-| `ui/components/ThreatScoreBreakdown.kt` | 309 | Score widget of the detail's Technical details (stored score, impact factor, estimated components) |
+| `ui/components/ThreatScoreBreakdown.kt` | 235 | Score widget of the detail's Technical details (stored score, impact factor, estimated components) |
 | `ui/components/EnrichedDataWidgets.kt` + `EnrichedDataAdvanced.kt` | 749 + 406 | Enriched detector data: curated widgets per subtype; in advanced mode every key of every `EnrichedDetectorData` subtype |
 | `ui/components/IncidentCard.kt` + `PatternAlertBanner.kt` | 429 + 405 | Incident card (correlated detections); pattern alert banner at the top of the list |
-| `ui/components/KeyValueRow.kt` | 221 | Label/value row (mono, copyable, em dash when missing; "label: value" for TalkBack); the building block of Technical details |
+| `ui/components/KeyValueRow.kt` | 219 | Label/value row (mono, copyable, em dash when missing; "label: value" for TalkBack); the building block of Technical details |
 | `ui/components/ExpandableSection.kt` + `TechnicalDetailsSection.kt` | 235 + 120 | Hoisted or self-managed expand/collapse section (`Role.Button`, heading, Expanded / Collapsed state); "Technical details" section: hidden or collapsed in simple mode, collapsed by default in advanced mode too (opens on tap; `initiallyExpanded = true` to override) |
 | `ui/components/CollapsibleSection.kt` | 454 | `CollapsibleSection` / `CollapsibleCard` with persisted state |
 | `ui/components/RawFieldsSection.kt` + `RawFields.kt` | 174 + 205 | Advanced-mode fallback rendering every field of a map / object; filters only `excludeKeys` that have a bespoke row |
-| `ui/components/RawDataHexView.kt` | 237 | Hex + ASCII dump of raw bytes (manufacturer data, payloads) |
+| `ui/components/RawDataHexView.kt` | 235 | Hex + ASCII dump of raw bytes (manufacturer data, payloads) |
 | `ui/components/SignalIndicator.kt` + `SignalReading.kt` | 116 + 123 | Signal word (and dBm in advanced mode) in the signal colour; `Detection.signalReading()` / `measuredDbm()` |
 | `ui/components/SensorTile.kt` | 284 | Home sensor grid tile (name, hue, state; `SubsystemStatus` overload) |
 | `ui/components/FlockTopBar.kt` | 179 | App bar: title, optional back, protocol hue, actions |
@@ -523,9 +530,9 @@ All paths below are under `ui/screens/` unless they start with `ui/`.
 | `ui/components/ConfirmDialog.kt` | 101 | Confirmation dialog, destructive variant |
 | `ui/components/SettingsRows.kt` + `SliderRow.kt` | 433 + 162 | `SettingsGroup(title)`, `SettingsRow`, `SwitchRow`, `SettingsNavRow` (chevron, optional flag chip such as ARMED), `SettingsDivider`; `SliderRow` saves once on release |
 | `ui/components/FilterChipMenu.kt` + `FilterComponents.kt` | 294 + 494 | `ToggleFilterChip` / `DropdownFilterChip`; filter sections of the "All filters" sheet (`FilterBadge`, protocol, time range, signal, `QuickFiltersRow`) |
-| `ui/components/CountSegmentedRow.kt` | 220 | `CountSegmentedRow(segments, selectedKey, onSelect)`: single-choice segments with counts; scrolls above 4 |
+| `ui/components/CountSegmentedRow.kt` | 226 | `CountSegmentedRow(segments, selectedKey, onSelect)`: single-choice segments with counts; scrolls above 4 |
 | `ui/components/AppSnackbar.kt` | 26 | `LocalAppSnackbarHostState`, `rememberAppSnackbarHostState()` |
-| `ui/components/QuietTrackersComponents.kt` | 137 | Quiet trackers switch rows and `QuietTrackersHiddenRow` |
+| `ui/components/QuietTrackersComponents.kt` | 146 | Quiet trackers switch rows and `QuietTrackersHiddenRow` |
 | `ui/components/OwnDeviceComponents.kt` + `PlaceBaselineComponents.kt` | 68 + 130 | "This is mine" action and place-baseline markers (CompositionLocals provided by the owning screen) |
 | `ui/components/ActiveConfirm.kt` | 244 | Wi-Fi presence check banner (`ActiveProbeBanner`) and action |
 | `ui/components/MicrophonePermission.kt` | 167 | Microphone asked in context (`rememberMicrophonePermissionRequest`, `MicPermissionState`, `openAppPermissionSettings`, `rememberUltrasonicConsentAcknowledged`) |
@@ -536,21 +543,21 @@ All paths below are under `ui/screens/` unless they start with `ui/`.
 | `ui/components/FlipperListOrder.kt` | 15 | Stable order of the Flipper device picker |
 | `ui/components/Motion.kt` | 115 | `rememberPulse` / `rememberSweepDegrees`: gated, reduced-motion-aware loop animations read only in draw/layer lambdas |
 | `ui/components/UiTimeFormat.kt` | 29 | Cached thread-safe date/time formatters for UI text (no `SimpleDateFormat` in composition) |
-| `ui/components/ThemeExtensions.kt` | 167 | Theme extension functions: ThreatLevel.toColor(), DeviceType.toIcon(), protocol colors |
+| `ui/components/ThemeExtensions.kt` | 169 | Theme extension functions: ThreatLevel.toColor(), DeviceType.toIcon(), protocol colors |
 | `ui/components/sensor/SensorScreen.kt` | 408 | `SensorScreen` scaffold of every sensor screen: `FlockTopBar` + `SensorHeaderStatus` chip + On/Off switch, optional `SensorTab`s (per-tab saved scroll), one `LazyColumn` built with `sensorSection(key, contentType)` / `sensorSectionHeader` |
 | `ui/components/sensor/SensorHeroCard.kt` | 337 | "Connected now" hero (badge, headline, two-column `KeyValueRow` grid) and `SensorAlertBanner` (level container, live region, action) |
 | `ui/components/sensor/SensorHistoryStrip.kt` | 314 | "Last 24 hours" bar strip drawn in `drawBehind`; no-data ticks, legend, summary (spoken), "See all" |
 | `ui/components/sensor/SensorAnomalyCard.kt` | 278 | Anomaly card of every sensor (on `FindingCard`); Technical details with every `technicalDetails` key, advanced adds `RawFieldsSection(rawObject)` |
 | `ui/components/sensor/SensorExplainer.kt` | 325 | `SensorExplainerCard`, `SensorLinkRow`, `SensorEmptyState`, `SensorStatGrid` / `SensorStat` |
-| `ui/components/sensor/SensorDiagnosticsSection.kt` | 244 | Advanced-only per-sensor slice of service health (detector health, thread metrics) |
-| `ui/components/sensor/SensorHardwareCard.kt` | 332 | "Hardware" card of the Wi-Fi / BLE / RF sensor screens: phone radio + ESP32 boards covering it |
+| `ui/components/sensor/SensorDiagnosticsSection.kt` | 151 | Advanced-only per-sensor slice of service health (detector health, thread metrics) |
+| `ui/components/sensor/SensorHardwareCard.kt` | 329 | "Hardware" card of the Wi-Fi / BLE / RF sensor screens: phone radio + ESP32 boards covering it |
 | `ui/components/sensor/ObservationMap.kt` | 396 | OSMDroid map of user positions at observation time (`MapPoint`, markers diffed by id, private tile gate); "not available" without `MAP_ENABLED` |
-| `ui/components/sensor/SensorIcons.kt` | 384 | Material icon per cellular / Wi-Fi / RF / ultrasonic / GNSS / satellite event and anomaly type (no emojis) |
+| `ui/components/sensor/SensorIcons.kt` | 279 | Material icon per cellular / Wi-Fi / RF / ultrasonic / GNSS / satellite event and anomaly type (no emojis) |
 | `ui/components/settings/SensorSettingsRows.kt` + `SettingsSelectionRows.kt` + `SettingsSearchField.kt` | 435 + 175 + 139 | `SensorSettingsRow`, `SettingsLinkRow`, `SensitivitySlider` (saves on release); `PresetOptionGroup` / `PresetOptionCard`; `SettingsSearchField`, `SettingsFooter` |
 | `ui/components/settings/DetectionCategoryCard.kt` | 455 | `DetectionCategoryCard`: "X of Y patterns on", pattern toggles, threshold sliders, reset |
 | `ui/components/settings/PresetSelectionPolicy.kt` + `RuleSupportNotices.kt` + `BroadcastTargetPackageField.kt` | 53 + 56 + 93 | Preset taps never apply by accident; notice in place of the heuristic rule editor; "Only send to" field for broadcasts |
 | `ui/theme/FlockTokens.kt` + `Theme.kt` + `Type.kt` + `Fonts.kt` | 317 + 205 + 51 + 35 | `FlockTheme.colors / spacing / shapes / sizes / elevation / motion`, `FlockYouTheme`, type scale, bundled IBM Plex families |
-| `ui/theme/DesignTokens.kt` | 314 | Generated from `design-system/tokens/tokens.json` by `scripts/design_tokens.py`; do not edit |
+| `ui/theme/DesignTokens.kt` | 318 | Generated from `design-system/tokens/tokens.json` by `scripts/design_tokens.py`; do not edit |
 
 **Outside `app/src/main`** (Phase 6 performance and test infrastructure; paths from the repository root)
 
@@ -565,18 +572,20 @@ All paths below are under `ui/screens/` unless they start with `ui/`.
 
 | File | Lines | Description |
 |------|------:|-------------|
-| `MainActivity.kt` | 401 | App entry point: onboarding gate (open until `OnboardingScreen.onFinished`; skipped by privileged builds with pre-granted permissions), battery step, `AppNavHost`, lock screen dialog above it, `ProvideAdvancedMode`; the root sets `testTagsAsResourceId` so `UiTestTags` reach UiAutomator |
-| `scanner/flipper/FlipperScannerManager.kt` | 1,438 | Flipper Zero scanner: BLE/USB connection, sub-GHz scan orchestration |
+| `MainActivity.kt` | 411 | App entry point: onboarding gate (open until `OnboardingScreen.onFinished`; skipped by privileged builds with pre-granted permissions), battery step, `AppNavHost`, lock screen dialog above it, `ProvideAdvancedMode`; the root sets `testTagsAsResourceId` so `UiTestTags` reach UiAutomator |
+| `scanner/flipper/FlipperScannerManager.kt` | 1,470 | Flipper Zero scanner: BLE/USB connection, sub-GHz scan orchestration |
 | `scanner/flipper/FlipperBluetoothClient.kt` | 1,028 | Flipper BLE GATT client: service discovery, characteristic read/write |
-| `scanner/flipper/FlipperProtocol.kt` | 985 | Flipper serial protocol: command framing, response parsing, Protobuf |
-| `scanner/flipper/FlipperDetectionAdapter.kt` | 598 | Converts Flipper Zero scan results to `Detection` objects |
-| `scanner/flipper/FlipperDetectionIngest.kt` | 120 | Main-process sink (`FlipperDetectionSink`, bound in `di/FlipperModule.kt`): sends each detection to the scanning service; stores and alerts locally only when the service is not scanning or does not answer in 5 s |
-| `scanner/flipper/FlipperSubGhzClassifier.kt` | 186 | Sub-GHz record -> kind, method, level (held-carrier jammer HIGH, identity row key) |
-| `scanner/flipper/SubGhzFloorJamming.kt` | 210 | Noise-floor jamming from the status floor tail: 3+ frequencies raised 10 dB over their median with no decodes; MEDIUM after 20 s, HIGH after 60 s |
+| `scanner/flipper/FlipperProtocol.kt` | 990 | Flipper serial protocol: command framing, response parsing, Protobuf |
+| `scanner/flipper/FlipperDetectionAdapter.kt` | 668 | Converts Flipper Zero scan results to `Detection` objects |
+| `scanner/flipper/FlipperDetectionIngest.kt` | 121 | Main-process sink (`FlipperDetectionSink`, bound in `di/FlipperModule.kt`): sends each detection to the scanning service; stores and alerts locally only when the service is not scanning or does not answer in 5 s |
+| `scanner/flipper/FlipperSubGhzClassifier.kt` | 207 | Sub-GHz record -> kind, method, level (held carrier per `SubGhzHeldCarrier.kt`, rolling code from firmware flag / identity / table, identity row key) |
+| `scanner/flipper/SubGhzFloorJamming.kt` | 289 | Noise-floor jamming from the status floor tail: 3+ frequencies raised 10 dB over their median with no decodes; MEDIUM after 20 s, HIGH after 60 s; start-up LOW; one row per episode; `SubGhzHopTiming` (firmware hop constants) |
+| `scanner/flipper/SubGhzHeldCarrier.kt` | 120 | Held-carrier episodes (10 min gap) and ladder: MEDIUM, HIGH on 3+ frequencies or 3+ reports over 60 s; row `subghz_jam_ep_<start>` |
+| `scanner/flipper/FlipperStoreQueue.kt` | 53 | Ordered store queue off the Flipper message reader; bounded (1,000), suspends instead of dropping |
 | `scanner/flipper/SubGhzIdentityFields.kt` | 37 | `identity:` / `identity_flags:` in `rawData` |
-| `security/AppLockManager.kt` | 931 | App lock: PIN, biometrics, duress PIN detection |
-| `security/NukeManager.kt` | 629 | Executes the emergency wipe (database, settings, cache, optional multi-pass overwrite) |
-| `shannon/ShannonDiagMonitor.kt` | 665 | Reads Samsung Shannon modem diagnostics from `/dev/umts_dm0` (OEM flavor only) |
+| `security/AppLockManager.kt` | 958 | App lock: PIN, biometrics, duress PIN detection |
+| `security/NukeManager.kt` | 711 | Executes the emergency wipe (database, settings, cache, optional multi-pass overwrite) |
+| `shannon/ShannonDiagMonitor.kt` | 762 | Reads Samsung Shannon modem diagnostics from `/dev/umts_dm0` (OEM flavor only) |
 | `shannon/sdm/LteRrcParser.kt` | ~230 | LTE RRC records from the modem: routes by channel, reads release-with-redirect and the RRC security mode command bit by bit, counts records by channel for layout diagnostics |
 | `shannon/sdm/LteRrcSysInfo.kt` | ~190 | LTE system information (2G/3G reselection priority vs the cell's own, SIB1 without SIB3), handover security algorithms, handover to 2G |
 | `shannon/sdm/NrRrcParser.kt` | ~120 | 5G RRC SecurityModeCommand reader, fed from SDM common item 0x08. The record layout (documented in the file) was worked out on an Exynos 5400; `RecordSampler.kt` keeps sampling the records |
@@ -586,12 +595,12 @@ All paths below are under `ui/screens/` unless they start with `ui/`.
 | `shannon/ShannonSwitchPolicy.kt` | ~85 | Pure decision whether the Shannon monitor runs (build flag x capability x user switch `DetectionSettings.enableShannonDiagnostics` x cellular switch) and whether the settings switch is shown |
 | `service/ShannonServiceSwitch.kt` | ~60 | `:scanning` side of the user's modem diagnostics switch: `applyShannonUserSwitch` (called by the detection settings collector), subsystem status per decision |
 | `shannon/ShannonModemIdentity.kt` | ~55 | Modem name from the baseband version prefix (`g5300` / `g5400`), device code name as fallback; never from `ro.hardware.chipname` |
-| `shannon/sdm/NasMessageParser.kt` | 680 | Parses layer-3 signalling carried in SDM frames into IMSI-catcher-relevant events |
+| `shannon/sdm/NasMessageParser.kt` | 831 | Parses layer-3 signalling carried in SDM frames into IMSI-catcher-relevant events |
 | `testmode/TestModeOrchestrator.kt` | 724 | Runs test scenarios in the UI process (see Debug & Test Mode) |
 | `testmode/scanner/CellularTestFeed.kt`, `GnssTestFeed.kt` | 160 / 113 | Feed scenario cells and skies through a separate production `CellularMonitor` (replay session, no DB) + `CellularDetectionHandler`, and through `GnssSatelliteMonitor.processSatelliteFrame` |
 | `security/LegacyAudioKeySweep.kt` | 47 | Deletes the Keystore keys (`secure_audio_buffer_*`) of the removed per-frame audio encryption; audio frames are now only zeroed |
 | `ui/EmergencyAlertActivity.kt` | 398 | Full-screen alert shown over the lock screen, styled after WEA/CMAS (screen in `EmergencyAlertScreen.kt`, extras model in `EmergencyAlertContent.kt`) |
-| `worker/BackgroundAnalysisWorker.kt` | 781 | Hourly background LLM analysis: batch FP scoring, enrichment prioritization |
+| `worker/BackgroundAnalysisWorker.kt` | 769 | Hourly background LLM analysis: batch FP scoring, enrichment prioritization |
 | `data/AiSettings.kt` | 719 | AI settings DataStore: engine selection, model paths, analysis preferences |
 | `scanner/probes/passive/PassiveProbeEngine.kt` | ~330 | Passive (listen-only) probes: start/stop over the Flipper, confirmation by PassiveStatus, per-probe analyzers, hit ring (in memory, UI process) |
 | `scanner/probes/passive/SubGhzPassiveProbes.kt`, `OtherPassiveProbes.kt` | ~130 each | One `PassiveProbeSpec` per passive catalog probe: backend, hardware limitation text, analyzer (analyzers in `passive/analyzers/`) |
@@ -601,11 +610,11 @@ All paths below are under `ui/screens/` unless they start with `ui/`.
 | `flipper_app/flock_bridge/scanners/subghz/subghz_profiles.c`, `scanners/subghz/protocols/` (repo root) | ~400 | Sub-GHz listener profiles (frequency lists, presets, decode or activity) and own decoders (POCSAG, ERT SCM, Acurite, LaCrosse, Honeywell 5800, TPMS); host tests in `tests/unit/` |
 | `data/MultiProcessDataStore.kt` | 80 | `multiProcessPreferencesDataStore(name)` delegate; required for every preferences store |
 | `data/repository/DatabaseKeyMigration.kt` | 283 | SQLCipher key migration/verification; quarantines an unreadable DB as `*.unreadable-<ts>` |
-| `ai/PromptSanitizer.kt` | 68 | Strips prompt-injection markers from detection text before it reaches the LLM |
+| `ai/PromptSanitizer.kt` | 91 | Strips prompt-injection markers from detection text before it reaches the LLM |
 | `ai/GemmaPromptFraming.kt` | ~100 | MediaPipe prompt cleaning that keeps the template's own Gemma turn markers and strips control tokens from the body only |
 | `ai/FpVerdictParser.kt` | ~25 | Reads `FALSE_POSITIVE: YES/NO` from an LLM reply; an echoed "YES or NO" format line is not a verdict |
 | `service/ServiceRunFlags.kt` | ~160 | Service-enabled / start-at-boot flags in a multi-process DataStore (both processes write them); one-time migration from `flockyou_prefs`. `BootReceiver`'s companion delegates here |
-| `monitoring/SatelliteNameMatcher.kt` | 63 | Token-based satellite-operator name matching (avoids "INDOSAT"/"COMCAST" substring false matches) |
+| `monitoring/SatelliteNameMatcher.kt` | 79 | Token-based satellite-operator name matching (avoids "INDOSAT"/"COMCAST" substring false matches) |
 | `security/DuressUnlockPolicy.kt` | ~100 | Duress PIN never unlocks: the app stays covered by a neutral surface until the wipe replaces the process (`AppLockManager.duressHold`); `PinMatcher` makes duress, real and wrong PIN cost the same PBKDF2 work |
 | `worker/DeadManSwitchClock.kt` | ~150 | Dead man's switch time rule: monotonic time within a boot, wall clock only across reboots and only after a confirming later check |
 | `data/QuickWipe.kt` | ~100 | Step list of the in-app "Wipe all data now"; documents what is cleared and what is deliberately kept |
@@ -625,8 +634,8 @@ One row per feature; each package has small, single-purpose files (none over ~60
 | Tracker locate | `locate/`, `ui/screens/TrackerLocateScreen.kt` | UI-process low-latency scan, RSSI gauge, address-rotation follower, non-owner play-sound (DULT, AirTag) |
 | Device Integrity | `integrity/`, `ui/screens/DeviceIntegrityScreen.kt` | Monitoring-app (stalkerware) audit (`StalkerwareAuditor`, `StalkerwareScorer`), mic/camera in-use monitor, USB findings, 2G exposure; findings are not detections |
 | Bug Sweep | `sweep/`, `ui/screens/BugSweep*.kt` | Magnetometer sweep and Camera2 IR-LED spotter; manual findings stored with `DetectionSource.MANUAL_SWEEP` |
-| Joined-network monitor | `service/JoinedNetwork*.kt` | Passive network-layer MITM indicators on the connected WiFi; reports through `RogueWifiMonitor.reportAnomaly` |
-| TPMS vehicle tail | `detection/tpms/`, `data/TpmsOwnVehicle.kt`, `ui/screens/TpmsSensorsCard.kt`, Flipper message `0x41` | Following by repeated tyre-sensor ID; needs Flipper firmware with TPMS decoders |
+| Joined-network monitor | `service/JoinedNetwork*.kt` | Passive network-layer MITM indicators on the connected WiFi; reports through `RogueWifiMonitor.reportAnomaly`. Joined access points are stored as an HMAC of the address under a per-install key (`JoinedNetworkStore`, `.key` file deleted with the store) |
+| TPMS vehicle tail | `detection/tpms/`, `data/TpmsOwnVehicle.kt`, `ui/screens/TpmsSensorsCard.kt`, Flipper message `0x41` | Following by repeated tyre-sensor ID; needs Flipper firmware with TPMS decoders; governed by `RfPattern.TPMS_FOLLOWING` alone, not the RF master switch |
 | Known cameras | `data/cameras/`, `detection/cameras/KnownCameraProximity.kt`, `service/KnownCameraHooks.kt`, `ui/screens/MapKnownCameraLayer.kt`, `KnownCamerasSettingsScreen.kt` | User-imported camera dataset (GeoJSON / Overpass / CSV), map layer, proximity advisory, corroboration of live ALPR detections |
 | Exports | `export/` (escaping, redaction, GPX, GeoJSON, WiGLE CSV), `export/sweep/`, `export/evidence/`, `ui/screens/RouteSweep*.kt`, `EvidenceBundle*.kt` | Route sweep report, WigleWifi-1.6 CSV, passphrase-encrypted `.fyeb` evidence bundle (`docs/EVIDENCE_BUNDLE_FORMAT.md`, `scripts/open_evidence_bundle.py`) |
 | Place baselines | `baseline/`, `data/PlaceBaselineRepository.kt`, `service/PlaceBaseline*.kt`, `ui/screens/Places*.kt` | Learns what is normal at a place; changes notifications only |
@@ -703,58 +712,58 @@ BLE and WiFi signatures go through `DetectionHandler<T>` implementations (`analy
 
 **1. BLUETOOTH_LE** (`BleDetectionHandler` plus its `Ble*.kt` split files)
 - **Context**: `BleDetectionContext` (`BleDetectionModels.kt`) - macAddress, deviceName, rssi, serviceUuids, manufacturerData, serviceData16, fastPairServiceData, advertisingRate, location with accuracy and age, lastMotionAtMs
-- **Pattern matching** (order in `handleDetection`): spam, Axon confirmed, Raven, Flock hardware, name regex, tracker UUIDs, standard tracker frames, vendor signatures, MAC prefix, tracker manufacturer data, Axon unconfirmed, beacons. Company IDs: Apple 0x004C, Samsung 0x0075 (SmartTag also needs UUID 0xFD5A or a "smarttag" name), Tile 0x067C, Google 0x00E0, Nordic 0x0059, XUNTONG 0x09C8; Tile SIG member UUIDs 0xFEED/0xFEEC/0xFD84 (0xFD83 is iNFORM Technology, not Tile)
-- **Frames** (`BleTrackerFrames.kt`): Apple Find My (owner state separated / near owner, device class, battery; always `AIRTAG`, method `AIRTAG_DETECTED` only for an AirTag or no class), unwanted-tracking adverts 0xFCB2 and Find My Device network 0xFEAA (`GENERIC_BLE_TRACKER`), iBeacon / Eddystone UID, URL, EID (`BLUETOOTH_BEACON`, INFO)
-- **Behavioral detection**: Axon Signal spike (20+ pps over a 5 s window) with evidence CONFIRMED (Axon name / MAC block, score 95) or UNCONFIRMED (Nordic or Apple ID with a weak name, 55), method `AXON_SIGNAL_ACTIVATION`; BLE spam (20 s window: 30+ Apple Continuity 0x07/0x0F, 25+ Fast Pair, 12+ name changes; two confirmations); tracker following from `TrackerFollowingLedger` (persisted in `tracker_sightings`), possession signal and motion evidence (`BleTrackerMotion.kt`)
+- **Pattern matching** (order in `handleDetection`): spam, Axon confirmed, Raven, Flock hardware, name regex, tracker UUIDs, standard tracker frames (the maker's own frame in the same advert is read first, so an AirTag stays an AirTag), vendor signatures, MAC prefix, tracker manufacturer data, Axon unconfirmed, beacons. Company IDs: Apple 0x004C, Samsung 0x0075 (SmartTag also needs UUID 0xFD5A or a "smarttag" name), Tile 0x067C, Google 0x00E0, Nordic 0x0059, XUNTONG 0x09C8; Tile SIG member UUIDs 0xFEED/0xFEEC/0xFD84 (0xFD83 is iNFORM Technology, not Tile)
+- **Frames** (`BleTrackerFrames.kt`): Apple Find My (owner state separated / near owner, device class, battery; `AIRTAG` / `AIRTAG_DETECTED` for an AirTag or no class, else `APPLE_FIND_MY_DEVICE` / `UNKNOWN_TRACKER` for AirPods, Find My accessories, offline Apple devices; the Find My service UUID alone is `APPLE_FIND_MY_DEVICE` too), unwanted-tracking adverts 0xFCB2 and Find My Device network 0xFEAA (`GENERIC_BLE_TRACKER`), iBeacon / Eddystone UID, URL, EID (`BLUETOOTH_BEACON`, INFO)
+- **Behavioral detection**: Axon Signal spike (20+ pps over a 5 s window) with evidence CONFIRMED (Axon name or a name word starting "axon" / MAC block, score 95) or UNCONFIRMED (Nordic or Apple ID with a weak name, 55; a rotating address stays on one row per burst episode, `UnconfirmedBurstEpisodes`), method `AXON_SIGNAL_ACTIVATION`; BLE spam (20 s window: 30+ Apple Continuity 0x07/0x0F, 25+ Fast Pair, 12+ name changes; two confirmations); tracker following from `TrackerFollowingLedger` (persisted in `tracker_sightings`), possession signal and motion evidence (`BleTrackerMotion.kt`)
 - **Thresholds**: RSSI min -90, possession RSSI -55, rate limit 30 s per MAC, tracker window 24 h; the following thresholds (3 places, 30 min) are scaled by the sliders
-- **Toggles** (`BlePattern`): includes CONSUMER_TRACKERS (also stops sighting storage), BLE_SPAM, HACKING_TOOLS, POLICE_EQUIPMENT, SMART_HOME_CAMERAS, BEACONS besides the per-equipment ones
+- **Toggles** (`BlePattern`): includes CONSUMER_TRACKERS (also stops sighting storage, in the Flipper path too; nothing is recorded until it is read), BLE_SPAM, HACKING_TOOLS, POLICE_EQUIPMENT, SMART_HOME_CAMERAS, BEACONS besides the per-equipment ones
 - **Scan**: non-legacy (`setLegacy(false)`, all PHYs) when the adapter supports extended advertising or coded PHY (`service/BleExtendedScan.kt`)
 
 **2. WIFI** (`WifiDetectionHandler` for signatures; behaviour in `service/RogueWifiMonitor.kt` and its split files)
 - **Context**: `WifiDetectionContext` - ssid, bssid, rssi, frequency, channel, capabilities, isHidden, location
 - **Pattern matching**: SSID regex patterns, MAC OUI prefix lookup, `VehicleWifiRules`, learned watch list
 - **Raw-frame patterns**: `WifiPattern.CHANNEL_RESERVATION_FLOOD` (RTS/CTS flood, `WIFI_CHANNEL_RESERVATION_FLOOD`) and `PROBE_REQUEST_MATCH` (probe requests for surveillance SSIDs, `WIFI_PROBE_REQUEST_MATCH`) need raw 802.11 frames from monitor mode (OEM) or a USB sniffer board (`service/WifiRawFrameReports.kt`). `FeasibilityData.RAW_FRAME_WIFI_PATTERNS` marks them DEGRADED; Settings > Protection > Wi-Fi lists them under "Raw-frame capture" (disabled with "Not available in this build" when neither source is compiled in); both are in `SettingsSearchIndex`
-- **Behavioral detection**: evil twin, including a security-downgrade twin (protected and open/WEP access points with one name in one scan; checked before every exemption); `FORCED_DISCONNECTS` (3+ drops of the phone's own link in 60 s) and `FORCED_RECONNECT` (rejoin of the same name on other hardware or weaker security), both stored as `WIFI_FORCED_DISCONNECT`. A deauth attack (`DEAUTH_ATTACK`) is reported only from real deauth frames (monitor mode, ESP32 board, Flipper WIPS). Following network from `WifiFollowingScorer` with places persisted in `wifi_place_sightings`; surveillance van with mobility evidence (spread, recurring places, arrived-and-stayed); hidden cameras by name and by information elements (`WifiInformationElements.kt`, Android 11+); joined-network MITM indicators
-- **Pipeline**: every anomaly goes through `RogueWifiAnomalyPipeline.kt` (gate, insert / escalate / re-sight, alert at HIGH and above)
-- **Toggles** (`WifiPattern`): includes EVIL_TWIN, DEAUTH_DISCONNECT, KARMA_ATTACK, FOLLOWING_NETWORK, HIDDEN_CAMERA_WIFI; GENERIC_SUSPECT ("Strong Open Network") is on by default
+- **Behavioral detection**: evil twin, including a security-downgrade twin (protected and open/WEP access points with one name in one scan; checked before every exemption); arrival order from `firstHeardHere` (session history or place memory); a late access point of a vendor new to the name, or 15 dB stronger than every established one, is reported whatever the signal gap; the shared-name exemption takes whole public names or "<venue brand> <words>" only, never per-household defaults ("Verizon_7XKQ9P"); `FORCED_DISCONNECTS` (3+ drops of the phone's own link in 60 s) and `FORCED_RECONNECT` (rejoin of the same name on other hardware or weaker security), both stored as `WIFI_FORCED_DISCONNECT`. A deauth attack (`DEAUTH_ATTACK`) is reported only from real deauth frames (monitor mode, ESP32 board, Flipper WIPS). Following network from `WifiFollowingScorer` with places persisted in `wifi_place_sightings`; surveillance van with mobility evidence (spread, recurring places, arrived-and-stayed); hidden cameras by name and by information elements (`WifiInformationElements.kt`, Android 11+); joined-network MITM indicators
+- **Pipeline**: every anomaly goes through `RogueWifiAnomalyPipeline.kt` (gate, insert / escalate / re-sight, alert at HIGH and above); each anomaly type is its own row (matched by row name, since types share methods); one hidden-camera row per access point
+- **Toggles** (`WifiPattern`): includes EVIL_TWIN, DEAUTH_DISCONNECT, KARMA_ATTACK, FOLLOWING_NETWORK, HIDDEN_CAMERA_WIFI; GENERIC_SUSPECT ("Strong Open Network") is on by default; DRONE_WIFI was removed (drone-maker networks follow `RfPattern.DRONE`)
 - **Detects**: Flock Safety ALPR, Cellebrite UFED, GrayKey, police tech WiFi hotspots, WiFi Pineapple, rogue APs, hidden cameras, retail analytics
 
 **3. CELLULAR** (`service/CellularMonitor*.kt`; `CellularDetectionHandler` maps anomalies to detections)
 - **Context**: `CellularDetectionContext` - serving cell (MCC/MNC, LAC/TAC, cell ID), previous cell, signal and network type, generation chain, cell trust score and seen count, movement and speed, 2G guidance
 - **Input**: telephony callbacks plus `requestCellInfoUpdate` polling (every 3 s by default, Android 10+), one watcher per active SIM (`CellularMonitorSubscriptions.kt`)
-- **Detection methods**: downgrade to 2G (worded "downgraded to 2G (cipher unknown)": the cipher is not visible without privileges; carries `CellularTwoGGuidance` text), suspicious MCC-MNC (test networks such as 001-01, 999-99; list in `CellularMonitor`), rapid cell switching, signal spike, LAC/TAC anomaly, unknown cell / stationary cell change / cell in familiar area, neighbour-list collapse, LTE timing advance near zero, place rules (`CellularNeighbourhoodWatch`: serving cell never seen at this place, PCI+ARFCN reused, only 2G where 4G/5G was listed), timing-advance mismatch against the cell's history at the same spot; privileged sources add modem null cipher, identifier disclosure, registration reject, cell barring, network scan findings
-- **Scoring**: `CellularScoring` (pure): IMSI score, downgrade floor 50, corroboration floor (3+ independent weak indicators on one cell: 50, 4+: 70); weak radio and place rules alone stay below HIGH
+- **Detection methods**: downgrade to 2G (worded "downgraded to 2G (cipher unknown)": the cipher is not visible without privileges; carries `CellularTwoGGuidance` text), suspicious MCC-MNC (test networks such as 001-01, 999-99; list in `CellularMonitor`; CRITICAL, reported once per camped cell with re-sightings, `CampedTestNetworkReports`; MCC 901 is one corroborating indicator, not definitive), foreign area code (TAC/LAC used by none of the trusted cells here), rapid cell switching, signal spike, LAC/TAC anomaly, unknown cell / stationary cell change / cell in familiar area, neighbour-list collapse, LTE timing advance near zero, place rules (`CellularNeighbourhoodWatch`: serving cell never seen at this place, PCI+ARFCN reused, only 2G where 4G/5G was listed), timing-advance mismatch against the cell's history at the same spot; privileged sources add modem null cipher, identifier disclosure, registration reject, cell barring, network scan findings
+- **Scoring**: `CellularScoring` (pure): IMSI score, downgrade floor 50, corroboration floor (3+ independent weak indicators on one cell: 50, 4+: 70); weak radio and place rules alone stay below HIGH. Indicators are distinct facts (`CellFact`) accumulated per serving cell across passes (`ServingCellEvidence`, `service/CellularEvidence.kt`, kept 30 min after last seen), each counted once; restatements (stationary change / unknown cell in familiar area; spike / strong signal / TA near zero) are one fact. "Unusually strong" is per technology (LTE/NR RSRP -55, UMTS RSCP -45, none for GSM/CDMA). A disabled pattern adds nothing to a combined report, and the handler passes a combined report when any contributing pattern is enabled
 - **State tracking**: trusted cells keyed by `CellTrust.key` (PLMN, LAC/TAC, cell ID, radio type, PCI, ARFCN), trusted after 5 counted sightings (at most one per 10 min) and 24 h since first seen; signal baseline; movement (stationary vs moving)
 - **Thresholds** (`CellularMonitor` companion): signal spike 25 dB within 5 s (same signal family only), rapid switch 5/min stationary (or movement unknown) or 12/min moving
 - **Toggles** (`CellularPattern`): CELL_NEIGHBOURHOOD_ANOMALY and TIMING_ADVANCE_MISMATCH are new; CELL_ID_CHANGE was removed (its rules are under UNKNOWN_CELL_TOWER)
 
 **4. GNSS** (`monitoring/GnssSatelliteMonitor*.kt` with pure checks in `detection/gnss/`)
 - **Input**: `GnssStatus`, raw measurements, AGC per band (L1/E6/L2/E5b/L5), the fix; passive network-provider fixes, barometer and accelerometer (`GnssAuxSources.kt`, `GnssMotionSensor.kt`)
-- **Spoofing**: additive score (`GnssSpoofingScorer`, LOW 20 ... CRITICAL 80) from C/N0 flatness (`GnssCn0Flatness`: spread <= 1.5 dB flat, <= 2.5 dB near-flat, and no elevation slope; needs 6+ satellites, 30° elevation span, mean >= 25 dB-Hz), strong low-elevation signals, position jumps, clock and GNSS-time steps, AGC drop with a healthy fix, missing ephemeris or constellations, mock provider, and the cross-checks below
-- **Jamming**: `GnssSignalLossClassifier` with per-band AGC (drop >= 5 dB = interference; a responsive AGC that barely moved = obstruction); total loss with AGC drop CRITICAL, stationary and >= 20 s HIGH, else MEDIUM. One report per episode (`GnssReportGate`), raised again only when severity rises
+- **Spoofing**: additive score (`GnssSpoofingScorer`, LOW 20 ... CRITICAL 80; weak indicators together capped at 50, `WEAK_INDICATORS_MAX`) from C/N0 flatness (`GnssCn0Flatness`: spread <= 1.5 dB flat, <= 2.5 dB near-flat, and no elevation slope; needs 6+ satellites, 30° elevation span, mean >= 25 dB-Hz; FLAT needs the whole band sky, most constellation groups or a 10+ satellite group, over 6 consecutive frames), strong low-elevation signals, position jumps, clock and GNSS-time steps, AGC drop with a healthy fix, missing ephemeris or constellations, mock provider, and the cross-checks below
+- **Jamming**: `GnssSignalLossClassifier` with per-band AGC (drop >= 5 dB = interference; a responsive AGC that barely moved = obstruction); total loss with AGC drop CRITICAL, stationary at onset and >= 20 s HIGH; a loss with no interference evidence is `GNSS_SIGNAL_LOSS` (MEDIUM total, LOW partial), not jamming; AGC and C/N0 both down 5 dB+ below the collapse threshold is MEDIUM jamming. Stillness is judged from the last fixes before the onset, with an accelerometer veto (`movedDuringLoss`). Collapse is measured median to median (`GnssSignalTimeline`). One report per episode (`GnssReportGate`) and one row per episode (`service/GnssEpisodeRowPolicy.kt`), raised only when severity rises
 - **Other methods**: position jump (`GnssPositionJumpDetector`: beyond reachable distance by > 100 m, impossible speed step, moving while the accelerometer is still), clock anomaly, geometry anomaly, constellation anomaly / dropout, multipath; DOP is computed from satellite geometry (`GnssDop`; Android exposes none)
-- **Cross-checks**: network position (`GnssPositionCrossCheck`, passive only, >= 500 m mismatch, sustained = 3 comparisons over 60 s), raw-measurement consistency (code vs carrier, Doppler common mode), dual band (L5/E5a missing under strong L1, band gap shift), barometer vs GNSS altitude. There is no cell triangulation, WiFi positioning, NTP or OSNMA check
+- **Cross-checks**: network position (`GnssPositionCrossCheck`, passive only, >= 500 m mismatch, sustained = 3 comparisons over 60 s; HIGH only after an agreement within 10 min and 1 km), clock (GNSS time step needs the receiver's `GnssClock.elapsedRealtimeNanos`), raw-measurement consistency (code vs carrier, Doppler common mode), dual band (L5/E5a missing under strong L1, band gap shift), barometer vs GNSS altitude. There is no cell triangulation, WiFi positioning, NTP or OSNMA check
 - **Toggles** (`GnssPattern`): includes POSITION_JUMP, CONSTELLATION_CROSSCHECK, NETWORK_POSITION_CROSSCHECK, RAW_MEASUREMENT_CONSISTENCY, DUAL_FREQUENCY, BARO_ALTITUDE; MULTIPATH off by default
-- **Note**: Disabled by default (`enableGnssDetection = false`); PARANOID enables it with every pattern, ESSENTIAL keeps spoofing and jamming. Test mode feeds scenario skies through the real monitor (`testmode/scanner/GnssTestFeed.kt`)
+- **Note**: Disabled by default (`enableGnssDetection = false`; keeps GPS running, the settings text states the battery cost); PARANOID enables it with every pattern, ESSENTIAL keeps spoofing and jamming. Every purge path clears GNSS memory (`clearGnssMemory`). Test mode feeds scenario skies through the real monitor (`testmode/scanner/GnssTestFeed.kt`)
 
 **5. AUDIO** (`service/Ultrasonic*.kt`)
-- **Capture** (`UltrasonicCapture.kt`): UNPROCESSED source when supported (then VOICE_RECOGNITION, MIC), 48 kHz with 44.1 kHz fallback, FFT 4096, 100 Hz buckets, band 17,500-22,000 Hz (capped at Nyquist), 5 s scan every 20 s; capture health OK / CLIPPING / SILENT / FAILED. Frames are zeroed after analysis; there is no per-frame Keystore encryption (`security/LegacyAudioKeySweep.kt` deletes the old keys)
-- **Analysis**: frame-level tracking (`UltrasonicFrameAnalysis.kt`: tones, bursts, modulation; a sweep needs adjacent buckets), learnt per-bucket noise floor (`UltrasonicMicResponse.kt`), coded-signal fingerprint as emitter identity (`UltrasonicFingerprint.kt`). Confirmed when on >= 1 s within a scan or heard in 5 scans
-- **Detection methods**: coded signal, short burst, repeating beacon, continuous carrier (>= 5 min), carrier following you (3+ places >= 100 m apart), unknown carrier, microphone-jammer signature (`UltrasonicJammerLogic.kt`, 48 kHz only, `ULTRASONIC_JAMMER`). Labels describe measured traits; the app names no vendor (no brand frequency table)
+- **Capture** (`UltrasonicCapture.kt`): UNPROCESSED source when supported (then VOICE_RECOGNITION, MIC), 48 kHz with 44.1 kHz fallback, FFT 4096, 100 Hz buckets, band 17,500-22,000 Hz (capped at Nyquist), 5 s scan every 20 s (the mic listens only in these windows, so a single short burst can be missed); capture health OK / CLIPPING / SILENT / FAILED; within a scan only clipped frames are unknown (muted frames are silent). Frames are zeroed after analysis; there is no per-frame Keystore encryption (`security/LegacyAudioKeySweep.kt` deletes the old keys)
+- **Analysis**: frame-level tracking (`UltrasonicFrameAnalysis.kt`: tones, bursts, modulation; a sweep needs adjacent buckets), learnt per-bucket noise floor (`UltrasonicMicResponse.kt`), coded-signal fingerprint as emitter identity (`UltrasonicFingerprint.kt`); a signal joins a tracked carrier only with the same shape (`sameShape`: wideband with wideband, tone with tone, tone sets through a shared tone). Confirmed when on >= 1 s within a scan or heard in 5 scans. Stored score = the decided tracking likelihood aligned into the level's band. Retention and every purge path clear anomalies, places and the mirrored state
+- **Detection methods**: coded signal, short burst, repeating beacon, continuous carrier (>= 5 min), carrier following you (3+ places >= 100 m apart; tonal only, wideband energy never "follows"), unknown carrier, microphone-jammer signature (`UltrasonicJammerLogic.kt`, 48 kHz only, `ULTRASONIC_JAMMER`). Labels describe measured traits; the app names no vendor (no brand frequency table)
 - **Thresholds**: `minAmplitude` is relative: tones must stand 20 dB (default) above the noise floor, shifted by the slider
 - **Toggles** (`UltrasonicPattern`): AD_TRACKING, RETAIL_ANALYTICS, CROSS_DEVICE_LINKING, CONTINUOUS_MONITORING (off), MIC_JAMMER (new); coded and unknown signals always report
 - **Note**: Disabled by default (`enableUltrasonicDetection = false`); needs the microphone consent acknowledgement.
 
 **6. RF** (`service/RfSignalAnalyzer.kt` and the Flipper Zero path)
 - **Phone**: `RfSignalAnalyzer` measures no spectrum; it infers from WiFi scan results: possible jammer (network count falls to a third of baseline with strong networks lost, RSSI drop or zero networks; `RfJammerEvidence.kt`), drone and camera-maker SSIDs/OUIs, interference, hidden networks
-- **Flipper sub-GHz**: the link runs in the main process; detections go to the scanning service (`service/FlipperIngest.kt`: gate, `handleDetection`, recurrence, broadcast). Firmware held-carrier jammer (HIGH), noise-floor jamming (`SubGhzFloorJamming.kt`), decoded signals and decoded-device identity (FNV-1a hash from the firmware) with following (`SubGhzIdentityRecurrence.kt`: 3+ places, capped at MEDIUM). Default hop list 315, 433.92, 868.35, 915, 300, 390, 418, 426, 445, 925 MHz. LoRa signatures were removed (the CC1101 cannot receive LoRa)
-- **Wire format**: extra fields are tails on existing messages: per-record signal type on Sub-GHz Scan Result (0x04), a versioned identity tail (single-record results) and a versioned floor tail on Sub-GHz Scan Status (0x40). Old readers ignore them; a missing or other-version tail reads as unknown. `SubGhzFirmwareParityTest` checks the app constants against the firmware headers
-- **Toggles** (`RfPattern`): SUBGHZ_SIGNAL and SUBGHZ_FOLLOWING are new, SPECTRUM_ANOMALY was removed; HIDDEN_NETWORK and INTERFERENCE off by default
-- **Note**: `enableRfDetection` is off by default and on in PARANOID; it starts only the WiFi-based analyzer and the TPMS watch. Flipper rows are gated by the pattern toggles only.
+- **Flipper sub-GHz**: the link runs in the main process; detections go to the scanning service (`service/FlipperIngest.kt`: gate, `handleDetection`, recurrence, broadcast) idempotently (`service/FlipperIngestExchange.kt`: request id + deadline, "accepted" at once, never processed twice; no answer by deadline + 2 s = stored locally), through a bounded, never-dropping store queue off the message reader (`scanner/flipper/FlipperStoreQueue.kt`). Firmware held carrier: one row per episode (`subghz_jam_ep_<start>`), MEDIUM at first, HIGH on 3+ frequencies or 3+ reports over 60 s (`scanner/flipper/SubGhzHeldCarrier.kt`); noise-floor jamming (`SubGhzFloorJamming.kt`, one row per episode, start-up LOW); replay (`RfPattern.SUBGHZ_REPLAY`, rolling code from the firmware flag or the app's table); decoded signals and decoded-device identity (FNV-1a hash from the firmware) with following (`SubGhzIdentityRecurrence.kt`: 3+ places, capped at MEDIUM). Default hop list 315, 433.92, 868.35, 915, 300, 390, 418, 426, 445, 925 MHz, 1 s per visit, hopped continuously (no phone-side scan interval); hop timing constants (`SubGhzHopTiming`) are checked against the firmware. LoRa signatures were removed (the CC1101 cannot receive LoRa)
+- **Wire format**: extra fields are tails on existing messages: per-record signal type on Sub-GHz Scan Result (0x04), a versioned identity tail (single-record results) and a versioned floor tail on Sub-GHz Scan Status (0x40). Old readers ignore them; a missing or other-version tail reads as unknown; a rolling-code frame with nothing stable to hash sends the identity tail with the rolling flag only. `SubGhzFirmwareParityTest` checks the app constants against the firmware headers; golden frames (`app/src/test/resources/flipper/subghz_golden_frames.txt`) are checked byte for byte by the firmware's serializers (`flipper_app/flock_bridge/tests/unit/test_golden_frames.c`) and the app's parser (`SubGhzGoldenFramesTest`)
+- **Toggles** (`RfPattern`): SUBGHZ_SIGNAL, SUBGHZ_FOLLOWING and SUBGHZ_REPLAY (in every preset) are new, SPECTRUM_ANOMALY was removed; HIDDEN_NETWORK (now the only switch of the hidden-network check) and INTERFERENCE off by default. `subGhzFrequencies`, `enableHiddenNetworkRfAnomaly`, `RfProtocolConfig` (older imports with an RF entry still load) and the Flipper sub-GHz scan interval were removed: nothing read them
+- **Note**: `enableRfDetection` is off by default and on in PARANOID; it governs only the WiFi-derived analyzer (whose jamming "suspected" / "confirmed" reports share one row per episode, `service/RfAnomalyRows.kt`). Flipper findings, TPMS following included, follow their own pattern toggles only.
 
 **7. SATELLITE** (`monitoring/SatelliteMonitor.kt`, `SatelliteDetermination.kt`; `SatelliteDetectionHandler` maps anomalies)
 - **Input**: one evaluation loop over every active SIM (default 5 s, 5-60 s); telephony callbacks, modem / session state and the passive `TRANSPORT_SATELLITE` callback (`SatelliteTransportWatcher.kt`, API 35+) only wake it early. Evidence: registration NTN flag, modem state, network transport, session enabled, network name
-- **Detection methods**: unexpected satellite connection (MEDIUM, LOW when the user has satellite service: `DetectionSettings.satelliteServiceExpected`, default from the platform feature), satellite while terrestrial coverage is strong, unknown satellite network (one on a terrestrial band is stored as `STINGRAY_IMSI`), NR-ARFCN outside NTN bands, rapid switching, forced to satellite (`ForcedSatelliteCorrelation`: cellular anomaly before attach, GNSS / RF jamming around it, trusted cells nearby; 1 sign LOW ... 3 signs CRITICAL)
+- **Detection methods**: unexpected satellite connection (MEDIUM, LOW when the user has satellite service: `DetectionSettings.satelliteServiceExpected`, default from the platform feature), satellite while terrestrial coverage is strong, unknown satellite network (one on a terrestrial band is stored as `STINGRAY_IMSI`), NR-ARFCN outside NTN bands, rapid switching, forced to satellite (`ForcedSatelliteCorrelation`: interference-type cellular finding before attach, GNSS / RF jamming around it, abrupt terrestrial loss, trusted cells seen here within 5 min; 1 sign LOW, jamming alone MEDIUM, 2 HIGH, 3-4 CRITICAL). Each satellite SIM is evaluated on its own (`SatelliteTracker.kt`); only the SIM's own NTN flag confirms a named network (device-level evidence does not). Rows keyed `satellite:<TYPE>:<episode>` in `macAddress`, no `ssid`
 - **Thresholds**: the four sliders (unexpected window, minimum terrestrial signal, rapid-switch window and count) are applied by `SatelliteMonitor.applyThresholds`
 - **Toggles** (`SatellitePattern`): FORCED_TO_SATELLITE is new; FORCED_HANDOFF, SUSPICIOUS_NTN_PARAMS, TIMING_ANOMALY, DOWNGRADE_TO_SATELLITE were removed (nothing raised them)
 - **Not measured**: no RTT, orbit, Doppler or TLE; the satellite heuristics tables were deleted.
@@ -782,7 +791,7 @@ Additional pattern types in `DetectionPatterns.kt`:
 - 2.0: STINGRAY_IMSI, CELLEBRITE_FORENSICS, GRAYKEY_DEVICE, MAN_IN_MIDDLE
 - 1.8: GNSS_SPOOFER, GNSS_JAMMER, RF_JAMMER, WIFI_PINEAPPLE
 - 1.5-1.9: Hacking tools (FLIPPER_ZERO 1.5, FLIPPER_ZERO_SPAM 1.9, Hak5 tools 1.6-1.8, PROXMARK 1.7); ROGUE_AP 1.7
-- 1.5: All trackers (AIRTAG, TILE_TRACKER, SAMSUNG_SMARTTAG, GENERIC_BLE_TRACKER), SURVEILLANCE_VAN, VEHICLE_TPMS
+- 1.5: All trackers (AIRTAG, APPLE_FIND_MY_DEVICE, TILE_TRACKER, SAMSUNG_SMARTTAG, GENERIC_BLE_TRACKER), SURVEILLANCE_VAN, VEHICLE_TPMS
 - 1.4: DRONE
 - 1.3: HIDDEN_CAMERA, SMART_GLASSES, HIDDEN_TRANSMITTER, PACKET_SNIFFER
 - 1.2: FLOCK_SAFETY_CAMERA, LICENSE_PLATE_READER, FACIAL_RECOGNITION, RAVEN_GUNSHOT_DETECTOR, SHOTSPOTTER
@@ -815,7 +824,7 @@ Sightings before a cell tower is trusted (`trustedCellThreshold`) are floored at
 
 **Settings flow**: User changes a setting in Settings > Protection (`ui/screens/settings/ProtectionScreen.kt`: preset, per-sensor switch and sensitivity) or on a sensor's page, Protection > sensor (`ProtectionSensorScreen.kt`, `Route.ProtectionSensor`, which hosts the pattern toggles and every threshold slider) → `ProtectionViewModel` / `DetectionSettingsViewModel` → `DetectionSettingsRepository` (multi-process DataStore). The `:scanning` process reads the same DataStore file directly: `ScanningService.startSettingsCollectors()` (`service/ServiceSettingsCollectors.kt`) collects `detectionSettingsRepository.settings` and pushes changes into the detectors. Settings do not travel over the Messenger IPC.
 
-**Threshold sliders**: the collector calls `applyThresholds(...)` on `BleDetectionHandler`, `WifiDetectionHandler`, `RogueWifiMonitor`, `CellularMonitor`, `GnssSatelliteMonitor`, `RfSignalAnalyzer`, `UltrasonicDetector` and `SatelliteMonitor`. Known gaps: `RfThresholds.subGhzFrequencies` is saved but nothing reads it; the cellular "Anomaly Cooldown" (`minAnomalyIntervalMs`) is the handler's report rate limit, not a monitor threshold. `detection/config/ThresholdMapping.kt` converts slider values to detector thresholds relative to the slider's own default (additive for dBm/dB/Hz, proportional for durations/counts), so default sliders reproduce the built-in constants exactly. A new slider needs a mapping there plus a use in the detector, otherwise it is saved but has no effect.
+**Threshold sliders**: the collector calls `applyThresholds(...)` on `BleDetectionHandler`, `WifiDetectionHandler`, `RogueWifiMonitor`, `CellularMonitor`, `GnssSatelliteMonitor`, `RfSignalAnalyzer`, `UltrasonicDetector` and `SatelliteMonitor`. Known gap: the cellular "Anomaly Cooldown" (`minAnomalyIntervalMs`) is the handler's report rate limit, not a monitor threshold. `detection/config/ThresholdMapping.kt` converts slider values to detector thresholds relative to the slider's own default (additive for dBm/dB/Hz, proportional for durations/counts), so default sliders reproduce the built-in constants exactly. A new slider needs a mapping there plus a use in the detector, otherwise it is saved but has no effect.
 
 **Protection and sensor pages** (the tabbed `DetectionSettingsScreen` is gone; `detection_settings` opens Protection): Protection lists `PresetOptionCard`s and one `SensorSettingsRow` per sensor (switch, `SensitivitySlider` on the primary threshold, quiet trackers on Bluetooth LE, link "Which devices to look for"). The sensor page (`Route.ProtectionSensor`: header switch, Help, overflow "Alerts by device type" / "Reset to defaults") draws the sensor's `*SettingsContent` (`DetectionSettingsBleWifi.kt`, `DetectionSettingsWifi.kt`, `DetectionSettingsCellularSatellite.kt`, `DetectionSettingsGnssRfUltrasonic.kt`) with a `DetectionCategoryCard`: "X of Y patterns on", pattern toggles with descriptions (pattern id in advanced mode), threshold sliders (expanded in advanced mode), reset-to-defaults (confirmed).
 
@@ -864,14 +873,14 @@ Sightings before a cell tower is trusted (`trustedCellThreshold`) are floored at
 
 **False positive analysis** (`FalsePositiveAnalyzer`): Multi-layer FP detection using location patterns (home/work/safe areas), time-of-day context, and LLM-enhanced compact prompts. Batch-processed via `BackgroundAnalysisWorker` (periodic, every 45 minutes; default batch 15 detections, 5-25).
 
-**Cross-domain correlation** (`CrossDomainAnalyzer`; the multipliers are `CorrelationType.severityMultiplier` in `CorrelatedThreatAnalysis.kt`, declared but read nowhere):
-- IMSI Catcher Combo (CRITICAL): Cell anomaly + GNSS spoofing within 5 min → 2.5x multiplier
-- Following Pattern (HIGH): Same device at 3+ locations → 1.5x
-- Coordinated Surveillance (CRITICAL/HIGH): Multiple protocols within 100m and 10 min → 2.0x
-- Tracker Network (HIGH): Multiple trackers from same manufacturer → 1.8x
-- Timing Correlation → 1.4x
-- Spatial Clustering (HIGH): 3+ devices within 200m → 1.3x
-- Broadband Jamming (MEDIUM/HIGH, never above HIGH; `BroadbandJammingRule.kt`): jamming in two of sub-GHz / WiFi / GNSS, or one plus supporting evidence (GNSS signal loss, 2G downgrade, neighbour collapse), within 5 min → 2.0x
+**Cross-domain correlation** (`CrossDomainAnalyzer`; each rule sets `combinedThreatLevel` itself, there is no per-type severity multiplier):
+- IMSI Catcher Combo (CRITICAL): Cell anomaly + GNSS spoofing within 5 min
+- Following Pattern (HIGH): Same device at 3+ locations
+- Coordinated Surveillance (CRITICAL/HIGH): Multiple protocols within 100m and 10 min
+- Tracker Network (HIGH): Multiple trackers from same manufacturer
+- Timing Correlation (HIGH when a member is HIGH, else MEDIUM)
+- Spatial Clustering (HIGH): 3+ devices within 200m
+- Broadband Jamming (MEDIUM/HIGH, never above HIGH; `BroadbandJammingRule.kt`): jamming in two of sub-GHz / WiFi / GNSS, or one plus supporting evidence, within 5 min. A GNSS loss without interference evidence (`GNSS_SIGNAL_LOSS`), a 2G downgrade and a neighbour collapse are supporting only, never a band. A Flipper held carrier is a band only once HIGH (a single MEDIUM carrier is a handheld radio as often as a jammer); the noise-floor row from MEDIUM
 
 **Prompt system** (4 template files, chosen by `PromptSelector`): `PromptTemplates` (single-detection full prompts + data classes), `EnrichedPromptTemplates` (detector-specific enriched prompts), `BatchPromptTemplates` (multi-detection pattern/summary prompts), `CompactPromptTemplates` (50-70% smaller for smaller models). `DescriptionGenerator` provides rule-based fallback descriptions. Input sanitization strips prompt injection markers like `<start_of_turn>`, `[INST]`.
 
@@ -1056,7 +1065,7 @@ Common: `(?i)^device[_-]?name.*` (prefix match), `(?i)^(variant1|variant2)[_-]?.
 - **ProGuard rules** (`app/proguard-rules.pro`): Uses conservative `-keepnames` for the entire app package, and keeps all field names (`-keepclassmembers ... <fields>`) and enum members for Gson. Add keep rules for any new classes involved in serialization, reflection, or IPC.
 - **Database migrations**: Room DB is SQLCipher-encrypted. Schema changes require proper migration handling. Room does not fall back to a destructive rebuild on upgrade (only on downgrade, and from the pre-migration versions 1 and 2). Bumping `FlockYouDatabase.SCHEMA_VERSION` requires a migration in `ALL_MIGRATIONS`; without one the app cannot open the database. `DatabaseMigrationCoverageTest` enforces this. Current schema: version 16 (`wifi_place_sightings`, `WifiPlaceSightingMigration`; 15 added `tracker_sightings`, `TrackerSightingMigration.MIGRATION_14_15`; 14 the active-probe run tables; 13 `cell_sightings`; 12 `drone_flights`).
 - **Cell sightings** (`cell_sightings`, `data/repository/CellSighting.kt`): one row per recorded sighting (`recordSightingIfDue`), holding the user's position, never a tower position. At most 500 per cell and 20,000 overall (trimmed on write), nothing written in ephemeral mode, never exported and the cell is not logged. The position columns (latitude, longitude, accuracyM) are written only while `PrivacySettings.storeLocationWithDetections` is on (`CellularMonitor.storeLocation`, set at start-up and by the privacy collector, false until the setting has been read); rows already stored are not rewritten when the setting changes, the same as stored detections. The same flag gates the position columns of `seen_cell_towers` and `cellular_events` (`seenCellTowerToEntity` / `cellularEventToEntity` in `service/CellularMonitorPersistence.kt`; display only, nothing in the analysis reads them back). `trusted_cells.locationsJson` is deliberately stored regardless of the setting: it is the baseline of `isInFamiliarArea()` / `countNearbyTrustedCells()`, and dropping it would stop `UNKNOWN_CELL_FAMILIAR_AREA` from scoring after a restart. Deleted by `DetectionRepository.deleteAllDetections` / `deleteOldDetections` (clear history, quick wipe, screen-lock purge, `DataRetentionWorker`), by the cellular history clear (`CellularMonitor.clearHistory` / `clearPersistedData`, `clearStoredCellSightings` in `service/ServiceDataPurge.kt`) and with the database file on nuke. Written by `:scanning`, read by the UI through Room's multi-instance invalidation; nothing is restored into `CellularMonitor`, so the trusted-cell baseline does not depend on it. A new purge path must delete this table too.
-- **Tracker and WiFi place sightings** (`tracker_sightings`, `wifi_place_sightings`): where the user was, like `cell_sightings`. Encrypted DB only, never exported, nothing written in ephemeral mode (nor during a capture replay for trackers), no position (WiFi: no row) while "store location with detections" is off. Both are deleted with the detection history (`DetectionRepository.deleteAllDetections` / `deleteOldDetections`, and `clearTrackerSightingHistory` / `clearWifiPlaceSightings` in `service/ServiceDataPurge.kt` on every purge path) and capped by age (trackers 24 h, places 30 days) and row count. Tracker sightings are also deleted when Consumer trackers is switched off.
+- **Tracker and WiFi place sightings** (`tracker_sightings`, `wifi_place_sightings`): where the user was, like `cell_sightings`. Encrypted DB only, never exported, nothing written in ephemeral mode (nor during a capture replay for trackers), no position (WiFi: no row) while "store location with detections" is off. Both are deleted with the detection history (`DetectionRepository.deleteAllDetections` / `deleteOldDetections`, and `clearTrackerSightingHistory` / `clearWifiPlaceSightings` in `service/ServiceDataPurge.kt` on every purge path) and capped by age (trackers 24 h, places 30 days) and row count. Tracker sightings are also deleted when Consumer trackers is switched off, and a retention period under 24 h prunes the in-memory ledger too. Every wipe announces `TrackerHistoryWipeSignal` (package-local broadcast) so both processes drop their copy: the service's ledger and the Flipper link's address tracker / unwanted-tracking detector (main process, at most 4 h).
 - **ThreatLevel comparisons**: the enum is declared `CRITICAL, HIGH, MEDIUM, LOW, INFO`, so `ordinal` and `compareTo` run backwards. Always compare and sort with `ThreatLevel.severity` (INFO = 0 … CRITICAL = 4), e.g. `a.severity >= ThreatLevel.HIGH.severity`, `sortedByDescending { it.threatLevel.severity }`.
 - **DataStore is multi-process**: the UI and the `:scanning` service are separate processes. Declare every preferences store with `by multiProcessPreferencesDataStore(name = "...")` (`data/MultiProcessDataStore.kt`), never the stock `preferencesDataStore`; a single-process store caches per process and the other process never sees the change. The same goes for SharedPreferences: do not put a value that both processes write into a SharedPreferences file (`flockyou_prefs` is UI-process only; the service flags are in `service/ServiceRunFlags.kt`).
 - **UI performance rules**: use `collectAsStateWithLifecycle` only (never `collectAsState`). Screens collect only their feature slice (`MainViewModel.scanStatusState`, `detectionListState`, `cellularState`, ...), not the whole `uiState`. No filtering or sorting in composition: do it in the ViewModel on `Dispatchers.Default` (`MainFeatureFlows.kt`). Every lazy list item gets a stable `key` and a `contentType`; no `hiltViewModel()` inside a lazy item. Infinite animations run only while active (`rememberPulse` / `rememberSweepDegrees` in `ui/components/Motion.kt`) and are read only in `graphicsLayer {}` / `drawBehind {}`. Sliders keep local state and persist in `onValueChangeFinished`. There is a single Advanced mode setting: read it with `LocalAdvancedMode.current` in composables, stored as `DetectionSettingsRepository.advancedMode`.
@@ -1073,7 +1082,7 @@ Common: `(?i)^device[_-]?name.*` (prefix match), `(?i)^(variant1|variant2)[_-]?.
 - **Android scan throttling**: BLE (duty cycling on Android 8+) and WiFi (4 scans per 2 minutes on Android 9+) are throttled on sideload; system/OEM modes bypass these limits.
 - **A missing signal reading is unknown, never a value**: rssi 0 or outside -120..-10 is stored as 0 with `SignalStrength.UNKNOWN`. Check `isMeasuredRssi` (`data/model/MeasuredRssi.kt`; WiFi path: `WifiRssi` in `service/RogueWifiSignal.kt`) before any signal maths or "close by" rule. In the UI use `Detection.signalReading()` / `measuredDbm()` (`ui/components/SignalReading.kt`); never print the stored `signalStrength` next to a live rssi.
 - **Level and score agree**: the threat level is authoritative and the score is clamped into its band by `ThreatScoring.reconcile`, applied on every write path. Do not set one without the other.
-- **BLE identity**: BLE rows merge on exact address only (`detection/framework/BleIdentityPolicy.kt`). Never merge BLE detections across addresses by type, name, manufacturer or UUID. Address-rotation links live only in `detection/framework/TrackerFollowingLedger.kt`, which is also the one source of "N distinct locations" for tracker rows and the Following card.
+- **BLE identity**: BLE rows merge on exact address only (`detection/framework/BleIdentityPolicy.kt`). Never merge BLE detections across addresses by type, name, manufacturer or UUID. The one exception is an unconfirmed Axon-style burst (`UnconfirmedBurstEpisodes`, `BleSignatureChecks.kt`): a rotated address with the same advert shape continues the episode's row. Address-rotation links live only in `detection/framework/TrackerFollowingLedger.kt`, which is also the one source of "N distinct locations" for tracker rows and the Following card.
 - **Own devices**: a name or SSID key must never make a device "mine" for tracking alerts; only an exact address does (`service/OwnDeviceTrackingGate.kt`). Attack detections cannot be marked.
 - **One weak indicator is not a high score**: a lone fleet-router OUI, a generic vehicle-style SSID or a bare toll brand name is recorded LOW and keeps its old score only with corroboration (`service/RogueWifiVehicleRules.kt`). Which alerts are posted quietly is decided in `service/AlertPrecisionPolicy.kt`; CRITICAL, behavioural and impact >= 1.5 detections are never quiet.
 - **Police / emergency vehicles**: an agency or vehicle-system SSID ("CALFIRE_AVL", "CITYFD_EMS", MDT, sheriff...) is `POLICE_VEHICLE` (`VehicleWifiRules.emergencyVehicleVerdict`): HIGH with a fleet-router vendor MAC or movement, MEDIUM / LOW on the name alone. A vehicle-grade router's factory SSID (Cradlepoint IBR900 / IBR1100 / IBR1700 / R1900, Sierra MP70) on its maker's MAC is also `POLICE_VEHICLE` at HIGH, described as a fleet vehicle router with the operator unknown; other fleet-router default names keep the fleet / surveillance-van path.
@@ -1092,7 +1101,7 @@ Common: `(?i)^device[_-]?name.*` (prefix match), `(?i)^(variant1|variant2)[_-]?.
 - **WiFi in deep doze**: `WifiManager.startScan()` is refused for every caller while `PowerManager.isDeviceIdleMode()` is true. That is a pause, not an error: no backoff, no watchdog restart, status `SubsystemStatus.Paused` (`service/WifiIdleScanPolicy.kt`, AOSP lines cited). Privileged installs holding `NETWORK_SETTINGS` keep scanning through `WifiScanner` (`scanner/system/WifiScannerIdleBridge.kt`); sideload cannot.
 - **Cellular baseline before first evaluation**: `CellularMonitor.processSnapshot` must not run before `loadPersistedData` has opened `baselineGate` (`service/CellularMonitorRestore.kt`); new start-up work goes in the gate's ready action. The anomaly list is rebuilt from stored detections after a restart.
 - **Cell trust** (`service/CellularMonitorTrust.kt`, `CellTrust` in `CellularMonitorRestore.kt`): the trusted-cell table is keyed by `CellTrust.key` (`id3|`: PLMN, TAC/LAC, cell ID, radio type, PCI, ARFCN; an `id2|` row is adopted once), stored in the `cellId` column of `trusted_cells`; a cell is trusted after 5 counted sightings (at most one per 10 min) and 24 h since it was first seen; look a cell up with `trustedInfoFor(snapshot)`, never by the bare cell ID. Rows under the old bare-ID key are ignored and deleted at load. A visit that raises an anomaly does not count toward trust, and the cell's sightings are not counted for `CellTrustHold.HOLD_MS` (24 h, in memory) afterwards. `persistTrustedCell` does not replace a saved row while the saved table is not loaded.
-- **Neighbour / timing-advance rules are weak signals**: `CellularNeighbourWatch` (neighbour list collapse, LTE timing advance near zero) and `CellularNeighbourhoodWatch` (place rules, timing-advance mismatch; `NeighbourhoodScoring.withWeakRules`, which never lowers a higher base) add a few points to the IMSI score and, alone or together, never lifts a report above MEDIUM (`RADIO_RULES_ALONE_MAX_SCORE`); only next to another contributing factor is the score uncapped. Stale or repeated `CellInfo` must not feed it, a handover is a settle time and never corroboration, and a trusted cell never triggers the timing-advance rule. Their factor texts must not contain "unknown", "signal spiked" or "Cell changed while" (the analysis picks its primary type by matching those words).
+- **Neighbour / timing-advance rules are weak signals**: `CellularNeighbourWatch` (neighbour list collapse, LTE timing advance near zero) and `CellularNeighbourhoodWatch` (place rules, timing-advance mismatch; `NeighbourhoodScoring.withWeakRules`, which never lowers a higher base) add a few points to the IMSI score and, alone or together, never lifts a report above MEDIUM (`RADIO_RULES_ALONE_MAX_SCORE`); only next to another contributing factor is the score uncapped. Stale or repeated `CellInfo` must not feed it, a handover is a settle time and never corroboration, and a trusted cell never triggers the timing-advance rule; the one exception is `CellularScoring.trustedCellCloneFloor` (trusted cell, user stationary: a timing-advance jump against a solid record, 10+ readings over an hour, or a neighbour collapse is stored MEDIUM, both HIGH). The cap limits what the weak rules add; it never lowers a base score earned elsewhere. Their factor texts must not contain "unknown", "signal spiked" or "Cell changed while" (the analysis picks its primary type by matching those words).
 - **Registration-aware cellular scoring**: identifier disclosures and network rejects are both judged with `RegistrationStateTracker.context()`; only HOME/ROAMING on the WWAN transport is "registered" (IWLAN and emergency-only are not). A refused SIM retrying registration is not an IMSI catcher.
 - **Long-running detectors never give up**: bounded backoff with a ceiling, and a stable access state reported once (`shannon/ShannonReconnectPolicy.kt`). Writing to `/dev/umts_dm0` needs an image that grants it (node mode 0666 and `write` for the platform app domains); without it `ShannonCapabilityDetector` (which requires read and write) reports access denied and the monitor is not started; if the check passes and the open is refused, the monitor reports it once and re-checks every 30 minutes. The state reaches the UI as `ShannonStatusReport` (`KEY_SHANNON_STATUS`) and is shown on the Service Health screen; with the feature flag off it reads "Not available on this build".
 - **Remote ID rows have four methods**: a drone's row can carry `DRONE_REMOTE_ID`, `DRONE_INTERCEPT`, `DRONE_CIRCLING` or `DRONE_FOLLOWING`. Recognise one with `DroneFlightPattern.isRemoteIdMethod(method)`, never `== DRONE_REMOTE_ID`; the DAO queries list all four names, so a new flight pattern must be added there too. The row's method and level are never lowered; the current state is in the snapshot.
@@ -1101,7 +1110,7 @@ Common: `(?i)^device[_-]?name.*` (prefix match), `(?i)^(variant1|variant2)[_-]?.
 - **Recorded drone flights**: `detection/remoteid/DroneFlightRecorder.kt` (pure, unit tested) collects each drone's positions from the tracker's one-per-second track into flights (a 5 minute gap starts a new one, at most 2,000 points, thinned beyond); `service/RemoteIdFlightRecording.kt` writes a flight every 15 s and once after its last position. Nothing is recorded in ephemeral mode, and the phone's position is never part of a flight. `DroneFlightReplay.kt` interpolates the position for the replay. A flight row that was deleted (history cleared from the UI process) is not written back (`DroneFlightRepository.save(record, firstWrite)`), and `clear(now)` / `forget(id, now)` set a cutoff so the tracker's 10 minute window cannot bring wiped or ephemeral positions back. Flights are keyed by UAS ID once the drone has one (a changed row address does not split a flight). One vertical kind per flight: height, or altitude when no height was sent (`verticalIsAltitude`), never mixed.
 - **Event-style alert wording**: `alertUser(..., alertText = AlertTextOverride(title, text))`; ignored on redacted alerts.
 - **Reading `/dev/umts_dm0`**: the node's `read()` returns 0 when no frame is queued (it waits at most 100 ms), and a Java stream reports that as end of stream. Read it with `Os.poll` + `Os.read` only (`shannon/ShannonDiagMonitor.kt`); 0 bytes means "nothing yet". The node has one receive queue shared by all openers, so another reader (the vendor DM daemon) takes frames this app then never sees; silence is the `NO_DATA` state (`ShannonNoDataWatch`), not a reconnect fault.
-- **Quiet trackers** (`DetectionSettings.quietAirTags` / `quietTiles` / `quietSmartTags`, per brand, all off by default; switches in Settings > Protection, Bluetooth LE row (`QuietTrackersSetting`); rule in `data/QuietTrackerPolicy.kt`, service gate in `service/QuietTrackerGate.kt`): only remove the alert and the History row of an ordinary `AIRTAG` / `TILE_TRACKER` / `SAMSUNG_SMARTTAG`; detection, storage, sighting history, following ledger, correlation and the automation broadcast are unchanged. Never applies to behavioural/following, HIGH or above, user-confirmed detections, or members of a correlation that counts (every correlation except a tracker-network / spatial-cluster / timing one made only of ordinary consumer trackers); these exceptions are fixed, do not make them configurable. Generic and unknown trackers are never covered. Every Apple Find My advert is classified `AIRTAG`, so that switch covers third-party Find My tags too. A "Tracker Network" / "Spatial Clustering" pattern card whose members are all ordinary trackers of quieted brands is hidden with them (`QuietTrackerPolicy.isQuietedCard`, applied in `MainFeatureFlows.buildDetectionList`; display only, never another correlation type, never without the "Show" row on screen). A list that hides rows must use `QuietTrackerPolicy.visible` and show `QuietTrackersHiddenRow`; do not hide on a screen with no "Show" control. Nearby (`MainViewModelQuietTrackers.kt`: a seen device is hidden only when no detection of its address is loud) and the Map (`MapViewModel.quietState`) hide with a "Show" row; Android Auto does not hide.
+- **Quiet trackers** (`DetectionSettings.quietAirTags` / `quietTiles` / `quietSmartTags`, per brand, all off by default; switches in Settings > Protection, Bluetooth LE row (`QuietTrackersSetting`); rule in `data/QuietTrackerPolicy.kt`, service gate in `service/QuietTrackerGate.kt`): only remove the alert and the History row of an ordinary `AIRTAG` / `TILE_TRACKER` / `SAMSUNG_SMARTTAG`; detection, storage, sighting history, following ledger, correlation and the automation broadcast are unchanged. Never applies to behavioural/following, HIGH or above, user-confirmed detections, or members of a correlation that counts (every correlation except a tracker-network / spatial-cluster / timing one made only of ordinary consumer trackers); these exceptions are fixed, do not make them configurable. Generic and unknown trackers are never covered. The AirTag switch covers the whole Find My family (`AIRTAG` and `APPLE_FIND_MY_DEVICE`: AirPods, third-party Find My tags, offline Apple devices) by definition (`quietedTrackerTypes`). A "Tracker Network" / "Spatial Clustering" pattern card whose members are all ordinary trackers of quieted brands is hidden with them (`QuietTrackerPolicy.isQuietedCard`, applied in `MainFeatureFlows.buildDetectionList`; display only, never another correlation type, never without the "Show" row on screen). A list that hides rows must use `QuietTrackerPolicy.visible` and show `QuietTrackersHiddenRow`; do not hide on a screen with no "Show" control. Nearby (`MainViewModelQuietTrackers.kt`: a seen device is hidden only when no detection of its address is loud) and the Map (`MapViewModel.quietState`) hide with a "Show" row; Android Auto does not hide.
 - **Detection accuracy**: False positives are annoying but false negatives can be dangerous. Err on the side of detection. Never reduce thresholds without documented justification and confirmation that real threats won't be masked. A change that lowers a level, raises a threshold or suppresses a report carries a `Detection-lowering ... justification:` comment at the change (see `WifiFollowingScorer.kt`, `GnssSignalLossClassifier.kt`).
 - **GNSS network-position cross-check is passive only**: `GnssNetworkFixSource` (`monitoring/GnssAuxSources.kt`) listens on `PASSIVE_PROVIDER` and keeps network-provider fixes other apps caused; never request network location or call `getLastKnownLocation` for it (that would make the phone ask a location service).
 - **Tests exercise production code**: detector rules live in pure objects (`detection/gnss/`, `CellularScoring`, `WifiDisconnectRules`, `UltrasonicFrameAnalysis`, ...) and tests call them or the real monitor; do not test a re-implementation of a rule, and do not keep a handler or scanner alive only for tests.

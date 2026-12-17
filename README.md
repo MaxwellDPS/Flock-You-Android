@@ -29,7 +29,7 @@ Flock-You detects surveillance equipment, trackers and IMSI catchers around you:
 
 ## What it detects
 
-75 device types across seven sensors, matched by 130+ WiFi and Bluetooth name patterns, MAC OUI, service-UUID and company-ID tables, plus behavioural checks.
+77 device types across seven sensors, matched by 130+ WiFi and Bluetooth name patterns, MAC OUI, service-UUID and company-ID tables, plus behavioural checks.
 
 | Sensor | Detects | How |
 |--------|---------|-----|
@@ -38,8 +38,8 @@ Flock-You detects surveillance equipment, trackers and IMSI catchers around you:
 | **Cellular** | IMSI catchers / cell-site simulators | 2G downgrade (cipher unknown without modem access), unknown or test-network cells (001-01 is always CRITICAL), cell change while stationary, rapid switching, LAC/TAC and signal anomalies, cells and timing advance that do not fit the place; per SIM |
 | **GNSS** | GPS spoofing and jamming | C/N0 flatness against elevation, per-band AGC, position jumps, clock, geometry, passive network-position, raw-measurement, dual-band and barometer cross-checks; off by default (urban false positives) |
 | **Ultrasonic** | Near-ultrasonic beacons and carriers, including ones that follow you; microphone jammers | Frame-by-frame analysis of the 17.5–22 kHz band, described by measured traits (no vendor names); needs the microphone and your consent |
-| **Satellite / NTN** | Unexpected satellite links (T-Mobile Starlink, Skylo) | Satellite while terrestrial is available, unknown network name, rapid switching, NR-ARFCN outside NTN bands, forced onto satellite (cellular anomaly or jamming around the attach) |
-| **RF** (Flipper Zero; WiFi-scan inferences on the phone) | Jammers, drones, sub-GHz devices that follow you | Flipper sub-GHz scans (300–925 MHz): held carriers, raised noise floor, decoded-device identity; on the phone, inferences from WiFi scans (no spectrum); off by default |
+| **Satellite / NTN** | Unexpected satellite links (T-Mobile Starlink, Skylo) | Satellite while terrestrial is available, unknown network name, rapid switching, NR-ARFCN outside NTN bands, forced onto satellite (interference-type cellular finding, jamming, abrupt terrestrial loss, recent trusted cells: 1 sign LOW ... 3-4 CRITICAL) |
+| **RF** (Flipper Zero; WiFi-scan inferences on the phone) | Jammers, drones, sub-GHz devices that follow you | Flipper sub-GHz scans (300–925 MHz): held carriers, raised noise floor, replayed codes, decoded-device identity (follow their own toggles); on the phone, inferences from WiFi scans (no spectrum; off by default) |
 
 Each detection gets a threat level and a 0–100 score: **CRITICAL** 90–100, **HIGH** 70–89, **MEDIUM** 50–69, **LOW** 30–49, **INFO** 0–29. See [Threat Scoring](docs/detections/THREAT_SCORING_FRAMEWORK.md).
 

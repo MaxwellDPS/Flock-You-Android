@@ -758,6 +758,7 @@ Device types by category. The complete list is the `DeviceType` enum in `data/mo
 | Device Type | Display Name | Description |
 |-------------|--------------|-------------|
 | `AIRTAG` | Apple AirTag | Apple's Bluetooth tracker |
+| `APPLE_FIND_MY_DEVICE` | Apple Find My Network Device | Find My device that is not an AirTag: AirPods, third-party Find My tag, offline iPhone / iPad / Mac / Watch |
 | `TILE_TRACKER` | Tile Tracker | Tile brand Bluetooth tracker |
 | `SAMSUNG_SMARTTAG` | Samsung SmartTag | Samsung Galaxy SmartTag tracker |
 | `GENERIC_BLE_TRACKER` | BLE Tracker | Unknown Bluetooth tracker |

@@ -100,7 +100,7 @@ The system implements multiple detection methods, each targeting different aspec
 
 ### Implementation Status: What Runs on the Device
 
-GNSS detection is **disabled by default** (`enableGnssDetection = false` in `data/DetectionSettings.kt`); only the PARANOID preset (all `GnssPattern`s, including Multipath) or the GNSS master toggle turns it on. ESSENTIAL selects only the Spoofing and Jamming patterns but leaves GNSS detection off.
+GNSS detection is **disabled by default** (`enableGnssDetection = false` in `data/DetectionSettings.kt`); only the PARANOID preset (all `GnssPattern`s, including Multipath) or the GNSS master toggle turns it on. ESSENTIAL selects only the Spoofing and Jamming patterns but leaves GNSS detection off. While on, the monitor keeps the GPS receiver running (a fix every few seconds), which uses noticeably more battery; the settings text says so. Clear history and every purge path clear the monitor's in-memory state (`ScanningService.clearGnssMemory`).
 
 All paths below are relative to `app/src/main/java/com/flockyou/`. The registry entry `GnssRegistryHandler` (`detection/handler/RegistryHandlerAdapters.kt`) only declares the device types and methods GNSS covers; detection runs in `monitoring/GnssSatelliteMonitor.kt` (lifecycle, receiver callbacks, `applyThresholds`, `anomalyToDetection`) and its split files:
 
@@ -126,7 +126,7 @@ The monitor reports these anomalies. Jamming-type anomalies (`JAMMING_DETECTED`,
 | `CLOCK_ANOMALY` | Clock Anomaly | GNSS time steps against the phone's clock, or receiver clock bias steps (see 2.5) | HIGH or MEDIUM |
 | `CONSTELLATION_DROPOUT` | Constellation Cross-Check | One constellation disappears while another carries on (see 2.4) | MEDIUM; HIGH if receiver gain fell |
 | `POSITION_JUMP` | Position Jump | Teleport, impossible speed step, or moving while the accelerometer says still (see 2.9) | HIGH (teleport) or MEDIUM |
-| `POSITION_MISMATCH` | Network Position Cross-Check | GNSS keeps disagreeing with the network-derived position (see 2.10) | HIGH if they agreed earlier in the session, else MEDIUM |
+| `POSITION_MISMATCH` | Network Position Cross-Check | GNSS keeps disagreeing with the network-derived position (see 2.10) | HIGH if they agreed within the last 10 minutes at this place, else MEDIUM |
 | `MEASUREMENT_INCONSISTENCY` | Raw Measurement Consistency | Doppler common mode or code/carrier mismatch (see 2.11) | LOW; MEDIUM when both |
 | `DUAL_BAND_MISMATCH` | Dual-Frequency Check | Second band missing or band gap shift (see 2.12) | LOW |
 | `ALTITUDE_MISMATCH` | Barometer Altitude Check | GNSS altitude moved and the barometer did not (see 2.13) | LOW |
@@ -239,7 +239,11 @@ const val MIN_MEAN_CN0_DBHZ = 25.0           // below this, uniform = attenuatio
 // - FLAT/NEAR_FLAT with mean C/N0 < 25 dB-Hz = WEAK_UNIFORM (indoor attenuation, not evidence)
 // - fewer than 6 signals or span < 30 degrees = NOT_ASSESSABLE
 // Groups: each frequency band pooled, and each constellation within a band; the worst wins.
+// A per-constellation FLAT counts as FLAT only when most assessable groups (strictly more than
+// half, at least 2) are FLAT, or the group alone has 10+ satellites; otherwise it is NEAR_FLAT.
 ```
+
+A single transmitter flattens every signal it produces, while a scrambled sky under a roof comes out flat in a small group now and then. FLAT therefore needs the whole sky of a band, most constellation groups, or a group of 10 or more satellites, and the report needs an unbroken run of frames (6 consecutive frames, about 6 s; a frame that is analysed and not flat starts the count again, a gap with no frames does not; `GnssReportGate.SUSTAINED_TYPES`). A spoofer of one constellation with fewer than ten of its satellites in view next to real signals is no longer reported by flatness alone; its position, clock and raw-measurement effects can still carry it to a report.
 
 **Normal vs Suspicious:**
 | C/N0 standard deviation (with >= 30 degrees of elevation span) | Assessment |
@@ -282,7 +286,7 @@ const val BELOW_HORIZON_MIN_CN0 = 30.0               // dB-Hz
 
 True jamming prevents satellite acquisition entirely.
 
-`GnssSignalTimeline` (`detection/gnss/`) keeps time-stamped frames and compares a baseline (median of the frames 60 s to 8 s ago) with the recent 5 s. Signal strength is the mean C/N0 of the strongest four tracked satellites, because weak satellites drop out first and would raise a plain mean.
+`GnssSignalTimeline` (`detection/gnss/`) keeps time-stamped frames and compares a baseline (median of the frames 60 s to 8 s ago) with the median of the recent 5 s (median to median, so a true 10 dB collapse measures 10 dB; the best recent frame read 9-9.5 dB and missed it at the default threshold). Signal strength is the mean C/N0 of the strongest four tracked satellites, because weak satellites drop out first and would raise a plain mean. Frames taken while the receiver gain is depressed never enter the baseline, and the baseline in force when the gain fell is held until it recovers, so a jammer that ramps up slowly is not learnt as normal.
 
 ```kotlin
 // From GnssSignalTimeline.assessChange (drop threshold = jammingMinSignalDropDb, default 10 dB)
@@ -297,11 +301,17 @@ True jamming prevents satellite acquisition entirely.
 | Evidence | Total loss | Partial collapse |
 |----------|-----------|------------------|
 | Receiver gain (AGC) fell >= 5 dB below its baseline in some band (`AGC_JAMMING_DROP_DB`) | `JAMMING_DETECTED` CRITICAL | `JAMMING_DETECTED` HIGH |
-| Responsive AGC fell < 2 dB or rose (`AGC_COUNTER_MAX_DROP_DB`): obstruction | `SUDDEN_SIGNAL_LOSS` LOW | not reported |
+| AGC fell >= 5 dB and C/N0 fell >= 5 dB (`AGC_CORROBORATED_MIN_DROP_DB`) but less than the collapse threshold | - | `JAMMING_DETECTED` MEDIUM (the two agree that in-band power rose) |
+| Responsive AGC fell < 2 dB or rose (`AGC_COUNTER_MAX_DROP_DB`): obstruction | `SUDDEN_SIGNAL_LOSS` LOW | `SUDDEN_SIGNAL_LOSS` LOW |
 | Device stationary at onset, loss lasted >= 20 s (`STATIONARY_CONFIRM_MS`) | `JAMMING_DETECTED` HIGH | `JAMMING_DETECTED` MEDIUM (no duration needed) |
-| None of the above | `JAMMING_DETECTED` MEDIUM, worded as possibly environmental | `SUDDEN_SIGNAL_LOSS` LOW |
+| Device stationary at onset, shorter | `JAMMING_DETECTED` MEDIUM | (as above) |
+| None of the above | `SUDDEN_SIGNAL_LOSS` MEDIUM, worded as possibly environmental | `SUDDEN_SIGNAL_LOSS` LOW |
 
-"Stationary at onset" means the median GNSS speed in the 45 s before the onset was below 0.5 m/s, or, without speed, the accelerometer had been still for 15 s. Duration alone no longer raises the level; after 3 minutes (`STRUCTURE_ENTRY_WINDOW_MS`) only the wording changes.
+A loss without interference evidence is stored as a signal loss (`GNSS_SIGNAL_LOSS`), not jamming: the cross-detector jamming rule counts `GNSS_JAMMING` as a jammed band and a signal loss as supporting evidence only.
+
+"Stationary at onset" means the last 3 fixes with a speed in the 12 s before the onset (at least 2) were all below 0.5 m/s, or, without them, the accelerometer had been still for 15 s before the onset (`stationaryAtOnset`). The accelerometer vetoes it: while it delivers data and shows the device moving at any point after the onset (not at rest, or at rest only since after the onset), the device is not stationary (`movedDuringLoss`), so a phone carried into a building is not graded HIGH. Duration alone no longer raises the level; after 3 minutes (`STRUCTURE_ENTRY_WINDOW_MS`) only the wording changes.
+
+**One row per episode** (`service/GnssEpisodeRowPolicy.kt`): every report of one interference episode carries the row key of its first report, so an escalation (MEDIUM, then HIGH; or a signal loss later graded as jamming) raises that row instead of storing a second one. Level and score only go up; HIGH and above alert.
 
 AGC (`GnssAgcTracker`) is tracked per constellation and band - L1, E6, L2, E5b, L5, by carrier frequency - because levels differ between front ends. A band's baseline is a plain mean of its first 5 samples, then a slow average (2% weight per sample), and it only follows the level while a fix is held and no loss is in progress, so a jammer cannot drag it down. Samples older than 10 s are ignored, and a band whose level has never moved by 0.5 dB is not accepted as counter-evidence. Before API 33 AGC only arrives with tracked signals, so on devices that report AGC an episode is held back (graded but not reported) until every fresh sample postdates the onset, unless a 5 dB drop has already been seen. Many devices do not report AGC; on those the level cannot exceed HIGH.
 
@@ -336,7 +346,9 @@ const val MAX_SAMPLE_GAP_MS = 10_000L
 //    off by more than jumpThresholdNs + 500 ns per elapsed second = a step.
 //    Gaps over 10 s or a changed hardware discontinuity count restart the estimate.
 // B. GNSS time step: GNSS time minus elapsedRealtime changing by more than 250 ms
-//    between two samples taken while a fix is held.
+//    between two samples taken while a fix is held. Uses the receiver's own timestamp
+//    (GnssClock.elapsedRealtimeNanos, API 29+); without it check B is skipped, because the
+//    callback's arrival time can be delayed by more than 250 ms.
 ```
 
 Reporting (`processClockSample` in `GnssSatelliteMonitorMeasurements.kt`): a GNSS time step is HIGH; three bias steps within a minute are HIGH; a single bias step of at least `maxClockDriftNs` (1 ms by default) is MEDIUM. A smaller single step is not reported by itself but counts as spoofing evidence for a minute (+20, or +40 for a GNSS time step). Neither check can see a spoofer synchronised to true GNSS time well under these thresholds.
@@ -467,7 +479,7 @@ const val MAX_GNSS_ACCURACY_M = 200.0         // worse GNSS fixes are not compar
 // SUSTAINED = 3 consecutive divergent comparisons over >= 60 s
 ```
 
-Sustained disagreement is reported as `POSITION_MISMATCH`: HIGH when the two positions agreed earlier in the session, MEDIUM when they never did (a relocated Wi-Fi access point is reported at its old place, from the first comparison). Score weights: sustained after agreement +60, sustained +40, a single divergent comparison +15.
+Sustained disagreement is reported as `POSITION_MISMATCH`: HIGH when the two positions agreed shortly before at this place (at most 10 minutes before the divergence began, `AGREEMENT_MAX_AGE_MS`, with the agreed position within 1 km of the current GNSS or network position, `AGREEMENT_MAX_DISTANCE_M`), MEDIUM otherwise (a relocated Wi-Fi access point is reported at its old place, from the first comparison). Score weights: sustained after agreement +60, sustained +40, a single divergent comparison +15.
 
 ### 2.11 Raw Measurement Consistency
 
@@ -782,7 +794,7 @@ The system calculates a spoofing score from 0 to 100 (`GnssSpoofingScorer`). It 
 | Fix held, no tracked satellite has ephemeris | +10 |
 | Missing expected constellations (Constellation Cross-Check) | +10 |
 | Fixes from a mock location provider | +10 |
-| Network position: sustained disagreement after agreeing earlier | +60 |
+| Network position: sustained disagreement after agreeing recently at this place | +60 |
 | Network position: sustained disagreement | +40 |
 | Network position: one divergent comparison | +15 |
 | Doppler common mode | +25 |
@@ -792,6 +804,8 @@ The system calculates a spoofing score from 0 to 100 (`GnssSpoofingScorer`). It 
 | Altitude mismatch with barometer | +15 |
 
 Each factor only counts while its pattern is enabled. Uniformly weak signals (WEAK_UNIFORM, mean below 25 dB-Hz) add nothing.
+
+**Weak indicators are capped** at 50 together (`WEAK_INDICATORS_MAX`, MEDIUM, below HIGH): near-flat strength, the AGC drop with a healthy fix, no ephemeris, missing constellations, mock provider, a single divergent network comparison, Doppler common mode, code/carrier mismatch, second band missing, band gap shift and the altitude mismatch. Under a roof or in a car several of them occur together for ordinary reasons. Strong indicators (flat sky, low-elevation strong signals, signals over 55 dB-Hz, position jump, clock or GNSS time step, sustained network disagreement) are added in full on top. Flat plus a second indicator of weight 20 or more reaches CRITICAL; flat plus only a 10-15 point indicator stays HIGH.
 
 **Reducing Factors (Strong fix evidence against spoofing):**
 
@@ -812,7 +826,7 @@ There is no separate jamming score; jamming is graded by `GnssSignalLossClassifi
 | `JAMMING_DETECTED` CRITICAL | 95% |
 | `JAMMING_DETECTED` HIGH | 75% |
 | `JAMMING_DETECTED` MEDIUM | 50% |
-| `SUDDEN_SIGNAL_LOSS` | 15% |
+| `SUDDEN_SIGNAL_LOSS` (any level) | 15% |
 | No episode, or a collapse not reported | 0% |
 
 ### 5.3 Severity Level Mapping
@@ -970,7 +984,7 @@ flowchart TB
 
 1. **Check the grading evidence in the details:**
    - Receiver gain fell = interference (CRITICAL/HIGH)
-   - Receiver gain did not fall = obstruction (reported as signal loss, LOW)
+   - Receiver gain did not fall = obstruction (reported as signal loss, LOW); no gain data and no stillness = signal loss, MEDIUM
    - Gain not available = the app cannot tell blocking from jamming by gain
 
 2. **Confirm environment is suitable for GNSS:**

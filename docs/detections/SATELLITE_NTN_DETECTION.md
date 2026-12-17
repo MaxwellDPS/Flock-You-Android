@@ -2,7 +2,7 @@
 
 **Document Version:** 1.1
 **Last Updated:** January 2026
-**Implementation Reference:** `monitoring/SatelliteMonitor.kt` (+ `SatelliteDetermination.kt`, `SatelliteExpectation.kt`, `SatelliteTransportWatcher.kt`, `ForcedSatelliteCorrelation.kt`, `SatelliteMonitorConnection.kt`, `SatelliteMonitorManager.kt`, `SatelliteManagerBridge.kt`, `SatelliteAnomalyKeys.kt`), `monitoring/SatelliteNameMatcher.kt`, `service/SatelliteForcedEvidence.kt`, `detection/handler/SatelliteDetectionHandler.kt`
+**Implementation Reference:** `monitoring/SatelliteMonitor.kt` (+ `SatelliteTracker.kt`, `SatelliteDetermination.kt`, `SatelliteExpectation.kt`, `SatelliteTransportWatcher.kt`, `ForcedSatelliteCorrelation.kt`, `SatelliteMonitorConnection.kt`, `SatelliteMonitorManager.kt`, `SatelliteManagerBridge.kt`, `SatelliteAnomalyKeys.kt`), `monitoring/SatelliteNameMatcher.kt`, `service/SatelliteForcedEvidence.kt`, `detection/handler/SatelliteDetectionHandler.kt`
 
 ---
 
@@ -540,13 +540,13 @@ Iridium is unique as the only satellite network providing true global coverage, 
 
 ### Implementation Status: What Runs on the Device
 
-`SatelliteMonitor` runs one evaluation loop (`startEvaluationLoop` / `evaluate()`) over every active subscription. The interval is the satellite scan interval setting (`satelliteScanIntervalSeconds`, default 5 s, clamped to 5-60 s). Telephony callbacks (API 31+), SatelliteManager modem / enabled-state changes and satellite-transport changes only wake the loop early, at most once per second; evaluations are serialized by a mutex. While a subscription is not on satellite, every evaluation adds its terrestrial signal to that subscription's baseline (`TerrestrialBaseline`).
+`SatelliteMonitor` runs one evaluation loop (`startEvaluationLoop` / `evaluate()`) over every active subscription; the evaluation itself is `monitoring/SatelliteTracker.kt` (pure, no Android types). Every satellite-attached subscription is evaluated on its own: two SIMs on satellite at once are two connections, each with its own anomalies. Device-level signals (modem link, satellite transport, satellite radio on) say nothing about which subscription they belong to and go with the primary subscription, whose state is the one published. The interval is the satellite scan interval setting (`satelliteScanIntervalSeconds`, default 5 s, clamped to 5-60 s). Telephony callbacks (API 31+), SatelliteManager modem / enabled-state changes and satellite-transport changes only wake the loop early, at most once per second; evaluations are serialized by a mutex. While a subscription is not on satellite, every evaluation adds its terrestrial signal to that subscription's baseline (`TerrestrialBaseline`).
 
 How a satellite connection is recognised (`SatelliteClassification` in `SatelliteAnomalyKeys.kt`, state machine `SatelliteDetermination` in `SatelliteDetermination.kt`):
 
 - Known Starlink / Skylo names always count. Generic tokens (`SAT`, `SATELLITE`, `NTN`, `D2D`) count unless the platform explicitly reports the registration as terrestrial. An explicit NTN registration flag counts even with an ordinary operator name. Names are matched token by token (`SatelliteNameMatcher`), not by substring, so "INDOSAT" or "COMCAST" do not match `SAT` / `AST`.
 - Platform signals are authoritative while live: a SatelliteManager modem link (system / OEM builds), the satellite radio switched on (public enabled-state listener, Android 16+, used only where no modem-state callback exists), and a network with `TRANSPORT_SATELLITE` (`SatelliteTransportWatcher`, Android 15+, `ACCESS_NETWORK_STATE` only; it sees a link only while a data network exists on it, so Satellite SOS datagram sessions are invisible to it).
-- The evidence set is `REGISTRATION_FLAG`, `MODEM_STATE`, `NETWORK_TRANSPORT`, `SESSION_ENABLED` and `NETWORK_NAME`. The connection is **platform-confirmed** when any evidence other than the name is present.
+- The evidence set is `REGISTRATION_FLAG`, `MODEM_STATE`, `NETWORK_TRANSPORT`, `SESSION_ENABLED` and `NETWORK_NAME`. The connection is **platform-confirmed** when any evidence other than the name is present. Only the subscription's own NTN registration flag (or no name being relied on) confirms the *network* (`networkConfirmed`): device-level evidence says a satellite link exists somewhere on the phone, not that this named network is it, so it does not suppress `UNKNOWN_SATELLITE_NETWORK` or the band check.
 - NR-ARFCN is never used to decide that a connection is satellite, because every NTN band overlaps a terrestrial band.
 
 The state machine reports `UNCHANGED`, `CONNECTED`, `UPDATED` or `DISCONNECTED`. Connection anomalies fire only on `CONNECTED`; the band check runs once per NR-ARFCN per connection, and the forced-to-satellite check repeats for a short while after the attach.
@@ -558,14 +558,14 @@ The anomalies that `SatelliteMonitor` raises:
 | `SATELLITE_SWITCHOVER` | INFO | Every new satellite connection. Informational only; `SatelliteDetectionHandler` does not store it. |
 | `UNEXPECTED_SATELLITE_CONNECTION` | MEDIUM (LOW on an expected service) | The subscription's last terrestrial sample better than -100 dBm is younger than 5,000 ms plus one evaluation interval. |
 | `SATELLITE_IN_COVERED_AREA` | MEDIUM | As above, and coverage was steadily strong: at least 4 samples in the 2 minutes before the switch, all at least 10 dB above the usable level (-90 dBm by default). |
-| `UNKNOWN_SATELLITE_NETWORK` | HIGH, or MEDIUM on the SIM's own carrier | Provider cannot be identified, the network name is not blank, and the session is not platform-confirmed. |
+| `UNKNOWN_SATELLITE_NETWORK` | HIGH, or MEDIUM on the SIM's own carrier | Provider cannot be identified, the network name is not blank, and the network is not confirmed by its own registration flag. |
 | `RAPID_SATELLITE_SWITCHING` | MEDIUM | 3 or more satellite connections (this one included) in the last 60 seconds. |
 | `NRARFCN_NTN_BAND_INVALID` | MEDIUM | A name-only link, not a direct-to-cell provider, whose registered NR cell's NR-ARFCN is outside the NTN ranges. |
 | `FORCED_TO_SATELLITE` | LOW, MEDIUM, HIGH or CRITICAL | Other detectors' evidence that terrestrial service was disrupted at the attach (see Forced Downgrade Attack Detection). |
 
 The -100 dBm, 5,000 ms, 3 and 60 s values are the defaults of the threshold sliders (`SatelliteThresholds`), applied in the monitor by `SatelliteMonitor.applyThresholds` via `ThresholdMapping.satellite`. The handler has no second threshold filter.
 
-**Expected service.** Detection settings > Satellite has a "my carrier or phone has satellite service" choice (`DetectionSettings.satelliteServiceExpected`; null until the user chooses, then the phone's `android.hardware.telephony.satellite` feature decides). A link is the user's expected service (`SatelliteExpectation.linkExpected`) only when that is true, the phone is not on 2G, and the link is platform-confirmed or on the SIM's own carrier. On an expected link, `UNEXPECTED_SATELLITE_CONNECTION` is raised at LOW instead of MEDIUM and the MEDIUM "your carrier's name, not confirmed by Android" form of `UNKNOWN_SATELLITE_NETWORK` is not raised. Nothing else changes.
+**Expected service.** Detection settings > Satellite has a "my carrier or phone has satellite service" choice (`DetectionSettings.satelliteServiceExpected`; null until the user chooses, then the phone's `android.hardware.telephony.satellite` feature decides). A link is the user's expected service (`SatelliteExpectation.linkExpected`) only when that is true, the phone is not on 2G or an unknown radio type, and the network itself is confirmed by Android (its registration flag, or a session known only from device-level signals with no network name relied on) or is the SIM's own carrier. On an expected link, `UNEXPECTED_SATELLITE_CONNECTION` is raised at LOW instead of MEDIUM and the MEDIUM "your carrier's name, not confirmed by Android" form of `UNKNOWN_SATELLITE_NETWORK` is not raised. Nothing else changes.
 
 **Pattern toggles** (`SatellitePattern`): `UNEXPECTED_SATELLITE`, `UNKNOWN_SATELLITE_NETWORK`, `SATELLITE_IN_COVERAGE`, `RAPID_SATELLITE_SWITCHING`, `NTN_BAND_MISMATCH`, `FORCED_TO_SATELLITE`. The ESSENTIAL protection preset enables all of them except `RAPID_SATELLITE_SWITCHING` (`data/ProtectionPreset.kt`). A stored, unmodified ESSENTIAL selection from an older version (the removed `FORCED_HANDOFF` and `DOWNGRADE_TO_SATELLITE`) is updated once (`migrateEssentialSatellitePatterns` in `data/DetectionSettings.kt`).
 
@@ -586,7 +586,7 @@ flowchart TD
     B --> |Yes| D{Steady strong coverage for 2 min?}
     D --> |Yes| D1[SATELLITE_IN_COVERED_AREA: MEDIUM]
 
-    A --> E{Provider known or platform-confirmed?}
+    A --> E{Provider known or network confirmed?}
     E --> |No, SIM's own carrier, not 2G| E1{Expected service?}
     E1 --> |No| E2[UNKNOWN_SATELLITE_NETWORK: MEDIUM]
     E --> |No, other network| E3[UNKNOWN_SATELLITE_NETWORK: HIGH]
@@ -594,10 +594,10 @@ flowchart TD
     A --> F{Connections in rapid-switching window >= 3?}
     F --> |Yes| F1[RAPID_SATELLITE_SWITCHING: MEDIUM]
 
-    A --> G{Cellular anomaly / jamming / trusted cells nearby?}
+    A --> G{Interference-type cellular finding / jamming / abrupt loss / recent trusted cells?}
     G --> |1 sign| G1[FORCED_TO_SATELLITE: LOW, MEDIUM if jamming]
     G --> |2 signs| G2[FORCED_TO_SATELLITE: HIGH]
-    G --> |3 signs| G3[FORCED_TO_SATELLITE: CRITICAL]
+    G --> |3-4 signs| G3[FORCED_TO_SATELLITE: CRITICAL]
 
     style E3 fill:#c53030,color:#fff
     style G2 fill:#c53030,color:#fff
@@ -685,21 +685,24 @@ sequenceDiagram
 
 **`SATELLITE_IN_COVERED_AREA`:** the switch came out of steady, strong terrestrial coverage: every sample in the 2 minutes before the newest one is at least 10 dB above the usable level, there are at least 4, and the newest is the last usable sample and inside the unexpected-connection window. A phone walking out of coverage shows falling samples and does not qualify.
 
-**`FORCED_TO_SATELLITE` (`ForcedSatelliteCorrelation`, inputs from `service/SatelliteForcedEvidence.kt`):** three independent signs, each from another detector's stored data on this device:
+**`FORCED_TO_SATELLITE` (`ForcedSatelliteCorrelation`, inputs from `service/SatelliteForcedEvidence.kt`):** four signs, three from other detectors' stored data on this device and one from this monitor's own terrestrial record:
 
 | Sign | Counts when |
 |------|-------------|
-| (a) Cellular anomaly | Any `CELLULAR` detection that is not jamming, seen within 5 minutes before the attach |
+| (a) Interference-type cellular finding | A `CELLULAR` detection whose kind means terrestrial service was interfered with (2G downgrade, SDM forced 2G, neighbour collapse, suspicious network ID, registration reject, cell barring) above INFO, or any cellular finding at HIGH or above; first seen within 5 minutes before the attach and no later than the last poll that still saw this subscription off satellite. Rows the user marked false positive do not count. Plain cell changes or signal steps (what a drive out of coverage produces) do not count |
 | (b) Jamming | A `GNSS_JAMMING` / `RF_JAMMER` detection (or `GNSS_JAMMER` / `RF_JAMMER` device type) from 5 minutes before to 2 minutes after the attach |
-| (c) Trusted cells nearby | Trusted terrestrial cells of the cellular detector recorded within 500 m of the current position; cells with a satellite name and cells seen at or after the attach do not count |
+| (c) Abrupt terrestrial loss | The subscription's last usable signal was at a good level (8 dB above the usable level) and the very next reading had no usable signal or was 15 dB or more weaker; a gradual fade does not count |
+| (d) Terrestrial service working here recently | Trusted terrestrial cells of the cellular detector within 500 m of the current position that it saw within 5 minutes before the attach; having been here before is not enough. Cells with a satellite name and cells seen at or after the attach do not count |
 
 Test-mode detections are left out.
 
 **Severity Levels:**
-- **CRITICAL**: 3 signs
+- **CRITICAL**: 3 or 4 signs
 - **HIGH**: 2 signs
 - **MEDIUM**: 1 sign, and it is jamming
-- **LOW**: 1 sign (cellular anomaly or trusted cells)
+- **LOW**: any other single sign (an abrupt loss alone stays LOW: a tunnel, a lift or a tower going down look the same)
+
+An ordinary drive out of coverage fades gradually and produces no interference-type cellular finding and no jamming, so at most (d) holds: LOW.
 
 The check runs at the attach and on later evaluations until the 2-minute jamming grace period plus one interval has passed, and is raised again only when the number of signs grows. When the pattern (or satellite detection) is off, no evidence is read.
 
@@ -712,7 +715,7 @@ The check runs at the attach and on later evaluations until the 2-minute jamming
 
 Validates satellite network identifiers against known providers.
 
-Provider identification is token-based (`SatelliteNameMatcher.detectProvider`): Starlink (`STARLINK`, `SPACEX`, `T-SAT`, `TSAT`, `T-SATELLITE`, `TMO SAT`), Skylo (`SKYLO`, `SATELLITE SOS`), Globalstar, AST SpaceMobile (`AST`, `SPACEMOBILE`, or PLMN 310410), Lynk, Iridium, Inmarsat. The anomaly is raised only when the provider is unknown, the network name is not blank, and the session is not platform-confirmed. MCC/MNC, frequency and coverage are not validated at this step.
+Provider identification is token-based (`SatelliteNameMatcher.detectProvider`): Starlink (`STARLINK`, `SPACEX`, `T-SAT`, `TSAT`, `T-SATELLITE`, `TMO SAT`), Skylo (`SKYLO`, `SATELLITE SOS`), Globalstar, AST SpaceMobile (`AST`, `SPACEMOBILE`, or PLMN 310410), Lynk, Iridium, Inmarsat. The anomaly is raised only when the provider is unknown, the network name is not blank, and the network is not confirmed by its own registration flag (device-level evidence does not vouch for a named network). MCC/MNC, frequency and coverage are not validated at this step.
 
 #### Provider Validation Flowchart
 
@@ -723,7 +726,7 @@ flowchart TD
     B --> C{Known Provider?}
 
     C --> |Yes| K[No unknown-network anomaly]
-    C --> |No| D{Name blank or platform-confirmed?}
+    C --> |No| D{Name blank or network confirmed?}
 
     D --> |Yes| K
     D --> |No| E{Registered on 2G?}
@@ -768,7 +771,7 @@ While a satellite connection is active, the monitor reads the NR-ARFCN of the re
 | 434000-440000 | S-band (n256) |
 | 496700-500000 | S-band (n254) |
 
-An ARFCN outside all three is reported (once per ARFCN per connection) only for a link that is satellite by name alone: not platform-confirmed, not T-Mobile Starlink, and not a direct-to-cell provider (Starlink, AST SpaceMobile, Lynk), whose satellites use the carrier's terrestrial spectrum (`SatelliteClassification.shouldReportTerrestrialBand`). Connections with no NR cell (for example NB-IoT NTN) are not checked.
+An ARFCN outside all three is reported (once per ARFCN per connection) only for a link whose network is not confirmed by its own registration flag, not T-Mobile Starlink, and not a direct-to-cell provider (Starlink, AST SpaceMobile, Lynk), whose satellites use the carrier's terrestrial spectrum (`SatelliteClassification.shouldReportTerrestrialBand`). Connections with no NR cell (for example NB-IoT NTN) are not checked.
 
 **3GPP NTN Frequency Bands (TS 38.101-5, TS 36.102):**
 
@@ -824,7 +827,7 @@ The anomaly fires on a new connection when the connection events inside the rapi
 
 ### Threat Level and Device Type
 
-The threat level is the higher of the severity-derived level (CRITICAL/HIGH/MEDIUM/LOW/INFO map one to one) and the level of the score above. INFO anomalies (`SATELLITE_SWITCHOVER`) are not stored; LOW ones are.
+The threat level is the higher of the severity-derived level (CRITICAL/HIGH/MEDIUM/LOW/INFO map one to one) and the level of the score above. INFO anomalies (`SATELLITE_SWITCHOVER`) are not stored; LOW ones are. Each stored row is keyed by anomaly type and connection episode in `macAddress` (`satellite:<TYPE>:<episode>`, a "Source key", not an address): two anomaly types of one connection are two rows, the same type re-raised in one connection (a forced finding gaining signs, a second NR-ARFCN) updates its row, and a new connection is a new row. The network name is kept in the raw data, not in `ssid` (which the store matches by name with no time window and shares with WiFi).
 
 A detection is classified as `DeviceType.SATELLITE_NTN` (impact factor 1.0) unless it is an `UNKNOWN_SATELLITE_NETWORK` that is not on the SIM's own carrier and whose NR cell is on a terrestrial frequency (a terrestrial transmitter calling itself a satellite). That one is classified as `DeviceType.STINGRAY_IMSI` (impact factor 2.0) and the severity-derived level is raised one step. `NRARFCN_NTN_BAND_INVALID` on its own stays `SATELLITE_NTN`.
 

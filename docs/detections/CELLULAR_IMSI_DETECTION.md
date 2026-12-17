@@ -293,14 +293,17 @@ internal val SUSPICIOUS_MCC_MNC = setOf(
     "000-00", "000-01",
     // Additional test codes
     "002-01", "002-02",
-    // International codes that shouldn't appear as primary
-    "901-01", "901-18"
+    // MCC 901 is NOT here: see below
 )
 ```
 
-**Why this is critical:** These are test, reserved or invalid codes, or (901-xx) shared international codes that a public terrestrial serving cell should not carry. Seeing one is a strong indicator of surveillance equipment or a misconfigured test system.
+**Why this is critical:** These are test, reserved or invalid codes that a public terrestrial serving cell should not carry. Seeing one is a strong indicator of surveillance equipment or a misconfigured test system.
 
 **Always CRITICAL.** The IMSI score has no term for a test network ID, so `analyzeForAnomaliesImproved` raises the score of this report to at least 90 (`suspiciousNetworkScore` in `CellularMonitorAnalysis.kt`, floor `IMSI_CRITICAL_THRESHOLD`). A test network ID is therefore reported and stored at CRITICAL whatever the other indicators say, and no further checks run on that snapshot.
+
+**Once per camp** (`CampedTestNetworkReports` in `service/CellularEvidence.kt`). While the phone stays on the cell, the report is not repeated on every snapshot: a re-sighting at most once a minute updates the stored row without a new alert. A new report (and alert) follows only when the phone was away from the cell for 2 minutes and came back, or after 6 hours.
+
+**MCC 901 is evidence, not proof.** 901 is the shared international range of ITU-T E.212 (real satellite, maritime, in-flight and global IoT operators), so it is not in the list above. A land cell announcing it counts as one corroborating indicator (`CellularScoring.isSharedInternationalMcc`, fact `UNUSUAL_NETWORK`, +20 in the behaviour score); it starts a report of its own once per cell and afterwards only joins reports something else started.
 
 ### 2.3 LAC/TAC Anomaly Detection
 
@@ -375,8 +378,9 @@ internal fun isSuspiciousCellIdPattern(cellId: Long?): Boolean {
 // From CellularMonitor.kt
 internal const val SIGNAL_SPIKE_THRESHOLD = 25 // dBm
 internal const val SIGNAL_SPIKE_TIME_WINDOW = 5_000L // 5 seconds
-internal const val SUSPICIOUSLY_STRONG_SIGNAL_DBM = -55
 ```
+
+"Unusually strong" is judged per technology (`CellularScoring.unusuallyStrongThresholdDbm`), because the platform's dBm values measure different quantities: LTE / NR RSRP -55 dBm or stronger, UMTS / TD-SCDMA RSCP -45 dBm or stronger. GSM and CDMA RSSI have no threshold: GSM reports at most -51 dBm, which any phone near a mast reaches, so a strong 2G signal scores nothing (a rural 2G fallback next to a mast used to score CRITICAL from it).
 
 A spike is an increase of more than 25 dB between two snapshots taken less than 5 seconds apart. Only levels of the same kind are compared (`CellularScoring.comparableSignalDelta`): GSM RSSI, CDMA RSSI, UMTS RSCP or LTE/NR RSRP. RSRP reads some 20-30 dB below RSSI for the same link, so a change of technology (for example 4G to 2G) is never a spike. The 25 dB is the default: the "Signal Spike Threshold" slider in Detection Settings moves it by the same number of dB (`CellularMonitor.applyThresholds`, `ThresholdMapping.cellular`, limited to 5-60).
 
@@ -387,9 +391,9 @@ A spike is an increase of more than 25 dB between two snapshots taken less than 
 
 **Additional scoring:**
 - Signal spike: base 15 points in the behaviour score and one corroborating indicator; with a cell change, +15 more
-- Suspiciously strong signal (-55 dBm or better): +20 points in the IMSI catcher score
-- Very strong signal from a tower with trust below 30%: +15 points in the IMSI catcher score
-- Very strong signal from an untrusted cell, in a report with other findings: one corroborating indicator
+- Unusually strong signal for its technology (see above): +20 points in the IMSI catcher score
+- The same from a tower with trust below 30%: +15 points in the IMSI catcher score
+- A signal spike, an unusually strong untrusted cell and LTE timing advance near zero all measure distance to the antenna, so together they are one corroborating indicator (`PROXIMITY`)
 
 ### 2.6 Stationary Cell Change Patterns
 
@@ -617,7 +621,10 @@ use only public telephony APIs and run on every build flavor. The rules are in
 - **A place** is a grid square of 0.002° (about 200 m), known only while there is a fresh
   location fix. A place counts as known after 20 fresh observations over at least 10 minutes.
   Everything is learned in memory per SIM, starts again with the scanning process and is
-  never stored.
+  never stored. Place records and timing advance readings (which carry the user's exact
+  position) are pruned to the retention period, and every purge path clears them together with
+  the per-cell evidence (`pruneLocationTraces` / `forgetLocationTraces` in
+  `CellularMonitorEvidence.kt`).
 
 | Rule | Anomaly type (pattern) | Points | What it means |
 |---|---|---:|---|
@@ -645,7 +652,7 @@ use only public telephony APIs and run on every build flavor. The rules are in
 
 ## 3. Known Device Signatures
 
-The following IMSI catcher devices are described in the codebase (comments in `CellularMonitor.kt`, the `STINGRAY_IMSI` entry in `data/model/DeviceTypeInfoEntries.kt`) as context for the user and the AI analysis. **The app does not identify a device model**: every cellular detection uses device type `STINGRAY_IMSI`. The signatures below matter only through the rules that exist: LAC 0-10 / TAC 0-5 and round or sequential cell IDs (IMSI score terms, sections 2.3-2.4), a forced step to 2G (section 2.1), and a signal of -55 dBm or stronger (section 2.5).
+The following IMSI catcher devices are described in the codebase (comments in `CellularMonitor.kt`, the `STINGRAY_IMSI` entry in `data/model/DeviceTypeInfoEntries.kt`) as context for the user and the AI analysis. **The app does not identify a device model**: every cellular detection uses device type `STINGRAY_IMSI`. The signatures below matter only through the rules that exist: LAC 0-10 / TAC 0-5 and round or sequential cell IDs (IMSI score terms, sections 2.3-2.4), a forced step to 2G (section 2.1), and an unusually strong signal for the technology (section 2.5).
 
 ### IMSI Catcher Device Comparison
 
@@ -838,10 +845,10 @@ The system calculates an **IMSI Catcher Likelihood Score** (0-100%) based on mul
 |-----------|--------|
 | Recent generation chain ends on 2G after 3G/4G/5G (last 5 minutes; the newest earlier entry is kept however old) | +30 |
 | Currently on 2G | +25 |
-| Signal at or above -55 dBm | +20 |
-| Generation downgrade coincided with a same-technology signal spike | +20 |
+| Unusually strong signal for the technology (LTE/NR RSRP >= -55, UMTS RSCP >= -45; none for GSM/CDMA) | +20 |
+| Generation downgrade coincided with a same-technology signal spike (not added when the signal already scored as unusually strong) | +20 |
 | Generation downgrade onto a cell with trust below 30% | +15 |
-| Signal at or above -55 dBm from a cell with trust below 30% | +15 |
+| Unusually strong signal from a cell with trust below 30% | +15 |
 | Impossible movement speed | +15 |
 | Stationary (not walking), backed by a fresh location fix | +10 |
 | Cell trust below 30% (not added when the downgrade-onto-unknown-cell term already scored) | +10 |
@@ -860,7 +867,24 @@ There is no term for "MNC not in a list of US carriers": those lists were writte
 - Downgrade to 2G: IMSI score plus place-based points, at least 50 (section 2.1).
 - Everything else: the highest of the IMSI score, `imsiScore + totalScore / 3` (capped at 100; `totalScore` is the behaviour score) and the **corroboration floor** (`CellularScoring.corroborationFloor`). Then the neighbour-collapse / timing-advance-near-zero points (section 2.11) and the place-based points (section 2.12) are added; with no other finding they cannot lift the score above 69.
 
-**Corroboration floor.** A catcher that keeps the phone on 4G/5G shows only weak indicators, each scored low on purpose. When several independent ones agree on one cell, the report is rated at least MEDIUM (3 indicators, score 50) or HIGH (4 or more, score 70). Indicators counted: a stationary change to an untrusted cell, an unknown cell in a familiar area, rapid switching while stationary, a same-technology signal spike, a LAC/TAC change on the same cell, a network change, impossible movement, a very strong signal from an untrusted cell or a test-equipment area code / cell ID (both only in a report with other findings), the neighbour-collapse / timing-advance-near-zero rules (one together), and the place-based rules (section 2.12).
+**Corroboration floor.** A catcher that keeps the phone on 4G/5G shows only weak indicators, each scored low on purpose. When several independent ones agree on one cell, the report is rated at least MEDIUM (3 indicators, score 50) or HIGH (4 or more, score 70).
+
+Indicators are distinct facts about the serving cell (`CellFact`), collected across passes for as long as the phone stays on it (`ServingCellEvidence` in `service/CellularEvidence.kt`; a fact is kept 30 minutes after it was last observed, also while the phone briefly bounces to another cell; at most 16 cells). Each fact counts once, whichever pass found it, and restatements of one fact are one fact:
+
+| Fact | What counts as it |
+|------|-------------------|
+| `NEW_CELL_HERE` | An untrusted cell took over at a familiar place or while the user stood still ("stationary change" and "unknown cell in a familiar area" are this one fact) |
+| `PROXIMITY` | Same-technology signal jump, unusually strong untrusted cell, or LTE timing advance near zero |
+| `PLACE_MISMATCH` | Serving PCI/channel not in this phone's record of the place, or a known physical identity with another cell ID (section 2.12) |
+| `FOREIGN_AREA_CODE` | The untrusted cell's TAC / LAC is used by none of the (2 or more) trusted cells of the same operator recorded at this place |
+| `NO_NEIGHBOURS`, `ONLY_2G`, `TIMING_MISMATCH` | Sections 2.11 and 2.12 |
+| `TEST_IDENTITY`, `AREA_CODE_CHANGE`, `NETWORK_CHANGE`, `UNUSUAL_NETWORK` | Test-equipment LAC/TAC/cell ID, LAC/TAC change on the same cell, MCC-MNC change, MCC 901 |
+| `IMPOSSIBLE_MOVE` | A cell change at 350 km/h or more, judged only between fixes accurate to 100 m, on the smallest distance the accuracy circles allow |
+| `RAPID_SWITCHING` | Many cell changes a minute while standing still |
+
+A disabled pattern adds no factor, points or indicator (`CellularMonitor.patternOn`). The handler accepts a combined report when the pattern of any contributing indicator is enabled, not only its primary type's.
+
+**Trusted-cell clone.** A trusted cell whose identity is unchanged cannot be told from a full-key copy by identity. While the user stands still, a jump of its timing advance away from a solid record at this spot, or a collapse of a neighbour list it normally reports at strong signal, is stored at MEDIUM; both together at HIGH (`CellularScoring.trustedCellCloneFloor`).
 
 `CellularDetectionHandler` uses the monitor's score when the anomaly carries an analysis. Privileged-source anomalies get a score derived from their severity (section 2.9). The handler's own formula below is only a fallback for anomalies without an analysis:
 
@@ -1466,13 +1490,11 @@ private fun getSignalQuality(signalDbm: Int): String {
     }
 }
 
-// Suspicious threshold
-internal const val SUSPICIOUSLY_STRONG_SIGNAL_DBM = -55
 ```
 
 | Signal (dBm) | Quality | Notes |
 |--------------|---------|-------|
-| >= -55 | **Suspicious** | May indicate close IMSI catcher or DRTbox |
+| >= -55 | **Unusually strong** (LTE/NR RSRP; UMTS RSCP from -45; no threshold for GSM/CDMA) | May indicate close IMSI catcher or DRTbox |
 | -55 to -70 | Excellent | Very close to tower |
 | -70 to -85 | Good | Normal strong signal |
 | -85 to -100 | Fair | Typical indoor signal |

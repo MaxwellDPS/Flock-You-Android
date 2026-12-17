@@ -83,7 +83,7 @@ Downlink ranges of n253-n256 are the ones the app checks (`SatelliteMonitor.NTNB
 
 ## Surveillance Detection Heuristics
 
-`SatelliteMonitor` runs one evaluation loop over every active subscription, every 5 seconds by default (the satellite scan interval setting, clamped to 5-60 s); telephony callbacks, SatelliteManager modem / enabled-state changes and satellite-transport changes only wake it early. A connection state machine (`SatelliteDetermination.kt`) decides whether the phone is on satellite from these sources: the operator / SIM operator name, the `NetworkRegistrationInfo` non-terrestrial flag, the SatelliteManager modem state (system / OEM builds), a network with `TRANSPORT_SATELLITE` (Android 15+), and the satellite enabled-state listener (Android 16+). Any source other than the name counts as platform confirmation. Connection anomalies are raised only on the disconnected -> connected transition.
+`SatelliteMonitor` runs one evaluation loop over every active subscription, every 5 seconds by default (the satellite scan interval setting, clamped to 5-60 s); telephony callbacks, SatelliteManager modem / enabled-state changes and satellite-transport changes only wake it early. A connection state machine (`SatelliteDetermination.kt`) decides whether the phone is on satellite from these sources: the operator / SIM operator name, the `NetworkRegistrationInfo` non-terrestrial flag, the SatelliteManager modem state (system / OEM builds), a network with `TRANSPORT_SATELLITE` (Android 15+), and the satellite enabled-state listener (Android 16+). Any source other than the name counts as platform confirmation; only the subscription's own NTN registration flag confirms which network it is (device-level signals do not vouch for a named network). Every satellite-attached subscription is evaluated on its own (`SatelliteTracker.kt`); device-level signals go with the primary one. Connection anomalies are raised only on the disconnected -> connected transition. Stored rows are keyed by anomaly type and connection episode (`satellite:<TYPE>:<episode>` in `macAddress`, no `ssid`).
 
 The anomalies `SatelliteMonitor` raises, the level each is raised at, and the pattern toggle that governs it:
 
@@ -133,7 +133,7 @@ Abnormally frequent satellite connections: 3 or more satellite connection events
 
 `SATELLITE_IN_COVERED_AREA`: on satellite out of steady, strong terrestrial coverage. Every sample of the 2 minutes before the switch is at least 10 dB above the usable level (-90 dBm by default), there are at least 4 of them, and the newest is inside the unexpected-connection window.
 
-`FORCED_TO_SATELLITE` (`ForcedSatelliteCorrelation.kt`, inputs from `service/SatelliteForcedEvidence.kt`): compares the attach with what the other detectors stored. Three signs: (a) a cellular detection (not jamming) within 5 minutes before the attach; (b) a GNSS or RF jamming detection from 5 minutes before to 2 minutes after the attach; (c) trusted terrestrial cells known within 500 m (satellite-named cells and cells seen at or after the attach do not count). One sign is LOW (MEDIUM if it is jamming), two HIGH, three CRITICAL. The check repeats until the 2-minute grace period plus one interval has passed and reports again only when the number of signs grows. No evidence is read while the pattern is off.
+`FORCED_TO_SATELLITE` (`ForcedSatelliteCorrelation.kt`, inputs from `service/SatelliteForcedEvidence.kt`): compares the attach with what the other detectors stored. Four signs: (a) an interference-type cellular finding (downgrade, neighbour collapse, suspicious network ID, reject / barring, or any cellular finding at HIGH+; not user-marked false positive) first seen within 5 minutes before the attach while the SIM was still terrestrial; (b) a GNSS or RF jamming detection from 5 minutes before to 2 minutes after the attach; (c) the monitor's own record of a good terrestrial signal lost abruptly (not a gradual fade); (d) trusted terrestrial cells within 500 m seen within 5 minutes before the attach (satellite-named cells and cells seen at or after the attach do not count). One sign is LOW (MEDIUM if it is jamming; an abrupt loss alone stays LOW), two HIGH, three or four CRITICAL. The check repeats until the 2-minute grace period plus one interval has passed and reports again only when the number of signs grows. No evidence is read while the pattern is off.
 
 ### Frequency Mismatch
 **Severity:** MEDIUM (`NRARFCN_NTN_BAND_INVALID`)
@@ -215,7 +215,8 @@ object ModemState {
 ```
 app/src/main/java/com/flockyou/
 ├── monitoring/
-│   ├── SatelliteMonitor.kt                 # Core monitor: state, evaluation loop, connect / forced checks
+│   ├── SatelliteMonitor.kt                 # Core monitor: platform reads, evaluation loop, publishing
+│   ├── SatelliteTracker.kt                 # Per-subscription evaluation: state, baselines, anomalies, forced re-checks (pure)
 │   ├── SatelliteDetermination.kt           # Terrestrial baseline, connection state machine, anomaly rules
 │   ├── SatelliteExpectation.kt             # "User has satellite service" logic
 │   ├── ForcedSatelliteCorrelation.kt       # Forced-to-satellite correlation (pure)

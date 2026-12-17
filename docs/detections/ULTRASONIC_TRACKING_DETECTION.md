@@ -169,10 +169,11 @@ const val BUCKET_HZ = 100
 
 - **Audio source**: tried in the order UNPROCESSED (only if the device reports `PROPERTY_SUPPORT_AUDIO_SOURCE_UNPROCESSED`), VOICE_RECOGNITION, MIC, each at 48 kHz then 44.1 kHz. The configuration that worked last time is tried first.
 - **Bin width**: `sampleRate / FFT_SIZE`, about 11.7 Hz at 48 kHz and 10.8 Hz at 44.1 kHz.
-- **Scan timing**: a 5 s scan every 20 s by default (`ultrasonicScanDurationSeconds` / `ultrasonicScanIntervalSeconds` in `data/ScanSettings.kt`; limited to 3-15 s and 15-120 s). Frames are read back to back.
+- **Scan timing**: a 5 s scan every 20 s by default (`ultrasonicScanDurationSeconds` / `ultrasonicScanIntervalSeconds` in `data/ScanSettings.kt`; limited to 3-15 s and 15-120 s). Frames are read back to back. The microphone listens only in these windows, so a single short burst that falls between two scans is missed.
 - **Capture health** (`UltrasonicCapture.ScanHealth`), judged per scan:
   - **SILENT**: at least 90% of frames are all zeros (Android has muted the microphone for the app). The scan is not analysed and the status says so.
   - **CLIPPING**: at least 50% of frames clip (at least 0.1% of samples at or above 32,760). Clipped frames are skipped; the rest of the scan is analysed and the issue is shown.
+  - Within a scan only a clipped frame is *unknown*; an all-zero (muted) frame is silent. A tone is carried across a run of unknown frames (at most about half a second) only when it is a narrow tone in the nearest known frames on both sides (and on in the frame before that), so clipping does not cut a steady tone into pulses or end a burst early.
   - **FAILED**: no frames, or 3 read errors in one scan.
   - **OK** otherwise.
 
@@ -203,9 +204,11 @@ const val RECURRENCE_ALERT_GAP_MS = 30 * 60_000L
 - A carrier is **confirmed** when it was on for at least 1,000 ms within one scan (so a burst of a few seconds is confirmed in the scan that caught it), or when it was heard in at least 5 scans.
 - A confirmed carrier is reported only if its tracking likelihood is at least 40 and its false-positive likelihood is at most 60 (`UltrasonicBeaconLogic.decide`). Otherwise the timeline notes once why it was not reported; it is re-evaluated on every later scan it is heard in, so it can still be reported or escalated later.
 - The same kind of report for the same carrier is emitted at most once per minute; a report held back by the cooldown is retried on the next scan. Carriers not heard for 2 minutes are dropped from the live list.
-- A carrier already stored is not alerted again if it returns within 30 minutes (its row's last-seen time and count are updated); after 30 minutes of silence it alerts again if its level is HIGH or CRITICAL. A stored row is raised (and alerts if HIGH or above) when the new report is a higher level, becomes "following you", or a plain carrier turns out to be continuous (`service/UltrasonicRecurrencePolicy.kt`).
+- A carrier already stored is not alerted again if it returns within 30 minutes (its row's last-seen time and count are updated); after 30 minutes of silence, measured from when it was last heard (not last reported), it alerts again if its level is HIGH or CRITICAL. A stored row is raised (and alerts if HIGH or above) when the new report is a higher level, becomes "following you", or a plain carrier turns out to be continuous (`service/UltrasonicRecurrencePolicy.kt`).
 
 ### Modulation Pattern Detection
+
+Across scans a signal joins a tracked carrier only when it shares a bucket and has the same shape (`sameShape`): wideband energy joins only wideband energy and a tone only a tonal carrier, a sweep only a sweep, and tone sets join a tone or another set only through a shared measured tone. Two carriers with different measured codings on one frequency stay apart. A burst of noise therefore cannot swallow a later tone. When several carriers qualify, the one with most shared buckets, then the most recently heard, wins.
 
 Within a scan, `UltrasonicFrameAnalysis` follows each bucket frame by frame. Buckets within 1,500 Hz of each other that are on within 2 frames of each other are linked into one signal; a bucket on for (nearly) the whole scan is a carrier of its own. Per signal it measures: member buckets, tone frequencies, peak and mean level, level and frequency spread, active and total frames, on-runs (bursts) and gaps, the share of frames whose peak was a tone, and the modulation:
 
@@ -219,7 +222,7 @@ Within a scan, `UltrasonicFrameAnalysis` follows each bucket frame by frame. Buc
 
 Keying faster than about one frame, phase modulation and the data a signal carries are not resolved.
 
-**Fingerprint** (`service/UltrasonicFingerprint.kt`). For alternating or simultaneous tones heard in at least 6 frames of a scan, the detector records a fingerprint: the tone set (rounded to 50 Hz), the symbol duration (rounded to 50 ms; not resolved for symbols shorter than about 1.5 frames) and, when a symbol sequence of 4-64 symbols is seen to repeat, that sequence. It is a description of the signal's shape, not a decoder: no vendor framing or payload is known or guessed. Swept signals are not fingerprinted. The fingerprint becomes the carrier's identity (`emitterId`) and the key of its stored row, so two differently coded signals on one frequency are kept apart. The places a fingerprinted signal with a measured symbol duration was heard at are kept **in memory only** for 24 hours (at most 64 fingerprints), so the same fingerprint heard again elsewhere can be linked.
+**Fingerprint** (`service/UltrasonicFingerprint.kt`). For alternating or simultaneous tones heard in at least 6 frames of a scan, the detector records a fingerprint: the tone set (rounded to 50 Hz), the symbol duration (rounded to 50 ms; not resolved for symbols shorter than about 1.5 frames) and, when a symbol sequence of 4-64 symbols is seen to repeat, that sequence. It is a description of the signal's shape, not a decoder: no vendor framing or payload is known or guessed. Swept signals are not fingerprinted. The fingerprint becomes the carrier's identity (`emitterId`) and the key of its stored row, so two differently coded signals on one frequency are kept apart. The places a fingerprinted signal with a measured symbol duration was heard at are kept **in memory only** for 24 hours (at most 64 fingerprints), so the same fingerprint heard again elsewhere can be linked. The retention period applies to them, to the anomaly list and timeline and to the places of tracked carriers; every purge path (clear history, quick wipe, screen-lock purge, nuke, leaving ephemeral mode) clears all of it and the mirrored copy the UI reads (`UltrasonicDetector.clearHistory` / `pruneOlderThan`, `syncUltrasonicMirror` in `ServiceDataPurge.kt`).
 
 ### Frequency Stability Analysis
 
@@ -490,7 +493,7 @@ internal const val FALSE_POSITIVE_DOWNGRADE = 40f
 
 Each level drops one step (CRITICAL to HIGH, HIGH to MEDIUM, MEDIUM to LOW) when the false-positive likelihood is above 40; above 60 nothing is reported. The in-app timeline shows the same level as the stored detection (`AnomalyConfidence.toThreatLevel()`). The jammer signature is LOW, or MEDIUM when corroborated.
 
-The stored threat score is the fixed base score of the report type (`UltrasonicAnomalyType.baseScore`):
+The stored threat score is the tracking likelihood the level was decided from, moved into the decided level's score band (`ThreatScoring.alignScore`); the jammer finding has no likelihood and uses its base score, moved the same way. The base scores of the report types (`UltrasonicAnomalyType.baseScore`) are:
 
 | Report (display name) | Detection method | Base score | When |
 |-----------------------|------------------|-----------:|------|
@@ -521,7 +524,7 @@ if (placesByFingerprint) score = (score + 20f).coerceAtMost(79f)
 else if (following) score += 35f
 ```
 
-- **Following** (one continuous sighting while you move): +35, the report becomes "Ultrasonic Carrier Following You", and an already reported carrier is escalated.
+- **Following** (one continuous sighting while you move; tonal carriers only, wideband energy never earns it, since rustling or keys are heard wherever a person walks): +35, the report becomes "Ultrasonic Carrier Following You", and an already reported carrier is escalated.
 - **Linked by fingerprint** (the same coded signal heard at other places earlier the same day): +20, kept below CRITICAL. This is weaker evidence: the same broadcast or the same installed system gives the same fingerprint at each place.
 - Only fresh location fixes count; a stale fix is not added as a place.
 
