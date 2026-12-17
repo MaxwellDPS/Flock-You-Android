@@ -141,6 +141,15 @@ class EphemeralDetectionRepository @Inject constructor(
             com.flockyou.detection.remoteid.DroneFlightPattern.isRemoteIdMethod(it.detectionMethod) && it.deviceName == deviceName
         }
 
+    /** Same contract as [DetectionRepository.updateAircraftSnapshot]. */
+    suspend fun updateAircraftSnapshot(macAddress: String, deviceName: String, rawData: String) = write {
+        _detections.value = _detections.value.map {
+            if (it.macAddress == macAddress && it.deviceType == com.flockyou.data.model.DeviceType.SURVEILLANCE_AIRCRAFT) {
+                it.copy(rawData = rawData, deviceName = deviceName)
+            } else it
+        }
+    }
+
     /** Same contract as [DetectionRepository.updateRemoteIdSnapshot]. */
     suspend fun updateRemoteIdSnapshot(macAddress: String, deviceName: String, rawData: String) = write {
         _detections.value = _detections.value.map {

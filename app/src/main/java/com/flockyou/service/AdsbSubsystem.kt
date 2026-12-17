@@ -25,7 +25,8 @@ import kotlinx.coroutines.launch
  * The aircraft receiver in the scanning service (docs/ADSB_RECEIVER.md): follows its settings,
  * runs a message source into the tracker, and publishes a snapshot once a second
  * (ScanningServiceState.adsbLive, sent to the UI as MSG_ADSB_DATA). Aircraft are live state in
- * memory only: nothing is stored, and nothing here becomes a detection row.
+ * memory only. Only an aircraft flagged by the surveillance-aircraft rules becomes a detection
+ * row (AdsbDetections.kt, phase 4).
  *
  * Sources: the RTL-SDR USB driver is phase 2 and not in this build
  * ([AdsbSources.USB_DRIVER_AVAILABLE]); until then the only source is the developer's demo
@@ -73,6 +74,8 @@ private fun ScanningService.applyAdsbWants(wants: AdsbWants?): Unit = synchroniz
 private fun ScanningService.stopAdsb(): Unit = synchronized(AdsbRuntime) {
     AdsbRuntime.workerJob?.cancel()
     AdsbRuntime.workerJob = null
+    // Rule state holds phone fixes next to aircraft positions: not kept past the receiver
+    AircraftDetectionState.clear()
     publishAdsb(AdsbLiveSnapshot(atWallMs = System.currentTimeMillis()))
 }
 
@@ -104,7 +107,8 @@ private suspend fun ScanningService.runAdsb(wants: AdsbWants) {
             val publisher = launch {
                 while (isActive) {
                     pipeline.setReceiverPosition(currentLocation?.let { GeoPoint(it.latitude, it.longitude) })
-                    publishAdsb(snapshot(AdsbReceiverState.RECEIVING))
+                    // Surveillance-aircraft rules (AdsbDetections.kt) mark the flagged aircraft
+                    publishAdsb(evaluateSurveillanceAircraft(snapshot(AdsbReceiverState.RECEIVING)))
                     delay(SNAPSHOT_INTERVAL_MS)
                 }
             }

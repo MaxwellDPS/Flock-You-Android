@@ -302,6 +302,10 @@ class DetectionRepository @Inject constructor(
     suspend fun getRemoteIdDetectionByName(deviceName: String): Detection? =
         detectionDao.getRemoteIdDetectionByName(deviceName)
 
+    /** Store the latest aircraft snapshot on a surveillance-aircraft row (adsb/detect/AircraftSnapshot). */
+    suspend fun updateAircraftSnapshot(macAddress: String, deviceName: String, rawData: String) =
+        detectionDao.updateAircraftSnapshot(macAddress, deviceName, rawData)
+
     /** Store the latest Remote ID snapshot (drone / operator position) on the drone's row. */
     suspend fun updateRemoteIdSnapshot(macAddress: String, deviceName: String, rawData: String) =
         detectionDao.updateRemoteIdSnapshot(macAddress, deviceName, rawData)

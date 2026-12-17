@@ -267,6 +267,10 @@ interface DetectionDao {
     @Query("SELECT * FROM detections WHERE detectionMethod IN ('DRONE_REMOTE_ID', 'DRONE_INTERCEPT', 'DRONE_CIRCLING', 'DRONE_FOLLOWING') AND deviceName = :deviceName ORDER BY lastSeenTimestamp DESC LIMIT 1")
     suspend fun getRemoteIdDetectionByName(deviceName: String): Detection?
 
+    /** Replace the aircraft snapshot (rawData) and name of a surveillance-aircraft row (adsb/detect/). */
+    @Query("UPDATE detections SET rawData = :rawData, deviceName = :deviceName WHERE macAddress = :macAddress AND deviceType = 'SURVEILLANCE_AIRCRAFT'")
+    suspend fun updateAircraftSnapshot(macAddress: String, deviceName: String, rawData: String)
+
     /** Replace the Remote ID snapshot (rawData) and name of a drone's row with the latest broadcast. */
     @Query("UPDATE detections SET rawData = :rawData, deviceName = :deviceName WHERE macAddress = :macAddress AND detectionMethod IN ('DRONE_REMOTE_ID', 'DRONE_INTERCEPT', 'DRONE_CIRCLING', 'DRONE_FOLLOWING')")
     suspend fun updateRemoteIdSnapshot(macAddress: String, deviceName: String, rawData: String)

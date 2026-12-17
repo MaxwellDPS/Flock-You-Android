@@ -1,5 +1,6 @@
 package com.flockyou.export
 
+import com.flockyou.adsb.detect.SurveillanceAircraftScoring
 import com.flockyou.data.model.Detection
 import com.flockyou.data.model.DetectionMethod
 import com.flockyou.detection.cameras.KnownCameraCorroboration
@@ -59,6 +60,25 @@ data class ExportRedaction(
                 ).toRawData()
             )
         }
+        // Surveillance aircraft: the aircraft's last position, and the orbit's radius and
+        // centre distance from the phone (next to the aircraft position they place the phone)
+        com.flockyou.adsb.detect.AircraftSnapshot.fromRawData(detection.rawData)?.let { snapshot ->
+            val approximate = location == LocationPrecision.APPROXIMATE
+            fun coordinate(value: Double?): Double? = if (approximate) value?.let(::roundCoordinate) else null
+            out = out.copy(
+                rawData = snapshot.copy(
+                    aircraftLatitude = coordinate(snapshot.aircraftLatitude),
+                    aircraftLongitude = coordinate(snapshot.aircraftLongitude),
+                    orbitRadiusM = null,
+                    orbitCentreDistanceM = null
+                ).toRawData()
+            )
+        }
+        out.matchedPatterns?.takeIf { it.contains(SurveillanceAircraftScoring.ORBIT_HEADLINE) }?.let { patterns ->
+            out = out.copy(matchedPatterns = AIRCRAFT_ORBIT_DETAILS.replace(patterns) { m ->
+                "${SurveillanceAircraftScoring.ORBIT_HEADLINE}: ${m.groupValues[1]}, ${SurveillanceAircraftScoring.DISTANCES_NOT_STORED}"
+            })
+        }
         if (out.detectionMethod == DetectionMethod.KNOWN_CAMERA_LOCATION) {
             out = out.copy(
                 manufacturer = out.manufacturer
@@ -88,6 +108,9 @@ data class ExportRedaction(
         // "<maker> · ref <dataset id>" in the manufacturer field of a known-camera advisory
         private const val CAMERA_REFERENCE_PREFIX = "ref "
         private const val CAMERA_REFERENCE_SEPARATOR = " · $CAMERA_REFERENCE_PREFIX"
+        /** The orbit line of an aircraft detection; group 1 is the lap count ("2 laps"). */
+        private val AIRCRAFT_ORBIT_DETAILS =
+            Regex(Regex.escape(SurveillanceAircraftScoring.ORBIT_HEADLINE) + """: (\d+ laps?)[^"]*""")
         private val CORROBORATION_DETAILS =
             Regex(Regex.escape(KnownCameraCorroboration.MARKER) + """ \([^)"]*\)""")
 

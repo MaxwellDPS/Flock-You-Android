@@ -153,6 +153,11 @@ enum class DetectionMethod(val displayName: String, val description: String) {
     DRONE_INTERCEPT("Drone Approaching", "Remote ID drone on a closing course towards your position"),
     DRONE_CIRCLING("Drone Circling", "Remote ID drone orbiting your position"),
     DRONE_FOLLOWING("Drone Following", "Remote ID drone keeping station on you while you move"),
+    // Aircraft heard by the ADS-B receiver (adsb/detect/, docs/ADSB_RECEIVER.md phase 4)
+    ADSB_WATCH_LIST("Aircraft Watch List", "Aircraft address is on a watch list the user imported (signed signature pack)"),
+    ADSB_ORBIT("Aircraft Circling Overhead", "Aircraft flew repeated circles centred near your position"),
+    ADSB_WATCH_LIST_ORBIT("Aircraft Watch List and Circling", "Aircraft on an imported watch list flew repeated circles centred near your position"),
+    ADSB_EMERGENCY_SQUAWK("Aircraft Emergency Code", "Aircraft broadcast transponder code 7500, 7600 or 7700 (information only)"),
     RF_SURVEILLANCE_AREA("Camera WiFi Cluster", "Several WiFi networks with surveillance-camera maker addresses in one scan"),
     KNOWN_CAMERA_LOCATION("Known Camera Location", "Location listed in a camera dataset the user imported"),
     RF_SPECTRUM_ANOMALY("Spectrum Anomaly", "Unusual RF spectrum activity"),
@@ -255,6 +260,8 @@ enum class DeviceType(val displayName: String, val emoji: String) {
     // RF device types
     RF_JAMMER("RF Jammer", "📵"),
     DRONE("Drone/UAV", "🚁"),
+    /** An aircraft heard by the ADS-B receiver that is on a watch list or circled over the user. */
+    SURVEILLANCE_AIRCRAFT("Surveillance Aircraft", "✈️"),
     SURVEILLANCE_INFRASTRUCTURE("Surveillance Infrastructure", "🏢"),
     RF_INTERFERENCE("RF Interference", "⚡"),
     RF_ANOMALY("RF Anomaly", "📊"),
@@ -374,6 +381,7 @@ enum class DetectionSource(val displayName: String) {
     SHANNON_SDM("Shannon Modem SDM"),
     MANUAL_SWEEP("Manual Bug Sweep"),
     CAMERA_DATASET("Imported Camera Dataset"),
+    ADSB_RECEIVER("ADS-B Receiver (USB)"),
     UNKNOWN("Unknown Source")
 }
 

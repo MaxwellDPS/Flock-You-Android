@@ -82,6 +82,8 @@ internal object ThreatAdvice {
         DeviceType.SMART_GLASSES,
         DeviceType.HIDDEN_TRANSMITTER,
         DeviceType.DRONE,
+        // Watches from the air like a drone: nothing to search for on the user
+        DeviceType.SURVEILLANCE_AIRCRAFT,
         DeviceType.RING_DOORBELL,
         DeviceType.NEST_CAMERA,
         DeviceType.WYZE_CAMERA,

@@ -170,6 +170,11 @@ object DetectionSettingsGate {
         DetectionMethod.IR_SIGNAL, DetectionMethod.RF_HIDDEN_TRANSMITTER -> RfPattern.HIDDEN_TRANSMITTER
         DetectionMethod.RF_TPMS_FOLLOWING, DetectionMethod.RF_TPMS_SIGHTING -> RfPattern.TPMS_FOLLOWING
         DetectionMethod.RF_SUBGHZ_FOLLOWING -> RfPattern.SUBGHZ_FOLLOWING
+        // ADS-B: a list match plus an orbit needs both toggles; the rules only combine them
+        // when both are on, so either one maps here (the list is the stronger claim)
+        DetectionMethod.ADSB_WATCH_LIST, DetectionMethod.ADSB_WATCH_LIST_ORBIT -> RfPattern.AIRCRAFT_WATCH_LIST
+        DetectionMethod.ADSB_ORBIT -> RfPattern.AIRCRAFT_ORBIT
+        DetectionMethod.ADSB_EMERGENCY_SQUAWK -> RfPattern.AIRCRAFT_EMERGENCY_SQUAWK
         else -> null
     }
 

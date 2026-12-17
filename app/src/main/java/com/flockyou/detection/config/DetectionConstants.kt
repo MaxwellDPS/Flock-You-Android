@@ -671,4 +671,93 @@ object DetectionConstants {
         // in DetectionSettings. This object is reserved for future satellite-specific
         // constants.
     }
+    /**
+     * Surveillance-aircraft rules of the ADS-B receiver (adsb/detect/, docs/ADSB_RECEIVER.md
+     * phase 4). None of these values has been checked against real traffic yet: they are
+     * first estimates from how surveillance aircraft are described to fly (orbits of roughly
+     * 0.5 to 3 km radius around their target, helicopters tighter) and need real-world tuning.
+     */
+    object Adsb {
+        // --- Scores (ThreatScoring.scoreToSeverity bands: HIGH 70-89, MEDIUM 50-69, INFO 0-29) ---
+
+        /** On a list the publisher marked as surveillance aircraft: HIGH. */
+        const val SCORE_WATCH_LIST_SURVEILLANCE = 78
+
+        /** On any other imported list: MEDIUM. */
+        const val SCORE_WATCH_LIST_OTHER = 58
+
+        /** Circling over the user on its own: MEDIUM. Survey, training and news flights circle too. */
+        const val SCORE_ORBIT = 62
+
+        /**
+         * On a list and circling: HIGH, never CRITICAL. Both signals come from an
+         * unauthenticated broadcast (any transmitter can send a listed address and an orbit),
+         * so two of them together are still not confirmation.
+         */
+        const val SCORE_WATCH_LIST_AND_ORBIT = 85
+
+        /** Emergency squawk on its own: INFO. Information only, never an alert by itself. */
+        const val SCORE_EMERGENCY_SQUAWK = 20
+
+        // --- Orbit analysis (AircraftOrbitAnalyzer) ---
+
+        /** Track kept per aircraft for the orbit analysis. */
+        const val ORBIT_WINDOW_MS = 20 * 60_000L
+
+        /** One stored position per aircraft at most this often (the live trail uses the same 5 s). */
+        const val ORBIT_SAMPLE_INTERVAL_MS = 5_000L
+
+        /** A position older than this when the rules run is not sampled. */
+        const val ORBIT_MAX_POSITION_AGE_MS = 10_000L
+
+        /** A phone fix older than this is not used: the orbit is never judged without a current fix. */
+        const val ORBIT_MAX_PHONE_FIX_AGE_MS = 2 * 60_000L
+
+        /** A gap between two samples longer than this ends the run of samples analysed. */
+        const val ORBIT_MAX_SAMPLE_GAP_MS = 60_000L
+
+        /** At least this many samples (one minute at 5 s) and this long a span. */
+        const val ORBIT_MIN_SAMPLES = 12
+        const val ORBIT_MIN_SPAN_MS = 2 * 60_000L
+
+        /**
+         * Net turn of the aircraft's course, relative to the phone, needed to call it an orbit:
+         * one and a half full circles ("repeated circles", not one turn onto a new heading).
+         */
+        const val ORBIT_MIN_TURN_DEG = 540.0
+
+        /** Turn steps larger than this between two samples are ignored (position noise or a gap). */
+        const val ORBIT_MAX_TURN_STEP_DEG = 120.0
+
+        /** Steps shorter than this carry no usable course and are skipped. */
+        const val ORBIT_MIN_STEP_M = 30.0
+
+        /** Radius band of an orbit: a tight helicopter orbit up to a wide fixed-wing loiter. */
+        const val ORBIT_MIN_RADIUS_M = 150.0
+        const val ORBIT_MAX_RADIUS_M = 6_000.0
+
+        /**
+         * Default for how far the centre of the fitted circle may be from the phone. Orbits are
+         * flown around their target, so a centre within 2 km puts the phone well inside a
+         * typical surveillance orbit; a circle centred further away is someone else's.
+         */
+        const val ORBIT_MAX_CENTRE_DISTANCE_M = 2_000.0
+
+        /** RMS distance of the samples from the fitted circle, as a share of its radius (racetracks pass). */
+        const val ORBIT_MAX_FIT_ERROR_FRACTION = 0.35
+
+        /** The aircraft itself must have moved around the circle (not the phone around the aircraft). */
+        const val ORBIT_MIN_EXTENT_FRACTION = 0.5
+
+        // --- Detections ---
+
+        /** An aircraft that keeps its verdict is re-reported at most this often (last seen, location). */
+        const val DETECTION_REFRESH_MS = 60_000L
+
+        /** Aircraft state kept for the rules after the aircraft was last heard. */
+        const val STATE_MAX_IDLE_MS = ORBIT_WINDOW_MS
+
+        /** Watch-list entries matched across all active lists; verified lists first. */
+        const val MAX_ACTIVE_WATCH_LIST_ENTRIES = 20_000
+    }
 }

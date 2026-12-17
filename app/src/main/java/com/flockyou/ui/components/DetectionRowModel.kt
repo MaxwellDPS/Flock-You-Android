@@ -212,6 +212,9 @@ fun detectionRowSubtitle(detection: Detection): String {
             "Likely safe - ${detection.fpReason?.takeIf { it.isNotBlank() } ?: "common device"}"
         // A following row is never hidden by Quiet trackers; say why it is here
         detection.detectionMethod == DetectionMethod.TRACKER_FOLLOWING -> "Seen with you at several places"
+        // Aircraft: which signal, never "confirmed" (ADS-B is unauthenticated)
+        com.flockyou.adsb.detect.AircraftDetectionText.rowSubtitle(detection) != null ->
+            com.flockyou.adsb.detect.AircraftDetectionText.rowSubtitle(detection)!!
         severity == ThreatLevel.CRITICAL.severity -> "Active surveillance detected nearby"
         severity == ThreatLevel.HIGH.severity -> "Surveillance device confirmed"
         severity == ThreatLevel.MEDIUM.severity -> "Possible surveillance equipment"
@@ -228,5 +231,8 @@ internal fun detectionRowMetaLine(detection: Detection): String {
     } else {
         detection.detectionMethod.displayName
     }
-    return "${detection.protocol.displayName} · $context"
+    val protocol = if (com.flockyou.adsb.detect.AircraftDetectionText.isAircraft(detection)) {
+        com.flockyou.adsb.detect.AircraftDetectionText.META_PREFIX
+    } else detection.protocol.displayName
+    return "$protocol · $context"
 }

@@ -165,12 +165,17 @@ private fun getHighThreatSummary(detection: Detection): String {
         DeviceType.CCTV_CAMERA, DeviceType.PTZ_CAMERA -> "Surveillance camera with ${if ((detection.measuredDbm() ?: -100) > -60) "clear view of you" else "coverage of this area"}."
         DeviceType.WIFI_PINEAPPLE -> "Network attack device - do not connect to unknown WiFi here."
         DeviceType.DRONE -> "Drone with camera detected ${detection.signalStrength.description.lowercase()}."
+        DeviceType.SURVEILLANCE_AIRCRAFT -> "Aircraft on your watch list" +
+            (if (detection.detectionMethod == DetectionMethod.ADSB_WATCH_LIST_ORBIT) " and circling over you" else "") +
+            ". ADS-B can be faked: an indication, not proof."
         else -> "${detection.deviceType.displayName} confirmed. Recording or monitoring likely active."
     }
 }
 
 private fun getMediumThreatSummary(detection: Detection): String {
     return when (detection.detectionMethod) {
+        DetectionMethod.ADSB_ORBIT -> "Aircraft circling over your position. Survey, training and news flights circle too."
+        DetectionMethod.ADSB_WATCH_LIST -> "Aircraft on a watch list you imported. ADS-B can be faked: an indication, not proof."
         DetectionMethod.WIFI_EVIL_TWIN -> "Possible fake WiFi network mimicking a legitimate one. Don't connect."
         DetectionMethod.WIFI_NETWORK_MITM -> "The WiFi network you are on changed in several ways that match traffic interception."
         DetectionMethod.WIFI_GATEWAY_CHANGE -> "The router address of your WiFi network changed while you were connected."
@@ -187,6 +192,8 @@ private fun getLowThreatSummary(detection: Detection): String {
     return when {
         detection.deviceType in listOf(DeviceType.BLUETOOTH_BEACON, DeviceType.RETAIL_TRACKER) ->
             "Retail tracking beacon - stores use these for analytics and targeted ads."
+        detection.detectionMethod == DetectionMethod.ADSB_EMERGENCY_SQUAWK ->
+            "Aircraft sending a transponder emergency code. Information only: an aircraft in trouble, not surveillance."
         detection.deviceType == DeviceType.AMAZON_SIDEWALK ->
             "Amazon Sidewalk mesh network node - helps Amazon devices connect but also tracks."
         detection.protocol == DetectionProtocol.WIFI && detection.threatLevel.severity == ThreatLevel.INFO.severity ->
@@ -206,6 +213,11 @@ private fun getHighThreatActions(detection: Detection): List<String> {
             "Do NOT connect to any WiFi here",
             "Disable auto-connect on your phone",
             "Use cellular data only in this area"
+        )
+        DeviceType.SURVEILLANCE_AIRCRAFT -> listOf(
+            "Note the time and where you are",
+            "Watch whether the same aircraft keeps coming back",
+            "One sighting is an indication only: ADS-B can be faked"
         )
         DeviceType.STINGRAY_IMSI -> listOf(
             "Phone calls may be intercepted",

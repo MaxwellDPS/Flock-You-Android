@@ -471,6 +471,30 @@ internal object DeviceTypeInfoEntries {
                     "🗺️ Remote ID drones: open the map to see the live position, flight track and operator position"
                 )
             )
+            DeviceType.SURVEILLANCE_AIRCRAFT -> DetectionPatterns.DeviceTypeInfo(
+                name = "Surveillance Aircraft",
+                shortDescription = "Aircraft on a watch list or circling over you",
+                fullDescription = "An aircraft heard by the USB aircraft receiver (ADS-B on 1090 MHz) whose address is " +
+                    "on a watch list you imported, or that flew repeated circles centred near your position. The orbit " +
+                    "is judged against this phone's own location at the same time and is never judged without a " +
+                    "location fix. ADS-B is not authenticated: any transmitter can send any address and position, so " +
+                    "this is an indication, not proof. Survey, training, news and medical flights also circle.",
+                capabilities = listOf(
+                    "Watching an area or a person from the air for long periods",
+                    "Cameras with long zoom, often thermal imaging",
+                    "Following a vehicle or person on the move"
+                ),
+                privacyConcerns = listOf(
+                    "Observation from above is hard to notice or avoid",
+                    "Can follow movements over a wide area",
+                    "Many such aircraft do not broadcast ADS-B at all, so an empty sky is not proof of none"
+                ),
+                recommendations = listOf(
+                    "📍 Note the time and where you are; what matters is whether the same aircraft keeps coming back",
+                    "🗺️ While the receiver is on, check on the map whether it is still circling",
+                    "⚖️ Treat one sighting as an indication only: the broadcast can be faked and many flights circle for ordinary reasons"
+                )
+            )
             DeviceType.SURVEILLANCE_INFRASTRUCTURE -> DetectionPatterns.DeviceTypeInfo(
                 name = "Surveillance Infrastructure",
                 shortDescription = "Fixed Surveillance System",

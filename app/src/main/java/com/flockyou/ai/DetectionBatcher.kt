@@ -344,7 +344,7 @@ class DetectionBatcher @Inject constructor() {
             DeviceType.SHOTSPOTTER -> "AUDIO_SURVEILLANCE"
 
             // Drones
-            DeviceType.DRONE -> "DRONE"
+            DeviceType.DRONE, DeviceType.SURVEILLANCE_AIRCRAFT -> "DRONE"
 
             // Video Surveillance
             DeviceType.CCTV_CAMERA, DeviceType.PTZ_CAMERA, DeviceType.THERMAL_CAMERA,
