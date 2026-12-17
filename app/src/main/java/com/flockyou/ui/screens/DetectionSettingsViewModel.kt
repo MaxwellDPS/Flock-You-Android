@@ -167,9 +167,6 @@ class DetectionSettingsViewModel @Inject constructor(
         viewModelScope.launch { repository.updateSatelliteUnexpectedThreshold(value) }
     }
 
-    fun updateSatelliteRapidHandoffThreshold(value: Long) {
-        viewModelScope.launch { repository.updateSatelliteRapidHandoffThreshold(value) }
-    }
 
     fun updateSatelliteMinTerrestrialSignal(value: Int) {
         viewModelScope.launch { repository.updateSatelliteMinTerrestrialSignal(value) }

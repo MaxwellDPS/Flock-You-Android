@@ -2,7 +2,6 @@ package com.flockyou.ui.components.sensor
 
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.CallSplit
-import androidx.compose.material.icons.automirrored.filled.CompareArrows
 import androidx.compose.material.icons.automirrored.filled.ManageSearch
 import androidx.compose.material.icons.automirrored.filled.ShowChart
 import androidx.compose.material.icons.automirrored.filled.TrendingDown
@@ -43,7 +42,6 @@ import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Map
-import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.NetworkCell
 import androidx.compose.material.icons.filled.NoEncryption
@@ -54,17 +52,13 @@ import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.QuestionMark
 import androidx.compose.material.icons.filled.Radio
-import androidx.compose.material.icons.filled.Router
 import androidx.compose.material.icons.filled.SatelliteAlt
 import androidx.compose.material.icons.filled.Schedule
-import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.SettingsInputAntenna
 import androidx.compose.material.icons.filled.SignalCellular4Bar
 import androidx.compose.material.icons.filled.SignalCellularAlt
 import androidx.compose.material.icons.filled.NearMe
 import androidx.compose.material.icons.filled.SignalCellularOff
-import androidx.compose.material.icons.filled.Sms
-import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.SquareFoot
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Store
@@ -247,122 +241,14 @@ fun GnssSatelliteMonitor.GnssAnomalyType.icon(): ImageVector = when (this) {
 
 // region Satellite (NTN)
 
-/**
- * Satellite / NTN anomaly type. Grouped like the Satellite screen's categories (timing, orbital, signal, protocol,
- * security, coverage, cross-system, behavioural, hardware, provider, message, emergency, core).
- */
+/** Satellite / NTN anomaly type (one glyph per check SatelliteMonitor runs). */
 fun SatelliteMonitor.SatelliteAnomalyType.icon(): ImageVector = when (this) {
-    // Informational / core
     SatelliteMonitor.SatelliteAnomalyType.SATELLITE_SWITCHOVER -> Icons.Filled.SwapHoriz
-    SatelliteMonitor.SatelliteAnomalyType.UNEXPECTED_SATELLITE_CONNECTION,
-    SatelliteMonitor.SatelliteAnomalyType.FORCED_SATELLITE_HANDOFF,
-    SatelliteMonitor.SatelliteAnomalyType.DOWNGRADE_TO_SATELLITE -> Icons.Filled.Warning
-
-    // Timing & latency
-    SatelliteMonitor.SatelliteAnomalyType.RTT_ORBIT_MISMATCH,
-    SatelliteMonitor.SatelliteAnomalyType.DOPPLER_SHIFT_MISMATCH,
-    SatelliteMonitor.SatelliteAnomalyType.PROPAGATION_DELAY_VARIANCE_WRONG,
-    SatelliteMonitor.SatelliteAnomalyType.TIMING_ADVANCE_TOO_SMALL,
-    SatelliteMonitor.SatelliteAnomalyType.HARQ_RETRANSMISSION_TIMING_WRONG,
-    SatelliteMonitor.SatelliteAnomalyType.HANDOVER_TIMING_IMPOSSIBLE,
-    SatelliteMonitor.SatelliteAnomalyType.MESSAGE_LATENCY_WRONG,
-    SatelliteMonitor.SatelliteAnomalyType.ACK_TIMING_TERRESTRIAL,
-    SatelliteMonitor.SatelliteAnomalyType.TIMING_ADVANCE_ANOMALY -> Icons.Filled.Speed
-
-    // Orbital & ephemeris
-    SatelliteMonitor.SatelliteAnomalyType.EPHEMERIS_MISMATCH,
-    SatelliteMonitor.SatelliteAnomalyType.SATELLITE_BELOW_HORIZON,
-    SatelliteMonitor.SatelliteAnomalyType.WRONG_ORBITAL_PLANE,
-    SatelliteMonitor.SatelliteAnomalyType.PASS_DURATION_EXCEEDED,
-    SatelliteMonitor.SatelliteAnomalyType.ELEVATION_ANGLE_IMPOSSIBLE,
-    SatelliteMonitor.SatelliteAnomalyType.TLE_POSITION_MISMATCH,
-    SatelliteMonitor.SatelliteAnomalyType.CARRIER_FREQUENCY_DRIFT_WRONG,
-    SatelliteMonitor.SatelliteAnomalyType.GNSS_NTN_TIME_CONFLICT,
-    SatelliteMonitor.SatelliteAnomalyType.TIME_OF_DAY_VISIBILITY_ANOMALY -> Icons.Filled.Public
-
-    // Signal & RF
-    SatelliteMonitor.SatelliteAnomalyType.SIGNAL_TOO_STRONG,
-    SatelliteMonitor.SatelliteAnomalyType.WRONG_POLARIZATION,
-    SatelliteMonitor.SatelliteAnomalyType.BANDWIDTH_MISMATCH,
-    SatelliteMonitor.SatelliteAnomalyType.MULTIPATH_IN_CLEAR_SKY,
-    SatelliteMonitor.SatelliteAnomalyType.SUBCARRIER_SPACING_WRONG,
-    SatelliteMonitor.SatelliteAnomalyType.NTN_BAND_MISMATCH,
-    SatelliteMonitor.SatelliteAnomalyType.NRARFCN_NTN_BAND_INVALID -> Icons.Filled.SignalCellular4Bar
-
-    // Protocol & network
-    SatelliteMonitor.SatelliteAnomalyType.SUSPICIOUS_NTN_PARAMETERS,
-    SatelliteMonitor.SatelliteAnomalyType.MIB_SIB_INCONSISTENT,
-    SatelliteMonitor.SatelliteAnomalyType.PLMN_NOT_NTN_REGISTERED,
-    SatelliteMonitor.SatelliteAnomalyType.CELL_ID_FORMAT_WRONG,
-    SatelliteMonitor.SatelliteAnomalyType.PAGING_CYCLE_TERRESTRIAL,
-    SatelliteMonitor.SatelliteAnomalyType.DRX_TOO_SHORT,
-    SatelliteMonitor.SatelliteAnomalyType.RACH_PROCEDURE_WRONG,
-    SatelliteMonitor.SatelliteAnomalyType.MEASUREMENT_GAP_MISSING,
-    SatelliteMonitor.SatelliteAnomalyType.GNSS_ASSISTANCE_REJECTED -> Icons.Filled.Router
-
-    // Security
-    SatelliteMonitor.SatelliteAnomalyType.ENCRYPTION_DOWNGRADE,
-    SatelliteMonitor.SatelliteAnomalyType.NULL_CIPHER_OFFERED -> Icons.Filled.NoEncryption
-    SatelliteMonitor.SatelliteAnomalyType.IDENTITY_REQUEST_FLOOD,
-    SatelliteMonitor.SatelliteAnomalyType.SUPI_CONCEALMENT_DISABLED -> Icons.Filled.Badge
-    SatelliteMonitor.SatelliteAnomalyType.REPLAY_ATTACK_DETECTED,
-    SatelliteMonitor.SatelliteAnomalyType.CERTIFICATE_MISMATCH,
-    SatelliteMonitor.SatelliteAnomalyType.AUTH_REJECT_LOOP -> Icons.Filled.Security
-
-    // Coverage & location
-    SatelliteMonitor.SatelliteAnomalyType.SATELLITE_IN_COVERED_AREA,
-    SatelliteMonitor.SatelliteAnomalyType.NTN_IN_FULL_TERRESTRIAL_COVERAGE,
-    SatelliteMonitor.SatelliteAnomalyType.COVERAGE_HOLE_IMPOSSIBLE,
-    SatelliteMonitor.SatelliteAnomalyType.GEOFENCE_VIOLATION,
-    SatelliteMonitor.SatelliteAnomalyType.INDOOR_SATELLITE_CONNECTION,
-    SatelliteMonitor.SatelliteAnomalyType.ALTITUDE_INCOMPATIBLE,
-    SatelliteMonitor.SatelliteAnomalyType.URBAN_CANYON_SATELLITE,
-    SatelliteMonitor.SatelliteAnomalyType.GNSS_POSITION_COVERAGE_MISMATCH -> Icons.Filled.Map
-
-    // Cross-system correlation
-    SatelliteMonitor.SatelliteAnomalyType.SIMULTANEOUS_GNSS_JAMMING,
-    SatelliteMonitor.SatelliteAnomalyType.CELLULAR_NTN_GEOMETRY_IMPOSSIBLE,
-    SatelliteMonitor.SatelliteAnomalyType.WIFI_SATELLITE_CONFLICT -> Icons.AutoMirrored.Filled.CompareArrows
-
-    // Behavioural
-    SatelliteMonitor.SatelliteAnomalyType.NTN_CAMPING_PERSISTENT,
-    SatelliteMonitor.SatelliteAnomalyType.FORCED_NTN_AFTER_CALL,
-    SatelliteMonitor.SatelliteAnomalyType.HANDOVER_BACK_BLOCKED,
-    SatelliteMonitor.SatelliteAnomalyType.NTN_TRACKING_PATTERN,
-    SatelliteMonitor.SatelliteAnomalyType.SELECTIVE_NTN_ROUTING,
-    SatelliteMonitor.SatelliteAnomalyType.PEER_DEVICE_DIVERGENCE,
+    SatelliteMonitor.SatelliteAnomalyType.UNEXPECTED_SATELLITE_CONNECTION -> Icons.Filled.Warning
+    SatelliteMonitor.SatelliteAnomalyType.SATELLITE_IN_COVERED_AREA -> Icons.Filled.Map
+    SatelliteMonitor.SatelliteAnomalyType.UNKNOWN_SATELLITE_NETWORK -> Icons.Filled.SatelliteAlt
     SatelliteMonitor.SatelliteAnomalyType.RAPID_SATELLITE_SWITCHING -> Icons.Filled.Psychology
-
-    // Hardware / modem
-    SatelliteMonitor.SatelliteAnomalyType.UNEXPECTED_MODEM_STATE,
-    SatelliteMonitor.SatelliteAnomalyType.MODEM_STATE_TRANSITION_IMPOSSIBLE,
-    SatelliteMonitor.SatelliteAnomalyType.CAPABILITY_ANNOUNCEMENT_WRONG,
-    SatelliteMonitor.SatelliteAnomalyType.BASEBAND_FIRMWARE_TAMPERED,
-    SatelliteMonitor.SatelliteAnomalyType.ANTENNA_CONFIGURATION_WRONG,
-    SatelliteMonitor.SatelliteAnomalyType.POWER_CLASS_MISMATCH,
-    SatelliteMonitor.SatelliteAnomalyType.SIMULTANEOUS_BAND_CONFLICT,
-    SatelliteMonitor.SatelliteAnomalyType.CAPABILITY_MISMATCH -> Icons.Filled.Memory
-
-    // Provider-specific
-    SatelliteMonitor.SatelliteAnomalyType.UNKNOWN_SATELLITE_NETWORK,
-    SatelliteMonitor.SatelliteAnomalyType.STARLINK_ORBITAL_PARAMS_WRONG,
-    SatelliteMonitor.SatelliteAnomalyType.SKYLO_MODEM_MISSING,
-    SatelliteMonitor.SatelliteAnomalyType.IRIDIUM_CONSTELLATION_MISMATCH,
-    SatelliteMonitor.SatelliteAnomalyType.GLOBALSTAR_BAND_WRONG,
-    SatelliteMonitor.SatelliteAnomalyType.AST_SPACEMOBILE_PREMATURE,
-    SatelliteMonitor.SatelliteAnomalyType.PROVIDER_CAPABILITY_MISMATCH -> Icons.Filled.SatelliteAlt
-
-    // Message / data
-    SatelliteMonitor.SatelliteAnomalyType.SMS_ROUTING_SUSPICIOUS,
-    SatelliteMonitor.SatelliteAnomalyType.DATAGRAM_SIZE_EXCEEDED,
-    SatelliteMonitor.SatelliteAnomalyType.STORE_FORWARD_MISSING,
-    SatelliteMonitor.SatelliteAnomalyType.SATELLITE_ID_REUSE -> Icons.Filled.Sms
-
-    // Emergency services
-    SatelliteMonitor.SatelliteAnomalyType.SOS_REDIRECT_SUSPICIOUS,
-    SatelliteMonitor.SatelliteAnomalyType.E911_LOCATION_INJECTION,
-    SatelliteMonitor.SatelliteAnomalyType.EMERGENCY_CALL_BLOCKED,
-    SatelliteMonitor.SatelliteAnomalyType.FAKE_EMERGENCY_ALERT -> Icons.Filled.Emergency
+    SatelliteMonitor.SatelliteAnomalyType.NRARFCN_NTN_BAND_INVALID -> Icons.Filled.SignalCellular4Bar
 }
 
 /** Satellite anomaly severity: the same distinct glyph per level as [com.flockyou.data.model.ThreatLevel]. */

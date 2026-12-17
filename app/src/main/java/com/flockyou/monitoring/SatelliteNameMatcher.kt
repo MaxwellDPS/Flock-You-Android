@@ -45,6 +45,22 @@ internal object SatelliteNameMatcher {
     fun hasGenericIndicator(names: List<String?>): Boolean =
         names.any { name -> tokenize(name).any { it in GENERIC_TOKENS } }
 
+    /** Words too common in operator names to identify a carrier on their own. */
+    private val NON_BRAND_TOKENS = GENERIC_TOKENS + setOf(
+        "MOBILE", "TELECOM", "TELEKOM", "WIRELESS", "CELLULAR", "COMMUNICATIONS", "NETWORK",
+        "LTE", "NR", "THE"
+    )
+
+    /**
+     * True when [networkName] and [simOperatorName] share a distinctive word (3+ characters,
+     * not a generic telecom or satellite term): "Rogers Satellite" on a "Rogers" SIM.
+     */
+    fun sharesBrandToken(networkName: String?, simOperatorName: String?): Boolean {
+        val brand = tokenize(simOperatorName).filter { it.length >= 3 && it !in NON_BRAND_TOKENS }.toSet()
+        if (brand.isEmpty()) return false
+        return tokenize(networkName).any { it in brand }
+    }
+
     /** Identify the satellite provider from network / operator names; UNKNOWN if none match. */
     fun detectProvider(names: List<String?>): SatelliteMonitor.SatelliteProvider {
         fun has(vararg phrases: String) = matchesAny(names, phrases.toList())

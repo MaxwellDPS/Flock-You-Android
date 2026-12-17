@@ -13,7 +13,6 @@ import com.flockyou.BuildConfig
 import com.flockyou.MainActivity
 import com.flockyou.R
 import com.flockyou.data.model.*
-import com.flockyou.detection.handler.SatelliteDetectionContext
 import com.flockyou.detection.handler.SatelliteDetectionHandler
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.combine
@@ -268,8 +267,18 @@ internal fun ScanningService.stopCellularMonitoring() {
 
 @SuppressLint("MissingPermission")
 internal fun ScanningService.startSatelliteMonitoring() {
+    // The master switch really stops the monitor: no polling, no connection notification,
+    // no anomalies. Started (and restarted on a toggle) by the detection settings collector.
+    if (!currentDetectionSettings.enableSatelliteDetection) {
+        Log.d(TAG, "Satellite monitoring disabled by settings, skipping")
+        ScanningServiceState.satelliteStatus.value = SubsystemStatus.Disabled
+        broadcastSubsystemStatus()
+        return
+    }
+
     if (!hasTelephonyPermissions()) {
         ScanningServiceState.satelliteStatus.value = SubsystemStatus.PermissionDenied("READ_PHONE_STATE")
+        broadcastSubsystemStatus()
         Log.w(TAG, "Missing telephony permissions for satellite monitoring")
         return
     }
@@ -284,6 +293,13 @@ internal fun ScanningService.startSatelliteMonitoring() {
 
     // Collect satellite state updates
     satelliteStateJob = serviceScope.launch {
+        // Connection history shown on the satellite screen (was never filled)
+        launch {
+            satelliteMonitor?.connectionHistory?.collect { history ->
+                ScanningServiceState.satelliteHistory.value = history
+                broadcastSatelliteData()
+            }
+        }
         var wasSatelliteConnected = false
         satelliteMonitor?.satelliteState?.collect { state ->
             ScanningServiceState.satelliteState.value = state
@@ -300,23 +316,21 @@ internal fun ScanningService.startSatelliteMonitoring() {
         }
     }
 
-    // Collect satellite anomalies
-    // ==================== Handler-Based Satellite Detection ====================
-    // Delegate anomaly-to-detection conversion to SatelliteDetectionHandler for:
-    // - Settings-based filtering (enabled patterns, thresholds)
-    // - NTN parameter analysis and timing validation
-    // - Device type classification (SATELLITE_NTN vs STINGRAY_IMSI)
-    // - AI prompt generation for satellite anomalies
+    // Collect satellite anomalies. SatelliteDetectionHandler applies the pattern toggles and
+    // classifies the anomaly (SATELLITE_NTN vs STINGRAY_IMSI).
     // UNDISPATCHED: runs up to the collect() subscription before launch() returns
     satelliteAnomalyJob = serviceScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
         satelliteMonitor?.anomalies?.collect { anomaly ->
             Log.d(TAG, "Satellite anomaly detected: ${anomaly.type} - ${anomaly.severity}")
 
-            // Send broadcast for automation apps (not for a switched-off pattern / protocol)
-            if (currentDetectionSettings.enableSatelliteDetection &&
-                anomalyAllowed(satelliteDetectionHandler.mapAnomalyTypeToPattern(anomaly.type))) {
-                sendSatelliteAnomalyBroadcast(anomaly)
+            // A switched-off protocol / pattern is neither listed, broadcast nor stored
+            if (!currentDetectionSettings.enableSatelliteDetection ||
+                !anomalyAllowed(satelliteDetectionHandler.mapAnomalyTypeToPattern(anomaly.type))) {
+                return@collect
             }
+
+            // Broadcast for automation apps
+            sendSatelliteAnomalyBroadcast(anomaly)
 
             // Add to anomaly list
             val currentAnomalies = ScanningServiceState.satelliteAnomalies.value.toMutableList()
@@ -327,14 +341,21 @@ internal fun ScanningService.startSatelliteMonitoring() {
             ScanningServiceState.satelliteAnomalies.value = currentAnomalies
             broadcastSatelliteData()
 
-            // Convert anomaly to detection using the handler
-            // The handler implements settings-based filtering, NTN analysis,
-            // and proper device type classification (SATELLITE_NTN vs STINGRAY_IMSI)
             val connectionState = satelliteMonitor?.satelliteState?.value
                 ?: com.flockyou.monitoring.SatelliteMonitor.SatelliteConnectionState()
 
             val detection = processSatelliteWithHandler(anomaly, connectionState)
             if (detection != null) {
+                // Observed facts for the LLM prompt and the detail sheet
+                val enriched = satelliteDetectionHandler.buildEnrichedData(anomaly, connectionState)
+                enrichedDataCache.putSatellite(
+                    detectionId = detection.id,
+                    detectorType = enriched.detectorType,
+                    metadata = enriched.metadata,
+                    signalCharacteristics = enriched.signalCharacteristics,
+                    riskIndicators = enriched.riskIndicators,
+                    timestamp = enriched.timestamp
+                )
                 handleDetection(detection)
             }
         }
@@ -350,68 +371,15 @@ internal fun ScanningService.stopSatelliteMonitoring() {
     satelliteAnomalyJob?.cancel()
     satelliteAnomalyJob = null
     satelliteMonitor?.stopMonitoring()
+    // The state collector is gone, so clear what it owned: the ongoing "satellite
+    // connection active" notification and the connection state the UI shows (the stopped
+    // monitor's state is "not connected"; null would not be sent to the UI process)
+    cancelSatelliteConnectionNotification()
+    ScanningServiceState.satelliteState.value = satelliteMonitor?.satelliteState?.value
+    ScanningServiceState.satelliteStatus.value = SubsystemStatus.Idle
+    broadcastSatelliteData()
+    broadcastSubsystemStatus()
     Log.d(TAG, "Satellite monitoring stopped")
-}
-
-/**
- * Legacy method for converting satellite anomalies to detections.
- *
- * @deprecated Use [processSatelliteWithHandler] instead, which delegates to
- * [SatelliteDetectionHandler] for more comprehensive analysis including:
- * - Settings-based pattern filtering
- * - NTN parameter validation
- * - Proper device type classification (SATELLITE_NTN vs STINGRAY_IMSI)
- * - AI prompt generation
- *
- * TODO: Remove this method once all callers are migrated to the handler.
- */
-@Deprecated(
-    message = "Use processSatelliteWithHandler for handler-based detection",
-    replaceWith = ReplaceWith("processSatelliteWithHandler(anomaly, connectionState)")
-)
-internal fun ScanningService.satelliteAnomalyToDetection(anomaly: com.flockyou.monitoring.SatelliteMonitor.SatelliteAnomaly): Detection? {
-    val threatLevel = when (anomaly.severity) {
-        com.flockyou.monitoring.SatelliteMonitor.AnomalySeverity.CRITICAL -> ThreatLevel.CRITICAL
-        com.flockyou.monitoring.SatelliteMonitor.AnomalySeverity.HIGH -> ThreatLevel.HIGH
-        com.flockyou.monitoring.SatelliteMonitor.AnomalySeverity.MEDIUM -> ThreatLevel.MEDIUM
-        com.flockyou.monitoring.SatelliteMonitor.AnomalySeverity.LOW -> ThreatLevel.LOW
-        com.flockyou.monitoring.SatelliteMonitor.AnomalySeverity.INFO -> ThreatLevel.LOW
-    }
-
-    val detectionMethod = when (anomaly.type) {
-        com.flockyou.monitoring.SatelliteMonitor.SatelliteAnomalyType.UNEXPECTED_SATELLITE_CONNECTION,
-        com.flockyou.monitoring.SatelliteMonitor.SatelliteAnomalyType.SATELLITE_IN_COVERED_AREA -> DetectionMethod.SAT_UNEXPECTED_CONNECTION
-        com.flockyou.monitoring.SatelliteMonitor.SatelliteAnomalyType.FORCED_SATELLITE_HANDOFF -> DetectionMethod.SAT_FORCED_HANDOFF
-        com.flockyou.monitoring.SatelliteMonitor.SatelliteAnomalyType.DOWNGRADE_TO_SATELLITE -> DetectionMethod.SAT_DOWNGRADE
-        com.flockyou.monitoring.SatelliteMonitor.SatelliteAnomalyType.SUSPICIOUS_NTN_PARAMETERS,
-        com.flockyou.monitoring.SatelliteMonitor.SatelliteAnomalyType.NTN_BAND_MISMATCH -> DetectionMethod.SAT_SUSPICIOUS_NTN
-        com.flockyou.monitoring.SatelliteMonitor.SatelliteAnomalyType.TIMING_ADVANCE_ANOMALY,
-        com.flockyou.monitoring.SatelliteMonitor.SatelliteAnomalyType.EPHEMERIS_MISMATCH -> DetectionMethod.SAT_TIMING_ANOMALY
-        else -> DetectionMethod.SAT_UNEXPECTED_CONNECTION
-    }
-
-    return Detection(
-        id = UUID.randomUUID().toString(),
-        timestamp = anomaly.timestamp,
-        protocol = DetectionProtocol.CELLULAR,
-        detectionMethod = detectionMethod,
-        deviceType = DeviceType.STINGRAY_IMSI,
-        deviceName = "\uD83D\uDEF0\uFE0F ${anomaly.type.name.replace("_", " ")}",
-        rssi = -100, // Unknown for satellite
-        signalStrength = SignalStrength.UNKNOWN,
-        latitude = currentLocation?.latitude,
-        longitude = currentLocation?.longitude,
-        threatLevel = threatLevel,
-        threatScore = when (anomaly.severity) {
-            com.flockyou.monitoring.SatelliteMonitor.AnomalySeverity.CRITICAL -> 100
-            com.flockyou.monitoring.SatelliteMonitor.AnomalySeverity.HIGH -> 80
-            com.flockyou.monitoring.SatelliteMonitor.AnomalySeverity.MEDIUM -> 50
-            com.flockyou.monitoring.SatelliteMonitor.AnomalySeverity.LOW -> 30
-            com.flockyou.monitoring.SatelliteMonitor.AnomalySeverity.INFO -> 10
-        },
-        manufacturer = "Satellite Network",
-        matchedPatterns = anomaly.description
-    )
 }
 
 // ==================== Rogue WiFi Monitoring ====================

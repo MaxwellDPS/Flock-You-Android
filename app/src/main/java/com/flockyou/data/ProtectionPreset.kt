@@ -47,18 +47,15 @@ enum class ProtectionPreset(
      * Returns the set of satellite patterns that should be enabled for this preset.
      */
     fun getEnabledSatellitePatterns(): Set<SatellitePattern> = when (this) {
-        // The monitor's live checks raise UNEXPECTED_SATELLITE (switched to satellite right
-        // after good terrestrial signal: the forced handoff / downgrade case as it is actually
-        // observed), UNKNOWN_SATELLITE_NETWORK and NTN_BAND_MISMATCH. Without them this preset
-        // reported no satellite anomaly at all: nothing raises the FORCED_HANDOFF or
-        // DOWNGRADE_TO_SATELLITE anomaly types today (kept for when something does).
-        // Rapid switching stays out, like rapid cell switching in the cellular set.
+        // Every pattern here has a live check in SatelliteMonitor. UNEXPECTED_SATELLITE and
+        // SATELLITE_IN_COVERAGE are the forced handoff / downgrade case as it can actually be
+        // observed (on satellite right after a usable, or out of steady strong, terrestrial
+        // signal). Rapid switching stays out, like rapid cell switching in the cellular set.
         ESSENTIAL -> setOf(
             SatellitePattern.UNEXPECTED_SATELLITE,      // Critical: on satellite despite terrestrial signal
+            SatellitePattern.SATELLITE_IN_COVERAGE,     // Critical: on satellite out of strong coverage
             SatellitePattern.UNKNOWN_SATELLITE_NETWORK, // Critical: unrecognised satellite network
-            SatellitePattern.NTN_BAND_MISMATCH,         // Critical: "satellite" on a terrestrial band
-            SatellitePattern.FORCED_HANDOFF,            // Critical: Forced satellite handoff
-            SatellitePattern.DOWNGRADE_TO_SATELLITE     // Critical: Forced downgrade
+            SatellitePattern.NTN_BAND_MISMATCH          // Critical: "satellite" on a terrestrial band
         )
         BALANCED -> SatellitePattern.values().filter { it.defaultEnabled }.toSet()
         PARANOID -> SatellitePattern.values().toSet()
@@ -198,11 +195,11 @@ enum class ProtectionPreset(
         val multiplier = getThresholdMultiplier()
         val default = SatelliteThresholds()
         return SatelliteThresholds(
-            // These are windows an event must fall inside (SatelliteDetectionHandler passes an
-            // anomaly when timeSinceGoodTerrestrialMs < threshold; the switching window counts
-            // events within it): a LONGER window is more sensitive, so divide.
+            // These are windows an event must fall inside (SatelliteMonitor reports a switch as
+            // unexpected when the last usable terrestrial sample is younger than the window;
+            // the switching window counts connections within it): a LONGER window is more
+            // sensitive, so divide. Applied through ThresholdMapping.satellite.
             unexpectedSatelliteThresholdMs = (default.unexpectedSatelliteThresholdMs / multiplier).toLong(),
-            rapidHandoffThresholdMs = (default.rapidHandoffThresholdMs / multiplier).toLong(),
             minSignalForTerrestrial = default.minSignalForTerrestrial, // Keep same
             rapidSwitchingWindowMs = (default.rapidSwitchingWindowMs / multiplier).toLong(),
             rapidSwitchingCount = (default.rapidSwitchingCount * multiplier).toInt().coerceAtLeast(1)

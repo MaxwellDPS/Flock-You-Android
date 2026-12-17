@@ -115,11 +115,14 @@ enum class DetectionMethod(val displayName: String, val description: String) {
     SDM_FORCED_2G_DETECTED("SDM Forced 2G", "Modem-level: forced redirect to 2G for interception"),
     SDM_AUTHENTICATION_ANOMALY("SDM Auth Anomaly", "Modem-level: malformed authentication parameters"),
     // Satellite anomaly detection methods
-    SAT_UNEXPECTED_CONNECTION("Unexpected Satellite", "Satellite connection when terrestrial available"),
-    SAT_FORCED_HANDOFF("Forced Satellite Handoff", "Rapid or suspicious handoff to satellite"),
-    SAT_SUSPICIOUS_NTN("Suspicious NTN", "Unusual NTN parameters suggesting spoofing"),
-    SAT_TIMING_ANOMALY("Satellite Timing Anomaly", "NTN timing doesn't match claimed orbit"),
-    SAT_DOWNGRADE("Downgrade to Satellite", "Forced from better tech to satellite"),
+    // Constant names are stored in the database, so they are kept; the texts say what
+    // SatelliteMonitor actually observes.
+    SAT_UNEXPECTED_CONNECTION("Unexpected Satellite", "Switched to satellite shortly after a usable terrestrial signal"),
+    SAT_FORCED_HANDOFF("Rapid Satellite Switching", "Repeated switches to satellite in a short time"),
+    SAT_SUSPICIOUS_NTN("Suspicious Satellite Network", "Satellite network that is unidentified or on a terrestrial frequency"),
+    // Not produced: Android exposes no NTN link timing. Kept only for rows stored by older versions.
+    SAT_TIMING_ANOMALY("Satellite Timing Anomaly", "Legacy record; satellite link timing is not measured"),
+    SAT_DOWNGRADE("Satellite Despite Strong Coverage", "Switched to satellite out of steady, strong terrestrial coverage"),
     // WiFi rogue AP detection methods
     WIFI_EVIL_TWIN("Evil Twin AP", "Same SSID broadcast from multiple different MAC addresses"),
     WIFI_DEAUTH_ATTACK("Deauth Attack", "Rapid WiFi disconnections indicating deauth flood"),

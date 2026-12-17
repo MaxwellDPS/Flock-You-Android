@@ -3,8 +3,6 @@ package com.flockyou.ui.screens
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -12,14 +10,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Call
-import androidx.compose.material.icons.filled.CloudDownload
-import androidx.compose.material.icons.filled.Emergency
-import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.SatelliteAlt
-import androidx.compose.material.icons.filled.Sms
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -31,12 +23,10 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import com.flockyou.data.model.ThreatLevel
 import com.flockyou.monitoring.SatelliteMonitor
-import com.flockyou.monitoring.SatelliteMonitor.SatelliteCapabilities
 import com.flockyou.monitoring.SatelliteMonitor.SatelliteConnectionEvent
 import com.flockyou.monitoring.SatelliteMonitor.SatelliteConnectionState
 import com.flockyou.monitoring.SatelliteMonitor.SatelliteConnectionType
@@ -88,7 +78,7 @@ internal fun satelliteHistoryRows(
 }
 
 /**
- * Items of the Satellite link tab: capabilities and provider (while connected), the 24 h strip, the connection
+ * Items of the Satellite link tab: the provider (while connected), the 24 h strip, the connection
  * history, what the monitor checks, device support, Technical details (every raw API field) and, in advanced
  * mode, diagnostics. The at-a-glance link summary is on the Overview tab (SatelliteOverviewTab.kt).
  */
@@ -108,9 +98,6 @@ internal fun LazyListScope.satelliteConnectionItems(
     }
 
     if (connected && state != null) {
-        sensorSection(key = "sat-capabilities", contentType = "sat-card") {
-            SatelliteCapabilitiesCard(state.capabilities, advanced)
-        }
         sensorSection(key = "sat-provider", contentType = "sat-card") {
             SatelliteProviderCard(state, advanced)
         }
@@ -154,65 +141,14 @@ internal fun LazyListScope.satelliteConnectionItems(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun SatelliteCapabilitiesCard(capabilities: SatelliteCapabilities, advanced: Boolean) {
-    // Simple mode lists what the link supports; advanced mode also lists what it does not.
-    val shown: List<Triple<ImageVector, String, Boolean>> = remember(capabilities, advanced) {
-        val all = listOf(
-            Triple(Icons.Filled.Sms, "SMS", capabilities.supportsSMS),
-            Triple(Icons.Filled.Image, "MMS", capabilities.supportsMMS),
-            Triple(Icons.Filled.Call, "Voice", capabilities.supportsVoice),
-            Triple(Icons.Filled.CloudDownload, "Data", capabilities.supportsData),
-            Triple(Icons.Filled.Emergency, "911 / SOS", capabilities.supportsEmergency),
-            Triple(Icons.Filled.LocationOn, "Location", capabilities.supportsLocationSharing)
-        )
-        if (advanced) all else all.filter { it.third }
-    }
-    SatelliteCard(title = "Capabilities") {
-        if (shown.isEmpty()) {
-            Text(
-                text = "The link reports no capabilities.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        } else {
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm),
-                verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
-            ) {
-                shown.forEach { (icon, label, supported) ->
-                    StatusChip(
-                        label = if (supported) label else "$label: no",
-                        tone = if (supported) StatusTone.ACTIVE else StatusTone.INACTIVE,
-                        icon = icon
-                    )
-                }
-            }
-        }
-        KeyValueRow(
-            label = "Max message length",
-            value = capabilities.maxMessageLength?.let { "$it characters" }
-        )
-    }
-}
-
 @Composable
 private fun SatelliteProviderCard(state: SatelliteConnectionState, advanced: Boolean) {
-    SatelliteCard(title = "Standard and provider") {
-        KeyValueRow(label = "Standard", value = "3GPP Release 17 (NTN)")
+    SatelliteCard(title = "Provider") {
+        KeyValueRow(label = "Provider", value = satProviderLabel(state.provider), mono = false)
+        KeyValueRow(label = "Identified by", value = satIdentifiedByText(state), mono = false)
+        // Reference facts about the provider, not measurements of this link
         satProviderInfoRows(state.provider).forEach { (label, value) ->
             KeyValueRow(label = label, value = value, mono = false)
-        }
-        if (advanced) {
-            Text(
-                text = "Typical values for this provider, not measured on this link",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = FlockTheme.spacing.sm)
-            )
-            val typical = remember(state.provider) { satTypicalProviderBlock(state.provider) }
-            TechBlockView(typical)
         }
     }
 }
@@ -376,10 +312,8 @@ internal fun satProviderLabel(provider: SatelliteProvider): String = when (provi
 }
 
 internal fun satRadioTechLabel(tech: Int): String = when (tech) {
-    SatelliteMonitor.Companion.NTRadioTechnology.NB_IOT_NTN -> "NB-IoT"
     SatelliteMonitor.Companion.NTRadioTechnology.NR_NTN -> "5G NR"
-    SatelliteMonitor.Companion.NTRadioTechnology.EMTC_NTN -> "eMTC"
-    SatelliteMonitor.Companion.NTRadioTechnology.PROPRIETARY -> "Proprietary"
+    SatelliteMonitor.Companion.NTRadioTechnology.LTE -> "LTE"
     else -> "Unknown"
 }
 

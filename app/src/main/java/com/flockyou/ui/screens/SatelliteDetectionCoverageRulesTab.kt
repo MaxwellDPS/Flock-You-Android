@@ -19,7 +19,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.semantics
 import com.flockyou.data.model.ThreatLevel
-import com.flockyou.monitoring.SatelliteDetectionHeuristics
+import com.flockyou.detection.handler.SatelliteDetectionHandler
+import com.flockyou.monitoring.SatelliteMonitor.SatelliteAnomalyType
 import com.flockyou.ui.components.ExpandableSection
 import com.flockyou.ui.components.KeyValueRow
 import com.flockyou.ui.components.StatusChip
@@ -49,12 +50,52 @@ private val UPCOMING_D2D = listOf(
 
 private const val SKYLO_SOS_REGIONS = "USA, Canada, UK, France, Germany, Spain, Switzerland, Australia"
 
-private typealias SatelliteRule = SatelliteDetectionHeuristics.DetectionRules.SatelliteDetectionRule
+/** One check SatelliteMonitor really runs (SatelliteAnomalyRules), with the level it reports at. */
+@Immutable
+private data class SatelliteRule(
+    val type: SatelliteAnomalyType,
+    val description: String,
+    val level: ThreatLevel,
+    val needs: String
+)
+
+private val SATELLITE_RULES = listOf(
+    SatelliteRule(
+        SatelliteAnomalyType.UNEXPECTED_SATELLITE_CONNECTION,
+        "The phone switched to satellite shortly after a usable terrestrial signal was seen.",
+        ThreatLevel.MEDIUM,
+        "Terrestrial signal strength (Android 10+)"
+    ),
+    SatelliteRule(
+        SatelliteAnomalyType.SATELLITE_IN_COVERED_AREA,
+        "The phone switched to satellite although terrestrial coverage had been steady and strong for the last two minutes.",
+        ThreatLevel.MEDIUM,
+        "Terrestrial signal strength (Android 10+)"
+    ),
+    SatelliteRule(
+        SatelliteAnomalyType.UNKNOWN_SATELLITE_NETWORK,
+        "The network name claims satellite service, no known provider matches and Android did not confirm a satellite registration. Reported lower when the name is on your own carrier.",
+        ThreatLevel.HIGH,
+        "Operator name"
+    ),
+    SatelliteRule(
+        SatelliteAnomalyType.NRARFCN_NTN_BAND_INVALID,
+        "The network is named as a satellite service that uses dedicated satellite spectrum, but its 5G cell is on a terrestrial frequency. Direct-to-cell services in carrier spectrum are not reported.",
+        ThreatLevel.MEDIUM,
+        "Registered 5G cell (location permission)"
+    ),
+    SatelliteRule(
+        SatelliteAnomalyType.RAPID_SATELLITE_SWITCHING,
+        "Several switches to satellite inside the rapid-switching window.",
+        ThreatLevel.MEDIUM,
+        "Operator name or registration flag"
+    )
+)
 
 /**
  * Items of the Coverage & rules tab: direct-to-device carriers, upcoming services, Skylo SOS regions and the
- * satellite detection rules. Sections start collapsed in simple mode and expanded in advanced mode, which also
- * shows each rule's id, enabled flag and check function.
+ * checks the satellite monitor runs. Sections start collapsed in simple mode and expanded in advanced mode, which
+ * also shows each check's anomaly type and the data it needs.
  */
 internal fun LazyListScope.satelliteCoverageRulesItems(advanced: Boolean) {
     sensorSection(key = "coverage-active", contentType = "sat-expandable") {
@@ -102,10 +143,10 @@ internal fun LazyListScope.satelliteCoverageRulesItems(advanced: Boolean) {
         }
     }
     sensorSection(key = "coverage-rules", contentType = "sat-expandable") {
-        val rules = SatelliteDetectionHeuristics.DetectionRules.RULES
+        val rules = SATELLITE_RULES
         ExpandableSection(
             title = "Detection rules",
-            subtitle = "Heuristics that flag possible satellite-based surveillance",
+            subtitle = "What is checked when the phone connects to satellite",
             initiallyExpanded = advanced,
             icon = Icons.Filled.Checklist,
             badge = rules.size.toString()
@@ -150,7 +191,7 @@ private fun CarrierRow(service: D2dService) {
 
 @Composable
 private fun RuleRow(rule: SatelliteRule, advanced: Boolean) {
-    val level = ThreatLevel.entries.firstOrNull { it.name == rule.severity.uppercase() } ?: ThreatLevel.INFO
+    val level = rule.level
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -164,7 +205,7 @@ private fun RuleRow(rule: SatelliteRule, advanced: Boolean) {
             horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
         ) {
             Text(
-                text = rule.name,
+                text = SatelliteDetectionHandler.titleFor(rule.type),
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.weight(1f)
@@ -177,10 +218,8 @@ private fun RuleRow(rule: SatelliteRule, advanced: Boolean) {
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         if (advanced) {
-            KeyValueRow(label = "id", value = rule.id)
-            KeyValueRow(label = "severity", value = rule.severity)
-            KeyValueRow(label = "enabled", value = rule.enabled.toString())
-            KeyValueRow(label = "checkFunction", value = rule.checkFunction)
+            KeyValueRow(label = "Anomaly type", value = rule.type.name)
+            KeyValueRow(label = "Needs", value = rule.needs)
         }
     }
 }

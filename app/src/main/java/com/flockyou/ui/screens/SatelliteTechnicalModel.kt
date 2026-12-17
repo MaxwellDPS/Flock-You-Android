@@ -32,8 +32,16 @@ private val NTN_LEVEL_BANDS: List<TechBand> = listOf(
     TechBand(4f, 5f, TechTone.SIGNAL_EXCELLENT, "Great")
 )
 
-internal const val SAT_RTT_NOT_MEASURED_NOTE = "Android exposes no radio round-trip time for satellite links, so the " +
-    "round-trip time and the orbit are not measured."
+internal const val SAT_LINK_LIMITS_NOTE = "Android gives an app no timing, orbit or encryption information about a " +
+    "satellite link. Only the items listed here are observed."
+
+/** Carrier frequency of the registered 5G cell, derived from its NR-ARFCN (3GPP TS 38.104). */
+internal fun satFrequencyText(nrarfcn: Int?): String? =
+    nrarfcn?.let { com.flockyou.monitoring.SatelliteClassification.nrArfcnToMHz(it) }?.let { "${it.toInt()} MHz" }
+
+/** How the link was recognised as satellite. */
+internal fun satIdentifiedByText(state: SatelliteConnectionState): String =
+    if (state.platformConfirmed) "Android (registration flag or modem state)" else "Network name only"
 
 /** A raw API section: heading and label/value rows, values as the API gives them ("true", "false", "null"). */
 internal data class SatApiSection(val title: String, val rows: List<Pair<String, String>>)
@@ -61,16 +69,14 @@ internal fun satConnectionParameterRows(state: SatelliteConnectionState): List<P
     add("Technology" to satRadioTechLabel(state.radioTechnology))
     add("Network name" to (state.networkName ?: "Unknown"))
     add("Operator" to (state.operatorName ?: "Unknown"))
-    add("NTN band" to if (state.isNTNBand) "Valid (L/S-band)" else "Not confirmed")
-    add("Frequency" to state.frequency?.let { "$it MHz" })
+    add("Identified by" to satIdentifiedByText(state))
     val nrarfcn = state.nrarfcn
+    add("Frequency" to satFrequencyText(nrarfcn))
     add("NR-ARFCN" to nrarfcn?.toString())
     if (nrarfcn != null) {
         add("NTN band (from NR-ARFCN)" to (NtnBands.getNtnBandFromArfcn(nrarfcn) ?: "Outside the NTN ranges"))
     }
     add("Modem state" to satModemStateLabel(state.modemState))
-    add("Round-trip time" to (state.measuredRttMs?.let { "$it ms" } ?: "Not measured"))
-    add("Orbit estimate" to state.estimatedOrbit.displayName)
 }
 
 private fun connectionGroups(state: SatelliteConnectionState): List<TechGroup> {
@@ -90,6 +96,11 @@ private fun connectionGroups(state: SatelliteConnectionState): List<TechGroup> {
                         TechStat("Technology", rows["Technology"].orEmpty()),
                         TechStat("Network name", rows["Network name"].orEmpty()),
                         TechStat("Operator", rows["Operator"].orEmpty()),
+                        TechStat(
+                            "Identified by",
+                            rows["Identified by"].orEmpty(),
+                            if (state.platformConfirmed) TechTone.GOOD else TechTone.MEDIUM
+                        ),
                         TechStat("Modem state", rows["Modem state"].orEmpty())
                     )
                 )
@@ -100,7 +111,6 @@ private fun connectionGroups(state: SatelliteConnectionState): List<TechGroup> {
             listOf(
                 TechBlock.Stats(
                     buildList {
-                        add(TechStat("NTN band", rows["NTN band"].orEmpty(), if (state.isNTNBand) TechTone.GOOD else TechTone.MEDIUM))
                         add(radioStat("Frequency", rows["Frequency"]))
                         add(radioStat("NR-ARFCN", rows["NR-ARFCN"], arfcnTone))
                         if (nrarfcn != null) {
@@ -110,21 +120,7 @@ private fun connectionGroups(state: SatelliteConnectionState): List<TechGroup> {
                 )
             )
         ),
-        TechGroup(
-            "Orbit",
-            buildList {
-                add(
-                    TechBlock.Stats(
-                        listOf(
-                            TechStat("Round-trip time", rows["Round-trip time"].orEmpty()),
-                            TechStat("Orbit estimate", rows["Orbit estimate"].orEmpty())
-                        )
-                    )
-                )
-                // No RTT source exists on Android (measuredRttMs is always null); the validation banner covers a future one.
-                if (state.measuredRttMs == null) add(TechBlock.Note("Not measured", SAT_RTT_NOT_MEASURED_NOTE))
-            }
-        )
+        TechGroup("Not measured", listOf(TechBlock.Note("Limits", SAT_LINK_LIMITS_NOTE)))
     )
 }
 
@@ -144,8 +140,8 @@ internal fun satRawApiSections(state: SatelliteConnectionState): List<SatApiSect
                 "operatorName" to (state.operatorName ?: "null"),
                 "radioTechnology" to "${state.radioTechnology} (${satRadioTechLabel(state.radioTechnology)})",
                 "signalStrength" to (state.signalStrength?.toString() ?: "null"),
-                "frequency" to (state.frequency?.let { "$it MHz" } ?: "null"),
-                "isNTNBand" to state.isNTNBand.toString(),
+                "platformConfirmed" to state.platformConfirmed.toString(),
+                "subscriptionId" to (state.subscriptionId?.toString() ?: "null"),
                 "lastUpdate" to "${UiTimeFormat.format(state.lastUpdate, "HH:mm:ss.SSS")} (${state.lastUpdate} ms)",
                 "provider" to state.provider.name
             )
@@ -157,8 +153,6 @@ internal fun satRawApiSections(state: SatelliteConnectionState): List<SatApiSect
             listOf(
                 "modemState" to state.modemState.name,
                 "nrarfcn" to (state.nrarfcn?.toString() ?: "null"),
-                "measuredRttMs" to (state.measuredRttMs?.let { "$it ms" } ?: "null"),
-                "estimatedOrbit" to state.estimatedOrbit.name,
                 "satelliteManagerSupported" to state.satelliteManagerSupported.toString()
             )
         )
@@ -186,21 +180,6 @@ internal fun satRawApiSections(state: SatelliteConnectionState): List<SatApiSect
             )
         )
     }
-    val c = state.capabilities
-    add(
-        SatApiSection(
-            "Raw API: capabilities",
-            listOf(
-                "supportsSMS" to c.supportsSMS.toString(),
-                "supportsMMS" to c.supportsMMS.toString(),
-                "supportsVoice" to c.supportsVoice.toString(),
-                "supportsData" to c.supportsData.toString(),
-                "supportsEmergency" to c.supportsEmergency.toString(),
-                "supportsLocationSharing" to c.supportsLocationSharing.toString(),
-                "maxMessageLength" to (c.maxMessageLength?.toString() ?: "null")
-            )
-        )
-    )
 }
 
 /** "Satellite cell info" rows, values as the API gives them. */
@@ -216,10 +195,7 @@ internal fun satCellInfoRows(ci: SatelliteCellInfo?): List<Pair<String, String>>
         "PCI" to (ci.pci?.toString() ?: "null"),
         "NRARFCN" to (ci.nrarfcn?.toString() ?: "null"),
         "Band" to (ci.bandName ?: "null"),
-        "NTN band confirmed" to ci.isNtnBand.toString(),
-        "RSRP" to ci.rsrp.dbmOrNull(),
-        "RSRQ" to ci.rsrq.dbOrNull(),
-        "SINR" to ci.sinr.dbOrNull(),
+        "In an NTN band" to ci.isNtnBand.toString(),
         "SS-RSRP" to ci.ssRsrp.dbmOrNull(),
         "SS-RSRQ" to ci.ssRsrq.dbOrNull(),
         "SS-SINR" to ci.ssSinr.dbOrNull(),
@@ -267,7 +243,7 @@ private fun cellInfoGroups(ci: SatelliteCellInfo?): List<TechGroup> {
             "Satellite cell: identity",
             listOf(
                 TechBlock.Fields(CELL_IDENTITY_LABELS.map { it to rows[it] }),
-                apiStats(listOf("NTN band confirmed" to rows.getValue("NTN band confirmed")))
+                apiStats(listOf("In an NTN band" to rows.getValue("In an NTN band")))
             )
         ),
         TechGroup(
@@ -275,11 +251,10 @@ private fun cellInfoGroups(ci: SatelliteCellInfo?): List<TechGroup> {
             listOf(
                 levelGauge("Signal level", ci.signalStrength?.level, rows.getValue("Signal level")),
                 dbm("Signal dBm", ci.signalStrength?.dbm),
-                dbm("RSRP", ci.rsrp),
                 dbm("SS-RSRP", ci.ssRsrp),
                 dbm("CSI-RSRP", ci.csiRsrp),
                 TechBlock.Stats(
-                    listOf(stat("RSRQ"), stat("SINR"), stat("SS-RSRQ"), stat("SS-SINR"), stat("CSI-RSRQ"), stat("CSI-SINR"))
+                    listOf(stat("SS-RSRQ"), stat("SS-SINR"), stat("CSI-RSRQ"), stat("CSI-SINR"))
                 )
             )
         )
@@ -290,20 +265,76 @@ private fun cellInfoGroups(ci: SatelliteCellInfo?): List<TechGroup> {
 
 // region API support
 
-/** "Android API support" rows; the modem row only once a state exists. */
+/** "Android API support" rows; the device row only once a state exists. */
 internal fun satApiSupportRows(state: SatelliteConnectionState?, apiLevel: Int): List<SatSupportRow> = buildList {
     add(SatSupportRow("Device API level", "API $apiLevel (Android ${androidVersionName(apiLevel)})", true))
-    add(SatSupportRow("SatelliteManager", if (apiLevel >= 31) "Available (API 31+)" else "Requires API 31+", apiLevel >= 31))
+    add(
+        SatSupportRow(
+            "Satellite registration flag",
+            when {
+                apiLevel >= 35 -> "Reported by Android (15+)"
+                apiLevel >= 30 -> "Text form only (Android 11-14)"
+                else -> "Requires Android 11"
+            },
+            apiLevel >= 30
+        )
+    )
+    add(
+        SatSupportRow(
+            "SatelliteManager modem state",
+            if (apiLevel >= 34) "System / OEM installs only (Android 14+)" else "Requires Android 14",
+            apiLevel >= 34
+        )
+    )
     add(SatSupportRow("CellInfoNr (NRARFCN)", if (apiLevel >= 29) "Available (API 29+)" else "Requires API 29+", apiLevel >= 29))
-    add(SatSupportRow("TelephonyCallback", if (apiLevel >= 31) "Available (API 31+)" else "Requires API 31+", apiLevel >= 31))
+    add(SatSupportRow("TelephonyCallback", if (apiLevel >= 31) "Available (API 31+)" else "Polling only below API 31", apiLevel >= 31))
     if (state != null) {
         add(
             SatSupportRow(
-                "Satellite modem detected",
+                "Satellite support declared",
                 if (state.satelliteManagerSupported) "Yes" else "No",
                 state.satelliteManagerSupported
             )
         )
+    }
+}
+
+/** What this install can observe right now ([SatelliteMonitor.SatelliteObservation]); empty before the first check. */
+internal fun satObservationRows(state: SatelliteConnectionState?): List<SatSupportRow> {
+    val o = state?.observation?.takeIf { it.evaluated } ?: return emptyList()
+    return listOf(
+        SatSupportRow("Operator name / PLMN", if (o.operatorInfoReadable) "Readable" else "Not readable (no service)", o.operatorInfoReadable),
+        SatSupportRow(
+            "Satellite registration flag",
+            when (o.registrationFlag) {
+                SatelliteMonitor.RegistrationFlagSource.PLATFORM -> "Reported by Android"
+                SatelliteMonitor.RegistrationFlagSource.TEXT -> "Read from the registration text"
+                SatelliteMonitor.RegistrationFlagSource.UNAVAILABLE -> "Not available"
+            },
+            o.registrationFlag != SatelliteMonitor.RegistrationFlagSource.UNAVAILABLE
+        ),
+        SatSupportRow(
+            "Terrestrial signal before a switch",
+            if (o.terrestrialSignalReadable) "Readable" else "Not readable: unexpected-satellite checks cannot run",
+            o.terrestrialSignalReadable
+        ),
+        SatSupportRow(
+            "Satellite modem callbacks",
+            if (o.modemCallbacks) "Registered" else "Not available on this install",
+            o.modemCallbacks
+        ),
+        SatSupportRow("SIMs monitored", o.subscriptionsMonitored.toString(), o.subscriptionsMonitored > 0)
+    )
+}
+
+/** One-line limitation shown when a satellite link can only be recognised by its network name; null otherwise. */
+internal fun satObservationLimit(state: SatelliteConnectionState?): String? {
+    val o = state?.observation?.takeIf { it.evaluated } ?: return null
+    return if (o.nameOnly) {
+        "On this phone a satellite connection can only be recognised by its network name: Android does not " +
+            "report the satellite registration here (needs Android 11+, phone and location permission)."
+    } else {
+        null
     }
 }
 
@@ -313,7 +344,6 @@ internal fun satDataCollectionRows(state: SatelliteConnectionState?): List<SatSu
     "Signal strength" to (state?.signalStrength != null),
     "Network name" to (state?.networkName != null),
     "Operator name" to (state?.operatorName != null),
-    "Frequency" to (state?.frequency != null),
     "NRARFCN" to (state?.nrarfcn != null),
     "Modem state" to (state != null && state.modemState != SatelliteMonitor.SatelliteModemState.UNKNOWN),
     "NTN signal" to (state?.ntnSignalStrength != null)
@@ -325,7 +355,7 @@ private fun supportStats(rows: List<SatSupportRow>) =
 // endregion
 
 /**
- * Advanced groups of the satellite link's Technical details: which link, band, orbit, the raw API sections, the
+ * Advanced groups of the satellite link's Technical details: which link, band, the raw API sections, the
  * satellite cell (identity, signal on the cellular dBm bands), API support and data collection.
  */
 internal fun satelliteTechGroups(state: SatelliteConnectionState?, apiLevel: Int): List<TechGroup> = buildList {
@@ -335,6 +365,9 @@ internal fun satelliteTechGroups(state: SatelliteConnectionState?, apiLevel: Int
         addAll(cellInfoGroups(state.cellInfo))
     }
     add(TechGroup("Android API support", listOf(supportStats(satApiSupportRows(state, apiLevel)))))
+    satObservationRows(state).takeIf { it.isNotEmpty() }?.let {
+        add(TechGroup("What this install can observe", listOf(supportStats(it))))
+    }
     add(TechGroup("Data collection status", listOf(supportStats(satDataCollectionRows(state)))))
 }
 
@@ -370,10 +403,6 @@ internal fun satHistoryEventBlocks(event: SatelliteConnectionEvent): List<TechBl
         TechBlock.Fields(listOf("networkName" to rows["networkName"], "timestamp" to rows["timestamp"]))
     )
 }
-
-/** Advanced "typical, not measured" provider values as tiles; labels as the rows had them. */
-internal fun satTypicalProviderBlock(provider: SatelliteMonitor.SatelliteProvider): TechBlock.Stats =
-    TechBlock.Stats(satTypicalProviderRows(provider).map { (label, value) -> TechStat("$label (typical, not measured)", value) })
 
 // endregion
 
@@ -411,8 +440,8 @@ internal fun satOverviewTechRows(
             }
         )
         add(
-            "Satellite API" to "Android ${androidVersionName(apiLevel)} SatelliteManager · " +
-                if (state?.satelliteManagerSupported == true) "supported" else "not reported"
+            "Satellite API" to "Android ${androidVersionName(apiLevel)} · " +
+                if (state?.satelliteManagerSupported == true) "satellite support declared" else "no satellite support declared"
         )
         val nrarfcn = state?.nrarfcn
         add(
@@ -424,7 +453,7 @@ internal fun satOverviewTechRows(
                 listOfNotNull(nrarfcn.toString(), band, if (ntn) "NTN" else "terrestrial").joinToString(" · ")
             }
         )
-        add("Frequency" to state?.frequency?.let { "$it MHz" })
+        add("Frequency" to satFrequencyText(nrarfcn))
         add(
             "C/N0 spread" to model.cn0Variance?.let {
                 String.format(

@@ -72,7 +72,6 @@ private val Context.detectionConfigDataStore: DataStore<Preferences> by multiPro
 //
 // === Satellite Thresholds ===
 //   SatelliteThresholds.unexpectedSatelliteThresholdMs -> SatelliteProtocolConfig.unexpectedSatelliteThreshold
-//   SatelliteThresholds.rapidHandoffThresholdMs        -> SatelliteProtocolConfig.rapidHandoffThreshold
 //   SatelliteThresholds.minSignalForTerrestrial        -> SatelliteProtocolConfig.minSignalForTerrestrial
 //   SatelliteThresholds.rapidSwitchingWindowMs         -> SatelliteProtocolConfig.rapidSwitchingWindow
 //   SatelliteThresholds.rapidSwitchingCount            -> SatelliteProtocolConfig.rapidSwitchingCount
@@ -474,9 +473,6 @@ data class SatelliteProtocolConfig(
     /** Time window (ms) for unexpected satellite connection */
     val unexpectedSatelliteThreshold: Long = 5_000L,
 
-    /** Time (ms) for rapid handoff detection */
-    val rapidHandoffThreshold: Long = 2_000L,
-
     /** Minimum signal (dBm) for good terrestrial coverage */
     val minSignalForTerrestrial: Int = -100,
 
@@ -843,7 +839,6 @@ class DetectionConfigRepositoryImpl @Inject constructor(
                         config = SatelliteProtocolConfig(
                             enabled = legacySettings.enableSatelliteDetection,
                             unexpectedSatelliteThreshold = legacySettings.satelliteThresholds.unexpectedSatelliteThresholdMs,
-                            rapidHandoffThreshold = legacySettings.satelliteThresholds.rapidHandoffThresholdMs,
                             minSignalForTerrestrial = legacySettings.satelliteThresholds.minSignalForTerrestrial,
                             enabledPatterns = legacySettings.enabledSatellitePatterns.map { it.name }.toSet(),
                             rapidSwitchingWindow = legacySettings.satelliteThresholds.rapidSwitchingWindowMs,

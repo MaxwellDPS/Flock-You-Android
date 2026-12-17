@@ -976,8 +976,8 @@ class ScanningService : Service() {
             startShannonDiagMonitoring()
         }
 
-        // Start satellite monitoring
-        startSatelliteMonitoring()
+        // Satellite monitoring is started by the detection settings collector above on its
+        // first emission: it is gated on the satellite master switch, which is not loaded yet.
 
         // Start rogue WiFi monitoring
         startRogueWifiMonitoring()

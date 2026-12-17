@@ -63,18 +63,21 @@ enum class CellularPattern(val displayName: String, val description: String, val
 }
 
 /**
- * Satellite detection pattern identifiers
+ * Satellite detection pattern identifiers. One per anomaly SatelliteMonitor can raise.
+ *
+ * Removed (detection-lowering in name only, nothing ever raised them): FORCED_HANDOFF,
+ * SUSPICIOUS_NTN_PARAMS, TIMING_ANOMALY, DOWNGRADE_TO_SATELLITE. Android exposes no handoff
+ * cause, NTN radio parameters or link timing to an app, so these toggles switched nothing.
+ * What can be observed of a forced move to satellite is covered by UNEXPECTED_SATELLITE and
+ * SATELLITE_IN_COVERAGE. Stored lists that still name them are read without error
+ * (PatternStateCodec ignores unknown names).
  */
 enum class SatellitePattern(val displayName: String, val description: String, val defaultEnabled: Boolean = true) {
-    UNEXPECTED_SATELLITE("Unexpected Satellite", "Satellite connection when terrestrial available", true),
-    FORCED_HANDOFF("Forced Satellite Handoff", "Rapid or suspicious handoff to satellite", true),
-    SUSPICIOUS_NTN_PARAMS("Suspicious NTN Parameters", "Unusual NTN config suggesting spoofing", true),
-    UNKNOWN_SATELLITE_NETWORK("Unknown Satellite Network", "Unrecognized satellite network name", true),
-    SATELLITE_IN_COVERAGE("Satellite in Coverage Area", "Satellite used despite good terrestrial coverage", true),
-    RAPID_SATELLITE_SWITCHING("Rapid Satellite Switching", "Abnormal satellite handoff patterns", true),
-    NTN_BAND_MISMATCH("NTN Band Mismatch", "Claimed satellite but wrong frequency band", true),
-    TIMING_ANOMALY("Timing Advance Anomaly", "NTN timing doesn't match claimed orbit", true),
-    DOWNGRADE_TO_SATELLITE("Downgrade to Satellite", "Forced from better tech to satellite", true)
+    UNEXPECTED_SATELLITE("Unexpected Satellite", "Switched to satellite shortly after a usable terrestrial signal", true),
+    UNKNOWN_SATELLITE_NETWORK("Unknown Satellite Network", "Satellite-looking network name with no known provider, not confirmed by Android", true),
+    SATELLITE_IN_COVERAGE("Satellite in Coverage Area", "Switched to satellite out of steady, strong terrestrial coverage", true),
+    RAPID_SATELLITE_SWITCHING("Rapid Satellite Switching", "Repeated switches to satellite in a short time", true),
+    NTN_BAND_MISMATCH("NTN Band Mismatch", "Network named as satellite while its 5G cell is on a terrestrial frequency", true)
 }
 
 /**
@@ -181,7 +184,6 @@ data class CellularThresholds(
  */
 data class SatelliteThresholds(
     val unexpectedSatelliteThresholdMs: Long = 5000L,  // Time window for unexpected satellite
-    val rapidHandoffThresholdMs: Long = 2000L,          // Time for rapid handoff detection
     val minSignalForTerrestrial: Int = -100,            // Min signal (dBm) for good terrestrial
     val rapidSwitchingWindowMs: Long = 60000L,          // Window for rapid switching detection
     val rapidSwitchingCount: Int = 3                    // Count for rapid switching in window
@@ -420,6 +422,7 @@ class DetectionSettingsRepository @Inject constructor(
         
         // Satellite thresholds
         val SAT_UNEXPECTED_THRESHOLD = longPreferencesKey("sat_unexpected_threshold")
+        // No longer read (the slider had no effect and was removed); kept so a reset clears it
         val SAT_RAPID_HANDOFF_THRESHOLD = longPreferencesKey("sat_rapid_handoff_threshold")
         val SAT_MIN_TERRESTRIAL_SIGNAL = intPreferencesKey("sat_min_terrestrial_signal")
         val SAT_RAPID_SWITCH_WINDOW = longPreferencesKey("sat_rapid_switch_window")
@@ -682,7 +685,6 @@ class DetectionSettingsRepository @Inject constructor(
     suspend fun updateSatelliteThresholds(thresholds: SatelliteThresholds) {
         context.detectionDataStore.edit { prefs ->
             prefs[Keys.SAT_UNEXPECTED_THRESHOLD] = thresholds.unexpectedSatelliteThresholdMs
-            prefs[Keys.SAT_RAPID_HANDOFF_THRESHOLD] = thresholds.rapidHandoffThresholdMs
             prefs[Keys.SAT_MIN_TERRESTRIAL_SIGNAL] = thresholds.minSignalForTerrestrial
             prefs[Keys.SAT_RAPID_SWITCH_WINDOW] = thresholds.rapidSwitchingWindowMs
             prefs[Keys.SAT_RAPID_SWITCH_COUNT] = thresholds.rapidSwitchingCount
@@ -693,12 +695,6 @@ class DetectionSettingsRepository @Inject constructor(
     suspend fun updateSatelliteUnexpectedThreshold(value: Long) {
         context.detectionDataStore.edit { prefs ->
             prefs[Keys.SAT_UNEXPECTED_THRESHOLD] = value
-        }
-    }
-
-    suspend fun updateSatelliteRapidHandoffThreshold(value: Long) {
-        context.detectionDataStore.edit { prefs ->
-            prefs[Keys.SAT_RAPID_HANDOFF_THRESHOLD] = value
         }
     }
 
@@ -983,9 +979,11 @@ class DetectionSettingsRepository @Inject constructor(
                 try { ProtectionPreset.valueOf(it) } catch (e: Exception) { null }
             } ?: ProtectionPreset.BALANCED
 
-        /** ESSENTIAL's satellite patterns before it gained the ones the monitor can raise. */
-        private val LEGACY_ESSENTIAL_SATELLITE =
-            setOf(SatellitePattern.FORCED_HANDOFF, SatellitePattern.DOWNGRADE_TO_SATELLITE)
+        /**
+         * ESSENTIAL's satellite patterns before it gained the ones the monitor can raise.
+         * Both have since been removed from [SatellitePattern], so they are matched by name.
+         */
+        private val LEGACY_ESSENTIAL_SATELLITE = setOf("FORCED_HANDOFF", "DOWNGRADE_TO_SATELLITE")
 
         /**
          * One-time: a store still on the ESSENTIAL preset with exactly its old satellite
@@ -996,8 +994,13 @@ class DetectionSettingsRepository @Inject constructor(
             if (prefs[Keys.ESSENTIAL_SATELLITE_MIGRATED] == true) return
             prefs[Keys.ESSENTIAL_SATELLITE_MIGRATED] = true
             if (parsePreset(prefs) != ProtectionPreset.ESSENTIAL) return
-            if (prefs[Keys.DISABLED_SATELLITE_PATTERNS] == null) return
-            if (satelliteSpec.resolve(prefs, ProtectionPreset.ESSENTIAL) != LEGACY_ESSENTIAL_SATELLITE) return
+            val disabled = PatternStateCodec.parseNames(prefs[Keys.DISABLED_SATELLITE_PATTERNS]) ?: return
+            // Exactly the old pair enabled: the list was written when both names existed,
+            // neither is disabled, and every pattern that still exists is.
+            val known = PatternStateCodec.parseNames(prefs[Keys.KNOWN_SATELLITE_PATTERNS]) ?: return
+            if (!known.containsAll(LEGACY_ESSENTIAL_SATELLITE)) return
+            if (LEGACY_ESSENTIAL_SATELLITE.any { it in disabled }) return
+            if (!disabled.containsAll(known - LEGACY_ESSENTIAL_SATELLITE)) return
             satelliteSpec.write(prefs, ProtectionPreset.ESSENTIAL.getEnabledSatellitePatterns())
         }
 
@@ -1049,7 +1052,6 @@ class DetectionSettingsRepository @Inject constructor(
 
                 satelliteThresholds = SatelliteThresholds(
                     unexpectedSatelliteThresholdMs = prefs[Keys.SAT_UNEXPECTED_THRESHOLD] ?: 5000L,
-                    rapidHandoffThresholdMs = prefs[Keys.SAT_RAPID_HANDOFF_THRESHOLD] ?: 2000L,
                     minSignalForTerrestrial = prefs[Keys.SAT_MIN_TERRESTRIAL_SIGNAL] ?: -100,
                     rapidSwitchingWindowMs = prefs[Keys.SAT_RAPID_SWITCH_WINDOW] ?: 60000L,
                     rapidSwitchingCount = prefs[Keys.SAT_RAPID_SWITCH_COUNT] ?: 3
@@ -1156,7 +1158,6 @@ class DetectionSettingsRepository @Inject constructor(
 
             val satelliteThresholds = preset.getSatelliteThresholds()
             prefs[Keys.SAT_UNEXPECTED_THRESHOLD] = satelliteThresholds.unexpectedSatelliteThresholdMs
-            prefs[Keys.SAT_RAPID_HANDOFF_THRESHOLD] = satelliteThresholds.rapidHandoffThresholdMs
             prefs[Keys.SAT_MIN_TERRESTRIAL_SIGNAL] = satelliteThresholds.minSignalForTerrestrial
             prefs[Keys.SAT_RAPID_SWITCH_WINDOW] = satelliteThresholds.rapidSwitchingWindowMs
             prefs[Keys.SAT_RAPID_SWITCH_COUNT] = satelliteThresholds.rapidSwitchingCount

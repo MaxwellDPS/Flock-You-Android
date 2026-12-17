@@ -421,7 +421,7 @@ private fun SatelliteWidget(data: EnrichedDetectorData.Satellite) {
 
         // Key metadata
         data.metadata.forEach { (key, value) ->
-            if (key in setOf("provider", "orbitalType", "anomalyType", "anomalySeverity")) {
+            if (key in setOf("provider", "networkName", "identifiedBy", "anomalyType", "anomalySeverity")) {
                 MetricRow(
                     icon = Icons.Default.Info,
                     label = key.replaceFirstChar { it.uppercase() },
