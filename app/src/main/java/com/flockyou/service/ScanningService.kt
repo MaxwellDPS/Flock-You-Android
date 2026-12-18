@@ -252,6 +252,11 @@ class ScanningService : Service() {
     lateinit var droneFlightRepository: com.flockyou.data.repository.DroneFlightRepository
     internal val droneFlightRecorder = com.flockyou.detection.remoteid.DroneFlightRecorder()
 
+    // Aircraft heard by the receiver, for the history list (AdsbSightingRecording.kt)
+    @Inject
+    lateinit var aircraftSightingRepository: com.flockyou.data.repository.AircraftSightingRepository
+    internal val aircraftSightingRecorder = com.flockyou.adsb.history.AircraftSightingRecorder()
+
     // Stored cell sighting history; deleted here when no cellular monitor runs (ServiceDataPurge.kt)
     @Inject
     lateinit var cellSightingRepository: com.flockyou.data.repository.CellSightingRepository
@@ -1047,6 +1052,7 @@ class ScanningService : Service() {
 
         // The end of the flights being recorded (RemoteIdFlightRecording.kt)
         flushDroneFlightsOnStop()
+        flushAircraftSightings()
 
         // Notify IPC clients that scanning has stopped
         broadcastScanningStopped()

@@ -211,6 +211,20 @@ class DatabaseMigrationCoverageTest {
     }
 
     @Test
+    fun `the aircraft sightings migration creates the table Room expects`() {
+        val statements = AircraftSightingMigration.STATEMENTS.map { it.replace(Regex("\\s+"), " ").trim() }
+        assertEquals(3, statements.size)
+        assertTrue(statements[0].startsWith("CREATE TABLE IF NOT EXISTS aircraft_sightings ( id TEXT NOT NULL PRIMARY KEY,"))
+        // No position column: the history says which aircraft and when, not where
+        assertFalse(statements[0].contains("latitude", ignoreCase = true))
+        assertFalse(statements[0].contains("longitude", ignoreCase = true))
+        assertEquals("CREATE INDEX IF NOT EXISTS index_aircraft_sightings_lastSeenAt ON aircraft_sightings(lastSeenAt)", statements[1])
+        assertEquals("CREATE INDEX IF NOT EXISTS index_aircraft_sightings_icaoHex ON aircraft_sightings(icaoHex)", statements[2])
+        assertEquals(AircraftSightingMigration.FROM + 1, AircraftSightingMigration.TO)
+        assertEquals(AircraftSightingMigration.TO, FlockYouDatabase.SCHEMA_VERSION)
+    }
+
+    @Test
     fun `destructive start versions are only the pre-migration ones`() {
         assertEquals(setOf(1, 2), destructive)
     }

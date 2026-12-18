@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Flight
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.Shield
@@ -68,6 +69,7 @@ import com.flockyou.ui.theme.FlockYouTheme
 fun AdsbSettingsScreen(
     onNavigateBack: () -> Unit,
     onOpenWatchLists: () -> Unit = {},
+    onOpenHistory: () -> Unit = {},
     viewModel: AdsbViewModel = hiltViewModel(),
     packsViewModel: com.flockyou.ui.screens.SignaturePacksViewModel = hiltViewModel(),
 ) {
@@ -84,6 +86,7 @@ fun AdsbSettingsScreen(
         onRetry = viewModel::retry,
         watchListSummary = watchListSummary(packs),
         onOpenWatchLists = onOpenWatchLists,
+        onOpenHistory = onOpenHistory,
         onAllowUsb = viewModel::allowUsb
     )
 }
@@ -104,6 +107,7 @@ internal fun AdsbSettingsContent(
     /** "2 lists · 424 aircraft" / "None imported"; null hides the row (previews). */
     watchListSummary: String? = null,
     onOpenWatchLists: () -> Unit = {},
+    onOpenHistory: () -> Unit = {},
 ) {
     val settings = ui.settings
     val spacing = FlockTheme.spacing
@@ -143,6 +147,16 @@ internal fun AdsbSettingsContent(
                             valueLabel = { if (it == AdsbSettings.GAIN_STEPS - 1) "Highest (default)" else "Lower (${it + 1} of ${AdsbSettings.GAIN_STEPS})" }
                         )
                     }
+                }
+            }
+            item(key = "history", contentType = "group") {
+                SettingsGroup(title = "History") {
+                    com.flockyou.ui.components.SettingsNavRow(
+                        title = "Aircraft heard before",
+                        subtitle = "Which aircraft were in range and when, with links to look one up. No positions are kept.",
+                        icon = Icons.Default.History,
+                        onClick = onOpenHistory
+                    )
                 }
             }
             if (watchListSummary != null) {

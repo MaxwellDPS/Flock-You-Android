@@ -93,6 +93,8 @@ private fun ScanningService.stopAdsb(): Unit = synchronized(AdsbRuntime) {
     // Rule state holds phone fixes next to aircraft positions: not kept past the receiver
     AircraftDetectionState.clear()
     publishAdsb(AdsbLiveSnapshot(atWallMs = System.currentTimeMillis()))
+    // The end of the sightings being recorded
+    flushAircraftSightings()
 }
 
 internal fun ScanningService.publishAdsb(snapshot: AdsbLiveSnapshot) {
@@ -145,7 +147,10 @@ internal suspend fun ScanningService.runAdsbSource(source: AdsbMessageSource, pi
                 while (isActive) {
                     pipeline.setReceiverPosition(currentLocation?.let { GeoPoint(it.latitude, it.longitude) })
                     // Surveillance-aircraft rules (AdsbDetections.kt) mark the flagged aircraft
-                    publishAdsb(evaluateSurveillanceAircraft(adsbSnapshot(pipeline, source, AdsbReceiverState.RECEIVING, since)))
+                    val evaluated = evaluateSurveillanceAircraft(adsbSnapshot(pipeline, source, AdsbReceiverState.RECEIVING, since))
+                    publishAdsb(evaluated)
+                    // The history of aircraft heard (AdsbSightingRecording.kt)
+                    recordAircraftSightings(evaluated)
                     delay(SNAPSHOT_INTERVAL_MS)
                 }
             }

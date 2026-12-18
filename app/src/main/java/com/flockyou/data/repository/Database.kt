@@ -878,7 +878,8 @@ object DatabaseKeyManager {
         ProbeRunEntity::class,
         ProbeObservationEntity::class,
         TrackerSightingEntity::class,
-        WifiPlaceSightingEntity::class
+        WifiPlaceSightingEntity::class,
+        AircraftSightingEntity::class
     ],
     version = FlockYouDatabase.SCHEMA_VERSION,
     exportSchema = true
@@ -895,6 +896,7 @@ abstract class FlockYouDatabase : RoomDatabase() {
     abstract fun probeObservationDao(): ProbeObservationDao
     abstract fun trackerSightingDao(): TrackerSightingDao
     abstract fun wifiPlaceSightingDao(): WifiPlaceSightingDao
+    abstract fun aircraftSightingDao(): AircraftSightingDao
 
     companion object {
         private const val TAG = "FlockYouDatabase"
@@ -905,7 +907,7 @@ abstract class FlockYouDatabase : RoomDatabase() {
          * [ALL_MIGRATIONS]: a missing upgrade path is no longer papered over by wiping the
          * database, Room throws at open instead (DatabaseMigrationCoverageTest guards this).
          */
-        internal const val SCHEMA_VERSION = 16
+        internal const val SCHEMA_VERSION = 17
 
         @Volatile
         private var INSTANCE: FlockYouDatabase? = null
@@ -1200,7 +1202,9 @@ abstract class FlockYouDatabase : RoomDatabase() {
             // v15: tracker_sightings (BLE following history), see TrackerSighting.kt
             TrackerSightingMigration.MIGRATION_14_15,
             // v16: wifi_place_sightings (WifiPlaceSighting.kt)
-            WifiPlaceSightingMigration.MIGRATION
+            WifiPlaceSightingMigration.MIGRATION,
+            // v17: aircraft_sightings (AircraftSighting.kt)
+            AircraftSightingMigration.MIGRATION
         )
 
         /**

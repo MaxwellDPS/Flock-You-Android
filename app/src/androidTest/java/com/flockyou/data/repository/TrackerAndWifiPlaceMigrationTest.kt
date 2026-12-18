@@ -79,6 +79,19 @@ class TrackerAndWifiPlaceMigrationTest {
         ).use { database -> assertDetectionSurvived(database) }
     }
 
+    @Test
+    fun schema16To17AddsAircraftSightingsAndKeepsDetections() {
+        helper.createDatabase(TEST_DATABASE, 16).use { database -> insertDetection(database) }
+        helper.runMigrationsAndValidate(
+            TEST_DATABASE, 17, true, AircraftSightingMigration.MIGRATION
+        ).use { database ->
+            assertDetectionSurvived(database)
+            val aircraftIndices = indices(database, "aircraft_sightings")
+            assertTrue(aircraftIndices.contains("index_aircraft_sightings_lastSeenAt"))
+            assertTrue(aircraftIndices.contains("index_aircraft_sightings_icaoHex"))
+        }
+    }
+
     private fun insertDetection(database: SupportSQLiteDatabase) {
         database.execSQL(
             """INSERT INTO detections(
