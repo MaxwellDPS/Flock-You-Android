@@ -1,5 +1,6 @@
 package com.flockyou.ui.screens
 
+import com.flockyou.ui.components.fitBoxSafely
 import android.graphics.Canvas
 import android.graphics.ColorFilter
 import android.graphics.Paint
@@ -304,7 +305,8 @@ internal fun zoomToFitPoints(map: MapView, points: List<GeoPoint>, minZoom: Doub
 
     // Zoom to bounding box
     map.post {
-        map.zoomToBoundingBox(boundingBox, true, 50)
+        // Detections at one position give a box without extent: fitBoxSafely
+        map.fitBoxSafely(boundingBox, animated = true, paddingPx = 50, pointZoom = minZoom ?: 16.0)
         // Ensure minimum zoom level if specified
         minZoom?.let {
             if (map.zoomLevelDouble < it) {

@@ -1,5 +1,6 @@
 package com.flockyou.ui.screens
 
+import com.flockyou.ui.components.fitBoxSafely
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import androidx.compose.foundation.layout.Box
@@ -310,8 +311,8 @@ private fun addSightingTrack(map: org.osmdroid.views.MapView, track: List<TrackP
         )
     }
     val box = BoundingBox.fromGeoPoints(points)
-    // The view has no size until it is laid out
-    map.post { map.zoomToBoundingBox(box, false, 48) }
+    // Sightings at one position (the phone did not move) give a box without extent: fitBoxSafely
+    map.fitBoxSafely(box, animated = false, paddingPx = 48)
 }
 
 /**
