@@ -285,6 +285,22 @@ class GnssDetectionLogicTest {
     }
 
     @Test
+    fun `a small gain fall on a moving device is held at medium and a large one is not`() {
+        // The Pixel case: signal fell 8 dB, gain 5.3 dB, as the phone was carried indoors
+        val indoors = GnssSignalLossClassifier.assess(Evidence(Kind.PARTIAL_COLLAPSE, 30_000L, 8.0, 5.3, true, false))
+        assertEquals(GnssAnomalyType.JAMMING_DETECTED, indoors.type)
+        assertEquals(AnomalyConfidence.MEDIUM, indoors.confidence)
+        assertTrue(indoors.description.contains("going under cover"))
+        // Twice the limit: HIGH whatever the motion
+        assertEquals(AnomalyConfidence.HIGH, grade(Kind.PARTIAL_COLLAPSE, agcDropDb = 10.0, stationary = false).confidence)
+        // Not moving, or motion unknown: HIGH as before
+        assertEquals(AnomalyConfidence.HIGH, grade(Kind.PARTIAL_COLLAPSE, agcDropDb = 5.3, stationary = true).confidence)
+        assertEquals(AnomalyConfidence.HIGH, grade(Kind.PARTIAL_COLLAPSE, agcDropDb = 5.3).confidence)
+        // A total loss with a gain fall stays CRITICAL on a moving device
+        assertEquals(AnomalyConfidence.CRITICAL, grade(Kind.TOTAL_LOSS, agcDropDb = 5.3, stationary = false).confidence)
+    }
+
+    @Test
     fun `partial collapse is graded too`() {
         val jammed = grade(Kind.PARTIAL_COLLAPSE, agcDropDb = 6.0)
         assertEquals(GnssAnomalyType.JAMMING_DETECTED, jammed.type)

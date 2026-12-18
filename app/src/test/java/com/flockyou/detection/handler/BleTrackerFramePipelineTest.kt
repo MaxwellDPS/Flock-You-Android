@@ -195,7 +195,9 @@ class BleTrackerFramePipelineTest {
         )!!.detection
         assertEquals(DeviceType.GENERIC_BLE_TRACKER, normal.deviceType)
         assertEquals(DetectionMethod.UNKNOWN_TRACKER, normal.detectionMethod)
-        assertEquals(55, normal.threatScore)
+        // Mode off is what a phone, earbuds or a tag sends while its owner is around: LOW
+        assertEquals(40, normal.threatScore)
+        assertEquals(ThreatLevel.LOW, normal.threatLevel)
         assertTrue(normal.matchedPatterns!!.contains("Unwanted tracking protection mode: off"))
 
         val protection = handler.handleDetection(

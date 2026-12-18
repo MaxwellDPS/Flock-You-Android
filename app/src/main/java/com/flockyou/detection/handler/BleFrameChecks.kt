@@ -20,6 +20,23 @@ import com.flockyou.detection.handler.BleDetectionHandler.Companion.MANUFACTURER
 internal const val STANDARD_TRACKER_SCORE = 55
 
 /**
+ * Score of a Find My Device network frame whose unwanted-tracking protection mode is off: LOW,
+ * no alert (approved by the owner, 2026-12-17; before, [STANDARD_TRACKER_SCORE], MEDIUM).
+ *
+ * The network switches the mode on for a tracker that is away from its owner (FmdnFrame), so
+ * a frame with the mode off is what every Android phone, pair of earbuds and tag sends while
+ * its owner is around. On a drive one such device next to the phone (-43 dBm average, phone
+ * not moving) produced 30 MEDIUM alerts, one per address change.
+ *
+ * What still raises it: mode on (separated) keeps [STANDARD_TRACKER_SCORE] plus the bonus,
+ * and the following analysis is untouched (createTrackerDetection raises the score to at
+ * least 60 / 75 / 90 on several places, long presence or a signal that stays strong while
+ * the phone moves). So a planted tag the network has not flagged yet is still caught by what
+ * it does, and is still stored and shown meanwhile.
+ */
+internal const val FMDN_MODE_OFF_SCORE = 40
+
+/**
  * Trackers that announce themselves as location trackers without a maker signature this app
  * knows:
  *  - the "Detecting Unwanted Location Trackers" advertisement (service data 0xFCB2), which
@@ -68,7 +85,8 @@ internal fun BleDetectionHandler.checkStandardTrackerFrames(context: BleDetectio
             detectionMethod = DetectionMethod.UNKNOWN_TRACKER,
             manufacturer = "Google Find My Device network",
             description = "Find My Device network frame (a tracker tag or earbuds or a phone taking part in Google's finding network)",
-            threatScore = STANDARD_TRACKER_SCORE + separatedBonus(frame.ownerState),
+            threatScore = if (frame.unwantedTrackingProtection) STANDARD_TRACKER_SCORE + separatedBonus(frame.ownerState)
+            else FMDN_MODE_OFF_SCORE,
             ownerState = frame.ownerState,
             displayName = "Find My Device network device",
             extraPatterns = listOf(
