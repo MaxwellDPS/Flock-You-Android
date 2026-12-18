@@ -71,12 +71,26 @@ class MonitorCaptureStatsTest {
 
     @Test
     fun `channel choices`() {
-        assertEquals(emptyList<Int>(), MonitorCaptureChannels.frequencies(MonitorCaptureChannels.ALL))
+        assertEquals(MonitorHopPlan.schedule(), MonitorCaptureChannels.frequencies(MonitorCaptureChannels.ALL))
         assertEquals(listOf(2437), MonitorCaptureChannels.frequencies(2437))
         assertEquals(listOf(5180), MonitorCaptureChannels.frequencies(5180))
         // a value that is not offered means all channels, never an arbitrary frequency
-        assertEquals(emptyList<Int>(), MonitorCaptureChannels.frequencies(5500))
+        assertEquals(MonitorHopPlan.schedule(), MonitorCaptureChannels.frequencies(5500))
         assertEquals("All", MonitorCaptureChannels.label(0))
         assertEquals("Channel 6", MonitorCaptureChannels.label(2437))
+    }
+
+    @Test
+    fun `hop plan visits every channel, the busy ones more often, within the daemon's limit`() {
+        val plan = MonitorHopPlan.schedule()
+        assertTrue(plan.size <= MonitorHopPlan.MAX_ENTRIES)
+        assertEquals(MonitorHopPlan.ALL_MHZ.toSet(), plan.toSet())
+        assertEquals(20, MonitorHopPlan.ALL_MHZ.size)
+        for (f in MonitorHopPlan.BUSY_MHZ) assertEquals(MonitorHopPlan.BUSY_ROUNDS + 1, plan.count { it == f })
+        for (f in MonitorHopPlan.REST_MHZ) assertEquals(1, plan.count { it == f })
+        // channels the chip refuses in monitor mode are not asked for
+        assertTrue(plan.none { it in 5260..5720 || it == 2467 || it == 2472 || it > 5825 })
+        // the request keeps the repeats
+        assertEquals(plan, MonitorCaptureRequest(frequenciesMhz = plan).clamped().frequenciesMhz)
     }
 }

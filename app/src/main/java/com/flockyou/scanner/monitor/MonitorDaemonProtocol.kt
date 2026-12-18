@@ -50,8 +50,14 @@ data class MonitorCaptureRequest(
     val snapLength: Int = DEFAULT_SNAP_LENGTH
 ) {
     companion object {
-        /** Long enough to catch a beacon (sent about every 102 ms) on each visit. */
-        const val DEFAULT_DWELL_MS = 250
+        /**
+         * Measured on a Pixel 9 Pro XL, 2026-12-18, records read per second over two minutes
+         * each: 250 ms 10.6, 500 ms 15.6, 1 s 19.8, 2 s 19.9. Every channel change costs about
+         * 120 ms on that chip (the capture interface is closed and reopened), so 250 ms spent
+         * half its time not listening. 1 s hears a little more but takes twice as long to come
+         * back to a channel, which loses access points passed in a car.
+         */
+        const val DEFAULT_DWELL_MS = 500
         /**
          * Radiotap header plus a whole beacon or probe response. The daemon delivers no
          * data-frame bodies whatever this is, so it only bounds management and control
@@ -63,7 +69,9 @@ data class MonitorCaptureRequest(
     }
 
     fun clamped(): MonitorCaptureRequest = copy(
-        frequenciesMhz = frequenciesMhz.filter { it in 2400..7200 }.distinct().take(64),
+        // Not made distinct: a channel may be listed more than once to be visited more often
+        // (MonitorHopPlan). 64 is the daemon's limit.
+        frequenciesMhz = frequenciesMhz.filter { it in 2400..7200 }.take(MonitorHopPlan.MAX_ENTRIES),
         dwellMs = dwellMs.coerceIn(50, 5000),
         snapLength = snapLength.coerceIn(128, 4096)
     )
@@ -403,5 +411,39 @@ object MonitorCaptureChannels {
         else -> "All"
     }
 
-    fun frequencies(mhz: Int): List<Int> = if (valid(mhz) == ALL) emptyList() else listOf(mhz)
+    fun frequencies(mhz: Int): List<Int> = if (valid(mhz) == ALL) MonitorHopPlan.schedule() else listOf(mhz)
+}
+
+/**
+ * The order in which capture visits channels when it covers all of them.
+ *
+ * The daemon walks the list it is given, in order, and starts again; a channel listed more
+ * than once is visited more often. Networks sit on few channels: the three non-overlapping
+ * ones of the 2.4 GHz band and the 20 MHz channels of the lower and upper 5 GHz bands. In
+ * the measurement of 2026-12-18 (one indoor place) the other channels delivered under 1 % of
+ * all frames each while taking the same time. So the plan is [BUSY_ROUNDS] rounds over the
+ * busy channels, then one round over every channel, and again.
+ *
+ * Every channel is still visited: nothing is dropped, the rest is only visited less often
+ * (about every 32 s at 500 ms, the busy ones about every 6 s).
+ *
+ * Not in the plan, because the Pixel 9 chip refuses them in monitor mode and the daemon
+ * would spend its first round finding that out: the radar (DFS) channels 5260 to 5720 MHz,
+ * 5845, 5865, and 2467 / 2472 MHz (channels 12 and 13).
+ */
+object MonitorHopPlan {
+    /** The daemon's limit on the length of a channel list. */
+    const val MAX_ENTRIES = 64
+    const val BUSY_ROUNDS = 4
+
+    /** Channels 1, 6, 11; 36 to 48; 149 to 161. */
+    val BUSY_MHZ = listOf(2412, 2437, 2462, 5180, 5200, 5220, 5240, 5745, 5765, 5785, 5805)
+    /** Channels 2 to 5, 7 to 10, and 165. */
+    val REST_MHZ = listOf(2417, 2422, 2427, 2432, 2442, 2447, 2452, 2457, 5825)
+    val ALL_MHZ = (BUSY_MHZ + REST_MHZ).sorted()
+
+    fun schedule(): List<Int> = buildList {
+        repeat(BUSY_ROUNDS) { addAll(BUSY_MHZ) }
+        addAll(ALL_MHZ)
+    }
 }
