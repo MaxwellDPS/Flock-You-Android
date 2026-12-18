@@ -11,11 +11,24 @@ make, model and type. Field meanings and codes come from the FAA's own descripti
 files, "Aircraft Registration Master File" (https://registry.faa.gov/database/ardata.pdf):
 TYPE REGISTRANT 5 = Government, TYPE AIRCRAFT 1-9/H/O as in TYPE_AIRCRAFT below.
 
-An aircraft is kept when its registrant name (NAME), or one of OTHER NAMES(1-5) of a
-government registrant, matches a rule of RULES and is not excluded (EXCLUSIONS and the
-registrant-type checks in classify()). The rules are heuristics on names: they miss aircraft
-registered to a city, county or state in general ("CITY OF HOUSTON") or to a front company,
-and they say nothing about aircraft registered outside the US.
+Three kinds of entry, told apart by the last column (`rule`):
+
+1. A rule id of RULES ("POLICE", "SHERIFF", ...): the registrant name (NAME), or one of
+   OTHER NAMES(1-5) of a government registrant, matches that rule and is not excluded
+   (EXCLUSIONS and the registrant-type checks in classify()).
+2. SAME_ADDRESS: a government registrant (TYPE REGISTRANT 5) whose name matches no rule, at
+   the registered street address and ZIP code of an aircraft of kind 1. Cities and counties
+   register part of a police fleet under their own name: N883SD is "CITY OF SAN DIEGO" with
+   the other name "POLICE AIR SUPPORT UNIT", N881SD and N882SD at the same address are plain
+   "CITY OF SAN DIEGO". Fire, rescue and EMS names (EXCLUSIONS) are left out. This is an
+   inference, and the app says so.
+3. GOVERNMENT: every other aircraft of a government registrant. Not evidence of law
+   enforcement (forestry, fire, universities, transport departments, the military): the app
+   shows the registrant on the map and stores no detection for it.
+
+The rules are heuristics on names. Aircraft registered to a front company are not found by
+any of them (scripts/le_aircraft_community.py adds those that others have documented), and
+the FAA file says nothing about aircraft registered outside the US.
 
 Usage:
     python3 scripts/le_aircraft.py --zip ReleasableAircraft.zip --out app/src/main/assets/le_aircraft.csv
@@ -74,19 +87,23 @@ RULES = [
     ("HIGHWAY_PATROL", r"\b(HIGHWAY|HWY|STATE) PATROL\b", False),
     # "GEORGIA DEPARTMENT OF PUBLIC SAFETY", "ARIZONA DEPARTMENTOF PUBLIC SAFETY",
     # "DEPT OF LAW AND PUBLIC SAFETY" (New Jersey), "DETROIT PUBLIC SAFETY HEADQUARTERS"
-    ("PUBLIC_SAFETY", r"\bPUBLIC SAFETY\b", False),
+    # misspelt in the file: "GEORGIA DEPARTMENT OF PUBLIC SAFTEY"
+    ("PUBLIC_SAFETY", r"\bPUBLIC (SAFETY|SAFTEY)\b", False),
     # "TENNESSEE DEPARTMENT OF SAFETY & HOMELAND SECURITY", "STATE OF NEW HAMPSHIRE DEPT OF SAFETY"
-    ("DEPT_OF_SAFETY", r"\b(DEPARTMENT|DEPT|DIV|DIVISION) OF SAFETY\b", False),
+    # misspelt in the file: "TENNESSEE DEPT OF SAFTEY & HOMELAND SECURITY"
+    ("DEPT_OF_SAFETY", r"\b(DEPARTMENT|DEPT|DIV|DIVISION) OF (SAFETY|SAFTEY)\b", False),
     # "ORANGE COUNTY SHERIFFS OFFICE"; misspellings in the file: "SHERRIFS", "SHERRIFFS",
     # "SHERRIF'S"
-    ("SHERIFF", r"\bSHERR?IFF?'?S?\b", False),
+    # "ORANGE COUNTY SERIFFS OFFICE" (2026-12-16 file)
+    ("SHERIFF", r"\bSH?ERR?IFF?'?S?\b", False),
     # "NEW CASTLE COUNTY POLICE DEPT", "CITY OF CHICAGO | DEPARTMENT OF POLICE",
     # "COMMONWEALTH OF PUERTO RICO POLICIA OF PUERTO RICO", "CHARLOTTE MECKLENBURG POLIC DEPTARTMENT"
     ("POLICE", r"\bPOLIC(E|IA)?\b", False),
     # "ALASKA WILDLIFE TROOPERS" (other name of STATE OF ALASKA)
     ("TROOPERS", r"\bTROOPERS?\b", False),
     # "ALABAMA LAW ENFORCEMENT AGENCY", "FLORIDA DEPARTMENT OF LAW ENFORCEMENT"
-    ("LAW_ENFORCEMENT", r"\bLAW ENFORCEMENT\b", False),
+    # misspelt in the file: "ALABAMA LAW ENFOREMENT AGENCY"
+    ("LAW_ENFORCEMENT", r"\bLAW ENFORC?EMENT\b", False),
     # "UNITED STATES CUSTOMS AND BORDER PROTECTION", "US CUSTOMS & BORDER PROTECTION"
     ("CUSTOMS_BORDER", r"\bCUSTOMS (AND|&) BORDER\b|\bU ?S CUSTOMS\b|\bBORDER PATROL\b", False),
     # "DEPARTMENT OF HOMELAND SECURITY" (CBP Air and Marine Operations is its aviation arm).
@@ -206,8 +223,28 @@ def read_csv(zf, member):
                 yield dict(zip(header, row))
 
 
+SAME_ADDRESS = "SAME_ADDRESS"
+GOVERNMENT_RULE = "GOVERNMENT"
+# Rule ids that are not evidence of law enforcement on their own
+NOT_LAW_ENFORCEMENT = {GOVERNMENT_RULE}
+
+
+def address_key(row):
+    """(street without spaces and punctuation, 5-digit ZIP) of a registration, or None."""
+    street = re.sub(r"[^A-Z0-9]", "", (row.get("STREET") or "").upper())
+    zip_code = (row.get("ZIP CODE") or "").strip()[:5]
+    # A post-office box is shared by unrelated registrants
+    if len(street) < 6 or not zip_code or street.startswith("POBOX"):
+        return None
+    return street, zip_code
+
+
+def excluded(names):
+    return any(rx.search(name) for name in names if name for rx in _EXCLUSIONS)
+
+
 def build(zip_path):
-    """(entries, counts, exclusion hits) from the FAA zip."""
+    """(entries, counts) from the FAA zip."""
     with zipfile.ZipFile(zip_path) as zf:
         models = {}
         for row in read_csv(zf, "ACFTREF.txt"):
@@ -215,17 +252,11 @@ def build(zip_path):
         entries = []
         counts = Counter()
         seen = set()
-        for row in read_csv(zf, "MASTER.txt"):
-            icao = row.get("MODE S CODE HEX", "").strip().upper()
-            if not re.fullmatch(r"[0-9A-F]{6}", icao):
-                continue
-            type_registrant = row["TYPE REGISTRANT"].strip()
-            others = [row.get(f"OTHER NAMES({k})", "") for k in range(1, 6)]
-            hit = classify(row["NAME"], others, type_registrant)
-            if not hit or icao in seen:
-                continue
+        agency_addresses = set()
+        government_rest = []
+
+        def add(row, icao, rule, registrant):
             seen.add(icao)
-            rule, registrant = hit
             mfr, model = models.get(row["MFR MDL CODE"].strip(), ("", ""))
             entries.append({
                 "icao": icao,
@@ -236,6 +267,33 @@ def build(zip_path):
                 "rule": rule,
             })
             counts[rule] += 1
+
+        for row in read_csv(zf, "MASTER.txt"):
+            icao = row.get("MODE S CODE HEX", "").strip().upper()
+            if not re.fullmatch(r"[0-9A-F]{6}", icao) or icao in seen:
+                continue
+            type_registrant = row["TYPE REGISTRANT"].strip()
+            others = [row.get(f"OTHER NAMES({k})", "") for k in range(1, 6)]
+            hit = classify(row["NAME"], others, type_registrant)
+            if hit:
+                add(row, icao, hit[0], hit[1])
+                key = address_key(row)
+                if key:
+                    agency_addresses.add(key)
+            elif type_registrant == GOVERNMENT:
+                government_rest.append((row, icao, others))
+        # Second pass: the other aircraft of government registrants
+        for row, icao, others in government_rest:
+            if icao in seen:
+                continue
+            name = clean(row["NAME"])
+            if not name:
+                continue
+            names = [name] + [clean(o) for o in others]
+            if address_key(row) in agency_addresses and not excluded(names):
+                add(row, icao, SAME_ADDRESS, name)
+            else:
+                add(row, icao, GOVERNMENT_RULE, name)
     entries.sort(key=lambda e: e["icao"])
     return entries, counts
 
@@ -262,14 +320,17 @@ def sha256(path):
 
 def write_asset(entries, out_path, zip_sha256, downloaded):
     with open(out_path, "w", encoding="utf-8", newline="\n") as f:
-        f.write("# Aircraft registered to US law-enforcement agencies, by registrant name.\n")
+        f.write("# US government aircraft: law-enforcement agencies by registrant name, their fleet by address, and the rest.\n")
         f.write(f"# source: {SOURCE_URL}\n")
         f.write(f"# downloaded: {downloaded}\n")
         f.write(f"# sha256: {zip_sha256}\n")
         f.write(f"# entries: {len(entries)}\n")
+        le = sum(1 for e in entries if e["rule"] not in NOT_LAW_ENFORCEMENT)
+        f.write(f"# law_enforcement: {le}\n")
         f.write("# generator: scripts/le_aircraft.py (rules and exclusions are listed there)\n")
-        f.write("# US registrations only; aircraft registered to a city or state in general, or to a\n")
-        f.write("# front company, are not on this list.\n")
+        f.write("# rule = a name rule (law-enforcement agency), SAME_ADDRESS (government registrant at the\n")
+        f.write("# registered address of such an aircraft: an inference) or GOVERNMENT (any other government\n")
+        f.write("# registrant: shown, never a detection). US registrations only; front companies are not here.\n")
         f.write("icao,n_number,registrant,make_model,aircraft_type,rule\n")
         for e in entries:
             f.write(",".join(e[k] for k in ("icao", "n_number", "registrant", "make_model", "aircraft_type", "rule")))
@@ -289,7 +350,7 @@ def main(argv=None):
 
     entries, counts = build(args.zip)
     if args.stats or not args.out:
-        for rule_id, _, _ in RULES:
+        for rule_id in [r[0] for r in RULES] + [SAME_ADDRESS, GOVERNMENT_RULE]:
             print(f"{rule_id:24} {counts[rule_id]}")
         print(f"{'total':24} {len(entries)}")
         print("\nDropped by exclusions or registrant type (type, count, name):")

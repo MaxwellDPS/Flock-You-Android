@@ -20,6 +20,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalDensity
 import com.flockyou.adsb.live.AdsbText
+import com.flockyou.adsb.live.AircraftShape
 import com.flockyou.adsb.live.LiveAircraft
 import com.flockyou.ui.theme.FlockTheme
 import org.osmdroid.util.GeoPoint
@@ -33,7 +34,9 @@ import kotlin.math.hypot
  * the receiver hears that broadcast a position, drawn from its own ADS-B messages.
  *
  * Takes plain state and holds no view model, like the live drone layer. Each state differs by
- * shape or words, not only by colour: a glyph turned to the track in the air, a smaller glyph
+ * shape or words, not only by colour: a helicopter, a small plane and an airliner have their
+ * own glyph ([AircraftShape]; the plain glyph when the aircraft does not say what it is), the
+ * glyph is turned to the track in the air, a smaller glyph
  * in the ground colour on the ground, a dashed ring and a dotted trail once the position is
  * over 30 s old, a round dot when no direction was sent (the glyph is never pointed north as
  * a guess), and a white disc with a ring for the selected aircraft.
@@ -153,7 +156,8 @@ internal class AdsbOverlay(
         val stale = a.positionStale()
         val color = if (ground) style.ground else style.aircraft
         val alpha = if (stale) 130 else 255
-        val size = (if (ground) 10f else 14f) * density * (if (selected) 1.25f else 1f)
+        val shape = AircraftShape.of(a.category, a.leAircraftType)
+        val size = (if (ground) 10f else 14f) * density * (if (selected) 1.25f else 1f) * shape.scale
 
         if (selected) {
             fill.color = style.outline
@@ -187,7 +191,7 @@ internal class AdsbOverlay(
         canvas.save()
         canvas.translate(x, y)
         canvas.rotate(track.toFloat())
-        glyph(size)
+        glyph(size, shape)
         stroke.color = style.outline
         stroke.alpha = alpha
         stroke.strokeWidth = 3f * density
@@ -195,15 +199,38 @@ internal class AdsbOverlay(
         fill.color = color
         fill.alpha = alpha
         canvas.drawPath(glyph, fill)
+        if (shape == AircraftShape.HELICOPTER) drawRotor(canvas, size, color, alpha)
         canvas.restore()
     }
 
-    /** An aircraft seen from above, nose up, about [r] from the centre to the nose. */
-    private fun glyph(r: Float) {
+    /**
+     * The main rotor of a helicopter, over the body: two crossed blades and the disc they
+     * sweep, each on the outline colour so it reads on any map.
+     */
+    private fun drawRotor(canvas: Canvas, r: Float, color: Int, alpha: Int) {
+        val hubY = AircraftShape.ROTOR_HUB_Y * r
+        val reach = AircraftShape.ROTOR_REACH * r
+        val d = reach * 0.7071f
+        for (pass in 0..1) {
+            stroke.color = if (pass == 0) style.outline else color
+            stroke.alpha = alpha
+            stroke.strokeWidth = (if (pass == 0) 3.5f else 1.5f) * density
+            canvas.drawLine(-d, hubY - d, d, hubY + d, stroke)
+            canvas.drawLine(-d, hubY + d, d, hubY - d, stroke)
+        }
+        stroke.color = color
+        stroke.alpha = alpha
+        stroke.strokeWidth = 1f * density
+        canvas.drawCircle(0f, hubY, reach, stroke)
+    }
+
+    /** An aircraft of [shape] seen from above, nose up, about [r] from the centre to the nose. */
+    private fun glyph(r: Float, shape: AircraftShape) {
+        val half = shape.outline
         glyph.rewind()
         var first = true
         for (side in intArrayOf(1, -1)) {
-            val points = if (side == 1) GLYPH else GLYPH.reversedArray()
+            val points = if (side == 1) half else half.reversedArray()
             for (p in points) {
                 val px = p[0] * r * side
                 val py = p[1] * r
@@ -309,14 +336,6 @@ internal class AdsbOverlay(
         return best != null
     }
 
-    private companion object {
-        /** Right half of the glyph, nose first; mirrored for the left half. */
-        val GLYPH = arrayOf(
-            floatArrayOf(0f, -1f), floatArrayOf(0.16f, -0.4f), floatArrayOf(1f, 0.2f), floatArrayOf(1f, 0.42f),
-            floatArrayOf(0.16f, 0.18f), floatArrayOf(0.13f, 0.68f), floatArrayOf(0.42f, 0.9f), floatArrayOf(0.42f, 1f),
-            floatArrayOf(0f, 0.86f),
-        )
-    }
 }
 
 /**
@@ -369,6 +388,38 @@ fun AdsbLiveMapLayer(
             it.aircraft = aircraft
             it.selectedIcao = selectedIcao
             mapView?.invalidate()
+        }
+    }
+}
+
+/**
+ * The map symbol of [shape], nose up, for the aircraft list and the map key: the same outline
+ * the map draws, so a row and its marker look alike.
+ */
+@Composable
+fun AircraftGlyph(shape: AircraftShape, color: androidx.compose.ui.graphics.Color, modifier: androidx.compose.ui.Modifier = androidx.compose.ui.Modifier) {
+    androidx.compose.foundation.Canvas(modifier = modifier) {
+        val r = minOf(size.width, size.height) / 2f * 0.95f
+        val cx = size.width / 2f
+        val cy = size.height / 2f
+        val outline = androidx.compose.ui.graphics.Path()
+        var first = true
+        for (side in intArrayOf(1, -1)) {
+            val points = if (side == 1) shape.outline else shape.outline.reversedArray()
+            for (p in points) {
+                val x = cx + p[0] * r * side
+                val y = cy + p[1] * r
+                if (first) { outline.moveTo(x, y); first = false } else outline.lineTo(x, y)
+            }
+        }
+        outline.close()
+        drawPath(outline, color)
+        if (shape == AircraftShape.HELICOPTER) {
+            val hubY = cy + AircraftShape.ROTOR_HUB_Y * r
+            val d = AircraftShape.ROTOR_REACH * r * 0.7071f
+            val width = (r / 8f).coerceAtLeast(1f)
+            drawLine(color, androidx.compose.ui.geometry.Offset(cx - d, hubY - d), androidx.compose.ui.geometry.Offset(cx + d, hubY + d), width)
+            drawLine(color, androidx.compose.ui.geometry.Offset(cx - d, hubY + d), androidx.compose.ui.geometry.Offset(cx + d, hubY - d), width)
         }
     }
 }

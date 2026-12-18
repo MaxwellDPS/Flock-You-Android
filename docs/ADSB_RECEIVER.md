@@ -117,7 +117,7 @@ The signals, each with its own justification and tests:
 | Orbiting over the user | Repeated circles whose centre is within a set distance of the phone's fix, judged on the aircraft track relative to the phone (same geometry approach as `DroneFlightPatternAnalyzer`; never guessed without a phone fix) | MEDIUM |
 | Watch list match and orbiting | both of the above | HIGH. Not CRITICAL: both signals come from the same unauthenticated broadcast, so a transmitter that fakes one can fake both |
 | Emergency squawk 7500 / 7600 / 7700 | squawk field | INFO, never an alert by itself |
-| Registered to a law-enforcement agency | ICAO address on the built-in list taken from the FAA registry (`assets/le_aircraft.csv`, see "Law-enforcement registry" below; no network) | MEDIUM; HIGH with an orbit or the speed-enforcement pattern |
+| Registered to a law-enforcement agency | ICAO address on the built-in lists: the FAA registry by registrant name or by the registered address of such an aircraft, or the community list (`assets/le_aircraft.csv`, `assets/le_aircraft_community.csv`, see "Law-enforcement registry" below; no network). A merely government-owned aircraft is shown, not flagged | MEDIUM; HIGH with an orbit or the speed-enforcement pattern |
 | Speed-enforcement pattern | Repeated low, slow passes back and forth along the same line over a few km near the phone, along the phone's direction of travel when it moves (`AircraftSpeedEnforcementAnalyzer`; never judged without a phone fix) | MEDIUM; HIGH with any watch list or the law-enforcement registry |
 
 Rules that follow from the existing constraints:
@@ -220,10 +220,30 @@ Rules that follow from the existing constraints:
 
 #### Law-enforcement registry
 
-- Asset `app/src/main/assets/le_aircraft.csv` (about 130 KB, about 22 KB compressed; 1,383
-  aircraft from the file downloaded 2026-12-17). Header: source URL, download date, the
-  zip's SHA-256, entry count. Rows: ICAO address, N-number, registrant, make and model,
-  aircraft type, which rule matched.
+- Asset `app/src/main/assets/le_aircraft.csv` (about 550 KB; 5,769 aircraft from the file
+  downloaded 2026-12-17, 1,477 of them law enforcement). Header: source URL, download date,
+  the zip's SHA-256, entry count, law-enforcement count. Rows: ICAO address, N-number,
+  registrant, make and model, aircraft type, which rule matched. Three kinds of row, by the
+  last column (`LeBasis` in the app):
+  - a name rule (1,389): the registrant is a law-enforcement agency by name;
+  - `SAME_ADDRESS` (88): a government registrant whose name matches no rule, at the registered
+    street address and ZIP code of an aircraft of the first kind. Found on the first run with
+    a real receiver: San Diego's police helicopters N881SD and N882SD are registered as plain
+    "CITY OF SAN DIEGO", N883SD at the same address carries "POLICE AIR SUPPORT UNIT". An
+    inference; the detection text says "at the address of its law-enforcement aircraft".
+    Fire, rescue and EMS names are left out, and a post-office box is not an address;
+  - `GOVERNMENT` (4,292): every other government registrant. Never a detection; the map sheet
+    shows the registrant with "government aircraft, agency not known".
+- Asset `app/src/main/assets/le_aircraft_community.csv` (about 110 KB; 1,289 aircraft):
+  police and federal law-enforcement aircraft from plane-alert-db
+  (`https://github.com/sdr-enthusiasts/plane-alert-db`, Open Database License 1.0; the asset
+  is a derived database under the same license, see `NOTICE.md`). It adds police aircraft
+  registered outside the US (741) and US aircraft the FAA names do not give away: companies
+  documented as fronts of the Department of Justice, and agencies registered under a city's
+  name. Generator: `scripts/le_aircraft_community.py`. US rows are checked against the FAA
+  file of the same day and dropped when the registration is gone (82) or now belongs to
+  someone else (55); rows of other countries cannot be checked and are kept as listed. Where
+  both files have an aircraft, the order is name rule, community, same address, government.
 - Source: the FAA Releasable Aircraft Database (public domain US government data),
   `https://registry.faa.gov/database/ReleasableAircraft.zip`: `MASTER.txt` (registrations:
   `NAME`, `TYPE REGISTRANT`, `OTHER NAMES(1-5)`, `MODE S CODE HEX`, ...) and `ACFTREF.txt`

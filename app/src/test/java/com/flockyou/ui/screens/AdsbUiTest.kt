@@ -115,7 +115,20 @@ class AdsbUiTest {
         val listed = aircraftFields(near.copy(leRegistrant = "NEW YORK STATE POLICE", leRegistration = "N1SP"), null, 0)
         val row = listed.first { it.label == "Registered to" }
         assertEquals("NEW YORK STATE POLICE", row.value)
-        assertEquals("N1SP · $LE_REGISTRY_SOURCE", row.second)
+        assertEquals("N1SP · law-enforcement agency · $LE_REGISTRY_SOURCE", row.second)
+        // The basis and the source are said, and a government aircraft is not called law enforcement
+        val city = aircraftFields(
+            near.copy(leRegistrant = "CITY OF SAN DIEGO", leRegistration = "N881SD", leBasis = "SAME_ADDRESS", leSource = "FAA registry, 2026-12-17"),
+            null, 0
+        ).first { it.label == "Registered to" }
+        assertEquals("N881SD · same address as its law-enforcement aircraft · FAA registry, 2026-12-17", city.second)
+        val community = aircraftFields(
+            near.copy(leRegistrant = "Obr Leasing (DOJ)", leBasis = "COMMUNITY", leSource = "plane-alert-db, 2026-12-17"), null, 0
+        ).first { it.label == "Listed operator" }
+        assertEquals("listed as law enforcement · plane-alert-db, 2026-12-17", community.second)
+        val government = aircraftFields(near.copy(leRegistrant = "STATE OF OHIO DEPARTMENT OF TRANSPORTATION", leBasis = "GOVERNMENT"), null, 0)
+            .first { it.label == "Registered to" }
+        assertTrue(government.second!!.contains("agency not known"))
         assertEquals(listed.size - 1, aircraftFields(near, null, 0).size)
         assertTrue(aircraftFields(near, null, 0).none { it.label == "Registered to" })
     }
@@ -124,7 +137,12 @@ class AdsbUiTest {
     fun `the built-in list card says source, date, size and limits`() {
         val info = com.flockyou.adsb.detect.LeRegistryInfo("https://registry.faa.gov/database/ReleasableAircraft.zip", "2026-12-17", null, 1383)
         assertEquals("1,383 aircraft · FAA registry, 2026-12-17", com.flockyou.ui.screens.settings.leRegistryCountText(info))
-        assertTrue(com.flockyou.ui.screens.settings.LE_REGISTRY_LIMITS.contains("US registrations only"))
+        // The chip counts law-enforcement aircraft, not the government aircraft that are only shown
+        assertEquals(
+            "1,471 aircraft · FAA registry, 2026-12-17",
+            com.flockyou.ui.screens.settings.leRegistryCountText(info.copy(entries = 5769, lawEnforcement = 1471))
+        )
+        assertTrue(com.flockyou.ui.screens.settings.LE_REGISTRY_LIMITS.contains("inference"))
         assertTrue(com.flockyou.ui.screens.settings.LE_REGISTRY_LIMITS.contains("front company"))
     }
 }

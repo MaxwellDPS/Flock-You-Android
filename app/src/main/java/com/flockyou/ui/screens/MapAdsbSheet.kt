@@ -51,6 +51,20 @@ import java.util.Locale
 /** Second line of the "Registered to" row: where the name comes from. */
 internal const val LE_REGISTRY_SOURCE = "law-enforcement list, FAA registry"
 
+private fun leBasisOf(name: String?): com.flockyou.adsb.detect.LeBasis =
+    com.flockyou.adsb.detect.LeBasis.values().firstOrNull { it.name == name } ?: com.flockyou.adsb.detect.LeBasis.AGENCY
+
+/** "Registered to" for registry data, "Listed operator" for the community list. */
+internal fun leRegistrantLabel(basis: String?): String =
+    if (leBasisOf(basis) == com.flockyou.adsb.detect.LeBasis.COMMUNITY) "Listed operator" else "Registered to"
+
+/** "N881SD · same address as its law-enforcement aircraft · FAA registry, 2026-12-17". */
+internal fun leRegistrantNote(a: LiveAircraft): String = listOfNotNull(
+    a.leRegistration,
+    com.flockyou.adsb.detect.LeRegistryHit.basisNote(leBasisOf(a.leBasis)),
+    a.leSource ?: LE_REGISTRY_SOURCE,
+).joinToString(" · ")
+
 /** One row of the sheet: [value] with an optional second line, or [missing] when not sent. */
 internal data class AircraftField(val label: String, val value: String?, val second: String? = null, val missing: String = AdsbText.NOT_SENT)
 
@@ -64,7 +78,7 @@ internal fun aircraftFields(a: LiveAircraft, user: GroundPosition?, nowMs: Long)
         AircraftField("Callsign", a.callsign),
         AircraftField("Aircraft address (ICAO)", a.icaoHex),
         // Only for an address on the built-in law-enforcement list (bundled FAA registry data)
-        a.leRegistrant?.let { AircraftField("Registered to", it, listOfNotNull(a.leRegistration, LE_REGISTRY_SOURCE).joinToString(" · ")) },
+        a.leRegistrant?.let { AircraftField(leRegistrantLabel(a.leBasis), it, leRegistrantNote(a)) },
         AircraftField("Category", AdsbText.category(a.category)),
         AircraftField(
             "Position", positionAge?.let { "received ${AdsbText.ago(it)}" },

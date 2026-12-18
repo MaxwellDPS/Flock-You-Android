@@ -34,19 +34,23 @@ import java.util.Locale
 
 /** "1,383 aircraft · FAA registry, 2026-12-17": the chip line of the built-in list. */
 internal fun leRegistryCountText(info: LeRegistryInfo): String =
-    String.format(Locale.US, "%,d aircraft", info.entries) + " · " + info.sourceText
+    String.format(Locale.US, "%,d aircraft", info.lawEnforcement) + " · " + info.sourceText
 
 /** What the built-in list is and what it misses (design card "aircraft watch lists", built-in section). */
 internal const val LE_REGISTRY_EXPLANATION =
     "Aircraft registered to US police, sheriff, state patrol and federal law-enforcement agencies, picked out of " +
-        "the public FAA aircraft registry by the registrant's name. Built into the app: nothing is downloaded or " +
+        "the public FAA aircraft registry by the registrant's name, plus government aircraft registered at the same " +
+        "address as those (a city often registers part of its police fleet under its own name). A second list, from " +
+        "the volunteer-run plane-alert-db, adds police aircraft of other countries and US aircraft registered to " +
+        "companies documented as fronts of the Department of Justice. Built into the app: nothing is downloaded or " +
         "looked up online. A match is rated Medium, High when the aircraft also circles over you or flies a " +
-        "speed-enforcement pattern."
+        "speed-enforcement pattern. Other government aircraft are named on the map and are not a detection."
 
 internal const val LE_REGISTRY_LIMITS =
-    "US registrations only. Aircraft registered to a city or state in general, or to a front company, are not on " +
-        "it, and the broadcast address can be faked. Its switch is with the other aircraft detections in the RF " +
-        "detection settings."
+    "An aircraft registered to a front company nobody has documented is on neither list. The same-address rule is " +
+        "an inference and can include another department's aircraft. Community data can be out of date; its US " +
+        "entries were checked against the FAA registry when the list was built. The broadcast address can be faked. " +
+        "The switch is with the other aircraft detections in the RF detection settings."
 
 /**
  * The built-in law-enforcement list on the watch-list page: source, date and size, read from
@@ -57,11 +61,19 @@ internal const val LE_REGISTRY_LIMITS =
 internal fun LeRegistryCard(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     var info by remember { mutableStateOf<LeRegistryInfo?>(null) }
+    var communityInfo by remember { mutableStateOf<LeRegistryInfo?>(null) }
     var loaded by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         info = withContext(Dispatchers.IO) {
             try {
                 context.assets.open(LeAircraftRegistry.ASSET).bufferedReader().use { LeAircraftRegistry.readInfo(it) }
+            } catch (e: Exception) {
+                null
+            }
+        }
+        communityInfo = withContext(Dispatchers.IO) {
+            try {
+                context.assets.open(LeAircraftRegistry.COMMUNITY_ASSET).bufferedReader().use { LeAircraftRegistry.readInfo(it) }
             } catch (e: Exception) {
                 null
             }
@@ -86,8 +98,8 @@ internal fun LeRegistryCard(modifier: Modifier = Modifier) {
                 verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xs)
             ) {
                 StatusChip("Built in", StatusTone.ACTIVE)
-                StatusChip("US only", StatusTone.INACTIVE)
                 info?.let { StatusChip(leRegistryCountText(it), StatusTone.INFO) }
+                communityInfo?.let { StatusChip(leRegistryCountText(it), StatusTone.INFO) }
                 if (loaded && info == null) StatusChip("List not readable", StatusTone.WARNING)
             }
             Text(LE_REGISTRY_EXPLANATION, style = MaterialTheme.typography.bodySmall)

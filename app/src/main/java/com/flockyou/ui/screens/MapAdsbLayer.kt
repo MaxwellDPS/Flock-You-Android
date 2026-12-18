@@ -347,6 +347,18 @@ internal fun AdsbListSheetContent(state: AdsbMapState, onOpen: (LiveAircraft) ->
                 AdsbKeyEntry("On the ground", FlockTheme.colors.mapAdsbGround, 1f)
                 AdsbKeyEntry("Position over 30 s old", FlockTheme.colors.mapAdsbAircraft, 0.5f)
             }
+            // The symbol says what the aircraft says it is; the plain one when it sent no type
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(spacing.md),
+                verticalArrangement = Arrangement.spacedBy(spacing.xs)
+            ) {
+                com.flockyou.adsb.live.AircraftShape.values().forEach { shape ->
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(spacing.xs)) {
+                        com.flockyou.ui.components.AircraftGlyph(shape, FlockTheme.colors.mapAdsbAircraft, Modifier.size(FlockTheme.sizes.iconSm))
+                        Text(shape.label, style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+            }
             Text(
                 text = "Aircraft heard (${ui.shown.size})",
                 style = MaterialTheme.typography.titleSmall,
@@ -428,10 +440,10 @@ private fun AdsbRow(aircraft: LiveAircraft, selected: Boolean, onClick: () -> Un
         horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(
-            imageVector = Icons.Default.Flight,
-            contentDescription = null,
-            tint = when {
+        // The same symbol as on the map: helicopter, small plane, airliner, or the plain one
+        com.flockyou.ui.components.AircraftGlyph(
+            shape = com.flockyou.adsb.live.AircraftShape.of(aircraft.category, aircraft.leAircraftType),
+            color = when {
                 !aircraft.hasPosition -> muted
                 aircraft.onGround == true -> FlockTheme.colors.mapAdsbGround
                 else -> FlockTheme.colors.mapAdsbAircraft

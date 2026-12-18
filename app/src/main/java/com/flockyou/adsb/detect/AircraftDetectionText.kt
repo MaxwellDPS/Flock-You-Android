@@ -34,8 +34,9 @@ object AircraftDetectionText {
 
     /** Shown whenever the built-in law-enforcement list is part of the detection. */
     const val LE_REGISTRY_NOTE =
-        "From the FAA aircraft registry, built into the app (US registrations only). Aircraft registered to a " +
-            "city or state in general, or to a front company, are not on it; owned by a police agency says nothing " +
+        "From the lists built into the app: the FAA aircraft registry (agencies by name, and government aircraft " +
+            "at the same registered address, which is an inference) and the volunteer-run plane-alert-db. An " +
+            "aircraft of a front company nobody has documented is on neither; owned by a police agency says nothing " +
             "about what the aircraft is doing now (transport, training, search and rescue)."
 
     const val EMERGENCY_ONLY_NOTE =

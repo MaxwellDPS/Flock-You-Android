@@ -151,3 +151,17 @@ under Espressif's terms and are not free software. The build tool fetches them; 
 part of this repository. Whether such a binary may be distributed under the GNU General Public
 License has not been settled for this project: check before attaching firmware binaries to a
 release or passing them on.
+
+## Aircraft lists
+
+- `app/src/main/assets/le_aircraft.csv` is derived from the FAA Releasable Aircraft Database
+  (https://registry.faa.gov/database/ReleasableAircraft.zip), a work of the US government in
+  the public domain.
+- `app/src/main/assets/le_aircraft_community.csv` is a database derived from
+  **plane-alert-db** (https://github.com/sdr-enthusiasts/plane-alert-db), Copyright (C)
+  2022-2024 SDR-Enthusiasts, Ramon F. Kolb (kx1t) and contributors, made available under the
+  Open Database License 1.0 (https://opendatacommons.org/licenses/odbl/1-0/), with the rights
+  in its individual contents under the Database Contents License 1.0
+  (https://opendatacommons.org/licenses/dbcl/1-0/). The derived file is offered under the
+  same Open Database License; it is in this repository as plain text, and
+  `scripts/le_aircraft_community.py` shows how it was made from the original.
