@@ -101,8 +101,18 @@ object TripWindows {
 object RouteSweepGenerator {
 
     data class Options(
-        /** Beyond typical WiFi/BLE reception range, so one fixed device cannot explain both sightings. */
-        val followerSeparationMeters: Double = 300.0,
+        /**
+         * Beyond WiFi/BLE reception range on both sides of a device, so one fixed device cannot
+         * explain both sightings. Was 300 m: on an out-and-back drive (Pixel 9 Pro XL,
+         * 2026-12-18) three parked devices passed twice were listed at 328, 332 and 375 m.
+         */
+        val followerSeparationMeters: Double = 500.0,
+        /**
+         * Least time between the separated sightings. A device in a vehicle on the same road is
+         * far apart within a minute or two (same drive: 545 m in 64 s, 653 m in 50 s, 1.8 km
+         * in 129 s) and is then gone; that is traffic, not a follower.
+         */
+        val followerMinSpanMs: Long = 5 * 60_000L,
         /** How far in time another located detection may be and still stand in for the user's position. */
         val positionMaxSkewMs: Long = 3 * 60_000L,
         val topThreatLimit: Int = 10
@@ -230,7 +240,10 @@ object RouteSweepGenerator {
             val separation = maxSeparation(points)
 
             val evidence = buildSet {
-                if (separation >= options.followerSeparationMeters) add(FollowerEvidence.SEPARATED_SIGHTINGS)
+                val span = if (points.isEmpty()) 0L else points.last().timeMs - points.first().timeMs
+                if (separation >= options.followerSeparationMeters && span >= options.followerMinSpanMs) {
+                    add(FollowerEvidence.SEPARATED_SIGHTINGS)
+                }
                 if (rows.any { it.detectionMethod in FOLLOWING_METHODS }) add(FollowerEvidence.DETECTOR_FLAGGED)
             }
             if (evidence.isEmpty()) return@mapNotNull null

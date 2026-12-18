@@ -141,6 +141,27 @@ class ExportWritersTest {
     }
 
     @Test
+    fun `reports list the stored reasons of the top threats, escaped`() {
+        val window = SweepWindow(T0, T0 + 60 * MIN, "w")
+        val flagged = detection("a1", firstSeen = T0 + MIN, lat = 40.0, lon = -75.0, threat = ThreatLevel.HIGH)
+            .copy(matchedPatterns = "[\"Detected at 2 distinct locations\",\"<b>Present</b> for 20 minutes\"]")
+        val report = RouteSweepGenerator.generate(listOf(flagged), window, T0 + 61 * MIN)
+        assertEquals(
+            listOf("Detected at 2 distinct locations", "<b>Present</b> for 20 minutes"),
+            SweepReportRenderer.evidenceOf(flagged)
+        )
+        val md = SweepReportRenderer.toMarkdown(report, "Flock-You", "1.0.0")
+        assertTrue(md.contains("## Why the top threats were flagged"))
+        assertTrue(md.contains("- Detected at 2 distinct locations"))
+        val html = SweepReportRenderer.toHtml(report, "Flock-You", "1.0.0")
+        assertTrue(html.contains("<li>Detected at 2 distinct locations</li>"))
+        assertFalse(html.contains("<b>Present</b>"))
+        // plain comma list (older rows) and nothing stored
+        assertEquals(listOf("a", "b"), SweepReportRenderer.evidenceOf(flagged.copy(matchedPatterns = "a, b")))
+        assertTrue(SweepReportRenderer.evidenceOf(flagged.copy(matchedPatterns = null)).isEmpty())
+    }
+
+    @Test
     fun `markdown report keeps hostile text out of table syntax`() {
         val md = SweepReportRenderer.toMarkdown(report(), "Flock-You", "1.0.0")
         assertTrue(md.startsWith("# Route sweep report: Trip \\<1\\>"))

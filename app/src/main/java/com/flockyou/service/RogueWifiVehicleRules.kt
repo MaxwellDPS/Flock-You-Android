@@ -446,6 +446,24 @@ internal class WifiStationaryTracker(
         return if (scans >= MIN_SCANS) nowMs - first else null
     }
 
+    /**
+     * True when the phone is known to have been in its current place for less than
+     * [ARRIVAL_ORDER_MIN_STAY_MS]: it is passing through or has just arrived. False when it
+     * has stayed longer, and false when the position is unknown or stale (nothing is known,
+     * so nothing is excused).
+     *
+     * Used for the order in which access points of one name appear ("this one came later").
+     * From a moving phone that order is the order of the route, not of the access points:
+     * on a 23-minute drive (Pixel 9 Pro XL, 2026-12-18) twelve networks were stored as
+     * "Evil Twin AP, MEDIUM 65" within four minutes, each seen once, on the way back along
+     * streets whose other access points had been heard on the way out.
+     */
+    @Synchronized
+    fun passingThrough(nowMs: Long): Boolean {
+        val since = stationarySince(nowMs) ?: return false
+        return nowMs - since < ARRIVAL_ORDER_MIN_STAY_MS
+    }
+
     @Synchronized
     fun clear() {
         sinceMs = null
@@ -459,5 +477,7 @@ internal class WifiStationaryTracker(
         const val RADIUS_M = 75.0
         const val STALE_AFTER_MS = 10 * 60_000L
         const val MIN_SCANS = 3
+        /** Longer than a stop at traffic lights; an arrival is believed after it. */
+        const val ARRIVAL_ORDER_MIN_STAY_MS = 2 * 60_000L
     }
 }

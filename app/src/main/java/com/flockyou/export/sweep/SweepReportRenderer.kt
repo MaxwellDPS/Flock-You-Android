@@ -119,6 +119,16 @@ object SweepReportRenderer {
             append("</table>\n")
         }
 
+        val explained = report.topThreats.filter { evidenceOf(it).isNotEmpty() }
+        if (explained.isNotEmpty()) {
+            append("<h2>Why the top threats were flagged</h2>\n")
+            explained.forEach { d ->
+                append("<h3>").append(html(evidenceTitle(d))).append("</h3>\n<ul>\n")
+                evidenceOf(d).forEach { append("<li>").append(html(it)).append("</li>\n") }
+                append("</ul>\n")
+            }
+        }
+
         append("<h2>All detections in this window</h2>\n")
         if (report.entries.isEmpty()) {
             append("<p>No detections in this window.</p>\n")
@@ -246,6 +256,15 @@ object SweepReportRenderer {
             report.topThreats.forEach { append(markdownDetectionRow(it, null)) }
         }
 
+        val explained = report.topThreats.filter { evidenceOf(it).isNotEmpty() }
+        if (explained.isNotEmpty()) {
+            append("\n## Why the top threats were flagged\n")
+            explained.forEach { d ->
+                append("\n### ").append(markdown(evidenceTitle(d))).append("\n\n")
+                evidenceOf(d).forEach { append("- ").append(markdown(it)).append('\n') }
+            }
+        }
+
         append("\n## All detections in this window\n\n")
         if (report.entries.isEmpty()) {
             append("No detections in this window.\n")
@@ -256,6 +275,31 @@ object SweepReportRenderer {
 
         append("\n## How to read this report\n\n")
         report.caveats.forEach { append("- ").append(markdown(it)).append('\n') }
+    }
+
+    /** "Tile Tracker (D7:F6:71:A5:37:0A), Critical 90, GNSS Jamming method" heading of one evidence list. */
+    private fun evidenceTitle(d: Detection): String = buildString {
+        append(RouteSweepGenerator.labelOf(d))
+        d.macAddress?.takeIf { it.isNotBlank() && it != RouteSweepGenerator.labelOf(d) }?.let { append(" (").append(it).append(")") }
+        append(", ").append(d.threatLevel.displayName).append(' ').append(d.threatScore)
+        append(", ").append(d.detectionMethod.displayName)
+    }
+
+    /**
+     * What the detector stored as its reasons for [d] (the matched patterns of the row), so a
+     * report can be judged without opening every detection in the app. Empty when none.
+     */
+    internal fun evidenceOf(d: Detection): List<String> {
+        val text = d.matchedPatterns?.trim().orEmpty()
+        if (text.isEmpty()) return emptyList()
+        if (text.startsWith("[")) {
+            try {
+                return com.google.gson.Gson().fromJson(text, Array<String>::class.java).filter { !it.isNullOrBlank() }
+            } catch (e: Exception) {
+                // not JSON after all: fall through to the plain list
+            }
+        }
+        return text.split(", ").filter { it.isNotBlank() }
     }
 
     private fun markdownDetectionHeader(withNovelty: Boolean): String {

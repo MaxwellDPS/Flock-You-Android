@@ -173,3 +173,30 @@ class JammerEpisode(private val suspectAfter: Int, private val confirmAfter: Int
         reported = Step.NONE
     }
 }
+
+/**
+ * How far the phone travelled while a jamming-like run built up, and what that does to the
+ * report. Pure, for tests.
+ *
+ * The jammer check reads WiFi scans only. From a moving vehicle, networks that were strong
+ * and steady are also lost within one scan: at 50 km/h the phone covers 140 m between two
+ * scans ten seconds apart, more than the range of an access point. Seen on a Pixel 9 Pro XL
+ * on 2026-12-18: "Possible RF Jammer, HIGH 85" from two reports 20 s apart on a road, with
+ * no Flipper connected, while the phone moved about 500 m a minute.
+ *
+ * So when the phone moved [MOVED_METERS] or more since the run began, the report is one step
+ * lower (suspected LOW, persisting MEDIUM) and says why. Nothing is dropped. With no position
+ * known, or a phone that stayed put, the levels are as before.
+ */
+object JammerTravel {
+    /** Beyond the outdoor range of one access point, so the first scan's networks are out of reach. */
+    const val MOVED_METERS = 150.0
+
+    /** Metres between two positions, null when either is unknown. */
+    fun metres(startLat: Double?, startLon: Double?, lat: Double?, lon: Double?): Double? {
+        if (startLat == null || startLon == null || lat == null || lon == null) return null
+        return com.flockyou.detection.framework.DistinctPlaces.haversineMeters(startLat, startLon, lat, lon)
+    }
+
+    fun leftBehind(travelledMeters: Double?): Boolean = travelledMeters != null && travelledMeters >= MOVED_METERS
+}

@@ -83,6 +83,29 @@ class RouteSweepGeneratorTest {
     }
 
     @Test
+    fun `far apart within two minutes is traffic on the same road, not a follower`() {
+        // First seen while the user was at A, last seen 2.2 km on one minute later: a car alongside
+        val nearA = detection("n1", firstSeen = T0 + 1 * MIN, lat = 40.00, lon = -75.0, threat = ThreatLevel.LOW)
+        val car = detection(
+            "t2", firstSeen = T0 + 1 * MIN, lastSeen = T0 + 2 * MIN, lat = 40.02, lon = -75.0,
+            type = DeviceType.AIRTAG, threat = ThreatLevel.LOW
+        )
+        val report = RouteSweepGenerator.generate(listOf(nearA, car), window, now)
+        assertTrue(report.followers.isEmpty())
+    }
+
+    @Test
+    fun `passed twice 350 m apart is one parked device, not a follower`() {
+        // 0.003 degrees of latitude is about 333 m
+        val tag = detection(
+            "t3", firstSeen = T0 + 1 * MIN, lastSeen = T0 + 20 * MIN, lat = 40.003, lon = -75.0,
+            type = DeviceType.AIRTAG, threat = ThreatLevel.LOW
+        )
+        val report = RouteSweepGenerator.generate(listOf(fixedA, tag), window, now)
+        assertTrue(report.followers.isEmpty())
+    }
+
+    @Test
     fun `device first seen at one place and last seen far away is a follower`() {
         // The tracker was first seen while the user was at A and last seen at C, 4 km on.
         val tracker = detection(

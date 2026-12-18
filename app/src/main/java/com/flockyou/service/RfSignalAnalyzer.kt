@@ -206,6 +206,9 @@ class RfSignalAnalyzer(
     // Consecutive anomaly counters to reduce false positives
     internal var consecutiveJammerReadings = 0
     private val jammerEpisode = JammerEpisode(MIN_CONSECUTIVE_ANOMALOUS_READINGS, JAMMER_CONFIRM_READINGS)
+    /** Where the phone was at the first reading of the current jamming-like run. */
+    private var jammerEpisodeStartLat: Double? = null
+    private var jammerEpisodeStartLon: Double? = null
     // Total low readings in a row (not reset by alerting), to re-baseline a new normal
     private var sustainedLowReadings = 0
     // True from the scan that raised a jammer alert until the environment recovers
@@ -736,6 +739,10 @@ class RfSignalAnalyzer(
         // step and a sustained jammer stayed at MEDIUM for good.
         val step = jammerEpisode.onReading(true)
         consecutiveJammerReadings = jammerEpisode.consecutive
+        if (jammerEpisode.consecutive == 1) {
+            jammerEpisodeStartLat = currentLatitude
+            jammerEpisodeStartLon = currentLongitude
+        }
         Log.d(TAG, "Potential jammer reading $consecutiveJammerReadings/$MIN_CONSECUTIVE_ANOMALOUS_READINGS")
         if (step == JammerEpisode.Step.NONE) return
 
@@ -744,6 +751,9 @@ class RfSignalAnalyzer(
             .average()
             .toInt()
         val confirmed = step == JammerEpisode.Step.CONFIRMED
+        // Networks lost from a moving vehicle were left behind: one step lower (JammerTravel)
+        val travelled = JammerTravel.metres(jammerEpisodeStartLat, jammerEpisodeStartLon, currentLatitude, currentLongitude)
+        val leftBehind = JammerTravel.leftBehind(travelled)
         // Unique per episode (a timestamp could repeat for two episodes in one millisecond)
         val episodeRow = jammerEpisodeRowKey ?: (JAMMER_EPISODE_ROW_PREFIX + UUID.randomUUID())
         val reported = reportAnomaly(
@@ -752,8 +762,14 @@ class RfSignalAnalyzer(
             else "Nearby WiFi networks lost together - possible jamming",
             technicalDetails = "Network count dropped from $baseline to $current for " +
                 "$consecutiveJammerReadings consecutive scans. Signal: ${baselineSignal}dBm → ${recentAvgSignal}dBm.",
-            confidence = if (confirmed) AnomalyConfidence.HIGH else AnomalyConfidence.MEDIUM,
-            contributingFactors = listOf(
+            confidence = when {
+                confirmed && !leftBehind -> AnomalyConfidence.HIGH
+                confirmed || !leftBehind -> AnomalyConfidence.MEDIUM
+                else -> AnomalyConfidence.LOW
+            },
+            contributingFactors = listOfNotNull(
+                if (leftBehind) "This phone moved ${travelled!!.toInt()} m while the networks were lost - " +
+                    "they may simply be out of range (rated one level lower)" else null,
                 "Network count: $baseline → $current (${((baseline - current) * 100 / baseline)}% drop)",
                 "Strong, stable networks lost abruptly: ${lastJammerEvidence.lostStrong} of ${lastJammerEvidence.strongTotal}",
                 "Signal strength: ${baselineSignal}dBm → ${recentAvgSignal}dBm",
