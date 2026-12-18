@@ -317,7 +317,10 @@ private suspend fun ScanningService.processSupplementalAccessPoints(
             match.enrichedData?.let { enrichedDataCache.putWifiSsidMatch(match.detection.id, it) }
             handleDetection(labelled(match.detection))
         } else if (ap.ssid.isNotEmpty() && ScanningServiceState.currentSettings.value.trackSeenDevices) {
-            trackSeenWifiNetwork(ap.bssid, ap.ssid, rssi)
+            trackSeenWifiNetwork(
+                ap.bssid, ap.ssid, rssi, frequencyMhz = ap.frequencyMhz.takeIf { it > 0 },
+                source = if (source === RawFrameSource.MONITOR_MODE) SEEN_BY_PHONE_MONITOR else SEEN_BY_ESP
+            )
         }
     }
     // Custom rules take platform scan results

@@ -159,6 +159,8 @@ object ServiceFlagsCodec {
     private const val J_WAITING = "waitingForPermission"
     private const val J_ZIGBEE_COUNT = "zigbeeThreadDevices"
     private const val J_ZIGBEE_KEYS = "zigbeeThreadDeviceKeys"
+    private const val J_154_LISTENING = "ieee154Listening"
+    private const val J_154_NEEDS_BOARD = "ieee154NeedsAnotherBoard"
     private const val J_PORT = "port"
     private const val J_CHIP = "chip"
     private const val J_FIRMWARE = "firmware"
@@ -166,6 +168,11 @@ object ServiceFlagsCodec {
     private const val J_CAPTURING = "capturing"
     private const val J_RECEIVED = "recordsReceived"
     private const val J_DROPPED = "recordsDropped"
+    private const val J_WIFI_24 = "wifiFrames24"
+    private const val J_WIFI_5 = "wifiFrames5"
+    private const val J_WIFI_OTHER = "wifiFramesOtherBand"
+    private const val J_BLE = "bleAdverts"
+    private const val J_CAPTURES_WIFI = "capturesWifi"
 
     /** JSON form of [status], boards and keys bounded. */
     fun espStatusToJson(status: EspSnifferStatus): String = JsonObject().apply {
@@ -180,11 +187,18 @@ object ServiceFlagsCodec {
                     addProperty(J_CAPTURING, b.capturing)
                     addProperty(J_RECEIVED, b.recordsReceived)
                     addProperty(J_DROPPED, b.recordsDropped)
+                    addProperty(J_WIFI_24, b.wifiFrames24)
+                    addProperty(J_WIFI_5, b.wifiFrames5)
+                    addProperty(J_WIFI_OTHER, b.wifiFramesOtherBand)
+                    addProperty(J_BLE, b.bleAdverts)
+                    addProperty(J_CAPTURES_WIFI, b.capturesWifi)
                 })
             }
         })
         addProperty(J_WAITING, status.waitingForPermission)
         addProperty(J_ZIGBEE_COUNT, status.zigbeeThreadDevices)
+        addProperty(J_154_LISTENING, status.ieee154Listening)
+        addProperty(J_154_NEEDS_BOARD, status.ieee154NeedsAnotherBoard)
         add(J_ZIGBEE_KEYS, JsonArray().apply {
             status.zigbeeThreadDeviceKeys.take(MAX_ZIGBEE_KEYS).forEach { add(it) }
         })
@@ -212,7 +226,9 @@ object ServiceFlagsCodec {
                 boards = boards,
                 waitingForPermission = o.get(J_WAITING).bool() ?: defaults.waitingForPermission,
                 zigbeeThreadDevices = o.get(J_ZIGBEE_COUNT).num()?.toInt() ?: defaults.zigbeeThreadDevices,
-                zigbeeThreadDeviceKeys = keys
+                zigbeeThreadDeviceKeys = keys,
+                ieee154Listening = o.get(J_154_LISTENING).bool() ?: defaults.ieee154Listening,
+                ieee154NeedsAnotherBoard = o.get(J_154_NEEDS_BOARD).bool() ?: defaults.ieee154NeedsAnotherBoard
             )
         }
     } catch (e: Exception) {
@@ -226,7 +242,12 @@ object ServiceFlagsCodec {
         doing = o.get(J_DOING).str() ?: "",
         capturing = o.get(J_CAPTURING).bool() ?: false,
         recordsReceived = o.get(J_RECEIVED).num()?.toLong() ?: 0L,
-        recordsDropped = o.get(J_DROPPED).num()?.toLong() ?: 0L
+        recordsDropped = o.get(J_DROPPED).num()?.toLong() ?: 0L,
+        wifiFrames24 = o.get(J_WIFI_24).num()?.toLong() ?: 0L,
+        wifiFrames5 = o.get(J_WIFI_5).num()?.toLong() ?: 0L,
+        wifiFramesOtherBand = o.get(J_WIFI_OTHER).num()?.toLong() ?: 0L,
+        bleAdverts = o.get(J_BLE).num()?.toLong() ?: 0L,
+        capturesWifi = o.get(J_CAPTURES_WIFI).bool() ?: false
     )
 
     private fun JsonObject.arr(key: String): JsonArray? = get(key)?.takeIf { it.isJsonArray }?.asJsonArray

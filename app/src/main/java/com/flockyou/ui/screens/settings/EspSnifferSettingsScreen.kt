@@ -358,6 +358,12 @@ private fun BoardRow(board: EspBoardStatus, advanced: Boolean) {
                 KeyValueRow(label = "Firmware", value = board.firmware)
                 KeyValueRow(label = "Records received", value = board.recordsReceived.toString())
                 KeyValueRow(label = "Records dropped", value = board.recordsDropped.toString())
+                KeyValueRow(label = "Wi-Fi 2.4 GHz frames", value = board.wifiFrames24.toString())
+                KeyValueRow(label = "Wi-Fi 5 GHz frames", value = board.wifiFrames5.toString())
+                if (board.wifiFramesOtherBand > 0) {
+                    KeyValueRow(label = "Wi-Fi frames, other band", value = board.wifiFramesOtherBand.toString())
+                }
+                KeyValueRow(label = "BLE advertisements", value = board.bleAdverts.toString())
             }
         }
     }

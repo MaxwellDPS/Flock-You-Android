@@ -42,6 +42,7 @@ import com.flockyou.ui.components.headingSemantics
 import com.flockyou.ui.components.viz.TechGroupView
 import com.flockyou.ui.screens.HardwareState
 import com.flockyou.ui.screens.espBoardTechGroup
+import com.flockyou.ui.screens.counts
 import com.flockyou.ui.theme.FlockTheme
 import com.flockyou.ui.theme.FlockYouTheme
 import kotlinx.coroutines.flow.Flow
@@ -201,7 +202,7 @@ private fun BoardRow(board: EspBoardStatus, advanced: Boolean) {
         )
         if (advanced) {
             val details = remember(board) {
-                espBoardTechGroup(board.port, board.firmware, board.recordsReceived, board.recordsDropped)
+                espBoardTechGroup(board.port, board.firmware, board.recordsReceived, board.recordsDropped, board.counts())
             }
             TechGroupView(details)
         }
@@ -293,7 +294,8 @@ private val previewStatus = EspSnifferStatus(
     boards = listOf(
         EspBoardStatus(
             port = "/dev/bus/usb/001/002", chip = "ESP32-S3", firmware = "fy-sniffer 1.2.0",
-            doing = "WiFi 2.4 GHz", capturing = true, recordsReceived = 18_342, recordsDropped = 12
+            doing = "WiFi 2.4 GHz", capturing = true, recordsReceived = 18_342, recordsDropped = 12,
+            wifiFrames24 = 18_342
         ),
         EspBoardStatus(
             port = "/dev/bus/usb/001/003", chip = "ESP32-C6", firmware = "fy-sniffer 1.2.0",

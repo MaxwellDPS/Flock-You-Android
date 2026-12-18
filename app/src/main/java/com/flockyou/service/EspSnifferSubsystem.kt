@@ -251,7 +251,7 @@ private suspend fun ScanningService.processEspBleAdvert(advert: EspBleAdvert, ra
     }
 
     if (ScanningServiceState.currentSettings.value.trackSeenDevices) {
-        trackSeenBleDevice(advert.address, ad.name, advert.rssiDbm, ad.serviceUuids, ad.manufacturerData, rate)
+        trackSeenBleDevice(advert.address, ad.name, advert.rssiDbm, ad.serviceUuids, ad.manufacturerData, rate, source = SEEN_BY_ESP)
     }
     if (checkUserRulesBle(advert.address, ad.name, advert.rssiDbm, ad.serviceUuids, ad.manufacturerData.keys)) return
     if (learnedSignatureHandler.hasSignatures()) {

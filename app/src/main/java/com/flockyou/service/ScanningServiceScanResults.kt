@@ -55,7 +55,8 @@ internal fun ScanningService.trackSeenBleDevice(
     advertisingRate: Float = 0f,
     txPowerLevel: Int? = null,
     isConnectable: Boolean? = null,
-    addressType: String? = null
+    addressType: String? = null,
+    source: String = SEEN_BY_PHONE
 ) {
     // Synchronize to prevent race conditions when multiple scan results arrive concurrently
     synchronized(ScanningServiceState) {
@@ -74,7 +75,8 @@ internal fun ScanningService.trackSeenBleDevice(
                 advertisingRate = advertisingRate,
                 txPowerLevel = txPowerLevel ?: existing.txPowerLevel,
                 isConnectable = isConnectable ?: existing.isConnectable,
-                addressType = addressType ?: existing.addressType
+                addressType = addressType ?: existing.addressType,
+                seenBy = seenByWith(existing.seenBy, source)
             )
         } else {
             // Add new
@@ -95,7 +97,8 @@ internal fun ScanningService.trackSeenBleDevice(
                 advertisingRate = advertisingRate,
                 txPowerLevel = txPowerLevel,
                 isConnectable = isConnectable,
-                addressType = addressType
+                addressType = addressType,
+                seenBy = listOf(source)
             ))
 
             // Limit list size
@@ -127,7 +130,8 @@ internal fun ScanningService.trackSeenWifiNetwork(
     rssi: Int,
     frequencyMhz: Int? = null,
     capabilities: String? = null,
-    channelWidth: Int? = null
+    channelWidth: Int? = null,
+    source: String = SEEN_BY_PHONE
 ) = synchronized(ScanningServiceState) {
     // Same lock as trackSeenBleDevice/cleanupSeenDevices - this read-modify-write was unguarded
     val currentList = seenWifiNetworks.value.toMutableList()
@@ -142,7 +146,8 @@ internal fun ScanningService.trackSeenWifiNetwork(
             seenCount = existing.seenCount + 1,
             frequencyMhz = frequencyMhz ?: existing.frequencyMhz,
             capabilities = capabilities ?: existing.capabilities,
-            channelWidth = channelWidth ?: existing.channelWidth
+            channelWidth = channelWidth ?: existing.channelWidth,
+            seenBy = seenByWith(existing.seenBy, source)
         )
     } else {
         val manufacturer = try {
@@ -158,7 +163,8 @@ internal fun ScanningService.trackSeenWifiNetwork(
             manufacturer = manufacturer,
             frequencyMhz = frequencyMhz,
             capabilities = capabilities,
-            channelWidth = channelWidth
+            channelWidth = channelWidth,
+            seenBy = listOf(source)
         ))
 
         if (currentList.size > 100) {

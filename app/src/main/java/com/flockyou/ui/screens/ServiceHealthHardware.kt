@@ -173,8 +173,20 @@ internal data class EspBoardRow(
     val port: String,
     val firmware: String,
     val recordsReceived: Long,
-    val recordsDropped: Long
+    val recordsDropped: Long,
+    val counts: EspBoardCounts = EspBoardCounts()
 )
+
+/** What a board's records were: WiFi frames by band, BLE advertisements. */
+@Immutable
+internal data class EspBoardCounts(
+    val wifi24: Long = 0,
+    val wifi5: Long = 0,
+    val wifiOtherBand: Long = 0,
+    val ble: Long = 0
+)
+
+internal fun EspBoardStatus.counts() = EspBoardCounts(wifiFrames24, wifiFrames5, wifiFramesOtherBand, bleAdverts)
 
 /** Board rows in the order the manager reports them; keys are the port (with an occurrence suffix on clashes). */
 internal fun espBoardRows(status: EspSnifferStatus): List<EspBoardRow> {
@@ -190,7 +202,8 @@ internal fun espBoardRows(status: EspSnifferStatus): List<EspBoardRow> {
             port = board.port,
             firmware = board.firmware,
             recordsReceived = board.recordsReceived,
-            recordsDropped = board.recordsDropped
+            recordsDropped = board.recordsDropped,
+            counts = board.counts()
         )
     }
 }
@@ -234,13 +247,24 @@ private val BOARDS_CAPTURING_BANDS = listOf(
  * Advanced figures of one sniffer board: record counts as tiles (dropped records stand out), port and firmware as
  * identifiers. Shared by the Service health board cards and the sensor screens' Hardware card.
  */
-internal fun espBoardTechGroup(port: String, firmware: String, received: Long, dropped: Long): TechGroup = TechGroup(
+internal fun espBoardTechGroup(
+    port: String,
+    firmware: String,
+    received: Long,
+    dropped: Long,
+    counts: EspBoardCounts = EspBoardCounts()
+): TechGroup = TechGroup(
     "Board details",
     listOf(
         TechBlock.Stats(
-            listOf(
+            listOfNotNull(
                 TechStat("Records received", received.toString()),
-                TechStat("Records dropped", dropped.toString(), if (dropped > 0) TechTone.MEDIUM else TechTone.NEUTRAL)
+                TechStat("Records dropped", dropped.toString(), if (dropped > 0) TechTone.MEDIUM else TechTone.NEUTRAL),
+                TechStat("Wi-Fi 2.4 GHz frames", counts.wifi24.toString()),
+                TechStat("Wi-Fi 5 GHz frames", counts.wifi5.toString()),
+                // Frequency outside both bands or not sent by the board: shown only when it happens
+                TechStat("Wi-Fi frames, other band", counts.wifiOtherBand.toString()).takeIf { counts.wifiOtherBand > 0 },
+                TechStat("BLE advertisements", counts.ble.toString())
             )
         ),
         TechBlock.Fields(listOf("Port" to port, "Firmware" to firmware))
@@ -348,7 +372,7 @@ internal fun EspBoardCard(board: EspBoardRow) {
             }
             if (advanced) {
                 val group = remember(board) {
-                    espBoardTechGroup(board.port, board.firmware, board.recordsReceived, board.recordsDropped)
+                    espBoardTechGroup(board.port, board.firmware, board.recordsReceived, board.recordsDropped, board.counts)
                 }
                 TechGroupView(group)
             }

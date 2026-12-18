@@ -40,6 +40,7 @@ import com.flockyou.ui.components.color
 import com.flockyou.ui.components.presentation
 import com.flockyou.ui.theme.FlockTheme
 import kotlinx.coroutines.delay
+import com.flockyou.scanner.esp.EspSnifferStatus
 
 /*
  * The "Scanning" card of the Wi-Fi sensor screen (Wifi.dc.html): one status line with a coloured dot, a
@@ -132,7 +133,8 @@ internal fun WifiScanningCard(
     monitorModeAvailable: Boolean,
     monitorModeOn: Boolean?,
     monitorStatus: SubsystemStatus = SubsystemStatus.Idle,
-    onOpenMonitorSettings: () -> Unit = {}
+    onOpenMonitorSettings: () -> Unit = {},
+    espRawCapture: EspRawCaptureText? = null
 ) {
     val advanced = LocalAdvancedMode.current
     // "Last scan N ago" is relative: keep the clock moving while the card is on screen (text only, no animation)
@@ -212,7 +214,59 @@ internal fun WifiScanningCard(
                     onOpenSettings = onOpenMonitorSettings
                 )
             }
+            if (espRawCapture != null) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                EspRawCaptureRow(espRawCapture)
+            }
         }
+    }
+}
+
+/** Raw WiFi capture by USB sniffer boards, for the Scanning card. Pure data. */
+@Immutable
+internal data class EspRawCaptureText(val boards: Int, val detail: String)
+
+/**
+ * Pure: the "USB sniffer board" row. Null when no board is capturing WiFi. The phone's own monitor mode (the row
+ * above) is separate: a board feeds the same raw-frame analysis while that row says Off.
+ */
+internal fun espRawCaptureText(status: EspSnifferStatus): EspRawCaptureText? {
+    val boards = status.boards.filter { it.capturing && it.capturesWifi }
+    if (boards.isEmpty()) return null
+    val f24 = boards.sumOf { it.wifiFrames24 }
+    val f5 = boards.sumOf { it.wifiFrames5 }
+    val other = boards.sumOf { it.wifiFramesOtherBand }
+    val parts = buildList {
+        add("2.4 GHz ${"%,d".format(f24)}")
+        add("5 GHz ${"%,d".format(f5)}")
+        if (other > 0) add("other ${"%,d".format(other)}")
+    }
+    return EspRawCaptureText(boards.size, "Frames received: " + parts.joinToString(" · "))
+}
+
+@Composable
+private fun EspRawCaptureRow(text: EspRawCaptureText) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = FlockTheme.sizes.touchTarget)
+            .semantics(mergeDescendants = true) {},
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = if (text.boards == 1) "Raw frame capture · USB sniffer board" else "Raw frame capture · ${text.boards} USB sniffer boards",
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = text.detail,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        StatusChip(label = "Capturing", tone = StatusTone.ACTIVE)
     }
 }
 
