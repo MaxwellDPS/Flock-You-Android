@@ -80,8 +80,18 @@ data class DetectionRowModel(
     // overlay the live values with [withAnalysisActivity].
     val isAnalyzing: Boolean = false,
     val isQueued: Boolean = false,
-    val canPrioritize: Boolean = false
+    val canPrioritize: Boolean = false,
+    // Row layout (DetectionRowFacts.kt). Defaults keep hand-built models compiling.
+    val name: String? = null,
+    val kindLine: String = "",
+    val identityFacts: List<DetectionRowFact> = emptyList()
 ) {
+    /** What the row leads with: the SSID / advertised name / network when there is one, else [title]. */
+    val headline: String get() = name ?: title
+
+    /** Line under the headline; [metaLine] for models built without one. */
+    val kindLineOrMeta: String get() = kindLine.ifBlank { metaLine }
+
     /** True when [fpCategory] records the user's own verdict (reviewed / marked false positive / ...). */
     val hasUserVerdict: Boolean get() = EnrichmentStatus.hasUserVerdict(fpCategory)
 
@@ -148,12 +158,14 @@ fun buildDetectionRowModel(
 ): DetectionRowModel {
     val signal = detection.signalReading()
     val lastSeen = detection.lastSeenAt()
+    val name = detectionRowName(detection)
+    val title = detectionRowTitle(detection)
     val enrichmentState = EnrichmentStatus.stateOf(detection.analyzedAt, detection.llmAnalyzed)
     return DetectionRowModel(
         id = detection.id,
         threatLevel = detection.threatLevel,
         protocol = detection.protocol,
-        title = detectionRowTitle(detection),
+        title = title,
         rawTypeName = detection.deviceType.name,
         subtitle = detectionRowSubtitle(detection),
         metaLine = detectionRowMetaLine(detection),
@@ -183,7 +195,10 @@ fun buildDetectionRowModel(
             enrichmentState,
             llmEngineActive,
             EnrichmentStatus.hasUserVerdict(detection.fpCategory)
-        )
+        ),
+        name = name,
+        kindLine = detectionRowKindLine(detection, name),
+        identityFacts = detectionRowIdentityFacts(detection, name ?: title)
     )
 }
 
