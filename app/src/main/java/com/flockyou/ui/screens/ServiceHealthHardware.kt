@@ -200,8 +200,10 @@ internal fun snifferSummaryTechGroup(status: EspSnifferStatus, boardCount: Int):
     val capturing = status.boards.count { it.capturing }
     return TechGroup(
         "Sniffer manager",
-        listOf(
-            TechBlock.Flags(listOf(TechFlag("Waiting for USB permission", status.waitingForPermission, TechTone.MEDIUM))),
+        listOfNotNull(
+            // Only while waiting: a false flag is still drawn (outlined) with its label
+            TechBlock.Flags(listOf(TechFlag("Waiting for USB permission", true, TechTone.MEDIUM)))
+                .takeIf { status.waitingForPermission },
             TechBlock.Gauge(
                 label = "Boards capturing",
                 value = percentOf(capturing, boardCount),

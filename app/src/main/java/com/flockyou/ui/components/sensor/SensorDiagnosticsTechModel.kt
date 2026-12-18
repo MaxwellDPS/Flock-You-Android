@@ -122,8 +122,10 @@ internal fun sensorHardwareSummaryTechGroup(status: EspSnifferStatus): TechGroup
         TechBlock.Flags(
             listOf(
                 TechFlag("Sniffer running", status.running, TechTone.GOOD),
-                TechFlag("Waiting for USB permission", status.waitingForPermission, TechTone.MEDIUM)
-            )
+                // Only while waiting: a false flag is still drawn (outlined) with its label,
+                // which read as "waiting" next to a running sniffer
+                TechFlag("Waiting for USB permission", true, TechTone.MEDIUM).takeIf { status.waitingForPermission }
+            ).filterNotNull()
         ),
         TechBlock.Stats(
             listOf(
