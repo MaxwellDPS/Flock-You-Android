@@ -84,6 +84,16 @@ class EspSnifferSession(
         private set
     var recordsReceived: Long = 0
         private set
+    /** WiFi frames received, by band ([EspWifiBand]), and BLE advertisements received. */
+    var wifiFrames24: Long = 0
+        private set
+    var wifiFrames5: Long = 0
+        private set
+    /** WiFi frames whose frequency is outside both bands, or not known. */
+    var wifiFramesOtherBand: Long = 0
+        private set
+    var bleAdverts: Long = 0
+        private set
     @Volatile var lastStats: EspStats? = null
         private set
     val rejectedPackets: Long get() = decoder.rejected
@@ -218,8 +228,16 @@ class EspSnifferSession(
     private fun dispatch(packet: EspPacket): Boolean {
         val p = packet.payload
         return when (packet.type) {
-            EspProtocol.WIFI_FRAME -> EspWifiFrame.parse(p)?.let { recordsReceived++; listener.onWifiFrame(it) }
-            EspProtocol.BLE_ADV -> EspBleAdvert.parse(p)?.let { recordsReceived++; listener.onBleAdvert(it) }
+            EspProtocol.WIFI_FRAME -> EspWifiFrame.parse(p)?.let {
+                recordsReceived++
+                when (EspWifiBand.of(it.frequencyMhz)) {
+                    EspWifiBand.GHZ_2_4 -> wifiFrames24++
+                    EspWifiBand.GHZ_5 -> wifiFrames5++
+                    EspWifiBand.OTHER -> wifiFramesOtherBand++
+                }
+                listener.onWifiFrame(it)
+            }
+            EspProtocol.BLE_ADV -> EspBleAdvert.parse(p)?.let { recordsReceived++; bleAdverts++; listener.onBleAdvert(it) }
             EspProtocol.IEEE154_FRAME -> EspIeee154Frame.parse(p)?.let { recordsReceived++; listener.onIeee154Frame(it) }
             EspProtocol.SUBGHZ_LEVEL -> EspSubGhzLevel.parse(p)?.let { recordsReceived++; listener.onSubGhzLevel(it) }
             EspProtocol.NRF24_ENERGY -> EspNrf24Energy.parse(p)?.let { recordsReceived++; listener.onNrf24Energy(it) }
@@ -235,5 +253,19 @@ class EspSnifferSession(
         if (n < 0) throw IOException("port closed")
         if (n == 0) return
         decoder.feed(buffer, n) { onPacket(it) }
+    }
+}
+
+/** Band of a WiFi frame from the board, by its channel's centre frequency. */
+enum class EspWifiBand {
+    GHZ_2_4, GHZ_5, OTHER;
+
+    companion object {
+        fun of(frequencyMhz: Int): EspWifiBand = when (frequencyMhz) {
+            in 2_400..2_500 -> GHZ_2_4
+            // 4.9 GHz (Japan) through channel 177 (5885 MHz, 20 MHz wide)
+            in 4_900..5_925 -> GHZ_5
+            else -> OTHER // 0 = the board did not say; 6 GHz is not a band these boards capture
+        }
     }
 }

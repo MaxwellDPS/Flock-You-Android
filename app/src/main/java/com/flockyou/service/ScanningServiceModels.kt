@@ -64,8 +64,19 @@ data class SeenDevice(
     /** Wi-Fi: capabilities string as reported by the system, e.g. "[WPA2-PSK-CCMP][ESS]". */
     val capabilities: String? = null,
     /** Wi-Fi: channel width in MHz (20/40/80/160/320; 80+80 is reported as 160). */
-    val channelWidth: Int? = null
+    val channelWidth: Int? = null,
+    /** What heard it, first source first ([SEEN_BY_PHONE] etc.); null in payloads from older builds. */
+    val seenBy: List<String>? = null
 )
+
+/** [SeenDevice.seenBy] values. */
+const val SEEN_BY_PHONE = "This phone"
+const val SEEN_BY_PHONE_MONITOR = "This phone, monitor mode"
+const val SEEN_BY_ESP = "USB sniffer board"
+
+/** [sources] with [source] added (once, order kept). */
+internal fun seenByWith(sources: List<String>?, source: String): List<String> =
+    if (sources == null) listOf(source) else if (source in sources) sources else sources + source
 
 // ==================== Raw seen-device field helpers (pure, unit-tested) ====================
 

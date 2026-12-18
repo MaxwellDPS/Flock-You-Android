@@ -80,6 +80,7 @@ class EspSnifferSettingsViewModel @Inject constructor(
     fun setWifi(on: Boolean) = update(settings.value.copy(wifi = on))
     fun setBle(on: Boolean) = update(settings.value.copy(ble = on))
     fun setIeee154(on: Boolean) = update(settings.value.copy(ieee154 = on))
+    fun setIeee154OnSharedBoard(on: Boolean) = update(settings.value.copy(ieee154OnSharedBoard = on))
     fun setSubGhz(on: Boolean) = update(settings.value.copy(subGhz = on))
     fun setNrf24(on: Boolean) = update(settings.value.copy(nrf24 = on))
 

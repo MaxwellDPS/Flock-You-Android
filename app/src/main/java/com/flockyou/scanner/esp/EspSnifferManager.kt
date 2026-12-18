@@ -34,7 +34,15 @@ data class EspBoardStatus(
     val doing: String,
     val capturing: Boolean,
     val recordsReceived: Long = 0,
-    val recordsDropped: Long = 0
+    val recordsDropped: Long = 0,
+    /** WiFi frames received on 2.4 GHz, on 5 GHz, and on another or an unknown frequency. */
+    val wifiFrames24: Long = 0,
+    val wifiFrames5: Long = 0,
+    val wifiFramesOtherBand: Long = 0,
+    /** BLE advertisements received. */
+    val bleAdverts: Long = 0,
+    /** The board is set to capture raw WiFi frames. */
+    val capturesWifi: Boolean = false
 )
 
 data class EspSnifferStatus(
@@ -45,7 +53,14 @@ data class EspSnifferStatus(
     /** Zigbee/Thread devices heard so far (counted only). */
     val zigbeeThreadDevices: Int = 0,
     /** PAN/address keys of those devices, e.g. 1A2B/0011223344556677, bounded. */
-    val zigbeeThreadDeviceKeys: List<String> = emptyList()
+    val zigbeeThreadDeviceKeys: List<String> = emptyList(),
+    /** A board is capturing 802.15.4 (Zigbee/Thread) now. */
+    val ieee154Listening: Boolean = false,
+    /**
+     * 802.15.4 is wanted and a plugged-in board has the radio, but no board was given it: the
+     * only capable board is the WiFi board ([EspBoardRoles]).
+     */
+    val ieee154NeedsAnotherBoard: Boolean = false
 ) {
     val capturing: Boolean get() = boards.any { it.capturing }
 }
@@ -319,7 +334,12 @@ class EspSnifferManager(
                     doing = EspBoardRoles.describe(board.config, info),
                     capturing = board.config.capturesAnything,
                     recordsReceived = board.session?.recordsReceived ?: 0,
-                    recordsDropped = stats?.let { it.wifiDropped + it.bleDropped + it.otherDropped } ?: 0
+                    recordsDropped = stats?.let { it.wifiDropped + it.bleDropped + it.otherDropped } ?: 0,
+                    wifiFrames24 = board.session?.wifiFrames24 ?: 0,
+                    wifiFrames5 = board.session?.wifiFrames5 ?: 0,
+                    wifiFramesOtherBand = board.session?.wifiFramesOtherBand ?: 0,
+                    bleAdverts = board.session?.bleAdverts ?: 0,
+                    capturesWifi = board.config.wifi
                 )
                 board.problem != null -> EspBoardStatus(name, "", "", board.problem!!, capturing = false)
                 else -> null
@@ -328,7 +348,13 @@ class EspSnifferManager(
         val waiting = usbManager?.let { m ->
             boards.values.any { !it.ignored && it.permissionAsked && !it.permissionRefused && !m.hasPermission(it.device) }
         } ?: false
-        _status.value = EspSnifferStatus(running = isRunning, boards = list, waitingForPermission = waiting)
+        val ready = boards.values.filter { it.info != null }
+        val listening154 = ready.any { it.config.ieee154 }
+        val blocked154 = wants.ieee154 && !listening154 && ready.any { it.info?.ieee154 == true }
+        _status.value = EspSnifferStatus(
+            running = isRunning, boards = list, waitingForPermission = waiting,
+            ieee154Listening = listening154, ieee154NeedsAnotherBoard = blocked154
+        )
     }
 
     private inner class BoardListener(private val board: Board) : EspRecordListener {

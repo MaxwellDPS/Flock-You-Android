@@ -218,6 +218,10 @@ fun WifiSecurityScreen(
     val monitorStatusFlow = remember(viewModel) {
         viewModel.hardwareState.map { it.wifiMonitorStatus }.distinctUntilChanged()
     }
+    // Raw WiFi capture by USB sniffer boards, for the Scanning card
+    val espRawFlow = remember(viewModel) {
+        viewModel.hardwareState.map { espRawCaptureText(it.espSnifferStatus) }.distinctUntilChanged()
+    }
     // Hardware card (ESP32 boards): the screen collects only whether it shows; the card collects the rest.
     val hardwareVisible = rememberSensorHardwareVisible(viewModel.hardwareState)
 
@@ -272,6 +276,7 @@ fun WifiSecurityScreen(
             } else {
                 remember { mutableStateOf<SubsystemStatus>(SubsystemStatus.Idle) }
             }
+            val espRaw by espRawFlow.collectAsStateWithLifecycle(initialValue = null)
             WifiScanningCard(
                 status = state.wifiStatus,
                 isScanning = state.isScanning,
@@ -281,7 +286,8 @@ fun WifiSecurityScreen(
                 monitorModeAvailable = OemFeatureFlags.WIFI_MONITOR_ENABLED,
                 monitorModeOn = monitorModeOn,
                 monitorStatus = monitorStatus,
-                onOpenMonitorSettings = onOpenMonitorSettings
+                onOpenMonitorSettings = onOpenMonitorSettings,
+                espRawCapture = espRaw
             )
         }
         sensorHardwareSection(

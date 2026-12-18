@@ -97,6 +97,7 @@ fun EspSnifferSettingsScreen(
         onWifiChange = viewModel::setWifi,
         onBleChange = viewModel::setBle,
         onIeee154Change = viewModel::setIeee154,
+        onIeee154SharedChange = viewModel::setIeee154OnSharedBoard,
         onSubGhzChange = viewModel::setSubGhz,
         onNrf24Change = viewModel::setNrf24,
         onAdapterChosenChange = viewModel::setAdapterChosen,
@@ -118,6 +119,7 @@ internal fun EspSnifferSettingsContent(
     onSubGhzChange: (Boolean) -> Unit,
     onNrf24Change: (Boolean) -> Unit,
     onAdapterChosenChange: (key: String, chosen: Boolean) -> Unit,
+    onIeee154SharedChange: (Boolean) -> Unit = {},
     /** The "Board firmware" group ([EspFirmwareGroup]); empty in previews. */
     firmwareGroup: @Composable () -> Unit = {}
 ) {
@@ -169,6 +171,7 @@ internal fun EspSnifferSettingsContent(
                     onWifiChange = onWifiChange,
                     onBleChange = onBleChange,
                     onIeee154Change = onIeee154Change,
+                    onIeee154SharedChange = onIeee154SharedChange,
                     onSubGhzChange = onSubGhzChange,
                     onNrf24Change = onNrf24Change
                 )
@@ -227,6 +230,7 @@ private fun CaptureGroup(
     onWifiChange: (Boolean) -> Unit,
     onBleChange: (Boolean) -> Unit,
     onIeee154Change: (Boolean) -> Unit,
+    onIeee154SharedChange: (Boolean) -> Unit,
     onSubGhzChange: (Boolean) -> Unit,
     onNrf24Change: (Boolean) -> Unit
 ) {
@@ -247,9 +251,18 @@ private fun CaptureGroup(
         SettingsDivider()
         SettingsSwitchRow(
             title = "Zigbee and Thread",
-            subtitle = "IEEE 802.15.4. Counted only. Needs an ESP32-C5 or C6 and a second board",
+            subtitle = "IEEE 802.15.4. Counted only. Needs an ESP32-C5 or C6; a board doing WiFi gets it " +
+                "only with the switch below",
             checked = settings.ieee154, enabled = settings.enabled,
             onCheckedChange = onIeee154Change
+        )
+        SettingsDivider()
+        SettingsSwitchRow(
+            title = "Zigbee on a shared board",
+            subtitle = "With a single board, capture Zigbee and Thread alongside WiFi and Bluetooth. " +
+                "Costs WiFi and Bluetooth capture time",
+            checked = settings.ieee154OnSharedBoard, enabled = settings.enabled && settings.ieee154,
+            onCheckedChange = onIeee154SharedChange
         )
         SettingsDivider()
         SettingsSwitchRow(
@@ -358,6 +371,12 @@ private fun BoardRow(board: EspBoardStatus, advanced: Boolean) {
                 KeyValueRow(label = "Firmware", value = board.firmware)
                 KeyValueRow(label = "Records received", value = board.recordsReceived.toString())
                 KeyValueRow(label = "Records dropped", value = board.recordsDropped.toString())
+                KeyValueRow(label = "Wi-Fi 2.4 GHz frames", value = board.wifiFrames24.toString())
+                KeyValueRow(label = "Wi-Fi 5 GHz frames", value = board.wifiFrames5.toString())
+                if (board.wifiFramesOtherBand > 0) {
+                    KeyValueRow(label = "Wi-Fi frames, other band", value = board.wifiFramesOtherBand.toString())
+                }
+                KeyValueRow(label = "BLE advertisements", value = board.bleAdverts.toString())
             }
         }
     }

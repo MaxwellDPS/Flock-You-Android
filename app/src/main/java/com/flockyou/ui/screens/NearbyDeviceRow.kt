@@ -63,8 +63,13 @@ internal fun nearbyRowContentDescription(row: NearbyDeviceRowModel, advanced: Bo
     append(", ").append(row.device.name ?: "No name")
     row.tag?.let { append(", ").append(it.label) }
     if (advanced) append(", ").append(row.idLineFull)
+    nearbySeenByText(row.device.seenBy)?.let { append(", ").append(it) }
     append(", ").append(signalContentDescription(row.device.rssi, null))
 }
+
+/** "Heard by This phone · USB sniffer board", or null when the service did not say (older build). Pure. */
+internal fun nearbySeenByText(seenBy: List<String>?): String? =
+    seenBy?.takeIf { it.isNotEmpty() }?.let { "Heard by " + it.joinToString(" · ") }
 
 /**
  * One Nearby device row (design: docs/ui-rework/designs/Nearby.dc.html): icon tinted by RSSI band,
@@ -148,6 +153,15 @@ internal fun NearbyDeviceRow(
                         maxLines = if (advanced) 2 else 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                    nearbySeenByText(device.seenBy)?.let { seenBy ->
+                        Text(
+                            text = seenBy,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,

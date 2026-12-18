@@ -20,6 +20,11 @@ data class EspSnifferSettings(
     val wifi: Boolean = true,
     val ble: Boolean = true,
     val ieee154: Boolean = true,
+    /**
+     * Let 802.15.4 share the WiFi board when no other board can take it (one board doing WiFi,
+     * BLE and Zigbee at once). Off by default: it costs WiFi and BLE capture time.
+     */
+    val ieee154OnSharedBoard: Boolean = false,
     val subGhz: Boolean = true,
     val nrf24: Boolean = true,
     /**
@@ -48,6 +53,7 @@ class EspSnifferSettingsRepository(context: Context) {
         val WIFI = booleanPreferencesKey("esp_sniffer_wifi")
         val BLE = booleanPreferencesKey("esp_sniffer_ble")
         val IEEE154 = booleanPreferencesKey("esp_sniffer_ieee154")
+        val IEEE154_SHARED = booleanPreferencesKey("esp_sniffer_ieee154_shared")
         val SUBGHZ = booleanPreferencesKey("esp_sniffer_subghz")
         val NRF24 = booleanPreferencesKey("esp_sniffer_nrf24")
         val CHOSEN_DEVICES = stringSetPreferencesKey("esp_sniffer_chosen_devices")
@@ -60,6 +66,7 @@ class EspSnifferSettingsRepository(context: Context) {
             wifi = prefs[Keys.WIFI] ?: true,
             ble = prefs[Keys.BLE] ?: true,
             ieee154 = prefs[Keys.IEEE154] ?: true,
+            ieee154OnSharedBoard = prefs[Keys.IEEE154_SHARED] ?: false,
             subGhz = prefs[Keys.SUBGHZ] ?: true,
             nrf24 = prefs[Keys.NRF24] ?: true,
             chosenDevices = prefs[Keys.CHOSEN_DEVICES] ?: emptySet(),
@@ -84,6 +91,7 @@ class EspSnifferSettingsRepository(context: Context) {
             it[Keys.WIFI] = settings.wifi
             it[Keys.BLE] = settings.ble
             it[Keys.IEEE154] = settings.ieee154
+            it[Keys.IEEE154_SHARED] = settings.ieee154OnSharedBoard
             it[Keys.SUBGHZ] = settings.subGhz
             it[Keys.NRF24] = settings.nrf24
             it[Keys.CHOSEN_DEVICES] = settings.chosenDevices

@@ -110,7 +110,9 @@ internal fun parseZigbeeDeviceKeys(keys: List<String>): List<ZigbeeDeviceKey> =
 internal data class ZigbeeSnapshot(
     val running: Boolean = false,
     val totalCount: Int = 0,
-    val keys: List<String> = emptyList()
+    val keys: List<String> = emptyList(),
+    val listening: Boolean = false,
+    val needsAnotherBoard: Boolean = false
 ) {
     /** The segment is offered only when the sniffer runs or has heard something. */
     val offered: Boolean get() = running || keys.isNotEmpty() || totalCount > 0
@@ -129,7 +131,10 @@ internal fun rememberZigbeeSnapshot(viewModel: MainViewModel): ZigbeeSnapshot {
             viewModel.hardwareState
                 .map {
                     val s = it.espSnifferStatus
-                    ZigbeeSnapshot(s.running, s.zigbeeThreadDevices, s.zigbeeThreadDeviceKeys)
+                    ZigbeeSnapshot(
+                        s.running, s.zigbeeThreadDevices, s.zigbeeThreadDeviceKeys,
+                        listening = s.ieee154Listening, needsAnotherBoard = s.ieee154NeedsAnotherBoard
+                    )
                 }
                 .distinctUntilChanged()
         }
@@ -151,7 +156,7 @@ internal fun ZigbeeDeviceList(snapshot: ZigbeeSnapshot, modifier: Modifier = Mod
     }
 
     if (keys.isEmpty()) {
-        ZigbeeEmptyState(running = snapshot.running, totalCount = snapshot.totalCount, modifier = modifier)
+        ZigbeeEmptyState(snapshot = snapshot, modifier = modifier)
         return
     }
 
@@ -283,7 +288,7 @@ internal fun zigbeeSimpleLine(device: ZigbeeDeviceKey): String {
 }
 
 @Composable
-private fun ZigbeeEmptyState(running: Boolean, totalCount: Int, modifier: Modifier = Modifier) {
+private fun ZigbeeEmptyState(snapshot: ZigbeeSnapshot, modifier: Modifier = Modifier) {
     val advanced = LocalAdvancedMode.current
     Box(
         modifier = modifier
@@ -305,13 +310,13 @@ private fun ZigbeeEmptyState(running: Boolean, totalCount: Int, modifier: Modifi
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             Text(
-                text = if (running) "The USB sniffer is listening." else "The USB sniffer is not running.",
+                text = zigbeeEmptyLine(snapshot),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             if (advanced) {
                 Text(
-                    text = zigbeeCountLine(totalCount, 0),
+                    text = zigbeeCountLine(snapshot.totalCount, 0),
                     style = FlockTheme.typography.dataSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -345,3 +350,16 @@ private fun ZigbeeEmptyPreview() {
 }
 
 // endregion
+
+/**
+ * Why the Zigbee list is empty. Pure. One board does WiFi and Bluetooth and is not also given
+ * 802.15.4 (EspBoardRoles), which used to read "listening" while nothing listened.
+ */
+internal fun zigbeeEmptyLine(snapshot: ZigbeeSnapshot): String = when {
+    !snapshot.running -> "The USB sniffer is not running."
+    snapshot.listening -> "The USB sniffer is listening."
+    snapshot.needsAnotherBoard ->
+        "Zigbee is off: the only board is busy with Wi-Fi and Bluetooth. Plug in a second ESP32-C5 or C6, " +
+            "or turn on \"Zigbee on a shared board\" in the USB sniffer board settings."
+    else -> "No plugged-in board can hear Zigbee or Thread (needs an ESP32-C5 or C6)."
+}

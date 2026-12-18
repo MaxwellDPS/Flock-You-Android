@@ -19,7 +19,12 @@ class ServiceFlagsHardwareTest {
         doing = "Capturing WiFi on channel $i",
         capturing = capturing,
         recordsReceived = 1000L * i,
-        recordsDropped = i.toLong()
+        recordsDropped = i.toLong(),
+        wifiFrames24 = 600L * i,
+        wifiFrames5 = 300L * i,
+        wifiFramesOtherBand = i.toLong(),
+        bleAdverts = 99L * i,
+        capturesWifi = i % 2 == 1
     )
 
     @Test
@@ -41,7 +46,9 @@ class ServiceFlagsHardwareTest {
             boards = listOf(board(1), board(2, capturing = false)),
             waitingForPermission = true,
             zigbeeThreadDevices = 2,
-            zigbeeThreadDeviceKeys = listOf("1A2B/0011223344556677", "FFFF/ABCD")
+            zigbeeThreadDeviceKeys = listOf("1A2B/0011223344556677", "FFFF/ABCD"),
+            ieee154Listening = false,
+            ieee154NeedsAnotherBoard = true
         )
         val decoded = roundTrip(ServiceFlags(espSnifferStatus = status)).espSnifferStatus
         assertEquals(status, decoded)

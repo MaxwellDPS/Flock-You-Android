@@ -24,6 +24,29 @@ class EspLogicTest {
     }
 
     @Test
+    fun `opted in, one board does wifi ble and 802154 together`() {
+        val c5 = board("wifi", "ble", "ble_ext", "ieee154", bands = setOf("2g", "5g"))
+        val c = EspBoardRoles.assign(mapOf("a" to c5), EspSnifferWants(ieee154OnSharedBoard = true)).getValue("a")
+        assertTrue(c.wifi && c.ble && c.ieee154)
+        assertEquals(EspBoardRoles.SHARED_BLE_WINDOW_PERCENT, c.bleWindowPercent)
+        assertEquals(EspBoardRoles.SHARED_DUAL_BAND_CHANNELS_MHZ, c.frequenciesMhz)
+        // The opt-in needs 802.15.4 itself switched on
+        val off = EspBoardRoles.assign(mapOf("a" to c5), EspSnifferWants(ieee154 = false, ieee154OnSharedBoard = true))
+        assertFalse(off.getValue("a").ieee154)
+    }
+
+    @Test
+    fun `opted in, a second capable board still takes 802154 off the wifi board`() {
+        val boards = linkedMapOf(
+            "w" to board("wifi", "ieee154", bands = setOf("2g", "5g")),
+            "b" to board("ble", "ble_ext", "ieee154")
+        )
+        val all = EspBoardRoles.assign(boards, EspSnifferWants(ieee154OnSharedBoard = true))
+        assertFalse(all.getValue("w").ieee154)
+        assertTrue(all.getValue("b").ieee154)
+    }
+
+    @Test
     fun `a single dual band board gets a short channel list without radar channels`() {
         val c = EspBoardRoles.assign(
             mapOf("a" to board("wifi", "ble", "ble_ext", bands = setOf("2g", "5g"))), EspSnifferWants()

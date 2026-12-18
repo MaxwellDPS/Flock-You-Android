@@ -5,6 +5,8 @@ data class EspSnifferWants(
     val wifi: Boolean = true,
     val ble: Boolean = true,
     val ieee154: Boolean = true,
+    /** 802.15.4 may go to the WiFi board when no other board has the radio (opt-in). */
+    val ieee154OnSharedBoard: Boolean = false,
     val subGhz: Boolean = true,
     val nrf24: Boolean = true
 )
@@ -14,7 +16,9 @@ data class EspSnifferWants(
  *
  * A board has one 2.4 GHz radio (the C5 adds 5 GHz on the same radio), so everything it is
  * asked to do at once costs capture time for the rest:
- * - One board: WiFi and BLE share it. 802.15.4 stays off, a third sharer would starve both.
+ * - One board: WiFi and BLE share it. 802.15.4 stays off, a third sharer would take capture
+ *   time from both, unless the user opted in ([EspSnifferWants.ieee154OnSharedBoard]): then it
+ *   joins them, on the airtime the firmware's coexistence arbiter gives it.
  * - Two or more: the board with the most WiFi bands does WiFi alone; the next does BLE and
  *   802.15.4. Further boards idle.
  * The CC1101 and nRF24 modules are separate radios and run on whichever board has them.
@@ -54,6 +58,7 @@ object EspBoardRoles {
         val bleBoard = if (!wants.ble) null else keys.filter { info(it).ble }
             .maxWithOrNull(compareBy<K> { if (it != wifiBoard) 1 else 0 }.thenBy { if (info(it).bleExtended) 1 else 0 })
         val ieeeBoard = if (!wants.ieee154) null else keys.firstOrNull { info(it).ieee154 && it != wifiBoard }
+            ?: if (wants.ieee154OnSharedBoard) keys.firstOrNull { info(it).ieee154 } else null
         val subGhzBoard = if (!wants.subGhz) null else keys.firstOrNull { info(it).subGhz }
         val nrfBoard = if (!wants.nrf24) null else keys.firstOrNull { info(it).nrf24 }
 
