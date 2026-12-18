@@ -100,7 +100,8 @@ object WifiFollowingScorer {
     /**
      * [shouldReport] for a named network. A network with a car-hotspot name is held back
      * until [carHotspotPersists]; its sightings are kept, so a car that really stays with the
-     * user is reported at 30 minutes or when it reappears. Every other network: unchanged.
+     * user is reported at 30 minutes or when it reappears. Every other network heard from a
+     * moving vehicle is held back until [outlastsSharedRoad].
      */
     fun shouldReport(
         analysis: FollowingNetworkAnalysis,
@@ -109,7 +110,90 @@ object WifiFollowingScorer {
         sightings: List<NetworkSighting>
     ): Boolean {
         if (!shouldReport(analysis, minTrackingDistanceMeters)) return false
-        return !isCarHotspotSsid(ssid) || carHotspotPersists(sightings)
+        return if (isCarHotspotSsid(ssid)) carHotspotPersists(sightings) else outlastsSharedRoad(sightings)
+    }
+
+    /** A leg of the user's path this long has a direction worth comparing with the next one. */
+    const val TURN_LEG_MIN_M = 150.0
+
+    /** Change of direction between two legs that counts as a turn (a road bend stays below it). */
+    const val TURN_MIN_DEGREES = 60.0
+
+    /** Turns a network must stay in range through before a drive together is more than shared traffic. */
+    const val SHARED_ROAD_MIN_TURNS = 3
+
+    /** Median speed between sightings above which the user is in a vehicle, not on foot. */
+    const val VEHICLE_MIN_MEDIAN_KMH = 12.0
+
+    /**
+     * Turns of the user's path while the network stayed in range: the path is cut into legs of
+     * at least [TURN_LEG_MIN_M] and a turn is counted where two consecutive legs differ in
+     * bearing by [TURN_MIN_DEGREES] or more.
+     */
+    fun turnsWhileInRange(sightings: List<NetworkSighting>): Int {
+        if (sightings.size < 3) return 0
+        var anchor = sightings.first()
+        var lastBearing: Double? = null
+        var turns = 0
+        for (s in sightings.drop(1)) {
+            val d = haversineDistanceMeters(anchor.latitude, anchor.longitude, s.latitude, s.longitude)
+            if (d < TURN_LEG_MIN_M) continue
+            val bearing = bearingDegrees(anchor.latitude, anchor.longitude, s.latitude, s.longitude)
+            lastBearing?.let { previous ->
+                val diff = kotlin.math.abs(bearing - previous).let { if (it > 180.0) 360.0 - it else it }
+                if (diff >= TURN_MIN_DEGREES) turns++
+            }
+            lastBearing = bearing
+            anchor = s
+        }
+        return turns
+    }
+
+    private fun bearingDegrees(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
+        val p1 = Math.toRadians(lat1)
+        val p2 = Math.toRadians(lat2)
+        val dl = Math.toRadians(lon2 - lon1)
+        val y = kotlin.math.sin(dl) * kotlin.math.cos(p2)
+        val x = kotlin.math.cos(p1) * kotlin.math.sin(p2) - kotlin.math.sin(p1) * kotlin.math.cos(p2) * kotlin.math.cos(dl)
+        return (Math.toDegrees(kotlin.math.atan2(y, x)) + 360.0) % 360.0
+    }
+
+    /** The user covered the sightings at vehicle speed (median over the moving intervals). */
+    fun atVehicleSpeed(sightings: List<NetworkSighting>): Boolean {
+        val moving = speedsKmh(sightings).filter { it > 0 }.sorted()
+        if (moving.isEmpty()) return false
+        return moving[moving.size / 2] > VEHICLE_MIN_MEDIAN_KMH
+    }
+
+    /**
+     * Whether a network that travelled with the user has done so for longer than a shared road
+     * explains. The rule the car-hotspot names already had ([carHotspotPersists]), extended to
+     * every network heard from a moving vehicle, with one more way out.
+     *
+     * Detection-lowering change, justification: on a two-hour drive (2026-12-17, Pixel 9 Pro
+     * XL) seven "Network Following You" rows were stored, up to CRITICAL 90, for networks that
+     * were each reported once and never heard again; three had randomized addresses (phone
+     * hotspots). None had a car-maker name, so the car-hotspot rule did not apply. Another
+     * vehicle on the same road is in range for minutes and kilometres by construction: path
+     * share, distance and distinct places are all satisfied by it, and they are everything
+     * the score is made of. What a vehicle that follows does and traffic does not:
+     *  - it is still there after [CAR_HOTSPOT_MIN_DURATION_MS] (30 minutes), or
+     *  - it went out of range for more than [EPISODE_GAP_MS] and came back, or
+     *  - it stayed in range through [SHARED_ROAD_MIN_TURNS] turns of the user's route. Cars
+     *    that share a road part at junctions; one that takes three turns with the user is on
+     *    the user's route, not on the same road.
+     * Until one of these holds the network is not reported; its sightings are kept, so the
+     * report comes the moment one does. On foot (median speed at or below
+     * [VEHICLE_MIN_MEDIAN_KMH]) nothing changes: people walking do not share a lane for
+     * kilometres, and a hotspot that stays beside a walking user is reported as before.
+     * What is given up: a vehicle that follows on one straight road for less than 30 minutes
+     * and is never heard again is no longer reported. The data cannot tell it from the car in
+     * the next lane, and it was not told apart before either: it was one of seven.
+     */
+    fun outlastsSharedRoad(sightings: List<NetworkSighting>): Boolean {
+        if (!atVehicleSpeed(sightings)) return true
+        if (carHotspotPersists(sightings)) return true
+        return turnsWhileInRange(sightings) >= SHARED_ROAD_MIN_TURNS
     }
 
     fun haversineDistanceMeters(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
