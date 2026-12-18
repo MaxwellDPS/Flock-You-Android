@@ -103,7 +103,12 @@ class SensorDiagnosticsTechModelTest {
         )
         assertRows(
             listOf(sensorHardwareSummaryTechGroup(status)),
-            listOf("Sniffer running" to "Yes", "Boards" to "1", "Waiting for USB permission" to "No")
+            // No "waiting" flag while nothing waits: drawn, it read as waiting next to a running sniffer
+            listOf("Sniffer running" to "Yes", "Boards" to "1")
+        )
+        assertRows(
+            listOf(sensorHardwareSummaryTechGroup(status.copy(waitingForPermission = true))),
+            listOf("Sniffer running" to "Yes", "Waiting for USB permission" to "Yes", "Boards" to "1")
         )
     }
 }

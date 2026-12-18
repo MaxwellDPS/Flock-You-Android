@@ -58,6 +58,8 @@ class CellularMonitor(
         internal const val GLOBAL_ANOMALY_COOLDOWN_MS = 1_500L // between low-priority anomalies of any type
         // How often the modem is asked for fresh cell info (requestCellInfoUpdate, Android 10+)
         internal const val DEFAULT_CELL_INFO_POLL_INTERVAL_MS = 3_000L
+        // Shortest time between two health heartbeats; well under the watchdog's stall threshold
+        internal const val CELL_HEARTBEAT_INTERVAL_MS = 30_000L
         private const val CELL_HISTORY_SIZE = 100
         // Longest the first evaluation waits for the persisted baseline (database open + three queries)
         private const val BASELINE_LOAD_TIMEOUT_MS = 10_000L
@@ -252,6 +254,8 @@ class CellularMonitor(
     // Cell info polling (CellularMonitorPolling.kt). The user's "cellular scan interval".
     @Volatile internal var cellInfoPollIntervalMs: Long = DEFAULT_CELL_INFO_POLL_INTERVAL_MS
     @Volatile internal var cellInfoPollJob: Job? = null
+    // elapsedRealtime of the last health heartbeat sent for an arrived cell list (0 = none yet)
+    @Volatile internal var lastCellHeartbeatAt: Long = 0L
 
     // User-tunable thresholds (applyThresholds() in CellularMonitorSupport.kt, mapped by
     // ThresholdMapping.cellular()). The defaults are the built-in constants.
@@ -859,6 +863,7 @@ class CellularMonitor(
         }
 
         isMonitoring = true
+        lastCellHeartbeatAt = 0L
         Log.d(TAG, "Starting cellular monitoring")
 
         // Add timeline event
@@ -1148,9 +1153,24 @@ class CellularMonitor(
             ) == PackageManager.PERMISSION_GRANTED
     }
     
+    /**
+     * Tell the watchdog the detector is alive: a cell list arrived. It counts even when it holds
+     * no registered cell (no SIM, no coverage): the modem answered, there is just nothing to
+     * watch. Without this the only success was the start-up snapshot, so the watchdog called
+     * the detector stalled two minutes after every start and restarted it until its budget ran
+     * out. Throttled: the poll answers every few seconds and each success is an IPC broadcast.
+     */
+    private fun reportCellHeartbeat() {
+        val now = elapsedClock()
+        if (lastCellHeartbeatAt != 0L && now - lastCellHeartbeatAt < CELL_HEARTBEAT_INTERVAL_MS) return
+        lastCellHeartbeatAt = now
+        errorCallback?.onScanSuccess(DetectorHealthStatus.DETECTOR_CELLULAR)
+    }
+
     /** A cell list for [track]'s SIM arrived (pushed by the modem or answered to a request). */
     internal fun processCellInfoChange(cellInfoList: List<CellInfo>, track: SimTrack = primarySim) {
         if (!isMonitoring) return
+        reportCellHeartbeat()
 
         latestCellInfoBySim[track.subscriptionId] = cellInfoList
         publishCellInfoReport(latestCellInfoBySim.values.flatten())

@@ -1,5 +1,6 @@
 package com.flockyou.scanner.flipper
 
+import com.flockyou.scanner.closeFully
 import androidx.core.content.ContextCompat
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
@@ -416,7 +417,7 @@ class FlipperUsbClient(private val context: Context) : AutoCloseable {
             port.rts = true
         } catch (e: Exception) {
             Log.e(TAG, "Could not open the Flock serial port", e)
-            try { port.close() } catch (_: Exception) {}
+            port.closeFully()
             failAttempt(job)
             return false
         }
@@ -424,7 +425,7 @@ class FlipperUsbClient(private val context: Context) : AutoCloseable {
         synchronized(connectLock) {
             if (job?.isActive != true || connectJob !== job) {
                 // disconnect() ran while the port was being opened
-                try { port.close() } catch (_: Exception) {}
+                port.closeFully()
                 return false
             }
             // Nothing should be live here; close it rather than leak it if something is.
@@ -485,7 +486,7 @@ class FlipperUsbClient(private val context: Context) : AutoCloseable {
             cliPort.write(FAP_LAUNCH_COMMAND.toByteArray(Charsets.UTF_8), 1000)
             Log.i(TAG, "FAP launch command sent, waiting for FAP to start...")
         } finally {
-            try { cliPort.close() } catch (_: Exception) {}
+            cliPort.closeFully()
         }
     }
 
@@ -637,7 +638,7 @@ class FlipperUsbClient(private val context: Context) : AutoCloseable {
         }
         ioManager = null
 
-        try { serialPort?.close() } catch (_: Exception) {}
+        serialPort?.closeFully()
         serialPort = null
 
         try { usbConnection?.close() } catch (_: Exception) {}

@@ -75,6 +75,8 @@ class EspSnifferManager(
     companion object {
         private const val TAG = "EspSniffer"
         private const val ACTION_USB_PERMISSION = "com.flockyou.ESP_USB_PERMISSION"
+        private const val PERMISSION_REFUSED =
+            "USB permission refused. Unplug and replug the board, or change its settings, to be asked again"
         private const val POLL_INTERVAL_MS = 3_000L
         private const val RETRY_BASE_MS = 2_000L
         private const val RETRY_MAX_MS = 5 * 60_000L
@@ -102,6 +104,8 @@ class EspSnifferManager(
         /** Not a sniffer (or one the app refuses): ignored until unplugged. */
         @Volatile var ignored = false
         @Volatile var permissionAsked = false
+        /** The user answered the permission dialog with "Deny": not "waiting" any more. */
+        @Volatile var permissionRefused = false
         var failures = 0
     }
 
@@ -111,7 +115,20 @@ class EspSnifferManager(
     private var wifiFramesSinceDrain = 0
 
     private val permissionReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context?, intent: Intent?) { /* the poll loop picks the grant up */ }
+        // A grant is picked up by the poll loop. A refusal has to be recorded here: otherwise
+        // the board stayed "waiting for USB permission" forever with no dialog on screen.
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false) != false) return
+            val device = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                intent.getParcelableExtra(UsbManager.EXTRA_DEVICE, UsbDevice::class.java)
+            } else {
+                @Suppress("DEPRECATION") intent.getParcelableExtra(UsbManager.EXTRA_DEVICE)
+            } ?: return
+            val board = boards[device.deviceName] ?: return
+            board.permissionRefused = true
+            board.problem = PERMISSION_REFUSED
+            publish()
+        }
     }
 
     val isRunning: Boolean get() = scope?.isActive == true
@@ -122,7 +139,13 @@ class EspSnifferManager(
         // whose USB permission was refused before is asked again (otherwise only replugging it
         // would bring the question back).
         if (wants != this.wants || chosenDevices != this.chosenDevices) {
-            for (board in boards.values) board.permissionAsked = false
+            for (board in boards.values) {
+                board.permissionAsked = false
+                if (board.permissionRefused) {
+                    board.permissionRefused = false
+                    board.problem = null
+                }
+            }
         }
         this.wants = wants
         this.chosenDevices = chosenDevices
@@ -180,6 +203,11 @@ class EspSnifferManager(
                         Board(device).also { boards[name] = it }
                     } ?: continue
                     if (board.ignored || board.job?.isActive == true) continue
+                    if (board.permissionRefused && manager.hasPermission(device)) {
+                        // Granted after all (e.g. from the system's USB settings)
+                        board.permissionRefused = false
+                        board.problem = null
+                    }
                     if (!manager.hasPermission(device)) {
                         if (!board.permissionAsked) {
                             board.permissionAsked = true
@@ -298,7 +326,7 @@ class EspSnifferManager(
             }
         }
         val waiting = usbManager?.let { m ->
-            boards.values.any { !it.ignored && it.permissionAsked && !m.hasPermission(it.device) }
+            boards.values.any { !it.ignored && it.permissionAsked && !it.permissionRefused && !m.hasPermission(it.device) }
         } ?: false
         _status.value = EspSnifferStatus(running = isRunning, boards = list, waitingForPermission = waiting)
     }

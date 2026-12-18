@@ -1,5 +1,6 @@
 package com.flockyou.scanner.esp
 
+import com.flockyou.scanner.closeFully
 import android.hardware.usb.UsbConstants
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbDeviceConnection
@@ -91,7 +92,7 @@ class EspUsbTransport private constructor(
                 try { port.rts = false } catch (_: Exception) {}
                 try { port.dtr = nativeUsb } catch (_: Exception) {}
             } catch (e: Exception) {
-                try { port.close() } catch (_: Exception) {}
+                port.closeFully()
                 connection.close()
                 throw IOException(e.message ?: "could not open the serial port", e)
             }
@@ -104,7 +105,7 @@ class EspUsbTransport private constructor(
     override fun write(data: ByteArray) = port.write(data, WRITE_TIMEOUT_MS)
 
     override fun close() {
-        try { port.close() } catch (_: Exception) {}
+        port.closeFully()
         try { connection.close() } catch (_: Exception) {}
     }
 }

@@ -84,6 +84,10 @@ class EspFirmwareFlasher @Inject constructor(
         private const val REAPPEAR_WAIT_MS = 12_000L
         /** A chip on its own USB port needs this long to drop off the bus and come back. */
         private const val REENUMERATE_SETTLE_MS = 1_200L
+        /** Longest wait, after the settle time, for the restarted board's old device to go. */
+        private const val OLD_DEVICE_GONE_WAIT_MS = 3_000L
+        /** How long an open is retried while the scanning service still holds the port. */
+        private const val OPEN_RETRY_MS = 5_000L
 
         const val BOOT_BUTTON_HELP =
             "The board did not enter its bootloader. Hold the BOOT button, press and release RESET " +
@@ -309,11 +313,32 @@ class EspFirmwareFlasher @Inject constructor(
                 delay(300)
             }
         }
-        return EspFlashUsbLink.open(manager, device)
+        // The scanning service may not have let go of the port yet (it closes it when it sees
+        // the flash pause; RELEASE_WAIT_MS is usually but not always enough): the kernel then
+        // refuses the interface claim. Retry for a while before giving up.
+        val deadline = System.currentTimeMillis() + OPEN_RETRY_MS
+        while (true) {
+            try {
+                return EspFlashUsbLink.open(manager, device)
+            } catch (e: java.io.IOException) {
+                if (System.currentTimeMillis() > deadline ||
+                    manager.deviceList?.containsKey(device.deviceName) != true
+                ) throw e
+                delay(300)
+            }
+        }
     }
 
     private suspend fun awaitReappeared(manager: UsbManager, oldName: String, id: String, before: Set<String>): UsbDevice {
         val deadline = System.currentTimeMillis() + REAPPEAR_WAIT_MS
+        // The old device may still be listed for a moment after the restart (detach not
+        // processed yet). Taken for the "reappeared" board, it would be opened just as it
+        // vanishes and the sync would fail. Wait for it to go first, within a bound: a board
+        // that comes back under the same name is still found after that.
+        val goneDeadline = System.currentTimeMillis() + OLD_DEVICE_GONE_WAIT_MS
+        while (manager.deviceList.orEmpty().containsKey(oldName) && System.currentTimeMillis() < goneDeadline) {
+            delay(100)
+        }
         while (true) {
             val present = manager.deviceList.orEmpty()
             pickReappeared(oldName, id, before, present.mapValues { usbId(it.value) })?.let { return present.getValue(it) }
