@@ -85,6 +85,11 @@ object VehicleWifiRules {
     fun isFleetRouterDefaultSsid(ssid: String): Boolean =
         FLEET_ROUTER_DEFAULT_SSID_PATTERNS.any { it.matches(ssid) }
 
+    /** Factory SSID of Cradlepoint's fixed-site IBR200 / IBR600 line: model, three hex digits of the MAC, optional band. */
+    private val FIXED_SITE_ROUTER_SSID = Regex("(?i)^ibr[26]00[a-z]?-[0-9a-f]{3}(-5g)?$")
+
+    fun isFixedSiteRouterSsid(ssid: String): Boolean = FIXED_SITE_ROUTER_SSID.matches(ssid)
+
     fun isGenericVehicleSsid(ssid: String): Boolean =
         GENERIC_VEHICLE_SSID_PATTERNS.any { it.matches(ssid) }
 
@@ -223,6 +228,19 @@ object VehicleWifiRules {
         if (arrived) {
             factors += "Appeared after you had been in one place for ${mobility.stationaryBeforeMs / 60_000} min " +
                 "and has stayed ${mobility.stayedMs / 60_000} min"
+        }
+        // Detection-lowering change (HIGH -> LOW), justification: the IBR200 / IBR600 factory
+        // names belong to Cradlepoint's fixed-site line (see VEHICLE_GRADE_ROUTER_SSID_PATTERNS:
+        // the in-vehicle line is IBR900 and up), the routers of shops, kiosks and signage. Read
+        // on a Pixel 9 Pro XL, 2026-12-18: "IBR600C-a79" on a Cradlepoint MAC, heard twice in
+        // one scan pass at -86 dBm from a moving car, stored as "Possible Surveillance Van,
+        // HIGH 85" because the name and the vendor MAC supported each other, which they do on
+        // every such router. Anything that shows it is in a vehicle still raises it as before:
+        // seen moving with the user, heard at places far apart, or arriving next to a
+        // stationary user and staying.
+        if (isFixedSiteRouterSsid(ssid) && !mobile && !recurring && !arrived) {
+            factors += "Factory name of a fixed-site router model (shops, kiosks, signage) and not seen moving"
+            return VanVerdict(corroborated = false, threatScore = FLEET_OUI_ONLY_SCORE, factors = factors)
         }
         if (strong || fleetOui || mobile || recurring || arrived) {
             // A bland name that merely arrived and stayed is MEDIUM: a neighbour's car does
