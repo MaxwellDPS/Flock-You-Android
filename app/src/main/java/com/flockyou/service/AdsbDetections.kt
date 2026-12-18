@@ -60,8 +60,21 @@ internal object AircraftDetectionState {
         leRegistry?.let { return it }
         return synchronized(this) {
             leRegistry ?: try {
-                context.assets.open(LeAircraftRegistry.ASSET).bufferedReader().use { LeAircraftRegistry.parse(it) }
-                    .also { Log.i(AIRCRAFT_TAG, "Law-enforcement aircraft list: ${it.size} aircraft (${it.info.sourceText})") }
+                val faa = context.assets.open(LeAircraftRegistry.ASSET).bufferedReader().use { LeAircraftRegistry.parse(it) }
+                // The community part is optional: without it the FAA part still works
+                val community = try {
+                    context.assets.open(LeAircraftRegistry.COMMUNITY_ASSET).bufferedReader().use { LeAircraftRegistry.parse(it) }
+                } catch (e: Exception) {
+                    Log.w(AIRCRAFT_TAG, "Community law-enforcement aircraft list could not be read: ${e.message}")
+                    LeAircraftRegistry.EMPTY
+                }
+                faa.plus(community).also {
+                    Log.i(
+                        AIRCRAFT_TAG,
+                        "Law-enforcement aircraft list: ${it.lawEnforcementSize} law-enforcement of ${it.size} aircraft " +
+                            "(${it.info.sourceText}; ${it.communityInfo?.sourceText ?: "no community list"})"
+                    )
+                }
             } catch (e: Exception) {
                 Log.e(AIRCRAFT_TAG, "Law-enforcement aircraft list could not be read; not used", e)
                 LeAircraftRegistry.EMPTY

@@ -160,3 +160,102 @@ class BuildTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TierTest(unittest.TestCase):
+    """SAME_ADDRESS and GOVERNMENT entries, and the community list's checks."""
+
+    @staticmethod
+    def row(n, type_registrant, name, hex_code, street="", zip_code="", other1="", type_aircraft="6"):
+        fields = [n, "1", "1234567", "", "", type_registrant, name, street, "", "", "", zip_code, "", "",
+                  "US", "", "", "", type_aircraft, "1", "V", "", "", "", other1, "", "", "", "", "",
+                  "", "", "", hex_code, ""]
+        return ",".join(fields)
+
+    def zip_with(self, tmp, rows):
+        path = os.path.join(tmp, "ReleasableAircraft.zip")
+        with zipfile.ZipFile(path, "w") as zf:
+            zf.writestr("MASTER.txt", BuildTest.MASTER_HEADER + "\r\n" + "\r\n".join(rows) + "\r\n")
+            zf.writestr("ACFTREF.txt", "CODE,MFR,MODEL,\r\n1234567,AIRBUS,AS350B3,\r\n")
+        return path
+
+    def test_government_aircraft_at_a_police_address(self):
+        rows = [
+            self.row("883SD", "5", "CITY OF SAN DIEGO", "AC2A8E", "4141 KEARNY VILLA RD", "92123-1234", "POLICE AIR SUPPORT UNIT"),
+            self.row("881SD", "5", "CITY OF SAN DIEGO", "AC2320", "4141 Kearny Villa Rd.", "92123"),
+            # Same address, a fire unit: only a government aircraft
+            self.row("281SD", "5", "CITY OF SAN DIEGO FIRE RESCUE", "A2D346", "4141 KEARNY VILLA RD", "92123"),
+            # Another address
+            self.row("12", "5", "STATE OF OHIO DEPARTMENT OF TRANSPORTATION", "A00012", "2829 W DUBLIN GRANVILLE RD", "43235"),
+            # A company at the police address (an airport tenant) is not taken
+            self.row("13", "3", "HANGAR TENANT INC", "A00013", "4141 KEARNY VILLA RD", "92123"),
+            # A post-office box says nothing
+            self.row("14", "5", "COUNTY SHERIFFS OFFICE", "A00014", "PO BOX 1", "10001"),
+            self.row("15", "5", "COUNTY ROAD DEPARTMENT", "A00015", "P.O. BOX 1", "10001"),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            entries, counts = le.build(self.zip_with(tmp, rows))
+        rules = {e["n_number"]: e["rule"] for e in entries}
+        self.assertEqual("POLICE", rules["N883SD"])
+        self.assertEqual(le.SAME_ADDRESS, rules["N881SD"])
+        self.assertEqual(le.GOVERNMENT_RULE, rules["N281SD"])
+        self.assertEqual(le.GOVERNMENT_RULE, rules["N12"])
+        self.assertNotIn("N13", rules)
+        self.assertEqual("SHERIFF", rules["N14"])
+        self.assertEqual(le.GOVERNMENT_RULE, rules["N15"])
+        self.assertEqual(1, counts[le.SAME_ADDRESS])
+
+    def test_misspellings_added_from_the_2026_12_16_file(self):
+        for name in ("ORANGE COUNTY SERIFFS OFFICE", "GEORGIA DEPARTMENT OF PUBLIC SAFTEY",
+                     "TENNESSEE DEPT OF SAFTEY & HOMELAND SECURITY", "ALABAMA LAW ENFOREMENT AGENCY"):
+            self.assertIsNotNone(le.classify(name, [], GOV), name)
+
+    def test_community_rows(self):
+        import le_aircraft_community as community
+        header = "$ICAO,$Registration,$Operator,$Type,$ICAO Type,#CMPG,$Tag 1,$#Tag 2,$#Tag 3,Category,$#Link"
+        lines = [
+            # Police abroad: kept as listed
+            "3C0001,D-HVBA,German Federal Police,Eurocopter EC135,EC35,Pol,Police Squad,Bundespolizei,Copper Chopper,Police Forces,",
+            # US police, still a government registrant: kept, type from the FAA file
+            "A00013,N13,Houston Police Department,MD 500E,H500,Pol,Police Squad,The Cops,Copper Chopper,Police Forces,",
+            # US police, sold to a company since: dropped
+            "A00016,N206NY,New York Police Dept,Bell 206,B06,Pol,Police Squad,The Cops,Copper Chopper,Police Forces,",
+            # US police, deregistered: dropped
+            "A00017,N707SD,San Diego Police Dept,AS350,AS50,Pol,Police Squad,The Cops,Copper Chopper,Police Forces,",
+            # Front company, still registered to it: kept
+            "A00018,N18,Obr Leasing (DOJ),Cessna 182,C182,Gov,Spy,Watching,You,Oxcart,",
+            # Front company row whose registration moved on: dropped
+            "A00019,N19,Kqm Aviation (DOJ),Cessna 182,C182,Gov,Spy,Watching,You,Oxcart,",
+            # Military and an airline are not taken
+            "AE0001,00-0001,Department of Homeland Security,UH-60,H60,Mil,a,b,c,USAF,",
+            "A00020,N20,Air Wisconsin,CRJ-200,CRJ2,Civ,a,b,c,Papers Please,",
+            # A parish council
+            "A00021,N21,Calcasieu Parish Police Jury,Bell 206,B06,Pol,a,b,c,Police Forces,",
+        ]
+        faa_rows = [
+            self.row("13", "5", "CITY OF HOUSTON", "A00013"),
+            self.row("206NY", "7", "HORNET INTERNATIONAL LLC", "A00016"),
+            self.row("18", "3", "OBR LEASING INC", "A00018", type_aircraft="4"),
+            self.row("19", "3", "SOMEONE ELSE AVIATION INC", "A00019"),
+            self.row("21", "5", "CALCASIEU PARISH POLICE JURY", "A00021"),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            csv_path = os.path.join(tmp, "plane-alert-db.csv")
+            with open(csv_path, "w", encoding="utf-8") as f:
+                f.write(header + "\n" + "\n".join(lines) + "\n")
+            entries, counts, dropped = community.build(csv_path, self.zip_with(tmp, faa_rows))
+            out = os.path.join(tmp, "community.csv")
+            community.write_asset(entries, out, "0" * 64, "2026-12-17")
+            with open(out, encoding="utf-8") as f:
+                text = f.read()
+        by_icao = {e["icao"]: e for e in entries}
+        self.assertEqual({"3C0001", "A00013", "A00018"}, set(by_icao))
+        self.assertEqual(community.POLICE, by_icao["A00013"]["rule"])
+        self.assertEqual("Rotorcraft", by_icao["A00013"]["aircraft_type"])
+        self.assertEqual("Rotorcraft", by_icao["3C0001"]["aircraft_type"])
+        self.assertEqual(community.FEDERAL, by_icao["A00018"]["rule"])
+        self.assertEqual("Fixed wing single engine", by_icao["A00018"]["aircraft_type"])
+        self.assertEqual(1, dropped["deregistered"])
+        self.assertEqual(2, dropped["registered to someone else now"])
+        self.assertIn("# license: Open Database License (ODbL) 1.0", text)
+        self.assertTrue(all(len(line.split(",")) == 6 for line in text.splitlines() if not line.startswith("#")))

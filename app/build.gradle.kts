@@ -727,6 +727,12 @@ tasks.register("updateLeAircraftDatabase") {
     val tmpDir = file("${layout.buildDirectory.get()}/tmp/le-aircraft")
     val zipFile = File(tmpDir, "ReleasableAircraft.zip")
     val tmpAsset = File(tmpDir, "le_aircraft.csv")
+    // Second source: plane-alert-db (Open Database License), see scripts/le_aircraft_community.py
+    val communityUrl = "https://raw.githubusercontent.com/sdr-enthusiasts/plane-alert-db/main/plane-alert-db.csv"
+    val communityScript = file("${rootDir}/scripts/le_aircraft_community.py")
+    val communityAssetFile = file("src/main/assets/le_aircraft_community.csv")
+    val communityCsv = File(tmpDir, "plane-alert-db.csv")
+    val tmpCommunityAsset = File(tmpDir, "le_aircraft_community.csv")
     // The December 2026 file is about 70 MB; this floor only rejects error pages and truncation
     val minBytes = 20_000_000L
 
@@ -761,8 +767,32 @@ tasks.register("updateLeAircraftDatabase") {
             process.inputStream.bufferedReader().forEachLine { println(it) }
             if (process.waitFor() != 0) throw GradleException("le_aircraft.py failed (exit ${process.exitValue()})")
 
+            // The community part (plane-alert-db, ODbL): checked against the FAA file just downloaded
+            println("Downloading plane-alert-db from $communityUrl ...")
+            val communityConnection = uri(communityUrl).toURL().openConnection() as javax.net.ssl.HttpsURLConnection
+            communityConnection.setRequestProperty("User-Agent", "dataset-download/1.0")
+            communityConnection.connectTimeout = 30000
+            communityConnection.readTimeout = 120000
+            try {
+                if (communityConnection.responseCode != 200) throw GradleException("plane-alert-db: HTTP ${communityConnection.responseCode}")
+                communityConnection.inputStream.use { input -> communityCsv.outputStream().use { input.copyTo(it) } }
+            } finally {
+                communityConnection.disconnect()
+            }
+            if (communityCsv.length() < 500_000L) throw GradleException("plane-alert-db download too small (${communityCsv.length()} bytes)")
+            val communityProcess = ProcessBuilder(
+                "python3", "-I", communityScript.absolutePath,
+                "--csv", communityCsv.absolutePath, "--faa-zip", zipFile.absolutePath, "--out", tmpCommunityAsset.absolutePath
+            ).redirectErrorStream(true).start()
+            communityProcess.inputStream.bufferedReader().forEachLine { println(it) }
+            if (communityProcess.waitFor() != 0) {
+                throw GradleException("le_aircraft_community.py failed (exit ${communityProcess.exitValue()})")
+            }
+
             tmpAsset.copyTo(assetFile, overwrite = true)
-            println("Updated ${assetFile.path} (${assetFile.length() / 1024} KB). Review the counts above and commit it.")
+            tmpCommunityAsset.copyTo(communityAssetFile, overwrite = true)
+            println("Updated ${assetFile.path} (${assetFile.length() / 1024} KB) and ${communityAssetFile.path} " +
+                "(${communityAssetFile.length() / 1024} KB). Review the counts above and commit them.")
         } catch (e: Exception) {
             throw GradleException(
                 "Law-enforcement aircraft update failed (${e.message}); existing ${assetFile.path} left unchanged", e
@@ -770,6 +800,8 @@ tasks.register("updateLeAircraftDatabase") {
         } finally {
             zipFile.delete()
             tmpAsset.delete()
+            communityCsv.delete()
+            tmpCommunityAsset.delete()
         }
     }
 }

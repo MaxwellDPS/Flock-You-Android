@@ -179,7 +179,14 @@ object AdsbText {
 
     /** One sentence for a screen reader: callsign or address, state, altitude, speed, position age. */
     fun spoken(aircraft: LiveAircraft, extraS: Long = 0L): String = buildString {
-        append(if (aircraft.callsign != null) "Aircraft ${aircraft.callsign}" else "Aircraft address ${aircraft.icaoHex}")
+        // "Helicopter N881SD", "Small plane ...": the map symbol in words; "Aircraft" when it sent no type
+        val kind = when (AircraftShape.of(aircraft.category, aircraft.leAircraftType)) {
+            AircraftShape.HELICOPTER -> "Helicopter"
+            AircraftShape.SMALL_PLANE -> "Small plane"
+            AircraftShape.AIRLINER -> "Large aircraft"
+            AircraftShape.UNKNOWN -> "Aircraft"
+        }
+        append(if (aircraft.callsign != null) "$kind ${aircraft.callsign}" else "$kind address ${aircraft.icaoHex}")
         append(", ")
         append(
             when (aircraft.onGround) { true -> "on the ground"; false -> "in the air"; null -> "no position sent" }

@@ -1,0 +1,1300 @@
+# Police and federal law-enforcement aircraft from plane-alert-db (community data).
+# source: https://raw.githubusercontent.com/sdr-enthusiasts/plane-alert-db/main/plane-alert-db.csv
+# project: https://github.com/sdr-enthusiasts/plane-alert-db
+# downloaded: 2026-12-17
+# sha256: c77f5757f71b1c6421539d8c2885858da70c732078c5cf494dcfaf0a72e9049e
+# entries: 1289
+# license: Open Database License (ODbL) 1.0, https://opendatacommons.org/licenses/odbl/1-0/
+# attribution: (C) 2022-2024 SDR-Enthusiasts, Ramon F. Kolb (kx1t) and contributors
+# This file is a database derived from plane-alert-db and is offered under the same ODbL.
+# generator: scripts/le_aircraft_community.py (what is kept and dropped is listed there)
+icao,registration,operator,make_model,aircraft_type,rule
+0081A9,ZS-APS,South African Police Service,Pilatus PC-12 47,,COMMUNITY_POLICE
+0093F5,ZS-HNW,South African Police Service,MBB Bo 105,Rotorcraft,COMMUNITY_POLICE
+0093F6,ZS-HNX,South African Police Service,MBB Bo 105,Rotorcraft,COMMUNITY_POLICE
+0093F7,ZS-HNY,South African Police Service,MBB Bo 105,Rotorcraft,COMMUNITY_POLICE
+0093F8,ZS-HNZ,South African Police Service,MBB Bo 105,Rotorcraft,COMMUNITY_POLICE
+00944D,ZS-HRG,South African Police Service,MBB Bo 105,Rotorcraft,COMMUNITY_POLICE
+00944F,ZS-HRI,South African Police Service,MBB Bo 105,Rotorcraft,COMMUNITY_POLICE
+009466,ZS-HSF,South African Police Service,MBB Bo 105,Rotorcraft,COMMUNITY_POLICE
+009467,ZS-HSG,South African Police Service,MBB Bo 105,Rotorcraft,COMMUNITY_POLICE
+0094AC,ZS-HUX,South African Police Service,MBB Bo 105,Rotorcraft,COMMUNITY_POLICE
+0094AE,ZS-HUZ,South African Police Service,MBB Bo 105,Rotorcraft,COMMUNITY_POLICE
+00A1AE,ZS-MSZ,South African Police Service,Pilatus PC-6,,COMMUNITY_POLICE
+00A346,ZS-NIR,South African Police Service,Pilatus PC-6,,COMMUNITY_POLICE
+00A347,ZS-NIS,South African Police Service,Pilatus PC-6,,COMMUNITY_POLICE
+00A348,ZS-NIT,South African Police Service,Pilatus PC-6,,COMMUNITY_POLICE
+00A349,ZS-NIU,South African Police Service,Pilatus PC-6,,COMMUNITY_POLICE
+00A34A,ZS-NIV,South African Police Service,Pilatus PC-6,,COMMUNITY_POLICE
+00A34B,ZS-NIW,South African Police Service,Pilatus PC-6,,COMMUNITY_POLICE
+00A34C,ZS-NIX,South African Police Service,Pilatus PC-6,,COMMUNITY_POLICE
+00A635,ZS-OLO,South African Police Service,Pilatus PC-6,,COMMUNITY_POLICE
+00AD0F,ZS-RBA,South African Police Service,MBB Bo 105,Rotorcraft,COMMUNITY_POLICE
+00AD10,ZS-RBB,South African Police Service,MBB Bo 105,Rotorcraft,COMMUNITY_POLICE
+00AD4A,ZS-RDH,South African Police Service,Eurocopter AS350 Squirrel,Rotorcraft,COMMUNITY_POLICE
+00AD4C,ZS-RDJ,South African Police Service,Eurocopter AS350 Squirrel,Rotorcraft,COMMUNITY_POLICE
+00AD7E,ZS-RFH,South African Police Service,MD 369,Rotorcraft,COMMUNITY_POLICE
+00AD7F,ZS-RFI,South African Police Service,MD 369,Rotorcraft,COMMUNITY_POLICE
+00ADA4,ZS-RGT,South African Police Service,Eurocopter AS350 Squirrel,Rotorcraft,COMMUNITY_POLICE
+00ADC7,ZS-RIC,South African Police Service,Robinson R44,Rotorcraft,COMMUNITY_POLICE
+00ADCD,ZS-RII,South African Police Service,Robinson R44,Rotorcraft,COMMUNITY_POLICE
+00ADFD,ZS-RKE,South African Police Service,Robinson R44,Rotorcraft,COMMUNITY_POLICE
+00AE00,ZS-RKH,South African Police Service,Robinson R44,Rotorcraft,COMMUNITY_POLICE
+00AE06,ZS-RKN,South African Police Service,Robinson R44,Rotorcraft,COMMUNITY_POLICE
+00AE16,ZS-RLD,South African Police Service,Robinson R44,Rotorcraft,COMMUNITY_POLICE
+00AE58,ZS-RNR,South African Police Service,Eurocopter AS350 Squirrel,Rotorcraft,COMMUNITY_POLICE
+00AE7B,ZS-RPA,South African Police Service,Eurocopter AS350 Squirrel,Rotorcraft,COMMUNITY_POLICE
+00AE7C,ZS-RPB,South African Police Service,Eurocopter AS350 Squirrel,Rotorcraft,COMMUNITY_POLICE
+00AE7E,ZS-RPD,South African Police Service,Eurocopter AS350 Squirrel,Rotorcraft,COMMUNITY_POLICE
+00AE85,ZS-RPK,South African Police Service,Eurocopter AS350 Squirrel,Rotorcraft,COMMUNITY_POLICE
+00AE86,ZS-RPL,South African Police Service,Eurocopter AS350 Squirrel,Rotorcraft,COMMUNITY_POLICE
+00AE8C,ZS-RPR,South African Police Service,Eurocopter AS350 Squirrel,Rotorcraft,COMMUNITY_POLICE
+00AF48,ZS-RWX,South African Police Service,Eurocopter AS350 Squirrel,Rotorcraft,COMMUNITY_POLICE
+00AF8C,ZS-RZN,South African Police Service,Eurocopter AS350 Squirrel,Rotorcraft,COMMUNITY_POLICE
+00AF8E,ZS-RZP,South African Police Service,Eurocopter AS350 Squirrel,Rotorcraft,COMMUNITY_POLICE
+00AF91,ZS-RZS,South African Police Service,Eurocopter AS350 Squirrel,Rotorcraft,COMMUNITY_POLICE
+00AF94,ZS-RZV,South African Police Service,Eurocopter AS350 Squirrel,Rotorcraft,COMMUNITY_POLICE
+00AFA8,ZS-SAP,South African Police Service,Cessna Citation Sovereign,,COMMUNITY_POLICE
+03005B,BPS-11,Botswana Police Service,Enstrom 480B,Rotorcraft,COMMUNITY_POLICE
+03005C,BPS-12,Botswana Police Service,Enstrom 480B,Rotorcraft,COMMUNITY_POLICE
+03005D,BPS-14,Botswana Police Service,Enstrom 480B,Rotorcraft,COMMUNITY_POLICE
+04C071,5Y-POL,Kenya Police Air Wing,Cessna 208 Caravan,,COMMUNITY_POLICE
+04C072,5Y-GSU,Kenya Police Air Wing,Cessna 208 Caravan,,COMMUNITY_POLICE
+04C0D6,5Y-RDU,Kenya Police Air Wing,Bell 407,Rotorcraft,COMMUNITY_POLICE
+0640F8,5N-HAR,Nigerian Police Force,Cessna Citation XLS,,COMMUNITY_POLICE
+0641CC,5N-RRS,Nigerian Police Air Wing,AS350 Squirrel,Rotorcraft,COMMUNITY_POLICE
+068097,5X-PEF,Ugandan Police,Piaggio P-180 Avanti EVO,,COMMUNITY_POLICE
+07C04C,ST-PRK,Sudanese Police Air Wing,Antonov An-72,,COMMUNITY_POLICE
+0AC028,PNC-0259,Colombian National Police,DHC-8-311,,COMMUNITY_POLICE
+0AC164,PNC-0204,Colombian National Police,B350 Super King Air,,COMMUNITY_POLICE
+0AC378,PNC-0930,Colombian National Police,Bell 407GX,Rotorcraft,COMMUNITY_POLICE
+0AC37C,PNC-0612,Colombian National Police,Sikorsky UH-60A Black Hawk,,COMMUNITY_POLICE
+0AC37D,PNC-0613,Colombian National Police,Sikorsky UH-60A Black Hawk,,COMMUNITY_POLICE
+0AC37E,PNC-0614,Colombian National Police,Sikorsky UH-60A Black Hawk,,COMMUNITY_POLICE
+0AC37F,PNC-0615,Colombian National Police,Sikorsky UH-60A Black Hawk,,COMMUNITY_POLICE
+0AC392,PNC-0616,Colombian National Police,Sikorsky UH-60A Black Hawk,,COMMUNITY_POLICE
+0AC393,PNC-0617,Colombian National Police,Sikorsky UH-60A Black Hawk,,COMMUNITY_POLICE
+0AC394,PNC-0618,Colombian National Police,Sikorsky UH-60A Black Hawk,,COMMUNITY_POLICE
+0AC3A9,PNC-0245,Colombian National Police,ATR 42-300,,COMMUNITY_POLICE
+0AC3D4,PNC-0242,Colombian National Police,ATR 42-320,,COMMUNITY_POLICE
+0AC3DC,PNC-0244,Colombian National Police,ATR 42-300,,COMMUNITY_POLICE
+0AC3DD,PNC-0243,Colombian National Police,ATR 42-300,,COMMUNITY_POLICE
+0AC3E1,PNC-0201,Colombian National Police,DHC-6 Twin Otter 310,,COMMUNITY_POLICE
+0AC3E2,PNC-0202,Colombian National Police,DHC-6 Twin Otter 300,,COMMUNITY_POLICE
+0AC917,PNC-0602,Colombian National Police,Sikorsky UH-60L Black Hawk,,COMMUNITY_POLICE
+0AC919,PNC-0604,Colombian National Police,Sikorsky UH-60L Black Hawk,,COMMUNITY_POLICE
+0AC92A,PNC-0708,Colombian National Police,Bell UH-1H Iroquois,Rotorcraft,COMMUNITY_POLICE
+0AC92F,PNC-0717,Colombian National Police,Bell UH-1H Iroquois,Rotorcraft,COMMUNITY_POLICE
+0AC931,PNC-0719,Colombian National Police,Bell UH-1H Iroquois,Rotorcraft,COMMUNITY_POLICE
+0AC935,PNC-0723,Colombian National Police,Bell UH-1H Iroquois,Rotorcraft,COMMUNITY_POLICE
+0AC939,PNC-0732,Colombian National Police,Bell UH-1H Iroquois,Rotorcraft,COMMUNITY_POLICE
+0AC93E,PNC-0738,Colombian National Police,Bell UH-1H Iroquois,Rotorcraft,COMMUNITY_POLICE
+0AC941,PNC-0741,Colombian National Police,Bell UH-1H Iroquois,Rotorcraft,COMMUNITY_POLICE
+0AC947,PNC-0216,Colombian National Police,Cessna 208 Caravan,,COMMUNITY_POLICE
+0AC94A,PNC-3018,Colombian National Police,Cessna 208 Caravan,,COMMUNITY_POLICE
+0AC94B,PNC-3019,Colombian National Police,Cessna 208 Caravan,,COMMUNITY_POLICE
+0AC96F,PNC-0926,Colombian National Police,Bell 407,Rotorcraft,COMMUNITY_POLICE
+0AC972,PNC-0929,Colombian National Police,Bell 407,Rotorcraft,COMMUNITY_POLICE
+0AE037,MSP003,Costa Rica Police,Piper PA-31 Navajo C,,COMMUNITY_POLICE
+0AE038,MSP004,Costa Rica Police,Cessna U206G Stationair,,COMMUNITY_POLICE
+0AE039,MSP005,Costa Rica Police,Cessna U206G Stationair,,COMMUNITY_POLICE
+0AE03A,MSP006,Costa Rica Police,Cessna U206G Stationair,,COMMUNITY_POLICE
+0AE03B,MSP007,Costa Rica Police,MD 600N,,COMMUNITY_POLICE
+0AE03C,MSP008,Costa Rica Police,MD 600N,,COMMUNITY_POLICE
+0AE040,MSP020,Costa Rica Police,C90 King Air,,COMMUNITY_POLICE
+0AE045,MSP019,Costa Rica Police,Piper PA-31 Navajo C,,COMMUNITY_POLICE
+0AE056,MSP002,Costa Rica Police,B200GT Super King Air,,COMMUNITY_POLICE
+0AE090,MSP024,Costa Rica Police,Textron Aviation 208 B EX,,COMMUNITY_POLICE
+0D00D0,XC-PFT,Mexican Federal Police,Grumman GII,,COMMUNITY_POLICE
+0D07FD,XC-PFM,Mexican Federal Police,Gulfstream G350,,COMMUNITY_POLICE
+0D0BEF,XC-PFL,Mexican Federal Police,Eurocopter AS350 Squirrel,Rotorcraft,COMMUNITY_POLICE
+0D0BF1,XC-APF,Mexican Federal Police,Eurocopter EC120B Colibri,Rotorcraft,COMMUNITY_POLICE
+0D0BF2,XC-BPF,Mexican Federal Police,Eurocopter EC120B Colibri,Rotorcraft,COMMUNITY_POLICE
+0D0BF4,XC-DPF,Mexican Federal Police,Eurocopter EC120B Colibri,Rotorcraft,COMMUNITY_POLICE
+0D0BF5,XC-EPF,Mexican Federal Police,Eurocopter EC120B Colibri,Rotorcraft,COMMUNITY_POLICE
+0D0BF6,XC-PFU,Mexican Federal Police,Bell 206B Jet Ranger,Rotorcraft,COMMUNITY_POLICE
+0D0F1E,XA-VGF,Quintana Roo State Police,Bell 429 GlobalRanger,Rotorcraft,COMMUNITY_POLICE
+144FEF,RF-20463,Yakutiya Police,Mil Mi-8,Rotorcraft,COMMUNITY_POLICE
+144FF0,RF-20464,Crimea Police,Mil Mi-8,Rotorcraft,COMMUNITY_POLICE
+144FF1,RF-20465,Crimea Police,Mil Mi-8,Rotorcraft,COMMUNITY_POLICE
+144FF2,RF-20466,Crimea Police,Mil Mi-8,Rotorcraft,COMMUNITY_POLICE
+144FF3,RF-20467,Crimea Police,Mil Mi-8,Rotorcraft,COMMUNITY_POLICE
+144FF4,RF-20468,Crimea Police,Mil Mi-8,Rotorcraft,COMMUNITY_POLICE
+14520C,RF-21004,Krasnodar Police,Kamov Ka-226,Rotorcraft,COMMUNITY_POLICE
+14520D,RF-21005,Volgograd Police,Kamov Ka-226,Rotorcraft,COMMUNITY_POLICE
+14520E,RF-21006,St Petersburg Police,Kamov Ka-226,Rotorcraft,COMMUNITY_POLICE
+14520F,RF-21007,Voronezh Police,Kamov Ka-226,Rotorcraft,COMMUNITY_POLICE
+145211,RF-21009,Bashkortostan Police,Kamov Ka-226,Rotorcraft,COMMUNITY_POLICE
+145213,RF-21011,St Petersburg Police,Kamov Ka-226,Rotorcraft,COMMUNITY_POLICE
+145214,RF-21012,Krasnodar Police,Kamov Ka-226,Rotorcraft,COMMUNITY_POLICE
+145216,RF-21014,Tatarstan Police,Kamov Ka-226,Rotorcraft,COMMUNITY_POLICE
+14521D,RF-21021,Tatarstan Police,Kazan Helicopters Ansat-K,Rotorcraft,COMMUNITY_POLICE
+145774,RA-22388,Sakhalin Police,Mil Mi-8,Rotorcraft,COMMUNITY_POLICE
+14711E,RF-28958,Novosibirsk Police,Mil Mi-8,Rotorcraft,COMMUNITY_POLICE
+14711F,RF-28959,Sakha Police,Mil Mi-8,Rotorcraft,COMMUNITY_POLICE
+147120,RF-28960,Novosibirsk Police,Mil Mi-8,Rotorcraft,COMMUNITY_POLICE
+147122,RF-28962,Kemerovo Police,Mil Mi-8,Rotorcraft,COMMUNITY_POLICE
+147123,RF-28963,Omsk Police,Mil Mi-8,Rotorcraft,COMMUNITY_POLICE
+147124,RF-28964,Sakha Police,Mil Mi-8,Rotorcraft,COMMUNITY_POLICE
+147125,RF-28965,Samara Police,Mil Mi-8,Rotorcraft,COMMUNITY_POLICE
+147126,RF-28966,Kamchatka Police,Mil Mi-8,Rotorcraft,COMMUNITY_POLICE
+147127,RF-28967,Kemerovo Police,Mil Mi-8,Rotorcraft,COMMUNITY_POLICE
+14712B,RF-28971,Tatarstan Police,Mil Mi-8,Rotorcraft,COMMUNITY_POLICE
+14712C,RF-28972,Tatarstan Police,Mil Mi-8,Rotorcraft,COMMUNITY_POLICE
+147132,RF-28978,St Petersburg Police,Mil Mi-8,Rotorcraft,COMMUNITY_POLICE
+147133,RF-28979,Krasnoyarsk Police,Mil Mi-8,Rotorcraft,COMMUNITY_POLICE
+147134,RF-28980,Altai Police,Mil Mi-8,Rotorcraft,COMMUNITY_POLICE
+147135,RF-28981,Moscow Police,Mil Mi-8,Rotorcraft,COMMUNITY_POLICE
+147136,RF-28982,Kamchatka Police,Mil Mi-8,Rotorcraft,COMMUNITY_POLICE
+147138,RF-28984,Krasnodar Police,Mil Mi-8,Rotorcraft,COMMUNITY_POLICE
+147139,RF-28985,Krasnodar Police,Mil Mi-8,Rotorcraft,COMMUNITY_POLICE
+14713A,RF-28986,Sakhalin Police,Mil Mi-8,Rotorcraft,COMMUNITY_POLICE
+14713B,RF-28987,Dagestan Police,Mil Mi-8,Rotorcraft,COMMUNITY_POLICE
+14713C,RF-28988,Dagestan Police,Mil Mi-8,Rotorcraft,COMMUNITY_POLICE
+14713E,RF-28990,Russian Police,Mil Mi-8,Rotorcraft,COMMUNITY_POLICE
+147152,RF-29010,Moscow Police,Eurocopter AS355 Twin Squirrel,Rotorcraft,COMMUNITY_POLICE
+15623F,RF-90687,Russian Police,Mil Mi-8,Rotorcraft,COMMUNITY_POLICE
+320002,MM62247,Polizia di Stato,Piaggio P-180 Avanti,,COMMUNITY_POLICE
+320006,MM62275,Italian Carabinieri,Piaggio P-180 Avanti II,,COMMUNITY_POLICE
+320007,MM62285,Italian Carabinieri,Piaggio P-180 Avanti II,,COMMUNITY_POLICE
+32000D,MM81814,Polizia di Stato,AgustaWestland AW.139,Rotorcraft,COMMUNITY_POLICE
+32000E,MM81815,Polizia di Stato,AgustaWestland AW.139,Rotorcraft,COMMUNITY_POLICE
+32000F,MM81817,Polizia di Stato,AgustaWestland AW.139,Rotorcraft,COMMUNITY_POLICE
+320010,MM81818,Polizia di Stato,AgustaWestland AW.139,Rotorcraft,COMMUNITY_POLICE
+320011,MM81819,Polizia di Stato,AgustaWestland AW.139,Rotorcraft,COMMUNITY_POLICE
+320014,MM81837,Polizia di Stato,AgustaWestland AW.139,Rotorcraft,COMMUNITY_POLICE
+320015,MM81838,Polizia di Stato,AgustaWestland AW.139,Rotorcraft,COMMUNITY_POLICE
+320016,MM81839,Polizia di Stato,AgustaWestland AW.139,Rotorcraft,COMMUNITY_POLICE
+33FD94,MM62304,Italian Carabinieri,Piaggio P-180 Avanti,,COMMUNITY_POLICE
+33FF75,MM62246,Italian Carabinieri,Piaggio P-180 Avanti,,COMMUNITY_POLICE
+342485,EC-KAP,Spanish National Police,Eurocopter EC135 P2,Rotorcraft,COMMUNITY_POLICE
+342486,EC-KAQ,Spanish National Police,Eurocopter EC135 P2,Rotorcraft,COMMUNITY_POLICE
+342598,EC-KOA,Spanish National Police,Eurocopter EC135 P2,Rotorcraft,COMMUNITY_POLICE
+3425C5,EC-KOB,Spanish National Police,Eurocopter EC135 P2,Rotorcraft,COMMUNITY_POLICE
+343114,EC-KVY,Spanish National Police,Eurocopter EC135 P2,Rotorcraft,COMMUNITY_POLICE
+3431DA,EC-KXE,Spanish National Police,Eurocopter EC135 P2,Rotorcraft,COMMUNITY_POLICE
+343491,EC-LJZ,Spanish National Police,Eurocopter EC135 P2,Rotorcraft,COMMUNITY_POLICE
+343492,EC-LKA,Spanish National Police,Eurocopter EC135 P2,Rotorcraft,COMMUNITY_POLICE
+3435CE,EC-LOR,Spanish National Police,Eurocopter EC135 P2,Rotorcraft,COMMUNITY_POLICE
+3435CF,EC-LOS,Spanish National Police,Eurocopter EC135 P2,Rotorcraft,COMMUNITY_POLICE
+344188,EC-LTT,Spanish National Police,Eurocopter EC135 P2,Rotorcraft,COMMUNITY_POLICE
+3442C5,EC-LTU,Spanish National Police,Eurocopter EC135 P2,Rotorcraft,COMMUNITY_POLICE
+34508C,EC-MGL,Spanish National Police,Eurocopter EC135,Rotorcraft,COMMUNITY_POLICE
+34508F,EC-MGM,Spanish National Police,Eurocopter EC135,Rotorcraft,COMMUNITY_POLICE
+3AAC00,9008,Gendarmerie (French Police),Eurocopter EC145 C-2,Rotorcraft,COMMUNITY_POLICE
+3AAC02,9018,Gendarmerie (French Police),Eurocopter EC145 C-2,Rotorcraft,COMMUNITY_POLICE
+3AAC03,9019,Gendarmerie (French Police),Eurocopter EC145 C-2,Rotorcraft,COMMUNITY_POLICE
+3AAC04,9025,Gendarmerie (French Police),Eurocopter EC145 C-2,Rotorcraft,COMMUNITY_POLICE
+3AAC05,9035,Gendarmerie (French Police),Eurocopter EC145 C-2,Rotorcraft,COMMUNITY_POLICE
+3AAC06,F-MJBG,Gendarmerie (French Police),Eurocopter EC145,Rotorcraft,COMMUNITY_POLICE
+3AAC07,9037,Gendarmerie (French Police),Eurocopter EC145 C-2,Rotorcraft,COMMUNITY_POLICE
+3AAC08,9173,Gendarmerie (French Police),Eurocopter EC145 C-2,Rotorcraft,COMMUNITY_POLICE
+3AAC09,9169,Gendarmerie (French Police),Eurocopter EC145 C-2,Rotorcraft,COMMUNITY_POLICE
+3AAC0A,F-MJBK,Gendarmerie (French Police),Eurocopter EC145,Rotorcraft,COMMUNITY_POLICE
+3AAC0B,9140,Gendarmerie (French Police),Eurocopter EC145 C-2,Rotorcraft,COMMUNITY_POLICE
+3AAC0C,9127,Gendarmerie (French Police),Eurocopter EC145 C-2,Rotorcraft,COMMUNITY_POLICE
+3AAC0E,9113,Gendarmerie (French Police),Eurocopter EC145 C-2,Rotorcraft,COMMUNITY_POLICE
+3AAC0F,727,Gendarmerie (French Police),Eurocopter EC135 T2,Rotorcraft,COMMUNITY_POLICE
+3AAC10,F-MJDC,Gendarmerie (French Police),Eurocopter EC135,Rotorcraft,COMMUNITY_POLICE
+3AAC11,F-MJDB,Gendarmerie (French Police),Eurocopter EC135,Rotorcraft,COMMUNITY_POLICE
+3AAC12,642,Gendarmerie (French Police),Eurocopter EC135 T2,Rotorcraft,COMMUNITY_POLICE
+3AAC13,867,Gendarmerie (French Police),Eurocopter EC135 T2,Rotorcraft,COMMUNITY_POLICE
+3AAC14,857,Gendarmerie (French Police),Eurocopter EC135 T2,Rotorcraft,COMMUNITY_POLICE
+3AAC15,806,Gendarmerie (French Police),Eurocopter EC135 T2,Rotorcraft,COMMUNITY_POLICE
+3AAC16,797,Gendarmerie (French Police),Eurocopter EC135 T2,Rotorcraft,COMMUNITY_POLICE
+3AAC17,787,Gendarmerie (French Police),Eurocopter EC135 T2,Rotorcraft,COMMUNITY_POLICE
+3AAC18,772,Gendarmerie (French Police),Eurocopter EC135 T2,Rotorcraft,COMMUNITY_POLICE
+3AAC19,757,Gendarmerie (French Police),Eurocopter EC135 T2,Rotorcraft,COMMUNITY_POLICE
+3AAC1A,747,Gendarmerie (French Police),Eurocopter EC135 T2,Rotorcraft,COMMUNITY_POLICE
+3AAC1B,1055,Gendarmerie (French Police),Eurocopter EC135 T2,Rotorcraft,COMMUNITY_POLICE
+3AAC1C,1058,Gendarmerie (French Police),Eurocopter EC135 T2,Rotorcraft,COMMUNITY_POLICE
+3AAC1D,1086,Gendarmerie (French Police),Eurocopter EC135 T2,Rotorcraft,COMMUNITY_POLICE
+3AAC1E,2044,Gendarmerie (French Police),Eurocopter AS350 Squirrel,Rotorcraft,COMMUNITY_POLICE
+3AAC20,F-MXXX,Gendarmerie (French Police),Eurocopter AS350 Squirrel,Rotorcraft,COMMUNITY_POLICE
+3AAC24,1952,Gendarmerie (French Police),Eurocopter AS350 Squirrel,Rotorcraft,COMMUNITY_POLICE
+3AAC25,2057,Gendarmerie (French Police),Eurocopter AS350 Squirrel,Rotorcraft,COMMUNITY_POLICE
+3AAC28,2045,Gendarmerie (French Police),Eurocopter AS350 Squirrel,Rotorcraft,COMMUNITY_POLICE
+3AAC2A,F-MJCU,Gendarmerie (French Police),Eurocopter AS350 Squirrel,Rotorcraft,COMMUNITY_POLICE
+3AAC38,F-MJBU,Gendarmerie (French Police),Eurocopter EC145,Rotorcraft,COMMUNITY_POLICE
+3DA0DC,D-GHEA,Polizei Hessen,Vulcanair P.68 Observer 2,,COMMUNITY_POLICE
+3DD45E,D-HARE,Bundespolizei,Eurocopter EC120B Colibri,Rotorcraft,COMMUNITY_POLICE
+3DD4F4,D-HAWY,Bundespolizei,MBB Bo 105,Rotorcraft,COMMUNITY_POLICE
+3DD542,D-HAZY,Bundespolizei,MBB Bo 105,Rotorcraft,COMMUNITY_POLICE
+3DD576,D-HBBY,Bundespolizei,Eurocopter EC135 P2,Rotorcraft,COMMUNITY_POLICE
+3DD577,D-HBBZ,Bundespolizei,Eurocopter EC135 P2,Rotorcraft,COMMUNITY_POLICE
+3DD6CA,D-HBPA,Bundespolizei,Eurocopter EC135 P2,Rotorcraft,COMMUNITY_POLICE
+3DD6CB,D-HBPB,Police of Bayern,Eurocopter EC135 P2,Rotorcraft,COMMUNITY_POLICE
+3DD6CC,D-HBPC,Bundespolizei,Eurocopter EC135 P2,Rotorcraft,COMMUNITY_POLICE
+3DD6CD,D-HBPD,Police of Bayern,Eurocopter EC135 P2,Rotorcraft,COMMUNITY_POLICE
+3DD6CE,D-HBPE,Bundespolizei,Eurocopter EC135 P2,Rotorcraft,COMMUNITY_POLICE
+3DD6CF,D-HBPF,Police of Bayern,Eurocopter EC135 P2,Rotorcraft,COMMUNITY_POLICE
+3DD6D0,D-HBPG,Police of Bayern,Eurocopter EC135 P2,Rotorcraft,COMMUNITY_POLICE
+3DD6D1,D-HBPH,Police of Bayern,Eurocopter EC135 P2,Rotorcraft,COMMUNITY_POLICE
+3DD720,D-HBSI,Bundespolizei,MBB Bo 105,Rotorcraft,COMMUNITY_POLICE
+3DD787,D-HBWH,Bundespolizei,MBB Bo 105,Rotorcraft,COMMUNITY_POLICE
+3DD794,D-HBWU,Bundespolizei,Eurocopter EC145,Rotorcraft,COMMUNITY_POLICE
+3DD795,D-HBWV,Bundespolizei,Eurocopter EC145,Rotorcraft,COMMUNITY_POLICE
+3DD796,D-HBWW,Bundespolizei,Eurocopter EC145,Rotorcraft,COMMUNITY_POLICE
+3DD797,D-HBWX,Police Baden-Wuerttemburg,Eurocopter EC145,Rotorcraft,COMMUNITY_POLICE
+3DD798,D-HBWY,Police Baden-Wuerttemburg,Eurocopter EC145,Rotorcraft,COMMUNITY_POLICE
+3DD799,D-HBWZ,Bundespolizei,Eurocopter EC145,Rotorcraft,COMMUNITY_POLICE
+3DD7B5,D-HBYB,Bundespolizei,Eurocopter EC135 P1,Rotorcraft,COMMUNITY_POLICE
+3DD7B7,D-HBYD,Bundespolizei,Eurocopter EC135 P1,Rotorcraft,COMMUNITY_POLICE
+3DDDCC,D-HEGA,Bundespolizei,Eurocopter AS332 Super Puma,Rotorcraft,COMMUNITY_POLICE
+3DDDCE,D-HEGC,Bundespolizei,Eurocopter AS332 Super Puma,Rotorcraft,COMMUNITY_POLICE
+3DDDCF,D-HEGD,Bundespolizei,Eurocopter AS332 Super Puma,Rotorcraft,COMMUNITY_POLICE
+3DDDD0,D-HEGE,Bundespolizei,Eurocopter AS332 Super Puma,Rotorcraft,COMMUNITY_POLICE
+3DDDD1,D-HEGF,Bundespolizei,Eurocopter AS332 Super Puma,Rotorcraft,COMMUNITY_POLICE
+3DDDD2,D-HEGG,Bundespolizei,Eurocopter AS332 Super Puma,Rotorcraft,COMMUNITY_POLICE
+3DDDD3,D-HEGH,Bundespolizei,Eurocopter AS332 Super Puma,Rotorcraft,COMMUNITY_POLICE
+3DDDD4,D-HEGI,Bundespolizei,Eurocopter AS332 Super Puma,Rotorcraft,COMMUNITY_POLICE
+3DDDD6,D-HEGK,Bundespolizei,Eurocopter AS332 Super Puma,Rotorcraft,COMMUNITY_POLICE
+3DDDD7,D-HEGL,Bundespolizei,Eurocopter AS332 Super Puma,Rotorcraft,COMMUNITY_POLICE
+3DDDD8,D-HEGM,Bundespolizei,Eurocopter AS332 Super Puma,Rotorcraft,COMMUNITY_POLICE
+3DDDDA,D-HEGO,Bundespolizei,Eurocopter AS332 Super Puma,Rotorcraft,COMMUNITY_POLICE
+3DDDDB,D-HEGP,Bundespolizei,Eurocopter AS332 Super Puma,Rotorcraft,COMMUNITY_POLICE
+3DDDDC,D-HEGQ,Bundespolizei,Eurocopter AS332 Super Puma,Rotorcraft,COMMUNITY_POLICE
+3DDDDD,D-HEGR,Bundespolizei,Eurocopter AS332 Super Puma,Rotorcraft,COMMUNITY_POLICE
+3DDDDE,D-HEGS,Bundespolizei,Eurocopter AS332 Super Puma,Rotorcraft,COMMUNITY_POLICE
+3DDDDF,D-HEGT,Bundespolizei,Eurocopter AS332 Super Puma,Rotorcraft,COMMUNITY_POLICE
+3DDDE0,D-HEGU,Bundespolizei,Eurocopter AS332 Super Puma,Rotorcraft,COMMUNITY_POLICE
+3DDDE2,D-HEGW,Bundespolizei,Eurocopter AS332 Super Puma,Rotorcraft,COMMUNITY_POLICE
+3DDDE3,D-HEGX,Bundespolizei,Eurocopter AS332 Super Puma,Rotorcraft,COMMUNITY_POLICE
+3DDDE4,D-HEGY,Bundespolizei,Eurocopter AS332 Super Puma,Rotorcraft,COMMUNITY_POLICE
+3DDDE5,D-HEGZ,Bundespolizei,Eurocopter AS332 Super Puma,Rotorcraft,COMMUNITY_POLICE
+3DE584,D-HHEA,Bundespolizei,Eurocopter EC145 C-2,Rotorcraft,COMMUNITY_POLICE
+3DE585,D-HHEB,Polizei Hessen,Eurocopter EC145,Rotorcraft,COMMUNITY_POLICE
+3DE586,D-HHEC,Bundespolizei,Eurocopter EC145 C-2,Rotorcraft,COMMUNITY_POLICE
+3DF17F,D-HLRZ,Bundespolizei,Eurocopter EC155 B,Rotorcraft,COMMUNITY_POLICE
+3DF19A,D-HLTA,Bundespolizei,Eurocopter EC155 B,Rotorcraft,COMMUNITY_POLICE
+3DF19C,D-HLTC,Bundespolizei,Eurocopter EC155 B,Rotorcraft,COMMUNITY_POLICE
+3DF19D,D-HLTD,Bundespolizei,Eurocopter EC155 B,Rotorcraft,COMMUNITY_POLICE
+3DF19E,D-HLTE,Bundespolizei,Eurocopter EC155 B,Rotorcraft,COMMUNITY_POLICE
+3DF19F,D-HLTF,Bundespolizei,Eurocopter EC155 B,Rotorcraft,COMMUNITY_POLICE
+3DF1A0,D-HLTG,Bundespolizei,Eurocopter EC155,Rotorcraft,COMMUNITY_POLICE
+3DF1A1,D-HLTH,Bundespolizei,Eurocopter EC155 B,Rotorcraft,COMMUNITY_POLICE
+3DF1A2,D-HLTI,Bundespolizei,Eurocopter EC155 B,Rotorcraft,COMMUNITY_POLICE
+3DF1A3,D-HLTJ,Bundespolizei,Eurocopter EC155 B,Rotorcraft,COMMUNITY_POLICE
+3DF1A4,D-HLTK,Bundespolizei,Eurocopter EC155 B,Rotorcraft,COMMUNITY_POLICE
+3DF1A5,D-HLTL,Bundespolizei,Eurocopter EC155 B,Rotorcraft,COMMUNITY_POLICE
+3DF1A7,D-HLTN,Bundespolizei,Eurocopter EC155 B1,Rotorcraft,COMMUNITY_POLICE
+3DF1A8,D-HLTO,Bundespolizei,Eurocopter EC155,Rotorcraft,COMMUNITY_POLICE
+3DF1A9,D-HLTP,Bundespolizei,Eurocopter EC155 B1,Rotorcraft,COMMUNITY_POLICE
+3DF1AA,D-HLTQ,Bundespolizei,Eurocopter EC155,Rotorcraft,COMMUNITY_POLICE
+3DF1AB,D-HLTR,Bundespolizei,Eurocopter EC155 B1,Rotorcraft,COMMUNITY_POLICE
+3DF1AC,D-HLTS,Bundespolizei,Eurocopter EC155 B1,Rotorcraft,COMMUNITY_POLICE
+3DF1AD,D-HLTT,Bundespolizei,Eurocopter EC155 B1,Rotorcraft,COMMUNITY_POLICE
+3DF3B7,D-HMNV,Bundespolizei,Eurocopter AS332 Super Puma,Rotorcraft,COMMUNITY_POLICE
+3DF472,D-HMVA,Bundespolizei,Eurocopter EC135 P2,Rotorcraft,COMMUNITY_POLICE
+3DF481,D-HMVP,Bundespolizei,Eurocopter EC135 P1,Rotorcraft,COMMUNITY_POLICE
+3DF73E,D-HNWO,Bundespolizei,MBB-Kawasaki BK 117,Rotorcraft,COMMUNITY_POLICE
+3DF741,D-HNWR,Bundespolizei,Eurocopter EC145,Rotorcraft,COMMUNITY_POLICE
+3DF742,D-HNWS,Bundespolizei,Eurocopter EC145,Rotorcraft,COMMUNITY_POLICE
+3DF743,D-HNWT,Bundespolizei,Eurocopter EC145,Rotorcraft,COMMUNITY_POLICE
+3DF744,D-HNWU,Bundespolizei,Eurocopter EC145,Rotorcraft,COMMUNITY_POLICE
+3DF745,D-HNWV,Bundespolizei,Eurocopter EC145,Rotorcraft,COMMUNITY_POLICE
+3DF746,D-HNWW,Bundespolizei,MBB-Kawasaki BK 117 D-2,Rotorcraft,COMMUNITY_POLICE
+3DF8EE,D-HONE,Bundespolizei,Eurocopter EC135 P2,Rotorcraft,COMMUNITY_POLICE
+3DFB8E,D-HPNA,Bundespolizei,MD 900 Explorer,,COMMUNITY_POLICE
+3DFB90,D-HPNC,Bundespolizei,MD 900 Explorer,,COMMUNITY_POLICE
+3DFB92,D-HPNE,Bundespolizei,Eurocopter EC135,Rotorcraft,COMMUNITY_POLICE
+3DFB93,D-HPNF,Bundespolizei,Eurocopter EC135,Rotorcraft,COMMUNITY_POLICE
+3E010A,D-HRPA,Polizei Rheinland-Pfalz,Eurocopter EC135,Rotorcraft,COMMUNITY_POLICE
+3E010B,D-HRPB,Bundespolizei,Eurocopter EC135 P2,Rotorcraft,COMMUNITY_POLICE
+3E0228,D-HSAA,Bundespolizei,MBB-Kawasaki BK 117 D-2,Rotorcraft,COMMUNITY_POLICE
+3E0229,D-HSAB,Bundespolizei,Eurocopter EC145,Rotorcraft,COMMUNITY_POLICE
+3E023A,D-HSAS,Bundespolizei,MBB-Kawasaki BK 117,Rotorcraft,COMMUNITY_POLICE
+3E023B,D-HSAT,Bundespolizei,MBB-Kawasaki BK 117,Rotorcraft,COMMUNITY_POLICE
+3E02DF,D-HSHB,Bundespolizei,Eurocopter EC120B Colibri,Rotorcraft,COMMUNITY_POLICE
+3E02E0,D-HSHC,Bundespolizei,Eurocopter EC120B Colibri,Rotorcraft,COMMUNITY_POLICE
+3E02E1,D-HSHD,Bundespolizei,Eurocopter EC120B Colibri,Rotorcraft,COMMUNITY_POLICE
+3E02E2,D-HSHE,Bundespolizei,Eurocopter EC120B Colibri,Rotorcraft,COMMUNITY_POLICE
+3E02E3,D-HSHF,Bundespolizei,Eurocopter EC120B Colibri,Rotorcraft,COMMUNITY_POLICE
+3E02E4,D-HSHG,Bundespolizei,Eurocopter EC120B Colibri,Rotorcraft,COMMUNITY_POLICE
+3E02E6,D-HSHI,Bundespolizei,Eurocopter EC120B Colibri,Rotorcraft,COMMUNITY_POLICE
+3E02E8,D-HSHK,Bundespolizei,Eurocopter EC120B Colibri,Rotorcraft,COMMUNITY_POLICE
+3E02F0,D-HSHS,Bundespolizei,Eurocopter EC120B Colibri,Rotorcraft,COMMUNITY_POLICE
+3E037C,D-HSNC,Bundespolizei,Eurocopter EC135 T2,Rotorcraft,COMMUNITY_POLICE
+3E037D,D-HSND,Bundespolizei,Eurocopter EC135 T2,Rotorcraft,COMMUNITY_POLICE
+3E037E,D-HSNE,Bundespolizei,Eurocopter EC135 T2,Rotorcraft,COMMUNITY_POLICE
+3E0583,D-HTHB,Bundespolizei,MBB Bo 105,Rotorcraft,COMMUNITY_POLICE
+3E0584,D-HTHC,Bundespolizei,Eurocopter EC145 C-2,Rotorcraft,COMMUNITY_POLICE
+3E0585,D-HTHD,Bundespolizei,Eurocopter EC145 C-2,Rotorcraft,COMMUNITY_POLICE
+3E0716,D-HTWO,Bundespolizei,Eurocopter EC135 P2,Rotorcraft,COMMUNITY_POLICE
+3E0A2E,D-HVBA,Bundespolizei,Eurocopter EC135 T1,Rotorcraft,COMMUNITY_POLICE
+3E0A30,D-HVBC,Bundespolizei,Eurocopter EC135 T1,Rotorcraft,COMMUNITY_POLICE
+3E0A31,D-HVBD,Bundespolizei,Eurocopter EC135 T1,Rotorcraft,COMMUNITY_POLICE
+3E0A32,D-HVBE,Bundespolizei,Eurocopter EC135 T1,Rotorcraft,COMMUNITY_POLICE
+3E0A33,D-HVBF,Bundespolizei,Eurocopter EC135 T1,Rotorcraft,COMMUNITY_POLICE
+3E0A34,D-HVBG,Bundespolizei,Eurocopter EC135 T1,Rotorcraft,COMMUNITY_POLICE
+3E0A35,D-HVBH,Bundespolizei,Eurocopter EC135 T1,Rotorcraft,COMMUNITY_POLICE
+3E0A36,D-HVBI,Bundespolizei,Eurocopter EC135 T1,Rotorcraft,COMMUNITY_POLICE
+3E0A37,D-HVBJ,Bundespolizei,Eurocopter EC135 T1,Rotorcraft,COMMUNITY_POLICE
+3E0A38,D-HVBK,Bundespolizei,Eurocopter EC135,Rotorcraft,COMMUNITY_POLICE
+3E0A39,D-HVBL,Bundespolizei,Eurocopter EC135 T2,Rotorcraft,COMMUNITY_POLICE
+3E0A3A,D-HVBM,Bundespolizei,Eurocopter EC135 T2,Rotorcraft,COMMUNITY_POLICE
+3E0A3B,D-HVBN,Bundespolizei,Eurocopter EC135,Rotorcraft,COMMUNITY_POLICE
+3E0A3C,D-HVBO,Bundespolizei,Eurocopter EC135 T2+,Rotorcraft,COMMUNITY_POLICE
+3E0A3D,D-HVBP,Bundespolizei,Eurocopter EC135,Rotorcraft,COMMUNITY_POLICE
+3E0A3E,D-HVBQ,Bundespolizei,Eurocopter EC135,Rotorcraft,COMMUNITY_POLICE
+3E0A3F,D-HVBR,Bundespolizei,Eurocopter EC135 T2,Rotorcraft,COMMUNITY_POLICE
+3E0A40,D-HVBS,Bundespolizei,Eurocopter EC135 T2,Rotorcraft,COMMUNITY_POLICE
+3E0A41,D-HVBT,Bundespolizei,Eurocopter EC135 T2,Rotorcraft,COMMUNITY_POLICE
+3E0A42,D-HVBU,Bundespolizei,Eurocopter EC135 P2,Rotorcraft,COMMUNITY_POLICE
+3E0A43,D-HVBV,Bundespolizei,Eurocopter EC135 T2,Rotorcraft,COMMUNITY_POLICE
+3E0A44,D-HVBW,Bundespolizei,Eurocopter EC135 T2+,Rotorcraft,COMMUNITY_POLICE
+3E0A45,D-HVBX,Bundespolizei,Eurocopter EC135 T2,Rotorcraft,COMMUNITY_POLICE
+3E0A46,D-HVBY,Bundespolizei,Eurocopter EC135,Rotorcraft,COMMUNITY_POLICE
+3E1678,D-HZSA,Bundespolizei,Eurocopter EC135 T2+,Rotorcraft,COMMUNITY_POLICE
+3E1679,D-HZSB,Bundespolizei,Eurocopter EC135 T2+,Rotorcraft,COMMUNITY_POLICE
+3E167B,D-HZSD,Bundespolizei,Eurocopter EC135 T2+,Rotorcraft,COMMUNITY_POLICE
+3E167C,D-HZSE,Bundespolizei,Eurocopter EC135 T2+,Rotorcraft,COMMUNITY_POLICE
+3E167D,D-HZSF,Bundespolizei,Eurocopter EC135 T2+,Rotorcraft,COMMUNITY_POLICE
+3E167E,D-HZSG,Bundespolizei,Eurocopter EC135 T2+,Rotorcraft,COMMUNITY_POLICE
+3E167F,D-HZSH,Bundespolizei,Eurocopter EC135 T2+,Rotorcraft,COMMUNITY_POLICE
+3E1680,D-HZSI,Bundespolizei,Eurocopter EC135 T2+,Rotorcraft,COMMUNITY_POLICE
+3E1681,D-HZSJ,Bundespolizei,Eurocopter EC135 T2+,Rotorcraft,COMMUNITY_POLICE
+3E1682,D-HZSK,Bundespolizei,Eurocopter EC135 T2+,Rotorcraft,COMMUNITY_POLICE
+3E1683,D-HZSL,Bundespolizei,Eurocopter EC135 T2+,Rotorcraft,COMMUNITY_POLICE
+3E1685,D-HZSN,Bundespolizei,Eurocopter EC135 T2+,Rotorcraft,COMMUNITY_POLICE
+3E1686,D-HZSO,Bundespolizei,Eurocopter EC135 T2+,Rotorcraft,COMMUNITY_POLICE
+3E1687,D-HZSP,Bundespolizei,Eurocopter EC135 T2+,Rotorcraft,COMMUNITY_POLICE
+3E1688,D-HZSQ,Bundespolizei,Eurocopter EC135 T3,Rotorcraft,COMMUNITY_POLICE
+3E1689,D-HZSR,Bundespolizei,Eurocopter EC135 T3,Rotorcraft,COMMUNITY_POLICE
+3E168A,D-HZSS,Bundespolizei,Eurocopter EC135 T3,Rotorcraft,COMMUNITY_POLICE
+3FF382,D-MBIE,Colombian National Police,Magni Gyro M-24 Orion,,COMMUNITY_POLICE
+400994,G-BSWR,Police Service of Northern Ireland,BN Defender BN-2T-4S,,COMMUNITY_POLICE
+400A64,G-POLJ,National Police Air Service,Eurocopter EC135,,COMMUNITY_POLICE
+400B92,G-PSNI,Police Service of Northern Ireland,Eurocopter EC135 T2,Rotorcraft,COMMUNITY_POLICE
+400F28,G-MPSA,National Police Air Service,Eurocopter EC145,,COMMUNITY_POLICE
+400F29,G-MPSB,National Police Air Service,Eurocopter EC145,,COMMUNITY_POLICE
+400F2A,G-MPSC,National Police Air Service,Eurocopter EC145,,COMMUNITY_POLICE
+4010AC,G-EMID,National Police Air Service,Eurocopter EC135,,COMMUNITY_POLICE
+401255,G-POLF,National Police Air Service,Eurocopter EC135,,COMMUNITY_POLICE
+4012C5,G-PSHU,Police Scotland,Eurocopter EC135 T2,Rotorcraft,COMMUNITY_POLICE
+404714,G-POLH,National Police Air Service,Eurocopter EC135,,COMMUNITY_POLICE
+404715,G-POLC,National Police Air Service,Eurocopter EC135,,COMMUNITY_POLICE
+40472C,G-POLU,National Police Air Service,Eurocopter EC135,,COMMUNITY_POLICE
+40481E,G-POLG,National Police Air Service,Eurocopter EC135,,COMMUNITY_POLICE
+40499A,G-POLB,National Police Air Service,Eurocopter EC135,,COMMUNITY_POLICE
+404A2E,G-POLD,National Police Air Service,Eurocopter EC135,,COMMUNITY_POLICE
+405F1D,G-SUFK,National Police Air Service,Eurocopter EC135,,COMMUNITY_POLICE
+406100,G-DCPB,National Police Air Service,Eurocopter EC145,,COMMUNITY_POLICE
+406176,G-HEOI,National Police Air Service,Eurocopter EC135,,COMMUNITY_POLICE
+4061E4,G-CPAO,National Police Air Service,Eurocopter EC135,,COMMUNITY_POLICE
+406207,G-PSNO,Police Service of Northern Ireland,Eurocopter EC145 C-2,Rotorcraft,COMMUNITY_POLICE
+4062D2,G-POLA,National Police Air Service,Eurocopter EC135,,COMMUNITY_POLICE
+4062D8,G-TVHB,National Police Air Service,Eurocopter EC135,,COMMUNITY_POLICE
+406343,G-NWOI,National Police Air Service,Eurocopter EC135,,COMMUNITY_POLICE
+40639D,G-CPAS,National Police Air Service,Eurocopter EC135,,COMMUNITY_POLICE
+4064BD,G-CGTC,Police Service of Northern Ireland,BN Defender BN-2T-4S,,COMMUNITY_POLICE
+4066D2,G-PSNR,Police Service of Northern Ireland,Eurocopter EC145 C-2,Rotorcraft,COMMUNITY_POLICE
+407083,G-POLS,Police Scotland,Eurocopter EC135,Rotorcraft,COMMUNITY_POLICE
+4077FB,G-POLX,National Police Air Service,Vulcanair P.68R,,COMMUNITY_POLICE
+4077FC,G-POLZ,National Police Air Service,Vulcanair P.68R,,COMMUNITY_POLICE
+4078A3,G-POLV,National Police Air Service,Vulcanair P.68R,,COMMUNITY_POLICE
+4078A4,G-POLW,National Police Air Service,Vulcanair P.68R,,COMMUNITY_POLICE
+4247DB,VP-CAO,Royal Cayman Islands Police Service,Eurocopter EC145,Rotorcraft,COMMUNITY_POLICE
+440027,OE-BXH,Austrian Police,Eurocopter AS350 Squirrel,Rotorcraft,COMMUNITY_POLICE
+4400E2,OE-BXT,Austrian Police,Bell 206B Jet Ranger,Rotorcraft,COMMUNITY_POLICE
+440327,OE-BXG,Austrian Police,Eurocopter EC135 P2,Rotorcraft,COMMUNITY_POLICE
+440328,OE-BXY,Austrian Police,Eurocopter EC135 P2,Rotorcraft,COMMUNITY_POLICE
+440329,OE-BXZ,Austrian Police,Eurocopter EC135 P2,Rotorcraft,COMMUNITY_POLICE
+44041D,OE-BXB,Austrian Police,Eurocopter EC135 P2,Rotorcraft,COMMUNITY_POLICE
+44041E,OE-BXC,Austrian Police,Eurocopter EC135 P2,Rotorcraft,COMMUNITY_POLICE
+4404AC,OE-BXQ,Austrian Police,Eurocopter EC135,Rotorcraft,COMMUNITY_POLICE
+4404AF,OE-BXR,Austrian Police,Eurocopter EC135,Rotorcraft,COMMUNITY_POLICE
+4404B2,OE-BXS,Austrian Police,Eurocopter EC135,Rotorcraft,COMMUNITY_POLICE
+4404B5,OE-BXN,Austrian Police,Eurocopter AS350 Squirrel,Rotorcraft,COMMUNITY_POLICE
+4404B6,OE-BXO,Austrian Police,Eurocopter AS350 Squirrel,Rotorcraft,COMMUNITY_POLICE
+44C1E1,G-01,Belgian Federal Police,Cessna 182 Skylane,,COMMUNITY_POLICE
+44C1E2,G-04,Belgian Federal Police,Cessna 182 Skylane,,COMMUNITY_POLICE
+44C1E3,G-14,Belgian Federal Police,MD 520N,,COMMUNITY_POLICE
+44C1E4,G-15,Belgian Federal Police,MD 520N,,COMMUNITY_POLICE
+44C1E5,G-10,Belgian Federal Police,MD 900 Explorer,,COMMUNITY_POLICE
+44C1E8,G-12,Belgian Federal Police,MD 900 Explorer,,COMMUNITY_POLICE
+44C1E9,G-16,Belgian Federal Police,MD 900 Explorer,,COMMUNITY_POLICE
+44C1EA,G-17,Belgian Federal Police,MD 900 Explorer,,COMMUNITY_POLICE
+46A202,SX-HPB,Bundespolizei,MBB Bo 105,Rotorcraft,COMMUNITY_POLICE
+46A203,SX-HPC,Bundespolizei,MBB Bo 105,Rotorcraft,COMMUNITY_POLICE
+46A204,SX-HPD,Bundespolizei,Eurocopter EC135 T1,Rotorcraft,COMMUNITY_POLICE
+46A205,SX-HPE,Bundespolizei,Eurocopter EC135 T1,Rotorcraft,COMMUNITY_POLICE
+477FC9,R-900,Hungarian Security Police,MD 900 Explorer,,COMMUNITY_POLICE
+477FCB,R-904,Hungarian Security Police,MD 900 Explorer,,COMMUNITY_POLICE
+477FCC,R-901,Hungarian Security Police,MD 900 Explorer,,COMMUNITY_POLICE
+477FCD,R-903,Hungarian Security Police,MD 900 Explorer,,COMMUNITY_POLICE
+477FCF,R-905,Hungarian Security Police,MD 900 Explorer,,COMMUNITY_POLICE
+477FD1,R-907,Hungarian Security Police,MD 900 Explorer,,COMMUNITY_POLICE
+477FD2,R-908,Hungarian Security Police,MD 900 Explorer,,COMMUNITY_POLICE
+477FD3,R-909,Hungarian Security Police,MD 900 Explorer,,COMMUNITY_POLICE
+477FD4,R-910,Hungarian Security Police,MD 900 Explorer,,COMMUNITY_POLICE
+478058,LN-ORC,Oslo Police District,AgustaWestland AW.169,Rotorcraft,COMMUNITY_POLICE
+479B34,LN-ORB,Norwegian Police,AgustaWestland AW.169,Rotorcraft,COMMUNITY_POLICE
+479C1E,LN-ORA,Norwegian Police,AgustaWestland AW.169,Rotorcraft,COMMUNITY_POLICE
+484A91,PH-PXA,KLPD Police Aviation,Eurocopter EC135 P2,Rotorcraft,COMMUNITY_POLICE
+484A92,PH-PXB,KLPD Police Aviation,Eurocopter EC135 P2,Rotorcraft,COMMUNITY_POLICE
+484A93,PH-PXC,KLPD Police Aviation,Eurocopter EC135 P2,Rotorcraft,COMMUNITY_POLICE
+484A94,PH-PXD,KLPD Police Aviation,Eurocopter EC135 P2,Rotorcraft,COMMUNITY_POLICE
+484A95,PH-PXE,KLPD Police Aviation,Eurocopter EC135 P2,Rotorcraft,COMMUNITY_POLICE
+484A96,PH-PXF,KLPD Police Aviation,Eurocopter EC135 P2,Rotorcraft,COMMUNITY_POLICE
+484AC0,PH-PXZ,KLPD Police Aviation,AgustaWestland AW.139,Rotorcraft,COMMUNITY_POLICE
+484AC1,PH-PXY,KLPD Police Aviation,AgustaWestland AW.139,Rotorcraft,COMMUNITY_POLICE
+4850CA,P4-POL,Aruba Police,Bell 206L Long Ranger,Rotorcraft,COMMUNITY_POLICE
+485B2F,PH-PXX,KLPD Police Aviation,AgustaWestland AW.139,Rotorcraft,COMMUNITY_POLICE
+48F3A5,SN-73XP,Polish Police,Sikorsky S-70i Black Hawk,Rotorcraft,COMMUNITY_POLICE
+48F3A6,SN-74XP,Polish Police,Sikorsky S-70i Black Hawk,Rotorcraft,COMMUNITY_POLICE
+48F3A7,SN-80XP,Polish Police,Bell 407GXi,Rotorcraft,COMMUNITY_POLICE
+48F3A8,SN-81XP,Polish Police,Bell 407GXi,Rotorcraft,COMMUNITY_POLICE
+48F3A9,SN-82XP,Polish Police,Bell 407GXi,Rotorcraft,COMMUNITY_POLICE
+48F3AB,SN-83XP,Polish Police,Bell 407GXi,Rotorcraft,COMMUNITY_POLICE
+48F3AC,SN-84XP,Polish Police,Bell 407GXi,Rotorcraft,COMMUNITY_POLICE
+48F3AD,SN-85XP,Polish Police,Bell 407GXi,Rotorcraft,COMMUNITY_POLICE
+48F3AE,SN-86XP,Polish Police,Bell 407GXi,Rotorcraft,COMMUNITY_POLICE
+498B21,OK-BYA,Czech Police,Eurocopter EC135 T2,Rotorcraft,COMMUNITY_POLICE
+498B23,OK-BYC,Czech Police,Eurocopter EC135 T2,Rotorcraft,COMMUNITY_POLICE
+498B24,OK-BYD,Czech Police,Eurocopter EC135 T2,Rotorcraft,COMMUNITY_POLICE
+498B25,OK-BYE,Czech Police,Eurocopter EC135 T2,Rotorcraft,COMMUNITY_POLICE
+498B26,OK-BYF,Czech Police,Eurocopter EC135 T2,Rotorcraft,COMMUNITY_POLICE
+498B27,OK-BYG,Czech Police,Eurocopter EC135 T2,Rotorcraft,COMMUNITY_POLICE
+498B28,OK-BYH,Czech Police,Eurocopter EC135 T2,Rotorcraft,COMMUNITY_POLICE
+498B29,OK-BYI,Czech Police,Eurocopter EC135,Rotorcraft,COMMUNITY_POLICE
+498B2E,OK-BYN,Czech Police,Bell 412,Rotorcraft,COMMUNITY_POLICE
+498B30,OK-BYP,Czech Police,Bell 412,Rotorcraft,COMMUNITY_POLICE
+498B31,OK-BYQ,Czech Police,Bell 412,Rotorcraft,COMMUNITY_POLICE
+498B32,OK-BYR,Czech Police,Bell 412,Rotorcraft,COMMUNITY_POLICE
+498B33,OK-BYS,Czech Police,Bell 412,Rotorcraft,COMMUNITY_POLICE
+498B34,OK-BYT,Czech Police,Bell 412,Rotorcraft,COMMUNITY_POLICE
+4A3602,108,Romanian Police,Aerospatiale Puma SA330 HC2,Rotorcraft,COMMUNITY_POLICE
+4A3614,290,Romanian Police,Eurocopter EC135 P2,Rotorcraft,COMMUNITY_POLICE
+4A3615,297,Romanian Police,Eurocopter EC135 P2,Rotorcraft,COMMUNITY_POLICE
+4AAA0E,SE-JPN,Swedish Police Authority,Bell 429 GlobalRanger,Rotorcraft,COMMUNITY_POLICE
+4AAA0F,SE-JPO,Swedish Police Authority,Bell 429 GlobalRanger,Rotorcraft,COMMUNITY_POLICE
+4AAA12,SE-JPR,Swedish Police Authority,Bell 429 GlobalRanger,Rotorcraft,COMMUNITY_POLICE
+4AAA13,SE-JPS,Swedish Police Authority,Bell 429 GlobalRanger,Rotorcraft,COMMUNITY_POLICE
+4AAA14,SE-JPT,Swedish Police Authority,Bell 429 GlobalRanger,Rotorcraft,COMMUNITY_POLICE
+4AAA15,SE-JPU,Swedish Police Authority,Bell 429 GlobalRanger,Rotorcraft,COMMUNITY_POLICE
+4AAA16,SE-JPV,Swedish Police Authority,Bell 429 GlobalRanger,Rotorcraft,COMMUNITY_POLICE
+4AAA18,SE-JPX,Swedish Police Authority,Bell 429 GlobalRanger,Rotorcraft,COMMUNITY_POLICE
+4AAA19,SE-JPY,Swedish Police Authority,Bell 429 GlobalRanger,Rotorcraft,COMMUNITY_POLICE
+4B801A,TC-J60,Turkish National Police,Baykar Bayraktar TB2,,COMMUNITY_POLICE
+4B82A1,EM-808,Turkish National Police,B350 Super King Air,,COMMUNITY_POLICE
+4B82A3,EM-7092,Turkish Police,Bell 429 GlobalRanger,Rotorcraft,COMMUNITY_POLICE
+4B82A4,EM-7093,Turkish Police,Bell 429 GlobalRanger,Rotorcraft,COMMUNITY_POLICE
+4B82A5,EM-7095,Turkish Police,Bell 429 GlobalRanger,Rotorcraft,COMMUNITY_POLICE
+4B82A6,EM-7100,Turkish Police,Bell 429 GlobalRanger,Rotorcraft,COMMUNITY_POLICE
+4B82A7,EM-7102,Turkish Police,Bell 429 GlobalRanger,Rotorcraft,COMMUNITY_POLICE
+4B82AA,EM-7116,Turkish Police,Bell 429 GlobalRanger,Rotorcraft,COMMUNITY_POLICE
+4B82AB,EM-7119,Turkish Police,Bell 429 GlobalRanger,Rotorcraft,COMMUNITY_POLICE
+4B82AC,EM-1595,Turkish National Police,Sikorsky S-70,Rotorcraft,COMMUNITY_POLICE
+4B82AD,EM-7109,Turkish Police,Bell 429 GlobalRanger,Rotorcraft,COMMUNITY_POLICE
+4B82AE,EM-7117,Turkish Police,Bell 429 GlobalRanger,Rotorcraft,COMMUNITY_POLICE
+4B82AF,EM-001,Turkish National Police,Sikorsky S-92 A,Rotorcraft,COMMUNITY_POLICE
+4B82B0,EM-002,Turkish National Police,Sikorsky S-92 A,Rotorcraft,COMMUNITY_POLICE
+4B82B1,EM-003,Turkish National Police,Sikorsky S-92 A,Rotorcraft,COMMUNITY_POLICE
+4B82BE,EM-7115,Turkish Police,Bell 429 GlobalRanger,Rotorcraft,COMMUNITY_POLICE
+4B82C4,EM-805,Turkish National Police,Cessna Citation XLS,,COMMUNITY_POLICE
+4B82C5,EM-7111,Turkish Police,Bell 429 GlobalRanger,Rotorcraft,COMMUNITY_POLICE
+4B82CC,EM-1593,Turkish National Police,Sikorsky S-70,Rotorcraft,COMMUNITY_POLICE
+4B82D4,OR-3192,Turkish Police,Bell 429 GlobalRanger,Rotorcraft,COMMUNITY_POLICE
+4B832A,TC-J4,Turkish National Police,Baykar Bayraktar TB2,,COMMUNITY_POLICE
+4B832B,TC-J5,Turkish National Police,Baykar Bayraktar TB2,,COMMUNITY_POLICE
+4B832C,TC-J6,Turkish National Police,Baykar Bayraktar TB2,,COMMUNITY_POLICE
+4B832D,TC-J7,Turkish National Police,Baykar Bayraktar TB2,,COMMUNITY_POLICE
+4B832E,TC-J8,Turkish National Police,Baykar Bayraktar TB2,,COMMUNITY_POLICE
+4B832F,TC-J9,Turkish National Police,Baykar Bayraktar TB2,,COMMUNITY_POLICE
+4B8330,TC-J10,Turkish National Police,Baykar Bayraktar TB2,,COMMUNITY_POLICE
+4B8331,TC-J11,Turkish National Police,Baykar Bayraktar TB2,,COMMUNITY_POLICE
+4B8332,TC-J12,Turkish National Police,Baykar Bayraktar TB2,,COMMUNITY_POLICE
+4B8333,TC-J13,Turkish National Police,Baykar Bayraktar TB2,,COMMUNITY_POLICE
+4B8334,TC-J14,Turkish National Police,Baykar Bayraktar TB2,,COMMUNITY_POLICE
+4B8335,TC-J15,Turkish National Police,Baykar Bayraktar TB2,,COMMUNITY_POLICE
+4B8336,TC-J16,Turkish National Police,Baykar Bayraktar TB2,,COMMUNITY_POLICE
+4B8337,TC-J17,Turkish National Police,Baykar Bayraktar TB2,,COMMUNITY_POLICE
+4B8338,TC-J18,Turkish National Police,Baykar Bayraktar TB2,,COMMUNITY_POLICE
+4B8339,TC-J19,Turkish National Police,Baykar Bayraktar TB2,,COMMUNITY_POLICE
+4B833A,TC-J20,Turkish National Police,Baykar Bayraktar TB2,,COMMUNITY_POLICE
+4B833B,TC-J21,Turkish National Police,Baykar Bayraktar TB2,,COMMUNITY_POLICE
+4B833C,TC-J22,Turkish National Police,Baykar Bayraktar TB2,,COMMUNITY_POLICE
+4B833D,TC-J23,Turkish National Police,Baykar Bayraktar TB2,,COMMUNITY_POLICE
+4B833E,TC-J24,Turkish National Police,Baykar Bayraktar TB2,,COMMUNITY_POLICE
+4B833F,TC-J25,Turkish National Police,Baykar Bayraktar TB2,,COMMUNITY_POLICE
+4B8340,TC-J26,Turkish National Police,Baykar Bayraktar TB2,,COMMUNITY_POLICE
+4B8345,TC-J33,Turkish National Police,Baykar Bayraktar TB2,,COMMUNITY_POLICE
+4B8346,TC-J34,Turkish National Police,Baykar Bayraktar TB2,,COMMUNITY_POLICE
+4B8347,TC-J35,Turkish National Police,Baykar Bayraktar TB2,,COMMUNITY_POLICE
+4B8349,TC-J36,Turkish National Police,Baykar Bayraktar TB2,,COMMUNITY_POLICE
+4B834A,TC-J37,Turkish National Police,Baykar Bayraktar TB2,,COMMUNITY_POLICE
+4B834B,TC-J38,Turkish National Police,Baykar Bayraktar TB2,,COMMUNITY_POLICE
+4B8354,TC-J39,Turkish National Police,Baykar Bayraktar TB2,,COMMUNITY_POLICE
+4B8355,TC-J40,Turkish National Police,Baykar Bayraktar TB2,,COMMUNITY_POLICE
+4B8392,TC-J1,Turkish National Police,Baykar Bayraktar TB2,,COMMUNITY_POLICE
+4B8393,TC-J2,Turkish National Police,Baykar Bayraktar TB2,,COMMUNITY_POLICE
+4B8394,TC-J3,Turkish National Police,Baykar Bayraktar TB2,,COMMUNITY_POLICE
+4B8395,TC-J4,Turkish National Police,Baykar Bayraktar TB2,,COMMUNITY_POLICE
+4B8396,TC-J5,Turkish National Police,Baykar Bayraktar TB2,,COMMUNITY_POLICE
+4B8397,TC-J6,Turkish National Police,Baykar Bayraktar TB2,,COMMUNITY_POLICE
+4B8398,TC-J7,Turkish National Police,Baykar Bayraktar TB2,,COMMUNITY_POLICE
+4B8399,TC-J8,Turkish National Police,Baykar Bayraktar TB2,,COMMUNITY_POLICE
+4B839A,TC-J9,Turkish National Police,Baykar Bayraktar TB2,,COMMUNITY_POLICE
+4B839B,TC-J10,Turkish National Police,Baykar Bayraktar TB2,,COMMUNITY_POLICE
+4C1C37,YU-HBX,Serbian Police,Bell 206B Jet Ranger,Rotorcraft,COMMUNITY_POLICE
+4C1C40,YU-HCA,Serbian Police,Bell 212 AH1,Rotorcraft,COMMUNITY_POLICE
+4C1C43,YU-HCD,Serbian Police,Bell 212 AH1,Rotorcraft,COMMUNITY_POLICE
+4C1C44,YU-HCE,Serbian Police,Bell 212 AH1,Rotorcraft,COMMUNITY_POLICE
+4C1C52,YU-HCS,Serbian Police,Aerospatiale Gazelle SA31L,Rotorcraft,COMMUNITY_POLICE
+4C1C59,YU-HCZ,Serbian Police,Bell 206B Jet Ranger,Rotorcraft,COMMUNITY_POLICE
+4C1C80,YU-HEA,Serbian Police,Aerospatiale Gazelle SA31L,Rotorcraft,COMMUNITY_POLICE
+4C1C82,YU-HEC,Serbian Police,Aerospatiale Gazelle SA31L,Rotorcraft,COMMUNITY_POLICE
+4C1CA5,YU-HFF,Serbian Police,Aerospatiale Gazelle SA31L,Rotorcraft,COMMUNITY_POLICE
+4C2044,YU-ICE,Serbian Police,Eurocopter EC145,Rotorcraft,COMMUNITY_POLICE
+4C3083,YU-MED,Serbian Police,Eurocopter EC145,Rotorcraft,COMMUNITY_POLICE
+4C328F,YU-MUP,Serbian Police,Eurocopter EC145,Rotorcraft,COMMUNITY_POLICE
+4C4811,YU-SAR,Serbian Police,Eurocopter EC145,Rotorcraft,COMMUNITY_POLICE
+4CA158,256,Garda Air Support Unit,Eurocopter EC135 T1,Rotorcraft,COMMUNITY_POLICE
+4CA31A,272,Garda Air Support Unit,Eurocopter EC135 T2,Rotorcraft,COMMUNITY_POLICE
+4D03F1,LX-FAB,Luxembourg Police,Eurocopter EC145,Rotorcraft,COMMUNITY_POLICE
+4D03FB,LX-PGA,Luxembourg Police,MD 900 Explorer,,COMMUNITY_POLICE
+501E10,9A-HBA,Croatian Police,Eurocopter EC135 P2,Rotorcraft,COMMUNITY_POLICE
+501E17,9A-HBB,Croatian Police,Eurocopter EC135 P2,Rotorcraft,COMMUNITY_POLICE
+501E36,9A-HRP,Croatian Police,AgustaWestland AW.139,Rotorcraft,COMMUNITY_POLICE
+501E3A,9A-HPH,Croatian Police,AgustaWestland AW.139,Rotorcraft,COMMUNITY_POLICE
+506E66,S5-HPD,Slovene Police,Bell 206B Jet Ranger,Rotorcraft,COMMUNITY_POLICE
+506E70,S5-HPI,Slovene Police,AgustaWestland AW.169,Rotorcraft,COMMUNITY_POLICE
+6413B0,5N-MDA,Nigerian Police Air Wing,Bell 429 GlobalRanger,Rotorcraft,COMMUNITY_POLICE
+70C055,A4O-CV,Royal Oman Police Air Wing,CASA CN-235 100,,COMMUNITY_POLICE
+70C056,A4O-CU,Royal Oman Police Air Wing,CASA CN-235 100,,COMMUNITY_POLICE
+70C059,A4O-CN,Royal Oman Police Air Wing,AgustaWestland AW.109E,,COMMUNITY_POLICE
+70C098,A4O-CA,Royal Oman Police Air Wing,AgustaWestland AW.139,Rotorcraft,COMMUNITY_POLICE
+70C099,A4O-CB,Royal Oman Police Air Wing,AgustaWestland AW.139,Rotorcraft,COMMUNITY_POLICE
+70C09C,A4O-CD,Royal Oman Police Air Wing,AgustaWestland AW.139,Rotorcraft,COMMUNITY_POLICE
+70C0A0,A4O-CF,Royal Oman Police Air Wing,AgustaWestland AW.139,Rotorcraft,COMMUNITY_POLICE
+70C0B2,A4O-CX,Royal Oman Police Air Wing,Embraer EMB-175LR,,COMMUNITY_POLICE
+70C0B5,A4O-CG,Royal Oman Police Air Wing,AgustaWestland AW.139,Rotorcraft,COMMUNITY_POLICE
+70C0B6,A4O-CY,Royal Oman Police Air Wing,Embraer Phenom 300,,COMMUNITY_POLICE
+70C0B8,A4O-CH,Royal Oman Police Air Wing,AgustaWestland AW.139,Rotorcraft,COMMUNITY_POLICE
+70C0BB,A4O-CI,Royal Oman Police Air Wing,AgustaWestland AW.139,Rotorcraft,COMMUNITY_POLICE
+70C0BD,A4O-CJ,Royal Oman Police Air Wing,AgustaWestland AW.139,Rotorcraft,COMMUNITY_POLICE
+70C0BE,A4O-CL,Royal Oman Police Air Wing,AgustaWestland AW.139,Rotorcraft,COMMUNITY_POLICE
+71D902,982,Korea National Police Agency,Mil Mi-17-2,Rotorcraft,COMMUNITY_POLICE
+71D910,965,Korean National Police Agency,KAI KUH-1P Chamsuri,Rotorcraft,COMMUNITY_POLICE
+71D91D,969,Korean National Police Agency,KAI KUH-1P Chamsuri,Rotorcraft,COMMUNITY_POLICE
+738E0F,4X-CXP,Israeli Police,Pilatus PC-12 47E,,COMMUNITY_POLICE
+738E17,4X-BMK,Israeli Police,Eurocopter AS350 Squirrel,Rotorcraft,COMMUNITY_POLICE
+738E18,4X-BML,Israeli Police,Eurocopter AS350 Squirrel,Rotorcraft,COMMUNITY_POLICE
+738E19,4X-BMM,Israeli Police,Eurocopter AS350 Squirrel,Rotorcraft,COMMUNITY_POLICE
+738E1A,4X-BMN,Israeli Police,Eurocopter AS350 Squirrel,Rotorcraft,COMMUNITY_POLICE
+738E1B,4X-BMO,Israeli Police,Eurocopter EC145,Rotorcraft,COMMUNITY_POLICE
+738E1C,4X-BMP,Israeli Police,Eurocopter EC145,Rotorcraft,COMMUNITY_POLICE
+7500DB,9M-PTA,Malaysian Police Air Wing,B350 Super King Air,,COMMUNITY_POLICE
+7500E2,9M-PTB,Malaysian Police Air Wing,B350 Super King Air,,COMMUNITY_POLICE
+7501D7,9M-PTC,Malaysian Police Air Wing,B350 Super King Air,,COMMUNITY_POLICE
+75023D,9M-PHA,Malaysian Police Air Wing,AS355 Twin Squirrel,Rotorcraft,COMMUNITY_POLICE
+75023E,9M-PHB,Malaysian Police Air Wing,AS355 Twin Squirrel,Rotorcraft,COMMUNITY_POLICE
+7502C8,9M-PTD,Malaysian Police Air Wing,B350 Super King Air,,COMMUNITY_POLICE
+7502C9,9M-PTE,Malaysian Police Air Wing,B350 Super King Air,,COMMUNITY_POLICE
+7503FE,9M-PMB,Malaysian Police,AgustaWestland AW.139,Rotorcraft,COMMUNITY_POLICE
+7503FF,9M-PMC,Malaysian Police,AgustaWestland AW.139,Rotorcraft,COMMUNITY_POLICE
+750482,9M-PMA,Malaysian Police,AgustaWestland AW.139,Rotorcraft,COMMUNITY_POLICE
+750490,9M-PMD,Malaysian Police,AgustaWestland AW.139,Rotorcraft,COMMUNITY_POLICE
+7504C7,9M-PMF,Royal Malaysian Police Air Wing,AgustaWestland AW.139,Rotorcraft,COMMUNITY_POLICE
+783605,33005,Ningbo Police,AgustaWestland AW.139,Rotorcraft,COMMUNITY_POLICE
+783606,33006,Zhejiang Police,AgustaWestland AW.139,Rotorcraft,COMMUNITY_POLICE
+7C1563,VH-EID,Australian Federal Police,B350 Super King Air,,COMMUNITY_POLICE
+7C1A9E,VH-FJK,New South Wales Police,Cessna 206H Stationair,,COMMUNITY_POLICE
+7C4CED,VH-PHB,New South Wales Police,Eurocopter AS350 Squirrel,Rotorcraft,COMMUNITY_POLICE
+7C4CF8,VH-PHM,New South Wales Police,Eurocopter EC135 P2,Rotorcraft,COMMUNITY_POLICE
+7C4D02,VH-PHW,New South Wales Police,Bell 429 GlobalRanger,Rotorcraft,COMMUNITY_POLICE
+7C4D05,VH-PHZ,New South Wales Police,Bell 412,,COMMUNITY_POLICE
+7C4D26,VH-PIW,New South Wales Police,Eurocopter AS350 Squirrel,Rotorcraft,COMMUNITY_POLICE
+7C4DF5,VH-PON,New South Wales Police,Eurocopter AS355 Twin Squirrel,Rotorcraft,COMMUNITY_POLICE
+7C4E47,VH-PQX,Queensland Police Service,Cessna 208B-EX Caravan,,COMMUNITY_POLICE
+7C4E49,VH-PQZ,New South Wales Police,Bell 412,,COMMUNITY_POLICE
+7C4E82,VH-PSK,Queensland Police Service,Beechcraft 1900D,,COMMUNITY_POLICE
+7C4E88,VH-PSQ,Queensland Police Service,Cessna 208 Caravan,,COMMUNITY_POLICE
+7C4E8D,VH-PSV,Queensland Police Service,Cessna 208 Caravan,,COMMUNITY_POLICE
+7C4E8F,VH-PSX,Queensland Police Service,BN Islander 2B-20,,COMMUNITY_POLICE
+7C4E90,VH-PSY,Queensland Police Service,Cessna 208 Caravan,,COMMUNITY_POLICE
+7C4EE8,VH-PVE,Victoria Police,B350 Super King Air,,COMMUNITY_POLICE
+7C4EF2,VH-PVO,Victoria Police,AgustaWestland AW.139,Rotorcraft,COMMUNITY_POLICE
+7C4EF4,VH-PVQ,Victoria Police,AgustaWestland AW.139,Rotorcraft,COMMUNITY_POLICE
+7C4EF5,VH-PVR,Victoria Police,AgustaWestland AW.139,Rotorcraft,COMMUNITY_POLICE
+7C6F67,VH-WAH,Western Australia Police Force,MBB-Kawasaki BK 117,Rotorcraft,COMMUNITY_POLICE
+7C7180,VH-WPE,Western Australia Police Force,Pilatus PC-12 47,,COMMUNITY_POLICE
+7C7181,VH-WPF,Western Australia Police Force,Gippsland GA-8 TC-320 Airvan,,COMMUNITY_POLICE
+7C718C,VH-WPQ,Western Australia Police Force,Pilatus PC-12 47E,,COMMUNITY_POLICE
+7C7193,VH-WPX,Western Australia Police Force,Eurocopter AS365 Dauphin,Rotorcraft,COMMUNITY_POLICE
+7C7194,VH-WPY,Western Australia Police Force,Pilatus PC-12 47,,COMMUNITY_POLICE
+7C79F9,VH-YDN,Northern Territory Police,Pilatus PC-12 45,,COMMUNITY_POLICE
+7C79FC,VH-YDQ,Northern Territory Police,Pilatus PC-12 47E,,COMMUNITY_POLICE
+7C79FD,VH-YDR,Northern Territory Police,Pilatus PC-12 47E,,COMMUNITY_POLICE
+800187,KE-3605,Indian Security Police,Embraer Legacy 600,,COMMUNITY_POLICE
+8403A7,JA010K,Wakayama Prefectural Police,Eurocopter EC135,Rotorcraft,COMMUNITY_POLICE
+840585,JA01GP,Japanese National Police Agency,AgustaWestland AW.109E,Rotorcraft,COMMUNITY_POLICE
+84065D,JA01RP,Japanese National Police Agency,AgustaWestland AW.139,Rotorcraft,COMMUNITY_POLICE
+840901,JA02FP,Japanese National Police Agency,Eurocopter EC135 P2,Rotorcraft,COMMUNITY_POLICE
+840961,JA02KP,Japanese National Police Agency,Eurocopter EC135 T2,Rotorcraft,COMMUNITY_POLICE
+840D3D,JA03NP,Japanese National Police Agency,Bell 429 GlobalRanger,Rotorcraft,COMMUNITY_POLICE
+840DFD,JA03WP,Wakayama Prefectural Police,Eurocopter EC135,Rotorcraft,COMMUNITY_POLICE
+841059,JA04HP,Japanese National Police Agency,AgustaWestland AW.139,Rotorcraft,COMMUNITY_POLICE
+845C57,JA10PD,Japanese National Police Agency,Eurocopter EC135 P2,Rotorcraft,COMMUNITY_POLICE
+845D6F,JA110K,Japanese National Police Agency,Eurocopter EC135 T2,Rotorcraft,COMMUNITY_POLICE
+845D71,JA110M,Japanese National Police Agency,Eurocopter EC135 T2,Rotorcraft,COMMUNITY_POLICE
+845D73,JA110P,Japanese National Police Agency,AgustaWestland AW.109E,Rotorcraft,COMMUNITY_POLICE
+845D77,JA110T,Japanese National Police Agency,Eurocopter EC135 T2,Rotorcraft,COMMUNITY_POLICE
+845D7A,JA110W,Japanese National Police Agency,AgustaWestland AW.109E,Rotorcraft,COMMUNITY_POLICE
+845EBD,JA11AP,Japanese National Police Agency,MBB-Kawasaki BK 117,Rotorcraft,COMMUNITY_POLICE
+845FC5,JA11MP,Metropolitan Police Aviation Unit,Eurocopter EC155 B1,Rotorcraft,COMMUNITY_POLICE
+846359,JA12MP,Japanese National Police Agency,AgustaWestland AW.139,Rotorcraft,COMMUNITY_POLICE
+8465CB,JA139M,Japanese National Police Agency,AgustaWestland AW.139,Rotorcraft,COMMUNITY_POLICE
+8466ED,JA13MP,Japanese National Police Agency,AgustaWestland AW.139,Rotorcraft,COMMUNITY_POLICE
+846705,JA13NP,Japanese National Police Agency,AgustaWestland AW.139,Rotorcraft,COMMUNITY_POLICE
+846A81,JA14MP,Japanese National Police Agency,AgustaWestland AW.139,Rotorcraft,COMMUNITY_POLICE
+846DE5,JA15KP,Japanese National Police Agency,AgustaWestland AW.139,Rotorcraft,COMMUNITY_POLICE
+84BAC6,JA220E,Japanese National Police Agency,AgustaWestland AW.139,Rotorcraft,COMMUNITY_POLICE
+8510F6,JA310A,Tokyo Police,Eurocopter EC135 P2,Rotorcraft,COMMUNITY_POLICE
+8516E9,JA32MP,Japanese National Police Agency,Eurocopter EC135 T2,Rotorcraft,COMMUNITY_POLICE
+8521A5,JA35MP,Tokyo Police,AgustaWestland AW.109,Rotorcraft,COMMUNITY_POLICE
+852539,JA36MP,Tokyo Police,AgustaWestland AW.109,Rotorcraft,COMMUNITY_POLICE
+856B17,JA412X,Japanese National Police Agency,Bell 412,Rotorcraft,COMMUNITY_POLICE
+8630D3,JA6651,Japanese National Police Agency,MBB-Kawasaki BK 117,Rotorcraft,COMMUNITY_POLICE
+863775,JA6813,Japanese National Police Agency,MBB-Kawasaki BK 117,Rotorcraft,COMMUNITY_POLICE
+863777,JA6815,Japanese National Police Agency,MBB-Kawasaki BK 117,Rotorcraft,COMMUNITY_POLICE
+863B2A,JA6922,Japanese National Police Agency,AgustaWestland AW.109E,Rotorcraft,COMMUNITY_POLICE
+86D035,JA80GT,Japanese National Police Agency,AgustaWestland AW.109E,Rotorcraft,COMMUNITY_POLICE
+872D2D,JA91CP,Japanese National Police Agency,AgustaWestland AW.139,Rotorcraft,COMMUNITY_POLICE
+873455,JA93CP,Japanese National Police Agency,MBB-Kawasaki BK 117,Rotorcraft,COMMUNITY_POLICE
+884001,27228,Royal Thai Police,Fokker F50,,COMMUNITY_POLICE
+884004,33742,Royal Thai Police,Dassault Falcon 2000S,,COMMUNITY_POLICE
+884005,3401,Royal Thai Police,AgustaWestland AW.189,Rotorcraft,COMMUNITY_POLICE
+884006,3402,Royal Thai Police,AgustaWestland AW.189,Rotorcraft,COMMUNITY_POLICE
+884007,3403,Royal Thai Police,AgustaWestland AW.189,Rotorcraft,COMMUNITY_POLICE
+884008,3404,Royal Thai Police,AgustaWestland AW.189,Rotorcraft,COMMUNITY_POLICE
+88400F,2218,Royal Thai Police,Bell 212,Rotorcraft,COMMUNITY_POLICE
+884015,36964,Royal Thai Police,DHC-6 Twin Otter 400,,COMMUNITY_POLICE
+884017,36980,Royal Thai Police,DHC-6 Twin Otter 400,,COMMUNITY_POLICE
+8880A0,8981,Vietnam National Police,CASA C-212 Aviocar 400,,COMMUNITY_POLICE
+8880B2,8982,Vietnam National Police,CASA C-212 Aviocar 400,,COMMUNITY_POLICE
+8967D7,DU-325,Dubai Police,Bell 212 AH1,Rotorcraft,COMMUNITY_POLICE
+8967DB,DU-201,Dubai Police,AgustaWestland AW.139,Rotorcraft,COMMUNITY_POLICE
+8967DC,DU-202,Dubai Police,AgustaWestland AW.139,Rotorcraft,COMMUNITY_POLICE
+8A07BB,P-8001,Indonesian Police,Beechjet 400XP,,COMMUNITY_POLICE
+8A4501,P-4501,Indonesian Police,CASA C-295 MP-100M,,COMMUNITY_POLICE
+A00137,N1NJ,New Jersey State Police,AgustaWestland AW.139,Rotorcraft,COMMUNITY_POLICE
+A00196,N1SD,Pinellas County Sheriff,Airbus AS-350B2,Rotorcraft,COMMUNITY_POLICE
+A006AF,N100WG,Total Helicopters Unlimited (DOJ),Bell 429 GlobalRanger,Rotorcraft,COMMUNITY_FEDERAL
+A00808,N1007G,Department of Homeland Security,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+A00C4B,N102BR,OTV Leasing (DOJ),Cessna 182T Skylane,Fixed wing single engine,COMMUNITY_FEDERAL
+A022B0,N108CT,Department of Homeland Security,Cessna 206H Stationair,Fixed wing single engine,COMMUNITY_FEDERAL
+A022E9,N108F,Department of Homeland Security,King Air 350CER,Fixed wing multi engine,COMMUNITY_FEDERAL
+A026A2,N109FB,Phoenix Police Dept,AgustaWestland AW.109E,Rotorcraft,COMMUNITY_POLICE
+A026E0,N109HP,Florida Highway Patrol,Cessna 208B Grand Caravan,Fixed wing single engine,COMMUNITY_POLICE
+A02B2D,N11PP,US Department of the Interior,Bell 412 EP,Rotorcraft,COMMUNITY_POLICE
+A02B6E,N11SD,Harris County Sheriff's Office,Cirrus SR-22,Fixed wing single engine,COMMUNITY_POLICE
+A02DC7,N110SD,Pinal County Sheriff's Office,Bell UH-1V Iroquois,Rotorcraft,COMMUNITY_POLICE
+A03F75,N115H,Department of Homeland Security,King Air 350CER,Fixed wing multi engine,COMMUNITY_FEDERAL
+A043A9,N116N,Department of Homeland Security,Beechcraft King Air 350 (B300C),Fixed wing multi engine,COMMUNITY_FEDERAL
+A04B7F,N118SD,Pinal County Sheriff's Office,Bell OH-58 Kiowa,Rotorcraft,COMMUNITY_POLICE
+A052F7,N12SP,New York State Police,Bell 430,Rotorcraft,COMMUNITY_POLICE
+A06006,N123NC,North Carolina Highway Patrol,Bell 206A,Rotorcraft,COMMUNITY_POLICE
+A0644D,N124TX,Texas Department of Public Safety,Eurocopter AS350 Squirrel B2,Rotorcraft,COMMUNITY_POLICE
+A07232,N128J,Department of Homeland Security,Beechcraft Super King Air 350,Fixed wing multi engine,COMMUNITY_FEDERAL
+A07C86,N130PR,Puerto Rico Police Dept,Raytheon Baron G58,Fixed wing multi engine,COMMUNITY_POLICE
+A07DA8,N13006,Department of Homeland Security,Sikorsky UH-60A Black Hawk,Rotorcraft,COMMUNITY_FEDERAL
+A0967B,N137PD,Puerto Rico Police Dept,Bell 407,Rotorcraft,COMMUNITY_POLICE
+A09A32,N138PD,Puerto Rico Police Dept,Bell 407,Rotorcraft,COMMUNITY_POLICE
+A09DE9,N139PD,Puerto Rico Police Dept,Bell 407,Rotorcraft,COMMUNITY_POLICE
+A0AA61,N142CS,US Customs and Border Protection,P-3B AEW Orion,Fixed wing multi engine,COMMUNITY_FEDERAL
+A0AB21,N142LJ,Obr Leasing (DOJ),Cessna 182T Skylane,Fixed wing single engine,COMMUNITY_FEDERAL
+A0ACF4,N1423W,Maricopa County Sheriff,Cessna 206H,Fixed wing single engine,COMMUNITY_POLICE
+A0AE18,N143CS,US Customs and Border Protection,P-3B AEW Orion,Fixed wing multi engine,COMMUNITY_FEDERAL
+A0AE77,N143GM,Nby Productions (DOJ),Cessna T206H Turbo Stationair,Fixed wing single engine,COMMUNITY_FEDERAL
+A0AE7C,N143GS,Pxw Services (DOJ),Cessna T206H Turbo Stationair,Fixed wing single engine,COMMUNITY_FEDERAL
+A0AF01,N143N,Department of Homeland Security,Beechcraft King Air 350 (B300C),Fixed wing multi engine,COMMUNITY_FEDERAL
+A0B1CF,N144CS,US Customs and Border Protection,P-3B AEW Orion,Fixed wing multi engine,COMMUNITY_FEDERAL
+A0B702,N145TX,Texas Department of Public Safety,Eurocopter EC145,Rotorcraft,COMMUNITY_POLICE
+A0B93D,N146CS,US Customs and Border Protection,P-3B AEW Orion,Fixed wing multi engine,COMMUNITY_FEDERAL
+A0BCF4,N147CS,US Customs and Border Protection,P-3B AEW Orion,Fixed wing multi engine,COMMUNITY_FEDERAL
+A0C0AB,N148CS,US Customs and Border Protection,P-3B AEW Orion,Fixed wing multi engine,COMMUNITY_FEDERAL
+A0C462,N149CS,US Customs and Border Protection,P-3B AEW Orion,Fixed wing multi engine,COMMUNITY_FEDERAL
+A0CF44,N151Q,Department of Homeland Security,King Air 350CER,Fixed wing multi engine,COMMUNITY_FEDERAL
+A0D049,N1510L,Dallas Police Dept,Bell 206B Jet Ranger,Rotorcraft,COMMUNITY_POLICE
+A0D6E8,N153SD,Jackson County Sheriff,OH-58C Kiowa,Rotorcraft,COMMUNITY_POLICE
+A0E760,N1576F,Houston Police Department,MD Helicopters 369 E,Rotorcraft,COMMUNITY_POLICE
+A0ECE7,N159PD,Puerto Rico Police Dept,Bell 429 GlobalRanger,Rotorcraft,COMMUNITY_POLICE
+A0F47B,N1603M,San Antonio Police Dept,Aerospatiale AS-350 Ecureuil,Rotorcraft,COMMUNITY_POLICE
+A0F740,N161V,Department of Homeland Security,King Air 350CER,Fixed wing multi engine,COMMUNITY_FEDERAL
+A0F9B2,N162G,Department of Homeland Security,King Air 350CER,Fixed wing multi engine,COMMUNITY_FEDERAL
+A0FABE,N162ST,Michigan State Police,C90 King Air,Fixed wing multi engine,COMMUNITY_POLICE
+A1058A,N165PD,Puerto Rico Police Dept,Bell 429 GlobalRanger,Rotorcraft,COMMUNITY_POLICE
+A10BE1,N167C,Department of Homeland Security,Beechcraft King Air 350 (B300C),Fixed wing multi engine,COMMUNITY_FEDERAL
+A110AF,N168PD,Puerto Rico Police Dept,Bell 429 GlobalRanger,Rotorcraft,COMMUNITY_POLICE
+A11E2D,N171PD,Suffolk County Police Dept,Eurocopter EC145 C-2,Rotorcraft,COMMUNITY_POLICE
+A120A0,N172AE,Department of Homeland Security,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+A123F3,N1727L,Texas Department of Public Safety,Cessna T206H Turbo Stationair,Fixed wing single engine,COMMUNITY_POLICE
+A1246B,N173B,Department of Homeland Security,Beechcraft King Air 350 (B300C),Fixed wing multi engine,COMMUNITY_FEDERAL
+A12D53,N175SC,Seminole County Sheriff's Office,Airbus Helicopters Squirrel AS.350 B3,Rotorcraft,COMMUNITY_POLICE
+A1420A,N180Q,Department of Homeland Security,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+A1441C,N1808,Gwinnett County Police Dept,MD 369,Rotorcraft,COMMUNITY_POLICE
+A1488A,N182EM,Pxw Services (DOJ),Cessna 182T Skylane,Fixed wing single engine,COMMUNITY_FEDERAL
+A14BD6,N183AE,Department of Homeland Security,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+A150FF,N184R,Department of Homeland Security,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+A156FB,N186AE,Department of Homeland Security,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+A15AB2,N187AE,Department of Homeland Security,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+A15C88,N187V,Department of Homeland Security,King Air 350CER,Fixed wing multi engine,COMMUNITY_FEDERAL
+A16DA1,N191TX,Texas Department of Public Safety,Eurocopter Squirrel AS.350 B3,Rotorcraft,COMMUNITY_POLICE
+A16F99,N192A,Department of Homeland Security,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+A17016,N192F,Department of Homeland Security,King Air 350CER,Fixed wing multi engine,COMMUNITY_FEDERAL
+A17E8E,N196B,Department of Homeland Security,Beechcraft King Air 350 (B300C),Fixed wing multi engine,COMMUNITY_FEDERAL
+A18164,N1964L,Department of Homeland Security,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+A18580,N1977G,Department of Homeland Security,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+A18E86,N2NJ,New Jersey State Police,Bell 206L Long Ranger,Rotorcraft,COMMUNITY_POLICE
+A19346,N200NY,New York State Police,Beech C-12C Huron,Fixed wing multi engine,COMMUNITY_POLICE
+A19F67,N203Z,Department of Homeland Security,AS-350 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+A1BCFB,N2108J,Department of Homeland Security,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+A1BDCC,N211FX,Fairfax County Police,Bell 429 GlobalRanger,Rotorcraft,COMMUNITY_POLICE
+A1C183,N212FX,Fairfax County Police,Bell 429 GlobalRanger,Rotorcraft,COMMUNITY_POLICE
+A1CDD4,N215TX,Texas Department of Public Safety,Cessna 208 Caravan,Fixed wing single engine,COMMUNITY_POLICE
+A1D296,N2163J,Portland Police Bureau,Cessna 182 Skylane,Fixed wing single engine,COMMUNITY_POLICE
+A1D898,N218Q,Department of Homeland Security,King Air 350CER,Fixed wing multi engine,COMMUNITY_FEDERAL
+A1DA3B,N21844,Los Angeles Police Dept,Bell 412,Rotorcraft,COMMUNITY_POLICE
+A1DCB0,N219TX,Texas Department of Public Safety,Pilatus PC-12,Fixed wing single engine,COMMUNITY_POLICE
+A1DFFB,N22PP,United States Park Police,Bell 412,Rotorcraft,COMMUNITY_POLICE
+A1E29F,N220SP,Kentucky State Police,Bell OH-58A Kiowa,Rotorcraft,COMMUNITY_POLICE
+A1EC96,N223EM,Kqm Aviation (DOJ),Cessna 182T Skylane,Fixed wing single engine,COMMUNITY_FEDERAL
+A1ECAF,N223FM,Texas Department of Public Safety,Bell 407,Rotorcraft,COMMUNITY_POLICE
+A1EF70,N22367,Department of Homeland Security,Sikorsky UH-60A Black Hawk,Rotorcraft,COMMUNITY_FEDERAL
+A1F0C0,N224KB,Pasadena Police Dept,Bell OH-58A Kiowa,Rotorcraft,COMMUNITY_POLICE
+A1F4DD,N225PD,Baton Rouge Police Dept,Bell 206B Jet Ranger,Rotorcraft,COMMUNITY_POLICE
+A1F894,N226PD,Anaheim Police Dept,Eurocopter AS350 Squirrel,Rotorcraft,COMMUNITY_POLICE
+A1FC32,N227ND,Hillsborough County Sheriff,Eurocopter AS350 Squirrel,Rotorcraft,COMMUNITY_POLICE
+A1FCC1,N227TX,Texas Department of Public Safety,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_POLICE
+A1FFB4,N228LA,Los Angeles Police Dept,Eurocopter AS350 Squirrel,Rotorcraft,COMMUNITY_POLICE
+A2036B,N229LA,Los Angeles Police Dept,Eurocopter AS350 Squirrel,Rotorcraft,COMMUNITY_POLICE
+A2147B,N233JP,Las Vegas PD,Bell UH-1H Iroquois,Rotorcraft,COMMUNITY_POLICE
+A2153F,N233SK,Department of Homeland Security,Sikorsky UH-60A Black Hawk,Rotorcraft,COMMUNITY_FEDERAL
+A21A16,N23423,Department of Homeland Security,Sikorsky UH-60A Black Hawk,Rotorcraft,COMMUNITY_FEDERAL
+A222B4,N237CA,Department of Homeland Security,Cessna 206H Stationair,Fixed wing single engine,COMMUNITY_FEDERAL
+A2256B,N2374F,Houston Police Dept,Eurocopter AS350 Squirrel,Rotorcraft,COMMUNITY_POLICE
+A2376D,N242A,Department of Homeland Security,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+A23CE3,N243TX,Texas Department of Public Safety,Pilatus PC-12/47E,Fixed wing single engine,COMMUNITY_POLICE
+A24597,N24548,Department of Homeland Security,Sikorsky UH-60L Black Hawk,Rotorcraft,COMMUNITY_FEDERAL
+A255E2,N25HP,Florida Highway Patrol,Cessna 182T Skylane,Fixed wing single engine,COMMUNITY_POLICE
+A257BE,N250CP,Cullman Police Dept,Bell OH-58A Kiowa,Rotorcraft,COMMUNITY_POLICE
+A25BFD,N251J,Department of Homeland Security,Beechcraft King Air 350 (B300C),Fixed wing multi engine,COMMUNITY_FEDERAL
+A263A4,N253LG,Department of Homeland Security,General Atomics MQ-9 Predator B,Fixed wing single engine,COMMUNITY_FEDERAL
+A2791B,N259BW,Pinal County Sheriff's Office,Cessna T206H Turbo Stationair,Fixed wing single engine,COMMUNITY_POLICE
+A27E80,N26VA,Virginia State Police,Bell 407,Rotorcraft,COMMUNITY_POLICE
+A283E0,N261N,Department of Homeland Security,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+A29500,N2658,Department of Homeland Security,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+A298FE,N267A,Department of Homeland Security,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+A299BB,N267HP,Florida Highway Patrol,Cessna 172S Skyhawk,Fixed wing single engine,COMMUNITY_POLICE
+A299F9,N267LA,Los Angeles Police Dept,Eurocopter AS350 Squirrel,Rotorcraft,COMMUNITY_POLICE
+A29A7D,N267RH,Pxw Services (DOJ),Cessna 182T Skylane,Fixed wing single engine,COMMUNITY_FEDERAL
+A29D72,N268HP,Florida Highway Patrol,Cessna T206H Turbo Stationair,Fixed wing single engine,COMMUNITY_POLICE
+A2B573,N274BB,Lcb Leasing (DOJ),Cessna 182T Skylane,Fixed wing single engine,COMMUNITY_FEDERAL
+A2C518,N278KC,Cullman Police Dept,Hughes OH-6A Cayuse,Rotorcraft,COMMUNITY_POLICE
+A2C934,N279PD,Sacramento Police Dept,Bell 505 Jet Ranger X,Rotorcraft,COMMUNITY_POLICE
+A2CC9E,N28LB,Long Beach Police Dept,Eurocopter AS350 Squirrel,Rotorcraft,COMMUNITY_POLICE
+A2D88B,N28252,US Marshals Service,Boeing 737-800,Fixed wing multi engine,COMMUNITY_FEDERAL
+A2EC92,N288JY,National Aircraft Leasing (DOJ),Cessna T206H Turbo Stationair,Fixed wing single engine,COMMUNITY_FEDERAL
+A2F41D,N29LB,Long Beach Police Dept,Eurocopter AS350 Squirrel,Rotorcraft,COMMUNITY_POLICE
+A2F8C8,N2907A,Department of Homeland Security,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+A30842,N295CC,Clayton County Police Dept,Bell OH-58C Kiowa,Rotorcraft,COMMUNITY_POLICE
+A30D54,N296S,Department of Homeland Security,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+A31BD5,N3NJ,New Jersey State Police,AgustaWestland AW.139,Rotorcraft,COMMUNITY_POLICE
+A31E37,N30NT,Ontario Police Dept,Eurocopter AS350 Squirrel,Rotorcraft,COMMUNITY_POLICE
+A327E1,N302MP,Kqm Aviation (DOJ),Cessna 182T Skylane,Fixed wing single engine,COMMUNITY_FEDERAL
+A32877,N302TP,Tulsa Police Dept,Eurocopter AS350 Squirrel,Rotorcraft,COMMUNITY_POLICE
+A32B2C,N303HF,Honolulu Police Dept,MD 520N,Rotorcraft,COMMUNITY_POLICE
+A3323A,N305DK,Washington State Patrol,Cessna 206H Stationaire,Fixed wing single engine,COMMUNITY_POLICE
+A344E5,N31EJ,Department of Homeland Security,General Atomics MQ-9 Predator B,Fixed wing single engine,COMMUNITY_FEDERAL
+A34C1A,N311SB,Nbr Aviation (DOJ),Cessna 182T Skylane,Fixed wing single engine,COMMUNITY_FEDERAL
+A34FD3,N312SD,Harris County Sheriff's Office,Eurocopter Squirrel AS.350 B3,Rotorcraft,COMMUNITY_POLICE
+A36622,N318SJ,Obr Leasing (DOJ),Cessna 182T Skylane,Fixed wing single engine,COMMUNITY_FEDERAL
+A36932,N319KS,Fvx Research (DOJ),Cessna 182T Skylane,Fixed wing single engine,COMMUNITY_FEDERAL
+A37799,N322V,Department of Homeland Security,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+A37A7D,N323LP,Rkt Productions (DOJ),Cessna 182T Skylane,Fixed wing single engine,COMMUNITY_FEDERAL
+A385E3,N326PD,Anaheim Police Dept,Eurocopter AS350 Squirrel,Rotorcraft,COMMUNITY_POLICE
+A38744,N3262M,Department of Homeland Security,Cessna Citation II,Fixed wing multi engine,COMMUNITY_FEDERAL
+A3917E,N329TX,Texas Department of Public Safety,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_POLICE
+A39D3F,N332AB,Kansas City Police Dept,Hughes OH-6A Cayuse,Rotorcraft,COMMUNITY_POLICE
+A39F96,N3320A,Department of Homeland Security,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+A3C633,N342R,Department of Homeland Security,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+A3E5EE,N350MP,Memphis Police Dept,Eurocopter AS350 Squirrel,Rotorcraft,COMMUNITY_POLICE
+A3ED84,N352PD,Suffolk County Police Dept,Eurocopter AS350 Squirrel,Rotorcraft,COMMUNITY_POLICE
+A3F372,N3538R,Department of Homeland Security,Cessna T206H Turbo Stationair,Fixed wing single engine,COMMUNITY_FEDERAL
+A3F4F2,N354PD,Suffolk County Police Dept,Eurocopter AS350 Squirrel,Rotorcraft,COMMUNITY_POLICE
+A3F66C,N3543B,Department of Homeland Security,Cessna T206H Turbo Stationair,Fixed wing single engine,COMMUNITY_FEDERAL
+A3FC14,N356LC,Lake County Sheriff's Department,Eurocopter EC120B,Rotorcraft,COMMUNITY_POLICE
+A406BB,N359FB,Phoenix Police Dept,Eurocopter AS350 Squirrel,Rotorcraft,COMMUNITY_POLICE
+A40B91,N36SP,Kentucky State Police,Gates C-21A,Fixed wing multi engine,COMMUNITY_POLICE
+A41050,N361DB,Lcb Leasing (DOJ),Cessna 182T Skylane,Fixed wing single engine,COMMUNITY_FEDERAL
+A411C2,N361TX,Texas Department of Public Safety,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_POLICE
+A4349B,N370JH,National Aircraft Leasing (DOJ),Cessna 182T Skylane,Fixed wing single engine,COMMUNITY_FEDERAL
+A4356B,N370SR,Department of Homeland Security,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+A43DAB,N37201,Department of Homeland Security,Cessna Citation II,Fixed wing multi engine,COMMUNITY_FEDERAL
+A46018,N381MD,Maryland State Police,AgustaWestland AW.139,Rotorcraft,COMMUNITY_POLICE
+A46140,N381Z,Department of Homeland Security,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+A463CF,N382MD,Maryland State Police,AgustaWestland AW.139,Rotorcraft,COMMUNITY_POLICE
+A46786,N383MD,Maryland State Police,AgustaWestland AW.139,Rotorcraft,COMMUNITY_POLICE
+A46811,N383ST,Michigan State Police,Bell 407GX,Rotorcraft,COMMUNITY_POLICE
+A46B3D,N384MD,Maryland State Police,AgustaWestland AW.139,Rotorcraft,COMMUNITY_POLICE
+A46EF4,N385MD,Maryland State Police,AgustaWestland AW.139,Rotorcraft,COMMUNITY_POLICE
+A46F56,N385RB,National Aircraft Leasing (DOJ),Cessna 182T Skylane,Fixed wing single engine,COMMUNITY_FEDERAL
+A472AB,N386MD,Maryland State Police,AgustaWestland AW.139,Rotorcraft,COMMUNITY_POLICE
+A47662,N387MD,Maryland State Police,AgustaWestland AW.139,Rotorcraft,COMMUNITY_POLICE
+A47A19,N388MD,Maryland State Police,AgustaWestland AW.139,Rotorcraft,COMMUNITY_POLICE
+A47DD0,N389MD,Maryland State Police,AgustaWestland AW.139,Rotorcraft,COMMUNITY_POLICE
+A483E0,N390MD,Maryland State Police,AgustaWestland AW.139,Rotorcraft,COMMUNITY_POLICE
+A4906A,N3931A,Department of Homeland Security,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+A490B0,N3933A,Department of Homeland Security,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+A490D3,N3934A,Department of Homeland Security,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+A490F6,N3935A,Department of Homeland Security,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+A4913C,N3937A,Department of Homeland Security,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+A4915F,N3938A,Department of Homeland Security,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+A49182,N3939A,US Customs and Border Protection,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+A493FE,N3940A,Department of Homeland Security,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+A4948A,N3944A,Department of Homeland Security,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+A494D0,N3946A,Department of Homeland Security,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+A494F3,N3947A,Department of Homeland Security,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+A49539,N3949A,Department of Homeland Security,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+A497D8,N3951A,Department of Homeland Security,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+A4981E,N3953A,Department of Homeland Security,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+A49F69,N3972A,Department of Homeland Security,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+A4A2DA,N3980A,Department of Homeland Security,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+A4A343,N3983A,Department of Homeland Security,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+A4A691,N3990A,Department of Homeland Security,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+A4B187,N401NC,North Carolina Highway Patrol,Bell 429,Rotorcraft,COMMUNITY_POLICE
+A4B558,N402PD,Omaha Police Dept,Bell 407GX,Rotorcraft,COMMUNITY_POLICE
+A4B960,N403SK,US Customs and Border Protection,P-3B LRT Orion,Fixed wing multi engine,COMMUNITY_FEDERAL
+A4BAE2,N4035W,Department of Homeland Security,Eurocopter AS350 B2 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+A4BCAC,N404NC,North Carolina Highway Patrol,Bell 407,Rotorcraft,COMMUNITY_POLICE
+A4BEF8,N4048L,Department of Homeland Security,Eurocopter AS350 B2 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+A4C063,N405NC,North Carolina Highway Patrol,Bell 407,Rotorcraft,COMMUNITY_POLICE
+A4C0F3,N405TX,Texas Department of Public Safety,Eurocopter Squirrel AS.350 B2,Rotorcraft,COMMUNITY_POLICE
+A4C246,N4055L,Department of Homeland Security,Eurocopter AS350 B2 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+A4C41A,N406NC,North Carolina State Highway Patrol,Bell 407,Rotorcraft,COMMUNITY_POLICE
+A4C670,N4068W,Department of Homeland Security,Eurocopter AS350 B2 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+A4C785,N407KB,Orange County Sheriff's Office,Bell 407,Rotorcraft,COMMUNITY_POLICE
+A4C7E5,N407NY,New York Police Dept,Bell 407,Rotorcraft,COMMUNITY_POLICE
+A4D240,N41EW,Memphis Police Dept,Bell 206B Jet Ranger,Rotorcraft,COMMUNITY_POLICE
+A4D452,N410C,Department of Homeland Security,Beechcraft King Air 350 (B300C),Fixed wing multi engine,COMMUNITY_FEDERAL
+A4D98E,N411TP,Tampa Police Dept,Bell 407,Rotorcraft,COMMUNITY_POLICE
+A4DC0B,N412F,Houston Police Dept,Bell 412,Rotorcraft,COMMUNITY_POLICE
+A4DC24,N412G,Department of Homeland Security,King Air 350CER,Fixed wing multi engine,COMMUNITY_FEDERAL
+A4F670,N419K,Department of Homeland Security,King Air 350CER,Fixed wing multi engine,COMMUNITY_FEDERAL
+A4FB3C,N42WB,Mesa Police Dept,Cessna P210N Javelin,Fixed wing single engine,COMMUNITY_POLICE
+A4FF6F,N421B,Department of Homeland Security,Beechcraft King Air 350 (B300C),Fixed wing multi engine,COMMUNITY_FEDERAL
+A5085E,N423SK,US Customs and Border Protection,P-3B LRT Orion,Fixed wing multi engine,COMMUNITY_FEDERAL
+A50F7B,N425PD,Jackson Police Dept,Bell OH-58A Kiowa,Rotorcraft,COMMUNITY_POLICE
+A51A7C,N428MT,Nby Productions (DOJ),Cessna 182T Skylane,Fixed wing single engine,COMMUNITY_FEDERAL
+A524BC,N430SP,New York State Police,Bell 430,Rotorcraft,COMMUNITY_POLICE
+A524DD,N430TX,Texas Department of Public Safety,Cessna 208 Caravan,Fixed wing single engine,COMMUNITY_POLICE
+A5286F,N431SK,US Customs and Border Protection,P-3B LRT Orion,Fixed wing multi engine,COMMUNITY_FEDERAL
+A52BCF,N432NY,New York State Police,Bell 430,Rotorcraft,COMMUNITY_POLICE
+A534D3,N4343Z,Hood River County Sheriff,Piper PA-18 Super Cub,Fixed wing single engine,COMMUNITY_POLICE
+A582A3,N454TB,Texas Department of Public Safety,Beechcraft King Air 350,Fixed wing multi engine,COMMUNITY_POLICE
+A59D5B,N461AJ,Rkt Productions (DOJ),Cessna 182T Skylane,Fixed wing single engine,COMMUNITY_FEDERAL
+A5B556,N467TS,Psl Surveys (DOJ),Cessna 182T Skylane,Fixed wing single engine,COMMUNITY_FEDERAL
+A5C6A4,N471US,Department of Homeland Security,Boeing 737-8,Fixed wing multi engine,COMMUNITY_FEDERAL
+A5CA5B,N472US,Department of Homeland Security,Gulfstream G650,Fixed wing multi engine,COMMUNITY_FEDERAL
+A5CE12,N473US,Department of Homeland Security,Gulfstream G650ER,Fixed wing multi engine,COMMUNITY_FEDERAL
+A5D1C9,N474US,Department of Homeland Security,Boeing 737-700,Fixed wing multi engine,COMMUNITY_FEDERAL
+A5D580,N475US,Department of Homeland Security,Boeing 737-700,Fixed wing multi engine,COMMUNITY_FEDERAL
+A5D937,N476US,Department of Homeland Security,Boeing 737-700,Fixed wing multi engine,COMMUNITY_FEDERAL
+A5DCEE,N477US,Department of Homeland Security,Boeing 737-700,Fixed wing multi engine,COMMUNITY_FEDERAL
+A5E0A5,N478US,Department of Homeland Security,Boeing 737-700,Fixed wing multi engine,COMMUNITY_FEDERAL
+A5E2BB,N479C,Department of Homeland Security,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+A5E45C,N479US,Department of Homeland Security,Boeing 737-700,Fixed wing multi engine,COMMUNITY_FEDERAL
+A5E9ED,N480PQ,Plaquemines Parish Sheriff's Office,Enstrom 480 B,Rotorcraft,COMMUNITY_POLICE
+A5EA33,N480SK,US Customs and Border Protection,P-3B LRT Orion,Fixed wing multi engine,COMMUNITY_FEDERAL
+A5EA6C,N480US,Department of Homeland Security,Boeing 737-700,Fixed wing multi engine,COMMUNITY_FEDERAL
+A622CD,N495BJ,Obr Leasing (DOJ),Cessna T206H Turbo Stationair,Fixed wing single engine,COMMUNITY_FEDERAL
+A6286B,N496WW,National Aircraft Leasing (DOJ),Cessna T206H Turbo Stationair,Fixed wing single engine,COMMUNITY_FEDERAL
+A62B61,N497PC,Department of Homeland Security,Pilatus PC-12/45,Fixed wing single engine,COMMUNITY_FEDERAL
+A63673,N5NJ,New Jersey State Police,AgustaWestland AW.139,Rotorcraft,COMMUNITY_POLICE
+A638D5,N50NT,Ontario Police Dept,Eurocopter AS350 Squirrel,Rotorcraft,COMMUNITY_POLICE
+A63E64,N501HP,Honolulu Police Dept,MD 369,Rotorcraft,COMMUNITY_POLICE
+A6421B,N502HP,Honolulu Police Dept,MD 369,Rotorcraft,COMMUNITY_POLICE
+A64662,N503PH,Miami Dade Police Dept,Eurocopter AS350 Squirrel,Rotorcraft,COMMUNITY_POLICE
+A64989,N504HP,Florida Highway Patrol,Pilatus PC-12/45,Fixed wing single engine,COMMUNITY_POLICE
+A64D15,N505FW,Fort Worth Police Dept,Bell 505 Jet Ranger X,Rotorcraft,COMMUNITY_POLICE
+A64DA4,N505MP,Mesa Police Dept,MD 369E,Rotorcraft,COMMUNITY_POLICE
+A6515B,N506MP,Mesa Police Dept,MD 369E,Rotorcraft,COMMUNITY_POLICE
+A65512,N507MP,Mesa Police Dept,MD 369,Rotorcraft,COMMUNITY_POLICE
+A66261,N510KS,National Aircraft Leasing (DOJ),Cessna 182T Skylane,Fixed wing single engine,COMMUNITY_FEDERAL
+A6628F,N510MN,City of Columbus Division of Police,Bell OH-58C Kiowa,Rotorcraft,COMMUNITY_POLICE
+A66A94,N512TP,Tampa Police Dept,Bell 407,Rotorcraft,COMMUNITY_POLICE
+A66B77,N51216,Department of Homeland Security,Cessna T206H Turbo Stationair,Fixed wing single engine,COMMUNITY_FEDERAL
+A67138,N514KM,Otv Leasing (DOJ),Cessna T206H Turbo Stationair,Fixed wing single engine,COMMUNITY_FEDERAL
+A67194,N514PD,Detroit Police Dept,Bell OH-58A Kiowa,Rotorcraft,COMMUNITY_POLICE
+A67C51,N517K,Department of Homeland Security,King Air 350CER,Fixed wing multi engine,COMMUNITY_FEDERAL
+A681E2,N51824,Department of Homeland Security,Cessna T206H Turbo Stationair,Fixed wing single engine,COMMUNITY_FEDERAL
+A68235,N5185G,Las Vegas Police Dept,MD 369,Rotorcraft,COMMUNITY_POLICE
+A68BA3,N5202Y,Department of Homeland Security,Eurocopter AS350 B2 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+A68BD9,N5204G,Department of Homeland Security,Eurocopter AS350 B2 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+A68BE0,N5204P,Department of Homeland Security,Eurocopter AS350 B2 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+A6903D,N5219E,Department of Homeland Security,Cessna T206H Turbo Stationair,Fixed wing single engine,COMMUNITY_FEDERAL
+A6A56C,N5271B,Texas Department of Public Safety,Cessna T206H Turbo Stationair,Fixed wing single engine,COMMUNITY_POLICE
+A6A642,N5277F,Houston Police Dept,MD 369,Rotorcraft,COMMUNITY_POLICE
+A6A665,N5278F,Houston Police Department,MD Helicopters 369 E,Rotorcraft,COMMUNITY_POLICE
+A6A688,N5279F,Houston Police Department,MD Helicopters 369 E,Rotorcraft,COMMUNITY_POLICE
+A6A904,N5280F,Houston Police Department,MD Helicopters 369 E,Rotorcraft,COMMUNITY_POLICE
+A6A990,N5284F,Houston Police Department,MD Helicopters 369 E,Rotorcraft,COMMUNITY_POLICE
+A6B27A,N530X,Oxford Police Dept,MD 369,Rotorcraft,COMMUNITY_POLICE
+A6B4E1,N531HP,Florida Highway Patrol,Cessna T206H Turbo Stationair,Fixed wing single engine,COMMUNITY_POLICE
+A6C08E,N534P,Department of Homeland Security,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+A6C75D,N536GR,National Aircraft Leasing (DOJ),Cessna 182T Skylane,Fixed wing single engine,COMMUNITY_FEDERAL
+A6D692,N54LE,Wilmington Police Dept,Bell OH-58C Kiowa,Rotorcraft,COMMUNITY_POLICE
+A6DC39,N541G,Department of Homeland Security,King Air 350CER,Fixed wing multi engine,COMMUNITY_FEDERAL
+A6DCEA,N541PB,Department of Homeland Security,Pilatus PC-12/45,Fixed wing single engine,COMMUNITY_FEDERAL
+A70362,N551CP,City of Columbus Division of Police,MD 369,Rotorcraft,COMMUNITY_POLICE
+A70713,N552CH,Orange County Sheriff's Office,Bell 407 GXi,Rotorcraft,COMMUNITY_POLICE
+A70AD0,N553CP,City of Columbus Division of Police,MD 369,Rotorcraft,COMMUNITY_POLICE
+A70F83,N554NR,MD DNR Police Dept,Bell OH-58A Kiowa,Rotorcraft,COMMUNITY_POLICE
+A71774,N556TX,Texas Department of Public Safety,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_POLICE
+A719AC,N557CP,City of Columbus Division of Police,MD 369,Rotorcraft,COMMUNITY_POLICE
+A724A9,N56AZ,Arizona Department of Public Safety,Bell 407,Rotorcraft,COMMUNITY_POLICE
+A72AA1,N561A,Department of Homeland Security,King Air 350CER,Fixed wing multi engine,COMMUNITY_FEDERAL
+A72E8C,N562CB,Kqm Aviation (DOJ),Cessna 182T Skylane,Fixed wing single engine,COMMUNITY_FEDERAL
+A75568,N57165,Brown Helicopter (DOJ),Bell 206B Jet Ranger,Rotorcraft,COMMUNITY_FEDERAL
+A76288,N575RW,Washington County Sheriff,Cessna 172 Skyhawk,Fixed wing single engine,COMMUNITY_POLICE
+A7650F,N576DS,Lcb Leasing (DOJ),Cessna 182T Skylane,Fixed wing single engine,COMMUNITY_FEDERAL
+A773A7,N58AZ,Arizona Department of Public Safety,Bell 407,Rotorcraft,COMMUNITY_POLICE
+A7A9D4,N593PC,Department of Homeland Security,Pilatus PC-12/45,Fixed wing single engine,COMMUNITY_FEDERAL
+A7C3C2,N6NJ,New Jersey State Police,Bell 206L Long Ranger,Rotorcraft,COMMUNITY_POLICE
+A7C624,N60NT,Ontario Police Dept,Eurocopter AS350 Squirrel,Rotorcraft,COMMUNITY_POLICE
+A7C6A5,N60TX,Texas Department of Public Safety,Eurocopter Squirrel AS.350 B2,Rotorcraft,COMMUNITY_POLICE
+A7D764,N604PD,Nassau County Police Dept,Bell 429 GlobalRanger,Rotorcraft,COMMUNITY_POLICE
+A7DB1B,N605PD,Nassau County Police Dept,Bell 407,Rotorcraft,COMMUNITY_POLICE
+A7DED2,N606PD,Nassau County Police Dept,Bell 429 GlobalRanger,Rotorcraft,COMMUNITY_POLICE
+A7E68F,N608SH,National Aircraft Leasing (DOJ),Cessna 182T Skylane,Fixed wing single engine,COMMUNITY_FEDERAL
+A7E7F0,N6084W,Department of Homeland Security,Eurocopter AS350 B2 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+A7E847,N6087C,Department of Homeland Security,Eurocopter AS350 B2 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+A7E869,N6088B,Department of Homeland Security,Eurocopter AS350 B2 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+A7EB79,N6093K,Department of Homeland Security,Eurocopter AS350 B2 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+A7EE03,N61SP,New York State Police,Bell UH-1H Iroquois,Rotorcraft,COMMUNITY_POLICE
+A7EEBE,N610A,Department of Homeland Security,King Air 350CER,Fixed wing multi engine,COMMUNITY_FEDERAL
+A7EEC5,N610AG,Obr Leasing (DOJ),Cessna 206H Stationair,Fixed wing single engine,COMMUNITY_FEDERAL
+A7F075,N610TP,Tampa Police Dept,Bell 206L Long Ranger,Rotorcraft,COMMUNITY_POLICE
+A7F195,N6103X,Department of Homeland Security,Eurocopter AS350 B2 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+A7F332,N611HP,Florida Highway Patrol,Cessna 182T Skylane,Fixed wing single engine,COMMUNITY_POLICE
+A7F64F,N612BK,Kqm Aviation (DOJ),Cessna 206H Stationair,Fixed wing single engine,COMMUNITY_FEDERAL
+A816BC,N620FB,Phoenix Police Dept,Pilatus PC-12 47E,Fixed wing single engine,COMMUNITY_POLICE
+A81A73,N621FB,Phoenix Police Dept,Eurocopter AS350 Squirrel,Rotorcraft,COMMUNITY_POLICE
+A81C6F,N6211,Department of Homeland Security,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+A81E2A,N622FB,Phoenix Police Dept,Eurocopter AS350 Squirrel,Rotorcraft,COMMUNITY_POLICE
+A81E30,N622FH,National Aircraft Leasing (DOJ),Cessna 182T Skylane,Fixed wing single engine,COMMUNITY_FEDERAL
+A820F8,N6227,Austin Police Dept,Eurocopter AS350 Squirrel,Rotorcraft,COMMUNITY_POLICE
+A821E1,N623FB,Phoenix Police Dept,Eurocopter AS350 Squirrel,Rotorcraft,COMMUNITY_POLICE
+A82598,N624FB,Phoenix Police Dept,Eurocopter AS350 Squirrel,Rotorcraft,COMMUNITY_POLICE
+A8294F,N625FB,Phoenix Police Dept,Eurocopter AS350 Squirrel,Rotorcraft,COMMUNITY_POLICE
+A83E3B,N630FB,Phoenix Police Dept,Pilatus PC-12 47E,Fixed wing single engine,COMMUNITY_POLICE
+A8426D,N631L,Department of Homeland Security,King Air 350CER,Fixed wing multi engine,COMMUNITY_FEDERAL
+A8464D,N632MR,National Aircraft Leasing (DOJ),Cessna 182T Skylane,Fixed wing single engine,COMMUNITY_FEDERAL
+A890A3,N651C,Department of Homeland Security,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+A8C741,N665ES,US Customs and Border Protection,Sikorsky UH-60L Black Hawk,Rotorcraft,COMMUNITY_FEDERAL
+A8C78C,N665HS,US Customs and Border Protection,Sikorsky UH-60L Black Hawk,Rotorcraft,COMMUNITY_FEDERAL
+A8C7A5,N665JS,US Customs and Border Protection,Sikorsky UH-60L Black Hawk,Rotorcraft,COMMUNITY_FEDERAL
+A8C7BE,N665KS,US Customs and Border Protection,Sikorsky UH-60L Black Hawk,Rotorcraft,COMMUNITY_FEDERAL
+A8C7D7,N665LS,US Customs and Border Protection,Sikorsky UH-60L Black Hawk,Rotorcraft,COMMUNITY_FEDERAL
+A8C809,N665NS,US Customs and Border Protection,Sikorsky UH-60L Black Hawk,Rotorcraft,COMMUNITY_FEDERAL
+A8C815,N665PD,Los Angeles Police Dept,Eurocopter AS350 Squirrel,Rotorcraft,COMMUNITY_POLICE
+A8C822,N665PS,US Customs and Border Protection,Sikorsky UH-60L Black Hawk,Rotorcraft,COMMUNITY_FEDERAL
+A8C86D,N665SS,US Customs and Border Protection,Sikorsky UH-60L Black Hawk,Rotorcraft,COMMUNITY_FEDERAL
+A8C89F,N665US,US Customs and Border Protection,Sikorsky UH-60L Black Hawk,Rotorcraft,COMMUNITY_FEDERAL
+A8C8D1,N665WS,US Customs and Border Protection,Sikorsky UH-60L Black Hawk,Rotorcraft,COMMUNITY_FEDERAL
+A8C903,N665YS,US Customs and Border Protection,Sikorsky UH-60L Black Hawk,Rotorcraft,COMMUNITY_FEDERAL
+A8C91C,N665ZS,US Customs and Border Protection,Sikorsky UH-60L Black Hawk,Rotorcraft,COMMUNITY_FEDERAL
+A8C935,N6650S,US Customs and Border Protection,Sikorsky UH-60L Black Hawk,Rotorcraft,COMMUNITY_FEDERAL
+A8C958,N6651S,US Customs and Border Protection,Sikorsky UH-60L Black Hawk,Rotorcraft,COMMUNITY_FEDERAL
+A8C99E,N6653S,US Customs and Border Protection,Sikorsky UH-60L Black Hawk,Rotorcraft,COMMUNITY_FEDERAL
+A8C9E4,N6655S,US Customs and Border Protection,Sikorsky UH-60L Black Hawk,Rotorcraft,COMMUNITY_FEDERAL
+A8CA07,N6656S,US Customs and Border Protection,Sikorsky UH-60L Black Hawk,Rotorcraft,COMMUNITY_FEDERAL
+A8D33A,N668PD,Los Angeles Police Dept,Eurocopter AS350 Squirrel,Rotorcraft,COMMUNITY_POLICE
+A8DA5E,N67LE,Wilmington Police Dept,Bell OH-58C Kiowa,Rotorcraft,COMMUNITY_POLICE
+A8DD56,N670SP,Louisiana Department of Public Safety,Bell JUH-1H Iroquois,Rotorcraft,COMMUNITY_POLICE
+A8DF6D,N67099,Spartanburg County Sheriff,Bell 206A,Rotorcraft,COMMUNITY_POLICE
+A8EC40,N674TC,Department of Homeland Security,Cessna T206H Turbo Stationair,Fixed wing single engine,COMMUNITY_FEDERAL
+A8EC53,N674TX,Texas Department of Public Safety,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_POLICE
+A8F547,N67662,Austin Police Dept,Bell TH-67A Creek,Rotorcraft,COMMUNITY_POLICE
+A90097,N6798,Department of Homeland Security,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+A92BFF,N690PD,Kansas City Police Dept,MD 369,Rotorcraft,COMMUNITY_POLICE
+A9336D,N692PD,Kansas City Police Dept,MD 369,Rotorcraft,COMMUNITY_POLICE
+A9479C,N6974A,Department of Homeland Security,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+A94805,N6977A,Department of Homeland Security,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+A94AEA,N6981A,Department of Homeland Security,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+A95111,N7NJ,New Jersey State Police,AgustaWestland AW.139,Rotorcraft,COMMUNITY_POLICE
+A96089,N703JP,Department of Homeland Security,Sikorsky HH-60L Black Hawk,Rotorcraft,COMMUNITY_FEDERAL
+A96440,N704JP,Department of Homeland Security,Sikorsky HH-60L Black Hawk,Rotorcraft,COMMUNITY_FEDERAL
+A9697F,N7050F,Houston Police Department,Gippsaero GA-8 Airvan,Fixed wing single engine,COMMUNITY_POLICE
+A96B95,N706HP,Florida Highway Patrol,Cessna R182 Skylane RG,Fixed wing single engine,COMMUNITY_POLICE
+A98438,N712HP,Florida Highway Patrol,Bell 407,Rotorcraft,COMMUNITY_POLICE
+A99257,N716A,Department of Homeland Security,King Air 350CER,Fixed wing multi engine,COMMUNITY_FEDERAL
+A9A1F0,N72HP,Ohio Highway Patrol,Airbus AS350B3,Rotorcraft,COMMUNITY_POLICE
+A9AE61,N72271,Department of Homeland Security,Sikorsky UH-60L Black Hawk,Rotorcraft,COMMUNITY_FEDERAL
+A9B8CA,N7252N,Department of Homeland Security,Bell UH-1N Iroquois,Rotorcraft,COMMUNITY_FEDERAL
+A9B933,N7255N,Department of Homeland Security,Bell UH-1N Iroquois,Rotorcraft,COMMUNITY_FEDERAL
+A9B956,N7256N,Department of Homeland Security,Bell UH-1N Iroquois,Rotorcraft,COMMUNITY_FEDERAL
+A9C015,N7271N,Department of Homeland Security,Bell UH-1N Iroquois,Rotorcraft,COMMUNITY_FEDERAL
+A9C038,N7272N,Department of Homeland Security,Bell UH-1N Iroquois,Rotorcraft,COMMUNITY_FEDERAL
+A9C05B,N7273N,Department of Homeland Security,Bell UH-1N Iroquois,Rotorcraft,COMMUNITY_FEDERAL
+A9C07E,N7274N,Department of Homeland Security,Bell UH-1N Iroquois,Rotorcraft,COMMUNITY_FEDERAL
+A9C0D0,N72760,Department of Homeland Security,Sikorsky UH-60 Black Hawk,Rotorcraft,COMMUNITY_FEDERAL
+A9C0D1,N72761,Department of Homeland Security,Sikorsky UH-60 Black Hawk,Rotorcraft,COMMUNITY_FEDERAL
+A9C0D4,N72764,Department of Homeland Security,Sikorsky UH-60 Black Hawk,Rotorcraft,COMMUNITY_FEDERAL
+A9C265,N728MP,National Aircraft Leasing (DOJ),Cessna T206H Turbo Stationair,Fixed wing single engine,COMMUNITY_FEDERAL
+A9CEFF,N731CL,Nby Productions (DOJ),Cessna 182T Skylane,Fixed wing single engine,COMMUNITY_FEDERAL
+A9D056,N731SD,Harris County Sheriff's Office,Bell OH-58A Kiowa,Rotorcraft,COMMUNITY_POLICE
+A9E8C3,N738A,US Marshals Service,Boeing 737-700,Fixed wing multi engine,COMMUNITY_FEDERAL
+A9F673,N741C,Department of Homeland Security,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+A9F7DB,N741SK,US Customs and Border Protection,P-3B LRT Orion,Fixed wing multi engine,COMMUNITY_FEDERAL
+AA1DCC,N751AM,Department of Homeland Security,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+AA2183,N752AM,Department of Homeland Security,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+AA253A,N753AM,Department of Homeland Security,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+AA2592,N753E,Department of Homeland Security,AS-350 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+AA28F1,N754AM,Department of Homeland Security,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+AA2CA8,N755AM,Department of Homeland Security,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+AA4682,N761NY,New York State Police,Sikorsky S-76,Rotorcraft,COMMUNITY_POLICE
+AA60E2,N768ST,Michigan State Police,Bell UH-1H Iroquois,Rotorcraft,COMMUNITY_POLICE
+AA6491,N769SK,US Customs and Border Protection,P-3B LRT Orion,Fixed wing multi engine,COMMUNITY_FEDERAL
+AA7333,N77227,Department of Homeland Security,Sikorsky UH-60L Black Hawk,Rotorcraft,COMMUNITY_FEDERAL
+AA74E9,N773HP,Florida Highway Patrol,Cessna T206H Turbo Stationair,Fixed wing single engine,COMMUNITY_POLICE
+AA7D46,N775TC,Department of Homeland Security,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+AA9BC3,N783AZ,Arizona Department of Public Safety,Bell 429 GlobalRanger,Rotorcraft,COMMUNITY_POLICE
+AAB811,N790AM,Department of Homeland Security,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+AABBC8,N791AM,Department of Homeland Security,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+AABF7F,N792AM,Department of Homeland Security,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+AAC234,N7923,Department of Homeland Security,Sikorsky UH-60A Black Hawk,Rotorcraft,COMMUNITY_FEDERAL
+AAC24F,N79232,Department of Homeland Security,Sikorsky UH-60L Black Hawk,Rotorcraft,COMMUNITY_FEDERAL
+AAC336,N793AM,Department of Homeland Security,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+AAC6ED,N794AM,Department of Homeland Security,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+AACE5B,N796AM,Department of Homeland Security,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+AADE5D,N8NF,Pasadena Police Dept,Bell 206B Jet Ranger,Rotorcraft,COMMUNITY_POLICE
+AAE0C2,N80NT,Los Angeles Police Dept,Eurocopter AS350 Squirrel,Rotorcraft,COMMUNITY_POLICE
+AAE6B7,N801MR,Department of Homeland Security,De Havilland Canada DHC-8-202,Fixed wing multi engine,COMMUNITY_FEDERAL
+AAEA6E,N802MR,Department of Homeland Security,De Havilland Canada DHC-8-202,Fixed wing multi engine,COMMUNITY_FEDERAL
+AAEE25,N803MR,Department of Homeland Security,De Havilland Canada DHC-8-202,Fixed wing multi engine,COMMUNITY_FEDERAL
+AAF1DC,N804MR,Department of Homeland Security,De Havilland Canada DHC-8-315,Fixed wing multi engine,COMMUNITY_FEDERAL
+AAF593,N805MR,Department of Homeland Security,De Havilland Canada DHC-8-202,Fixed wing multi engine,COMMUNITY_FEDERAL
+AAF94A,N806MR,US Customs and Border Protection,DHC-8-315 MPA,Fixed wing multi engine,COMMUNITY_FEDERAL
+AAF9D8,N806TH,Fvx Research (DOJ),Cessna 182T Skylane,Fixed wing single engine,COMMUNITY_FEDERAL
+AAFBEA,N807AM,Department of Homeland Security,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+AAFD01,N807MR,US Customs and Border Protection,Bombardier DHC-8 315 MPA,Fixed wing multi engine,COMMUNITY_FEDERAL
+AB00B8,N808MR,Department of Homeland Security,De Havilland Canada DHC-8-315,Fixed wing multi engine,COMMUNITY_FEDERAL
+AB01E6,N808ZT,Department of Homeland Security,Cessna 206H Stationair,Fixed wing single engine,COMMUNITY_FEDERAL
+AB03BC,N809EM,Department of Homeland Security,Cessna 206H Stationair,Fixed wing single engine,COMMUNITY_FEDERAL
+AB03F4,N809GT,Department of Homeland Security,Cessna 206H Stationair,Fixed wing single engine,COMMUNITY_FEDERAL
+AB0410,N809HW,Department of Homeland Security,Cessna 206H Stationair,Fixed wing single engine,COMMUNITY_FEDERAL
+AB043B,N809KP,Department of Homeland Security,Cessna 206H Stationair,Fixed wing single engine,COMMUNITY_FEDERAL
+AB0453,N809LN,Department of Homeland Security,Cessna 206H Stationair,Fixed wing single engine,COMMUNITY_FEDERAL
+AB047C,N809ND,Department of Homeland Security,Cessna 206H Stationair,Fixed wing single engine,COMMUNITY_FEDERAL
+AB0498,N809PG,Department of Homeland Security,Cessna 206H Stationair,Fixed wing single engine,COMMUNITY_FEDERAL
+AB04B3,N809QJ,Department of Homeland Security,Cessna 206H Stationair,Fixed wing single engine,COMMUNITY_FEDERAL
+AB04CB,N809RH,Department of Homeland Security,Cessna 206H Stationair,Fixed wing single engine,COMMUNITY_FEDERAL
+AB04E1,N809SE,Department of Homeland Security,Cessna 206H Stationair,Fixed wing single engine,COMMUNITY_FEDERAL
+AB0507,N809TT,Department of Homeland Security,Cessna 206H Stationair,Fixed wing single engine,COMMUNITY_FEDERAL
+AB051F,N809US,Department of Homeland Security,Cessna 206H Stationair,Fixed wing single engine,COMMUNITY_FEDERAL
+AB0528,N809VA,Department of Homeland Security,Cessna 206H Stationair,Fixed wing single engine,COMMUNITY_FEDERAL
+AB0A7F,N810MR,Department of Homeland Security,De Havilland Canada DHC-8-315,Fixed wing multi engine,COMMUNITY_FEDERAL
+AB0D1B,N811AH,Otv Leasing (DOJ),Cessna 182T Skylane,Fixed wing single engine,COMMUNITY_FEDERAL
+AB0DC2,N811H,Department of Homeland Security,King Air 350CER,Fixed wing multi engine,COMMUNITY_FEDERAL
+AB11C9,N812LE,Maricopa County Sheriff,Bell 429 GlobalRanger,Rotorcraft,COMMUNITY_POLICE
+AB1508,N813FK,Department of Justice,Bell 412EP,Rotorcraft,COMMUNITY_FEDERAL
+AB1551,N813JH,Kqm Aviation (DOJ),Cessna T206H Turbo Stationair,Fixed wing single engine,COMMUNITY_FEDERAL
+AB1564,N813KB,Department of Homeland Security,Sikorsky HH-60L Black Hawk,Rotorcraft,COMMUNITY_FEDERAL
+AB1838,N814A,Department of Homeland Security,King Air 350CER,Fixed wing multi engine,COMMUNITY_FEDERAL
+AB191B,N814KB,Department of Homeland Security,Sikorsky HH-60L Black Hawk,Rotorcraft,COMMUNITY_FEDERAL
+AB1CD2,N815KB,Department of Homeland Security,Sikorsky HH-60L Black Hawk,Rotorcraft,COMMUNITY_FEDERAL
+AB2055,N816H,Department of Homeland Security,King Air 350CER,Fixed wing multi engine,COMMUNITY_FEDERAL
+AB2089,N816KB,Department of Homeland Security,Sikorsky HH-60L Black Hawk,Rotorcraft,COMMUNITY_FEDERAL
+AB2440,N817KB,Department of Homeland Security,Sikorsky HH-60L Black Hawk,Rotorcraft,COMMUNITY_FEDERAL
+AB27F7,N818KB,Department of Homeland Security,Sikorsky HH-60L Black Hawk,Rotorcraft,COMMUNITY_FEDERAL
+AB2BAE,N819KB,Department of Homeland Security,Sikorsky HH-60L Black Hawk,Rotorcraft,COMMUNITY_FEDERAL
+AB2C8A,N819TX,Texas Department of Public Safety,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_POLICE
+AB31BE,N820KB,Department of Homeland Security,Sikorsky HH-60L Black Hawk,Rotorcraft,COMMUNITY_FEDERAL
+AB3861,N822AZ,Arizona Department of Public Safety,Bell 429 GlobalRanger,Rotorcraft,COMMUNITY_POLICE
+AB399C,N822PP,Massachusetts State Police,Eurocopter EC135 T2,Rotorcraft,COMMUNITY_POLICE
+AB3CD4,N823JM,Massachusetts State Police,Eurocopter EC135,Rotorcraft,COMMUNITY_POLICE
+AB3CE3,N823KB,Department of Homeland Security,Sikorsky HH-60L Black Hawk,Rotorcraft,COMMUNITY_FEDERAL
+AB3FBF,N824AH,Massachusetts State Police,Eurocopter EC135 T2,Rotorcraft,COMMUNITY_POLICE
+AB4176,N824TX,Texas Department of Public Safety,Eurocopter Squirrel AS.350 B3,Rotorcraft,COMMUNITY_POLICE
+AB448D,N825MM,Massachusetts State Police,Eurocopter EC135 T2,Rotorcraft,COMMUNITY_POLICE
+AB486E,N826PD,Anaheim Police Dept,Eurocopter AS350 Squirrel,Rotorcraft,COMMUNITY_POLICE
+AB4C7E,N827ST,MI State Police,Bell UH-1H Iroquois,Rotorcraft,COMMUNITY_POLICE
+AB4C9B,N827TX,Texas Department of Public Safety,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_POLICE
+AB5286,N829CK,Department of Justice,Beechcraft King Air 350,Fixed wing multi engine,COMMUNITY_FEDERAL
+AB532D,N829KB,Department of Homeland Security,Sikorsky HH-60L Black Hawk,Rotorcraft,COMMUNITY_FEDERAL
+AB593D,N830KB,Department of Homeland Security,Sikorsky HH-60L Black Hawk,Rotorcraft,COMMUNITY_FEDERAL
+AB6462,N833KB,Department of Homeland Security,Sikorsky HH-60L Black Hawk,Rotorcraft,COMMUNITY_FEDERAL
+AB74FF,N8372F,Houston Police Department,MD Helicopters 369 E,Rotorcraft,COMMUNITY_POLICE
+AB76F5,N838KB,Department of Homeland Security,Sikorsky HH-60L Black Hawk,Rotorcraft,COMMUNITY_FEDERAL
+AB7B5A,N839SA,Department of Homeland Security,Cessna T206H Turbo Stationair,Fixed wing single engine,COMMUNITY_FEDERAL
+AB876E,N842BP,Department of Homeland Security,Eurocopter AS350 B2 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+AB8B25,N843BP,Department of Homeland Security,Eurocopter AS350 B2 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+AB8EDC,N844BP,Department of Homeland Security,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+AB9074,N844TX,Texas Department of Public Safety,Eurocopter Squirrel AS.350 B3,Rotorcraft,COMMUNITY_POLICE
+AB9293,N845BP,Department of Homeland Security,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+AB964A,N846BP,Department of Homeland Security,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+AB9A01,N847BP,Department of Homeland Security,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+AB9DB8,N848BP,Department of Homeland Security,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+ABA16F,N849BP,Department of Homeland Security,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+ABA77F,N850BP,Department of Homeland Security,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+ABAB7F,N851EM,Los Angeles Police Dept,Beech C-12C Huron,Fixed wing multi engine,COMMUNITY_POLICE
+ABB2A4,N853BP,Department of Homeland Security,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+ABB65B,N854BP,Department of Homeland Security,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+ABB7B4,N854RJ,Pasadena Police Dept,Bell OH-58A Kiowa,Rotorcraft,COMMUNITY_POLICE
+ABBDC9,N856BP,Department of Homeland Security,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+ABD947,N86245,Department of Homeland Security,Sikorsky UH-60L Black Hawk,Rotorcraft,COMMUNITY_FEDERAL
+ABF8B4,N8700F,Houston Police Department,Schweizer 269 C,Rotorcraft,COMMUNITY_POLICE
+ABFF66,N872ST,Pennsylvania State Police,Bell 407GX,Rotorcraft,COMMUNITY_POLICE
+AC00C7,N87246,Department of Homeland Security,Sikorsky UH-60L Black Hawk,Rotorcraft,COMMUNITY_FEDERAL
+AC031D,N873ST,Pennsylvania State Police,Bell 407GX,Rotorcraft,COMMUNITY_POLICE
+AC06D4,N874ST,Pennsylvania State Police,Bell 407GX,Rotorcraft,COMMUNITY_POLICE
+AC0A8B,N875ST,Pennsylvania State Police,Bell 407GX,Rotorcraft,COMMUNITY_POLICE
+AC0E42,N876ST,Pennsylvania State Police,Bell 407GX,Rotorcraft,COMMUNITY_POLICE
+AC15B0,N878ST,Pennsylvania State Police,Cessna 208B-EX Caravan,Fixed wing single engine,COMMUNITY_POLICE
+AC1967,N879ST,Pennsylvania State Police,Pilatus PC-12 47E,Fixed wing single engine,COMMUNITY_POLICE
+AC19C5,N879WM,Psl Surveys (DOJ),Cessna 182T Skylane,Fixed wing single engine,COMMUNITY_FEDERAL
+AC1D10,N88SD,Chicago Police Dept,Bell HH-1N,Rotorcraft,COMMUNITY_POLICE
+AC46F2,N890SP,West Virginia State Police,Bell 206B Jet Ranger,Rotorcraft,COMMUNITY_POLICE
+AC51A5,N893N,US Customs and Border Protection,AS-350 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+AC5985,N895SP,West Virginia State Police,Bell 206B Jet Ranger,Rotorcraft,COMMUNITY_POLICE
+AC6BAF,N9NJ,New Jersey State Police,AgustaWestland AW.139,Rotorcraft,COMMUNITY_POLICE
+AC6C18,N9SP,New York State Police,Bell 430,Rotorcraft,COMMUNITY_POLICE
+AC6E92,N90TX,Texas Department of Public Safety,Eurocopter Squirrel AS.350 B2,Rotorcraft,COMMUNITY_POLICE
+AC7D0A,N90322,Alaska Department of Public Safety,Cessna 206H Stationair,Fixed wing single engine,COMMUNITY_POLICE
+AC872B,N906TM,Rkt Productions (DOJ),Cessna 182T Skylane,Fixed wing single engine,COMMUNITY_FEDERAL
+AC917C,N909K,Austin Police Dept,Bell OH-58C Kiowa,Rotorcraft,COMMUNITY_POLICE
+AC94A7,N91DK,DeKalb County Police,Eurocopter AS350 Squirrel,Rotorcraft,COMMUNITY_POLICE
+AC97AB,N910LF,Nby Productions (DOJ),Cessna 182T Skylane,Fixed wing single engine,COMMUNITY_FEDERAL
+AC9A73,N911AS,District of Columbia Police,Eurocopter AS350 Squirrel,Rotorcraft,COMMUNITY_POLICE
+AC9A7A,N911AZ,Arizona Department of Public Safety,Bell 429 GlobalRanger,Rotorcraft,COMMUNITY_POLICE
+AC9AB0,N911DC,District of Columbia Police,Eurocopter AS350 Squirrel,Rotorcraft,COMMUNITY_POLICE
+AC9AF4,N911FW,Fort Worth Police Dept,Bell 206B Jet Ranger,Rotorcraft,COMMUNITY_POLICE
+AC9B1C,N911HL,Jefferson Parish Sheriff's Office,Bell 407,Rotorcraft,COMMUNITY_POLICE
+AC9B35,N911JL,Jefferson Parish Sheriff's Office,Bell 429 Global Ranger,Rotorcraft,COMMUNITY_POLICE
+AC9B88,N911MU,St Louis County Police,MD 369E,Rotorcraft,COMMUNITY_POLICE
+AC9B9B,N911NN,Tehama County Sheriff's Office,Bell UH-1H Iroquois,Rotorcraft,COMMUNITY_POLICE
+AC9BAE,N911PG,Prince Georges County Police Dept,MD 520N,Rotorcraft,COMMUNITY_POLICE
+AC9BAF,N911PH,St Louis County Police,MD 369E,Rotorcraft,COMMUNITY_POLICE
+AC9BE9,N911RR,Monroe County Sheriff's Office,Sikorsky S-76C,Rotorcraft,COMMUNITY_POLICE
+AC9C45,N911VH,Cook County Sheriff's Office,Bell 429 Global Ranger,Rotorcraft,COMMUNITY_POLICE
+AC9C6D,N911WY,Las Vegas Police Dept,MD 369,Rotorcraft,COMMUNITY_POLICE
+AC9C9F,N911YY,Chicago Police Dept,Bell 206L Long Ranger,Rotorcraft,COMMUNITY_POLICE
+AC9CAF,N911ZP,Chicago Police Dept,Bell 429 Global Ranger,Rotorcraft,COMMUNITY_POLICE
+AC9CB0,N911ZQ,Chicago Police Dept,Bell 407,Rotorcraft,COMMUNITY_POLICE
+AC9CB1,N911ZR,Chicago Police Dept,Bell 407,Rotorcraft,COMMUNITY_POLICE
+AC9E93,N912EX,Obr Leasing (DOJ),Cessna 182T Skylane,Fixed wing single engine,COMMUNITY_FEDERAL
+AC9F65,N912PG,Prince Georges County Police Dept,MD 520N,Rotorcraft,COMMUNITY_POLICE
+ACA29B,N913JC,RKT Productions (DOJ),Cessna T206H Turbo Stationair,Fixed wing single engine,COMMUNITY_FEDERAL
+ACA31C,N913PG,Prince Georges County Police Dept,MD 520N,Rotorcraft,COMMUNITY_POLICE
+ACA3C6,N913WB,Los Angeles Police Dept,Eurocopter AS350 Squirrel,Rotorcraft,COMMUNITY_POLICE
+ACAAD2,N915SD,Harris County Sheriff's Office,Bell OH-58A Kiowa,Rotorcraft,COMMUNITY_POLICE
+ACAEF9,N916WR,PSL Surveys (DOJ),Cessna 182T Skylane,Fixed wing single engine,COMMUNITY_FEDERAL
+ACB076,N9168S,Department of Homeland Security,General Atomics MQ-9 Predator B,Fixed wing single engine,COMMUNITY_FEDERAL
+ACB0AC,N917A,Department of Homeland Security,King Air 350CER,Fixed wing multi engine,COMMUNITY_FEDERAL
+ACB0CB,N917BF,Department of Homeland Security,General Atomics MQ-9 Predator B,Fixed wing single engine,COMMUNITY_FEDERAL
+ACB15C,N917HA,Department of Homeland Security,General Atomics MQ-9 Predator B,Fixed wing single engine,COMMUNITY_FEDERAL
+ACB175,N917JA,Department of Homeland Security,General Atomics MQ-9 Predator B,Fixed wing single engine,COMMUNITY_FEDERAL
+ACB1A0,N917KU,Department of Homeland Security,General Atomics MQ-9 Predator B,Fixed wing single engine,COMMUNITY_FEDERAL
+ACB1AD,N917LG,Department of Homeland Security,General Atomics MQ-9 Predator B,Fixed wing single engine,COMMUNITY_FEDERAL
+ACB202,N917PS,Department of Homeland Security,General Atomics MQ-9 Predator B,Fixed wing single engine,COMMUNITY_FEDERAL
+ACB234,N917RS,Department of Homeland Security,General Atomics MQ-9 Predator B,Fixed wing single engine,COMMUNITY_FEDERAL
+ACB5AC,N918PD,New York City Police Dept,Bell 429 GlobalRanger,Rotorcraft,COMMUNITY_POLICE
+ACC1F9,N921AZ,Arizona Department of Public Safety,B200 Super King Air,Fixed wing multi engine,COMMUNITY_POLICE
+ACC2EC,N921LS,Ng Research (DOJ),Cessna T206H Turbo Stationair,Fixed wing single engine,COMMUNITY_FEDERAL
+ACC6B5,N922MK,National Aircraft Leasing (DOJ),Cessna 182T Skylane,Fixed wing single engine,COMMUNITY_FEDERAL
+ACD93E,N927M,Department of Homeland Security,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+ACDFFD,N929E,Department of Homeland Security,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_FEDERAL
+ACE158,N929TX,Texas Department of Public Safety,Airbus AS350 B3 Ecureuil,Rotorcraft,COMMUNITY_POLICE
+ACE6F2,N930PD,Cullman Police Dept,Bell OH-58A Kiowa,Rotorcraft,COMMUNITY_POLICE
+AD3019,N949RL,National Aircraft Leasing (DOJ),Cessna T206H Turbo Stationair,Fixed wing single engine,COMMUNITY_FEDERAL
+AD3CE5,N952JH,Los Angeles County Sheriff's Dept,Eurocopter AS332 Super Puma,Rotorcraft,COMMUNITY_POLICE
+AD46BF,N9546T,Aerographics (DOJ),Cessna 210 Centurion,Fixed wing single engine,COMMUNITY_FEDERAL
+AD4CB0,N956TX,Texas Department of Public Safety,Cessna 208 Caravan,Fixed wing single engine,COMMUNITY_POLICE
+AD56F0,N959JT,Psl Surveys (DOJ),Cessna T206H Turbo Stationair,Fixed wing single engine,COMMUNITY_FEDERAL
+AD57CA,N959TL,Department of Justice,Bell 412EP,Rotorcraft,COMMUNITY_FEDERAL
+AD645E,N962JB,National Aircraft Leasing (DOJ),Cessna 182T Skylane,Fixed wing single engine,COMMUNITY_FEDERAL
+AD64DB,N962PB,National Aircraft Leasing (DOJ),Cessna 182T Skylane,Fixed wing single engine,COMMUNITY_FEDERAL
+AD6BDA,N964JR,Fvx Research (DOJ),Cessna T206H Turbo Stationair,Fixed wing single engine,COMMUNITY_FEDERAL
+AD7B9D,N968TX,Texas Department of Public Safety,Cessna 208 Caravan,Fixed wing single engine,COMMUNITY_POLICE
+AD8CAF,N972SM,National Aircraft Leasing (DOJ),Cessna T206H Turbo Stationair,Fixed wing single engine,COMMUNITY_FEDERAL
+AD9ECA,N977MS,Maricopa County Sheriff,Bell 407,Rotorcraft,COMMUNITY_POLICE
+ADBAD9,N984JS,Fvx Research (DOJ),Cessna 182T Skylane,Fixed wing single engine,COMMUNITY_FEDERAL
+ADBECC,N985MB,Department of Justice,Bell 412EP,Rotorcraft,COMMUNITY_FEDERAL
+ADC1C3,N986DK,Nbr Aviation (DOJ),Cessna 182T Skylane,Fixed wing single engine,COMMUNITY_FEDERAL
+ADC293,N986MT,Otv Leasing (DOJ),Cessna 182T Skylane,Fixed wing single engine,COMMUNITY_FEDERAL
+ADCE96,N989WQ,Department of Homeland Security,General Atomics MQ-9 Predator B,Fixed wing single engine,COMMUNITY_FEDERAL
+ADDEE2,N993MG,Department of Justice,Bell 412EP,Rotorcraft,COMMUNITY_FEDERAL
+C006E1,C-FCPS,Calgary Police Service Air Support Unit,Eurocopter AS350 Squirrel,Rotorcraft,COMMUNITY_POLICE
+C00C29,C-FEPS,Edmonton Police Service,Eurocopter EC120B Colibri,Rotorcraft,COMMUNITY_POLICE
+C00C2B,C-FEPU,Edmonton Police Service,Eurocopter AS350 Squirrel,Rotorcraft,COMMUNITY_POLICE
+C01121,C-FGMQ,Royal Canadian Mounted Police,Pilatus PC-12 47E,,COMMUNITY_POLICE
+C01393,C-FHKS,Royal Canadian Mounted Police,Sikorsky UH-60A Blackhawk,,COMMUNITY_POLICE
+C01751,C-FIVO,Calgary Police Service Air Support Unit,Eurocopter AS350 Squirrel,Rotorcraft,COMMUNITY_POLICE
+C02137,C-FMPA,Royal Canadian Mounted Police,Pilatus PC-12 47E,,COMMUNITY_POLICE
+C02138,C-FMPB,Royal Canadian Mounted Police,Pilatus PC-12 45,,COMMUNITY_POLICE
+C0213C,C-FMPF,Royal Canadian Mounted Police,Pilatus PC-12 47,,COMMUNITY_POLICE
+C0213E,C-FMPH,Royal Canadian Mounted Police,Eurocopter AS350 Squirrel,Rotorcraft,COMMUNITY_POLICE
+C02141,C-FMPK,Royal Canadian Mounted Police,Pilatus PC-12 47E,,COMMUNITY_POLICE
+C02146,C-FMPP,Royal Canadian Mounted Police,Eurocopter AS350 Squirrel,Rotorcraft,COMMUNITY_POLICE
+C02147,C-FMPQ,Royal Canadian Mounted Police,Eurocopter EC120B Colibri,Rotorcraft,COMMUNITY_POLICE
+C02682,C-FOPD,Ontario Provincial Police,Pilatus PC-12 47E,,COMMUNITY_POLICE
+C0268E,C-FOPP,Ontario Provincial Police,Eurocopter EC135 P2,Rotorcraft,COMMUNITY_POLICE
+C02691,C-FOPS,Ontario Provincial Police,Eurocopter EC135 P2,Rotorcraft,COMMUNITY_POLICE
+C02E72,C-FRPH,Royal Canadian Mounted Police,Cessna 208 Caravan,,COMMUNITY_POLICE
+C02E7B,C-FRPQ,Royal Canadian Mounted Police,Eurocopter AS350 Squirrel,Rotorcraft,COMMUNITY_POLICE
+C03121,C-FSPS,Saskatoon Board of Police Commissioners,Cessna 182T Skylane,,COMMUNITY_POLICE
+C0319A,C-FSUJ,Royal Canadian Mounted Police,Cessna 208 Caravan,,COMMUNITY_POLICE
+C04620,C-GAOL,Winnipeg Police Dept,Eurocopter EC120B Colibri,Rotorcraft,COMMUNITY_POLICE
+C050C2,C-GEPD,Edmonton Police Service,Eurocopter EC120B Colibri,Rotorcraft,COMMUNITY_POLICE
+C065DF,C-GMPA,Royal Canadian Mounted Police,Pilatus PC-12 47E,,COMMUNITY_POLICE
+C065E0,C-GMPB,Royal Canadian Mounted Police,Pilatus PC-12 47E,,COMMUNITY_POLICE
+C065E3,C-GMPE,Royal Canadian Mounted Police,Pilatus PC-12 47E,,COMMUNITY_POLICE
+C065E4,C-GMPF,Royal Canadian Mounted Police,Eurocopter AS350 Squirrel,Rotorcraft,COMMUNITY_POLICE
+C065E7,C-GMPI,Royal Canadian Mounted Police,Quest Aircraft Company Kodiak 100,,COMMUNITY_POLICE
+C065E8,C-GMPJ,Royal Canadian Mounted Police,DHC-6 Twin Otter 300,,COMMUNITY_POLICE
+C065E9,C-GMPK,Royal Canadian Mounted Police,Eurocopter AS350 Squirrel,Rotorcraft,COMMUNITY_POLICE
+C065EB,C-GMPM,Royal Canadian Mounted Police,Pilatus PC-12 47E,,COMMUNITY_POLICE
+C065EC,C-GMPN,Royal Canadian Mounted Police,Eurocopter AS350 Squirrel,Rotorcraft,COMMUNITY_POLICE
+C065ED,C-GMPO,Royal Canadian Mounted Police,Pilatus PC-12 47E,,COMMUNITY_POLICE
+C065EE,C-GMPP,Royal Canadian Mounted Police,Pilatus PC-12 45,,COMMUNITY_POLICE
+C065EF,C-GMPQ,Royal Canadian Mounted Police,Pilatus PC-12 47E,,COMMUNITY_POLICE
+C065F0,C-GMPR,Royal Canadian Mounted Police,Cessna 208 Caravan,,COMMUNITY_POLICE
+C065F2,C-GMPT,Royal Canadian Mounted Police,Eurocopter EC120B Colibri,Rotorcraft,COMMUNITY_POLICE
+C065F4,C-GMPV,Royal Canadian Mounted Police,Pilatus PC-12 47E,,COMMUNITY_POLICE
+C065F5,C-GMPW,Royal Canadian Mounted Police,Pilatus PC-12 47E,,COMMUNITY_POLICE
+C065F6,C-GMPX,Royal Canadian Mounted Police,Pilatus PC-12 47E,,COMMUNITY_POLICE
+C065F7,C-GMPY,Royal Canadian Mounted Police,Pilatus PC-12 45,,COMMUNITY_POLICE
+C068D5,C-GNSE,Royal Canadian Mounted Police,Cessna T206H Turbo Stationair,,COMMUNITY_POLICE
+E02090,LV-BBP,Province of Salta Police,Bell 407,Rotorcraft,COMMUNITY_POLICE
+E0214E,LQ-BEN,Buenos Aires Police,AS350 Squirrel,Rotorcraft,COMMUNITY_POLICE
+E0224F,LQ-BIO,Buenos Aires Police,AS350 Squirrel,Rotorcraft,COMMUNITY_POLICE
+E02253,LQ-BIS,Buenos Aires Police,AS350 Squirrel,Rotorcraft,COMMUNITY_POLICE
+E0240C,LV-BPL,Argentine Federal Police,Learjet 35A,,COMMUNITY_POLICE
+E06447,LQ-FQG,Argentine Federal Police,Eurocopter EC135 P1,Rotorcraft,COMMUNITY_POLICE
+E075CB,LV-GWK,Argentine Federal Police,Robinson R44,Rotorcraft,COMMUNITY_POLICE
+E08581,LQ-HVA,Argentine Federal Police,Eurocopter EC145,Rotorcraft,COMMUNITY_POLICE
+E085CE,LQ-HWN,Argentine Federal Police,Eurocopter EC135,Rotorcraft,COMMUNITY_POLICE
+E0A0D1,LQ-JCQ,Argentine Federal Police,Pilatus PC-12 47E,,COMMUNITY_POLICE
+E0A111,LQ-JDQ,Argentine Federal Police,Pilatus PC-6,,COMMUNITY_POLICE
+E0D48D,LQ-MRM,Argentine Federal Police,Cessna Citation I,,COMMUNITY_POLICE
+E2002F,GN-807,Argentine Federal Police,Pilatus PC-6,,COMMUNITY_POLICE
+E20086,GN-816,Argentine Federal Police,SOCATA TBM 700B,Rotorcraft,COMMUNITY_POLICE
+E47DFD,PR-DPF,Brazilian Federal Police,Embraer ERJ-145 ER,,COMMUNITY_POLICE
+E48421,PR-PFN,Brazilian Federal Police,Embraer ERJ-145 LR,,COMMUNITY_POLICE
+E48E9F,PR-DOA,Brazilian Federal Police,Cessna 208 Caravan,,COMMUNITY_POLICE
+E494D4,PP-FOY,Brazilian Federal Police,B350C Super King Air,,COMMUNITY_POLICE
+E8064A,C-21,Chilean National Police,AgustaWestland AW.109E,Rotorcraft,COMMUNITY_POLICE
+E8064B,C-22,Chilean National Police,AgustaWestland AW.109E,Rotorcraft,COMMUNITY_POLICE
+E8064C,C-23,Chilean National Police,AgustaWestland AW.109E,Rotorcraft,COMMUNITY_POLICE
+E8064D,C-24,Chilean National Police,AgustaWestland AW.109E,Rotorcraft,COMMUNITY_POLICE
+E8065C,C-52,Chilean Police,B200GT Super King Air,,COMMUNITY_POLICE
+E80670,C-54,Chilean Police,B200 Super King Air,,COMMUNITY_POLICE
+E80672,C-03,Chilean National Police,Eurocopter EC135 P2,Rotorcraft,COMMUNITY_POLICE
+E80673,C-27,Chilean National Police,AgustaWestland AW.139,Rotorcraft,COMMUNITY_POLICE
+E84A5A,PNE-220,Ecuadorian National Police,B350 Super King Air,,COMMUNITY_POLICE
+E850DE,PNE-222,Ecuadorian National Police,Piper PA-34 200T,,COMMUNITY_POLICE
+E90E07,CX-MIA,Uruguay Police,Robinson R44,Rotorcraft,COMMUNITY_POLICE
+E90E0E,CX-MIE,Uruguay Police,Robinson R66,Rotorcraft,COMMUNITY_POLICE

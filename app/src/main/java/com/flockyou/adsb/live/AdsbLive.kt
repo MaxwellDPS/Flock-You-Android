@@ -62,8 +62,14 @@ data class LiveAircraft(
      * registry data, LeAircraftRegistry); null otherwise. Looked up on the phone, never online.
      */
     val leRegistrant: String? = null,
-    /** US registration mark of that entry ("N123AB"). */
+    /** Registration mark of that entry ("N123AB"). */
     val leRegistration: String? = null,
+    /** Why it is on the list: a [com.flockyou.adsb.detect.LeBasis] name. "GOVERNMENT" is no evidence of law enforcement. */
+    val leBasis: String? = null,
+    /** "FAA registry, 2026-12-17" or "plane-alert-db, 2026-12-17". */
+    val leSource: String? = null,
+    /** "Rotorcraft", "Fixed wing single engine", ... from the list, for the map symbol when no category was sent. */
+    val leAircraftType: String? = null,
 ) {
     val hasPosition: Boolean get() = latitude != null && longitude != null
 
