@@ -232,6 +232,9 @@ class ScanningService : Service() {
     lateinit var llmEngineManager: com.flockyou.ai.LlmEngineManager
 
     @Inject
+    lateinit var aiSettingsRepository: com.flockyou.data.AiSettingsRepository
+
+    @Inject
     lateinit var deduplicator: com.flockyou.detection.DetectionDeduplicator
 
     @Inject

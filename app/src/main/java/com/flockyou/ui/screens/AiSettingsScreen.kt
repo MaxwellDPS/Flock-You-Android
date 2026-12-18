@@ -25,6 +25,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import com.flockyou.data.AiModel
 import com.flockyou.data.AiModelStatus
 import com.flockyou.data.AiSettings
+import com.flockyou.data.AutoAnalyzeLevel
 import com.flockyou.data.ApiStability
 import com.flockyou.data.LlmEnginePreference
 import com.flockyou.ai.DetectionAnalyzer
@@ -153,7 +154,7 @@ fun AiSettingsScreen(
                         onAnalyzeDetectionsChange = { viewModel.setAnalyzeDetections(it) },
                         onThreatAssessmentsChange = { viewModel.setGenerateThreatAssessments(it) },
                         onIdentifyUnknownChange = { viewModel.setIdentifyUnknownDevices(it) },
-                        onAutoAnalyzeChange = { viewModel.setAutoAnalyzeNewDetections(it) }
+                        onAutoAnalyzeLevelChange = { viewModel.setAutoAnalyzeLevel(it) }
                     )
                 }
 
@@ -438,7 +439,7 @@ private fun CapabilitiesCard(
     onAnalyzeDetectionsChange: (Boolean) -> Unit,
     onThreatAssessmentsChange: (Boolean) -> Unit,
     onIdentifyUnknownChange: (Boolean) -> Unit,
-    onAutoAnalyzeChange: (Boolean) -> Unit
+    onAutoAnalyzeLevelChange: (AutoAnalyzeLevel) -> Unit
 ) {
     SettingsGroup(title = "Analysis capabilities") {
         SwitchRow(
@@ -465,13 +466,93 @@ private fun CapabilitiesCard(
             onCheckedChange = onIdentifyUnknownChange
         )
         SettingsDivider()
-        SwitchRow(
-            title = "Auto-Analyze New Detections",
-            subtitle = "Automatically analyze when new devices are found",
-            icon = Icons.Default.AutoAwesome,
-            checked = settings.autoAnalyzeNewDetections,
-            onCheckedChange = onAutoAnalyzeChange
+        AutoAnalyzeLevelRow(
+            current = AutoAnalyzeLevel.fromId(settings.autoAnalyzeLevel),
+            onChange = onAutoAnalyzeLevelChange
         )
+    }
+}
+
+/** "Auto-analyze new detections": the least severe level whose detections are analysed at once. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AutoAnalyzeLevelRow(
+    current: AutoAnalyzeLevel,
+    onChange: (AutoAnalyzeLevel) -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(FlockTheme.spacing.lg)
+    ) {
+        Text(
+            text = "Auto-analyze new detections",
+            style = MaterialTheme.typography.bodyLarge
+        )
+        Text(
+            text = "Start AI analysis as soon as a detection of this severity is stored. " +
+                "The rest are analysed by the background run, most severe first.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        Spacer(modifier = Modifier.height(FlockTheme.spacing.md))
+
+        ExposedDropdownMenuBox(
+            expanded = expanded,
+            onExpandedChange = { expanded = it }
+        ) {
+            OutlinedTextField(
+                value = current.displayName,
+                onValueChange = { },
+                readOnly = true,
+                label = { Text("Severity") },
+                leadingIcon = { Icon(Icons.Default.AutoAwesome, contentDescription = null) },
+                trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .menuAnchor()
+            )
+
+            ExposedDropdownMenu(
+                expanded = expanded,
+                onDismissRequest = { expanded = false }
+            ) {
+                AutoAnalyzeLevel.entries.forEach { level ->
+                    DropdownMenuItem(
+                        text = {
+                            Column {
+                                Text(
+                                    if (level == AutoAnalyzeLevel.DEFAULT) "${level.displayName} (default)" else level.displayName
+                                )
+                                Text(
+                                    text = level.description,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        },
+                        onClick = {
+                            expanded = false
+                            if (level != current) onChange(level)
+                        }
+                    )
+                }
+            }
+        }
+
+        if (current.mayDelaySeriousDetections) {
+            Spacer(modifier = Modifier.height(FlockTheme.spacing.sm))
+            Text(
+                text = "Low and Info detections are frequent. Analysing each one at once uses more " +
+                    "battery and can delay the analysis of serious detections.",
+                style = MaterialTheme.typography.bodySmall,
+                color = FlockTheme.colors.statusWarning,
+                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+            )
+        }
     }
 }
 
