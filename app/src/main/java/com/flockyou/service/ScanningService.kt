@@ -822,6 +822,7 @@ class ScanningService : Service() {
                 BackgroundRestartSupport.notifyScanningStopped(this)
             }
             releaseWakeLock()
+            stopUsbRadioScreenHold()
             stopSelf(startId)
             return START_NOT_STICKY
         }
@@ -865,6 +866,7 @@ class ScanningService : Service() {
 
         // Release wake lock
         releaseWakeLock()
+        stopUsbRadioScreenHold()
 
         stopScanning()
         destroyDetectors()

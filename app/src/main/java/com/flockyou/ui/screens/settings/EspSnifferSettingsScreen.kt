@@ -14,6 +14,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Usb
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -98,6 +99,7 @@ fun EspSnifferSettingsScreen(
         onBleChange = viewModel::setBle,
         onIeee154Change = viewModel::setIeee154,
         onIeee154SharedChange = viewModel::setIeee154OnSharedBoard,
+        onKeepScreenOnChange = viewModel::setKeepScreenOnWithUsbRadio,
         onSubGhzChange = viewModel::setSubGhz,
         onNrf24Change = viewModel::setNrf24,
         onAdapterChosenChange = viewModel::setAdapterChosen,
@@ -120,6 +122,7 @@ internal fun EspSnifferSettingsContent(
     onNrf24Change: (Boolean) -> Unit,
     onAdapterChosenChange: (key: String, chosen: Boolean) -> Unit,
     onIeee154SharedChange: (Boolean) -> Unit = {},
+    onKeepScreenOnChange: (Boolean) -> Unit = {},
     /** The "Board firmware" group ([EspFirmwareGroup]); empty in previews. */
     firmwareGroup: @Composable () -> Unit = {}
 ) {
@@ -161,6 +164,15 @@ internal fun EspSnifferSettingsContent(
                         icon = Icons.Default.Usb,
                         checked = settings.enabled,
                         onCheckedChange = onEnabledChange
+                    )
+                    SettingsDivider()
+                    SettingsSwitchRow(
+                        title = "Keep the screen on while a USB radio is plugged in",
+                        subtitle = "Sniffer board or RTL-SDR stick. Stops the phone locking, which " +
+                            "can cut the USB port. Screen stays dimmed; the power button still locks it",
+                        icon = Icons.Default.LightMode,
+                        checked = settings.keepScreenOnWithUsbRadio,
+                        onCheckedChange = onKeepScreenOnChange
                     )
                 }
             }

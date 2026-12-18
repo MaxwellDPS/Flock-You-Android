@@ -28,6 +28,12 @@ data class EspSnifferSettings(
     val subGhz: Boolean = true,
     val nrf24: Boolean = true,
     /**
+     * Keep the screen on (dimmed) while a USB radio (sniffer board or RTL-SDR stick) is attached,
+     * so the phone does not lock. A port set to charging-only when locked drops the radio on the
+     * next unlock and refuses it while locked. On by default: the user asked for it.
+     */
+    val keepScreenOnWithUsbRadio: Boolean = true,
+    /**
      * USB devices behind a generic UART bridge that the user said are sniffer boards, as
      * "vid:pid" (`EspUsbTransport.deviceKey`). Boards with Espressif's own USB id need no entry.
      */
@@ -56,6 +62,7 @@ class EspSnifferSettingsRepository(context: Context) {
         val IEEE154_SHARED = booleanPreferencesKey("esp_sniffer_ieee154_shared")
         val SUBGHZ = booleanPreferencesKey("esp_sniffer_subghz")
         val NRF24 = booleanPreferencesKey("esp_sniffer_nrf24")
+        val KEEP_SCREEN_ON = booleanPreferencesKey("esp_sniffer_keep_screen_on")
         val CHOSEN_DEVICES = stringSetPreferencesKey("esp_sniffer_chosen_devices")
         val FLASH_PAUSE_UNTIL = longPreferencesKey("esp_sniffer_flash_pause_until")
     }
@@ -69,6 +76,7 @@ class EspSnifferSettingsRepository(context: Context) {
             ieee154OnSharedBoard = prefs[Keys.IEEE154_SHARED] ?: false,
             subGhz = prefs[Keys.SUBGHZ] ?: true,
             nrf24 = prefs[Keys.NRF24] ?: true,
+            keepScreenOnWithUsbRadio = prefs[Keys.KEEP_SCREEN_ON] ?: true,
             chosenDevices = prefs[Keys.CHOSEN_DEVICES] ?: emptySet(),
             flashPauseUntilMs = prefs[Keys.FLASH_PAUSE_UNTIL] ?: 0
         )
@@ -94,6 +102,7 @@ class EspSnifferSettingsRepository(context: Context) {
             it[Keys.IEEE154_SHARED] = settings.ieee154OnSharedBoard
             it[Keys.SUBGHZ] = settings.subGhz
             it[Keys.NRF24] = settings.nrf24
+            it[Keys.KEEP_SCREEN_ON] = settings.keepScreenOnWithUsbRadio
             it[Keys.CHOSEN_DEVICES] = settings.chosenDevices
         }
     }
