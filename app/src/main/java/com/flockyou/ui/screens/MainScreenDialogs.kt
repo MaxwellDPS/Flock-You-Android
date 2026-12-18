@@ -72,10 +72,7 @@ fun AiAnalysisResultDialog(
                                     modifier = Modifier.headingSemantics()
                                 )
                                 Spacer(modifier = Modifier.height(4.dp))
-                                Text(
-                                    text = threat,
-                                    style = MaterialTheme.typography.bodySmall
-                                )
+                                MarkdownLiteText(text = threat, literals = literals)
                             }
                         }
                     }

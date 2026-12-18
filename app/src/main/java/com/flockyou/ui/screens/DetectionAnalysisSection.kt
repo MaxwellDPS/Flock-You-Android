@@ -109,9 +109,7 @@ internal fun DetectionAnalysisSection(
     val canPrioritize = EnrichmentStatus.canPrioritize(state, llmEngineActive, userVerdict)
     // Unlabelled strings kept as plain text in the analysis (see MarkdownLite). The macAddress column is
     // protected whatever it holds (address, source key, peer token); it is never labelled as a MAC here.
-    val literals = remember(detection) {
-        listOfNotNull(detection.ssid, detection.deviceName, detection.macAddress, detection.manufacturer)
-    }
+    val literals = remember(detection) { analysisLiterals(detection) }
 
     CollapsibleSection(
         title = if (detection.llmAnalyzed) "AI Analysis" else "Analysis",
@@ -122,7 +120,7 @@ internal fun DetectionAnalysisSection(
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)) {
             if (fpScore != null) {
-                FpVerdictCard(detection = detection, fpScore = fpScore, llmStillPossible = canPrioritize)
+                FpVerdictCard(detection = detection, fpScore = fpScore, llmStillPossible = canPrioritize, literals = literals)
             } else if (aiResult == null) {
                 Text(
                     text = "Not analysed yet",
@@ -133,10 +131,11 @@ internal fun DetectionAnalysisSection(
 
             if (aiResult != null) AiResultContent(aiResult, literals)
 
+            // Open from the start: the gauges and flags are quicker to read than the text above them.
             TechnicalDetailsSection(
                 title = "Analysis technical details",
                 visibleInSimpleMode = false,
-                initiallyExpanded = false
+                initiallyExpanded = true
             ) {
                 AnalysisTechnicalRows(
                     detection = detection,
@@ -154,8 +153,12 @@ internal fun DetectionAnalysisSection(
     }
 }
 
+/** Radio-supplied strings of a detection; MarkdownLite draws them as plain text wherever they occur. */
+internal fun analysisLiterals(detection: Detection): List<String> =
+    listOfNotNull(detection.ssid, detection.deviceName, detection.macAddress, detection.manufacturer)
+
 @Composable
-private fun FpVerdictCard(detection: Detection, fpScore: Float, llmStillPossible: Boolean) {
+private fun FpVerdictCard(detection: Detection, fpScore: Float, llmStillPossible: Boolean, literals: List<String>) {
     val onContainer = MaterialTheme.colorScheme.onPrimaryContainer
     val faint = onContainer.copy(alpha = FlockTheme.opacity.muted)
     val verdict = fpVerdict(fpScore)
@@ -249,7 +252,8 @@ private fun FpVerdictCard(detection: Detection, fpScore: Float, llmStillPossible
                     modifier = Modifier.semantics { heading() }
                 )
                 Spacer(modifier = Modifier.height(FlockTheme.spacing.xs))
-                Text(text = reason, style = MaterialTheme.typography.bodyMedium, color = onContainer)
+                // An on-device model writes this text as markdown (BackgroundAnalysisWorker.describeWithLlm).
+                MarkdownLiteText(text = reason, literals = literals, color = onContainer, comfortable = true)
             }
 
             // Category
@@ -309,6 +313,18 @@ private fun SmallChip(text: String, container: Color, content: Color) {
     }
 }
 
+/**
+ * Recommendations as one bullet list for MarkdownLite. A model sometimes returns an item that already starts
+ * with a bullet or a number; that marker is dropped so the item is not drawn as "• - text".
+ */
+internal fun recommendationsMarkdown(recommendations: List<String>): String =
+    recommendations
+        .map { it.replace(Regex("[\\r\\n]+"), " ").trim().replace(LEADING_LIST_MARKER, "") }
+        .filter { it.isNotBlank() }
+        .joinToString("\n") { "- $it" }
+
+private val LEADING_LIST_MARKER = Regex("^(?:[-*•]|\\d{1,3}[.)])\\s+")
+
 /** The plain-language parts of an AI result, shown in both modes. Model text is drawn through MarkdownLite. */
 @Composable
 private fun AiResultContent(result: AiAnalysisResult, literals: List<String>) {
@@ -337,7 +353,7 @@ private fun AiResultContent(result: AiAnalysisResult, literals: List<String>) {
             }
         }
         result.simpleExplanation?.takeIf { it.isNotBlank() }?.let {
-            Text(text = it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+            MarkdownLiteText(text = it, literals = literals, comfortable = true)
         }
         result.analysis?.takeIf { it.isNotBlank() }?.let {
             MarkdownLiteText(text = it, literals = literals, comfortable = true)
@@ -350,13 +366,12 @@ private fun AiResultContent(result: AiAnalysisResult, literals: List<String>) {
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.semantics { heading() }
             )
-            result.recommendations.forEach { recommendation ->
-                Text(
-                    text = "• $recommendation",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
+            MarkdownLiteText(
+                text = recommendationsMarkdown(result.recommendations),
+                literals = literals,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                comfortable = true
+            )
         }
         result.threatAssessment?.takeIf { it.isNotBlank() }?.let {
             Text(
@@ -366,7 +381,7 @@ private fun AiResultContent(result: AiAnalysisResult, literals: List<String>) {
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.semantics { heading() }
             )
-            MarkdownLiteText(text = it, literals = literals)
+            MarkdownLiteText(text = it, literals = literals, comfortable = true)
         }
         result.error?.takeIf { it.isNotBlank() }?.let {
             Text(text = "Error: $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
@@ -436,6 +451,7 @@ private val ANALYSIS_STATE_GROUPS = setOf("How far did the analysis get?", "Is i
 internal fun DetectionInsightSection(detection: Detection, modifier: Modifier = Modifier) {
     val advanced = LocalAdvancedMode.current
     val insight = remember(detection) { generateDetectionInsight(detection) }
+    val literals = remember(detection) { analysisLiterals(detection) }
     val (container, content) = when (insight.tone) {
         InsightTone.SAFE -> MaterialTheme.colorScheme.tertiaryContainer to MaterialTheme.colorScheme.onTertiaryContainer
         InsightTone.CRITICAL -> FlockTheme.colors.threat(ThreatLevel.CRITICAL).let { it.container to it.onContainer }
@@ -477,7 +493,7 @@ internal fun DetectionInsightSection(detection: Detection, modifier: Modifier = 
                     Text(text = "• $action", style = MaterialTheme.typography.bodySmall, color = content)
                 }
                 insight.fpReason?.takeIf { it.isNotBlank() }?.let {
-                    Text(text = it, style = MaterialTheme.typography.bodySmall, color = content)
+                    MarkdownLiteText(text = it, literals = literals, color = content)
                 }
                 if (advanced) {
                     Text(text = insight.technicalDetails, style = FlockTheme.typography.dataSmall, color = content)
