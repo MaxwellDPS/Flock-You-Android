@@ -1,5 +1,6 @@
 package com.flockyou.service
 
+import com.flockyou.adsb.airframe.annotate
 import android.util.Log
 import com.flockyou.adsb.detect.AircraftWatchList
 import com.flockyou.adsb.detect.LeAircraftRegistry
@@ -99,8 +100,9 @@ internal fun ScanningService.aircraftToggles(): SurveillanceAircraftRules.Toggle
 
 /**
  * Runs the rules over [snapshot], hands the detections that are due to [handleDetection], and
- * returns [snapshot] with the flagged aircraft marked for the map badge and the registrant of
- * aircraft on the built-in law-enforcement list filled in for the map sheet.
+ * returns [snapshot] with the flagged aircraft marked for the map badge, the registrant of
+ * aircraft on the built-in law-enforcement list filled in for the map sheet, and the
+ * registration and type of other US aircraft from the bundled registry.
  *
  * Demo traffic is made up: its detections are stored as test data (shown, never alerted).
  */
@@ -144,5 +146,13 @@ internal suspend fun ScanningService.evaluateSurveillanceAircraft(snapshot: Adsb
             }
         }
     }
-    return leRegistry.annotate(AircraftDetectionState.withRules { it.mark(snapshot) })
+    val marked = leRegistry.annotate(AircraftDetectionState.withRules { it.mark(snapshot) })
+    // Registration and type of every other US aircraft, from the bundled registry. After the
+    // rules: the registry is not a signal, it only names what was heard.
+    return try {
+        com.flockyou.adsb.airframe.FaaAirframeDb.get(applicationContext).annotate(marked)
+    } catch (e: Exception) {
+        Log.w(AIRCRAFT_TAG, "Aircraft registry lookup failed: ${e.javaClass.simpleName}")
+        marked
+    }
 }

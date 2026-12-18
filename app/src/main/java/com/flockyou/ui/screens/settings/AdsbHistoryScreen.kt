@@ -277,6 +277,7 @@ private fun AircraftHistoryDetail(record: AircraftSightingRecord, others: List<A
     val spacing = FlockTheme.spacing
     val stamp = remember { SimpleDateFormat("d MMM yyyy, HH:mm:ss", Locale.getDefault()) }
     val basis = AircraftHistory.basisOf(record)
+    val airframe by rememberAirframe(record.icaoHex)
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -292,7 +293,8 @@ private fun AircraftHistoryDetail(record: AircraftSightingRecord, others: List<A
         KeyValueRow("Aircraft address", record.icaoHex)
         record.registration?.let { KeyValueRow("Registration", it) }
         record.callsign?.let { KeyValueRow("Callsign", it) }
-        record.registrant?.let { registrant ->
+        // A plain registry owner is shown once, on the airframe card below
+        record.registrant?.takeIf { basis != null || airframe.airframe == null }?.let { registrant ->
             KeyValueRow(if (basis == LeBasis.COMMUNITY) "Listed operator" else "Registered to", registrant, mono = false)
             Text(
                 listOfNotNull(basis?.let { LeRegistryHit.basisNote(it) }, record.registrantSource).joinToString(" · "),
@@ -327,7 +329,10 @@ private fun AircraftHistoryDetail(record: AircraftSightingRecord, others: List<A
                 )
             }
         }
-        AircraftLookupSection(record.icaoHex, record.registration, Modifier.padding(top = spacing.md))
+        AirframeSection(airframe, Modifier.padding(top = spacing.md))
+        AircraftLookupSection(
+            record.icaoHex, record.registration ?: airframe.airframe?.registration, Modifier.padding(top = spacing.md)
+        )
     }
 }
 

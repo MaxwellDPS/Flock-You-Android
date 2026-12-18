@@ -14,6 +14,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -33,6 +34,9 @@ import com.flockyou.ui.theme.FlockTheme
  * detection"): what the aircraft broadcast and what the user's list says, then the honesty
  * notes (ADS-B can be faked; an orbit was judged against the phone's own position).
  */
+/** Demo traffic is stored as test data (AdsbDetections): its addresses are made up. */
+private fun isDemoAircraft(detection: Detection): Boolean = detection.matchedPatterns?.contains("[TEST_MODE]") == true
+
 @Composable
 internal fun DetectionAircraftSection(detection: Detection, modifier: Modifier = Modifier) {
     val snapshot = remember(detection.rawData) { AircraftSnapshot.fromRawData(detection.rawData) }
@@ -47,6 +51,12 @@ internal fun DetectionAircraftSection(detection: Detection, modifier: Modifier =
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             rows.forEach { AircraftRow(it) }
+            // The airframe this address belongs to (bundled US registry); made-up demo traffic has none
+            val icaoHex = snapshot?.icaoHex
+            if (icaoHex != null && !isDemoAircraft(detection)) {
+                val airframe by com.flockyou.ui.screens.settings.rememberAirframe(icaoHex)
+                com.flockyou.ui.screens.settings.AirframeSection(airframe, Modifier.padding(vertical = FlockTheme.spacing.sm))
+            }
             notes.forEach { note ->
                 AircraftNote(
                     text = note,

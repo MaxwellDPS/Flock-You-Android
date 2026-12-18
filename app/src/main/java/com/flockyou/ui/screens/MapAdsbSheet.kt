@@ -21,6 +21,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,8 +45,9 @@ import java.util.Locale
 /**
  * The aircraft sheet (design-system card "aircraft sheet"): every field the tracker holds,
  * one row per field, always present. A value that was not sent says so in words; a row is
- * never dropped and never shows 0 or a dash. Nothing is looked up online: no registration,
- * owner, type or photo.
+ * never dropped and never shows 0 or a dash. Registration, owner and type come from the
+ * registry bundled with the app (AirframeSection); nothing is looked up online unless the user
+ * taps a link or "Load picture".
  */
 
 /** Second line of the "Registered to" row: where the name comes from. */
@@ -201,7 +203,12 @@ internal fun AdsbAircraftSheetContent(
         Column { fields.forEach { AircraftFieldRow(it) } }
         // Public pages about this aircraft; made-up demo traffic has none
         if (!state.ui.snapshot.isDemo) {
-            com.flockyou.ui.screens.settings.AircraftLookupSection(aircraft.icaoHex, aircraft.leRegistration)
+            // The airframe this address belongs to, from the bundled US registry
+            val airframe by com.flockyou.ui.screens.settings.rememberAirframe(aircraft.icaoHex)
+            com.flockyou.ui.screens.settings.AirframeSection(airframe)
+            com.flockyou.ui.screens.settings.AircraftLookupSection(
+                aircraft.icaoHex, aircraft.leRegistration ?: airframe.airframe?.registration
+            )
         }
         if (!aircraft.hasPosition) {
             Text(AdsbText.NO_POSITION_NOTE, style = MaterialTheme.typography.bodySmall, color = muted)
