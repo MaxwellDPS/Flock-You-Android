@@ -116,6 +116,10 @@ class DetectionSettingsViewModel @Inject constructor(
     }
 
     /** Wi-Fi monitor mode (OEM builds with the flag only; the Wi-Fi content shows the switch). */
+    fun setWifiMonitorDwellMs(dwellMs: Int) {
+        viewModelScope.launch { repository.setWifiMonitorDwellMs(dwellMs) }
+    }
+
     fun setWifiMonitorModeEnabled(enabled: Boolean) {
         viewModelScope.launch { repository.setWifiMonitorModeEnabled(enabled) }
     }

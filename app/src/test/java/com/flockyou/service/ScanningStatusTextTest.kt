@@ -87,4 +87,17 @@ class ScanningStatusTextTest {
         )
         assertEquals("Detections: 3", ScanningStatusText.build(3, active, active, monitorCapturing = false))
     }
+
+    @Test
+    fun `a refused platform scan is not an error while capture holds the chip`() {
+        val failed = SubsystemStatus.Error(-3, "scan failed")
+        assertEquals(
+            ScanningStatusText.MONITOR_MODE_NOTICE + " | Detections: 3",
+            ScanningStatusText.build(3, SubsystemStatus.Active, failed, monitorCapturing = true)
+        )
+        assertEquals(
+            "Detections: 3 | WiFi: Error",
+            ScanningStatusText.build(3, SubsystemStatus.Active, failed, monitorCapturing = false)
+        )
+    }
 }

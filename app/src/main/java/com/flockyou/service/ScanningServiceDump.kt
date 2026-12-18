@@ -47,6 +47,20 @@ internal fun ScanningService.writeDiagnostics(pw: PrintWriter) {
         pw.println("batterySaver=${pm.isPowerSaveMode} deviceIdle=${pm.isDeviceIdleMode} " +
             "ignoringBatteryOptimizations=${pm.isIgnoringBatteryOptimizations(packageName)}")
     }
+    section("Raw WiFi capture (monitor mode)") {
+        val scanner = wifiMonitorScanner
+        if (scanner == null) {
+            pw.println("not started since the service started")
+        } else {
+            val s = scanner.stats.snapshot(now)
+            pw.println("state=${scanner.state.value.javaClass.simpleName} running=${scanner.isRunning} sessions=${s.sessions}")
+            pw.println("request: dwellMs=${s.dwellMs} frequencies=${if (s.requestedFrequencies == 0) "daemon list" else s.requestedFrequencies.toString()} iface=${s.interfaceName}")
+            pw.println("session: started=${ago(s.sessionStartMs)} frames=${s.sessionFrames} unusable=${s.sessionUnusable} " +
+                "rate=${com.flockyou.scanner.monitor.MonitorCaptureStats.rateText(s.framesPerSecond)} lastFrame=${ago(s.lastFrameMs)}")
+            pw.println("total frames=${s.totalFrames} lastEnd=${s.lastEnd ?: "none"}")
+            pw.println("frames by MHz: " + s.framesByFrequency.entries.joinToString(" ") { "${it.key}=${it.value}" })
+        }
+    }
     section("Location and motion") {
         val fix = currentLocation
         pw.println("fix=" + if (fix == null) "none" else

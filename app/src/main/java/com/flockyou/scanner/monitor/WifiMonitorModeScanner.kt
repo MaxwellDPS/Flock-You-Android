@@ -65,7 +65,7 @@ object WifiMonitorCapability {
  * and a state only a different image can change is reported once ([MonitorReconnectTracker]).
  */
 class WifiMonitorModeScanner(
-    private val request: MonitorCaptureRequest = MonitorCaptureRequest(),
+    val request: MonitorCaptureRequest = MonitorCaptureRequest(),
     private val batchIntervalMs: Long = BATCH_INTERVAL_MS,
     /**
      * Whether platform WiFi scans can run right now (WiFi on, or "WiFi scanning" on). Asked
@@ -102,6 +102,9 @@ class WifiMonitorModeScanner(
     @Volatile private var streaming: MonitorDaemonProtocol? = null
 
     val isRunning: Boolean get() = job?.isActive == true
+
+    /** Counters of what was read from the daemon; kept after capture stops. */
+    val stats = MonitorCaptureStats()
 
     @Synchronized
     fun start() {
@@ -142,6 +145,12 @@ class WifiMonitorModeScanner(
         while (scope?.isActive == true) {
             _state.value = WifiMonitorState.Connecting
             val end = runSession(tracker)
+            stats.onSessionEnd(end.javaClass.simpleName + when (end) {
+                is MonitorSessionEnd.Ended -> " frames=${end.framesRead}" + (end.error?.let { " error=$it" } ?: "")
+                is MonitorSessionEnd.Silent -> " frames=${end.framesRead}"
+                is MonitorSessionEnd.Refused -> " code=${end.code}"
+                else -> ""
+            })
             if (scope?.isActive != true) break
             val decision = tracker.onSessionEnd(end)
             if (decision.announce) Log.w(TAG, decision.reason)
@@ -195,6 +204,7 @@ class WifiMonitorModeScanner(
             var sustained = false
             Log.i(TAG, "Monitor capture started on ${info.interfaceName ?: "?"} bands=${info.bands}")
 
+            stats.onSessionStart(request.clamped(), info.interfaceName, System.currentTimeMillis())
             val aggregator = MonitorFrameAggregator(System.currentTimeMillis())
             var lastDrain = System.currentTimeMillis()
             _state.value = WifiMonitorState.Capturing(info, 0)
@@ -211,6 +221,7 @@ class WifiMonitorModeScanner(
                 }
                 aggregator.onRecord(record)
                 val now = System.currentTimeMillis()
+                stats.onRecord(RadiotapHeader.parse(record.data), now)
                 if (now - lastDrain >= batchIntervalMs) {
                     lastDrain = now
                     _batches.tryEmit(aggregator.drain(now))

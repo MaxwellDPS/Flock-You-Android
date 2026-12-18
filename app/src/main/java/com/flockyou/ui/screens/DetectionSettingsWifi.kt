@@ -1,5 +1,9 @@
 package com.flockyou.ui.screens
 
+import com.flockyou.scanner.monitor.MonitorCaptureDwell
+import com.flockyou.scanner.monitor.MonitorCaptureRequest
+import androidx.compose.material3.FilterChip
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -37,6 +41,7 @@ import com.flockyou.ui.components.ConfirmDialog
 import com.flockyou.ui.components.KeyValueRow
 import com.flockyou.ui.components.ProvideAdvancedMode
 import com.flockyou.ui.components.RawFieldsSection
+import com.flockyou.ui.components.SettingsDivider
 import com.flockyou.ui.components.SettingsGroup
 import com.flockyou.ui.components.SliderRow
 import com.flockyou.ui.components.SwitchRow
@@ -118,6 +123,8 @@ internal fun WifiSettingsContent(
     onUpdateMinTrackingDistance: (Double) -> Unit,
     wifiMonitorModeOn: Boolean = false,
     onSetWifiMonitorMode: (Boolean) -> Unit = {},
+    wifiMonitorDwellMs: Int = MonitorCaptureRequest.DEFAULT_DWELL_MS,
+    onSetWifiMonitorDwell: (Int) -> Unit = {},
     showMasterSwitch: Boolean = true
 ) {
     val feasibility = remember(privilegeMode) {
@@ -171,7 +178,10 @@ internal fun WifiSettingsContent(
 
         if (OemFeatureFlags.WIFI_MONITOR_ENABLED) {
             item(key = "wifi_monitor_mode", contentType = "monitor_mode") {
-                WifiMonitorModeGroup(on = wifiMonitorModeOn, onSet = onSetWifiMonitorMode)
+                WifiMonitorModeGroup(
+                    on = wifiMonitorModeOn, onSet = onSetWifiMonitorMode,
+                    dwellMs = wifiMonitorDwellMs, onSetDwell = onSetWifiMonitorDwell
+                )
             }
         }
 
@@ -244,7 +254,7 @@ internal fun WifiSettingsContent(
  * [SwitchRow] flips optimistically, so a dismissed dialog re-keys the row to snap it back to [on].
  */
 @Composable
-private fun WifiMonitorModeGroup(on: Boolean, onSet: (Boolean) -> Unit) {
+private fun WifiMonitorModeGroup(on: Boolean, onSet: (Boolean) -> Unit, dwellMs: Int, onSetDwell: (Int) -> Unit) {
     var confirmOn by rememberSaveable { mutableStateOf(false) }
     var resetToken by remember { mutableIntStateOf(0) }
 
@@ -257,6 +267,31 @@ private fun WifiMonitorModeGroup(on: Boolean, onSet: (Boolean) -> Unit) {
                 checked = on,
                 onCheckedChange = { turnOn -> if (turnOn) confirmOn = true else onSet(false) }
             )
+        }
+        if (on) {
+            SettingsDivider()
+            Column(modifier = Modifier.padding(horizontal = FlockTheme.spacing.lg, vertical = FlockTheme.spacing.sm)) {
+                Text(
+                    text = "Time on each channel",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "Longer hears more on each channel and takes longer to get round all of them. " +
+                        "A change restarts capture.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)) {
+                    MonitorCaptureDwell.CHOICES_MS.forEach { choice ->
+                        FilterChip(
+                            selected = choice == dwellMs,
+                            onClick = { if (choice != dwellMs) onSetDwell(choice) },
+                            label = { Text(MonitorCaptureDwell.label(choice)) }
+                        )
+                    }
+                }
+            }
         }
     }
 
