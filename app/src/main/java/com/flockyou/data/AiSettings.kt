@@ -45,6 +45,47 @@ enum class PromptCompressionMode(val id: String, val displayName: String, val de
     COMPACT("compact", "Compact", "Compressed prompts for faster inference (~400 tokens)")
 }
 
+/**
+ * Which new detections get their AI analysis started the moment they are stored, by severity.
+ * The rest keep the rule-based result they are stored with and are analysed by the periodic
+ * background runs, most severe first.
+ *
+ * [minLevel] is the least severe level analysed at once; null means none.
+ */
+enum class AutoAnalyzeLevel(
+    val id: String,
+    val displayName: String,
+    val description: String,
+    val minLevel: com.flockyou.data.model.ThreatLevel?
+) {
+    OFF("off", "Off", "Nothing is analysed at once. Every detection waits for the background run.", null),
+    CRITICAL("critical", "Critical only", "Critical detections are analysed as soon as they are stored.",
+        com.flockyou.data.model.ThreatLevel.CRITICAL),
+    HIGH("high", "High and above", "High and Critical detections are analysed as soon as they are stored.",
+        com.flockyou.data.model.ThreatLevel.HIGH),
+    MEDIUM("medium", "Medium and above", "Medium, High and Critical detections are analysed as soon as they are stored.",
+        com.flockyou.data.model.ThreatLevel.MEDIUM),
+    LOW("low", "Low and above", "Everything except Info is analysed as soon as it is stored.",
+        com.flockyou.data.model.ThreatLevel.LOW),
+    ALL("all", "All detections", "Every detection is analysed as soon as it is stored.",
+        com.flockyou.data.model.ThreatLevel.INFO);
+
+    /**
+     * Low and Info detections arrive by the thousand on a drive (passing trackers, beacons),
+     * and each analysis job can run the on-device model for about ten seconds, so serious
+     * detections queue behind them. Shown as a caution in settings.
+     */
+    val mayDelaySeriousDetections: Boolean
+        get() = this == LOW || this == ALL
+
+    companion object {
+        /** Medium and above: the behaviour before this was a setting. */
+        val DEFAULT = MEDIUM
+
+        fun fromId(id: String?): AutoAnalyzeLevel = entries.find { it.id == id } ?: DEFAULT
+    }
+}
+
 data class AiSettings(
     val enabled: Boolean = false,
     val modelDownloaded: Boolean = false,
@@ -56,7 +97,10 @@ data class AiSettings(
     val analyzeDetections: Boolean = true,
     val generateThreatAssessments: Boolean = true,
     val identifyUnknownDevices: Boolean = true,
+    /** Legacy switch, stored but never read by the pipeline. Superseded by [autoAnalyzeLevel]. */
     val autoAnalyzeNewDetections: Boolean = false,
+    /** An [AutoAnalyzeLevel] id: which new detections are analysed at once. */
+    val autoAnalyzeLevel: String = AutoAnalyzeLevel.DEFAULT.id,
     val enableContextualAnalysis: Boolean = true, // Use location/time patterns
     val enableBatchAnalysis: Boolean = false, // Batch analysis for density mapping
     val trackAnalysisFeedback: Boolean = true, // Learn from user feedback
@@ -555,6 +599,7 @@ class AiSettingsRepository @Inject constructor(
         val GENERATE_THREAT_ASSESSMENTS = booleanPreferencesKey("ai_generate_threat_assessments")
         val IDENTIFY_UNKNOWN = booleanPreferencesKey("ai_identify_unknown")
         val AUTO_ANALYZE = booleanPreferencesKey("ai_auto_analyze")
+        val AUTO_ANALYZE_LEVEL = stringPreferencesKey("ai_auto_analyze_level")
         val CONTEXTUAL_ANALYSIS = booleanPreferencesKey("ai_contextual_analysis")
         val BATCH_ANALYSIS = booleanPreferencesKey("ai_batch_analysis")
         val TRACK_FEEDBACK = booleanPreferencesKey("ai_track_feedback")
@@ -630,6 +675,7 @@ class AiSettingsRepository @Inject constructor(
             generateThreatAssessments = prefs[Keys.GENERATE_THREAT_ASSESSMENTS] ?: true,
             identifyUnknownDevices = prefs[Keys.IDENTIFY_UNKNOWN] ?: true,
             autoAnalyzeNewDetections = prefs[Keys.AUTO_ANALYZE] ?: false,
+            autoAnalyzeLevel = AutoAnalyzeLevel.fromId(prefs[Keys.AUTO_ANALYZE_LEVEL]).id,
             enableContextualAnalysis = prefs[Keys.CONTEXTUAL_ANALYSIS] ?: true,
             enableBatchAnalysis = prefs[Keys.BATCH_ANALYSIS] ?: false,
             trackAnalysisFeedback = prefs[Keys.TRACK_FEEDBACK] ?: true,
@@ -740,6 +786,18 @@ class AiSettingsRepository @Inject constructor(
 
     suspend fun setAutoAnalyzeNewDetections(enabled: Boolean) {
         context.aiSettingsDataStore.edit { it[Keys.AUTO_ANALYZE] = enabled }
+    }
+
+    /**
+     * The auto-analyse severity alone, straight from the preferences store. The scanning
+     * service reads this one: [settings] also pulls the Hugging Face token out of encrypted
+     * storage, which the `:scanning` process has no need to open.
+     */
+    val autoAnalyzeLevel: Flow<AutoAnalyzeLevel> = context.aiSettingsDataStore.data
+        .map { AutoAnalyzeLevel.fromId(it[Keys.AUTO_ANALYZE_LEVEL]) }
+
+    suspend fun setAutoAnalyzeLevel(level: AutoAnalyzeLevel) {
+        context.aiSettingsDataStore.edit { it[Keys.AUTO_ANALYZE_LEVEL] = level.id }
     }
 
     suspend fun setContextualAnalysis(enabled: Boolean) {

@@ -21,6 +21,7 @@ import com.flockyou.data.model.*
 import com.flockyou.detection.handler.BleDetectionContext
 import com.flockyou.detection.handler.BleDetectionResult
 import com.flockyou.worker.BackgroundAnalysisWorker
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -196,7 +197,7 @@ internal suspend fun ScanningService.handleDetection(
 
             // Queue for enhanced LLM analysis if not in ephemeral mode
             // This runs in background and will enhance the quick rule-based analysis
-            if (!storeInMemory && ImmediateAnalysisPolicy.wantsImmediateAnalysis(stored)) {
+            if (!storeInMemory && ImmediateAnalysisPolicy.wantsImmediateAnalysis(stored, autoAnalyzeLevel())) {
                 try {
                     BackgroundAnalysisWorker.triggerForDetections(
                         this@handleDetection,
@@ -302,6 +303,20 @@ internal fun ScanningService.handleDatabaseError(e: Exception) {
 }
 
 /**
+ * The user's "Auto-analyze new detections" severity, read when a detection is stored so a
+ * change applies to the next one. Falls back to the default if the store cannot be read.
+ */
+private suspend fun ScanningService.autoAnalyzeLevel(): com.flockyou.data.AutoAnalyzeLevel =
+    try {
+        aiSettingsRepository.autoAnalyzeLevel.first()
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w(TAG, "Could not read the auto-analyze severity: ${e.message}")
+        com.flockyou.data.AutoAnalyzeLevel.DEFAULT
+    }
+
+/**
  * Insert a detection and trigger immediate LLM analysis.
  * This ensures detections are enriched as they come in rather than waiting for batch processing.
  */
@@ -339,8 +354,9 @@ internal suspend fun ScanningService.insertDetectionWithAnalysis(detection: Dete
         throw e
     }
 
-    // Trigger immediate LLM analysis for this detection (MEDIUM and above, ImmediateAnalysisPolicy)
-    if (!ImmediateAnalysisPolicy.wantsImmediateAnalysis(privacyAware)) return
+    // Trigger immediate LLM analysis for this detection (at or above the user's auto-analyze
+    // severity, ImmediateAnalysisPolicy)
+    if (!ImmediateAnalysisPolicy.wantsImmediateAnalysis(privacyAware, autoAnalyzeLevel())) return
     try {
         BackgroundAnalysisWorker.triggerForDetections(
             this@insertDetectionWithAnalysis,

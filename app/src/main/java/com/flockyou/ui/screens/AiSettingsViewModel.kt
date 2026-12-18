@@ -236,9 +236,9 @@ class AiSettingsViewModel @Inject constructor(
         }
     }
 
-    fun setAutoAnalyzeNewDetections(enabled: Boolean) {
+    fun setAutoAnalyzeLevel(level: com.flockyou.data.AutoAnalyzeLevel) {
         viewModelScope.launch {
-            aiSettingsRepository.setAutoAnalyzeNewDetections(enabled)
+            aiSettingsRepository.setAutoAnalyzeLevel(level)
         }
     }
 

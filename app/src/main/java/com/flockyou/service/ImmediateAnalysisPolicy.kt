@@ -1,7 +1,7 @@
 package com.flockyou.service
 
+import com.flockyou.data.AutoAnalyzeLevel
 import com.flockyou.data.model.Detection
-import com.flockyou.data.model.ThreatLevel
 
 /**
  * Which stored detections get their own analysis job the moment they are stored.
@@ -12,16 +12,22 @@ import com.flockyou.data.model.ThreatLevel
  * seconds. The one HIGH cellular detection of that drive still read "AI analysis not run yet"
  * 70 minutes later, behind that queue.
  *
- * Now only MEDIUM and above are analysed at once. LOW and INFO rows keep the rule-based result
- * they are stored with and are picked up by the periodic runs, which take the highest threat
- * level first (`BackgroundAnalysisWorker.Selection.selectDetectionsForAnalysis`). A row that
- * escalates to MEDIUM or above goes through the same call again and is then analysed at once.
+ * The cut-off is the user's "Auto-analyze new detections" setting ([AutoAnalyzeLevel]); its
+ * default, MEDIUM and above, is what was fixed here before. Rows below it keep the rule-based
+ * result they are stored with and are picked up by the periodic runs, which take the highest
+ * threat level first (`BackgroundAnalysisWorker.Selection.selectDetectionsForAnalysis`). A row
+ * that escalates to the cut-off or above goes through the same call again and is then analysed
+ * at once. A detection the user confirmed as a threat is analysed at once whatever its level,
+ * unless the setting is Off.
  *
  * Nothing about detection, storage, scoring or alerting depends on this.
  */
 internal object ImmediateAnalysisPolicy {
-    val MIN_LEVEL: ThreatLevel = ThreatLevel.MEDIUM
-
-    fun wantsImmediateAnalysis(detection: Detection): Boolean =
-        detection.threatLevel.severity >= MIN_LEVEL.severity || detection.confirmedThreat
+    fun wantsImmediateAnalysis(
+        detection: Detection,
+        level: AutoAnalyzeLevel = AutoAnalyzeLevel.DEFAULT
+    ): Boolean {
+        val minLevel = level.minLevel ?: return false
+        return detection.threatLevel.severity >= minLevel.severity || detection.confirmedThreat
+    }
 }
