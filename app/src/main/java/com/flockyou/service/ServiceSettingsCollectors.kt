@@ -46,6 +46,8 @@ internal fun ScanningService.startSettingsCollectors(isRestart: Boolean = false)
     // ESP32 USB sniffer boards follow their own settings store (EspSnifferSubsystem.kt)
     startEspSnifferCollector()
     startAdsbCollector()
+    // Screen stays on while a USB radio is attached, so a locked port cannot drop it (UsbRadioScreenHold.kt)
+    startUsbRadioScreenHold()
     // Holds the Flipper Zero link of the main process while scanning (FlipperLinkBinding.kt)
     startFlipperLinkCollector()
 

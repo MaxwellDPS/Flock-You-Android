@@ -83,6 +83,7 @@ class EspSnifferSettingsViewModel @Inject constructor(
     fun setIeee154OnSharedBoard(on: Boolean) = update(settings.value.copy(ieee154OnSharedBoard = on))
     fun setSubGhz(on: Boolean) = update(settings.value.copy(subGhz = on))
     fun setNrf24(on: Boolean) = update(settings.value.copy(nrf24 = on))
+    fun setKeepScreenOnWithUsbRadio(on: Boolean) = update(settings.value.copy(keepScreenOnWithUsbRadio = on))
 
     fun setAdapterChosen(key: String, chosen: Boolean) {
         val current = settings.value
