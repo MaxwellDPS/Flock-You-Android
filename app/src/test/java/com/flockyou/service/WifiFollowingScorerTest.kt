@@ -146,6 +146,27 @@ class WifiFollowingScorerTest {
     }
 
     @Test
+    fun `car passed again on the same drive has not come back, one met again after a stop has`() {
+        // Drive of 2026-12-17 ("myCadillac abfd", "Car-6f7c"): heard, out of range for
+        // 6 minutes while both keep driving, heard again 4 km on
+        val car = followingCar()
+        val leapfrog = car.take(10) + car.drop(34)
+        assertTrue(leapfrog[10].timestamp - leapfrog[9].timestamp > WifiFollowingScorer.EPISODE_GAP_MS)
+        assertTrue("moved far enough to count as elsewhere", WifiFollowingScorer.reappearedElsewhere(leapfrog))
+        assertFalse(WifiFollowingScorer.cameBackAfterParting(leapfrog))
+        assertFalse(WifiFollowingScorer.carHotspotPersists(leapfrog))
+        assertFalse(WifiFollowingScorer.outlastsSharedRoad(leapfrog))
+        val analysis = WifiFollowingScorer.analyze(leapfrog, trackingDurationMs)
+        assertFalse(WifiFollowingScorer.shouldReport(analysis, minDistance, "myCadillac abfd", leapfrog))
+        assertFalse(WifiFollowingScorer.shouldReport(analysis, minDistance, "Car-6f7c", leapfrog))
+
+        // The user parks for 20 minutes; the network is there when they arrive and again 1 km on
+        val afterStop = car.take(10) + car.drop(10).take(10).map { it.copy(timestamp = it.timestamp + 20 * 60_000L) }
+        assertTrue(WifiFollowingScorer.cameBackAfterParting(afterStop))
+        assertTrue(WifiFollowingScorer.outlastsSharedRoad(afterStop))
+    }
+
+    @Test
     fun `a road bend is not a turn`() {
         // 2 degrees of bearing per 160 m step: 120 degrees in all, never 60 between two legs
         val start = 1_700_000_000_000L

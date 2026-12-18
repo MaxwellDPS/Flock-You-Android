@@ -94,8 +94,34 @@ object WifiFollowingScorer {
         if (sightings.size < 2) return false
         val duration = sightings.last().timestamp - sightings.first().timestamp
         if (duration >= CAR_HOTSPOT_MIN_DURATION_MS) return true
-        return sightings.zipWithNext().any { (a, b) -> b.timestamp - a.timestamp > EPISODE_GAP_MS }
+        return cameBackAfterParting(sightings)
     }
+
+    /** Speed over a gap in the sightings above which the user simply kept driving through it. */
+    const val SAME_TRIP_MIN_KMH = 15.0
+
+    /**
+     * The network was not heard for more than [EPISODE_GAP_MS] and then heard again, and the
+     * user did not just keep driving in between.
+     *
+     * Detection-lowering change, justification: any gap of five minutes used to count as "the
+     * two cars separated and met again". On a drive (2026-12-17, Pixel 9 Pro XL) "myCadillac
+     * abfd" (HIGH 80, 8 minutes) and "Car-6f7c" (CRITICAL 90, 11 minutes) were reported on
+     * exactly that: cars in the same traffic that fell out of WiFi range and were passed
+     * again a few kilometres on. Two cars on one road do that all the time. So a gap the
+     * user drove through at more than [SAME_TRIP_MIN_KMH] on average (position before and
+     * after the gap) is the same trip and no longer counts. A gap during which the user
+     * stayed somewhere or walked still counts as before: the network was at one of the
+     * user's stops and turned up at another. A car that stays behind for the whole drive is
+     * still reported at [CAR_HOTSPOT_MIN_DURATION_MS].
+     */
+    fun cameBackAfterParting(sightings: List<NetworkSighting>): Boolean =
+        sightings.zipWithNext().any { (a, b) ->
+            val gapMs = b.timestamp - a.timestamp
+            if (gapMs <= EPISODE_GAP_MS) return@any false
+            val km = haversineDistanceMeters(a.latitude, a.longitude, b.latitude, b.longitude) / 1000.0
+            km / (gapMs / 3_600_000.0) <= SAME_TRIP_MIN_KMH
+        }
 
     /**
      * [shouldReport] for a named network. A network with a car-hotspot name is held back
@@ -173,12 +199,14 @@ object WifiFollowingScorer {
      * Detection-lowering change, justification: on a two-hour drive (2026-12-17, Pixel 9 Pro
      * XL) seven "Network Following You" rows were stored, up to CRITICAL 90, for networks that
      * were each reported once and never heard again; three had randomized addresses (phone
-     * hotspots). None had a car-maker name, so the car-hotspot rule did not apply. Another
+     * hotspots). The two whose stored evidence was read were in range for 8 and 11 minutes.
+     * Another
      * vehicle on the same road is in range for minutes and kilometres by construction: path
      * share, distance and distinct places are all satisfied by it, and they are everything
      * the score is made of. What a vehicle that follows does and traffic does not:
      *  - it is still there after [CAR_HOTSPOT_MIN_DURATION_MS] (30 minutes), or
-     *  - it went out of range for more than [EPISODE_GAP_MS] and came back, or
+     *  - it went out of range and came back across a stop of the user ([cameBackAfterParting];
+     *    falling out of range and being passed again on the same drive is traffic), or
      *  - it stayed in range through [SHARED_ROAD_MIN_TURNS] turns of the user's route. Cars
      *    that share a road part at junctions; one that takes three turns with the user is on
      *    the user's route, not on the same road.

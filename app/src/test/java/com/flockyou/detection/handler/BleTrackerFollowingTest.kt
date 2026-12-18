@@ -66,6 +66,10 @@ class BleTrackerFollowingTest {
         now += 40_000
         seen("D2:00:00:00:00:02", place = 1, rssi = -62)
         now += 6 * min
+        val linked = seen("D2:00:00:00:00:02", place = 2)!!
+        // The link was just made: the new address does not have the old one's places yet
+        assertTrue(linked.detection.detectionMethod != DetectionMethod.TRACKER_FOLLOWING)
+        now += 6 * min
         val result = seen("D2:00:00:00:00:02", place = 2)!!
 
         assertEquals(DetectionMethod.TRACKER_FOLLOWING, result.detection.detectionMethod)

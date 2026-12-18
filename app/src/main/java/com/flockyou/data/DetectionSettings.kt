@@ -341,8 +341,11 @@ data class DetectionSettings(
     val currentPreset: ProtectionPreset = ProtectionPreset.BALANCED,
 
     // Raw WiFi frame capture (monitor mode). OEM images with the sniffer daemon only, in no
-    // preset, off by default: it takes the WiFi chip whenever WiFi is not connected.
-    val enableWifiMonitorMode: Boolean = false,
+    // preset. On by default (it was off, and a two-hour drive on an image with the daemon
+    // captured nothing because nobody had found the switch). It takes the WiFi chip only
+    // while WiFi is not connected and keeps it until the user switches WiFi on; on a build or
+    // image without the daemon the switch has no effect.
+    val enableWifiMonitorMode: Boolean = true,
 
     // Modem diagnostics (Shannon, /dev/umts_dm0). Only has an effect on builds with
     // OemFeatureFlags.SHANNON_DIAG_ENABLED on a Shannon modem. On by default and in no preset:
@@ -1069,7 +1072,7 @@ class DetectionSettingsRepository @Inject constructor(
                 enableGnssDetection = prefs[Keys.ENABLE_GNSS] ?: false,
                 enableRfDetection = prefs[Keys.ENABLE_RF] ?: false,
                 enableUltrasonicDetection = prefs[Keys.ENABLE_ULTRASONIC] ?: false,
-                enableWifiMonitorMode = prefs[Keys.ENABLE_WIFI_MONITOR_MODE] ?: false,
+                enableWifiMonitorMode = prefs[Keys.ENABLE_WIFI_MONITOR_MODE] ?: true,
                 enableShannonDiagnostics = prefs[Keys.ENABLE_SHANNON_DIAGNOSTICS] ?: true,
                 satelliteServiceExpected = prefs[Keys.SATELLITE_SERVICE_EXPECTED],
                 quietAirTags = prefs[Keys.QUIET_AIRTAGS] ?: false,
