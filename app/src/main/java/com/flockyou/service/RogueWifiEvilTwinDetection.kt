@@ -369,7 +369,15 @@ internal fun RogueWifiMonitor.evaluateEvilTwin(
         // The rating uses the prefix alone, as before the vendor excuses existed: those only
         // decide whether a newcomer without a signal gap is reported at all.
         val high = (suspectNewPrefix || manufacturerDiffers) && overpowering && (close || sameChannel)
+        // Detection-lowering change (MEDIUM -> LOW while passing through), justification in
+        // WifiStationaryTracker.passingThrough: from a moving phone "appeared later" is the
+        // order of the route. HIGH is not lowered, an unknown position lowers nothing, and
+        // the cooldown is per rating, so the MEDIUM report follows once the phone has stayed.
+        val passing = !high && stationary.passingThrough(now)
         val factors = baseFactors.toMutableList()
+        if (passing) {
+            factors += "This phone was moving, so which access point was heard first reflects the route (rated low until the phone stays here)"
+        }
         factors += "Access point ${suspect.bssid} appeared after the network's other access point(s)"
         if (suspectNewPrefix) {
             factors += if (suspectOtherVendor) {
@@ -404,10 +412,14 @@ internal fun RogueWifiMonitor.evaluateEvilTwin(
             ssid = ssid,
             bssid = suspect.bssid,
             rssi = suspect.rssi,
-            confidence = if (high) AnomalyConfidence.HIGH else AnomalyConfidence.MEDIUM,
+            confidence = when {
+                high -> AnomalyConfidence.HIGH
+                passing -> AnomalyConfidence.LOW
+                else -> AnomalyConfidence.MEDIUM
+            },
             contributingFactors = factors,
             relatedNetworks = bssids.toList(),
-            threatScore = if (high) 85 else 65
+            threatScore = if (high) 85 else if (passing) 35 else 65
         )
         return
     }
@@ -532,6 +544,12 @@ internal fun RogueWifiMonitor.collapseSameRadioSiblings(
                 // An open copy of a protected network is the credential-capture twin: HIGH.
                 // Channel + late appearance without a downgrade: MEDIUM.
                 val high = assessment.securityDowngrade
+                // "Appeared well after its sibling" from a moving phone is the order of the
+                // route (WifiStationaryTracker.passingThrough): LOW until the phone stays.
+                // Read on a Pixel 9 Pro XL, 2026-12-18: an AT&T gateway's two 5 GHz radios
+                // (5260 and 5805 MHz, near-identical BSSIDs) stored as MEDIUM 65 while
+                // driving past, one of twelve such rows in four minutes.
+                val passing = !high && stationary.passingThrough(now)
                 reportAnomaly(
                     type = WifiAnomalyType.EVIL_TWIN,
                     description = "Access point copying the address of a sibling BSSID of '$ssid'",
@@ -542,12 +560,18 @@ internal fun RogueWifiMonitor.collapseSameRadioSiblings(
                     ssid = ssid,
                     bssid = suspect.bssid,
                     rssi = suspect.rssi,
-                    confidence = if (high) AnomalyConfidence.HIGH else AnomalyConfidence.MEDIUM,
+                    confidence = when {
+                        high -> AnomalyConfidence.HIGH
+                        passing -> AnomalyConfidence.LOW
+                        else -> AnomalyConfidence.MEDIUM
+                    },
                     contributingFactors = listOf(
                         "BSSID ${suspect.bssid} nearly identical to ${original.bssid}"
-                    ) + assessment.indicators,
+                    ) + assessment.indicators + if (passing) listOf(
+                        "This phone was moving, so which one was heard first reflects the route (rated low until the phone stays here)"
+                    ) else emptyList(),
                     relatedNetworks = bssids.toList(),
-                    threatScore = if (high) 85 else 65
+                    threatScore = if (high) 85 else if (passing) 35 else 65
                 )
                 return null
             }

@@ -85,6 +85,11 @@ object VehicleWifiRules {
     fun isFleetRouterDefaultSsid(ssid: String): Boolean =
         FLEET_ROUTER_DEFAULT_SSID_PATTERNS.any { it.matches(ssid) }
 
+    /** Factory SSID of Cradlepoint's fixed-site IBR200 / IBR600 line: model, three hex digits of the MAC, optional band. */
+    private val FIXED_SITE_ROUTER_SSID = Regex("(?i)^ibr[26]00[a-z]?-[0-9a-f]{3}(-5g)?$")
+
+    fun isFixedSiteRouterSsid(ssid: String): Boolean = FIXED_SITE_ROUTER_SSID.matches(ssid)
+
     fun isGenericVehicleSsid(ssid: String): Boolean =
         GENERIC_VEHICLE_SSID_PATTERNS.any { it.matches(ssid) }
 
@@ -223,6 +228,19 @@ object VehicleWifiRules {
         if (arrived) {
             factors += "Appeared after you had been in one place for ${mobility.stationaryBeforeMs / 60_000} min " +
                 "and has stayed ${mobility.stayedMs / 60_000} min"
+        }
+        // Detection-lowering change (HIGH -> LOW), justification: the IBR200 / IBR600 factory
+        // names belong to Cradlepoint's fixed-site line (see VEHICLE_GRADE_ROUTER_SSID_PATTERNS:
+        // the in-vehicle line is IBR900 and up), the routers of shops, kiosks and signage. Read
+        // on a Pixel 9 Pro XL, 2026-12-18: "IBR600C-a79" on a Cradlepoint MAC, heard twice in
+        // one scan pass at -86 dBm from a moving car, stored as "Possible Surveillance Van,
+        // HIGH 85" because the name and the vendor MAC supported each other, which they do on
+        // every such router. Anything that shows it is in a vehicle still raises it as before:
+        // seen moving with the user, heard at places far apart, or arriving next to a
+        // stationary user and staying.
+        if (isFixedSiteRouterSsid(ssid) && !mobile && !recurring && !arrived) {
+            factors += "Factory name of a fixed-site router model (shops, kiosks, signage) and not seen moving"
+            return VanVerdict(corroborated = false, threatScore = FLEET_OUI_ONLY_SCORE, factors = factors)
         }
         if (strong || fleetOui || mobile || recurring || arrived) {
             // A bland name that merely arrived and stayed is MEDIUM: a neighbour's car does
@@ -446,6 +464,24 @@ internal class WifiStationaryTracker(
         return if (scans >= MIN_SCANS) nowMs - first else null
     }
 
+    /**
+     * True when the phone is known to have been in its current place for less than
+     * [ARRIVAL_ORDER_MIN_STAY_MS]: it is passing through or has just arrived. False when it
+     * has stayed longer, and false when the position is unknown or stale (nothing is known,
+     * so nothing is excused).
+     *
+     * Used for the order in which access points of one name appear ("this one came later").
+     * From a moving phone that order is the order of the route, not of the access points:
+     * on a 23-minute drive (Pixel 9 Pro XL, 2026-12-18) twelve networks were stored as
+     * "Evil Twin AP, MEDIUM 65" within four minutes, each seen once, on the way back along
+     * streets whose other access points had been heard on the way out.
+     */
+    @Synchronized
+    fun passingThrough(nowMs: Long): Boolean {
+        val since = stationarySince(nowMs) ?: return false
+        return nowMs - since < ARRIVAL_ORDER_MIN_STAY_MS
+    }
+
     @Synchronized
     fun clear() {
         sinceMs = null
@@ -459,5 +495,7 @@ internal class WifiStationaryTracker(
         const val RADIUS_M = 75.0
         const val STALE_AFTER_MS = 10 * 60_000L
         const val MIN_SCANS = 3
+        /** Longer than a stop at traffic lights; an arrival is believed after it. */
+        const val ARRIVAL_ORDER_MIN_STAY_MS = 2 * 60_000L
     }
 }

@@ -17,6 +17,7 @@ import androidx.compose.material.icons.filled.Route as RouteIcon
 import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Flight
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Usb
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -57,7 +58,7 @@ private const val CONTENT_TYPE_TECHNICAL = "home_technical"
 /**
  * Home tab (designs/Main.dc.html; advanced-data-manifest sections 1 and 15c): status hero with
  * the only scan control (its review button opens the Detections "Needs attention" tab), the sensor tiles, a "More" group that keeps
- * Flipper / Bug sweep / Route sweep reachable, and the advanced technical details.
+ * Flipper / Bug sweep / Route sweep / Drones / Aircraft history reachable, and the advanced technical details.
  *
  * Collects only [MainViewModel.homeState]. The app scaffold collects `userMessages` and pads
  * for the bottom bar, so this screen consumes no navigation-bar insets of its own.
@@ -203,7 +204,8 @@ private fun HomeMoreGroup(
     val showBugSweep = Route.BugSweep.isEnabled()
     val showRouteSweep = Route.RouteSweep.isEnabled()
     val showDrones = Route.Drones.isEnabled()
-    if (!showFlipper && !showBugSweep && !showRouteSweep && !showDrones) return
+    val showAircraftHistory = Route.AdsbHistory.isEnabled()
+    if (!showFlipper && !showBugSweep && !showRouteSweep && !showDrones && !showAircraftHistory) return
 
     SettingsGroup(modifier = Modifier.fillMaxWidth(), title = "More") {
         var first = true
@@ -246,6 +248,17 @@ private fun HomeMoreGroup(
                 subtitle = "Drones in the air now and flight replays",
                 icon = Icons.Default.Flight,
                 onClick = { onNavigate(Route.Drones) },
+                showChevron = true
+            )
+            first = false
+        }
+        if (showAircraftHistory) {
+            if (!first) SettingsDivider()
+            SettingsRow(
+                title = "Aircraft history",
+                subtitle = "Aircraft heard before, with links to look one up",
+                icon = Icons.Default.History,
+                onClick = { onNavigate(Route.AdsbHistory) },
                 showChevron = true
             )
         }

@@ -425,6 +425,62 @@ internal object TrackerFollowingRule {
         if (places >= BUILTIN_MIN_PLACES) return true
         return placeTimestamps.max() - placeTimestamps.min() >= BELOW_BUILTIN_MIN_SPAN_MS
     }
+
+    /** The rule above, unless one fixed device passed twice explains the sightings ([PassedTwice]). */
+    fun isFollowing(summary: com.flockyou.detection.framework.TrackerFollowingLedger.Summary?, minPlaces: Int): Boolean {
+        summary ?: return false
+        return isFollowing(summary.places.map { it.timestamp }, minPlaces) && !PassedTwice.explains(summary.sightings)
+    }
+}
+
+/**
+ * A device that stays where it is and that the user passed more than once.
+ *
+ * The position of a sighting is the phone's, not the device's. A tracker lying in a parked
+ * car or a house is heard from wherever the phone is within radio range, so two passes on
+ * different sides of it are two "places" more than 50 m apart, and the way out and the way
+ * back are more than 15 minutes apart. Seen on a Pixel 9 Pro XL on a 23-minute out-and-back
+ * drive, 2026-12-18 (tracking slider at 2 places): three trackers stored as following, two
+ * of them HIGH 75, each heard on the way out and again 19 to 20 minutes later 75 m, 87 m and
+ * 244 m from the first position, and not once in between while the phone was up to 3.9 km
+ * away.
+ *
+ * So following is not claimed while both hold:
+ * - every located sighting lies within [FIXED_DEVICE_SPAN_METERS] of every other, and
+ * - the device was silent for [MIN_SILENCE_MS] or more between two sightings.
+ *
+ * A tracker carried by the user or fixed to their car is heard continuously while it is
+ * with them, so it has no such silence, and as soon as it is heard beyond the span the
+ * second condition no longer matters. What this holds back: a tracker that is with the user
+ * only inside one 400 m area and is lost for five minutes in it. Its row is still stored
+ * with its places and presence; only the following verdict waits.
+ *
+ * 400 m: about 100 m of outdoor BLE range on either side of the device, doubled for the
+ * age of the position fix at road speed.
+ */
+internal object PassedTwice {
+    const val FIXED_DEVICE_SPAN_METERS = 400.0
+    const val MIN_SILENCE_MS = 5 * 60_000L
+    /** Extremes are searched among at most this many located sightings (evenly thinned). */
+    private const val MAX_COMPARED = 200
+
+    fun explains(sightings: List<com.flockyou.detection.framework.TrackerFollowingLedger.Sighting>): Boolean {
+        if (sightings.size < 2) return false
+        val sorted = sightings.sortedBy { it.timestamp }
+        val silent = sorted.zipWithNext().any { (a, b) -> b.timestamp - a.timestamp >= MIN_SILENCE_MS }
+        if (!silent) return false
+        val located = sorted.filter { it.latitude != null && it.longitude != null }
+        if (located.size < 2) return false
+        val step = maxOf(1, located.size / MAX_COMPARED)
+        val sample = located.filterIndexed { i, _ -> i % step == 0 || i == located.lastIndex }
+        for (i in sample.indices) for (j in i + 1 until sample.size) {
+            val d = com.flockyou.detection.framework.DistinctPlaces.haversineMeters(
+                sample[i].latitude!!, sample[i].longitude!!, sample[j].latitude!!, sample[j].longitude!!
+            )
+            if (d > FIXED_DEVICE_SPAN_METERS) return false
+        }
+        return true
+    }
 }
 
 /**
@@ -505,9 +561,9 @@ internal fun BleDetectionHandler.analyzeTracker(
     // Location-based scoring. Pattern lines of one kind share one wording with the number in
     // it ("Detected at N distinct locations", "Present for N minutes") and carry no commas
     // (stored pattern lists are split on commas), so a newer line can replace an older one.
-    val following = TrackerFollowingRule.isFollowing(
-        summary?.places.orEmpty().map { it.timestamp }, MIN_LOCATIONS_FOR_FOLLOWING
-    )
+    val following = TrackerFollowingRule.isFollowing(summary, MIN_LOCATIONS_FOR_FOLLOWING)
+    val passedTwice = !following && summary != null && PassedTwice.explains(summary.sightings) &&
+        TrackerFollowingRule.isFollowing(summary.places.map { it.timestamp }, MIN_LOCATIONS_FOR_FOLLOWING)
     val weakFollowing = following && BleTrackerSignal.isWeakFollowing(summary?.sightings.orEmpty().map { it.rssi })
     if (following) {
         suspicionScore += if (weakFollowing) 20 else 40
@@ -520,6 +576,11 @@ internal fun BleDetectionHandler.analyzeTracker(
     } else if (distinctLocations >= 2) {
         suspicionScore += 20
         suspicionReasons.add("Detected at $distinctLocations distinct locations")
+        if (passedTwice) {
+            suspicionReasons.add(
+                "Heard again near where it was first heard after a silence - consistent with a device that stays there and that you passed twice"
+            )
+        }
     }
 
     // Duration-based scoring. One "Present for ..." line, so a newer one replaces it in the

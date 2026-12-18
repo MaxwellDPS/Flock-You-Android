@@ -314,4 +314,22 @@ class VehicleWifiRulesTest {
         tracker.clear()
         assertNull(tracker.stationarySince(late + min))
     }
+
+    @Test
+    fun `fixed-site Cradlepoint factory name is low until it is seen moving`() {
+        // Read on a drive, 2026-12-18: "IBR600C-a79" on a Cradlepoint MAC was HIGH 85
+        val parked = VehicleWifiRules.surveillanceVanVerdict("IBR600C-a79", cradlepointMac, spreadMeters = 0.0)!!
+        assertFalse(parked.corroborated)
+        assertFalse(parked.supportedBeyondName)
+        assertEquals(VehicleWifiRules.FLEET_OUI_ONLY_SCORE, parked.threatScore)
+        val moving = VehicleWifiRules.surveillanceVanVerdict("IBR600C-a79", cradlepointMac, spreadMeters = 1500.0)!!
+        assertTrue(moving.supportedBeyondName)
+        val recurring = VehicleWifiRules.surveillanceVanVerdict(
+            "IBR200-0c4", cradlepointMac, 0.0, VehicleWifiRules.VanMobility(recurringPlaces = 2)
+        )!!
+        assertTrue(recurring.supportedBeyondName)
+        assertTrue(VehicleWifiRules.isFixedSiteRouterSsid("IBR600C-a79-5g"))
+        assertFalse(VehicleWifiRules.isFixedSiteRouterSsid("IBR900-0f3"))
+        assertFalse(VehicleWifiRules.isFixedSiteRouterSsid("IBR6000-abc"))
+    }
 }

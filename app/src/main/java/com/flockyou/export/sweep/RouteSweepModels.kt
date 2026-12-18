@@ -56,7 +56,7 @@ data class SightingPoint(
 enum class FollowerEvidence(val displayName: String, val explanation: String) {
     SEPARATED_SIGHTINGS(
         "Seen at separated points",
-        "A short-range device (WiFi/Bluetooth) was observed at places too far apart to be one fixed installation"
+        "A short-range device (WiFi/Bluetooth) was observed at places too far apart to be one fixed installation, five minutes or more apart"
     ),
     DETECTOR_FLAGGED(
         "Flagged as following by the detector",
