@@ -360,6 +360,6 @@ internal fun zigbeeEmptyLine(snapshot: ZigbeeSnapshot): String = when {
     snapshot.listening -> "The USB sniffer is listening."
     snapshot.needsAnotherBoard ->
         "Zigbee is off: the only board is busy with Wi-Fi and Bluetooth. Plug in a second ESP32-C5 or C6, " +
-            "or switch off \"WiFi frames\" in the USB sniffer board settings."
+            "or turn on \"Zigbee on a shared board\" in the USB sniffer board settings."
     else -> "No plugged-in board can hear Zigbee or Thread (needs an ESP32-C5 or C6)."
 }

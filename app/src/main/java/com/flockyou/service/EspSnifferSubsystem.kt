@@ -98,6 +98,7 @@ internal fun ScanningService.startEspSnifferCollector() {
                     wifi = settings.wifi && scan.enableWifi,
                     ble = settings.ble && scan.enableBle,
                     ieee154 = settings.ieee154,
+                    ieee154OnSharedBoard = settings.ieee154OnSharedBoard,
                     subGhz = settings.subGhz,
                     nrf24 = settings.nrf24
                 ) to settings.chosenDevices
