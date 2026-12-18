@@ -172,7 +172,8 @@ internal fun CellularMonitor.extractCellSnapshot(cellInfoList: List<CellInfo>): 
         arfcn = servingRadio?.arfcn,
         neighbours = radio.neighbours,
         timingAdvanceDistance = radio.timingAdvanceDistance,
-        locationAccuracyM = currentLocationAccuracyM
+        locationAccuracyM = currentLocationAccuracyM,
+        locationFixElapsedMs = currentLocationFixElapsedMs
     )
 }
 

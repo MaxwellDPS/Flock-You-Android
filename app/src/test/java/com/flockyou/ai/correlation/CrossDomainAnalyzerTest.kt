@@ -120,6 +120,18 @@ class CrossDomainAnalyzerTest {
             .single { it.correlationType == CorrelationType.SPATIAL_CLUSTERING }
 
     @Test
+    fun `trackers and following networks at the phone's position are not a hotspot`() = runTest {
+        // 2026-12-18: tracker and "following" rows, all stamped with the position the phone sat at
+        val rows = (1..6).map { detection("t$it", DetectionProtocol.BLUETOOTH_LE, DeviceType.APPLE_FIND_MY_DEVICE, ThreatLevel.CRITICAL) } +
+            (1..6).map { detection("f$it", DetectionProtocol.WIFI, DeviceType.TRACKING_DEVICE, ThreatLevel.CRITICAL) }
+        assertTrue(analyzer.analyzeCorrelations(rows).correlatedThreats
+            .none { it.correlationType == CorrelationType.SPATIAL_CLUSTERING })
+        // Equipment among them still clusters, without the trackers
+        val cluster = spatialCluster(rows + clusterAt("a", 40.0))
+        assertEquals(3, cluster.detections.size)
+    }
+
+    @Test
     fun `spatial cluster alert is offered once while its members churn`() = runTest {
         val first = spatialCluster(clusterAt("a", 40.0))
         assertEquals(ThreatLevel.CRITICAL, first.combinedThreatLevel)
