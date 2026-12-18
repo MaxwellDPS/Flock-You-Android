@@ -27,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -109,6 +110,93 @@ internal fun DetectionLocationSection(
                     Spacer(modifier = Modifier.width(FlockTheme.spacing.sm))
                     Text("Navigate")
                 }
+            }
+        }
+    }
+}
+
+/**
+ * A detection that says a device travelled with the user: the tracker and WiFi following
+ * methods. For these the places and times are the evidence, so the detail screen shows the
+ * map and the timeline at the top ([DetectionFollowingTrackSection]) instead of only inside
+ * the "Location, timeline and raw data" expander.
+ */
+internal fun showsFollowingTrack(detection: Detection): Boolean =
+    detection.detectionMethod == com.flockyou.data.model.DetectionMethod.TRACKER_FOLLOWING ||
+        detection.detectionMethod == com.flockyou.data.model.DetectionMethod.WIFI_FOLLOWING
+
+/**
+ * Where the map of a following detection is centred: the stored position of the row, else the
+ * newest point of its track. Null when no position is known at all.
+ */
+internal fun followingMapCentre(detection: Detection, track: List<TrackPoint>): Pair<Double, Double>? {
+    val lat = detection.latitude
+    val lon = detection.longitude
+    if (lat != null && lon != null) return lat to lon
+    return track.lastOrNull()?.let { it.latitude to it.longitude }
+}
+
+/** What stands in for the map when a following detection has no known position. */
+internal const val FOLLOWING_NO_POSITIONS_TEXT =
+    "No positions are known for this device, so there is no map. Positions are kept when " +
+        "\"Store location with detections\" is on (Settings, Data and retention)."
+
+/**
+ * "Where it was with you": for a following detection, the map with every place the device was
+ * seen at (the track, numbered in time order by the line) and the timeline of its sightings
+ * below it. Always visible. The same series as the expander shows; nothing is invented when
+ * the service holds no history.
+ */
+@Composable
+internal fun DetectionFollowingTrackSection(
+    detection: Detection,
+    track: List<TrackPoint>,
+    timelineEvents: List<com.flockyou.ui.components.TimelineEvent>,
+    sightingNote: String?,
+    modifier: Modifier = Modifier
+) {
+    val centre = followingMapCentre(detection, track)
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        shape = FlockTheme.shapes.md,
+        color = MaterialTheme.colorScheme.surface
+    ) {
+        Column(modifier = Modifier.padding(FlockTheme.spacing.lg)) {
+            Text(
+                text = "Where it was with you",
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.semantics { heading() }
+            )
+            Spacer(modifier = Modifier.height(FlockTheme.spacing.sm))
+            if (centre != null && OemFeatureFlags.MAP_ENABLED) {
+                DetectionMiniMap(detection = detection, lat = centre.first, lon = centre.second, track = track)
+                Spacer(modifier = Modifier.height(FlockTheme.spacing.xs))
+                Text(
+                    text = sightingTrackSummary(track) ?: "One known place: where it was last seen",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            } else if (centre == null) {
+                Text(
+                    text = FOLLOWING_NO_POSITIONS_TEXT,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Spacer(modifier = Modifier.height(FlockTheme.spacing.md))
+            com.flockyou.ui.components.DetectionTimeline(
+                firstSeen = detection.timestamp,
+                lastSeen = detection.lastSeenTimestamp.takeIf { it != detection.timestamp },
+                events = timelineEvents
+            )
+            sightingNote?.let { note ->
+                Spacer(modifier = Modifier.height(FlockTheme.spacing.xs))
+                Text(
+                    text = note,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
     }
