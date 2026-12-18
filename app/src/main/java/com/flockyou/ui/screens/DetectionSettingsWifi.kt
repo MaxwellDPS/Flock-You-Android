@@ -1,5 +1,6 @@
 package com.flockyou.ui.screens
 
+import com.flockyou.scanner.monitor.MonitorCaptureChannels
 import com.flockyou.scanner.monitor.MonitorCaptureDwell
 import com.flockyou.scanner.monitor.MonitorCaptureRequest
 import androidx.compose.material3.FilterChip
@@ -125,6 +126,8 @@ internal fun WifiSettingsContent(
     onSetWifiMonitorMode: (Boolean) -> Unit = {},
     wifiMonitorDwellMs: Int = MonitorCaptureRequest.DEFAULT_DWELL_MS,
     onSetWifiMonitorDwell: (Int) -> Unit = {},
+    wifiMonitorFixedMhz: Int = MonitorCaptureChannels.ALL,
+    onSetWifiMonitorFixedMhz: (Int) -> Unit = {},
     showMasterSwitch: Boolean = true
 ) {
     val feasibility = remember(privilegeMode) {
@@ -180,7 +183,8 @@ internal fun WifiSettingsContent(
             item(key = "wifi_monitor_mode", contentType = "monitor_mode") {
                 WifiMonitorModeGroup(
                     on = wifiMonitorModeOn, onSet = onSetWifiMonitorMode,
-                    dwellMs = wifiMonitorDwellMs, onSetDwell = onSetWifiMonitorDwell
+                    dwellMs = wifiMonitorDwellMs, onSetDwell = onSetWifiMonitorDwell,
+                    fixedMhz = wifiMonitorFixedMhz, onSetFixedMhz = onSetWifiMonitorFixedMhz
                 )
             }
         }
@@ -254,7 +258,10 @@ internal fun WifiSettingsContent(
  * [SwitchRow] flips optimistically, so a dismissed dialog re-keys the row to snap it back to [on].
  */
 @Composable
-private fun WifiMonitorModeGroup(on: Boolean, onSet: (Boolean) -> Unit, dwellMs: Int, onSetDwell: (Int) -> Unit) {
+private fun WifiMonitorModeGroup(
+    on: Boolean, onSet: (Boolean) -> Unit, dwellMs: Int, onSetDwell: (Int) -> Unit,
+    fixedMhz: Int, onSetFixedMhz: (Int) -> Unit
+) {
     var confirmOn by rememberSaveable { mutableStateOf(false) }
     var resetToken by remember { mutableIntStateOf(0) }
 
@@ -288,6 +295,25 @@ private fun WifiMonitorModeGroup(on: Boolean, onSet: (Boolean) -> Unit, dwellMs:
                             selected = choice == dwellMs,
                             onClick = { if (choice != dwellMs) onSetDwell(choice) },
                             label = { Text(MonitorCaptureDwell.label(choice)) }
+                        )
+                    }
+                }
+                Text(
+                    text = "Channels",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "One channel hears everything on it and nothing on the others.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)) {
+                    MonitorCaptureChannels.CHOICES_MHZ.forEach { choice ->
+                        FilterChip(
+                            selected = choice == fixedMhz,
+                            onClick = { if (choice != fixedMhz) onSetFixedMhz(choice) },
+                            label = { Text(MonitorCaptureChannels.label(choice)) }
                         )
                     }
                 }

@@ -68,4 +68,15 @@ class MonitorCaptureStatsTest {
         assertEquals("500 ms", MonitorCaptureDwell.label(500))
         assertEquals("2 s", MonitorCaptureDwell.label(2000))
     }
+
+    @Test
+    fun `channel choices`() {
+        assertEquals(emptyList<Int>(), MonitorCaptureChannels.frequencies(MonitorCaptureChannels.ALL))
+        assertEquals(listOf(2437), MonitorCaptureChannels.frequencies(2437))
+        assertEquals(listOf(5180), MonitorCaptureChannels.frequencies(5180))
+        // a value that is not offered means all channels, never an arbitrary frequency
+        assertEquals(emptyList<Int>(), MonitorCaptureChannels.frequencies(5500))
+        assertEquals("All", MonitorCaptureChannels.label(0))
+        assertEquals("Channel 6", MonitorCaptureChannels.label(2437))
+    }
 }

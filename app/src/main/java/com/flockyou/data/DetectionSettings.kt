@@ -349,6 +349,8 @@ data class DetectionSettings(
     // Time on each channel during raw frame capture (MonitorCaptureDwell). On the Pixel 9
     // chip every channel change costs about 120 ms, so a short dwell loses much of its time.
     val wifiMonitorDwellMs: Int = com.flockyou.scanner.monitor.MonitorCaptureRequest.DEFAULT_DWELL_MS,
+    // 0 = hop over all channels; else the one centre frequency to stay on (MonitorCaptureChannels)
+    val wifiMonitorFixedMhz: Int = com.flockyou.scanner.monitor.MonitorCaptureChannels.ALL,
 
     // Modem diagnostics (Shannon, /dev/umts_dm0). Only has an effect on builds with
     // OemFeatureFlags.SHANNON_DIAG_ENABLED on a Shannon modem. On by default and in no preset:
@@ -424,6 +426,7 @@ class DetectionSettingsRepository @Inject constructor(
         val ENABLE_WIFI = booleanPreferencesKey("detection_wifi_enabled")
         val ENABLE_WIFI_MONITOR_MODE = booleanPreferencesKey("detection_wifi_monitor_mode_enabled")
         val WIFI_MONITOR_DWELL_MS = intPreferencesKey("detection_wifi_monitor_dwell_ms")
+        val WIFI_MONITOR_FIXED_MHZ = intPreferencesKey("detection_wifi_monitor_fixed_mhz")
         val ENABLE_SHANNON_DIAGNOSTICS = booleanPreferencesKey("detection_shannon_diagnostics_enabled")
         val QUIET_AIRTAGS = booleanPreferencesKey("detection_quiet_airtags")
         val QUIET_TILES = booleanPreferencesKey("detection_quiet_tiles")
@@ -904,6 +907,13 @@ class DetectionSettingsRepository @Inject constructor(
     }
 
     
+    /** Channels of raw frame capture: 0 = all, else one centre frequency of [com.flockyou.scanner.monitor.MonitorCaptureChannels.CHOICES_MHZ]. */
+    suspend fun setWifiMonitorFixedMhz(mhz: Int) {
+        context.detectionDataStore.edit { prefs ->
+            prefs[Keys.WIFI_MONITOR_FIXED_MHZ] = com.flockyou.scanner.monitor.MonitorCaptureChannels.valid(mhz)
+        }
+    }
+
     /** Time on each channel during raw frame capture; one of [com.flockyou.scanner.monitor.MonitorCaptureDwell.CHOICES_MS]. */
     suspend fun setWifiMonitorDwellMs(dwellMs: Int) {
         context.detectionDataStore.edit { prefs ->
@@ -1084,6 +1094,9 @@ class DetectionSettingsRepository @Inject constructor(
                 enableRfDetection = prefs[Keys.ENABLE_RF] ?: false,
                 enableUltrasonicDetection = prefs[Keys.ENABLE_ULTRASONIC] ?: false,
                 enableWifiMonitorMode = prefs[Keys.ENABLE_WIFI_MONITOR_MODE] ?: true,
+                wifiMonitorFixedMhz = com.flockyou.scanner.monitor.MonitorCaptureChannels.valid(
+                    prefs[Keys.WIFI_MONITOR_FIXED_MHZ] ?: com.flockyou.scanner.monitor.MonitorCaptureChannels.ALL
+                ),
                 wifiMonitorDwellMs = com.flockyou.scanner.monitor.MonitorCaptureDwell.nearestChoice(
                     prefs[Keys.WIFI_MONITOR_DWELL_MS] ?: com.flockyou.scanner.monitor.MonitorCaptureRequest.DEFAULT_DWELL_MS
                 ),
@@ -1177,7 +1190,7 @@ class DetectionSettingsRepository @Inject constructor(
                 ProtocolReset.WIFI -> wifiSpec to listOf<Preferences.Key<*>>(
                     Keys.WIFI_MIN_SIGNAL, Keys.WIFI_STRONG_SIGNAL, Keys.WIFI_TRACKING_DURATION, Keys.WIFI_TRACKING_COUNT,
                     Keys.WIFI_MIN_TRACKING_DISTANCE, Keys.ENABLE_WIFI_MONITOR_MODE,
-                    Keys.WIFI_MONITOR_DWELL_MS)
+                    Keys.WIFI_MONITOR_DWELL_MS, Keys.WIFI_MONITOR_FIXED_MHZ)
                 ProtocolReset.GNSS -> gnssSpec to listOf<Preferences.Key<*>>(
                     Keys.GNSS_CN0_DEVIATION, Keys.GNSS_CLOCK_DRIFT, Keys.GNSS_MIN_SATELLITES, Keys.GNSS_POSITION_JUMP)
                 ProtocolReset.RF -> rfSpec to listOf<Preferences.Key<*>>(

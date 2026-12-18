@@ -280,6 +280,8 @@ private fun SensorContent(
             onSetWifiMonitorMode = viewModel::setWifiMonitorModeEnabled,
             wifiMonitorDwellMs = settings.wifiMonitorDwellMs,
             onSetWifiMonitorDwell = viewModel::setWifiMonitorDwellMs,
+            wifiMonitorFixedMhz = settings.wifiMonitorFixedMhz,
+            onSetWifiMonitorFixedMhz = viewModel::setWifiMonitorFixedMhz,
             showMasterSwitch = false
         )
         ProtectionSensors.GNSS -> GnssSettingsContent(
