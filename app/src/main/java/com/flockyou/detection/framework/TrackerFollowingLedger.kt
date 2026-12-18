@@ -425,7 +425,14 @@ object DistinctPlaces {
      * it used to apply to the new sighting as well, so on a Pixel 8 lying at home
      * (2026-12-18) a network fix with 1,509 m accuracy, 767 m from the satellite fix held
      * before, counted as a second place and five trackers in the room were raised to
-     * CRITICAL / TRACKER_FOLLOWING. Not masked: a tracker heard at a coarse fix further away
+     * CRITICAL / TRACKER_FOLLOWING.
+     *
+     * The other way round, a counted coarse fix is replaced by the first precise fix that lies
+     * inside its error circle; the precise fix is not a place of its own. Pixel 9 Pro XL
+     * indoors at the end of a ride, 2026-12-18: a first fix with 19,593 m accuracy, then a
+     * satellite fix 195 m away, gave five trackers of the people in the room two "places".
+     * Detection-lowering: a cell-tower fix followed by precise fixes at two different places
+     * inside its circle now counts 2 places, not 3; both real places still count. Not masked: a tracker heard at a coarse fix further away
      * than that fix's accuracy, and every place with a satellite or WiFi-based fix.
      */
     const val COARSE_FIX_METERS = MAX_ACCURACY_ALLOWANCE_METERS
@@ -479,6 +486,17 @@ object DistinctPlaces {
         val anchors = ArrayList<Int>()
         for ((i, p) in sorted.withIndex()) {
             if (anchors.isEmpty()) { anchors.add(i); continue }
+            // A precise fix inside the error circle of a counted coarse fix is that same place,
+            // now known better: it takes the coarse fix's place instead of adding one
+            // (see COARSE_FIX_METERS)
+            if (p.accuracyMeters <= COARSE_FIX_METERS) {
+                val coarse = anchors.indexOfFirst { a ->
+                    sorted[a].accuracyMeters > COARSE_FIX_METERS &&
+                        haversineMeters(sorted[a].latitude, sorted[a].longitude, p.latitude, p.longitude) <=
+                        sorted[a].accuracyMeters
+                }
+                if (coarse >= 0) { anchors[coarse] = i; continue }
+            }
             val last = sorted[anchors.last()]
             if (p.timestamp - last.timestamp < minIntervalMs) continue
             // A phone that has not moved since the last counted place is still at that place.
