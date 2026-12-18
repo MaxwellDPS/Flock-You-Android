@@ -136,6 +136,22 @@ Rules that follow from the existing constraints:
   covers the new entry kind (nuke, quick wipe, screen-lock purge).
 - Any schema change (for example a new column) gets a real Room migration in
   `ALL_MIGRATIONS`; `DatabaseMigrationCoverageTest` enforces it. Live tracker state is memory only and goes with the process.
+- History of aircraft heard (schema 17, table `aircraft_sightings`, `AircraftSighting.kt`): one row per
+  aircraft and stretch of reception (a new row after 15 minutes of silence), written by the scanning
+  service from the live snapshots (`adsb/history/AircraftSightingRecorder.kt`,
+  `service/AdsbSightingRecording.kt`) at most every 30 s and at the end. Columns: address, callsign,
+  category, what the built-in list knows (registration, registrant, basis, type, source), first and last
+  heard, message count, lowest and highest altitude in the air, whether a position was sent, last
+  transponder code, the detection id and level when flagged. **No position is stored**, neither the
+  aircraft's nor the phone's. Not written in ephemeral mode, never for demo traffic, not before three
+  messages (an address from one damaged frame), at most 5,000 rows; deleted with the detection history
+  (clear, retention, quick wipe, screen-lock purge, nuke). Shown under Settings > Aircraft receiver >
+  Aircraft heard before (`AdsbHistoryScreen.kt`).
+- Lookup links (`adsb/history/AircraftLookupLinks.kt`) on the history sheet and the live aircraft
+  sheet: Airframes (`app.airframes.io/airframes?search=`), Planespotters (`planespotters.net/hex/`)
+  and FlightAware (`flightaware.com/live/flight/<registration>`, or `/live/modes/<hex>/redirect`
+  without one). The app fetches none of them: a tap opens the browser, and the page says that the
+  site then sees which aircraft was looked up.
 
 #### As built (phase 4)
 

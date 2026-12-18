@@ -27,7 +27,8 @@ import kotlinx.coroutines.launch
  * The aircraft receiver in the scanning service (docs/ADSB_RECEIVER.md): follows its settings,
  * runs a message source into the tracker, and publishes a snapshot once a second
  * (ScanningServiceState.adsbLive, sent to the UI as MSG_ADSB_DATA). Aircraft are live state in
- * memory only. Only an aircraft flagged by the surveillance-aircraft rules becomes a detection
+ * memory only; which aircraft were heard and when (no positions) is kept for the history list
+ * (AdsbSightingRecording.kt). Only an aircraft flagged by the surveillance-aircraft rules becomes a detection
  * row (AdsbDetections.kt, phase 4).
  *
  * Sources: an RTL-SDR stick on USB (AdsbUsbReceiver.kt), when the driver is in this build
