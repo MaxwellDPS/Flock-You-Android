@@ -23,6 +23,7 @@ class MonitorCaptureStats(private val rateWindowSeconds: Int = 60) {
         val interfaceName: String?,
         /** The `START` request of the current or last session. */
         val dwellMs: Int,
+        /** Distinct centre frequencies in the request; 0 = the daemon's own list. */
         val requestedFrequencies: Int,
         /** Records read from the socket in the current or last session. */
         val sessionFrames: Long,
@@ -62,7 +63,7 @@ class MonitorCaptureStats(private val rateWindowSeconds: Int = 60) {
         streaming = true
         interfaceName = iface
         dwellMs = request.dwellMs
-        requestedFrequencies = request.frequenciesMhz.size
+        requestedFrequencies = request.frequenciesMhz.distinct().size
         sessionFrames = 0L
         sessionUnusable = 0L
         byFrequency.clear()
