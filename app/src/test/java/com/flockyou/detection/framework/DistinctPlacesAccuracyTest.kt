@@ -92,4 +92,15 @@ class DistinctPlacesAccuracyTest {
         val points = listOf(still(10, 0.0, 0), still(16, 700.0, 0), still(22, 1_500.0, 0))
         assertEquals(3, DistinctPlaces.count(points))
     }
+
+    @Test
+    fun `a coarse fix inside its own error is not a new place`() {
+        // Pixel 8 on a desk, 2026-12-18: GPS 10 m, then a network fix 1509 m wide centred 767 m away
+        assertEquals(1, DistinctPlaces.count(listOf(point(0, 0.0, 10.0), point(30, 767.0, 1509.0))))
+    }
+
+    @Test
+    fun `a journey made with coarse fixes still counts once beyond their error`() {
+        assertEquals(2, DistinctPlaces.count(listOf(point(0, 0.0, 10.0), point(30, 5_000.0, 1509.0))))
+    }
 }

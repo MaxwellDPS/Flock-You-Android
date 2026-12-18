@@ -760,6 +760,7 @@ class ScanningService : Service() {
         )
 
         // Initialize Location
+        LocationFixGate.reset()
         locationUpdates = LocationUpdatesController(
             context = applicationContext,
             hasPermission = { hasLocationPermissions() },
