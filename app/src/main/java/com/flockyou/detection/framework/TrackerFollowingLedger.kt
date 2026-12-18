@@ -398,6 +398,13 @@ class TrackerFollowingLedger(
  * 2026-12-12: GPS fix with 46 m accuracy, an AirTag in the room raised to
  * CRITICAL / TRACKER_FOLLOWING. A fix without accuracy is treated as exact, as before.
  *
+ * The cap applies to the places already counted, not to the sighting being tested: a coarse
+ * sighting is a new place only when it lies outside its own full uncertainty. Seen on a Pixel 8
+ * on a desk, 2026-12-18: a network fix with 1509 m accuracy, centred 767 m away, cleared the
+ * capped 250 m and five trackers in the room were raised to CRITICAL / TRACKER_FOLLOWING. A
+ * real journey made with coarse fixes still counts once it goes beyond their error; a coarse
+ * place already counted still cannot swallow precise places around it.
+ *
  * A stationary phone is not being followed: when the significant-motion sensor
  * ([DeviceMotionMonitor]) has not fired since the last counted place, a sighting is a new
  * place only beyond [STATIONARY_OVERRIDE_METERS]. Without the sensor this part does not apply.
@@ -438,6 +445,9 @@ object DistinctPlaces {
         val lastMotionAt: Long? = null
     ) {
         internal val allowance: Double get() = accuracyMeters.coerceIn(0.0, MAX_ACCURACY_ALLOWANCE_METERS)
+
+        /** The full uncertainty of this fix, used when it is the sighting being tested. */
+        internal val ownUncertainty: Double get() = accuracyMeters.coerceAtLeast(0.0)
     }
 
     /** The sightings of [sightings] (any order) that count as places, oldest first. */
@@ -474,7 +484,7 @@ object DistinctPlaces {
             val needed = if (stationary) STATIONARY_OVERRIDE_METERS else radiusMeters
             val farFromAll = anchors.all { a ->
                 haversineMeters(sorted[a].latitude, sorted[a].longitude, p.latitude, p.longitude) >
-                    maxOf(needed, radiusMeters) + sorted[a].allowance + p.allowance
+                    maxOf(needed, radiusMeters) + sorted[a].allowance + p.ownUncertainty
             }
             if (farFromAll) anchors.add(i)
         }
