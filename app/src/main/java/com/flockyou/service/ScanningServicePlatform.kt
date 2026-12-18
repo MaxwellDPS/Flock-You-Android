@@ -328,7 +328,9 @@ private fun ScanningService.reportMicrophoneForegroundState(wanted: Boolean, gra
 }
 
 /** Single entry point for every location fix the service receives. */
-internal fun ScanningService.onLocationUpdated(location: Location) {
+internal fun ScanningService.onLocationUpdated(fix: Location) {
+    // A coarse fix inside its own error of the held position is not movement (LocationFixGate.kt)
+    val location = LocationFixGate.apply(fix)
     currentLocation = location
     // Monitors that are running (registered in SubsystemManager.kt)
     locationFanout.publish(location)
