@@ -373,3 +373,13 @@ class MonitorReconnectTracker {
         return MonitorRetryDecision(health, delayMs, reason, announce, fallback)
     }
 }
+
+/** The dwell times offered for raw frame capture ("Time on each channel"). */
+object MonitorCaptureDwell {
+    val CHOICES_MS = listOf(250, 500, 1000, 2000)
+
+    /** The offered value closest to [dwellMs] (a stored value from another version stays usable). */
+    fun nearestChoice(dwellMs: Int): Int = CHOICES_MS.minByOrNull { kotlin.math.abs(it - dwellMs) }!!
+
+    fun label(dwellMs: Int): String = if (dwellMs < 1000) "$dwellMs ms" else "${dwellMs / 1000} s"
+}

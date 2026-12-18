@@ -89,9 +89,15 @@ internal fun ScanningService.updateWifiMonitorCapture(
         stopWifiMonitorCapture()
         return
     }
-    if (wifiMonitorScanner?.isRunning == true) return
+    val running = wifiMonitorScanner
+    if (running?.isRunning == true) {
+        // A changed dwell needs a new START: stop here, the next call starts it again
+        if (running.request.dwellMs != settings.wifiMonitorDwellMs) stopWifiMonitorCapture()
+        return
+    }
 
     val scanner = WifiMonitorModeScanner(
+        request = com.flockyou.scanner.monitor.MonitorCaptureRequest(dwellMs = settings.wifiMonitorDwellMs),
         // Same test as WifiScanController: a platform scan needs WiFi on or "WiFi scanning" on
         platformScansPossible = {
             runCatching { wifiManager.isWifiEnabled || wifiManager.isScanAlwaysAvailable }.getOrDefault(true)

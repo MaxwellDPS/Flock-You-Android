@@ -59,7 +59,9 @@ internal object ScanningStatusText {
         }
 
         when (wifi) {
-            is SubsystemStatus.Error -> parts.add("WiFi: Error")
+            // While capture holds the chip the platform scan is refused; that is the notice
+            // above, not a fault ("WiFi: Error" stood next to "Monitor mode on" on 2026-12-18)
+            is SubsystemStatus.Error -> if (!monitorCapturing) parts.add("WiFi: Error")
             is SubsystemStatus.PermissionDenied -> parts.add("WiFi: No permission")
             is SubsystemStatus.Disabled -> parts.add("WiFi: Disabled")
             is SubsystemStatus.Paused -> parts.add("WiFi: Paused (device idle)")

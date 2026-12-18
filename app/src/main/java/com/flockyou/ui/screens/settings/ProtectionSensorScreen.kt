@@ -278,6 +278,8 @@ private fun SensorContent(
             onUpdateMinTrackingDistance = viewModel::updateWifiMinTrackingDistance,
             wifiMonitorModeOn = settings.enableWifiMonitorMode,
             onSetWifiMonitorMode = viewModel::setWifiMonitorModeEnabled,
+            wifiMonitorDwellMs = settings.wifiMonitorDwellMs,
+            onSetWifiMonitorDwell = viewModel::setWifiMonitorDwellMs,
             showMasterSwitch = false
         )
         ProtectionSensors.GNSS -> GnssSettingsContent(
