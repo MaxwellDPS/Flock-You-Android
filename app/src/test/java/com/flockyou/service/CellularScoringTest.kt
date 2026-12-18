@@ -410,4 +410,17 @@ class CellularScoringTest {
         // 3 km in 30 s (360 km/h) is within reach once 100 m of error on each side is allowed for
         assertFalse(CellularScoring.isImpossibleWithAccuracy(3_000.0, 30_000L, 100f, 100f))
     }
+
+    @Test
+    fun `speed is taken over the time between the fixes, not the snapshots`() {
+        // Snapshots 5 s apart holding fixes 35 s apart: 550 m is 57 km/h, not 396 km/h
+        val interval = CellularScoring.speedIntervalMs(5_000L, 100_000L, 135_000L)
+        assertEquals(35_000L, interval)
+        assertFalse(CellularScoring.isImpossibleWithAccuracy(550.0, interval, 5f, 5f))
+        assertTrue(CellularScoring.isImpossibleWithAccuracy(550.0, 5_000L, 5f, 5f))
+        // The same fix in both snapshots: no interval, no speed
+        assertEquals(0L, CellularScoring.speedIntervalMs(5_000L, 100_000L, 100_000L))
+        // Fix time not known: the snapshot interval, as before
+        assertEquals(5_000L, CellularScoring.speedIntervalMs(5_000L, null, 135_000L))
+    }
 }

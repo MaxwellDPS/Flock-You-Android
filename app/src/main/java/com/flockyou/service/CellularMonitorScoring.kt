@@ -127,6 +127,8 @@ internal fun CellularMonitor.buildCellularAnalysis(
     // Time between the two snapshots, independent of whether a location is available
     val timeBetweenMs = previous?.let { (current.timestamp - it.timestamp).coerceAtLeast(0L) } ?: 0L
     var movementKnown = false
+    // Time the distance was covered in: between the two fixes, not the two snapshots
+    var speedIntervalMs = 0L
 
     // Speed needs a sensible baseline: two callbacks 200ms apart with one GPS update in
     // between would otherwise read as hundreds of km/h. If the previous snapshot is too
@@ -149,7 +151,10 @@ internal fun CellularMonitor.buildCellularAnalysis(
             speedReference.latitude, speedReference.longitude,
             current.latitude, current.longitude
         )
-        val speedIntervalMs = current.timestamp - speedReference.timestamp
+        speedIntervalMs = CellularScoring.speedIntervalMs(
+            current.timestamp - speedReference.timestamp,
+            speedReference.locationFixElapsedMs, current.locationFixElapsedMs
+        )
         if (speedIntervalMs > 0) {
             val hours = speedIntervalMs / 3_600_000.0
             speedKmh = (distanceMeters / 1000.0) / hours
@@ -164,8 +169,9 @@ internal fun CellularMonitor.buildCellularAnalysis(
     // smallest distance the two fixes allow: a 2 km network fix next to a GPS fix taken
     // seconds later otherwise reads as a teleport.
     val impossibleSpeed = movementType == MovementType.IMPOSSIBLE && speedReference != null &&
+        speedIntervalMs >= CellularMonitor.MIN_SPEED_SAMPLE_INTERVAL_MS &&
         CellularScoring.isImpossibleWithAccuracy(
-            distanceMeters, current.timestamp - speedReference.timestamp,
+            distanceMeters, speedIntervalMs,
             speedReference.locationAccuracyM, current.locationAccuracyM
         )
 
