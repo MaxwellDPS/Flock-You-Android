@@ -1,5 +1,6 @@
 package com.flockyou.service
 
+import com.flockyou.adsb.airframe.fill
 import android.util.Log
 import com.flockyou.adsb.history.AircraftSightingWrite
 import com.flockyou.adsb.live.AdsbLiveSnapshot
@@ -31,7 +32,9 @@ internal suspend fun ScanningService.recordAircraftSightings(snapshot: AdsbLiveS
 
 private suspend fun ScanningService.saveAircraftSighting(write: AircraftSightingWrite) {
     try {
-        if (!aircraftSightingRepository.save(write.record, write.firstWrite)) {
+        // Owner, registration and type from the bundled US registry, for the history list
+        val record = com.flockyou.adsb.airframe.FaaAirframeDb.get(applicationContext).fill(write.record)
+        if (!aircraftSightingRepository.save(record, write.firstWrite)) {
             // The history was cleared from the UI process since the last write
             aircraftSightingRecorder.forget(write.record.id, System.currentTimeMillis())
             return

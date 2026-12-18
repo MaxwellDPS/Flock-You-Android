@@ -157,6 +157,9 @@ release or passing them on.
 - `app/src/main/assets/le_aircraft.csv` is derived from the FAA Releasable Aircraft Database
   (https://registry.faa.gov/database/ReleasableAircraft.zip), a work of the US government in
   the public domain.
+- `app/src/main/assets/faa_airframes.bin` is derived from the same FAA Releasable Aircraft
+  Database (public domain); `scripts/faa_airframes.py` shows how it was made and describes
+  its format.
 - `app/src/main/assets/le_aircraft_community.csv` is a database derived from
   **plane-alert-db** (https://github.com/sdr-enthusiasts/plane-alert-db), Copyright (C)
   2022-2024 SDR-Enthusiasts, Ramon F. Kolb (kx1t) and contributors, made available under the

@@ -355,6 +355,12 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
+    androidResources {
+        // The US aircraft registry (assets/faa_airframes.bin) is memory-mapped out of the APK by
+        // FaaAirframeDb, which needs it stored uncompressed.
+        noCompress += "bin"
+    }
+
     buildFeatures {
         compose = true
         buildConfig = true  // Enable BuildConfig for debug checks
@@ -705,7 +711,9 @@ tasks.register("updateOuiDatabase") {
 
 /**
  * Rebuilds src/main/assets/le_aircraft.csv, the built-in list of aircraft registered to US
- * law-enforcement agencies (docs/ADSB_RECEIVER.md, "Law-enforcement registry").
+ * law-enforcement agencies (docs/ADSB_RECEIVER.md, "Law-enforcement registry"), and from the
+ * same download src/main/assets/faa_airframes.bin, the registry of every US aircraft with a
+ * Mode S code (scripts/faa_airframes.py; docs/ADSB_RECEIVER.md, "Airframe registry").
  *
  * Run explicitly: ./gradlew updateLeAircraftDatabase  (or: make update-le-aircraft), then
  * review the match counts it prints and commit the changed asset. Like updateOuiDatabase it is
@@ -733,6 +741,10 @@ tasks.register("updateLeAircraftDatabase") {
     val communityAssetFile = file("src/main/assets/le_aircraft_community.csv")
     val communityCsv = File(tmpDir, "plane-alert-db.csv")
     val tmpCommunityAsset = File(tmpDir, "le_aircraft_community.csv")
+    // Third output: every US aircraft with a Mode S code, see scripts/faa_airframes.py
+    val airframeScript = file("${rootDir}/scripts/faa_airframes.py")
+    val airframeAssetFile = file("src/main/assets/faa_airframes.bin")
+    val tmpAirframeAsset = File(tmpDir, "faa_airframes.bin")
     // The December 2026 file is about 70 MB; this floor only rejects error pages and truncation
     val minBytes = 20_000_000L
 
@@ -789,8 +801,17 @@ tasks.register("updateLeAircraftDatabase") {
                 throw GradleException("le_aircraft_community.py failed (exit ${communityProcess.exitValue()})")
             }
 
+            val airframeProcess = ProcessBuilder(
+                "python3", "-I", airframeScript.absolutePath,
+                "--zip", zipFile.absolutePath, "--out", tmpAirframeAsset.absolutePath
+            ).redirectErrorStream(true).start()
+            airframeProcess.inputStream.bufferedReader().forEachLine { println(it) }
+            if (airframeProcess.waitFor() != 0) throw GradleException("faa_airframes.py failed (exit ${airframeProcess.exitValue()})")
+
             tmpAsset.copyTo(assetFile, overwrite = true)
             tmpCommunityAsset.copyTo(communityAssetFile, overwrite = true)
+            tmpAirframeAsset.copyTo(airframeAssetFile, overwrite = true)
+            println("Updated ${airframeAssetFile.path} (${airframeAssetFile.length() / 1024} KB).")
             println("Updated ${assetFile.path} (${assetFile.length() / 1024} KB) and ${communityAssetFile.path} " +
                 "(${communityAssetFile.length() / 1024} KB). Review the counts above and commit them.")
         } catch (e: Exception) {
@@ -802,6 +823,7 @@ tasks.register("updateLeAircraftDatabase") {
             tmpAsset.delete()
             communityCsv.delete()
             tmpCommunityAsset.delete()
+            tmpAirframeAsset.delete()
         }
     }
 }
