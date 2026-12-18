@@ -383,3 +383,25 @@ object MonitorCaptureDwell {
 
     fun label(dwellMs: Int): String = if (dwellMs < 1000) "$dwellMs ms" else "${dwellMs / 1000} s"
 }
+
+/**
+ * Which channels raw frame capture visits. 0 = all of them (the daemon's hop list). A single
+ * centre frequency keeps the radio on that channel: the daemon only hops when the list has
+ * more than one entry. One channel hears everything on it and nothing anywhere else, so it
+ * is for watching one network or for measuring what the radio delivers without hopping.
+ * The two offered are the usual defaults: channel 6 (2437 MHz) and channel 36 (5180 MHz).
+ */
+object MonitorCaptureChannels {
+    const val ALL = 0
+    val CHOICES_MHZ = listOf(ALL, 2437, 5180)
+
+    fun valid(mhz: Int): Int = if (mhz in CHOICES_MHZ) mhz else ALL
+
+    fun label(mhz: Int): String = when (mhz) {
+        2437 -> "Channel 6"
+        5180 -> "Channel 36"
+        else -> "All"
+    }
+
+    fun frequencies(mhz: Int): List<Int> = if (valid(mhz) == ALL) emptyList() else listOf(mhz)
+}
