@@ -46,11 +46,28 @@ import com.flockyou.monitoring.GnssSatelliteMonitor.GnssAnomalyType
  *     rule, where an underground car park next to a 2G fallback produced a HIGH finding.
  *     A jammer is still graded jamming by the AGC fall it causes, or by the device being
  *     still.
+ *  4. A partial collapse with a receiver-gain fall between [AGC_JAMMING_DROP_DB] and
+ *     [AGC_STRONG_DROP_DB] on a device that was moving when it began is MEDIUM, not HIGH
+ *     (approved by the owner, 2026-12-17). Observed on a Pixel: signal strength fell 8 dB and
+ *     gain 5.3 dB in the minute the phone was carried indoors, and the HIGH "GNSS
+ *     interference" repeated 49 times while it lay inside. The gain of this receiver does
+ *     move by a few dB on going under cover, so a fall just over the limit, on a phone that
+ *     was moving, does not separate interference from a building. Still HIGH: a fall of
+ *     [AGC_STRONG_DROP_DB] or more, a device that was not moving or whose motion is unknown.
+ *     Still CRITICAL: a total loss with a gain fall. The row stays a jamming row and is
+ *     stored and shown.
  */
 object GnssSignalLossClassifier {
 
     /** AGC drop (dB below the healthy-reception baseline) treated as in-band interference. */
     const val AGC_JAMMING_DROP_DB = 5.0
+
+    /**
+     * AGC drop (dB) from which a partial collapse is graded HIGH even on a device that was
+     * moving when it began. Twice [AGC_JAMMING_DROP_DB]: far outside the few dB the gain
+     * was seen to move on going indoors. From that reasoning, not from a measurement series.
+     */
+    const val AGC_STRONG_DROP_DB = 10.0
 
     /** A responsive AGC that fell less than this (or rose) is evidence of obstruction. */
     const val AGC_COUNTER_MAX_DROP_DB = 2.0
@@ -197,6 +214,12 @@ object GnssSignalLossClassifier {
                     AnomalyConfidence.MEDIUM,
                     "Possible GNSS interference: receiver gain fell $agcText dB while signal " +
                         "strength fell $dropText dB (in-band power rose)"
+                )
+                agcEvidence && e.stationaryAtOnset == false && (e.agcDropDb ?: 0.0) < AGC_STRONG_DROP_DB -> Triple(
+                    GnssAnomalyType.JAMMING_DETECTED,
+                    AnomalyConfidence.MEDIUM,
+                    "Possible GNSS interference: signal strength fell $dropText dB and receiver gain fell " +
+                        "$agcText dB as the device was moving - going under cover can do this too"
                 )
                 agcEvidence -> Triple(
                     GnssAnomalyType.JAMMING_DETECTED,

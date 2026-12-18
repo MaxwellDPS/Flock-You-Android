@@ -303,6 +303,25 @@ internal object BleTrackerSignal {
     /** Presence (minutes) from which a tracker is no longer "passing by", whatever its signal. */
     const val PASSING_BY_MAX_MINUTES = 15L
 
+    /** Sightings weaker than this (dBm) are at the edge of reception: tens of metres away. */
+    const val WEAK_SIGHTING_RSSI = -85
+
+    /**
+     * "Seen at several places" that rests on at most two sightings, every one weaker than
+     * [WEAK_SIGHTING_RSSI]. Then the places term counts +20 instead of +40, which holds the
+     * row at MEDIUM until the tracker is heard a third time (approved by the owner,
+     * 2026-12-17).
+     *
+     * Two faint receptions at two spots are also what a tracker parked on the route gives
+     * when it is passed twice, or one that is in another car in the same traffic. Observed
+     * twice on a drive: a Find My tracker heard twice, 18 minutes apart, at -91 and -87 dBm,
+     * stored as "Following, HIGH 75". Nothing is hidden: the row is stored as following at
+     * MEDIUM with this reason in it, and the third sighting, or one sighting at -85 dBm or
+     * stronger, gives the full term back.
+     */
+    fun isWeakFollowing(allRssi: List<Int>): Boolean =
+        allRssi.size <= 2 && allRssi.all { it < WEAK_SIGHTING_RSSI }
+
     /** Population variance of [rssi] in dB^2; 0 for fewer than two readings. */
     fun variance(rssi: List<Int>): Double {
         if (rssi.size < 2) return 0.0
@@ -419,6 +438,7 @@ internal object TrackerFollowingRule {
  *    presence started +25, 15 minutes or more +10. When the significant-motion sensor shows
  *    that the phone has not moved in all that time ([TrackerMotionEvidence.phoneMotion]) the
  *    term is +10 at most: see below
+ *    (+20 while that rests on two faint sightings only: [BleTrackerSignal.isWeakFollowing])
  *  - signal, over the readings of the last 30 minutes ([BleTrackerSignal]): three or more
  *    readings averaging stronger than [BleDetectionHandler.TRACKER_POSSESSION_RSSI] (-55 dBm)
  *    with variance under 36 dB^2, or staying that strong across movement of the phone
@@ -488,9 +508,15 @@ internal fun BleDetectionHandler.analyzeTracker(
     val following = TrackerFollowingRule.isFollowing(
         summary?.places.orEmpty().map { it.timestamp }, MIN_LOCATIONS_FOR_FOLLOWING
     )
+    val weakFollowing = following && BleTrackerSignal.isWeakFollowing(summary?.sightings.orEmpty().map { it.rssi })
     if (following) {
-        suspicionScore += 40
+        suspicionScore += if (weakFollowing) 20 else 40
         suspicionReasons.add("Detected at $distinctLocations distinct locations")
+        if (weakFollowing) {
+            suspicionReasons.add(
+                "Only two faint sightings so far (weaker than ${BleTrackerSignal.WEAK_SIGHTING_RSSI} dBm) - held at medium until it is heard again"
+            )
+        }
     } else if (distinctLocations >= 2) {
         suspicionScore += 20
         suspicionReasons.add("Detected at $distinctLocations distinct locations")
