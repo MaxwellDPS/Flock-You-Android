@@ -141,15 +141,14 @@ internal fun AdsbAircraftSheetContent(
             return@Column
         }
         Row(horizontalArrangement = Arrangement.spacedBy(spacing.md), verticalAlignment = Alignment.Top) {
-            Icon(
-                imageVector = Icons.Default.Flight,
-                contentDescription = null,
-                tint = when {
+            com.flockyou.ui.components.AircraftGlyph(
+                shape = com.flockyou.adsb.live.AircraftShape.of(aircraft.category, aircraft.leAircraftType),
+                color = when {
                     !aircraft.hasPosition -> muted
                     aircraft.onGround == true -> FlockTheme.colors.mapAdsbGround
                     else -> FlockTheme.colors.mapAdsbAircraft
                 },
-                modifier = Modifier.padding(top = spacing.xs)
+                modifier = Modifier.padding(top = spacing.xs).size(FlockTheme.sizes.iconMd)
             )
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -200,6 +199,10 @@ internal fun AdsbAircraftSheetContent(
             aircraftFields(aircraft, state.ui.user, state.ui.nowMs)
         }
         Column { fields.forEach { AircraftFieldRow(it) } }
+        // Public pages about this aircraft; made-up demo traffic has none
+        if (!state.ui.snapshot.isDemo) {
+            com.flockyou.ui.screens.settings.AircraftLookupSection(aircraft.icaoHex, aircraft.leRegistration)
+        }
         if (!aircraft.hasPosition) {
             Text(AdsbText.NO_POSITION_NOTE, style = MaterialTheme.typography.bodySmall, color = muted)
         }

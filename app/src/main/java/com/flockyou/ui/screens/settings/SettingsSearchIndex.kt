@@ -110,6 +110,8 @@ fun buildSettingsSearchEntries(
         "aircraft", "ads-b", "adsb", "plane", "helicopter", "1090", "rtl-sdr", "sdr", "usb receiver")
     e("aircraft_watch_list", "Aircraft watch lists", G_DEVICES + SEP + "Aircraft receiver", Route.AdsbWatchList,
         "watch list", "watchlist", "surveillance aircraft", "icao", "police helicopter", "orbit", "circling")
+    e("aircraft_history", "Aircraft heard before", G_DEVICES + SEP + "Aircraft receiver", Route.AdsbHistory,
+        "aircraft history", "sightings", "planes seen", "flightaware", "planespotters", "airframes", "tail number")
     e("active_probes", "Active probes", G_DEVICES, Route.ActiveProbes,
         "probe", "probes", "tpms", "wake")
     e("on_device_ai", "On-device AI", G_DEVICES, Route.AiSettings,
