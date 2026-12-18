@@ -355,6 +355,16 @@ class RogueWifiMonitor(
     @Volatile private var isMonitoring = false
     @Volatile internal var currentLatitude: Double? = null
     @Volatile internal var currentLongitude: Double? = null
+    /**
+     * The held fix is a coarse one (a cell-tower position, [CoarseFixPolicy]). Such a fix is
+     * not recorded as the place a network was heard at: it can be a kilometre off, and the
+     * following detection reads two such "places" of a fixed network as a network that
+     * travelled. Seen 2026-12-18 on a phone lying at home: about thirty neighbouring networks
+     * reported as "Network Following You" after one fix with 1,509 m accuracy. The sighting
+     * is not lost for following: the network is recorded at the next precise fix.
+     */
+    @Volatile internal var currentFixCoarse: Boolean = false
+
     /** Fix time of [currentLatitude]/[currentLongitude]; null if the caller gave none. */
     @Volatile private var currentFixTimeMs: Long? = null
     private val locationFixTracker = LocationFixTracker(stalenessThresholdMs = 120_000L)
@@ -813,7 +823,7 @@ class RogueWifiMonitor(
      * the same fix is recognised and does not become a new location sample (or "the user has
      * not moved" evidence) for following detection. Null keeps the old behaviour.
      */
-    fun updateLocation(latitude: Double, longitude: Double, fixTimeMs: Long? = null) {
+    fun updateLocation(latitude: Double, longitude: Double, fixTimeMs: Long? = null, accuracyMeters: Float? = null) {
         if (fixTimeMs != null) {
             // Not newer than the fix already held: a re-push (or out-of-order fix), ignore
             if (!locationFixTracker.update(latitude, longitude, fixTimeMs)) return
@@ -821,6 +831,7 @@ class RogueWifiMonitor(
         currentLatitude = latitude
         currentLongitude = longitude
         currentFixTimeMs = fixTimeMs
+        currentFixCoarse = CoarseFixPolicy.isCoarse(accuracyMeters)
         stationary.onLocation(latitude, longitude, System.currentTimeMillis())
     }
 
@@ -921,7 +932,7 @@ class RogueWifiMonitor(
 
             // Track networks for following detection - include user's location at time of sighting
             val fixTime = currentFixTimeMs
-            currentLatitude?.let { userLat ->
+            currentLatitude?.takeIf { !currentFixCoarse }?.let { userLat ->
                 currentLongitude?.let { userLon ->
                     val sightings = followingNetworks.getOrPut(bssid) { mutableListOf() }
                     // checkForFollowingNetworks() reads this list under the same lock

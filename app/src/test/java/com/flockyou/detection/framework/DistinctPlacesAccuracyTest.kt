@@ -43,8 +43,11 @@ class DistinctPlacesAccuracyTest {
     @Test
     fun `a very coarse fix cannot swallow places beyond the cap`() {
         // First fix is a cell-tower position, 2 km wide: its allowance is capped at 100 m
+        // The precise fix at 300 m takes the place of the coarse one; 700 m is a second place
         val points = listOf(point(0, 0.0, 2_000.0), point(6, 300.0, 10.0), point(12, 700.0, 10.0))
-        assertEquals(3, DistinctPlaces.count(points))
+        assertEquals(2, DistinctPlaces.count(points))
+        // Precise places outside the coarse circle are counted beside it
+        assertEquals(3, DistinctPlaces.count(listOf(point(0, 0.0, 2_000.0), point(6, 2_300.0, 10.0), point(12, 2_900.0, 10.0))))
     }
 
     @Test
@@ -91,5 +94,26 @@ class DistinctPlacesAccuracyTest {
     fun `a journey the sensor missed still counts beyond the override distance`() {
         val points = listOf(still(10, 0.0, 0), still(16, 700.0, 0), still(22, 1_500.0, 0))
         assertEquals(3, DistinctPlaces.count(points))
+    }
+
+    @Test
+    fun `a cell-tower fix around the held position is not a second place`() {
+        // Pixel 8 lying at home, 2026-12-18: satellite fix (10 m), then at a service start a
+        // network fix 767 m away with 1,509 m accuracy, then satellite fixes at home again
+        val points = listOf(point(0, 0.0, 10.0), point(59, 767.0, 1509.0), point(62, 5.0, 8.1), point(100, -3.0, 4.2))
+        assertEquals(1, DistinctPlaces.count(points))
+    }
+
+    @Test
+    fun `a cell-tower fix further away than its own accuracy is a second place`() {
+        assertEquals(2, DistinctPlaces.count(listOf(point(0, 0.0, 10.0), point(30, 4000.0, 1509.0))))
+    }
+
+    @Test
+    fun `a precise fix inside a counted cell-tower fix is the same place`() {
+        // Pixel 9 Pro XL indoors, 2026-12-18: 19,593 m accuracy, then a satellite fix 195 m
+        // away, then cell-tower fixes 376 m away (2,038 m accuracy)
+        val points = listOf(point(0, 0.0, 19_593.0), point(7, 195.0, 2.0), point(15, 376.0, 2_038.0))
+        assertEquals(1, DistinctPlaces.count(points))
     }
 }
