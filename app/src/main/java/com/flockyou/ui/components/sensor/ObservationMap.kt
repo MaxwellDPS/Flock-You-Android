@@ -1,5 +1,6 @@
 package com.flockyou.ui.components.sensor
 
+import com.flockyou.ui.components.fitBoxSafely
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import androidx.compose.foundation.background
@@ -301,7 +302,10 @@ private class ObservationMapController {
                 map.controller.setZoom(SINGLE_POINT_ZOOM)
                 map.controller.setCenter(distinct.first())
             } else {
-                map.zoomToBoundingBox(BoundingBox.fromGeoPoints(distinct).increaseByScale(FIT_SCALE), false, paddingPx)
+                map.fitBoxSafely(
+                    BoundingBox.fromGeoPoints(distinct).increaseByScale(FIT_SCALE), animated = false,
+                    paddingPx = paddingPx, pointZoom = SINGLE_POINT_ZOOM
+                )
             }
         }
         if (map.isLayoutOccurred) {

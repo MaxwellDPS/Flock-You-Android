@@ -2,6 +2,7 @@
 
 package com.flockyou.ui.screens
 
+import com.flockyou.ui.components.fitBoxSafely
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.location.Location
@@ -630,7 +631,7 @@ private class DangerZoneMapController {
                 }
                 zones.size > 1 -> {
                     val box = BoundingBox.fromGeoPoints(zones.map { GeoPoint(it.latitude, it.longitude) })
-                    map.zoomToBoundingBox(box.increaseByScale(FIT_SCALE), false, fitPaddingPx)
+                    map.fitBoxSafely(box.increaseByScale(FIT_SCALE), animated = false, paddingPx = fitPaddingPx)
                 }
                 else -> map.controller.setZoom(WORLD_ZOOM)
             }

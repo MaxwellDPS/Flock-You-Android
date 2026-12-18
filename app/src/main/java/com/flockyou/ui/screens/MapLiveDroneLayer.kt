@@ -1,5 +1,6 @@
 package com.flockyou.ui.screens
 
+import com.flockyou.ui.components.fitBoxSafely
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -268,7 +269,7 @@ private fun fitTo(map: MapView, points: List<GeoPoint>) {
         map.controller.animateTo(points.first(), FOCUS_ZOOM, 400L)
     } else {
         // Room around the edge for the labels
-        map.zoomToBoundingBox(box.increaseByScale(1.6f), true)
+        map.fitBoxSafely(box.increaseByScale(1.6f), animated = true)
     }
 }
 
