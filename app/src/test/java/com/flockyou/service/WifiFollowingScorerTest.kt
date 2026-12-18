@@ -92,12 +92,106 @@ class WifiFollowingScorerTest {
     }
 
     @Test
-    fun `car hotspot sharing 15 minutes of road is held back, an unnamed network is still reported`() {
+    fun `any network sharing 15 minutes of one straight road is held back`() {
         val sightings = followingCar()
         val analysis = WifiFollowingScorer.analyze(sightings, trackingDurationMs)
+        assertTrue("passes the score rules", WifiFollowingScorer.shouldReport(analysis, minDistance))
         assertFalse(WifiFollowingScorer.shouldReport(analysis, minDistance, "myGMC 4821", sightings))
+        // Drive of 2026-12-17: seven such networks without a car-maker name were reported
+        assertFalse(WifiFollowingScorer.shouldReport(analysis, minDistance, "garage-ap", sightings))
+        assertFalse(WifiFollowingScorer.shouldReport(analysis, minDistance, null, sightings))
+        assertEquals(0, WifiFollowingScorer.turnsWhileInRange(sightings))
+    }
+
+    /** 15 minutes at ~38 km/h along a route with right-angle turns every 15 steps (3 turns). */
+    private fun carThroughTurns(): List<NetworkSighting> {
+        val start = 1_700_000_000_000L
+        var lat = 40.0
+        var lon = -75.0
+        return (0..60).map { i ->
+            if (i > 0) {
+                // legs: north, east, north, east
+                if ((i - 1) / 15 % 2 == 0) lat += 0.0016 else lon += 0.0021
+            }
+            NetworkSighting(
+                timestamp = start + i * 15_000L,
+                latitude = lat, longitude = lon, rssi = -70,
+                userLatitude = lat, userLongitude = lon
+            )
+        }
+    }
+
+    @Test
+    fun `unnamed network that takes three turns with the user is reported, a car hotspot name still waits`() {
+        val sightings = carThroughTurns()
+        assertEquals(3, WifiFollowingScorer.turnsWhileInRange(sightings))
+        val analysis = WifiFollowingScorer.analyze(sightings, trackingDurationMs)
+        assertTrue(WifiFollowingScorer.shouldReport(analysis, minDistance))
         assertTrue(WifiFollowingScorer.shouldReport(analysis, minDistance, "garage-ap", sightings))
         assertTrue(WifiFollowingScorer.shouldReport(analysis, minDistance, null, sightings))
+        assertFalse(WifiFollowingScorer.shouldReport(analysis, minDistance, "myGMC 4821", sightings))
+    }
+
+    @Test
+    fun `unnamed network on a straight road is reported at 30 minutes or when it comes back`() {
+        val car = followingCar()
+        val long = car + car.map { it.copy(
+            timestamp = it.timestamp + 16 * 60_000L,
+            latitude = it.latitude + 0.1, userLatitude = it.userLatitude!! + 0.1
+        ) }
+        assertTrue(WifiFollowingScorer.outlastsSharedRoad(long))
+        val back = car.take(20) + car.drop(20).map { it.copy(timestamp = it.timestamp + 8 * 60_000L) }
+        assertTrue(WifiFollowingScorer.outlastsSharedRoad(back))
+        assertFalse(WifiFollowingScorer.outlastsSharedRoad(car))
+    }
+
+    @Test
+    fun `car passed again on the same drive has not come back, one met again after a stop has`() {
+        // Drive of 2026-12-17 ("myCadillac abfd", "Car-6f7c"): heard, out of range for
+        // 6 minutes while both keep driving, heard again 4 km on
+        val car = followingCar()
+        val leapfrog = car.take(10) + car.drop(34)
+        assertTrue(leapfrog[10].timestamp - leapfrog[9].timestamp > WifiFollowingScorer.EPISODE_GAP_MS)
+        assertTrue("moved far enough to count as elsewhere", WifiFollowingScorer.reappearedElsewhere(leapfrog))
+        assertFalse(WifiFollowingScorer.cameBackAfterParting(leapfrog))
+        assertFalse(WifiFollowingScorer.carHotspotPersists(leapfrog))
+        assertFalse(WifiFollowingScorer.outlastsSharedRoad(leapfrog))
+        val analysis = WifiFollowingScorer.analyze(leapfrog, trackingDurationMs)
+        assertFalse(WifiFollowingScorer.shouldReport(analysis, minDistance, "myCadillac abfd", leapfrog))
+        assertFalse(WifiFollowingScorer.shouldReport(analysis, minDistance, "Car-6f7c", leapfrog))
+
+        // The user parks for 20 minutes; the network is there when they arrive and again 1 km on
+        val afterStop = car.take(10) + car.drop(10).take(10).map { it.copy(timestamp = it.timestamp + 20 * 60_000L) }
+        assertTrue(WifiFollowingScorer.cameBackAfterParting(afterStop))
+        assertTrue(WifiFollowingScorer.outlastsSharedRoad(afterStop))
+    }
+
+    @Test
+    fun `a road bend is not a turn`() {
+        // 2 degrees of bearing per 160 m step: 120 degrees in all, never 60 between two legs
+        val start = 1_700_000_000_000L
+        var lat = 40.0
+        var lon = -75.0
+        val bend = (0..60).map { i ->
+            val bearing = Math.toRadians(i * 2.0)
+            lat += 0.00144 * Math.cos(bearing)
+            lon += 0.00188 * Math.sin(bearing)
+            NetworkSighting(start + i * 15_000L, lat, lon, -70, lat, lon)
+        }
+        assertEquals(0, WifiFollowingScorer.turnsWhileInRange(bend))
+    }
+
+    @Test
+    fun `on foot the shared-road rule does not apply`() {
+        // 10 m every 15 s = 2.4 km/h, one straight street
+        val start = 1_700_000_000_000L
+        val walk = (0..60).map { i ->
+            val lat = 40.0 + i * 0.00009
+            NetworkSighting(start + i * 15_000L, lat, -75.0, -50, lat, -75.0)
+        }
+        assertFalse(WifiFollowingScorer.atVehicleSpeed(walk))
+        assertTrue(WifiFollowingScorer.outlastsSharedRoad(walk))
+        assertTrue(WifiFollowingScorer.atVehicleSpeed(followingCar()))
     }
 
     @Test

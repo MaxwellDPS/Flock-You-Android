@@ -27,6 +27,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -85,6 +86,7 @@ class OemTelephonyMonitor(
     private val barringLimiter = KeyedRateLimiter(30 * 60_000L)
     private val channelLimiter = KeyedRateLimiter(30 * 60_000L)
     private val cipherLimiter = KeyedRateLimiter(5 * 60_000L)
+    private val nullCipherSettle = ModemSecurityEvents.NullCipherSettle()
     private val disclosureLimiter = KeyedRateLimiter(2 * 60_000L)
     private val disclosureRepeats = RecentEventCounter(10 * 60_000L)
 
@@ -197,6 +199,7 @@ class OemTelephonyMonitor(
             callbackExecutor?.shutdown()
             callbackExecutor = null
             narrowbandNote = null
+            nullCipherSettle.clear()
         }
     }
 
@@ -545,7 +548,34 @@ class OemTelephonyMonitor(
             integrity = constantName(raw, "getIntegrity", "SECURITY_ALGORITHM_", ModemSecurityEvents.FALLBACK_ALGORITHM_NAMES),
             isUnprotectedEmergency = callBoolean(raw, "isUnprotectedEmergency") ?: false
         )
-        val assessment = ModemSecurityEvents.assess(
+        val now = android.os.SystemClock.elapsedRealtime()
+        // A real cipher right after a held null one: the null was the state before security setup
+        nullCipherSettle.supersededBy(update, now)?.let { prior ->
+            reportAlgorithmUpdate(
+                prior.update, ModemSecurityEvents.assessSettledNull(prior.update, update, now - prior.atMs)
+            )
+        }
+        val activeScope = scope
+        if (ModemSecurityEvents.isRadioNullCipher(update) && activeScope != null) {
+            // Reported after the settle time unless a real cipher replaces it (NullCipherSettle)
+            val token = nullCipherSettle.hold(update, now)
+            if (token.update === update) {
+                activeScope.launch {
+                    delay(nullCipherSettle.settleMs)
+                    if (nullCipherSettle.release(token)) reportAlgorithmUpdate(update, null)
+                }
+            }
+            return
+        }
+        reportAlgorithmUpdate(update, null)
+    }
+
+    /** [settled] is the assessment of a null cipher that was replaced; null assesses [update] itself. */
+    private fun reportAlgorithmUpdate(
+        update: ModemSecurityEvents.AlgorithmUpdate,
+        settled: ModemSecurityEvents.AlgorithmAssessment?
+    ) {
+        val assessment = settled ?: ModemSecurityEvents.assess(
             update, corroboration.isCorroborated(AnomalyType.MODEM_NULL_CIPHER)
         )
         val severity = assessment.severity ?: return

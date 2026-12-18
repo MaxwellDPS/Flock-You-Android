@@ -110,9 +110,11 @@ class CrossDomainFollowingTest {
         val a = "C1:00:00:00:00:01"
         val b = "D2:00:00:00:00:02"
         // Place 0 and 1 under the first address, rotation, place 2 under the second
-        ledger.record(a, "AIRTAG", "f", -60, 10.00, 20.0, now - 20 * min)
-        ledger.record(a, "AIRTAG", "f", -60, 10.01, 20.0, now - 12 * min)
-        ledger.record(b, "AIRTAG", "f", -61, 10.01, 20.0, now - 12 * min + 30_000)
+        ledger.record(a, "AIRTAG", "f", -60, 10.00, 20.0, now - 26 * min)
+        ledger.record(a, "AIRTAG", "f", -60, 10.01, 20.0, now - 18 * min)
+        ledger.record(b, "AIRTAG", "f", -61, 10.01, 20.0, now - 18 * min + 30_000)
+        ledger.record(b, "AIRTAG", "f", -60, 10.02, 20.0, now - 8 * min)
+        // The link (made at the sighting above) has held for the probation time
         ledger.record(b, "AIRTAG", "f", -60, 10.02, 20.0, now - 2 * min)
         assertEquals(ledger.deviceKeyFor(a), ledger.deviceKeyFor(b))
         val rowA = row("row-a", a, DeviceType.AIRTAG)

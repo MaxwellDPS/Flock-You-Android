@@ -30,11 +30,36 @@ class TrackerFollowingLedgerTest {
         // Rotation: old address last heard at 6 min, new address 40 s later, same signal
         ledger.at("D2:00:00:00:00:02", 6 * min + 40_000, place = 1, rssi = -63)
         ledger.at("D2:00:00:00:00:02", 12 * min, place = 2)
+        // The link was made at 12 min; it has held for five minutes at the next sighting
+        ledger.at("D2:00:00:00:00:02", 17 * min + 30_000, place = 2)
 
         val summary = ledger.summary("D2:00:00:00:00:02")!!
         assertEquals(listOf("C1:00:00:00:00:01", "D2:00:00:00:00:02"), summary.addresses)
         assertEquals(3, summary.distinctPlaces)
         assertEquals(ledger.deviceKeyFor("C1:00:00:00:00:01"), summary.deviceKey)
+    }
+
+    @Test
+    fun `a fresh link does not hand the old address's history to the new one`() {
+        // Drive of 2026-12-17: the user's own Tile, heard all day, is missed for two minutes
+        // and a stranger's Tile is heard in that gap
+        val ledger = TrackerFollowingLedger()
+        for (i in 0..120) ledger.at("D7:00:00:00:00:01", i * 5 * min, place = if (i < 100) 0 else 1)
+        val gapStart = 120 * 5 * min
+        ledger.at("37:00:00:00:00:02", gapStart + 40_000, place = 2)
+        ledger.at("37:00:00:00:00:02", gapStart + 2 * min, place = 2)
+
+        val linked = ledger.summary("37:00:00:00:00:02")!!
+        assertEquals("linked", ledger.deviceKeyFor("D7:00:00:00:00:01"), linked.deviceKey)
+        assertEquals("only its own place", 1, linked.distinctPlaces)
+        assertTrue(linked.sightings.all { it.mac == "37:00:00:00:00:02" })
+        assertEquals(gapStart + 40_000, linked.presenceStart)
+
+        // The user's Tile is heard again: two devices, and nothing was inherited meanwhile
+        ledger.at("D7:00:00:00:00:01", gapStart + 3 * min, place = 2)
+        assertNotEquals(ledger.deviceKeyFor("D7:00:00:00:00:01"), ledger.deviceKeyFor("37:00:00:00:00:02"))
+        assertEquals(1, ledger.summary("37:00:00:00:00:02")!!.distinctPlaces)
+        assertEquals(0L, ledger.summary("D7:00:00:00:00:01")!!.presenceStart)
     }
 
     @Test

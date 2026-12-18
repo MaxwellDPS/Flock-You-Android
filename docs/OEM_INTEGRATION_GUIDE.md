@@ -849,7 +849,7 @@ Test reports are generated in:
   - [ ] Privilege mode detected correctly at runtime
 
 - [ ] **Privacy**
-  - [ ] Location storage default is OFF for OEM
+  - [ ] Location storage default is ON (all builds); positions stay in the encrypted database
   - [ ] No analytics or telemetry endpoints configured
   - [ ] Database encryption is enforced
 

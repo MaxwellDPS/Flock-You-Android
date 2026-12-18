@@ -3,7 +3,6 @@ package com.flockyou.data
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.*
-import com.flockyou.BuildConfig
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -51,9 +50,12 @@ data class PrivacySettings(
     /**
      * Priority 4: Store Location with Detections
      * When disabled, latitude/longitude are NOT stored with detections.
-     * Default: OFF for OEM builds, ON for sideload builds.
+     * Default: ON for every build. It was OFF for OEM builds; with it off the map, the route
+     * sweep trace and the distance evidence of a following device are all empty (a two-hour
+     * drive on an OEM build stored 3,231 detections, none with a position). The position
+     * stays in the encrypted database on the phone like the rest of the detection.
      */
-    val storeLocationWithDetections: Boolean = !BuildConfig.IS_OEM_BUILD,
+    val storeLocationWithDetections: Boolean = true,
 
     /**
      * Priority 5: Screen Lock Auto-Purge
@@ -98,12 +100,11 @@ class PrivacySettingsRepository @Inject constructor(
     }
 
     val settings: Flow<PrivacySettings> = context.privacyDataStore.data.map { preferences ->
-        // Handle default for store location based on build type
+        // On unless the user switched it off (LOCATION_DEFAULT_SET marks a choice the user made)
         val locationDefault = if (preferences[PreferencesKeys.LOCATION_DEFAULT_SET] == true) {
             preferences[PreferencesKeys.STORE_LOCATION] ?: true
         } else {
-            // First run: set default based on build type
-            !BuildConfig.IS_OEM_BUILD
+            true
         }
 
         PrivacySettings(

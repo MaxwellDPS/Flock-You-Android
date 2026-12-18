@@ -51,7 +51,8 @@ class TrackerFollowingLedger(
     private val placeMinIntervalMs: Long,
     private val maxAgeMs: Long,
     private val presenceGapMs: Long,
-    private val maxSightingsPerDevice: Int
+    private val maxSightingsPerDevice: Int,
+    private val linkProbationMs: Long = DEFAULT_LINK_PROBATION_MS
 ) {
     @Inject
     constructor() : this(
@@ -327,7 +328,13 @@ class TrackerFollowingLedger(
     }
 
     private fun summarize(device: Device): Summary {
-        val sightings = device.sightings.sortedBy { it.timestamp }
+        val all = device.sightings.sortedBy { it.timestamp }
+        // A fresh link is on probation ([DEFAULT_LINK_PROBATION_MS]): until then the new
+        // address answers for its own sightings only
+        val linkAt = device.lastLinkAt
+        val onProbation = linkAt != null && device.chain.size > 1 &&
+            (all.lastOrNull()?.timestamp ?: 0L) - linkAt < linkProbationMs
+        val sightings = if (onProbation) all.filter { it.mac == device.newest.mac } else all
         var presenceStart = sightings.firstOrNull()?.timestamp ?: 0L
         for (i in 1 until sightings.size) {
             if (sightings[i].timestamp - sightings[i - 1].timestamp > presenceGapMs) {
@@ -353,6 +360,25 @@ class TrackerFollowingLedger(
         /** Largest RSSI jump across a hand-over (same tag, same place, seconds apart). */
         const val DEFAULT_HANDOVER_MAX_RSSI_DELTA_DB = 12
         const val DEFAULT_MAX_AGE_MS = 24 * 60 * 60 * 1000L
+        /**
+         * How long a hand-over link has to hold before the new address inherits the history
+         * of the old one (places, presence, readings). Counted on the device's own sightings:
+         * from the link to its newest sighting.
+         *
+         * Detection-lowering change, justification: the link is an inference from 90 s of
+         * silence, and a tracker the user carries is not heard for 90 s now and then (bag,
+         * trunk, a busy scan). On a drive (2026-12-17, Pixel 9 Pro XL) a stranger's Tile heard
+         * once in traffic was linked to the user's own Tile in such a gap and was stored as
+         * "Following, HIGH 75, present for 628 minutes, 2 places": the history of the user's
+         * Tile. The user's Tile was heard again and the link was split, as designed, but the
+         * row had been written. During the probation an old address that is still there shows
+         * up and splits the link before anything was inherited. A tracker that really rotated
+         * keeps being heard under the new address and has its whole history again when the
+         * probation ends; the row of its old address keeps what it had reached. Five minutes
+         * is one "place" interval ([DistinctPlaces.DEFAULT_MIN_INTERVAL_MS]), chosen from that,
+         * not from a measurement series.
+         */
+        const val DEFAULT_LINK_PROBATION_MS = 5 * 60 * 1000L
         /** Silence after which a tracker's "continuous presence" starts again. */
         const val DEFAULT_PRESENCE_GAP_MS = 20 * 60 * 1000L
         const val DEFAULT_MAX_SIGHTINGS = 2_000

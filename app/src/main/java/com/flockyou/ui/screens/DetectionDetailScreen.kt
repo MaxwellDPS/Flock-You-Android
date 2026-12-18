@@ -324,7 +324,7 @@ private fun DetectionDetailBody(
     contentPadding: PaddingValues
 ) {
     val advanced = LocalAdvancedMode.current
-    val model = remember(detection, state.enrichedData, privilegeMode) {
+    val model = remember(detection, state.enrichedData, state.sightings, state.sightingsLoaded, privilegeMode) {
         buildDetailBodyModel(detection, state, privilegeMode)
     }
     val hPad = FlockTheme.spacing.lg
@@ -343,6 +343,17 @@ private fun DetectionDetailBody(
         if (model.flagReasons.isNotEmpty()) {
             detailItem("why") {
                 DetectionFlagReasonsSection(reasons = model.flagReasons, threatLevel = detection.threatLevel)
+            }
+        }
+        // Following detections: the places and times are the evidence, so they come first
+        if (showsFollowingTrack(detection)) {
+            detailItem("following_track") {
+                DetectionFollowingTrackSection(
+                    detection = detection,
+                    track = model.track,
+                    timelineEvents = model.timelineEvents,
+                    sightingNote = model.sightingNote
+                )
             }
         }
         if (model.recommendations.isNotEmpty()) {

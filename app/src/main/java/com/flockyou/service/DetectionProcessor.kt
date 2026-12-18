@@ -196,7 +196,7 @@ internal suspend fun ScanningService.handleDetection(
 
             // Queue for enhanced LLM analysis if not in ephemeral mode
             // This runs in background and will enhance the quick rule-based analysis
-            if (!storeInMemory) {
+            if (!storeInMemory && ImmediateAnalysisPolicy.wantsImmediateAnalysis(stored)) {
                 try {
                     BackgroundAnalysisWorker.triggerForDetections(
                         this@handleDetection,
@@ -339,7 +339,8 @@ internal suspend fun ScanningService.insertDetectionWithAnalysis(detection: Dete
         throw e
     }
 
-    // Trigger immediate LLM analysis for this detection
+    // Trigger immediate LLM analysis for this detection (MEDIUM and above, ImmediateAnalysisPolicy)
+    if (!ImmediateAnalysisPolicy.wantsImmediateAnalysis(privacyAware)) return
     try {
         BackgroundAnalysisWorker.triggerForDetections(
             this@insertDetectionWithAnalysis,

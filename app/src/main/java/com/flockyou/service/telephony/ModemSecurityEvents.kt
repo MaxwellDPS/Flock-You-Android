@@ -96,7 +96,7 @@ object ModemSecurityEvents {
         val strength = strengthOf(enc)
         val factors = mutableListOf<String>()
         factors += "Modem reported cipher $enc (${event.ifEmpty { "connection" }})"
-        if (integ.isNotEmpty()) factors += "Integrity algorithm $integ"
+        if (integ.isNotEmpty()) factors += "Integrity algorithm ${integrityLabel(integ)}"
 
         if (update.isUnprotectedEmergency) {
             // Emergency calls are legitimately allowed without a SIM and therefore without keys.
@@ -161,6 +161,111 @@ object ModemSecurityEvents {
         }
 
         return AlgorithmAssessment(strength, severity, summary, factors)
+    }
+
+    /**
+     * Name of an integrity algorithm for display. The HAL has one enum for ciphers and
+     * integrity, so "no integrity" on LTE arrives as EEA0, which is the name of the null
+     * CIPHER; a detection then read "Integrity algorithm EEA0". The 3GPP names of the null
+     * integrity algorithms are UIA0 / EIA0 / NIA0.
+     */
+    fun integrityLabel(integrity: String): String = when (val name = normalise(integrity)) {
+        "UEA0", "UIA0" -> "UIA0 (none)"
+        "EEA0", "EIA0" -> "EIA0 (none)"
+        "NEA0", "NIA0" -> "NIA0 (none)"
+        else -> name
+    }
+
+    /** A radio-layer null cipher on a connection that is not an emergency connection. */
+    fun isRadioNullCipher(update: AlgorithmUpdate): Boolean =
+        !update.isUnprotectedEmergency && normalise(update.encryption) in RADIO_NULL
+
+    /**
+     * A null cipher that the modem replaced with a real one within [NullCipherSettle.settleMs].
+     *
+     * Detection-lowering change, justification: every connection starts unciphered. Ciphering
+     * and integrity begin with the security mode command, after authentication, and until then
+     * the algorithms in use are the null ones. A modem that reports its algorithms at that
+     * moment reports "null cipher, no integrity" for a connection that is protected a second
+     * later. On a drive (2026-12-17, Pixel 9 Pro XL, T-Mobile LTE at -112 dBm) exactly that
+     * report, once, with nothing else unusual, was stored as "Cell Site Simulator, HIGH 80".
+     * A connection that STAYS on a null cipher is still reported exactly as before (HIGH, or
+     * CRITICAL when corroborated), a few seconds later than it used to be. One that the modem
+     * moved to a real cipher is kept as a LOW record, so it is still visible and counts as
+     * corroboration material, and it says what replaced it.
+     */
+    fun assessSettledNull(nullUpdate: AlgorithmUpdate, replacement: AlgorithmUpdate, afterMs: Long): AlgorithmAssessment {
+        val enc = normalise(nullUpdate.encryption)
+        val next = normalise(replacement.encryption)
+        val event = normalise(nullUpdate.connectionEvent)
+        val seconds = String.format(java.util.Locale.US, "%.1f", afterMs / 1000.0)
+        return AlgorithmAssessment(
+            strength = CipherStrength.NULL,
+            severity = ThreatLevel.LOW,
+            summary = "The modem reported no encryption ($enc) for $seconds s and then switched to $next. " +
+                "A new connection is unencrypted until its security is set up, so this is normally not an attack.",
+            factors = listOf(
+                "Modem reported cipher $enc (${event.ifEmpty { "connection" }})",
+                "Replaced by $next after $seconds s",
+                "Null cipher only while the connection was being set up"
+            )
+        )
+    }
+
+    /**
+     * Holds a radio-layer null-cipher report for [settleMs] so that the state every connection
+     * has before its security is set up is not reported as an unencrypted connection (see
+     * [assessSettledNull]). One held report per connection event (CS / PS / NAS / AS, per
+     * technology). Thread-safe.
+     */
+    class NullCipherSettle(val settleMs: Long = DEFAULT_SETTLE_MS) {
+        data class Held(val update: AlgorithmUpdate, val atMs: Long)
+
+        private val held = HashMap<String, Held>()
+
+        /** Hold [update] (a radio null cipher). Returns the token to pass to [release]. */
+        @Synchronized
+        fun hold(update: AlgorithmUpdate, nowMs: Long): Held {
+            val key = normalise(update.connectionEvent)
+            // A second null report for the same event keeps the first one's time
+            held[key]?.let { return it }
+            return Held(update, nowMs).also { held[key] = it }
+        }
+
+        /**
+         * A later [update] for a connection event. Returns the held null report it replaces when
+         * it names a real cipher and arrived within [settleMs]; null otherwise.
+         */
+        @Synchronized
+        fun supersededBy(update: AlgorithmUpdate, nowMs: Long): Held? {
+            val strength = strengthOf(update.encryption)
+            if (strength == CipherStrength.NULL || strength == CipherStrength.UNKNOWN) return null
+            val key = normalise(update.connectionEvent)
+            val prior = held[key] ?: return null
+            held.remove(key)
+            return prior.takeIf { nowMs - it.atMs <= settleMs }
+        }
+
+        /** The settle time of [token] is over: true when it is still held (report it now). */
+        @Synchronized
+        fun release(token: Held): Boolean {
+            val key = normalise(token.update.connectionEvent)
+            if (held[key] !== token) return false
+            held.remove(key)
+            return true
+        }
+
+        @Synchronized
+        fun clear() = held.clear()
+
+        companion object {
+            /**
+             * Authentication and the security mode procedure take well under a second on a
+             * working link; several seconds leaves room for retransmissions at the cell edge.
+             * Chosen from the procedure, not from a measurement series.
+             */
+            const val DEFAULT_SETTLE_MS = 8_000L
+        }
     }
 
     // ---------------------------------------------------------------------------------

@@ -25,7 +25,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.flockyou.BuildConfig
 import com.flockyou.config.OemFeatureFlags
 import com.flockyou.data.NetworkSettings
 import com.flockyou.data.PrivacySettings
@@ -159,11 +158,7 @@ internal fun LocationGroup(
             onCheckedChange = onStoreLocationChange
         )
         SettingsInlineNote(
-            text = if (BuildConfig.IS_OEM_BUILD) {
-                "Default: OFF for OEM installations"
-            } else {
-                "Default: ON for sideloaded installations"
-            }
+            text = "Default: ON. Positions stay in the encrypted database on this phone."
         )
     }
 }

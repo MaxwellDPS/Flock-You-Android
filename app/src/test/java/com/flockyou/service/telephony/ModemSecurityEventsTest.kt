@@ -120,4 +120,60 @@ class ModemSecurityEventsTest {
         assertEquals(ThreatLevel.HIGH, disclosure("IMSI", "THREAT_IDENTIFIER_TRUE").severity)
         assertNull(disclosure("IMSI", "THREAT_IDENTIFIER_FALSE").severity)
     }
+
+    // ==================== Null cipher before security setup (drive of 2026-12-17) ====================
+
+    private val nasNull = AlgorithmUpdate("NAS_SIGNALLING_LTE", "EEA0", "EEA0", false)
+    private val nasReal = AlgorithmUpdate("NAS_SIGNALLING_LTE", "EEA2", "EIA2", false)
+
+    @Test
+    fun `null integrity is shown under its own name, not the cipher's`() {
+        assertEquals("EIA0 (none)", ModemSecurityEvents.integrityLabel("EEA0"))
+        assertEquals("NIA0 (none)", ModemSecurityEvents.integrityLabel("SECURITY_ALGORITHM_NEA0"))
+        assertEquals("EIA2", ModemSecurityEvents.integrityLabel("EIA2"))
+        val factors = ModemSecurityEvents.assess(nasNull, corroborated = false).factors
+        assertTrue(factors.toString(), "Integrity algorithm EIA0 (none)" in factors)
+        assertTrue(factors.none { it == "Integrity algorithm EEA0" })
+    }
+
+    @Test
+    fun `null cipher replaced by a real one within the settle time is a low record`() {
+        val settle = ModemSecurityEvents.NullCipherSettle()
+        assertTrue(ModemSecurityEvents.isRadioNullCipher(nasNull))
+        val token = settle.hold(nasNull, 1_000L)
+        val prior = settle.supersededBy(nasReal, 2_200L)
+        assertEquals(token, prior)
+        // Nothing left to report when the timer fires
+        assertTrue(!settle.release(token))
+        val assessment = ModemSecurityEvents.assessSettledNull(nasNull, nasReal, 1_200L)
+        assertEquals(ThreatLevel.LOW, assessment.severity)
+        assertTrue(assessment.summary, "EEA2" in assessment.summary && "1.2 s" in assessment.summary)
+    }
+
+    @Test
+    fun `null cipher that stays is reported as before when the settle time is over`() {
+        val settle = ModemSecurityEvents.NullCipherSettle()
+        val token = settle.hold(nasNull, 1_000L)
+        // A repeat of the null report and a real cipher on another connection change nothing
+        assertEquals(token, settle.hold(nasNull.copy(), 3_000L))
+        assertNull(settle.supersededBy(AlgorithmUpdate("AS_SIGNALLING_LTE", "EEA2", "EIA2", false), 3_500L))
+        assertNull(settle.supersededBy(AlgorithmUpdate("NAS_SIGNALLING_LTE", "UNKNOWN", "", false), 3_600L))
+        assertTrue(settle.release(token))
+        assertEquals(ThreatLevel.HIGH, ModemSecurityEvents.assess(nasNull, corroborated = false).severity)
+        assertEquals(ThreatLevel.CRITICAL, ModemSecurityEvents.assess(nasNull, corroborated = true).severity)
+    }
+
+    @Test
+    fun `real cipher after the settle time does not take the report back`() {
+        val settle = ModemSecurityEvents.NullCipherSettle(settleMs = 8_000L)
+        settle.hold(nasNull, 1_000L)
+        assertNull(settle.supersededBy(nasReal, 20_000L))
+    }
+
+    @Test
+    fun `emergency and non-radio nulls are not held`() {
+        assertTrue(!ModemSecurityEvents.isRadioNullCipher(nasNull.copy(isUnprotectedEmergency = true)))
+        assertTrue(!ModemSecurityEvents.isRadioNullCipher(AlgorithmUpdate("VOLTE_SIP", "SIP_NULL", "", false)))
+        assertTrue(!ModemSecurityEvents.isRadioNullCipher(nasReal))
+    }
 }
