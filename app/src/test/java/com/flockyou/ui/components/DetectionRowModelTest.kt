@@ -136,10 +136,10 @@ class DetectionRowModelTest {
         assertNotNull(m.fpReason)
         assertEquals("Rule-based analysis", m.enrichmentLabel)
         assertTrue(m.identifierLine.isNotBlank())
-        val line = advancedStatusLine(m)
-        assertTrue(line.contains("FP 10%"))
-        assertTrue(line.contains("CAT"))
-        assertTrue(line.contains("Rule-based analysis"))
+        val facts = detectionRowFacts(m).associate { it.label to it.value }
+        assertEquals("10%", facts["False positive"])
+        assertEquals("Rule-based analysis", facts["Analysis"])
+        assertTrue(facts.containsKey("Category"))
     }
 
     @Test
@@ -276,15 +276,58 @@ class DetectionRowModelTest {
         val m = buildDetectionRowModel(detection(level = ThreatLevel.HIGH, mac = "AA:BB:CC:11:22:33"), now)
         val simple = detectionRowSpokenSummary(m, advanced = false)
         val advanced = detectionRowSpokenSummary(m, advanced = true)
-        assertTrue(simple.startsWith("${m.title}. Threat level: High"))
-        assertTrue(simple.contains(m.title))
+        assertTrue(simple.startsWith("${m.headline}. Threat level: High"))
         assertFalse(simple.contains("AA:BB:CC:11:22:33"))
         assertTrue(advanced.contains("AA:BB:CC:11:22:33"))
-        assertTrue(advanced.contains("AIRTAG"))
+        assertFalse("raw enum names stay out of the row", advanced.contains("AIRTAG"))
     }
 
     @Test
     fun `negative related count is clamped`() {
         assertEquals(0, buildDetectionRowModel(detection(), now, relatedCount = -2).relatedCount)
+    }
+
+    // ---- Headline, kind line, fact grid ------------------------------------------------------
+
+    @Test
+    fun `wifi row leads with the ssid and says the type underneath`() {
+        val m = buildDetectionRowModel(
+            detection(protocol = DetectionProtocol.WIFI, type = DeviceType.FLOCK_SAFETY_CAMERA,
+                mac = "AA:BB:CC:11:22:33", ssid = "Flock-1234"),
+            now
+        )
+        assertEquals("Flock-1234", m.headline)
+        assertEquals("${DeviceType.FLOCK_SAFETY_CAMERA.displayName} · WiFi", m.kindLine)
+        val facts = detectionRowFacts(m)
+        assertFalse("the ssid is not repeated in the grid", facts.any { it.value == "Flock-1234" })
+        assertTrue(facts.any { it.value == "AA:BB:CC:11:22:33" && it.wide })
+    }
+
+    @Test
+    fun `ble row leads with the advertised name`() {
+        val m = buildDetectionRowModel(detection(name = "Axon Body 3", mac = "AA:BB:CC:11:22:33"), now)
+        assertEquals("Axon Body 3", m.headline)
+        assertTrue(m.kindLine.startsWith(DeviceType.AIRTAG.displayName))
+    }
+
+    @Test
+    fun `without a name the type leads and the kind line says protocol and method`() {
+        val m = buildDetectionRowModel(detection(mac = "AA:BB:CC:11:22:33"), now)
+        assertEquals(DeviceType.AIRTAG.displayName, m.headline)
+        assertEquals("Bluetooth LE · ${DetectionMethod.BLE_DEVICE_NAME.displayName}", m.kindLine)
+    }
+
+    @Test
+    fun `placeholder and hidden names never become the headline`() {
+        val hidden = buildDetectionRowModel(detection(protocol = DetectionProtocol.WIFI, ssid = "  "), now)
+        assertEquals(hidden.title, hidden.headline)
+        val unknown = buildDetectionRowModel(detection(name = "Unknown"), now)
+        assertEquals(unknown.title, unknown.headline)
+    }
+
+    @Test
+    fun `hand-built models without a kind line fall back to the meta line`() {
+        val m = buildDetectionRowModel(detection(), now).copy(kindLine = "")
+        assertEquals(m.metaLine, m.kindLineOrMeta)
     }
 }

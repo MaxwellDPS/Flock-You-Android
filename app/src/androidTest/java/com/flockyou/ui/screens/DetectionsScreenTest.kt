@@ -205,13 +205,16 @@ class DetectionsScreenTest {
     }
 
     @Test
-    fun advancedMode_rowShowsRawTypeName() {
+    fun row_leadsWithSsidAndHidesRawTypeName() {
         val d = detection("det-raw")
         setList(listStateOf(listOf(d)), advanced = true)
 
+        // The SSID is the headline, the friendly type is still said, the raw enum name is not
+        // (it stays in the collapsed Technical details section).
+        composeTestRule.onNode(row("Flock-ABC123") and row(d.deviceType.displayName)).assertExists()
         composeTestRule.onNode(
             row(d.deviceType.displayName) and hasContentDescription(d.deviceType.name, substring = true)
-        ).assertExists()
+        ).assertDoesNotExist()
     }
 
     @Test

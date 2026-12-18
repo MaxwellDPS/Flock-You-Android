@@ -48,7 +48,7 @@ class CoreComponentSemanticsTest {
         val model = buildDetectionRowModel(detection(), now)
         val spoken = detectionRowSpokenSummary(model, advanced = false)
 
-        assertTrue(spoken.startsWith("${model.title}. Threat level: High"))
+        assertTrue(spoken.startsWith("${model.headline}. Threat level: High"))
         assertTrue(spoken.contains("Last seen "))
         assertTrue(spoken.contains(signalContentDescription(model.signal)))
         assertTrue(spoken.contains("Seen 4 times"))
@@ -65,15 +65,15 @@ class CoreComponentSemanticsTest {
     }
 
     @Test
-    fun `advanced summary adds raw type, identifier, signal and score lines`() {
+    fun `advanced summary adds every fact of the grid`() {
         val model = buildDetectionRowModel(detection(), now)
         val spoken = detectionRowSpokenSummary(model, advanced = true)
 
-        assertTrue(spoken.contains(DeviceType.AIRTAG.name))
         assertTrue(spoken.contains("AA:BB:CC:11:22:33"))
         assertTrue(spoken.contains("Signal -61 dBm"))
-        assertTrue(spoken.contains(advancedScoreLine(model)))
-        assertTrue(spoken.contains("FP 25%"))
+        assertTrue(spoken.contains("Score "))
+        assertTrue(spoken.contains("False positive 25%"))
+        assertTrue(spoken.contains(detectionRowFactsSpoken(detectionRowFacts(model))))
     }
 
     @Test

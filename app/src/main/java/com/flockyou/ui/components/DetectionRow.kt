@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Link
@@ -57,15 +56,14 @@ import java.util.Locale
 /**
  * One detection in a list (Detections "All" and "Needs attention" tabs).
  *
- * Simple mode draws the design: severity stripe, protocol tile, title, plain-language subtitle,
- * meta line, badge and time, plus the user's own marks (confirmed, note, repeat sightings,
- * related count, seen again) and the signal word.
+ * Simple mode: severity stripe, protocol tile, the headline ([DetectionRowModel.headline]: the
+ * SSID / advertised name / network when there is one, else the device type), a kind line (type
+ * and protocol, or protocol and method), the plain-language subtitle, badge, time and signal word,
+ * plus the user's own marks (confirmed, note, repeat sightings, related count, seen again).
  *
- * Advanced mode ([LocalAdvancedMode]) is a strict superset of the row and of the expanded
- * history card it replaces (SwipeableDetectionCard): it adds the raw device type, a mono line with
- * every identity value (MAC *and* SSID / name / cell id) and the measured signal, a line with the
- * threat score, method, first / last seen and activity, the false-positive score, analysis state
- * and fpCategory, and under the row a "Technical details" section with every field as a
+ * Advanced mode ([LocalAdvancedMode]) adds a labelled grid ([DetectionRowFactGrid]) with every
+ * identity value not already in the headline, the measured signal, score, method, first / last
+ * seen, false-positive score, analysis state and activity, and under it a "Technical details" section with every field as a
  * [KeyValueRow] (id, protocol / method, threat score, location, first / last seen, seen count,
  * service UUIDs, source, all identity fields, FP reason, ...), the [MatchedPatternsBlock], and a
  * [RawFieldsSection] fallback over the whole [Detection] (or the row model when no detection is
@@ -112,9 +110,8 @@ fun DetectionRow(
     val advanced = LocalAdvancedMode.current
     val spacing = FlockTheme.spacing
     val sizes = FlockTheme.sizes
-    val identity = remember(model, detection) { detectionRowIdentityLine(model, detection) }
-    val description = remember(model, identity, advanced, safe) {
-        detectionRowSpokenSummary(model, advanced, identity, safe)
+    val description = remember(model, advanced, safe) {
+        detectionRowSpokenSummary(model, advanced, safe = safe)
     }
     val stripeColor = model.threatLevel.toColor()
     // Per-type icon (manifest 2b / 3a): taken from the detection when passed, otherwise resolved
@@ -158,12 +155,7 @@ fun DetectionRow(
                 horizontalArrangement = Arrangement.spacedBy(spacing.md)
             ) {
                 ProtocolTile(protocol = model.protocol, deviceType = deviceType)
-                RowBody(
-                    model = model,
-                    advanced = advanced,
-                    identity = identity,
-                    modifier = Modifier.weight(1f)
-                )
+                RowBody(model = model, modifier = Modifier.weight(1f))
                 Column(
                     horizontalAlignment = Alignment.End,
                     verticalArrangement = Arrangement.spacedBy(spacing.xs)
@@ -184,6 +176,16 @@ fun DetectionRow(
             }
         }
         if (advanced) {
+            val facts = remember(model) { detectionRowFacts(model) }
+            DetectionRowFactGrid(
+                facts = facts,
+                modifier = Modifier
+                    .clearAndSetSemantics { }
+                    .padding(start = spacing.lg, end = spacing.lg, bottom = spacing.sm)
+                    .clip(FlockTheme.shapes.sm)
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
+                    .padding(horizontal = spacing.md, vertical = spacing.sm)
+            )
             RowTechnicalDetails(
                 model = model,
                 detection = detection,
@@ -326,28 +328,26 @@ internal fun deviceTypeOrNull(rawTypeName: String): DeviceType? =
 @Composable
 private fun RowBody(
     model: DetectionRowModel,
-    advanced: Boolean,
-    identity: String,
     modifier: Modifier = Modifier
 ) {
     val spacing = FlockTheme.spacing
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(spacing.xxs)) {
+        // The thing's own name (SSID, advertised name, network) leads; the type goes underneath.
         Text(
-            text = model.title,
+            text = model.headline,
             style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = model.kindLineOrMeta,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
-        if (advanced) {
-            Text(
-                text = model.rawTypeName,
-                style = FlockTheme.typography.dataSmall,
-                color = muted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
         Text(
             text = model.subtitle,
             style = MaterialTheme.typography.bodySmall,
@@ -355,75 +355,10 @@ private fun RowBody(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
-        Text(
-            text = model.metaLine,
-            style = MaterialTheme.typography.bodySmall,
-            color = muted,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-        if (advanced) {
-            AdvancedLines(model, identity)
-        }
         MarksRow(model)
         model.userNote?.let { note ->
             IconLine(icon = Icons.Default.StickyNote2, text = note, tint = MaterialTheme.colorScheme.primary)
         }
-    }
-}
-
-/**
- * Advanced only: every identity value + measured signal; threat score, method, first / last seen
- * and activity; then FP score, analysis state and fpCategory.
- */
-@Composable
-private fun AdvancedLines(model: DetectionRowModel, identity: String) {
-    val spacing = FlockTheme.spacing
-    val muted = MaterialTheme.colorScheme.onSurfaceVariant
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(spacing.xs)
-    ) {
-        Icon(
-            imageVector = model.protocol.toIcon(),
-            contentDescription = null,
-            tint = model.protocol.toColor(),
-            modifier = Modifier.size(FlockTheme.sizes.iconXs)
-        )
-        Text(
-            text = "$identity · ${model.signalShortLabel}",
-            style = FlockTheme.typography.dataSmall,
-            color = muted,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis
-        )
-    }
-    Text(
-        text = advancedScoreLine(model),
-        style = FlockTheme.typography.dataSmall,
-        color = muted,
-        maxLines = 2,
-        overflow = TextOverflow.Ellipsis
-    )
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(spacing.xs)
-    ) {
-        if (model.llmAnalyzed) {
-            Icon(
-                imageVector = Icons.Default.AutoAwesome,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(FlockTheme.sizes.iconXs)
-            )
-        }
-        Text(
-            text = advancedStatusLine(model),
-            style = FlockTheme.typography.dataSmall,
-            color = muted,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
     }
 }
 
@@ -485,44 +420,10 @@ private fun IconLine(
     }
 }
 
-/**
- * "FP 42% · AI analyzed · Queued · USER_REVIEWED": every advanced status value that is present,
- * including the live analysis activity ("Analyzing..." / "Queued").
- */
-internal fun advancedStatusLine(model: DetectionRowModel): String = listOfNotNull(
-    model.fpScoreLabel,
-    model.enrichmentLabel,
-    model.analysisActivityLabel,
-    model.fpCategory?.takeIf { it.isNotBlank() }
-).joinToString(" · ")
-
 /** Activity value when no analysis of the detection is running or queued. */
 internal const val ANALYSIS_IDLE_LABEL = "Idle"
 
 private const val ROW_TIME_PATTERN = "MMM dd HH:mm"
-
-/** "Score 72/100 · BLE Device Name · first seen Dec 01 10:00 · last seen Dec 01 10:40 · active". */
-internal fun advancedScoreLine(model: DetectionRowModel): String = buildList {
-    add("Score ${model.threatScore}/100")
-    add(model.detectionMethodName)
-    add("first seen ${UiTimeFormat.format(model.firstSeen, ROW_TIME_PATTERN)}")
-    if (model.lastSeen > model.firstSeen) {
-        add("last seen ${UiTimeFormat.format(model.lastSeen, ROW_TIME_PATTERN)}")
-    }
-    if (model.isActive) add("active")
-}.joinToString(" · ")
-
-/**
- * The advanced identity line. With the detection it lists every primary identity value with its
- * label ("MAC address AA:BB:… · SSID Flock-1234"), so a Wi-Fi row shows both the MAC and the
- * SSID; without it, or when the detection has none, the model's [DetectionRowModel.identifierLine].
- */
-internal fun detectionRowIdentityLine(model: DetectionRowModel, detection: Detection?): String {
-    if (detection == null) return model.identifierLine
-    val fields = detectionIdentityFields(detection).filter { it.primary }
-    if (fields.isEmpty()) return model.identifierLine
-    return fields.joinToString(" · ") { "${it.label} ${it.value}" }
-}
 
 /**
  * Every labelled value the advanced "Technical details" section of a row draws. A superset of
@@ -583,27 +484,24 @@ internal const val DETECTION_ROW_CLICK_LABEL = "open details"
 internal const val DETECTION_ROW_LONG_CLICK_LABEL = "show actions"
 
 /**
- * What TalkBack reads for a row (its single merged contentDescription), in this order: title,
- * threat level ("Threat level: High", plus "marked safe" for a reviewed row), plain-language
- * subtitle and meta line, last-seen time, signal ([signalContentDescription]), the user's marks
- * and note; in advanced mode also the raw device type, every identifier, the score / method /
- * first and last seen line, and the FP score / analysis / fpCategory line. Everything the row
- * draws in that mode is spoken; nothing is spoken that the row does not draw.
+ * What TalkBack reads for a row (its single merged contentDescription), in this order: headline,
+ * threat level ("Threat level: High", plus "marked safe" for a reviewed row), kind line,
+ * plain-language subtitle, last-seen time, signal ([signalContentDescription]), the user's marks
+ * and note; in advanced mode also every cell of the fact grid ([detectionRowFactsSpoken]).
+ * Everything the row draws in that mode is spoken; nothing is spoken that the row does not draw.
  *
  * Pure, so it is covered by CoreComponentSemanticsTest.
  */
 internal fun detectionRowSpokenSummary(
     model: DetectionRowModel,
     advanced: Boolean,
-    identity: String = model.identifierLine,
     safe: Boolean = false
 ): String = buildList {
-    add(model.title)
+    add(model.headline)
     val level = threatLevelContentDescription(model.threatLevel)
     add(if (safe) "$level, marked safe" else level)
-    if (advanced) add(model.rawTypeName)
+    add(model.kindLineOrMeta)
     add(model.subtitle)
-    add(model.metaLine)
     add("Last seen ${model.timeLabel.replaceFirstChar { it.lowercase() }}")
     add(signalContentDescription(model.signal))
     if (model.confirmedThreat) add("Confirmed threat")
@@ -611,11 +509,7 @@ internal fun detectionRowSpokenSummary(
     if (model.relatedCount > 0) add("${model.relatedCount} related")
     if (model.seenAgain) add("Seen again")
     model.userNote?.let { add("Note: $it") }
-    if (advanced) {
-        add(identity)
-        add(advancedScoreLine(model))
-        advancedStatusLine(model).takeIf { it.isNotBlank() }?.let(::add)
-    }
+    if (advanced) add(detectionRowFactsSpoken(detectionRowFacts(model)))
 }.filter { it.isNotBlank() }.joinToString(". ")
 
 // ---- Previews -------------------------------------------------------------------------------
