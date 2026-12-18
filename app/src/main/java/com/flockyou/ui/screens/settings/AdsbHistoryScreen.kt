@@ -361,5 +361,6 @@ fun AircraftLookupSection(icaoHex: String, registration: String?, modifier: Modi
             }
         }
         Text(AircraftLookupLinks.NOTE, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        AircraftPhotoSection(icaoHex, Modifier.padding(top = spacing.sm))
     }
 }

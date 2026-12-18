@@ -152,6 +152,15 @@ Rules that follow from the existing constraints:
   and FlightAware (`flightaware.com/live/flight/<registration>`, or `/live/modes/<hex>/redirect`
   without one). The app fetches none of them: a tap opens the browser, and the page says that the
   site then sees which aircraft was looked up.
+- Load picture (`adsb/history/AircraftPhotoFetcher.kt`, `AircraftPhotoParser.kt`, `AircraftPhoto.kt`):
+  the one request the aircraft pages make themselves, and only after a tap on "Load picture" for that
+  aircraft. It reads the aircraft's Planespotters page and takes the picture address from the markup
+  (their interface needs a contact address in every request, so it is not used), then falls back to
+  hexdb.io. Sent: the 24-bit address and a generic browser user agent; no cookies, nothing about the
+  app or phone. Through `TorAwareHttpClient` (over Tor when Tor is on, nothing sent when Tor is on but
+  unavailable). Picture addresses are accepted only as HTTPS on the sites' picture hosts; the picture
+  is held in memory and never written. Planespotters may answer with a browser check, then only
+  hexdb.io is left.
 
 #### As built (phase 4)
 
