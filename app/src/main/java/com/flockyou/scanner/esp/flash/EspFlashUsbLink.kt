@@ -1,5 +1,6 @@
 package com.flockyou.scanner.esp.flash
 
+import com.flockyou.scanner.closeFully
 import android.hardware.usb.UsbConstants
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbDeviceConnection
@@ -53,7 +54,7 @@ class EspFlashUsbLink private constructor(
                 port.dtr = false
                 port.rts = false
             } catch (e: Exception) {
-                try { port.close() } catch (_: Exception) {}
+                port.closeFully()
                 connection.close()
                 throw IOException(e.message ?: "Could not open the serial port", e)
             }
@@ -67,7 +68,7 @@ class EspFlashUsbLink private constructor(
     override fun setRts(asserted: Boolean) { port.rts = asserted }
 
     override fun close() {
-        try { port.close() } catch (_: Exception) {}
+        port.closeFully()
         try { connection.close() } catch (_: Exception) {}
     }
 }
