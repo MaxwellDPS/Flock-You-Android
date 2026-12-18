@@ -496,7 +496,7 @@ class MapSheetTest {
         var requests = 0
         composeTestRule.setContent {
             FlockYouTheme {
-                MapEmptyState(hasDetections = false, onRequestPermissions = { requests++ })
+                MapEmptyState(kind = MapEmptyKind.NOT_SCANNING, onAction = { requests++ })
             }
         }
 

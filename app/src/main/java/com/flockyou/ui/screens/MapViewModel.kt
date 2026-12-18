@@ -71,6 +71,31 @@ data class MapLocationSummary(
     val hasLocationData: Boolean get() = locationCount > 0
 }
 
+/** Why the map has nothing to show; picks the text and button of the empty state. */
+enum class MapEmptyKind {
+    /** "Store location with detections" is off (the OEM default): detections get no position. */
+    LOCATION_NOT_SAVED,
+    /** Detections exist, none has a position. */
+    NO_POSITIONS,
+    /** Scanning, nothing found yet. */
+    SCANNING,
+    /** Not scanning and nothing found. */
+    NOT_SCANNING
+}
+
+/**
+ * The empty state to show when no detection can be placed on the map. The location setting comes
+ * first: while it is off no detection is stored with a position, so neither scanning nor the
+ * location permission would ever fill the map.
+ */
+internal fun mapEmptyKind(storeLocation: Boolean, hasDetections: Boolean, scanning: Boolean): MapEmptyKind =
+    when {
+        !storeLocation -> MapEmptyKind.LOCATION_NOT_SAVED
+        hasDetections -> MapEmptyKind.NO_POSITIONS
+        scanning -> MapEmptyKind.SCANNING
+        else -> MapEmptyKind.NOT_SCANNING
+    }
+
 /** Sheet order: most severe first (by [ThreatLevel.severity]), then latest first. */
 internal val mapSheetOrder: Comparator<Detection> =
     compareByDescending<Detection> { it.threatLevel.severity }.thenByDescending { it.lastSeenAt() }
@@ -271,6 +296,25 @@ class MapViewModel @Inject constructor(
             started = SharingStarted.WhileSubscribed(5000),
             initialValue = emptyList()
         )
+
+    /** Which empty state applies while nothing can be placed on the map ([mapEmptyKind]). */
+    val emptyKind: StateFlow<MapEmptyKind> = combine(
+        privacySettingsRepository.settings,
+        repository.totalDetectionCount,
+        serviceConnection.ephemeralDetections.map { it.isNotEmpty() }.distinctUntilChanged(),
+        serviceConnection.isScanning
+    ) { privacy, stored, inMemory, scanning ->
+        // In ephemeral mode the database is empty by design; the service's memory list counts
+        val hasDetections = inMemory || (!privacy.ephemeralModeEnabled && stored > 0)
+        mapEmptyKind(privacy.storeLocationWithDetections, hasDetections, scanning)
+    }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), MapEmptyKind.SCANNING)
+
+    /** "Save locations" on the empty state: the user switches the privacy setting on. */
+    fun enableStoreLocation() {
+        viewModelScope.launch { privacySettingsRepository.setStoreLocationWithDetections(true) }
+    }
 
     /** Selected time range (the floating title "Map · last 24h"). */
     val timeRange: StateFlow<TimeRange> = _uiState
