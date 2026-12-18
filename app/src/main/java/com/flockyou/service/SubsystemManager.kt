@@ -476,7 +476,9 @@ internal fun ScanningService.startRogueWifiMonitoring() {
 
     // Every location fix, starting with the last known one (LocationFanout.kt)
     registerLocationListener(LocationFanout.KEY_ROGUE_WIFI) { loc ->
-        rogueWifiMonitor?.updateLocation(loc.latitude, loc.longitude, loc.fixElapsedRealtimeMs())
+        rogueWifiMonitor?.updateLocation(
+            loc.latitude, loc.longitude, loc.fixElapsedRealtimeMs(), if (loc.hasAccuracy()) loc.accuracy else null
+        )
     }
 }
 

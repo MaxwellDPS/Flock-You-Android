@@ -87,7 +87,20 @@ internal class LocationUpdatesController(
         }
     }
 
+    /** The fix last passed on ([CoarseFixPolicy]). Main thread only, like every delivery. */
+    private var held: CoarseFixPolicy.Fix? = null
+
+    private fun Location.toFix() =
+        CoarseFixPolicy.Fix(latitude, longitude, if (hasAccuracy()) accuracy else null)
+
     private fun deliver(location: Location) {
+        val fix = location.toFix()
+        if (!CoarseFixPolicy.accepts(held, fix)) {
+            // A cell-tower fix whose error circle contains the position already held
+            Log.d(TAG, "Coarse fix dropped: accuracy ${fix.accuracyM} m, held position lies inside it")
+            return
+        }
+        held = fix
         hasFix = true
         try {
             onLocation(location)
@@ -218,9 +231,11 @@ internal class LocationUpdatesController(
 
             // Cached value only as the first value
             if (!hasFix) {
-                val best = (providers + LocationManager.PASSIVE_PROVIDER)
+                val cached = (providers + LocationManager.PASSIVE_PROVIDER)
                     .mapNotNull { runCatching { lm.getLastKnownLocation(it) }.getOrNull() }
-                    .maxByOrNull { it.time }
+                    .sortedByDescending { it.time }
+                // The newest, unless that is a cell-tower fix around a precise cached one
+                val best = CoarseFixPolicy.firstOf(cached) { it.toFix() }
                 if (best != null) {
                     // Hand over on the main thread like every other fix
                     android.os.Handler(Looper.getMainLooper()).post { if (!hasFix) deliver(best) }

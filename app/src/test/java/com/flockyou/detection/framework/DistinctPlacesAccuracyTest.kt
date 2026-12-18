@@ -92,4 +92,17 @@ class DistinctPlacesAccuracyTest {
         val points = listOf(still(10, 0.0, 0), still(16, 700.0, 0), still(22, 1_500.0, 0))
         assertEquals(3, DistinctPlaces.count(points))
     }
+
+    @Test
+    fun `a cell-tower fix around the held position is not a second place`() {
+        // Pixel 8 lying at home, 2026-12-18: satellite fix (10 m), then at a service start a
+        // network fix 767 m away with 1,509 m accuracy, then satellite fixes at home again
+        val points = listOf(point(0, 0.0, 10.0), point(59, 767.0, 1509.0), point(62, 5.0, 8.1), point(100, -3.0, 4.2))
+        assertEquals(1, DistinctPlaces.count(points))
+    }
+
+    @Test
+    fun `a cell-tower fix further away than its own accuracy is a second place`() {
+        assertEquals(2, DistinctPlaces.count(listOf(point(0, 0.0, 10.0), point(30, 4000.0, 1509.0))))
+    }
 }

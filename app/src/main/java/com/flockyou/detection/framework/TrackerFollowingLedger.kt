@@ -418,6 +418,19 @@ object DistinctPlaces {
     const val MAX_ACCURACY_ALLOWANCE_METERS = 100.0
 
     /**
+     * A fix with a reported accuracy worse than this is a coarse one (a cell-tower position).
+     * It becomes a new place only when it lies further from every counted place than its own
+     * full, uncapped accuracy: inside that distance the phone can be exactly where it was.
+     * The cap above only limits how much a counted place's error keeps later sightings out;
+     * it used to apply to the new sighting as well, so on a Pixel 8 lying at home
+     * (2026-12-18) a network fix with 1,509 m accuracy, 767 m from the satellite fix held
+     * before, counted as a second place and five trackers in the room were raised to
+     * CRITICAL / TRACKER_FOLLOWING. Not masked: a tracker heard at a coarse fix further away
+     * than that fix's accuracy, and every place with a satellite or WiFi-based fix.
+     */
+    const val COARSE_FIX_METERS = MAX_ACCURACY_ALLOWANCE_METERS
+
+    /**
      * While the motion sensor reports no movement since the last counted place, a sighting is
      * a new place only beyond this distance. Indoor position drift stays far below it; a real
      * journey the sensor somehow missed is well past it within the five-minute spacing, so
@@ -472,9 +485,12 @@ object DistinctPlaces {
             // Beyond STATIONARY_OVERRIDE_METERS the position is believed over the sensor.
             val stationary = p.lastMotionAt != null && p.lastMotionAt <= last.timestamp
             val needed = if (stationary) STATIONARY_OVERRIDE_METERS else radiusMeters
+            // A coarse fix (cell tower) must also lie further away than its own full error,
+            // see COARSE_FIX_METERS
+            val ownError = if (p.accuracyMeters > COARSE_FIX_METERS) p.accuracyMeters else 0.0
             val farFromAll = anchors.all { a ->
-                haversineMeters(sorted[a].latitude, sorted[a].longitude, p.latitude, p.longitude) >
-                    maxOf(needed, radiusMeters) + sorted[a].allowance + p.allowance
+                val distance = haversineMeters(sorted[a].latitude, sorted[a].longitude, p.latitude, p.longitude)
+                distance > maxOf(needed, radiusMeters) + sorted[a].allowance + p.allowance && distance > ownError
             }
             if (farFromAll) anchors.add(i)
         }
