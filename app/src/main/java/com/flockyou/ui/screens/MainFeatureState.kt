@@ -85,7 +85,7 @@ data class TopBarUiState(
 /** Every filter, sort and view setting of the detection history. */
 @Immutable
 data class DetectionFilterUiState(
-    val filterThreatLevel: ThreatLevel? = null,
+    val filterThreatLevels: Set<ThreatLevel> = emptySet(),
     val filterDeviceTypes: Set<DeviceType> = emptySet(),
     val filterMatchAll: Boolean = true,
     /** The effective value: the user's choice, else hidden in simple mode and shown in advanced mode. */
@@ -148,7 +148,9 @@ data class DetectionListUiState(
     val quietedTrackerCount: Int = 0,
     val showQuietedTrackers: Boolean = false,
     /** Quieted trackers that are members of [visibleCorrelations]; the cards do not list them. */
-    val quietedMemberIds: Set<String> = emptySet()
+    val quietedMemberIds: Set<String> = emptySet(),
+    /** Device types offered by the "Type" filter chip ([deviceTypeFilterOptions]). */
+    val deviceTypeOptions: List<com.flockyou.data.model.DeviceType> = emptyList()
 )
 
 @Immutable

@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bluetooth
@@ -517,7 +516,7 @@ internal class MapFilterActions(
     val setTimeRange: (TimeRange) -> Unit,
     val setCustomTimeRange: (Long, Long) -> Unit,
     val toggleProtocol: (com.flockyou.data.model.DetectionProtocol) -> Unit,
-    val setThreat: (ThreatLevel?) -> Unit,
+    val toggleThreat: (ThreatLevel) -> Unit,
     val toggleSignalStrength: (com.flockyou.data.model.SignalStrength) -> Unit,
     val toggleDeviceType: (DeviceType) -> Unit
 ) {
@@ -528,7 +527,7 @@ internal class MapFilterActions(
             setTimeRange = viewModel::setTimeRange,
             setCustomTimeRange = viewModel::setCustomTimeRange,
             toggleProtocol = viewModel::toggleProtocolFilter,
-            setThreat = viewModel::setThreatFilter,
+            toggleThreat = viewModel::toggleThreatLevelFilter,
             toggleSignalStrength = viewModel::toggleSignalStrengthFilter,
             toggleDeviceType = viewModel::toggleDeviceTypeFilter
         )
@@ -544,7 +543,7 @@ private fun MapFilterSheetContent(
 ) {
     var timeRangeExpanded by remember { mutableStateOf(uiState.filterTimeRange != TimeRange.ALL_TIME) }
     var protocolExpanded by remember { mutableStateOf(uiState.filterProtocols.isNotEmpty()) }
-    var threatExpanded by remember { mutableStateOf(uiState.filterThreatLevel != null) }
+    var threatExpanded by remember { mutableStateOf(uiState.filterThreatLevels.isNotEmpty()) }
     var signalExpanded by remember { mutableStateOf(uiState.filterSignalStrength.isNotEmpty()) }
     var deviceTypeExpanded by remember { mutableStateOf(uiState.filterDeviceTypes.isNotEmpty()) }
     val advanced = LocalAdvancedMode.current
@@ -618,22 +617,19 @@ private fun MapFilterSheetContent(
         FilterDivider()
         CollapsibleFilterSection(
             title = "Threat level",
-            selectedCount = if (uiState.filterThreatLevel != null) 1 else 0,
+            selectedCount = uiState.filterThreatLevels.size,
             expanded = threatExpanded,
             onExpandedChange = { threatExpanded = it }
         ) {
-            // One level at a time: a group of selectable options
+            // Any number of levels: each chip is an on/off filter
             FlowRow(
-                modifier = Modifier.selectableGroup(),
                 horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm),
                 verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
             ) {
                 mapLegendLevels().forEach { level ->
                     FilterChip(
-                        selected = uiState.filterThreatLevel == level,
-                        onClick = {
-                            actions.setThreat(if (uiState.filterThreatLevel == level) null else level)
-                        },
+                        selected = level in uiState.filterThreatLevels,
+                        onClick = { actions.toggleThreat(level) },
                         label = { Text(level.displayName) },
                         leadingIcon = {
                             Icon(

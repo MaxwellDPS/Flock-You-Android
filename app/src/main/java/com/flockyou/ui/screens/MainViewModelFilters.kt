@@ -18,8 +18,29 @@ fun MainViewModel.setSearchQuery(query: String) {
     _uiState.update { it.copy(searchQuery = query) }
 }
 
+/** Show only [threatLevel] (null clears the threat filter). */
 fun MainViewModel.setThreatFilter(threatLevel: ThreatLevel?) {
-    _uiState.update { it.copy(filterThreatLevel = threatLevel) }
+    _uiState.update { it.copy(filterThreatLevels = setOfNotNull(threatLevel)) }
+}
+
+/** Adds or removes one threat level; several can be chosen at once (a detection matches any of them). */
+fun MainViewModel.toggleThreatLevelFilter(level: ThreatLevel) {
+    _uiState.update { state ->
+        val levels = state.filterThreatLevels
+        state.copy(filterThreatLevels = if (level in levels) levels - level else levels + level)
+    }
+}
+
+fun MainViewModel.clearThreatLevelFilter() {
+    _uiState.update { it.copy(filterThreatLevels = emptySet()) }
+}
+
+fun MainViewModel.clearDeviceTypeFilter() {
+    _uiState.update { it.copy(filterDeviceTypes = emptySet()) }
+}
+
+fun MainViewModel.clearProtocolFilter() {
+    _uiState.update { it.copy(filterProtocols = emptySet()) }
 }
 
 fun MainViewModel.addDeviceTypeFilter(deviceType: DeviceType) {
@@ -47,7 +68,7 @@ fun MainViewModel.setFilterMatchAll(matchAll: Boolean) {
 fun MainViewModel.clearFilters() {
     _uiState.update {
         it.copy(
-            filterThreatLevel = null,
+            filterThreatLevels = emptySet(),
             filterDeviceTypes = emptySet(),
             filterProtocols = emptySet(),
             filterTimeRange = TimeRange.ALL_TIME,
@@ -68,7 +89,7 @@ fun MainViewModel.clearFilters() {
  */
 fun MainViewModel.hasActiveFilters(): Boolean {
     val state = _uiState.value
-    return state.filterThreatLevel != null ||
+    return state.filterThreatLevels.isNotEmpty() ||
         state.filterDeviceTypes.isNotEmpty() ||
         state.filterProtocols.isNotEmpty() ||
         state.filterTimeRange != TimeRange.ALL_TIME ||
@@ -149,7 +170,7 @@ fun MainViewModel.getActiveFilterCount(): Int = activeFilterCount(_uiState.value
 /** Count of active filters (badges): each device type, protocol and signal strength counts once. Pure. */
 internal fun activeFilterCount(state: MainUiState): Int {
     var count = 0
-    if (state.filterThreatLevel != null) count++
+    count += state.filterThreatLevels.size
     if (state.filterDeviceTypes.isNotEmpty()) count += state.filterDeviceTypes.size
     if (state.filterProtocols.isNotEmpty()) count += state.filterProtocols.size
     if (state.filterTimeRange != TimeRange.ALL_TIME) count++
@@ -222,7 +243,7 @@ internal fun MainUiState.detectionFilterSignature(): List<Any?> = listOf(
     quietedTrackerTypes,
     showQuietedTrackers,
     correlatedThreats,
-    filterThreatLevel,
+    filterThreatLevels,
     filterDeviceTypes,
     filterMatchAll,
     filterProtocols,
@@ -265,7 +286,7 @@ internal fun filterAndSortDetections(
         val baselinePass = !state.hideBaseline || state.placeTags[detection.id]?.suppressible != true
 
         // 2. Threat Level filter
-        val threatPass = state.filterThreatLevel?.let { detection.threatLevel == it } ?: true
+        val threatPass = state.filterThreatLevels.isEmpty() || detection.threatLevel in state.filterThreatLevels
 
         // 3. Device Type filter
         val typePass = if (state.filterDeviceTypes.isEmpty()) {
@@ -324,7 +345,7 @@ internal fun filterAndSortDetections(
             threatPass && typePass
         } else {
             // OR: either condition can match (if both are set)
-            if (state.filterThreatLevel != null && state.filterDeviceTypes.isNotEmpty()) {
+            if (state.filterThreatLevels.isNotEmpty() && state.filterDeviceTypes.isNotEmpty()) {
                 threatPass || typePass
             } else {
                 // If only one filter type is set, just use that

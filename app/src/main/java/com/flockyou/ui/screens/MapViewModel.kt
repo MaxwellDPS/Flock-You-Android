@@ -29,7 +29,7 @@ data class MapUiState(
     val allDetectionsWithLocation: List<Detection> = emptyList(),
     val showHeatmap: Boolean = false,
     // Filter state (same as MainUiState)
-    val filterThreatLevel: ThreatLevel? = null,
+    val filterThreatLevels: Set<ThreatLevel> = emptySet(),
     val filterDeviceTypes: Set<DeviceType> = emptySet(),
     val filterMatchAll: Boolean = true,
     val filterProtocols: Set<DetectionProtocol> = emptySet(),
@@ -391,7 +391,7 @@ class MapViewModel @Inject constructor(
     private fun getFilteredDetections(state: MapUiState): List<Detection> {
         return state.allDetectionsWithLocation.filter { detection ->
             // 1. Threat Level filter
-            val threatPass = state.filterThreatLevel?.let { detection.threatLevel == it } ?: true
+            val threatPass = state.filterThreatLevels.isEmpty() || detection.threatLevel in state.filterThreatLevels
 
             // 2. Device Type filter
             val typePass = if (state.filterDeviceTypes.isEmpty()) {
@@ -438,7 +438,7 @@ class MapViewModel @Inject constructor(
             val threatTypePass = if (state.filterMatchAll) {
                 threatPass && typePass
             } else {
-                if (state.filterThreatLevel != null && state.filterDeviceTypes.isNotEmpty()) {
+                if (state.filterThreatLevels.isNotEmpty() && state.filterDeviceTypes.isNotEmpty()) {
                     threatPass || typePass
                 } else {
                     threatPass && typePass
@@ -454,8 +454,17 @@ class MapViewModel @Inject constructor(
     }
 
     // Filter setter methods
+    /** Show only [threatLevel] (null clears the threat filter). */
     fun setThreatFilter(threatLevel: ThreatLevel?) {
-        _uiState.update { it.copy(filterThreatLevel = threatLevel) }
+        _uiState.update { it.copy(filterThreatLevels = setOfNotNull(threatLevel)) }
+    }
+
+    /** Adds or removes one threat level; several can be chosen at once. */
+    fun toggleThreatLevelFilter(level: ThreatLevel) {
+        _uiState.update { state ->
+            val levels = state.filterThreatLevels
+            state.copy(filterThreatLevels = if (level in levels) levels - level else levels + level)
+        }
     }
 
     fun toggleDeviceTypeFilter(deviceType: DeviceType) {
@@ -523,7 +532,7 @@ class MapViewModel @Inject constructor(
     fun clearFilters() {
         _uiState.update {
             it.copy(
-                filterThreatLevel = null,
+                filterThreatLevels = emptySet(),
                 filterDeviceTypes = emptySet(),
                 filterProtocols = emptySet(),
                 filterTimeRange = TimeRange.ALL_TIME,
@@ -539,7 +548,7 @@ class MapViewModel @Inject constructor(
 
     private fun countActiveFilters(state: MapUiState): Int {
         var count = 0
-        if (state.filterThreatLevel != null) count++
+        count += state.filterThreatLevels.size
         if (state.filterDeviceTypes.isNotEmpty()) count += state.filterDeviceTypes.size
         if (state.filterProtocols.isNotEmpty()) count += state.filterProtocols.size
         if (state.filterTimeRange != TimeRange.ALL_TIME) count++

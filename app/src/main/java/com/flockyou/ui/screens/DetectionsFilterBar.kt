@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -17,8 +16,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.onClick
-import androidx.compose.ui.semantics.semantics
+import com.flockyou.data.model.Detection
 import com.flockyou.data.model.DetectionProtocol
 import com.flockyou.data.model.DeviceType
 import com.flockyou.data.model.ThreatLevel
@@ -31,12 +29,10 @@ import java.util.Date
 import java.util.Locale
 
 // Chip row of the Detections screen (docs/ui-rework/designs/Detections.dc.html):
-// "Needs review", "MEDIUM and up", "Sensor ▾", "Last 24 h ▾", then the FP and baseline chips, and the
-// removable chips of filters set in the full filter sheet (threat level, device types, match ALL/ANY).
+// "Needs review", "MEDIUM and up", "Sensor ▾", "Level ▾", "Type ▾", "Last 24 h ▾", then the FP and baseline
+// chips and the match ALL/ANY chip. Sensor, Level and Type are multi-select: the menu stays open so several
+// options can be ticked in one go.
 // Advanced mode adds a mono line with the FP threshold and the match mode (manifest 2a).
-
-/** Device-type chips shown before collapsing the rest into "+N more". */
-private const val MAX_DEVICE_TYPE_CHIPS = 3
 
 /** Time-range options offered by the chip, in menu order. CUSTOM opens the full filter sheet. */
 internal val TIME_RANGE_CHIP_OPTIONS: List<TimeRange> = listOf(
@@ -84,6 +80,34 @@ internal fun protocolChipSummary(selected: Set<DetectionProtocol>): String? = wh
     else -> "${selected.size} sensors"
 }
 
+/** Chip summary of the threat-level filter: null when none, the level for one, "N levels" for more. Pure. */
+internal fun threatLevelChipSummary(selected: Set<ThreatLevel>): String? = when (selected.size) {
+    0 -> null
+    1 -> selected.first().name
+    2 -> selected.sortedByDescending { it.severity }.joinToString(" + ") { it.name }
+    else -> "${selected.size} levels"
+}
+
+/** Threat levels in the "Level" menu, most severe first. */
+internal val THREAT_LEVEL_CHIP_OPTIONS: List<ThreatLevel> = ThreatLevel.entries.sortedByDescending { it.severity }
+
+/** Chip summary of the device-type filter: null when none, the type for one, "N types" for more. Pure. */
+internal fun deviceTypeChipSummary(selected: Set<DeviceType>): String? = when (selected.size) {
+    0 -> null
+    1 -> deviceTypeChipLabel(selected.first())
+    else -> "${selected.size} types"
+}
+
+/**
+ * Device types offered by the "Type" menu: the types of [detections], most frequent first (ties by name), then
+ * any [selected] type no detection has any more, so it can still be unticked. Pure.
+ */
+internal fun deviceTypeFilterOptions(detections: List<Detection>, selected: Set<DeviceType>): List<DeviceType> {
+    val counts = detections.groupingBy { it.deviceType }.eachCount()
+    val present = counts.keys.sortedWith(compareByDescending<DeviceType> { counts[it] ?: 0 }.thenBy { it.name })
+    return present + selected.filterNot { it in counts }.sortedBy { it.name }
+}
+
 /** "MEDIUM and up" (also when no minimum is set, as the design shows it), else "<LEVEL> and up". Pure. */
 internal fun minThreatChipLabel(level: ThreatLevel?): String = "${(level ?: ThreatLevel.MEDIUM).name} and up"
 
@@ -106,23 +130,14 @@ internal fun advancedFilterSummary(fpFilterThreshold: Float, matchAll: Boolean):
 /** Human name of a device type for its removable chip ("FLOCK SAFETY CAMERA" -> as the old chip read). Pure. */
 internal fun deviceTypeChipLabel(type: DeviceType): String = type.name.replace("_", " ")
 
-/** TalkBack action of a removable chip (drawn with a close glyph): "Double-tap to remove filter". */
-internal const val REMOVE_FILTER_ACTION = "remove filter"
-
-/** TalkBack action of the "+N more" chip. */
-internal const val OPEN_ALL_FILTERS_ACTION = "open all filters"
-
-/** Names what a tap on the chip does; outer semantics win over the chip's own click label. */
-private fun Modifier.chipActionLabel(label: String, action: () -> Unit): Modifier =
-    semantics { onClick(label = label) { action(); true } }
-
 /**
  * Horizontally scrolling chip row. Every change goes straight to the ViewModel setters; nothing is filtered
  * here.
  *
  * @param falsePositiveCount detections hidden by the FP filter
  * @param baselineCount detections normal at a saved place (the baseline chip shows when > 0 or active)
- * @param onOpenAllFilters opens the full filter sheet (custom time range, "+N more" device types)
+ * @param deviceTypeOptions types listed in the "Type" menu ([deviceTypeFilterOptions])
+ * @param onOpenAllFilters opens the full filter sheet (custom time range)
  * @param quietedTrackerCount trackers hidden by the quiet-tracker switches (chip shows when > 0)
  */
 @Composable
@@ -137,8 +152,11 @@ internal fun DetectionsFilterBar(
     onTimeRangeChange: (TimeRange) -> Unit,
     onToggleHideFalsePositives: () -> Unit,
     onToggleHideBaseline: () -> Unit,
-    onClearThreatLevel: () -> Unit,
-    onRemoveDeviceType: (DeviceType) -> Unit,
+    onToggleThreatLevel: (ThreatLevel) -> Unit,
+    onClearThreatLevels: () -> Unit,
+    deviceTypeOptions: List<DeviceType>,
+    onToggleDeviceType: (DeviceType) -> Unit,
+    onClearDeviceTypes: () -> Unit,
     onMatchAllChange: (Boolean) -> Unit,
     onOpenAllFilters: () -> Unit,
     modifier: Modifier = Modifier,
@@ -149,9 +167,6 @@ internal fun DetectionsFilterBar(
     val advanced = LocalAdvancedMode.current
     val spacing = FlockTheme.spacing
     val protocolOptions = remember { DetectionProtocol.entries.toList() }
-    val shownDeviceTypes = remember(filters.filterDeviceTypes) {
-        filters.filterDeviceTypes.take(MAX_DEVICE_TYPE_CHIPS)
-    }
 
     Column(modifier = modifier.fillMaxWidth()) {
         Row(
@@ -183,6 +198,28 @@ internal fun DetectionsFilterBar(
                 multiSelect = true,
                 onClear = onClearProtocols
             )
+            DropdownFilterChip(
+                label = "Level",
+                selectedSummary = threatLevelChipSummary(filters.filterThreatLevels),
+                options = THREAT_LEVEL_CHIP_OPTIONS,
+                optionLabel = { it.name },
+                isSelected = { it in filters.filterThreatLevels },
+                onOptionClick = onToggleThreatLevel,
+                multiSelect = true,
+                onClear = onClearThreatLevels
+            )
+            if (deviceTypeOptions.isNotEmpty()) {
+                DropdownFilterChip(
+                    label = "Type",
+                    selectedSummary = deviceTypeChipSummary(filters.filterDeviceTypes),
+                    options = deviceTypeOptions,
+                    optionLabel = ::deviceTypeChipLabel,
+                    isSelected = { it in filters.filterDeviceTypes },
+                    onOptionClick = onToggleDeviceType,
+                    multiSelect = true,
+                    onClear = onClearDeviceTypes
+                )
+            }
             DropdownFilterChip(
                 label = timeRangeOptionLabel(TimeRange.ALL_TIME),
                 selectedSummary = timeRangeChipLabel(
@@ -222,35 +259,7 @@ internal fun DetectionsFilterBar(
                     leadingIcon = if (showQuietedTrackers) Icons.Filled.Visibility else Icons.Filled.VisibilityOff
                 )
             }
-            // Filters set in the full sheet stay visible and removable here.
-            filters.filterThreatLevel?.let { level ->
-                ToggleFilterChip(
-                    label = level.name,
-                    selected = true,
-                    onToggle = onClearThreatLevel,
-                    leadingIcon = Icons.Filled.Close,
-                    modifier = Modifier.chipActionLabel(REMOVE_FILTER_ACTION, onClearThreatLevel)
-                )
-            }
-            shownDeviceTypes.forEach { type ->
-                val remove = { onRemoveDeviceType(type) }
-                ToggleFilterChip(
-                    label = deviceTypeChipLabel(type),
-                    selected = true,
-                    onToggle = remove,
-                    leadingIcon = Icons.Filled.Close,
-                    modifier = Modifier.chipActionLabel(REMOVE_FILTER_ACTION, remove)
-                )
-            }
-            if (filters.filterDeviceTypes.size > MAX_DEVICE_TYPE_CHIPS) {
-                ToggleFilterChip(
-                    label = "+${filters.filterDeviceTypes.size - MAX_DEVICE_TYPE_CHIPS} more",
-                    selected = true,
-                    onToggle = onOpenAllFilters,
-                    modifier = Modifier.chipActionLabel(OPEN_ALL_FILTERS_ACTION, onOpenAllFilters)
-                )
-            }
-            if (filters.filterThreatLevel != null || filters.filterDeviceTypes.isNotEmpty()) {
+            if (filters.filterThreatLevels.isNotEmpty() && filters.filterDeviceTypes.isNotEmpty()) {
                 ToggleFilterChip(
                     label = if (filters.filterMatchAll) "Match ALL" else "Match ANY",
                     selected = filters.filterMatchAll,
