@@ -291,7 +291,8 @@ internal class MainFeatureFlows(
             relatedDetectionCounts = inputs.relatedDetectionCounts,
             quietedTrackerCount = effective.quietedTrackerCount(),
             showQuietedTrackers = effective.showQuietedTrackers,
-            quietedMemberIds = effective.quietedMemberIds(visibleCorrelations)
+            quietedMemberIds = effective.quietedMemberIds(visibleCorrelations),
+            deviceTypeOptions = deviceTypeFilterOptions(inputs.detections, filters.filterDeviceTypes)
         )
     }
 
@@ -355,7 +356,7 @@ internal data class ListFilterInputs(
     val hideFalsePositives: Boolean,
     val fpFilterThreshold: Float,
     val hideBaseline: Boolean,
-    val filterThreatLevel: com.flockyou.data.model.ThreatLevel?,
+    val filterThreatLevels: Set<com.flockyou.data.model.ThreatLevel>,
     val filterDeviceTypes: Set<com.flockyou.data.model.DeviceType>,
     val filterMatchAll: Boolean,
     val filterProtocols: Set<DetectionProtocol>,
@@ -375,7 +376,7 @@ internal data class ListFilterInputs(
         hideFalsePositivesOverride = hideFalsePositives,
         fpFilterThreshold = fpFilterThreshold,
         hideBaseline = hideBaseline,
-        filterThreatLevel = filterThreatLevel,
+        filterThreatLevels = filterThreatLevels,
         filterDeviceTypes = filterDeviceTypes,
         filterMatchAll = filterMatchAll,
         filterProtocols = filterProtocols,
@@ -397,7 +398,7 @@ internal data class ListFilterInputs(
             hideFalsePositives = s.effectiveHideFalsePositives,
             fpFilterThreshold = s.fpFilterThreshold,
             hideBaseline = s.hideBaseline,
-            filterThreatLevel = s.filterThreatLevel,
+            filterThreatLevels = s.filterThreatLevels,
             filterDeviceTypes = s.filterDeviceTypes,
             filterMatchAll = s.filterMatchAll,
             filterProtocols = s.filterProtocols,
@@ -489,7 +490,7 @@ internal fun MainUiState.toTopBarUiState() = TopBarUiState(
 )
 
 internal fun MainUiState.toDetectionFilterUiState() = DetectionFilterUiState(
-    filterThreatLevel = filterThreatLevel,
+    filterThreatLevels = filterThreatLevels,
     filterDeviceTypes = filterDeviceTypes,
     filterMatchAll = filterMatchAll,
     hideFalsePositives = effectiveHideFalsePositives,

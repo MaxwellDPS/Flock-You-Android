@@ -98,6 +98,46 @@ class DetectionsFilterBarTest {
     }
 
     @Test
+    fun `threat level summary names one or two levels, counts more`() {
+        assertNull(threatLevelChipSummary(emptySet()))
+        assertEquals("HIGH", threatLevelChipSummary(setOf(ThreatLevel.HIGH)))
+        assertEquals("CRITICAL + HIGH", threatLevelChipSummary(setOf(ThreatLevel.HIGH, ThreatLevel.CRITICAL)))
+        assertEquals("3 levels", threatLevelChipSummary(setOf(ThreatLevel.HIGH, ThreatLevel.LOW, ThreatLevel.INFO)))
+    }
+
+    @Test
+    fun `threat level options run most severe first`() {
+        assertEquals(ThreatLevel.CRITICAL, THREAT_LEVEL_CHIP_OPTIONS.first())
+        assertEquals(ThreatLevel.INFO, THREAT_LEVEL_CHIP_OPTIONS.last())
+        assertEquals(ThreatLevel.entries.size, THREAT_LEVEL_CHIP_OPTIONS.size)
+    }
+
+    @Test
+    fun `device type summary names one type, counts more`() {
+        assertNull(deviceTypeChipSummary(emptySet()))
+        assertEquals("FLOCK SAFETY CAMERA", deviceTypeChipSummary(setOf(DeviceType.FLOCK_SAFETY_CAMERA)))
+        assertEquals("2 types", deviceTypeChipSummary(setOf(DeviceType.FLOCK_SAFETY_CAMERA, DeviceType.AIRTAG)))
+    }
+
+    @Test
+    fun `device type options list present types by count, then selected absent ones`() {
+        fun det(type: DeviceType) = com.flockyou.data.model.Detection(
+            protocol = com.flockyou.data.model.DetectionProtocol.BLUETOOTH_LE,
+            detectionMethod = com.flockyou.data.model.DetectionMethod.BLE_DEVICE_NAME,
+            deviceType = type,
+            threatLevel = ThreatLevel.LOW,
+            threatScore = 10,
+            rssi = -70,
+            signalStrength = com.flockyou.data.model.SignalStrength.MEDIUM
+        )
+        val detections = listOf(det(DeviceType.AIRTAG), det(DeviceType.FLOCK_SAFETY_CAMERA), det(DeviceType.AIRTAG))
+        assertEquals(
+            listOf(DeviceType.AIRTAG, DeviceType.FLOCK_SAFETY_CAMERA, DeviceType.TILE_TRACKER),
+            deviceTypeFilterOptions(detections, setOf(DeviceType.TILE_TRACKER, DeviceType.AIRTAG))
+        )
+    }
+
+    @Test
     fun `device type chip replaces underscores`() {
         assertEquals("FLOCK SAFETY CAMERA", deviceTypeChipLabel(DeviceType.FLOCK_SAFETY_CAMERA))
     }

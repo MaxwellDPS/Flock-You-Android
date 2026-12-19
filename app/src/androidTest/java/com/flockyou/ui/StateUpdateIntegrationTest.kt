@@ -168,7 +168,7 @@ class StateUpdateIntegrationTest {
 
             val finalState = expectMostRecentItem()
 
-            assertEquals("Threat filter should be HIGH", ThreatLevel.HIGH, finalState.filterThreatLevel)
+            assertEquals("Threat filter should be HIGH", setOf(ThreatLevel.HIGH), finalState.filterThreatLevels)
             assertTrue("Should have camera filter", finalState.filterDeviceTypes.contains(DeviceType.FLOCK_SAFETY_CAMERA))
             assertTrue("Should have drone filter", finalState.filterDeviceTypes.contains(DeviceType.DRONE))
             assertFalse("Match all should be false", finalState.filterMatchAll)

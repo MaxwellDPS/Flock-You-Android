@@ -53,7 +53,7 @@ internal fun FlipperTabRoute(
 internal fun FilterSheetHost(viewModel: MainViewModel, onDismiss: () -> Unit) {
     val filters by viewModel.detectionFilterState.collectAsStateWithLifecycle()
     FilterBottomSheet(
-        currentThreatFilter = filters.filterThreatLevel,
+        currentThreatFilters = filters.filterThreatLevels,
         currentTypeFilters = filters.filterDeviceTypes,
         filterMatchAll = filters.filterMatchAll,
         filterProtocols = filters.filterProtocols,
@@ -62,7 +62,7 @@ internal fun FilterSheetHost(viewModel: MainViewModel, onDismiss: () -> Unit) {
         filterCustomEndTime = filters.filterCustomEndTime,
         filterSignalStrength = filters.filterSignalStrength,
         filterActiveOnly = filters.filterActiveOnly,
-        onThreatFilterChange = { viewModel.setThreatFilter(it) },
+        onThreatLevelToggle = { viewModel.toggleThreatLevelFilter(it) },
         onTypeFilterToggle = { viewModel.toggleDeviceTypeFilter(it) },
         onMatchAllChange = { viewModel.setFilterMatchAll(it) },
         onProtocolToggle = { viewModel.toggleProtocolFilter(it) },

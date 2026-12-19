@@ -115,7 +115,7 @@ internal fun MainUiState.listOrderSettings(): List<Any?> = listOf(
     effectiveHideFalsePositives,
     fpFilterThreshold,
     hideBaseline,
-    filterThreatLevel,
+    filterThreatLevels,
     filterDeviceTypes,
     filterMatchAll,
     filterProtocols,
