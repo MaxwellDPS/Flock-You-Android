@@ -131,6 +131,19 @@ internal fun satLiveLinkFields(
             )
         }
     }
+    state.provisioned?.let { provisioned ->
+        add(
+            SatLinkField(
+                label = "Set up for satellite",
+                value = if (provisioned) "Yes" else "No",
+                note = if (provisioned) {
+                    "The carrier has enabled satellite service for this phone (provisioned)."
+                } else {
+                    "The carrier has not enabled satellite service for this phone (not provisioned)."
+                }
+            )
+        )
+    }
     satModemStateNote(state.modemState)?.let { note ->
         add(SatLinkField(label = "Satellite radio", value = satModemStateLabel(state.modemState), note = note))
     }
