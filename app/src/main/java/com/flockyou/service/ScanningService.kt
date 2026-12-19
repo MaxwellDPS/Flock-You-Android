@@ -426,6 +426,7 @@ class ScanningService : Service() {
 
     // Rate limits of the detection pushes to IPC clients (IpcPushCoalescer.kt)
     internal val ipcPushes = DetectionIpcPushes()
+    internal val sensorIpcPushes = SensorIpcPushes()
     // Sightings per stored detection, memory only, for the detail screen (SightingSeries.kt)
     internal val sightingLog = DetectionSightingLog()
     // Last time the seen-BLE-device list was pushed to IPC clients (throttle)

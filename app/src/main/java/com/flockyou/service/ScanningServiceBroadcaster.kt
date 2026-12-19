@@ -113,6 +113,14 @@ internal fun ScanningService.sendBounded(client: Messenger, what: Int, build: (t
         SendResult.TOO_LARGE -> trySend(client, what, build(true)) != SendResult.DEAD
     }
 
+/**
+ * [broadcastBounded] by the rule of the sensor's coalescer ([SensorIpcPushes]): at once, then
+ * once more at the end of the window for everything asked for inside it.
+ */
+internal fun ScanningService.broadcastCoalesced(what: Int, build: (truncated: Boolean) -> Bundle) {
+    coalesced(sensorIpcPushes.of(what), force = false) { broadcastBounded(what, build) }
+}
+
 /** [sendBounded] to every registered client; the payload is built once per variant. */
 internal fun ScanningService.broadcastBounded(what: Int, build: (truncated: Boolean) -> Bundle) {
     val clients = pushClients()
@@ -134,8 +142,13 @@ private fun toJson(value: Any?): String = ScanningServiceIpc.gson.toJson(value)
 private fun cap(truncated: Boolean, normal: Int = IpcPayloadLimits.MAX_LIST_ITEMS): Int =
     if (truncated) IpcPayloadLimits.TRUNCATED_LIST_ITEMS else normal
 
-private fun <T> boundedListJson(list: List<T>, truncated: Boolean, selector: IpcPayloadLimits.Selector<T>, normal: Int = IpcPayloadLimits.MAX_LIST_ITEMS): String =
-    IpcPayloadLimits.boundedJson(list, cap(truncated, normal), selector) { toJson(it) }
+private fun <T> boundedListJson(
+    list: List<T>, truncated: Boolean, selector: IpcPayloadLimits.Selector<T>,
+    normal: Int = IpcPayloadLimits.MAX_LIST_ITEMS, maxChars: Int = IpcPayloadLimits.MAX_JSON_CHARS
+): String = IpcPayloadLimits.boundedJson(list, cap(truncated, normal), selector, maxChars) { toJson(it) }
+
+/** Character budget of one list in a message that carries three (IpcPayloadLimits.perList). */
+private val THIRD = IpcPayloadLimits.perList(3)
 
 /**
  * Pure (no Android types) encoders for the sensor streams added for the sensor pages, so the
@@ -144,8 +157,8 @@ private fun <T> boundedListJson(list: List<T>, truncated: Boolean, selector: Ipc
  */
 internal object SensorIpcPayloads {
     /** Bounded JSON of a list ordered newest first; truncation keeps the newest items. */
-    fun <T> newestFirstListJson(list: List<T>, truncated: Boolean): String =
-        boundedListJson(list, truncated, IpcPayloadLimits.head())
+    fun <T> newestFirstListJson(list: List<T>, truncated: Boolean, maxChars: Int = IpcPayloadLimits.MAX_JSON_CHARS): String =
+        boundedListJson(list, truncated, IpcPayloadLimits.head(), maxChars = maxChars)
 
     /** JSON of a snapshot object; "null" for none, so the client clears its copy. */
     fun snapshotJson(value: Any?): String = toJson(value)
@@ -171,11 +184,11 @@ private fun seenWifiNetworksBundle(truncated: Boolean) = Bundle().apply {
 private fun cellularBundle(truncated: Boolean) = Bundle().apply {
     ScanningServiceState.cellStatus.value?.let { putString(ScanningServiceIpc.KEY_CELL_STATUS_JSON, toJson(it)) }
     putString(ScanningServiceIpc.KEY_SEEN_TOWERS_JSON,
-        boundedListJson(ScanningServiceState.seenCellTowers.value, truncated, IpcPayloadLimits.newestBy { it.lastSeen }))
+        boundedListJson(ScanningServiceState.seenCellTowers.value, truncated, IpcPayloadLimits.newestBy { it.lastSeen }, maxChars = THIRD))
     putString(ScanningServiceIpc.KEY_CELLULAR_ANOMALIES_JSON,
-        boundedListJson(ScanningServiceState.cellularAnomalies.value, truncated, IpcPayloadLimits.tail()))
+        boundedListJson(ScanningServiceState.cellularAnomalies.value, truncated, IpcPayloadLimits.tail(), maxChars = THIRD))
     putString(ScanningServiceIpc.KEY_CELLULAR_EVENTS_JSON,
-        boundedListJson(ScanningServiceState.cellularEvents.value, truncated, IpcPayloadLimits.head()))
+        boundedListJson(ScanningServiceState.cellularEvents.value, truncated, IpcPayloadLimits.head(), maxChars = THIRD))
     // Snapshot object, always sent (JSON "null" clears the client's copy after a purge)
     putString(ScanningServiceIpc.KEY_CELL_INFO_REPORT_JSON,
         SensorIpcPayloads.cellInfoReportJson(ScanningServiceState.cellInfoReport.value))
@@ -192,41 +205,41 @@ private fun satelliteBundle(truncated: Boolean) = Bundle().apply {
 private fun rogueWifiBundle(truncated: Boolean) = Bundle().apply {
     ScanningServiceState.rogueWifiStatus.value?.let { putString(ScanningServiceIpc.KEY_ROGUE_WIFI_STATUS_JSON, toJson(it)) }
     putString(ScanningServiceIpc.KEY_ROGUE_WIFI_ANOMALIES_JSON,
-        boundedListJson(ScanningServiceState.rogueWifiAnomalies.value, truncated, IpcPayloadLimits.tail()))
+        boundedListJson(ScanningServiceState.rogueWifiAnomalies.value, truncated, IpcPayloadLimits.tail(), maxChars = THIRD))
     putString(ScanningServiceIpc.KEY_SUSPICIOUS_NETWORKS_JSON,
-        boundedListJson(ScanningServiceState.suspiciousNetworks.value, truncated, IpcPayloadLimits.head()))
+        boundedListJson(ScanningServiceState.suspiciousNetworks.value, truncated, IpcPayloadLimits.head(), maxChars = THIRD))
     putString(ScanningServiceIpc.KEY_ROGUE_WIFI_EVENTS_JSON,
-        SensorIpcPayloads.newestFirstListJson(ScanningServiceState.rogueWifiEvents.value, truncated))
+        SensorIpcPayloads.newestFirstListJson(ScanningServiceState.rogueWifiEvents.value, truncated, THIRD))
 }
 
 private fun rfBundle(truncated: Boolean) = Bundle().apply {
     ScanningServiceState.rfStatus.value?.let { putString(ScanningServiceIpc.KEY_RF_STATUS_JSON, toJson(it)) }
     putString(ScanningServiceIpc.KEY_RF_ANOMALIES_JSON,
-        boundedListJson(ScanningServiceState.rfAnomalies.value, truncated, IpcPayloadLimits.tail()))
+        boundedListJson(ScanningServiceState.rfAnomalies.value, truncated, IpcPayloadLimits.tail(), maxChars = THIRD))
     putString(ScanningServiceIpc.KEY_DETECTED_DRONES_JSON,
-        boundedListJson(ScanningServiceState.detectedDrones.value, truncated, IpcPayloadLimits.head()))
+        boundedListJson(ScanningServiceState.detectedDrones.value, truncated, IpcPayloadLimits.head(), maxChars = THIRD))
     putString(ScanningServiceIpc.KEY_RF_EVENTS_JSON,
-        SensorIpcPayloads.newestFirstListJson(ScanningServiceState.rfEvents.value, truncated))
+        SensorIpcPayloads.newestFirstListJson(ScanningServiceState.rfEvents.value, truncated, THIRD))
 }
 
 private fun ultrasonicBundle(truncated: Boolean) = Bundle().apply {
     ScanningServiceState.ultrasonicStatus.value?.let { putString(ScanningServiceIpc.KEY_ULTRASONIC_STATUS_JSON, toJson(it)) }
     putString(ScanningServiceIpc.KEY_ULTRASONIC_ANOMALIES_JSON,
-        boundedListJson(ScanningServiceState.ultrasonicAnomalies.value, truncated, IpcPayloadLimits.tail()))
+        boundedListJson(ScanningServiceState.ultrasonicAnomalies.value, truncated, IpcPayloadLimits.tail(), maxChars = THIRD))
     putString(ScanningServiceIpc.KEY_ULTRASONIC_BEACONS_JSON,
-        boundedListJson(ScanningServiceState.ultrasonicBeacons.value, truncated, IpcPayloadLimits.head()))
+        boundedListJson(ScanningServiceState.ultrasonicBeacons.value, truncated, IpcPayloadLimits.head(), maxChars = THIRD))
     putString(ScanningServiceIpc.KEY_ULTRASONIC_EVENTS_JSON,
-        SensorIpcPayloads.newestFirstListJson(ScanningServiceState.ultrasonicEvents.value, truncated))
+        SensorIpcPayloads.newestFirstListJson(ScanningServiceState.ultrasonicEvents.value, truncated, THIRD))
 }
 
 private fun gnssBundle(truncated: Boolean) = Bundle().apply {
     ScanningServiceState.gnssStatus.value?.let { putString(ScanningServiceIpc.KEY_GNSS_STATUS_JSON, toJson(it)) }
     putString(ScanningServiceIpc.KEY_GNSS_SATELLITES_JSON,
-        boundedListJson(ScanningServiceState.gnssSatellites.value, truncated, IpcPayloadLimits.head()))
+        boundedListJson(ScanningServiceState.gnssSatellites.value, truncated, IpcPayloadLimits.head(), maxChars = THIRD))
     putString(ScanningServiceIpc.KEY_GNSS_ANOMALIES_JSON,
-        boundedListJson(ScanningServiceState.gnssAnomalies.value, truncated, IpcPayloadLimits.head()))
+        boundedListJson(ScanningServiceState.gnssAnomalies.value, truncated, IpcPayloadLimits.head(), maxChars = THIRD))
     putString(ScanningServiceIpc.KEY_GNSS_EVENTS_JSON,
-        boundedListJson(ScanningServiceState.gnssEvents.value, truncated, IpcPayloadLimits.head()))
+        boundedListJson(ScanningServiceState.gnssEvents.value, truncated, IpcPayloadLimits.head(), maxChars = THIRD))
     // Raw measurements are a snapshot object, not a growing list; dropped when truncating
     if (!truncated) {
         ScanningServiceState.gnssMeasurements.value?.let { putString(ScanningServiceIpc.KEY_GNSS_MEASUREMENTS_JSON, toJson(it)) }
@@ -437,42 +450,42 @@ internal fun ScanningService.broadcastSeenWifiNetworks() {
  * Broadcast cellular monitoring data to all registered IPC clients.
  */
 internal fun ScanningService.broadcastCellularData() {
-    broadcastBounded(ScanningServiceIpc.MSG_CELLULAR_DATA, ::cellularBundle)
+    broadcastCoalesced(ScanningServiceIpc.MSG_CELLULAR_DATA, ::cellularBundle)
 }
 
 /**
  * Broadcast satellite monitoring data to all registered IPC clients.
  */
 internal fun ScanningService.broadcastSatelliteData() {
-    broadcastBounded(ScanningServiceIpc.MSG_SATELLITE_DATA, ::satelliteBundle)
+    broadcastCoalesced(ScanningServiceIpc.MSG_SATELLITE_DATA, ::satelliteBundle)
 }
 
 /**
  * Broadcast rogue WiFi monitoring data to all registered IPC clients.
  */
 internal fun ScanningService.broadcastRogueWifiData() {
-    broadcastBounded(ScanningServiceIpc.MSG_ROGUE_WIFI_DATA, ::rogueWifiBundle)
+    broadcastCoalesced(ScanningServiceIpc.MSG_ROGUE_WIFI_DATA, ::rogueWifiBundle)
 }
 
 /**
  * Broadcast RF signal analysis data to all registered IPC clients.
  */
 internal fun ScanningService.broadcastRfData() {
-    broadcastBounded(ScanningServiceIpc.MSG_RF_DATA, ::rfBundle)
+    broadcastCoalesced(ScanningServiceIpc.MSG_RF_DATA, ::rfBundle)
 }
 
 /**
  * Broadcast ultrasonic detection data to all registered IPC clients.
  */
 internal fun ScanningService.broadcastUltrasonicData() {
-    broadcastBounded(ScanningServiceIpc.MSG_ULTRASONIC_DATA, ::ultrasonicBundle)
+    broadcastCoalesced(ScanningServiceIpc.MSG_ULTRASONIC_DATA, ::ultrasonicBundle)
 }
 
 /**
  * Broadcast GNSS satellite monitoring data to all registered IPC clients.
  */
 internal fun ScanningService.broadcastGnssData() {
-    broadcastBounded(ScanningServiceIpc.MSG_GNSS_DATA, ::gnssBundle)
+    broadcastCoalesced(ScanningServiceIpc.MSG_GNSS_DATA, ::gnssBundle)
 }
 
 /**
