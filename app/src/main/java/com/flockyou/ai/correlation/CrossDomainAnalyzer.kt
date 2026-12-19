@@ -714,9 +714,17 @@ class CrossDomainAnalyzer @Inject constructor(
         val correlations = mutableListOf<CorrelatedThreat>()
 
         // Filter to detections with location
+        // Detection-lowering, justification: a "surveillance hotspot" is a place with equipment
+        // in it. Trackers and "following" networks (ThreatAdvice.Category.TRACKER) travel, and
+        // their row carries the phone's own position, so a cluster of them marks where the
+        // phone sat, not a place. Pixel 9 Pro XL, 2026-12-18: "35 devices within 0m radius",
+        // CRITICAL, 40 hours wide, at the user's home, built from tracker and following rows.
+        // Those rows keep their own level and their own patterns (Following Pattern, Tracker
+        // Network); cameras, cell site simulators, jammers and the rest cluster as before.
         val withLocation = allDetections.filter {
             it.latitude != null && it.longitude != null &&
-                it.threatLevel.severity >= ThreatLevel.LOW.severity
+                it.threatLevel.severity >= ThreatLevel.LOW.severity &&
+                com.flockyou.ai.ThreatAdvice.categoryOf(it.deviceType) != com.flockyou.ai.ThreatAdvice.Category.TRACKER
         }
 
         if (withLocation.size < config.spatialClusteringMinDevices) {

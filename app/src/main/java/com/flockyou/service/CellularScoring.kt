@@ -249,6 +249,19 @@ internal object CellularScoring {
         return kmh >= IMPOSSIBLE_SPEED_KMH
     }
 
+    /**
+     * The time a distance between two snapshots was covered in. A snapshot carries the fix
+     * held when it was taken, and fixes arrive up to half a minute apart, so two snapshots
+     * 5 s apart can hold fixes 35 s apart: the distance of 35 s over the time of 5 s. Seen on
+     * a ride, 2026-12-18 (Pixel 9 Pro XL): "Impossible movement: 395 km/h between accurate
+     * fixes" in a car on a motorway, which with a signal jump made a HIGH "cell site
+     * simulator" row. With both fix times known the interval is the one between the fixes
+     * (0 for the same fix: no speed); otherwise the snapshot interval, as before.
+     */
+    fun speedIntervalMs(snapshotIntervalMs: Long, fixElapsedA: Long?, fixElapsedB: Long?): Long =
+        if (fixElapsedA != null && fixElapsedB != null) (fixElapsedB - fixElapsedA).coerceAtLeast(0L)
+        else snapshotIntervalMs
+
     /** LAC or TAC changed while the cell ID stayed the same (zero / unknown values ignored). */
     fun isLacTacAnomaly(previous: CellSnapshot, current: CellSnapshot): Boolean {
         val lacChanged = previous.lac != null && current.lac != null &&

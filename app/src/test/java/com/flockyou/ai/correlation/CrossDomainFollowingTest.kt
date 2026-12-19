@@ -177,7 +177,9 @@ class CrossDomainFollowingTest {
         val threats = analyzer.analyzeCorrelations(passers + camera + last, timeWindowMs = 10 * min).correlatedThreats
         val types = threats.map { it.correlationType }.toSet()
         // The walk: the passers-by ARE members of co-presence correlations with the camera
-        assertTrue(types.toString(), CorrelationType.SPATIAL_CLUSTERING in types)
+        // (not a spatial cluster: trackers are left out of the hotspot rule since 2026-12-18)
+        assertTrue(types.toString(), CorrelationType.COORDINATED_SURVEILLANCE in types)
+        assertTrue(types.toString(), CorrelationType.SPATIAL_CLUSTERING !in types)
         assertTrue(types.toString(), CorrelationType.FOLLOWING_PATTERN in types)
         assertTrue(threats.any { t -> t.correlationType != CorrelationType.FOLLOWING_PATTERN &&
             t.detections.any { it.id == "cam" } && t.detections.any { it.id == "p1" } })

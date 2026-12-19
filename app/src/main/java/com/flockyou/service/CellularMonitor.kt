@@ -323,6 +323,8 @@ class CellularMonitor(
         set(value) { sim.processingCell = value }
     // Accuracy of the newest location fix, metres (null when the caller does not supply it)
     @Volatile internal var currentLocationAccuracyM: Float? = null
+    /** Fix time (elapsedRealtime) of [currentLatitude] / [currentLongitude]; null when none. */
+    @Volatile internal var currentLocationFixElapsedMs: Long? = null
     // Last modem cipher report (MODEM_NULL_CIPHER, system / OEM builds only): cell id to text
     @Volatile internal var lastModemCipherReport: Pair<Long?, String>? = null
     // Last recorded sighting per cell, for CellSightingPolicy
@@ -496,7 +498,10 @@ class CellularMonitor(
         val neighbours: List<CellSight>? = null,
         val timingAdvanceDistance: TimingAdvanceDistance? = null,
         // Accuracy (metres) of the location fix in latitude / longitude; null when not known
-        val locationAccuracyM: Float? = null
+        val locationAccuracyM: Float? = null,
+        // When that fix was taken (elapsedRealtime clock); null when not known. A snapshot
+        // carries the fix held at that moment, which can be half a minute old.
+        val locationFixElapsedMs: Long? = null
     )
     
     /** This snapshot as a scan-capture event at capture time [t] (ms since recording start). */
@@ -980,6 +985,7 @@ class CellularMonitor(
         currentLatitude = latitude
         currentLongitude = longitude
         currentLocationAccuracyM = accuracyM
+        currentLocationFixElapsedMs = fixElapsedRealtimeMs
     }
 
     /**
@@ -1136,6 +1142,7 @@ class CellularMonitor(
         latestCellInfoBySim.clear()
         lastModemCipherReport = null
         currentLocationAccuracyM = null
+        currentLocationFixElapsedMs = null
         lastSightings.clear()
 
         Log.d(TAG, "Cleared all sensitive cellular data from memory")
