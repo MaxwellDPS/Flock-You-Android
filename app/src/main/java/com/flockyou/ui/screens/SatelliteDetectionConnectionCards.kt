@@ -53,8 +53,21 @@ internal data class SatelliteHistoryRow(
     val key: String,
     val event: SatelliteConnectionEvent,
     val timeText: String,
-    val typeText: String
+    val typeText: String,
+    /** "Lasted 12 min 5 s · tower signal before: -95 dBm · Medium"; see [satHistoryDetailText]. */
+    val detailText: String = "",
+    /** Why the event is marked unexpected, in plain words; null for an expected one. */
+    val unexpectedNote: String? = null
 )
+
+/** How long a connection lasted (or that it is still open) and the tower signal it left, when known. */
+internal fun satHistoryDetailText(event: SatelliteConnectionEvent): String = buildList {
+    add(event.duration?.let { "Lasted ${satDurationText(it)}" } ?: "Ongoing")
+    event.terrestrialSignalAtSwitch?.let { add("tower signal before: ${satDbmText(it)}") }
+}.joinToString(" · ")
+
+internal const val SAT_UNEXPECTED_NOTE =
+    "Unexpected: a usable ground-tower signal was seen shortly before the phone switched to satellite."
 
 /**
  * Connection history rows, newest first. Simple mode keeps the last 24 hours; advanced mode keeps every
@@ -72,7 +85,9 @@ internal fun satelliteHistoryRows(
             key = key,
             event = event,
             timeText = UiTimeFormat.format(event.timestamp, "MMM d, HH:mm:ss"),
-            typeText = satConnectionTypeLabel(event.connectionType)
+            typeText = satConnectionTypeLabel(event.connectionType),
+            detailText = satHistoryDetailText(event),
+            unexpectedNote = SAT_UNEXPECTED_NOTE.takeIf { !event.wasExpected }
         )
     }
 }
@@ -225,10 +240,25 @@ private fun SatelliteHistoryRowCard(row: SatelliteHistoryRow, advanced: Boolean)
                     style = FlockTheme.typography.dataSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                if (row.detailText.isNotEmpty()) {
+                    Text(
+                        text = row.detailText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             }
             StatusChip(
                 label = if (event.wasExpected) "Expected" else "Unexpected",
                 tone = if (event.wasExpected) StatusTone.ACTIVE else StatusTone.WARNING
+            )
+        }
+        row.unexpectedNote?.let { note ->
+            Text(
+                text = note,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = FlockTheme.spacing.xs)
             )
         }
         if (advanced) {

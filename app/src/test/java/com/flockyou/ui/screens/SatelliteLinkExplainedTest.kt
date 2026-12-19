@@ -106,4 +106,22 @@ class SatelliteLinkExplainedTest {
         val state = SatelliteConnectionState(isConnected = true, nrarfcn = 520_000)
         assertEquals("Not a satellite band", satServingCellFields(state).value("Band"))
     }
+
+    @Test
+    fun `provisioning is shown only when the platform has said`() {
+        assertNull(satLiveLinkFields(SatelliteConnectionState(), emptyList()).value("Set up for satellite"))
+        assertEquals("Yes", satLiveLinkFields(SatelliteConnectionState(provisioned = true), emptyList()).value("Set up for satellite"))
+        assertEquals("No", satLiveLinkFields(SatelliteConnectionState(provisioned = false), emptyList()).value("Set up for satellite"))
+    }
+
+    @Test
+    fun `a history row says how long it lasted and the tower signal it left`() {
+        val closed = SatelliteConnectionEvent(since, SatelliteConnectionType.SKYLO_NTN, "Skylo", false, -95, 725_000)
+        assertEquals("Lasted 12 min 5 s · tower signal before: -95 dBm · Medium", satHistoryDetailText(closed))
+        val open = SatelliteConnectionEvent(since, SatelliteConnectionType.SKYLO_NTN, "Skylo", true, null)
+        assertEquals("Ongoing", satHistoryDetailText(open))
+
+        val rows = satelliteHistoryRows(listOf(closed, open.copy(timestamp = since + 1)), advanced = true, nowMs = since + 10)
+        assertEquals(listOf(null, SAT_UNEXPECTED_NOTE), rows.map { it.unexpectedNote })
+    }
 }

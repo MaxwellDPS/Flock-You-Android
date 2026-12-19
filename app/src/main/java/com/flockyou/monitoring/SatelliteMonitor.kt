@@ -227,6 +227,10 @@ class SatelliteMonitor(
     internal var currentModemState: SatelliteModemState = SatelliteModemState.UNKNOWN
     @Volatile
     internal var satelliteEnabled: Boolean? = null
+
+    /** Last provisioning answer of SatelliteManager; the tracker's state does not carry it. */
+    @Volatile
+    internal var satelliteProvisioned: Boolean? = null
     @Volatile
     internal var satelliteManagerBridge: SatelliteManagerBridge? = null
 
@@ -320,7 +324,12 @@ class SatelliteMonitor(
          * has something to show between connections. Null while connected and when nothing
          * about the serving network could be read.
          */
-        val terrestrial: TerrestrialLink? = null
+        val terrestrial: TerrestrialLink? = null,
+        /**
+         * The device is set up (provisioned) for satellite service, as SatelliteManager says
+         * (system / OEM installs); null when it has not said. Display only.
+         */
+        val provisioned: Boolean? = null
     )
 
     /** The ground network a subscription is registered on (display only; no rule reads it). */
@@ -589,6 +598,7 @@ class SatelliteMonitor(
         modemStateFromPlatform = false
         // A stale "enabled" would read as a satellite session after a restart
         satelliteEnabled = null
+        satelliteProvisioned = null
 
         transportWatcher?.stop()
         transportWatcher = null
@@ -734,6 +744,7 @@ class SatelliteMonitor(
             _satelliteState.update { cur ->
                 result.state.copy(
                     modemState = cur.modemState,
+                    provisioned = satelliteProvisioned,
                     satelliteManagerSupported = cur.satelliteManagerSupported || result.state.satelliteManagerSupported
                 )
             }
@@ -809,6 +820,8 @@ class SatelliteMonitor(
 
         override fun onProvisionedChanged(provisioned: Boolean) {
             Log.i(TAG, "Satellite provisioned: $provisioned")
+            satelliteProvisioned = provisioned
+            _satelliteState.update { it.copy(provisioned = provisioned) }
         }
 
         override fun onEnabledChanged(enabled: Boolean) {
