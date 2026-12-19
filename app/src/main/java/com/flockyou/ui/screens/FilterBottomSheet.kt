@@ -26,7 +26,7 @@ import com.flockyou.ui.components.*
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun FilterBottomSheet(
-    currentThreatFilter: ThreatLevel?,
+    currentThreatFilters: Set<ThreatLevel>,
     currentTypeFilters: Set<DeviceType>,
     filterMatchAll: Boolean,
     filterProtocols: Set<DetectionProtocol>,
@@ -35,7 +35,7 @@ fun FilterBottomSheet(
     filterCustomEndTime: Long?,
     filterSignalStrength: Set<SignalStrength>,
     filterActiveOnly: Boolean,
-    onThreatFilterChange: (ThreatLevel?) -> Unit,
+    onThreatLevelToggle: (ThreatLevel) -> Unit,
     onTypeFilterToggle: (DeviceType) -> Unit,
     onMatchAllChange: (Boolean) -> Unit,
     onProtocolToggle: (DetectionProtocol) -> Unit,
@@ -49,7 +49,7 @@ fun FilterBottomSheet(
     // Section expansion states
     var timeRangeExpanded by remember { mutableStateOf(filterTimeRange != TimeRange.ALL_TIME) }
     var protocolExpanded by remember { mutableStateOf(filterProtocols.isNotEmpty()) }
-    var threatExpanded by remember { mutableStateOf(currentThreatFilter != null) }
+    var threatExpanded by remember { mutableStateOf(currentThreatFilters.isNotEmpty()) }
     var signalExpanded by remember { mutableStateOf(filterSignalStrength.isNotEmpty()) }
     var deviceTypeExpanded by remember { mutableStateOf(currentTypeFilters.isNotEmpty()) }
 
@@ -144,23 +144,20 @@ fun FilterBottomSheet(
             // Threat Level Section
             CollapsibleFilterSection(
                 title = "Threat Level",
-                selectedCount = if (currentThreatFilter != null) 1 else 0,
+                selectedCount = currentThreatFilters.size,
                 expanded = threatExpanded,
                 onExpandedChange = { threatExpanded = it }
             ) {
+                // Any number of levels: each chip is an on/off filter (spoken as a checkbox)
                 FlowRow(
-                    modifier = Modifier.selectableGroup(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     ThreatLevel.entries.forEach { level ->
                         FilterChip(
-                            selected = currentThreatFilter == level,
-                            // One level at most: spoken as an option of a group.
-                            modifier = Modifier.semantics { role = Role.RadioButton },
-                            onClick = {
-                                onThreatFilterChange(if (currentThreatFilter == level) null else level)
-                            },
+                            selected = level in currentThreatFilters,
+                            modifier = Modifier.semantics { role = Role.Checkbox },
+                            onClick = { onThreatLevelToggle(level) },
                             label = { Text(level.name) },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = level.toColor().copy(alpha = 0.2f),

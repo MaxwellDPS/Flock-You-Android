@@ -195,6 +195,28 @@ class MainViewModelFilterTest {
         assertEquals(allDetections.size, result.size)
     }
 
+    @Test
+    fun `toggleThreatLevelFilter keeps several levels at once`() {
+        uiState.value = uiState.value.copy(hideFalsePositives = false)
+        viewModel.toggleThreatLevelFilter(ThreatLevel.CRITICAL)
+        viewModel.toggleThreatLevelFilter(ThreatLevel.HIGH)
+        val result = viewModel.getFilteredDetections()
+        assertEquals(3, result.size) // critical-ble-1, highWifiDetection, rfDetection
+        assertTrue(result.all { it.threatLevel == ThreatLevel.CRITICAL || it.threatLevel == ThreatLevel.HIGH })
+        assertEquals(2, viewModel.getActiveFilterCount())
+    }
+
+    @Test
+    fun `toggleThreatLevelFilter twice removes the level`() {
+        uiState.value = uiState.value.copy(hideFalsePositives = false)
+        viewModel.toggleThreatLevelFilter(ThreatLevel.CRITICAL)
+        viewModel.toggleThreatLevelFilter(ThreatLevel.HIGH)
+        viewModel.toggleThreatLevelFilter(ThreatLevel.CRITICAL)
+        assertEquals(setOf(ThreatLevel.HIGH), uiState.value.filterThreatLevels)
+        viewModel.clearThreatLevelFilter()
+        assertEquals(allDetections.size, viewModel.getFilteredDetections().size)
+    }
+
     // ============================================================================
     // 3. Device Type Filter
     // ============================================================================
@@ -557,7 +579,7 @@ class MainViewModelFilterTest {
     fun `filterMatchAll true uses AND logic for threat and device type`() {
         uiState.value = uiState.value.copy(
             hideFalsePositives = false,
-            filterThreatLevel = ThreatLevel.HIGH,
+            filterThreatLevels = setOf(ThreatLevel.HIGH),
             filterDeviceTypes = setOf(DeviceType.FLOCK_SAFETY_CAMERA),
             filterMatchAll = true
         )
@@ -571,7 +593,7 @@ class MainViewModelFilterTest {
     fun `filterMatchAll false uses OR logic for threat and device type`() {
         uiState.value = uiState.value.copy(
             hideFalsePositives = false,
-            filterThreatLevel = ThreatLevel.CRITICAL,
+            filterThreatLevels = setOf(ThreatLevel.CRITICAL),
             filterDeviceTypes = setOf(DeviceType.DRONE),
             filterMatchAll = false
         )
@@ -586,7 +608,7 @@ class MainViewModelFilterTest {
     fun `filterMatchAll false with only threat level set still works`() {
         uiState.value = uiState.value.copy(
             hideFalsePositives = false,
-            filterThreatLevel = ThreatLevel.CRITICAL,
+            filterThreatLevels = setOf(ThreatLevel.CRITICAL),
             filterDeviceTypes = emptySet(),
             filterMatchAll = false
         )
@@ -600,7 +622,7 @@ class MainViewModelFilterTest {
     fun `filterMatchAll false with only device type set still works`() {
         uiState.value = uiState.value.copy(
             hideFalsePositives = false,
-            filterThreatLevel = null,
+            filterThreatLevels = emptySet(),
             filterDeviceTypes = setOf(DeviceType.DRONE),
             filterMatchAll = false
         )
@@ -625,7 +647,7 @@ class MainViewModelFilterTest {
     fun `protocol and threat level filters combine with AND`() {
         uiState.value = uiState.value.copy(
             hideFalsePositives = false,
-            filterThreatLevel = ThreatLevel.HIGH,
+            filterThreatLevels = setOf(ThreatLevel.HIGH),
             filterProtocols = setOf(DetectionProtocol.WIFI)
         )
         val result = viewModel.getFilteredDetections()
@@ -653,7 +675,7 @@ class MainViewModelFilterTest {
     fun `all filters combined narrow results correctly`() {
         uiState.value = uiState.value.copy(
             hideFalsePositives = false,
-            filterThreatLevel = ThreatLevel.HIGH,
+            filterThreatLevels = setOf(ThreatLevel.HIGH),
             filterDeviceTypes = setOf(DeviceType.FLOCK_SAFETY_CAMERA, DeviceType.DRONE),
             filterMatchAll = true,
             filterProtocols = setOf(DetectionProtocol.WIFI, DetectionProtocol.RF),
@@ -688,7 +710,7 @@ class MainViewModelFilterTest {
     @Test
     fun `clearFilters resets all filter state to defaults`() {
         uiState.value = uiState.value.copy(
-            filterThreatLevel = ThreatLevel.CRITICAL,
+            filterThreatLevels = setOf(ThreatLevel.CRITICAL),
             filterDeviceTypes = setOf(DeviceType.STINGRAY_IMSI),
             filterProtocols = setOf(DetectionProtocol.CELLULAR),
             filterTimeRange = TimeRange.LAST_HOUR,
@@ -699,7 +721,7 @@ class MainViewModelFilterTest {
         )
         viewModel.clearFilters()
         val state = uiState.value
-        assertNull(state.filterThreatLevel)
+        assertTrue(state.filterThreatLevels.isEmpty())
         assertTrue(state.filterDeviceTypes.isEmpty())
         assertTrue(state.filterProtocols.isEmpty())
         assertEquals(TimeRange.ALL_TIME, state.filterTimeRange)
@@ -731,7 +753,7 @@ class MainViewModelFilterTest {
     @Test
     fun `getActiveFilterCount returns 0 when no filters active`() {
         uiState.value = uiState.value.copy(
-            filterThreatLevel = null,
+            filterThreatLevels = emptySet(),
             filterDeviceTypes = emptySet(),
             filterProtocols = emptySet(),
             filterTimeRange = TimeRange.ALL_TIME,
@@ -743,7 +765,7 @@ class MainViewModelFilterTest {
 
     @Test
     fun `getActiveFilterCount counts threat level as 1`() {
-        uiState.value = uiState.value.copy(filterThreatLevel = ThreatLevel.HIGH)
+        uiState.value = uiState.value.copy(filterThreatLevels = setOf(ThreatLevel.HIGH))
         val count = viewModel.getActiveFilterCount()
         assertTrue("Count should include threat level filter", count >= 1)
     }
@@ -751,7 +773,7 @@ class MainViewModelFilterTest {
     @Test
     fun `getActiveFilterCount counts each device type individually`() {
         uiState.value = uiState.value.copy(
-            filterThreatLevel = null,
+            filterThreatLevels = emptySet(),
             filterDeviceTypes = setOf(DeviceType.STINGRAY_IMSI, DeviceType.DRONE, DeviceType.BODY_CAMERA),
             filterProtocols = emptySet(),
             filterTimeRange = TimeRange.ALL_TIME,
@@ -764,7 +786,7 @@ class MainViewModelFilterTest {
     @Test
     fun `getActiveFilterCount counts each protocol individually`() {
         uiState.value = uiState.value.copy(
-            filterThreatLevel = null,
+            filterThreatLevels = emptySet(),
             filterDeviceTypes = emptySet(),
             filterProtocols = setOf(DetectionProtocol.WIFI, DetectionProtocol.BLUETOOTH_LE),
             filterTimeRange = TimeRange.ALL_TIME,
@@ -777,7 +799,7 @@ class MainViewModelFilterTest {
     @Test
     fun `getActiveFilterCount counts time range as 1 when not ALL_TIME`() {
         uiState.value = uiState.value.copy(
-            filterThreatLevel = null,
+            filterThreatLevels = emptySet(),
             filterDeviceTypes = emptySet(),
             filterProtocols = emptySet(),
             filterTimeRange = TimeRange.LAST_HOUR,
@@ -790,7 +812,7 @@ class MainViewModelFilterTest {
     @Test
     fun `getActiveFilterCount counts signal strengths individually`() {
         uiState.value = uiState.value.copy(
-            filterThreatLevel = null,
+            filterThreatLevels = emptySet(),
             filterDeviceTypes = emptySet(),
             filterProtocols = emptySet(),
             filterTimeRange = TimeRange.ALL_TIME,
@@ -803,7 +825,7 @@ class MainViewModelFilterTest {
     @Test
     fun `getActiveFilterCount counts active only as 1`() {
         uiState.value = uiState.value.copy(
-            filterThreatLevel = null,
+            filterThreatLevels = emptySet(),
             filterDeviceTypes = emptySet(),
             filterProtocols = emptySet(),
             filterTimeRange = TimeRange.ALL_TIME,
@@ -816,7 +838,7 @@ class MainViewModelFilterTest {
     @Test
     fun `getActiveFilterCount sums all active filters`() {
         uiState.value = uiState.value.copy(
-            filterThreatLevel = ThreatLevel.HIGH,            // +1
+            filterThreatLevels = setOf(ThreatLevel.HIGH),            // +1
             filterDeviceTypes = setOf(DeviceType.DRONE),     // +1
             filterProtocols = setOf(DetectionProtocol.RF),   // +1
             filterTimeRange = TimeRange.LAST_24H,            // +1
@@ -844,7 +866,7 @@ class MainViewModelFilterTest {
     fun `getFilteredDetections with filter that matches nothing returns empty`() {
         uiState.value = uiState.value.copy(
             hideFalsePositives = false,
-            filterThreatLevel = ThreatLevel.LOW,
+            filterThreatLevels = setOf(ThreatLevel.LOW),
             filterDeviceTypes = setOf(DeviceType.STINGRAY_IMSI), // No LOW + STINGRAY
             filterMatchAll = true
         )
@@ -900,7 +922,7 @@ class MainViewModelFilterTest {
     @Test
     fun `pure helpers match the extension functions`() {
         uiState.value = uiState.value.copy(
-            filterThreatLevel = ThreatLevel.HIGH,
+            filterThreatLevels = setOf(ThreatLevel.HIGH),
             filterProtocols = setOf(DetectionProtocol.RF, DetectionProtocol.WIFI)
         )
         assertEquals(viewModel.getActiveFilterCount(), activeFilterCount(uiState.value))

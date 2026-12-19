@@ -74,7 +74,7 @@ data class MainUiState(
     val highThreatCount: Int = 0,
     val lastDetection: Detection? = null,
     val selectedTab: Int = 0,
-    val filterThreatLevel: ThreatLevel? = null,
+    val filterThreatLevels: Set<ThreatLevel> = emptySet(),
     val filterDeviceTypes: Set<DeviceType> = emptySet(), // Multiple device types now
     val filterMatchAll: Boolean = true, // true = AND, false = OR
     // FP hiding. The user's own choice, null = the default for the mode: hidden in simple mode,
