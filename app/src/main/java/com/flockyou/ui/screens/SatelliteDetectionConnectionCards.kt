@@ -78,7 +78,7 @@ internal fun satelliteHistoryRows(
 }
 
 /**
- * Items of the Satellite link tab: the provider (while connected), the 24 h strip, the connection
+ * Items of the Satellite link tab: the provider, signal and serving cell (while connected), the 24 h strip, the connection
  * history, what the monitor checks, device support, Technical details (every raw API field) and, in advanced
  * mode, diagnostics. The at-a-glance link summary is on the Overview tab (SatelliteOverviewTab.kt).
  */
@@ -100,6 +100,23 @@ internal fun LazyListScope.satelliteConnectionItems(
     if (connected && state != null) {
         sensorSection(key = "sat-provider", contentType = "sat-card") {
             SatelliteProviderCard(state, advanced)
+        }
+        // Built here, not in the item: a card with no readings must not leave an empty list item
+        val signalFields = satLinkSignalFields(state)
+        if (signalFields.isNotEmpty()) {
+            sensorSection(key = "sat-signal", contentType = "sat-card") {
+                SatelliteExplainedCard(title = "Signal", fields = signalFields)
+            }
+        }
+        val cellFields = satServingCellFields(state)
+        if (cellFields.isNotEmpty()) {
+            sensorSection(key = "sat-serving-cell", contentType = "sat-card") {
+                SatelliteExplainedCard(
+                    title = "Serving cell",
+                    fields = cellFields,
+                    footer = "Android reports these for 5G cells only, and only with the location permission."
+                )
+            }
         }
     }
 

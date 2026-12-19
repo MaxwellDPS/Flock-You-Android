@@ -50,8 +50,9 @@ import java.util.Locale
  * Overview tab of the Satellite + GNSS sensor screen, laid out as docs/ui-rework/designs/Satellite.dc.html:
  *
  * 1. Satellite link: two-column grid (Connection, Network, Satellite-capable, Unexpected handoffs; plus signal,
- *    type and monitoring state when they carry information). Severity badge when a satellite anomaly of MEDIUM or
- *    higher was seen in the last 24 hours.
+ *    type, the live values of SatelliteLinkExplained.kt and monitoring state when they carry information), each
+ *    with one line saying what the value means. Severity badge when a satellite anomaly of MEDIUM or higher was
+ *    seen in the last 24 hours.
  * 2. Position (GNSS): fix headline, "N satellites · ±m · N systems", one C/N0 bar per constellation, the
  *    plain-language verdict. Severity badge for spoofing / jamming.
  * 3. What this sensor watches (paragraph).
@@ -73,7 +74,7 @@ private const val NARROW_GRID_FONT_SCALE = 1.3f
 /** Values derived from both slices once per data change (call under `remember`). */
 @Immutable
 internal data class SatelliteOverviewModel(
-    val linkFields: List<Pair<String, String>>,
+    val linkFields: List<SatLinkField>,
     val linkSeverity: ThreatLevel?,
     val fixHeadline: String,
     val fixSupporting: String,
@@ -109,35 +110,76 @@ internal fun satelliteOverviewModel(
     val unexpected = satUnexpectedHandoffs24h(sat.history, nowMs)
 
     val linkFields = buildList {
-        add("Connection" to if (connected) "Connected" else "Not connected")
         add(
-            "Network" to when {
-                connected && state != null -> state.networkName ?: satConnectionTypeLabel(state.connectionType)
+            SatLinkField(
+                label = "Connection",
+                value = if (connected) "Connected" else "Not connected",
+                note = if (connected) {
+                    "Your phone is linked to a satellite instead of a ground tower."
+                } else {
+                    "No satellite link right now."
+                }
+            )
+        )
+        val groundName = state?.terrestrial?.networkName
+        add(
+            when {
+                connected && state != null -> SatLinkField(
+                    label = "Network",
+                    value = state.networkName ?: satConnectionTypeLabel(state.connectionType),
+                    note = "The name the satellite network gives itself."
+                )
                 // No operator name or PLMN could be read (no service, or no phone permission): unknown, not terrestrial
-                state?.observation?.let { it.evaluated && !it.operatorInfoReadable } == true -> "Not readable"
-                else -> "Terrestrial"
+                state?.observation?.let { it.evaluated && !it.operatorInfoReadable } == true -> SatLinkField(
+                    label = "Network",
+                    value = "Not readable",
+                    note = "No network name could be read: no service, or the phone permission is missing."
+                )
+                groundName != null -> SatLinkField("Network", groundName, "Ground towers (terrestrial).")
+                else -> SatLinkField("Network", "Terrestrial", "Ground towers, the normal mobile network.")
             }
         )
         val providerSuffix = state?.provider
             ?.takeIf { connected && it != SatelliteMonitor.SatelliteProvider.UNKNOWN }
             ?.let { " · ${satProviderLabel(it)}" }
             .orEmpty()
-        add("Satellite-capable" to (if (sat.deviceSupported) "Yes$providerSuffix" else "Not detected"))
         add(
-            "Unexpected handoffs" to when (unexpected) {
-                0 -> "None in 24 h"
-                1 -> "1 in 24 h"
-                else -> "$unexpected in 24 h"
-            }
+            SatLinkField(
+                label = "Satellite-capable",
+                value = if (sat.deviceSupported) "Yes$providerSuffix" else "Not detected",
+                note = if (sat.deviceSupported) {
+                    "This phone says it can use satellite service."
+                } else {
+                    "This phone does not report satellite support."
+                }
+            )
+        )
+        add(
+            SatLinkField(
+                label = "Unexpected handoffs",
+                value = when (unexpected) {
+                    0 -> "None in 24 h"
+                    1 -> "1 in 24 h"
+                    else -> "$unexpected in 24 h"
+                },
+                note = "Switches to satellite right after a usable tower signal."
+            )
         )
         if (connected && state != null) {
-            add("Type" to satConnectionTypeLabel(state.connectionType))
-            add("Signal" to (state.signalStrength?.let { "Level $it of 4" } ?: "Not reported"))
+            add(SatLinkField("Type", satConnectionTypeLabel(state.connectionType), "Which satellite service this looks like."))
+            add(
+                SatLinkField(
+                    label = "Signal",
+                    value = state.signalStrength?.let { "Level $it of 4" } ?: "Not reported",
+                    note = "0 is no signal, 4 is strongest."
+                )
+            )
             // Only when it is: the user's own declared service on a confirmed or home-carrier link
-            if (state.expectedService) add("Expected" to "Yes, your satellite service")
+            if (state.expectedService) add(SatLinkField("Expected", "Yes, your satellite service"))
         }
+        addAll(satLiveLinkFields(state, sat.history))
         if (advanced || sat.satelliteStatus !is SubsystemStatus.Active) {
-            add("Monitoring" to sat.satelliteStatus.presentation().oneLine())
+            add(SatLinkField("Monitoring", sat.satelliteStatus.presentation().oneLine()))
         }
     }
 
@@ -262,12 +304,12 @@ private fun OverviewSection(
 }
 
 @Composable
-private fun LinkFieldGrid(fields: List<Pair<String, String>>) {
+private fun LinkFieldGrid(fields: List<SatLinkField>) {
     val columns = if (LocalDensity.current.fontScale >= NARROW_GRID_FONT_SCALE) 1 else 2
     val rows = remember(fields, columns) { fields.chunked(columns) }
     rows.forEach { row ->
         Row(horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)) {
-            row.forEach { (label, value) ->
+            row.forEach { field ->
                 Column(
                     modifier = Modifier
                         .weight(1f)
@@ -275,15 +317,22 @@ private fun LinkFieldGrid(fields: List<Pair<String, String>>) {
                     verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xxs)
                 ) {
                     Text(
-                        text = label,
+                        text = field.label,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
-                        text = value,
+                        text = satLinkFieldValue(field),
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurface
                     )
+                    field.note?.let { note ->
+                        Text(
+                            text = note,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
             repeat(columns - row.size) { Box(modifier = Modifier.weight(1f)) }

@@ -180,7 +180,8 @@ internal class SatelliteTracker {
             if (isChosen) {
                 state = state.copy(
                     observation = poll.observation,
-                    signalStrength = if (state.isConnected) (snap.signalLevel ?: state.signalStrength) else null
+                    signalStrength = if (state.isConnected) (snap.signalLevel ?: state.signalStrength) else null,
+                    terrestrial = if (state.isConnected) null else terrestrialLink(state.terrestrial, snap)
                 )
             }
             t.state = state
@@ -332,5 +333,28 @@ internal class SatelliteTracker {
     companion object {
         /** Longer than the store's rapid-detection throttle (DetectionDeduplicator, 5 s). */
         const val FORCED_RAISE_SPACING_MS = 6_000L
+
+        /** A shown terrestrial signal is replaced only when it moved at least this far. */
+        const val TERRESTRIAL_DISPLAY_STEP_DB = 3
+
+        /**
+         * The ground network to show for [snap] while it is not on satellite. The signal
+         * jitters by a dB or two on every reading and each new state is sent to the UI
+         * process, so [previous] is kept until the network changes or the signal has moved
+         * [TERRESTRIAL_DISPLAY_STEP_DB]. Null when nothing about the network was read.
+         */
+        fun terrestrialLink(
+            previous: SatelliteMonitor.TerrestrialLink?,
+            snap: SubscriptionSnapshot
+        ): SatelliteMonitor.TerrestrialLink? {
+            val name = snap.operatorName.takeIf { it.isNotBlank() }
+            val plmn = snap.plmn.takeIf { it.isNotBlank() }
+            val dbm = snap.signalDbm
+            if (name == null && plmn == null && dbm == null) return null
+            val before = previous?.signalDbm
+            val steady = previous != null && previous.networkName == name && previous.plmn == plmn &&
+                before != null && dbm != null && kotlin.math.abs(dbm - before) < TERRESTRIAL_DISPLAY_STEP_DB
+            return if (steady) previous else SatelliteMonitor.TerrestrialLink(name, plmn, dbm)
+        }
     }
 }

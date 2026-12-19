@@ -308,7 +308,9 @@ internal object SatelliteDetermination {
                 nrarfcn = cellInfo?.nrarfcn,
                 ntnSignalStrength = cellInfo?.signalStrength,
                 cellInfo = cellInfo,
-                lastUpdate = input.nowMs
+                lastUpdate = input.nowMs,
+                connectedSince = input.nowMs,
+                terrestrial = null
             ),
             Transition.CONNECTED
         )
