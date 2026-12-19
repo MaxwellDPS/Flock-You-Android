@@ -312,7 +312,23 @@ class SatelliteMonitor(
         /** The device declares satellite support (system feature or SatelliteManager). */
         val satelliteManagerSupported: Boolean = false,
         val cellInfo: SatelliteCellInfo? = null,
-        val observation: SatelliteObservation = SatelliteObservation()
+        val observation: SatelliteObservation = SatelliteObservation(),
+        /** Wall time the current connection was first seen; null while not connected. */
+        val connectedSince: Long? = null,
+        /**
+         * What the primary subscription is on while there is no satellite link, so the screen
+         * has something to show between connections. Null while connected and when nothing
+         * about the serving network could be read.
+         */
+        val terrestrial: TerrestrialLink? = null
+    )
+
+    /** The ground network a subscription is registered on (display only; no rule reads it). */
+    data class TerrestrialLink(
+        val networkName: String? = null,
+        /** Registered PLMN (MCC+MNC). */
+        val plmn: String? = null,
+        val signalDbm: Int? = null
     )
 
     /** An independent source saying the phone is on a satellite link. */

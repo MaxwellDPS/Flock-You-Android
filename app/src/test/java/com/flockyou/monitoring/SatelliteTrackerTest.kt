@@ -326,4 +326,54 @@ class SatelliteTrackerTest {
         )
         assertTrue(base.nameOnly)
     }
+
+    // ---------- Display fields: connected since, ground network ----------
+
+    @Test
+    fun `connected since is the attach time, kept for the whole connection and cleared after it`() {
+        val d = Driver()
+        d.poll(0, terrestrial())
+        assertNull(d.published.connectedSince)
+        d.poll(interval, starlink())
+        assertEquals(t0Wall + interval, d.published.connectedSince)
+        d.poll(2 * interval, starlink())
+        d.poll(3 * interval, starlink())
+        assertEquals(t0Wall + interval, d.published.connectedSince)
+        // The open history event is found by this time
+        assertEquals(d.published.connectedSince, d.tracker.history.last().timestamp)
+        d.poll(4 * interval, terrestrial())
+        assertFalse(d.published.isConnected)
+        assertNull(d.published.connectedSince)
+    }
+
+    @Test
+    fun `the ground network is shown between connections and not during one`() {
+        val d = Driver()
+        d.poll(0, terrestrial(dbm = -95))
+        assertEquals(SatelliteMonitor.TerrestrialLink("T-Mobile", "310260", -95), d.published.terrestrial)
+        d.poll(interval, starlink())
+        assertNull(d.published.terrestrial)
+        d.poll(2 * interval, terrestrial(dbm = -90))
+        assertEquals(-90, d.published.terrestrial?.signalDbm)
+    }
+
+    @Test
+    fun `signal jitter does not change the shown ground network, a real move does`() {
+        val d = Driver()
+        d.poll(0, terrestrial(dbm = -95))
+        val first = d.published
+        d.poll(interval, terrestrial(dbm = -96))
+        d.poll(2 * interval, terrestrial(dbm = -93))
+        assertEquals(first, d.published)
+        d.poll(3 * interval, terrestrial(dbm = -92))
+        assertEquals(-92, d.published.terrestrial?.signalDbm)
+    }
+
+    @Test
+    fun `no service shows no ground network`() {
+        val d = Driver()
+        d.poll(0, terrestrial(dbm = -95))
+        d.poll(interval, noService())
+        assertNull(d.published.terrestrial)
+    }
 }
