@@ -36,6 +36,17 @@ internal object IpcPayloadLimits {
      */
     const val MAX_JSON_CHARS = 64_000
 
+    /**
+     * Upper bound on the lists of one message together (characters). A sensor message carries
+     * up to three lists; with [MAX_JSON_CHARS] each, the cellular message of a Pixel 9 Pro XL
+     * after a drive (100 towers, 100 events, anomalies, the cell info report) was 328 KB and
+     * was rejected with "Binder buffer full" (2026-12-19). Shared equally: [perList].
+     */
+    const val MAX_MESSAGE_LIST_CHARS = 96_000
+
+    /** The share of [MAX_MESSAGE_LIST_CHARS] one of [lists] lists of a message may use. */
+    fun perList(lists: Int): Int = minOf(MAX_JSON_CHARS, MAX_MESSAGE_LIST_CHARS / lists.coerceAtLeast(1))
+
     /** Picks at most `n` items to keep from a list, preserving their order. */
     fun interface Selector<T> {
         fun select(list: List<T>, n: Int): List<T>
