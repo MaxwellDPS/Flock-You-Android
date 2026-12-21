@@ -56,7 +56,7 @@ dependencies {
     implementation("androidx.test.ext:junit:1.1.5")
     // androidx.test.filters.LargeTest, used directly by the tests here
     implementation("androidx.test:runner:1.5.2")
-    implementation("androidx.test.uiautomator:uiautomator:2.3.0")
+    implementation("androidx.test.uiautomator:uiautomator:2.4.1")
     implementation("androidx.benchmark:benchmark-macro-junit4:1.3.3")
 }
 
