@@ -103,6 +103,8 @@ internal object ThreatAdvice {
         DeviceType.NIGHT_VISION -> Category.RECORDING
 
         DeviceType.STINGRAY_IMSI,
+        // Observation, same advice as before it had its own type (nothing gets quieter)
+        DeviceType.CELLULAR_ANOMALY,
         DeviceType.L3HARRIS_SURVEILLANCE,
         DeviceType.SURVEILLANCE_VAN,
         DeviceType.ROGUE_AP,
@@ -112,6 +114,7 @@ internal object ThreatAdvice {
 
         DeviceType.GNSS_SPOOFER,
         DeviceType.GNSS_JAMMER,
+        DeviceType.GNSS_ANOMALY,
         DeviceType.RF_JAMMER,
         DeviceType.RF_INTERFERENCE,
         DeviceType.SATELLITE_NTN -> Category.SIGNAL_DENIAL_OR_SPOOFING

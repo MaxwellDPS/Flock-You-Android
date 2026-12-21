@@ -73,6 +73,57 @@ object VehicleWifiRules {
     /** Seen at points this far apart: the access point travelled (see class doc). */
     const val MOBILE_MIN_SPREAD_M = 1000.0
 
+    /**
+     * ...and at least this far apart in time. Detection-lowering change, justification: on a
+     * freeway (drive audit 2026-12-20) a phone's Wi-Fi Direct name in the next car was "Seen
+     * over 1524 m - travelling with you" after well under a minute and rated HIGH: at 30 m/s
+     * every car in range is 1 km apart from itself within 35 s. What still shows a vehicle:
+     * the same spread over five minutes or more (the route sweep uses the same span), places
+     * far apart on separate occasions, or arriving and staying.
+     */
+    const val MOBILE_MIN_SPAN_MS = 5 * 60_000L
+
+    /** Where an access point was heard and when (one sighting, or a remembered place's span). */
+    data class TimedPoint(val latitude: Double, val longitude: Double, val firstMs: Long, val lastMs: Long = firstMs)
+
+    /**
+     * Largest distance (metres) between two of [points] heard at least [minSpanMs] apart in
+     * time; 0 when no such pair exists. Quadratic: callers pass at most a few hundred points.
+     */
+    fun timedSpreadMeters(points: List<TimedPoint>, minSpanMs: Long = MOBILE_MIN_SPAN_MS): Double {
+        var best = 0.0
+        for (i in points.indices) {
+            val a = points[i]
+            for (j in i + 1 until points.size) {
+                val b = points[j]
+                val apart = b.firstMs - a.lastMs >= minSpanMs || a.firstMs - b.lastMs >= minSpanMs
+                if (!apart) continue
+                val d = PlaceBaselinePolicy.distanceMeters(a.latitude, a.longitude, b.latitude, b.longitude)
+                if (d > best) best = d
+            }
+        }
+        return best
+    }
+
+    /**
+     * Address blocks of car infotainment makers (IEEE assets/oui.csv): Panasonic Automotive
+     * Systems, Harman/Becker Automotive Systems, Visteon, Alps Alpine, and the two LG
+     * Electronics blocks the drive audit of 2026-12-20 recorded under "Car-NNNN" names (LG
+     * builds head units; on its own an LG address is no car, so these count only together
+     * with a vehicle-style name).
+     */
+    private val INFOTAINMENT_OUIS = mapOf(
+        "74:D7:CA" to "Panasonic Automotive Systems", "B0:D8:88" to "Panasonic Automotive Systems",
+        "B0:BC:7A" to "Harman/Becker Automotive Systems", "A0:56:B2" to "Harman/Becker Automotive Systems",
+        "9C:DF:03" to "Harman/Becker Automotive Systems", "9C:F5:5F" to "Harman/Becker Automotive Systems",
+        "00:09:93" to "Visteon", "A8:40:0B" to "Visteon", "F8:55:CD" to "Visteon", "00:0A:30" to "Visteon",
+        "00:0A:08" to "Alps Alpine",
+        "30:0E:B8" to "LG Electronics", "B4:E3:D0" to "LG Electronics"
+    )
+
+    /** Car infotainment maker of [bssid]'s address block, or null. */
+    fun infotainmentMaker(bssid: String): String? = INFOTAINMENT_OUIS[bssid.uppercase().take(8)]
+
     /** Score of a fleet-router OUI with nothing else (LOW band). */
     const val FLEET_OUI_ONLY_SCORE = 40
 
@@ -257,9 +308,13 @@ object VehicleWifiRules {
         val randomized = isRandomizedMac(bssid)
         factors += "Name only: car and phone hotspots use names like this too"
         if (randomized) factors += "Randomized MAC - typical of phone or car hotspots, not fleet routers"
+        // A bland car name on a car infotainment maker's address: a car's own hotspot. Kept
+        // (LOW, like a randomized MAC) so a later corroborated sighting can still raise it.
+        val infotainment = infotainmentMaker(bssid)
+        if (infotainment != null) factors += "Address of a car infotainment maker ($infotainment): most likely a car's own hotspot"
         return VanVerdict(
             corroborated = false,
-            threatScore = if (randomized) GENERIC_VEHICLE_SSID_RANDOMIZED_MAC_SCORE else GENERIC_VEHICLE_SSID_ONLY_SCORE,
+            threatScore = if (randomized || infotainment != null) GENERIC_VEHICLE_SSID_RANDOMIZED_MAC_SCORE else GENERIC_VEHICLE_SSID_ONLY_SCORE,
             factors = factors
         )
     }
@@ -277,8 +332,27 @@ object VehicleWifiRules {
         Regex("(?i)(^|.*[-_ ])(ems|avl|mdt|mdc)([-_ ].*|[0-9]{1,4})?$"),
         Regex("(?i)(^|.*[-_ ])(police|sheriff|trooper|ambulance|paramedic|medic[-_ ]?[0-9]{1,4})([-_ ].*)?$"),
         Regex("(?i)(^|.*[-_ ])(fire|rescue)[-_ ]?(dept|department|rescue|engine|truck|ladder|medic|chief|battalion)([-_ ]?[0-9]{1,4})?$"),
+        // The PD / FD / CHP token must not be the last four hex digits of a default name
+        // ("Madoec_FD92", "DIRECT-JQ-Car_fd83" were police vehicles on the 2026-12-20 drive).
+        // Detection-lowering, justification: those suffixes are MAC digits. A unit named like
+        // "FD92" on a fleet-router MAC is still matched (FLEET_AGENCY_SSID_PATTERNS).
+        Regex("(?i)(^|.*[-_ ])(?![0-9a-f]{4}$)(pd|fd|chp)[-_ ]?(unit|car|veh|patrol|k9)?[-_ ]?[0-9]{1,4}$")
+    )
+
+    /**
+     * Agency names that count only on a fleet-router vendor MAC: the department acronyms
+     * ("OPD 3484", "OPDMCT", "KCFD-PRIME", "SDFD", "BFD_R6_2G" were Cradlepoint routers on the
+     * 2026-12-20 drive, rated LOW as a vendor-only match) and the PD / FD unit form with hex
+     * digits. Too short to trust on any address, specific on a vehicle router's.
+     */
+    val FLEET_AGENCY_SSID_PATTERNS = listOf(
+        // Agency letters then PD / FD ("SDFD", "OPD 3484"); not "SO", which ends ordinary words ("ALSO")
+        Regex("(?i)^[a-z]{1,4}(pd|fd)([-_ ].*|[0-9].*|mct|mdt|mdc)?$"),
         Regex("(?i)(^|.*[-_ ])(pd|fd|chp)[-_ ]?(unit|car|veh|patrol|k9)?[-_ ]?[0-9]{1,4}$")
     )
+
+    /** Wi-Fi Direct group names (printers, phones, TVs) are never vehicle routers. */
+    private val WIFI_DIRECT_SSID = Regex("(?i)^direct-.*")
 
     /**
      * Factory SSIDs of the fleet routers their makers sell for vehicles: Cradlepoint IBR900,
@@ -313,7 +387,13 @@ object VehicleWifiRules {
     const val EMERGENCY_VEHICLE_RANDOMIZED_MAC_SCORE = 35
 
     fun isEmergencyAgencySsid(ssid: String): Boolean =
-        ssid.isNotEmpty() && EMERGENCY_AGENCY_SSID_PATTERNS.any { it.matches(ssid) }
+        ssid.isNotEmpty() && !WIFI_DIRECT_SSID.matches(ssid) && EMERGENCY_AGENCY_SSID_PATTERNS.any { it.matches(ssid) }
+
+    /** [isEmergencyAgencySsid], or an agency acronym that counts on a fleet-router MAC ([FLEET_AGENCY_SSID_PATTERNS]). */
+    fun isEmergencyAgencySsid(ssid: String, bssid: String): Boolean =
+        isEmergencyAgencySsid(ssid) ||
+            (ssid.isNotEmpty() && !WIFI_DIRECT_SSID.matches(ssid) && isFleetRouterOui(bssid) &&
+                FLEET_AGENCY_SSID_PATTERNS.any { it.matches(ssid) })
 
     /** Result of the police / emergency vehicle SSID check. */
     data class EmergencyVehicleVerdict(
@@ -347,7 +427,7 @@ object VehicleWifiRules {
      * the HIGH band; the name alone is recorded lower with the reason.
      */
     fun emergencyVehicleVerdict(ssid: String, bssid: String, spreadMeters: Double): EmergencyVehicleVerdict? {
-        if (!isEmergencyAgencySsid(ssid)) {
+        if (!isEmergencyAgencySsid(ssid, bssid)) {
             // No agency name, but a vehicle-grade router on its maker's MAC is a vehicle. Who
             // operates it is not known, and the description says so.
             if (!isVehicleRouterOnVendorMac(ssid, bssid)) return null
@@ -391,7 +471,8 @@ object VehicleWifiRules {
      */
     fun fleetOuiVerdict(tableScore: Int, ssid: String, spreadMeters: Double): FleetOuiVerdict {
         val factors = mutableListOf<String>()
-        if (ssid.isNotEmpty() && isVehicleSsid(ssid)) factors += "Vehicle router SSID: $ssid"
+        // The fixed-site IBR200 / IBR600 factory names are not vehicle names (surveillanceVanVerdict)
+        if (ssid.isNotEmpty() && isVehicleSsid(ssid) && !isFixedSiteRouterSsid(ssid)) factors += "Vehicle router SSID: $ssid"
         if (spreadMeters >= MOBILE_MIN_SPREAD_M) factors += "Seen over ${spreadMeters.toInt()} m - travelling with you"
         if (factors.isNotEmpty()) return FleetOuiVerdict(true, tableScore, factors)
         return FleetOuiVerdict(

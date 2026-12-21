@@ -216,21 +216,21 @@ interface DetectionDao {
      * RSSI / signal strength when it has no measurement (pass null; see
      * DetectionUpsertPolicy.measuredRssi). signalStrength is the enum name.
      */
-    @Query("UPDATE detections SET isActive = 1, seenCount = seenCount + 1, lastSeenTimestamp = MAX(lastSeenTimestamp, :timestamp), rssi = COALESCE(:rssi, rssi), signalStrength = COALESCE(:signalStrength, signalStrength), latitude = COALESCE(:latitude, latitude), longitude = COALESCE(:longitude, longitude) WHERE id = :id")
+    @Query("UPDATE detections SET isActive = 1, seenCount = seenCount + 1, lastSeenTimestamp = MAX(lastSeenTimestamp, :timestamp), rssi = COALESCE(:rssi, rssi), signalStrength = COALESCE(:signalStrength, signalStrength), firstLatitude = CASE WHEN firstLatitude IS NULL AND latitude IS NULL THEN :latitude ELSE firstLatitude END, firstLongitude = CASE WHEN firstLongitude IS NULL AND longitude IS NULL THEN :longitude ELSE firstLongitude END, latitude = COALESCE(:latitude, latitude), longitude = COALESCE(:longitude, longitude) WHERE id = :id")
     suspend fun updateSeenById(id: String, timestamp: Long, rssi: Int?, signalStrength: String?, latitude: Double?, longitude: Double?)
 
     /**
      * [updateSeenById] that also stores refreshed matched patterns (a newer assessment by the
      * same detection method; see DetectionUpsertPolicy.refreshedPatterns).
      */
-    @Query("UPDATE detections SET isActive = 1, seenCount = seenCount + 1, lastSeenTimestamp = MAX(lastSeenTimestamp, :timestamp), rssi = COALESCE(:rssi, rssi), signalStrength = COALESCE(:signalStrength, signalStrength), latitude = COALESCE(:latitude, latitude), longitude = COALESCE(:longitude, longitude), matchedPatterns = :matchedPatterns WHERE id = :id")
+    @Query("UPDATE detections SET isActive = 1, seenCount = seenCount + 1, lastSeenTimestamp = MAX(lastSeenTimestamp, :timestamp), rssi = COALESCE(:rssi, rssi), signalStrength = COALESCE(:signalStrength, signalStrength), firstLatitude = CASE WHEN firstLatitude IS NULL AND latitude IS NULL THEN :latitude ELSE firstLatitude END, firstLongitude = CASE WHEN firstLongitude IS NULL AND longitude IS NULL THEN :longitude ELSE firstLongitude END, latitude = COALESCE(:latitude, latitude), longitude = COALESCE(:longitude, longitude), matchedPatterns = :matchedPatterns WHERE id = :id")
     suspend fun updateSeenWithPatternsById(id: String, timestamp: Long, rssi: Int?, signalStrength: String?, latitude: Double?, longitude: Double?, matchedPatterns: String?)
 
     /**
      * Raise a stored row to a more serious sighting (higher threat level or a more serious
      * detection method) and record the re-sighting. Callers must never pass a lower level.
      */
-    @Query("UPDATE detections SET isActive = 1, seenCount = seenCount + 1, lastSeenTimestamp = MAX(lastSeenTimestamp, :timestamp), rssi = COALESCE(:rssi, rssi), signalStrength = COALESCE(:signalStrength, signalStrength), latitude = COALESCE(:latitude, latitude), longitude = COALESCE(:longitude, longitude), threatLevel = :threatLevel, threatScore = :threatScore, detectionMethod = :detectionMethod, matchedPatterns = :matchedPatterns WHERE id = :id")
+    @Query("UPDATE detections SET isActive = 1, seenCount = seenCount + 1, lastSeenTimestamp = MAX(lastSeenTimestamp, :timestamp), rssi = COALESCE(:rssi, rssi), signalStrength = COALESCE(:signalStrength, signalStrength), firstLatitude = CASE WHEN firstLatitude IS NULL AND latitude IS NULL THEN :latitude ELSE firstLatitude END, firstLongitude = CASE WHEN firstLongitude IS NULL AND longitude IS NULL THEN :longitude ELSE firstLongitude END, latitude = COALESCE(:latitude, latitude), longitude = COALESCE(:longitude, longitude), threatLevel = :threatLevel, threatScore = :threatScore, detectionMethod = :detectionMethod, matchedPatterns = :matchedPatterns WHERE id = :id")
     suspend fun updateEscalationById(
         id: String,
         timestamp: Long,
@@ -250,7 +250,7 @@ interface DetectionDao {
      * text, kept when null) and the score as computed by DetectionUpsertPolicy.resightingScore
      * (never lower, inside the stored level's band). Level, method and id are not touched.
      */
-    @Query("UPDATE detections SET isActive = 1, seenCount = seenCount + 1, lastSeenTimestamp = MAX(lastSeenTimestamp, :timestamp), rssi = COALESCE(:rssi, rssi), signalStrength = COALESCE(:signalStrength, signalStrength), latitude = COALESCE(:latitude, latitude), longitude = COALESCE(:longitude, longitude), matchedPatterns = COALESCE(:matchedPatterns, matchedPatterns), rawData = COALESCE(:rawData, rawData), threatScore = :threatScore WHERE id = :id")
+    @Query("UPDATE detections SET isActive = 1, seenCount = seenCount + 1, lastSeenTimestamp = MAX(lastSeenTimestamp, :timestamp), rssi = COALESCE(:rssi, rssi), signalStrength = COALESCE(:signalStrength, signalStrength), firstLatitude = CASE WHEN firstLatitude IS NULL AND latitude IS NULL THEN :latitude ELSE firstLatitude END, firstLongitude = CASE WHEN firstLongitude IS NULL AND longitude IS NULL THEN :longitude ELSE firstLongitude END, latitude = COALESCE(:latitude, latitude), longitude = COALESCE(:longitude, longitude), matchedPatterns = COALESCE(:matchedPatterns, matchedPatterns), rawData = COALESCE(:rawData, rawData), threatScore = :threatScore WHERE id = :id")
     suspend fun updateResightingById(
         id: String,
         timestamp: Long,
@@ -323,8 +323,40 @@ interface DetectionDao {
     @Query("SELECT * FROM detections WHERE latitude IS NOT NULL AND longitude IS NOT NULL ORDER BY lastSeenTimestamp DESC")
     fun getDetectionsWithLocation(): Flow<List<Detection>>
 
-    @Query("UPDATE detections SET fpScore = :fpScore, fpReason = :fpReason, fpCategory = :fpCategory, analyzedAt = :analyzedAt, llmAnalyzed = :llmAnalyzed WHERE id = :id")
+    /** Store an FP analysis. fpBasisRssi records the RSSI it was made at (DetectionUpsertPolicy.shouldResetFpAnalysis). */
+    @Query("UPDATE detections SET fpScore = :fpScore, fpReason = :fpReason, fpCategory = :fpCategory, analyzedAt = :analyzedAt, llmAnalyzed = :llmAnalyzed, fpBasisRssi = rssi WHERE id = :id")
     suspend fun updateFpAnalysis(id: String, fpScore: Float?, fpReason: String?, fpCategory: String?, analyzedAt: Long, llmAnalyzed: Boolean)
+
+    /** [updateFpAnalysis] plus the descriptive analysis text (kept when [analysisText] is null). */
+    @Query("UPDATE detections SET fpScore = :fpScore, fpReason = :fpReason, fpCategory = :fpCategory, analyzedAt = :analyzedAt, llmAnalyzed = :llmAnalyzed, fpBasisRssi = rssi, analysisText = COALESCE(:analysisText, analysisText) WHERE id = :id")
+    suspend fun updateFpAnalysisWithText(id: String, fpScore: Float?, fpReason: String?, fpCategory: String?, analyzedAt: Long, llmAnalyzed: Boolean, analysisText: String?)
+
+    /**
+     * Clear the automatic analysis of a row (DetectionUpsertPolicy.shouldResetFpAnalysis) so the
+     * worker redoes it. The user's own verdict (fpCategory "USER_...") is never cleared.
+     */
+    @Query("UPDATE detections SET fpScore = NULL, fpReason = NULL, fpCategory = NULL, analyzedAt = NULL, llmAnalyzed = 0, fpBasisRssi = NULL, analysisText = NULL WHERE id = :id AND (fpCategory IS NULL OR substr(fpCategory, 1, 5) != 'USER_')")
+    suspend fun resetFpAnalysis(id: String)
+
+    /** Device type of an observation row raised to HIGH (detection/ObservationDeviceTypes.kt). */
+    @Query("UPDATE detections SET deviceType = :deviceType WHERE id = :id")
+    suspend fun updateDeviceTypeById(id: String, deviceType: DeviceType)
+
+    /** The level of the row was (re)assessed at [at] (DetectionUpsertPolicy.merge); never moves back. */
+    @Query("UPDATE detections SET levelAssessedAt = MAX(COALESCE(levelAssessedAt, 0), :at) WHERE id = :id")
+    suspend fun markLevelAssessed(id: String, at: Long)
+
+    /** Identity columns after a deviceKey match (DetectionUpsertPolicy.identityUpdate). */
+    @Query("UPDATE detections SET macAddress = :macAddress, previousAddresses = :previousAddresses, deviceKey = :deviceKey WHERE id = :id")
+    suspend fun updateIdentity(id: String, macAddress: String?, previousAddresses: String?, deviceKey: String?)
+
+    /** Rows with this deviceKey on the same side of the test-mode boundary, newest first. */
+    @Query("SELECT * FROM detections WHERE deviceKey = :deviceKey AND (COALESCE(matchedPatterns, '') LIKE '[TEST_MODE%' OR COALESCE(matchedPatterns, '') LIKE '[\"[TEST_MODE%') = :testMode ORDER BY lastSeenTimestamp DESC LIMIT 10")
+    suspend fun getUpsertCandidatesByDeviceKey(deviceKey: String, testMode: Boolean): List<Detection>
+
+    /** Every row with this address (newest first), for when the newest may not be merged into. */
+    @Query("SELECT * FROM detections WHERE macAddress = :macAddress AND (COALESCE(matchedPatterns, '') LIKE '[TEST_MODE%' OR COALESCE(matchedPatterns, '') LIKE '[\"[TEST_MODE%') = :testMode ORDER BY lastSeenTimestamp DESC LIMIT 10")
+    suspend fun getUpsertMatchesByMac(macAddress: String, testMode: Boolean): List<Detection>
 
     @Query("SELECT * FROM detections WHERE analyzedAt IS NULL ORDER BY timestamp DESC")
     suspend fun getDetectionsPendingFpAnalysis(): List<Detection>
@@ -907,7 +939,7 @@ abstract class FlockYouDatabase : RoomDatabase() {
          * [ALL_MIGRATIONS]: a missing upgrade path is no longer papered over by wiping the
          * database, Room throws at open instead (DatabaseMigrationCoverageTest guards this).
          */
-        internal const val SCHEMA_VERSION = 17
+        internal const val SCHEMA_VERSION = 18
 
         @Volatile
         private var INSTANCE: FlockYouDatabase? = null
@@ -1204,7 +1236,9 @@ abstract class FlockYouDatabase : RoomDatabase() {
             // v16: wifi_place_sightings (WifiPlaceSighting.kt)
             WifiPlaceSightingMigration.MIGRATION,
             // v17: aircraft_sightings (AircraftSighting.kt)
-            AircraftSightingMigration.MIGRATION
+            AircraftSightingMigration.MIGRATION,
+            // v18: detections assessment time, first location, analysis text, deviceKey
+            DetectionColumnsMigration.MIGRATION_17_18
         )
 
         /**

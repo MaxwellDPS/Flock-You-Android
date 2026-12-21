@@ -231,6 +231,17 @@ object DescriptionGenerator {
                 purpose = "Transmits fake satellite signals to manipulate location data on devices in range",
                 dataCollection = "Does not collect data directly, but manipulates your device's reported location"
             )
+            // Observation types (ObservationDeviceTypes): what was seen, not a device
+            DeviceType.CELLULAR_ANOMALY -> DeviceInfoForDescription(
+                summary = "Unusual cellular network behaviour (an observation, not proof of an attack)",
+                purpose = "Cell changes, rapid switching or cells that do not fit this place are usually the network balancing load or the phone at the edge of coverage; a cell-site simulator can cause the same signs, so the pattern over time matters",
+                dataCollection = "None by itself. Watch whether it repeats while you stay in one place, or comes with a downgrade to 2G"
+            )
+            DeviceType.GNSS_ANOMALY -> DeviceInfoForDescription(
+                summary = "Unusual satellite positioning readings (an observation, not proof of an attack)",
+                purpose = "Reflections, buildings, being indoors or receiver noise usually cause these readings; jamming or spoofing can cause the same signs",
+                dataCollection = "None by itself. Watch whether your position jumps or satellites drop out together"
+            )
             DeviceType.GNSS_JAMMER -> DeviceInfoForDescription(
                 summary = "GPS/GNSS jamming device",
                 purpose = "Blocks legitimate satellite signals to prevent GPS positioning",
@@ -262,7 +273,7 @@ object DescriptionGenerator {
                 dataCollection = "Precise location tracking through crowdsourced Bluetooth detection"
             )
             DeviceType.APPLE_FIND_MY_DEVICE -> DeviceInfoForDescription(
-                summary = "Apple Find My network device that is not an AirTag (AirPods, a third-party Find My tag or an offline Apple device)",
+                summary = "Apple Find My network device that is not an AirTag (AirPods, a third-party Find My tag or an iPhone / iPad / Mac / Watch with Find My on)",
                 purpose = "Reports its location through Apple's Find My network; a third-party tag can be used as a tracker",
                 dataCollection = "Location of the device through crowdsourced Bluetooth detection"
             )
@@ -709,7 +720,7 @@ object DescriptionGenerator {
 
     private fun getResourcesForDeviceType(deviceType: DeviceType): List<String> {
         return when (deviceType) {
-            DeviceType.STINGRAY_IMSI -> listOf(
+            DeviceType.STINGRAY_IMSI, DeviceType.CELLULAR_ANOMALY -> listOf(
                 "EFF Guide to IMSI Catchers: eff.org/pages/cell-site-simulatorsimsi-catchers",
                 "ACLU StingRay Tracking Devices: aclu.org/issues/privacy-technology/surveillance-technologies/stingray-tracking-devices"
             )
@@ -732,10 +743,10 @@ object DescriptionGenerator {
 
         if (isMostLikelyBenign) {
             return when (deviceType) {
-                DeviceType.STINGRAY_IMSI ->
+                DeviceType.STINGRAY_IMSI, DeviceType.CELLULAR_ANOMALY ->
                     "Your phone's connection changed, but this is probably just normal cell tower behavior. " +
                     "Think of it like switching lanes on a highway - happens all the time."
-                DeviceType.GNSS_SPOOFER, DeviceType.GNSS_JAMMER ->
+                DeviceType.GNSS_SPOOFER, DeviceType.GNSS_JAMMER, DeviceType.GNSS_ANOMALY ->
                     "Your GPS had some trouble, but this is most likely due to being indoors or near tall buildings. " +
                     "It's like how your car GPS sometimes loses signal in a parking garage."
                 DeviceType.ULTRASONIC_BEACON ->
@@ -750,6 +761,13 @@ object DescriptionGenerator {
             DeviceType.STINGRAY_IMSI ->
                 "A device that pretends to be a cell tower was detected. It can potentially see your phone's ID " +
                 "and track your location. Think of it like someone setting up a fake checkpoint to see who passes by."
+            DeviceType.CELLULAR_ANOMALY ->
+                "Your phone's cell connection behaved unusually. This is an observation, not proof of a fake cell tower: " +
+                "networks do this when balancing load or at the edge of coverage. It matters more if it keeps happening " +
+                "while you stay in one place or comes with a drop to 2G."
+            DeviceType.GNSS_ANOMALY ->
+                "Your GPS readings looked unusual. This is an observation, not proof of an attack: buildings, being " +
+                "indoors and reflections cause it often. It matters more if your position jumps or many satellites drop out at once."
             DeviceType.GNSS_SPOOFER ->
                 "Something is trying to trick your GPS into showing a wrong location. " +
                 "It's like someone switching street signs to send you the wrong way."
@@ -764,7 +782,7 @@ object DescriptionGenerator {
                 "Check your belongings and car for a small round device."
             DeviceType.APPLE_FIND_MY_DEVICE ->
                 "A device on Apple's Find My network was detected: AirPods, a Find My tag made by another " +
-                "company, or an iPhone, iPad, Mac or Watch that is offline. The name above says which kind its " +
+                "company, or an iPhone, iPad, Mac or Watch with Find My on. The name above says which kind its " +
                 "advertisement gives. A tag that isn't yours can be used to track your location; check your belongings."
             else ->
                 "A ${deviceType.displayName} was detected. ${detection.detectionMethod.description}"
@@ -883,7 +901,8 @@ object DescriptionGenerator {
             DeviceType.BLUETOOTH_BEACON, DeviceType.RETAIL_TRACKER -> 75
 
             // Serious threats - low FP if high confidence
-            DeviceType.STINGRAY_IMSI, DeviceType.GNSS_SPOOFER, DeviceType.GNSS_JAMMER ->
+            DeviceType.STINGRAY_IMSI, DeviceType.GNSS_SPOOFER, DeviceType.GNSS_JAMMER,
+            DeviceType.CELLULAR_ANOMALY, DeviceType.GNSS_ANOMALY ->
                 if (detection.threatScore > 70) 20 else 50
 
             else -> 50 // Unknown - 50/50

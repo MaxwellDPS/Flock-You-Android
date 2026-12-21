@@ -81,6 +81,7 @@ fun DeviceType.toIcon(): ImageVector = when (this) {
     DeviceType.POLICE_VEHICLE -> Icons.Default.LocalPolice
     DeviceType.FLEET_VEHICLE -> Icons.Default.DirectionsCar
     DeviceType.STINGRAY_IMSI -> Icons.Default.CellTower
+    DeviceType.CELLULAR_ANOMALY -> Icons.Default.CellTower
     DeviceType.ROGUE_AP -> Icons.Default.WifiOff
     DeviceType.HIDDEN_CAMERA -> Icons.Default.Visibility
     DeviceType.SMART_GLASSES -> Icons.Default.CameraFront
@@ -99,6 +100,7 @@ fun DeviceType.toIcon(): ImageVector = when (this) {
     DeviceType.SATELLITE_NTN -> Icons.Default.SatelliteAlt
     DeviceType.GNSS_SPOOFER -> Icons.Default.GpsOff
     DeviceType.GNSS_JAMMER -> Icons.Default.GpsOff
+    DeviceType.GNSS_ANOMALY -> Icons.Default.GpsNotFixed
     // Smart home/IoT devices
     DeviceType.RING_DOORBELL -> Icons.Default.Doorbell
     DeviceType.NEST_CAMERA -> Icons.Default.CameraOutdoor

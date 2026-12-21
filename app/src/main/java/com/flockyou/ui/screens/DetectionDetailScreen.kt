@@ -61,6 +61,7 @@ import com.flockyou.data.model.DeviceType
 import com.flockyou.data.model.SignalStrength
 import com.flockyou.data.model.ThreatLevel
 import com.flockyou.data.model.DetectionPatterns
+import com.flockyou.data.model.storedAnalysisText
 import com.flockyou.detection.remoteid.RemoteIdSnapshot
 import com.flockyou.privilege.PrivilegeMode
 import com.flockyou.ui.components.DetectionTimeline
@@ -364,7 +365,8 @@ private fun DetectionDetailBody(
         }
 
         // Analysis: simple shows it once analysed; advanced always (state, actions, every AI field)
-        if (detection.fpScore != null || aiResult != null || advanced) {
+        // An unchecked row (fpScore null) can still carry an LLM description (analysisText)
+        if (detection.fpScore != null || detection.storedAnalysisText() != null || aiResult != null || advanced) {
             detailItem("analysis") {
                 DetectionAnalysisSection(
                     detection = detection,

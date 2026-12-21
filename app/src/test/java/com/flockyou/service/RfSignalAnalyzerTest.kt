@@ -193,7 +193,7 @@ class RfSignalAnalyzerTest {
         assertEquals(SignalStrength.UNKNOWN, detection.signalStrength)
         assertNull(detection.macAddress)
         assertEquals(47.0, detection.latitude!!, 0.0)
-        assertEquals("one, two", detection.matchedPatterns)
+        assertEquals("[\"one\",\"two\"]", detection.matchedPatterns)
     }
 
     @Test

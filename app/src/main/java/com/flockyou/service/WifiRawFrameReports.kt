@@ -198,6 +198,15 @@ internal object WifiRawFrameReports {
         )
     }
 
+    /**
+     * Row-key suffix of the area (0.01 degree cells, about 1.1 km north-south) a Flock station
+     * was heard in; empty without a position.
+     */
+    internal fun flockStationArea(latitude: Double?, longitude: Double?): String {
+        if (latitude == null || longitude == null) return ""
+        return "_${Math.round(latitude * 100.0)}_${Math.round(longitude * 100.0)}"
+    }
+
     /** A Flock camera heard as a WiFi station ([com.flockyou.scanner.monitor.FlockStationDetector]). */
     fun flockStationDetection(
         match: com.flockyou.scanner.monitor.FlockStationMatch, latitude: Double?, longitude: Double?, now: Long
@@ -224,8 +233,10 @@ internal object WifiRawFrameReports {
             detectionMethod = DetectionMethod.PROBE_REQUEST,
             deviceType = DeviceType.FLOCK_SAFETY_CAMERA,
             deviceName = if (score >= 70) "Flock Safety camera (WiFi client)" else "Possible Flock Safety camera (WiFi client)",
-            // One row per strength: a count, never a device address
-            macAddress = PROBE_ROW_PREFIX + "FLOCK_STATION_" + strength.name,
+            // One row per strength and area (about 1 km), never a device address. One row per
+            // strength for the whole history merged every camera passed into one row, keeping
+            // only the last position (drive audit 2026-12-20); each site keeps its own now.
+            macAddress = PROBE_ROW_PREFIX + "FLOCK_STATION_" + strength.name + flockStationArea(latitude, longitude),
             ssid = null,
             rssi = WifiRssi.storedValue(match.signalDbm),
             signalStrength = WifiRssi.signalStrength(match.signalDbm),

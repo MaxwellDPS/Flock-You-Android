@@ -27,7 +27,13 @@ internal object BleNamePatterns {
             pattern = "(?i)^raven[_-]?.*",
             deviceType = DeviceType.RAVEN_GUNSHOT_DETECTOR,
             manufacturer = "Flock Safety / SoundThinking",
-            threatScore = 100,
+            // HIGH (80), not CRITICAL: the name prefix alone also fits any product whose name
+            // starts with "Raven". A field hit named "Raven <serial>" carried none of the Raven
+            // GATT services and its owner could not identify it, so it stays clearly visible
+            // (HIGH alert) but does not claim the certainty of the service match. A real Raven
+            // that exposes its services is CRITICAL 100 through checkRavenDevice
+            // (DetectionMethod.RAVEN_SERVICE_UUID), which runs before the name patterns.
+            threatScore = 80,
             description = "Raven Acoustic Gunshot Detector - listens for gunfire and 'human distress'"
         ),
         // ShotSpotter / SoundThinking names are matched by the SHOTSPOTTER entry below

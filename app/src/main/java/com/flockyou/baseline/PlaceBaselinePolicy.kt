@@ -126,6 +126,7 @@ object PlaceBaselinePolicy {
         DeviceType.HIDDEN_TRANSMITTER,
         DeviceType.GNSS_SPOOFER,
         DeviceType.GNSS_JAMMER,
+        DeviceType.GNSS_ANOMALY,
         DeviceType.RF_JAMMER,
         DeviceType.PACKET_SNIFFER,
         DeviceType.WIFI_PINEAPPLE,
@@ -162,6 +163,7 @@ object PlaceBaselinePolicy {
         detection.threatLevel.severity >= ThreatLevel.CRITICAL.severity -> NeverSuppressReason.CRITICAL_SEVERITY
         detection.protocol == DetectionProtocol.CELLULAR ||
             detection.deviceType == DeviceType.STINGRAY_IMSI ||
+            detection.deviceType == DeviceType.CELLULAR_ANOMALY ||
             isCellularMethod(detection.detectionMethod) -> NeverSuppressReason.CELLULAR_OR_IMSI
         detection.deviceType in forensicsTypes ||
             detection.detectionMethod == DetectionMethod.FORENSIC_DEVICE -> NeverSuppressReason.FORENSICS_DEVICE

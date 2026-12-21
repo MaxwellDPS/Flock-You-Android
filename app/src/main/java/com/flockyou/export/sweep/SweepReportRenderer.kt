@@ -13,6 +13,10 @@ import java.util.Locale
  * The HTML has no scripts and loads nothing: styles are inline and the trace is an inline SVG,
  * so opening the file contacts no server. Every device-supplied string goes through
  * [ExportEscaping].
+ *
+ * The page has one table row and one trace point per detection, so [writeHtml] writes it
+ * piece by piece into whatever it is given (megabytes for a long drive: 3.7 MB for 7,500
+ * detections). [toHtml] is the same page as one string, for the places that want one.
  */
 object SweepReportRenderer {
 
@@ -33,7 +37,15 @@ object SweepReportRenderer {
 
     // ------------------------------------------------------------------ HTML
 
-    fun toHtml(report: RouteSweepReport, appName: String, appVersion: String): String = buildString {
+    fun toHtml(report: RouteSweepReport, appName: String, appVersion: String): String =
+        StringBuilder().also { writeHtml(it, report, appName, appVersion) }.toString()
+
+    /** The HTML page, appended to [out] a piece at a time; nothing of it is kept here. */
+    fun writeHtml(out: Appendable, report: RouteSweepReport, appName: String, appVersion: String) {
+        out.htmlPage(report, appName, appVersion)
+    }
+
+    private fun Appendable.htmlPage(report: RouteSweepReport, appName: String, appVersion: String) {
         val title = "Route sweep report: ${report.window.label}"
         append("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n")
         // No network access of any kind from this page, even if markup slipped through.
@@ -70,11 +82,11 @@ object SweepReportRenderer {
 
         append("<h2>By threat level</h2>\n<table><tr><th>Threat level</th><th>Count</th></tr>\n")
         report.countsByThreatLevel.forEach { (level, count) ->
-            append("<tr><td>").append(pill(level)).append("</td><td>").append(count).append("</td></tr>\n")
+            append("<tr><td>").append(pill(level)).append("</td><td>").append(count.toString()).append("</td></tr>\n")
         }
         append("</table>\n<h2>By protocol</h2>\n<table><tr><th>Protocol</th><th>Count</th></tr>\n")
         report.countsByProtocol.forEach { (protocol, count) ->
-            append("<tr><td>").append(html(protocol.displayName)).append("</td><td>").append(count).append("</td></tr>\n")
+            append("<tr><td>").append(html(protocol.displayName)).append("</td><td>").append(count.toString()).append("</td></tr>\n")
         }
         append("</table>\n")
 
@@ -82,7 +94,8 @@ object SweepReportRenderer {
         if (report.trace.isEmpty()) {
             append("<p>No located detections in this window.</p>\n")
         } else {
-            append(traceSvg(report)).append('\n')
+            traceSvg(report)
+            append('\n')
             append("<p class=\"meta\">North is up. Line: detection points joined in time order. Circles: detections, coloured by threat level. Squares: possible followers.</p>\n")
         }
 
@@ -143,7 +156,7 @@ object SweepReportRenderer {
         append("</ul>\n</body>\n</html>\n")
     }
 
-    private fun StringBuilder.stat(name: String, value: String) {
+    private fun Appendable.stat(name: String, value: String) {
         append("<div class=\"stat\"><b>").append(html(value)).append("</b>").append(html(name)).append("</div>")
     }
 
@@ -175,37 +188,36 @@ object SweepReportRenderer {
     }
 
     /** Equirectangular projection around the mean latitude: accurate enough at trip scale. */
-    internal fun traceSvg(report: RouteSweepReport): String {
+    private fun Appendable.traceSvg(report: RouteSweepReport) {
         val projection = TraceProjection.fit(
             report.trace.map { it.latitude to it.longitude } +
                 report.followers.flatMap { f -> f.points.map { it.latitude to it.longitude } },
             SVG_WIDTH, SVG_HEIGHT, SVG_PAD
         )
-        return buildString {
-            append("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 ${SVG_WIDTH.toInt()} ${SVG_HEIGHT.toInt()}\" ")
-            append("width=\"${SVG_WIDTH.toInt()}\" height=\"${SVG_HEIGHT.toInt()}\" role=\"img\" aria-label=\"Trace of detection points\">\n")
-            if (report.trace.size >= 2) {
-                append("<polyline fill=\"none\" stroke=\"#5c6bc0\" stroke-width=\"2\" stroke-linejoin=\"round\" points=\"")
-                append(report.trace.joinToString(" ") { p ->
-                    val (x, y) = projection.project(p.latitude, p.longitude)
-                    "${fmt(x)},${fmt(y)}"
-                })
-                append("\"/>\n")
-            }
-            report.followers.forEach { f ->
-                f.points.forEach { p ->
-                    val (x, y) = projection.project(p.latitude, p.longitude)
-                    append("<rect x=\"${fmt(x - 6)}\" y=\"${fmt(y - 6)}\" width=\"12\" height=\"12\" fill=\"none\" stroke=\"#000\" stroke-width=\"1.5\">")
-                    append("<title>").append(html("Possible follower: ${f.label}")).append("</title></rect>\n")
-                }
-            }
-            report.trace.forEach { p ->
+        append("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 ${SVG_WIDTH.toInt()} ${SVG_HEIGHT.toInt()}\" ")
+        append("width=\"${SVG_WIDTH.toInt()}\" height=\"${SVG_HEIGHT.toInt()}\" role=\"img\" aria-label=\"Trace of detection points\">\n")
+        if (report.trace.size >= 2) {
+            append("<polyline fill=\"none\" stroke=\"#5c6bc0\" stroke-width=\"2\" stroke-linejoin=\"round\" points=\"")
+            report.trace.forEachIndexed { index, p ->
                 val (x, y) = projection.project(p.latitude, p.longitude)
-                append("<circle cx=\"${fmt(x)}\" cy=\"${fmt(y)}\" r=\"4\" fill=\"${threatColorHex(p.threatLevel)}\" stroke=\"#fff\" stroke-width=\"1\">")
-                append("<title>").append(html("${p.label} (${ExportEscaping.isoUtc(p.timeMs)})")).append("</title></circle>\n")
+                if (index > 0) append(' ')
+                append(fmt(x)).append(',').append(fmt(y))
             }
-            append("</svg>")
+            append("\"/>\n")
         }
+        report.followers.forEach { f ->
+            f.points.forEach { p ->
+                val (x, y) = projection.project(p.latitude, p.longitude)
+                append("<rect x=\"${fmt(x - 6)}\" y=\"${fmt(y - 6)}\" width=\"12\" height=\"12\" fill=\"none\" stroke=\"#000\" stroke-width=\"1.5\">")
+                append("<title>").append(html("Possible follower: ${f.label}")).append("</title></rect>\n")
+            }
+        }
+        report.trace.forEach { p ->
+            val (x, y) = projection.project(p.latitude, p.longitude)
+            append("<circle cx=\"${fmt(x)}\" cy=\"${fmt(y)}\" r=\"4\" fill=\"${threatColorHex(p.threatLevel)}\" stroke=\"#fff\" stroke-width=\"1\">")
+            append("<title>").append(html("${p.label} (${ExportEscaping.isoUtc(p.timeMs)})")).append("</title></circle>\n")
+        }
+        append("</svg>")
     }
 
     private fun fmt(v: Double): String = String.format(Locale.US, "%.1f", v)

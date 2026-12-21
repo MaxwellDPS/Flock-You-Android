@@ -25,6 +25,8 @@ object ImpactFactors {
     private val factors: Map<DeviceType, Double> = mapOf(
         // Maximum impact - intercepts all communications
         DeviceType.STINGRAY_IMSI to 2.0,
+        // Same factor as the attacker type: the neutral type must not make anything quieter
+        DeviceType.CELLULAR_ANOMALY to 2.0,
         DeviceType.CELLEBRITE_FORENSICS to 2.0,
         DeviceType.GRAYKEY_DEVICE to 2.0,
         DeviceType.MAN_IN_MIDDLE to 2.0,
@@ -32,6 +34,7 @@ object ImpactFactors {
         // High impact - can cause physical harm or intercept communications
         DeviceType.GNSS_SPOOFER to 1.8,
         DeviceType.GNSS_JAMMER to 1.8,
+        DeviceType.GNSS_ANOMALY to 1.8,
         DeviceType.RF_JAMMER to 1.8,
         DeviceType.WIFI_PINEAPPLE to 1.8,
         DeviceType.ROGUE_AP to 1.7,

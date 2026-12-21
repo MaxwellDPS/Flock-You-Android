@@ -237,7 +237,9 @@ class GnssCrossChecksTest {
         timeValid: Boolean = true,
         rateUncertainty: Double = 0.05,
         elevation: (Int) -> Double = { i -> elevationDeg(i) },
-        driftNanosPerSecond: Double? = null
+        driftNanosPerSecond: Double? = null,
+        /** Stated drift per second of the run (ns/s); overrides [driftNanosPerSecond]. */
+        driftAt: ((Double) -> Double)? = null
     ): GnssRawConsistency.Result {
         val pseudorange = DoubleArray(satelliteCount) { 2.0e7 + it * 1.0e5 }
         var result = check.assess(0L)
@@ -270,7 +272,7 @@ class GnssCrossChecksTest {
                     timeNanos = timeNanos,
                     discontinuityCount = if (t >= discontinuityAtS) 1 else 0,
                     measurements = measurements,
-                    driftNanosPerSecond = driftNanosPerSecond
+                    driftNanosPerSecond = driftAt?.invoke(t.toDouble()) ?: driftNanosPerSecond
                 )
             )
         }
@@ -361,6 +363,39 @@ class GnssCrossChecksTest {
         assertEquals(satelliteCount, result.commonMode.satellites)
         // The generator here is coherent: code and carrier still agree
         assertEquals(GnssRawConsistency.CodeRate.CONSISTENT, result.codeRate.verdict)
+    }
+
+    @Test
+    fun `a common Doppler change the receiver states as its own clock drift is not a finding`() {
+        // The oscillator's drift wobbles; the uncorrected rate carries c * drift on every satellite
+        val nsPerMps = 1.0 / (GnssRawConsistency.SPEED_OF_LIGHT_MPS * 1e-9)
+        val result = feed(
+            GnssRawConsistency(), 40,
+            rate = { i, t -> satelliteRate(i, t) + wobble(t) },
+            driftAt = { t -> wobble(t) * nsPerMps }
+        )
+        assertEquals(GnssRawConsistency.CommonMode.NORMAL, result.commonMode.verdict)
+        assertTrue("common part ${result.commonMode.commonMps2}", result.commonMode.commonMps2 < 0.05)
+
+        // The receiver stating the drift with the other sign is read the same way
+        val inverted = feed(
+            GnssRawConsistency(), 40,
+            rate = { i, t -> satelliteRate(i, t) + wobble(t) },
+            driftAt = { t -> -wobble(t) * nsPerMps }
+        )
+        assertEquals(GnssRawConsistency.CommonMode.NORMAL, inverted.commonMode.verdict)
+    }
+
+    @Test
+    fun `a common Doppler change the stated clock drift does not explain is still a finding`() {
+        // Steady stated drift: one transmitter's common Doppler is not the clock
+        val result = feed(
+            GnssRawConsistency(), 40,
+            rate = { i, t -> satelliteRate(i, t) + wobble(t) },
+            driftNanosPerSecond = driftNs
+        )
+        assertEquals(GnssRawConsistency.CommonMode.COMMON_ONLY, result.commonMode.verdict)
+        assertTrue("common part ${result.commonMode.commonMps2}", result.commonMode.commonMps2 > 1.0)
     }
 
     @Test

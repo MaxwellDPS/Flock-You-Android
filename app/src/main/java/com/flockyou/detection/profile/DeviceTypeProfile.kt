@@ -590,7 +590,7 @@ object DeviceTypeProfileRegistry {
                 )
             )
         // Hacking tool profiles live in HackingToolProfiles.kt, camera glasses in WearableRecordingProfiles.kt
-        ) + hackingToolProfiles() + wearableRecordingProfiles()
+        ) + hackingToolProfiles() + wearableRecordingProfiles() + observationProfiles()
     }
 
     private fun createDefaultProfile(deviceType: DeviceType): DeviceTypeProfile {

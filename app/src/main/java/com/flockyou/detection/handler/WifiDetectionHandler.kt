@@ -313,7 +313,9 @@ class WifiDetectionHandler @Inject constructor(
         // with the user can be told from a fixed one (checkMacPrefix / VehicleWifiRules)
         val now = System.currentTimeMillis()
         if (VehicleWifiRules.isFleetRouterOui(context.bssid) || VehicleWifiRules.isEmergencyAgencySsid(context.ssid)) {
-            fleetMobility.record(context.bssid, context.latitude, context.longitude, now)
+            // At the sighting's own time: the spread only counts between sightings minutes apart
+            // (VehicleWifiRules.MOBILE_MIN_SPAN_MS), and vehicleSpreadMeters reads it at that time too
+            fleetMobility.record(context.bssid, context.latitude, context.longitude, context.timestamp)
         }
 
         // Rate limiting check
@@ -380,6 +382,10 @@ class WifiDetectionHandler @Inject constructor(
         val tablePattern = DetectionPatterns.matchSsidPattern(context.ssid)
         val useEmergency = emergency != null && (emergency.corroborated || tablePattern == null)
         val pattern = (if (useEmergency) emergency!!.toPattern() else tablePattern) ?: return null
+        // Names that other devices use too keep their score only on the maker's address (WifiNameOnlyRules)
+        val nameOnly = if (useEmergency) null else WifiNameOnlyRules.verdict(pattern, context.bssid)
+        val score = nameOnly?.threatScore ?: pattern.threatScore
+        val manufacturer = if (nameOnly != null) nameOnly.manufacturer else pattern.manufacturer
 
         Log.d(TAG, "SSID pattern match -> ${pattern.deviceType}")
 
@@ -394,13 +400,14 @@ class WifiDetectionHandler @Inject constructor(
             signalStrength = WifiRssi.signalStrength(context.rssi),
             latitude = context.latitude,
             longitude = context.longitude,
-            threatLevel = scoreToThreatLevel(pattern.threatScore),
-            threatScore = pattern.threatScore,
-            manufacturer = pattern.manufacturer,
+            threatLevel = scoreToThreatLevel(score),
+            threatScore = score,
+            manufacturer = manufacturer,
             firmwareVersion = null,
             serviceUuids = null,
             matchedPatterns = buildMatchedPatternsJson(
-                listOf(pattern.description) + (if (useEmergency) emergency!!.factors else emptyList())
+                listOf(pattern.description) + (if (useEmergency) emergency!!.factors else emptyList()) +
+                    nameOnly?.factors.orEmpty()
             )
         )
 
@@ -409,7 +416,7 @@ class WifiDetectionHandler @Inject constructor(
             nearbyApCount = nearbyApCount,
             matchedPatternDescription = pattern.description,
             detectionMethodName = DetectionMethod.SSID_PATTERN.displayName,
-            patternManufacturer = pattern.manufacturer
+            patternManufacturer = manufacturer
         )
 
         return WifiDetectionResult(

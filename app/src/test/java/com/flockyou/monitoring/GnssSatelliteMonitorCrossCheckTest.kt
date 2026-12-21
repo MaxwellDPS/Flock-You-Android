@@ -206,22 +206,54 @@ class GnssSatelliteMonitorCrossCheckTest {
     )
 
     @Test
-    fun `Doppler changes common to every satellite are a LOW finding and not a spoofing report`() {
+    fun `Doppler changes common to every satellite alone are evidence but not a stored finding`() {
         repeat(40) { t ->
             step()
             monitor.processRawEpoch(commonModeEpoch(t))
         }
 
+        // One raw check alone (an oscillator, reflections, a receiver fault can do this) is no
+        // detection of its own; it stays visible in the detector state and the spoofing evidence
         assertTrue(reports(GnssAnomalyType.SPOOFING_DETECTED).isEmpty())
-        val findings = reports(GnssAnomalyType.MEASUREMENT_INCONSISTENCY)
-        assertEquals(1, findings.size)
-        assertEquals(ThreatLevel.LOW, findings[0].severity)
-        assertTrue(findings[0].analysis!!.dopplerCommonMode)
-        assertEquals(
-            DetectionMethod.GNSS_MEASUREMENT_INCONSISTENCY,
-            monitor.anomalyToDetection(findings[0]).detectionMethod
-        )
+        assertTrue(reports(GnssAnomalyType.MEASUREMENT_INCONSISTENCY).isEmpty())
         assertEquals("COMMON_ONLY", monitor.gnssStatus.value!!.detectorState!!.rawMeasurements["Doppler common mode"])
+    }
+
+    @Test
+    fun `common Doppler together with a position disagreement is reported`() {
+        var t = 0
+        fun rawStep() {
+            step()
+            monitor.processRawEpoch(commonModeEpoch(t++))
+        }
+        repeat(4) {
+            repeat(25) { rawStep() }
+            networkFix(8_000.0)
+        }
+        repeat(10) { rawStep() }
+        // Together the two checks lift the combined spoofing score over its threshold, and the
+        // frame-by-frame findings are then listed in that report instead of stored on their own
+        // (runAnomalyDetection). The spoofing report needs about thirty seconds of the condition
+        // (GnssReportGate.SPOOFING_CONFIRMATION_COUNT), so keep it going that long.
+        repeat(20) { rawStep() }
+        networkFix(8_000.0)
+        repeat(10) { rawStep() }
+
+        val inconsistency = reports(GnssAnomalyType.MEASUREMENT_INCONSISTENCY)
+        val spoofingWithDoppler = reports(GnssAnomalyType.SPOOFING_DETECTED)
+            .filter { s -> s.contributingFactors.any { it.startsWith("Doppler changes are the same") } }
+        assertTrue(
+            "anomalies: ${monitor.anomalies.value.map { it.type }}",
+            inconsistency.isNotEmpty() || spoofingWithDoppler.isNotEmpty()
+        )
+        inconsistency.firstOrNull()?.let { finding ->
+            assertTrue(finding.analysis!!.dopplerCommonMode)
+            assertTrue(finding.contributingFactors.any { it.startsWith("Agrees with another GNSS check") })
+            assertEquals(
+                DetectionMethod.GNSS_MEASUREMENT_INCONSISTENCY,
+                monitor.anomalyToDetection(finding).detectionMethod
+            )
+        }
     }
 
     @Test

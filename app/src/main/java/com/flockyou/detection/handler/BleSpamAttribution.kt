@@ -61,13 +61,50 @@ internal object BleSpamAttribution {
         windowMs: Long
     ): Boolean {
         if (firstSeen == null || now - firstSeen <= windowMs) return false
+        return hasConsistentAdverts(events)
+    }
+
+    /**
+     * True when [events] (all from one address) look like one genuine accessory: a payload
+     * that can be compared, at most [MAX_STABLE_PAYLOAD_SIGNATURES] payload signatures and at
+     * most one name. False for an empty list.
+     */
+    fun hasConsistentAdverts(events: List<BleSpamEvent>): Boolean {
+        if (events.isEmpty()) return false
         val signatures = events.mapTo(HashSet()) { payloadSignature(it.manufacturerData) }
         // No payload to compare (e.g. Fast Pair without captured service data): consistency
-        // cannot be shown, so never exclude the address as a steady accessory.
+        // cannot be shown, so never treat the address as a consistent accessory.
         if (signatures.all { it.isEmpty() }) return false
         if (signatures.size > MAX_STABLE_PAYLOAD_SIGNATURES) return false
         val names = events.mapNotNullTo(HashSet()) { it.deviceName }
         return names.size <= 1
+    }
+
+    /**
+     * Continuous presence in the tracker following ledger that makes an address a steady device.
+     * Spam windows are 20 s; ten minutes is thirty times that.
+     */
+    const val STEADY_TRACKER_MIN_MS = 10 * 60_000L
+
+    /**
+     * [events] (all from one address) come from a tracker / finding-network device the tracker
+     * ledger has heard continuously for [STEADY_TRACKER_MIN_MS] ([inLedgerSteadily]) and
+     * advertise at most one name.
+     *
+     * Background: the user's own earbuds (Fast Pair plus Find My Device network frames, one
+     * address at a time, about five adverts a second) were stored as "ACTIVE BLE SPAM ATTACK,
+     * single source flooding" in the middle of a drive (2026-12-20). [hasConsistentAdverts]
+     * needs a payload signature that stays put, and a Fast Pair advert's leading octets can
+     * change with its battery and account-key fields.
+     *
+     * Detection-lowering, what still counts as spam: a spammer that rotates addresses (each is
+     * new, never ten minutes in the ledger), one that cycles names, and every fixed-address
+     * flood that is not also a finding-network tracker heard steadily for ten minutes before.
+     * The address itself is still detected and assessed as a tracker (following included).
+     */
+    fun isSteadyTracker(events: List<BleSpamEvent>, inLedgerSteadily: Boolean): Boolean {
+        if (!inLedgerSteadily || events.isEmpty()) return false
+        return events.mapNotNullTo(HashSet()) { it.deviceName }.size <= 1
     }
 
     /**
@@ -76,19 +113,23 @@ internal object BleSpamAttribution {
      *
      * @param firstSeenByMac start of each address's current uninterrupted presence
      * @param bondedMacs addresses of devices paired with this phone (upper-case)
+     * @param steadyTrackerMacs addresses (upper-case) the tracker following ledger has heard
+     *   continuously for [STEADY_TRACKER_MIN_MS] or longer ([isSteadyTracker])
      */
     fun spamCandidates(
         events: List<BleSpamEvent>,
         firstSeenByMac: Map<String, Long>,
         now: Long,
         windowMs: Long,
-        bondedMacs: Set<String> = emptySet()
+        bondedMacs: Set<String> = emptySet(),
+        steadyTrackerMacs: Set<String> = emptySet()
     ): List<BleSpamEvent> {
         if (events.isEmpty()) return events
         val excluded = events.groupBy { it.macAddress }
             .filter { (mac, macEvents) ->
                 mac.uppercase() in bondedMacs ||
-                    isSteadyAccessory(macEvents, firstSeenByMac[mac], now, windowMs)
+                    isSteadyAccessory(macEvents, firstSeenByMac[mac], now, windowMs) ||
+                    isSteadyTracker(macEvents, mac.uppercase() in steadyTrackerMacs)
             }
             .keys
         return if (excluded.isEmpty()) events else events.filter { it.macAddress !in excluded }

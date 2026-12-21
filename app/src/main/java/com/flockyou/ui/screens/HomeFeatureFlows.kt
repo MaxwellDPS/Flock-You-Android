@@ -4,6 +4,7 @@ import com.flockyou.ai.EnrichmentStatus
 import com.flockyou.data.model.Detection
 import com.flockyou.data.model.DetectionProtocol
 import com.flockyou.data.model.ThreatLevel
+import com.flockyou.data.model.attentionTime
 import com.flockyou.scanner.flipper.FlipperConnectionState
 import com.flockyou.service.ScanningServiceIpc
 import com.flockyou.service.ServiceFlags
@@ -156,7 +157,9 @@ fun buildHomeUiState(
                 detection = d
             )
         },
-        needsAttentionTotal = attention.size,
+        // Counted in groups (attentionGroupCount): one burst or one network name is one item.
+        // The list still holds every row.
+        needsAttentionTotal = attentionGroupCount(attention),
         // Without quieted trackers, like every list: a brand the user switched to quiet must not
         // fill "today" with the trackers of passers-by
         countsToday = severityCountsSince(state.detectionsWithoutQuietedTrackers(showHidden = false), startOfLocalDay(now, zone)),
@@ -186,7 +189,13 @@ fun buildHomeUiState(
 /**
  * Every detection that needs the user's attention, worst first (severity desc, then last seen
  * desc, then id): severity MEDIUM or above, no user verdict, not hidden as a false positive
- * under the effective FP filter, not a quieted tracker, and seen within the last 24 h. Pure.
+ * under the effective FP filter, not a quieted tracker, and ASSESSED within the last 24 h
+ * ([attentionTime]: inserted, escalated, or its behavioural method fired again). Pure.
+ *
+ * Why not "seen within 24 h": levels never go down, so a row raised days ago (e.g. home routers
+ * reported as following after a location jump) came back as new each time the phone merely
+ * passed the device again. A device that is still doing what raised it fires its method again
+ * and is assessed again, so it does come back.
  *
  * Quieted trackers (QuietTrackerPolicy) are left out whatever the "Show" switch of the history
  * list says: the user said those do not need attention, and "Show" only opens that one list.
@@ -202,7 +211,7 @@ internal fun needsAttentionDetections(state: MainUiState, now: Long): List<Detec
             d.threatLevel.severity >= ThreatLevel.MEDIUM.severity &&
                 !EnrichmentStatus.hasUserVerdict(d.fpCategory) &&
                 !(hideFp && d.isHiddenAsFalsePositive(state.fpFilterThreshold)) &&
-                d.lastSeenAt() >= cutoff
+                d.attentionTime() >= cutoff
         }
         .sortedWith(
             compareByDescending<Detection> { it.threatLevel.severity }
@@ -210,6 +219,49 @@ internal fun needsAttentionDetections(state: MainUiState, now: Long): List<Detec
                 .thenBy { it.id }
         )
 }
+
+/** Rows of one method first assessed within this window form a burst ([attentionGroupKeys]). */
+internal const val ATTENTION_BURST_WINDOW_MS = 2 * 60 * 1000L
+
+/** Rows of one method in one window needed to count as one burst. */
+internal const val ATTENTION_BURST_MIN_ROWS = 5
+
+/**
+ * Group key of every row of [attention] (by id), for counting "Needs attention" in items rather
+ * than rows. Pure. Nothing is hidden: the list keeps every row; only the count is grouped.
+ *  - A Bluetooth tracker (or any TRACKER_FOLLOWING row) is always its own item: each one is a
+ *    device that may be on the user, and several at once must read as several.
+ *  - WiFi rows with a network name: one item per (method, name), e.g. 30 access points of one
+ *    hotspot network reported at once.
+ *  - Other rows: [ATTENTION_BURST_MIN_ROWS] or more of one method assessed in the same
+ *    [ATTENTION_BURST_WINDOW_MS] window are one item (a location jump, a scan of a crowded
+ *    place); fewer stay single items.
+ */
+internal fun attentionGroupKeys(attention: List<Detection>): Map<String, String> {
+    val keys = HashMap<String, String>()
+    val rest = mutableListOf<Detection>()
+    for (d in attention) {
+        val tracker = d.detectionMethod == com.flockyou.data.model.DetectionMethod.TRACKER_FOLLOWING ||
+            (d.protocol == DetectionProtocol.BLUETOOTH_LE &&
+                d.deviceType in com.flockyou.data.repository.OwnDeviceMatcher.trackerDeviceTypes)
+        val ssid = d.ssid?.trim()?.takeIf { it.isNotEmpty() }
+        when {
+            tracker -> keys[d.id] = "row|${d.id}"
+            d.protocol == DetectionProtocol.WIFI && ssid != null -> keys[d.id] = "ssid|${d.detectionMethod.name}|$ssid"
+            else -> rest += d
+        }
+    }
+    rest.groupBy { it.detectionMethod to it.attentionTime() / ATTENTION_BURST_WINDOW_MS }
+        .forEach { (bucket, rows) ->
+            val burst = rows.size >= ATTENTION_BURST_MIN_ROWS
+            rows.forEach { d -> keys[d.id] = if (burst) "burst|${bucket.first.name}|${bucket.second}" else "row|${d.id}" }
+        }
+    return keys
+}
+
+/** Number of items in [attention] ([attentionGroupKeys]). Pure. */
+internal fun attentionGroupCount(attention: List<Detection>): Int =
+    attentionGroupKeys(attention).values.toSet().size
 
 /** Worst level (by severity) and count per protocol. Pure. */
 internal fun worstByProtocol(detections: List<Detection>): Map<DetectionProtocol, ProtocolAttention> =

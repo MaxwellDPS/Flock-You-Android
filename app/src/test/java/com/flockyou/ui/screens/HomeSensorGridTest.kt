@@ -147,7 +147,9 @@ class HomeSensorGridTest {
         assertEquals("1 anomaly", tiles(active.copy(rfAnomalyCount = 1)).tile("rf").stateText)
         val ready = active.copy(flipperConnectionState = FlipperConnectionState.READY)
         assertEquals("Clear", tiles(ready).tile("rf").stateText)
-        assertEquals("RF (Flipper)", tiles(active).tile("rf").name)
+        assertEquals("RF (Flipper)", tiles(ready).tile("rf").name)
+        // No Flipper connected: the RF findings are the phone's own WiFi-scan analysis
+        assertEquals("RF", tiles(active.copy(flipperConnectionState = FlipperConnectionState.DISCONNECTED)).tile("rf").name)
         assertEquals("RF", tiles(active, features = none).tile("rf").name)
     }
 

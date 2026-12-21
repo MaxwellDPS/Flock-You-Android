@@ -131,7 +131,7 @@ object VendorBleSignatures {
             companyIds = setOf(COMPANY_VUZIX)
         ),
         VendorBleSignature(
-            id = "meta_device",
+            id = META_DEVICE_ID,
             deviceType = DeviceType.SMART_GLASSES,
             manufacturer = "Meta Platforms",
             threatScore = 45,
@@ -184,6 +184,16 @@ object VendorBleSignatures {
     )
 
     /** First signature carried by the advertisement, or null. */
+    /** Id of the generic Meta signature (glasses, or a Quest headset / controller). */
+    const val META_DEVICE_ID = "meta_device"
+
+    /** Meta Quest headsets advertise their model as the name ("Quest 3", "Quest 3S", "Meta Quest Pro"). */
+    private val META_QUEST_NAME = Regex("(?i)^(meta |oculus )?quest( .*)?$")
+
+    /** True when [deviceName] is a Meta Quest headset name. */
+    fun isMetaQuestName(deviceName: String?): Boolean =
+        deviceName != null && META_QUEST_NAME.matches(deviceName.trim())
+
     fun match(serviceUuids: List<UUID>, manufacturerData: Map<Int, String>): VendorBleSignature? {
         if (serviceUuids.isEmpty() && manufacturerData.isEmpty()) return null
         return entries.firstOrNull { it.matches(serviceUuids, manufacturerData) }

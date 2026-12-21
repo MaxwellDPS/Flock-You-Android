@@ -287,15 +287,17 @@ class CellularDetectionHandler @Inject constructor(
         // Stored score must sort with its threat level
         val threatScore = alignScoreWithThreatLevel(context.imsiCatcherScore, threatLevel)
 
-        // Build matched patterns string from contributing factors
-        val matchedPatterns = context.contributingFactors.joinToString(", ")
+        // Contributing factors as a JSON list (a factor may contain a comma)
+        val matchedPatterns = com.flockyou.data.model.MatchedPatterns.toJson(context.contributingFactors)
 
         return Detection(
             id = UUID.randomUUID().toString(),
             timestamp = context.timestamp,
             protocol = DetectionProtocol.CELLULAR,
             detectionMethod = method,
-            deviceType = DeviceType.STINGRAY_IMSI,
+            // A cell change / switching / neighbourhood finding below HIGH is an observation
+            // (CELLULAR_ANOMALY); at HIGH and for attack-evidence methods it is STINGRAY_IMSI
+            deviceType = com.flockyou.detection.ObservationDeviceTypes.cellularType(method, threatLevel),
             deviceName = deviceName,
             macAddress = null,
             ssid = null,

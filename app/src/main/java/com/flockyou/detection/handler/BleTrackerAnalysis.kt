@@ -109,11 +109,14 @@ internal fun BleDetectionHandler.createFindMyDetection(
         FindMyFrame.DeviceClass.AIRTAG -> "Apple AirTag (Find My advertisement)"
         FindMyFrame.DeviceClass.AIRPODS -> "AirPods broadcasting to the Find My network"
         FindMyFrame.DeviceClass.FIND_MY_ACCESSORY -> "Find My network accessory (a third-party tag or an AirTag)"
+        // Not "offline": an Apple device sends Find My frames with and without a network
+        // connection (TrackerRows.appleDeviceFrameLine says which one this frame is)
         FindMyFrame.DeviceClass.APPLE_DEVICE ->
-            "Apple device broadcasting to the Find My network (an iPhone / iPad / Mac / Watch that is offline)"
+            "Apple device broadcasting to the Find My network (an iPhone / iPad / Mac / Watch with Find My on)"
     }
     val extra = listOfNotNull(frame.battery?.let { "Battery: ${it.label}" }) + standard?.patterns.orEmpty()
     val ownerState = mergeOwnerState(frame.ownerState, standard?.ownerState)
+    val appleDevice = deviceClass == FindMyFrame.DeviceClass.APPLE_DEVICE
     return createTrackerDetection(
         context = context,
         deviceType = if (isAirTag) DeviceType.AIRTAG else DeviceType.APPLE_FIND_MY_DEVICE,
@@ -123,7 +126,13 @@ internal fun BleDetectionHandler.createFindMyDetection(
         threatScore = (if (isAirTag) 60 else 55) + separatedBonus(ownerState),
         ownerState = ownerState,
         displayName = deviceClass?.label,
-        extraPatterns = extra
+        extraPatterns = extra,
+        // Class 0: the frame length says online / offline, not near owner / separated. The
+        // score above (and the suspicion term) still count the long frame as before.
+        ownerStateLine = if (appleDevice) TrackerRows.appleDeviceFrameLine(frame.ownerState) else null,
+        // A separated state for "store at once" only when a tag (or a standard frame) says so
+        separatedTag = ownerState == TrackerOwnerState.SEPARATED &&
+            (!appleDevice || standard?.ownerState == TrackerOwnerState.SEPARATED)
     )
 }
 
@@ -173,13 +182,20 @@ internal fun BleDetectionHandler.createTrackerDetection(
     /** Row name when the advert carries no name of its own; default is the device type's. */
     displayName: String? = null,
     /** Further "Label: value" pattern lines read from the frame (no commas). */
-    extraPatterns: List<String> = emptyList()
+    extraPatterns: List<String> = emptyList(),
+    /** Replaces the "Owner state: ..." line (Apple device class 0, TrackerRows.appleDeviceFrameLine). */
+    ownerStateLine: String? = null,
+    /** The frame says this is a tag away from its owner: never held back (TrackerRows). */
+    separatedTag: Boolean = ownerState == TrackerOwnerState.SEPARATED
 ): BleDetectionResult {
-    // Record sighting for tracking analysis
+    // Record sighting for tracking analysis (every sighting, also one whose row is held back)
     recordTrackerSighting(context, deviceType)
 
     // Perform comprehensive tracker analysis
-    val analysis = analyzeTracker(context, deviceType, ownerState)
+    val analysis = analyzeTracker(context, deviceType, ownerState, ownerStateLine)
+
+    // Nothing known yet, held at LOW instead of the make's MEDIUM base (TrackerRows.UNASSESSED_SCORE)
+    val unassessed = lowerWhenPassingBy && TrackerRows.isUnassessed(analysis)
 
     // Adjust threat score based on stalking analysis
     val adjustedThreatScore = when {
@@ -187,8 +203,10 @@ internal fun BleDetectionHandler.createTrackerDetection(
         analysis.suspicionScore >= 60 -> maxOf(threatScore, 75)  // High - suspicious
         analysis.suspicionScore >= 40 -> maxOf(threatScore, 60)  // Medium - investigate
         analysis.isPassingBy && lowerWhenPassingBy -> minOf(threatScore, 30) // Reduce for passing traffic
+        unassessed -> minOf(threatScore, TrackerRows.UNASSESSED_SCORE)
         else -> threatScore
     }
+    val unassessedHeld = unassessed && adjustedThreatScore < threatScore
 
     // Build display name - NEVER null
     val rowName = context.deviceName?.takeIf { it.isNotBlank() } ?: displayName ?: context.getDisplayName(deviceType)
@@ -196,17 +214,22 @@ internal fun BleDetectionHandler.createTrackerDetection(
     Log.d(TAG, "Tracker detected: $deviceType " +
             "(suspicion: ${analysis.suspicionScore}, threat: $adjustedThreatScore)")
 
-    // Build comprehensive matched patterns including analysis
+    // Build comprehensive matched patterns including analysis. The analysis already states the
+    // place count ("Detected at N distinct locations") and the possession verdict ("Signal stays
+    // strong ... may be in your possession"); the "FOLLOWING: ..." and "PROXIMITY: ..." lines
+    // that repeated them are gone (the method TRACKER_FOLLOWING says "following").
     val patterns = mutableListOf(description)
     patterns.addAll(extraPatterns)
-    patterns.addAll(analysis.suspicionReasons)
-    if (analysis.isFollowingUser) {
-        patterns.add("FOLLOWING: Detected at ${analysis.distinctLocationsCount} distinct locations")
-    }
-    if (analysis.isPossessionSignal) {
-        patterns.add("PROXIMITY: Signal has stayed strong over ${analysis.rssiSampleCount} readings - " +
-            "the tracker may be on your person or in your bag")
-    }
+    patterns.addAll(analysis.suspicionReasons.map { line ->
+        if (unassessedHeld && line.startsWith(PRESENT_FOR_PREFIX)) line + TrackerRows.UNASSESSED_NOTE else line
+    })
+
+    // Row identity: one row per device across address rotations (TrackerDeviceKey), and
+    // whether this sighting is stored yet (TrackerRows). Null while the trackers history is off.
+    val identity = if (trackerHistoryEnabled) trackerLedger.rowIdentity(context.macAddress, trackerClock()) else null
+    val level = scoreToThreatLevel(adjustedThreatScore)
+    val held = TrackerRows.holdsForHandover(identity, level) || (lowerWhenPassingBy && identity != null &&
+        TrackerRows.holdsSingleWeakSighting(trackerLedger.summary(context.macAddress)?.sightings, level, separatedTag))
 
     val detection = Detection(
         protocol = DetectionProtocol.BLUETOOTH_LE,
@@ -218,16 +241,20 @@ internal fun BleDetectionHandler.createTrackerDetection(
         signalStrength = rssiToSignalStrength(context.rssi),
         latitude = context.latitude,
         longitude = context.longitude,
-        threatLevel = scoreToThreatLevel(adjustedThreatScore),
+        threatLevel = level,
         threatScore = adjustedThreatScore,
         manufacturer = manufacturer,
         serviceUuids = context.serviceUuids.joinToString(",") { it.toString() },
         matchedPatterns = buildMatchedPatternsJson(patterns),
-        rawData = formatRawBleData(context)
+        rawData = formatRawBleData(context),
+        deviceKey = identity?.deviceKey
     )
 
-    return BleDetectionResult(detection)
+    return BleDetectionResult(detection, held = held)
 }
+
+/** Start of the presence line of [analyzeTracker]; one per analysis, so a newer one replaces it. */
+internal const val PRESENT_FOR_PREFIX = "Present for "
 
 /**
  * Record a tracker sighting in the shared [com.flockyou.detection.framework.TrackerFollowingLedger].
@@ -522,7 +549,9 @@ internal object PassedTwice {
 internal fun BleDetectionHandler.analyzeTracker(
     context: BleDetectionContext,
     deviceType: DeviceType,
-    ownerState: TrackerOwnerState = TrackerOwnerState.UNKNOWN
+    ownerState: TrackerOwnerState = TrackerOwnerState.UNKNOWN,
+    /** Replaces the "Owner state: ..." line (Apple device class 0); the score is not affected. */
+    ownerStateLine: String? = null
 ): TrackerAnalysis {
     val now = trackerClock()
 
@@ -568,6 +597,10 @@ internal fun BleDetectionHandler.analyzeTracker(
     if (following) {
         suspicionScore += if (weakFollowing) 20 else 40
         suspicionReasons.add("Detected at $distinctLocations distinct locations")
+        // Hours next to the still phone, then along on a trip: most often the user's own device
+        // (text only, nothing lowered: TrackerRows.satWithPhoneThenTravelledLine)
+        summary?.let { TrackerRows.satWithPhoneThenTravelledLine(it.sightings, it.places) }
+            ?.let { suspicionReasons.add(it) }
         if (weakFollowing) {
             suspicionReasons.add(
                 "Only two faint sightings so far (weaker than ${BleTrackerSignal.WEAK_SIGHTING_RSSI} dBm) - held at medium until it is heard again"
@@ -593,15 +626,21 @@ internal fun BleDetectionHandler.analyzeTracker(
     }
     if (durationMinutes >= SUSPICIOUS_DURATION_MINUTES) {
         suspicionScore += if (phoneStill) 10 else 25
-        suspicionReasons.add("Present for ${durationMinutes} minutes$motionNote")
+        suspicionReasons.add("$PRESENT_FOR_PREFIX${durationMinutes} minutes$motionNote")
     } else if (durationMinutes >= 15) {
         suspicionScore += 10
-        suspicionReasons.add("Present for ${durationMinutes} minutes$motionNote")
+        suspicionReasons.add("$PRESENT_FOR_PREFIX${durationMinutes} minutes$motionNote")
+    } else {
+        // Always one presence line, so the stored one is replaced by the newest assessment
+        // (MatchedPatterns.merge keys lines by kind) and never outlives what it described
+        suspicionReasons.add(
+            PRESENT_FOR_PREFIX + if (durationMinutes < 1) "under a minute" else "$durationMinutes minutes"
+        )
     }
 
     // What the tracker's own frame says about its owner
     if (ownerState == TrackerOwnerState.SEPARATED) suspicionScore += 10
-    ownerState.label?.let { suspicionReasons.add("Owner state: $it") }
+    (ownerStateLine ?: ownerState.label?.let { "Owner state: $it" })?.let { suspicionReasons.add(it) }
 
     // Proximity-based scoring
     if (isPossessionSignal) {
@@ -612,7 +651,9 @@ internal fun BleDetectionHandler.analyzeTracker(
         )
     } else if (avgRssi > -60) {
         suspicionScore += 15
-        suspicionReasons.add("Strong signal indicating close proximity")
+        // Not next to "passing traffic" below: strong but swinging by more than 8 dB is one
+        // verdict, the passing one (the score term is kept and reduced with the rest)
+        if (!isPassingBy) suspicionReasons.add("Strong signal indicating close proximity")
     }
 
     // Reduce score if likely passing by

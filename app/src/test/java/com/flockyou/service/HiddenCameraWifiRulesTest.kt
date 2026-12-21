@@ -145,4 +145,37 @@ class HiddenCameraWifiRulesTest {
             assertTrue(name, HiddenCameraWifiRules.isCameraSsid(name))
         }
     }
+
+    // ==================== Drive audit 2026-12-20 ====================
+
+    @Test
+    fun `setup names on ISP gateway and Google addresses are not reported`() {
+        // Commscope 1C:93:7C, Vantiva 88:9E:68, Google 3C:28:6D (assets/oui.csv); LA derivation too
+        for (mac in listOf("1C:93:7C:00:11:22", "88:9E:68:00:11:22", "3C:28:6D:00:11:22", "8A:9E:68:00:11:22")) {
+            assertNull(mac, HiddenCameraWifiRules.verdict("SETUP-1A2B", mac))
+            assertNull(mac, HiddenCameraWifiRules.verdict("setup1A2B", mac))
+        }
+        // Elsewhere still recorded at LOW
+        val other = HiddenCameraWifiRules.verdict("SETUP-1A2B", otherMac)!!
+        assertTrue(other.genericNameOnly)
+        // A camera name on a gateway address is still a camera
+        assertNotNull(HiddenCameraWifiRules.verdict("spycam_01", "1C:93:7C:00:11:22"))
+    }
+
+    @Test
+    fun `robot vacuums of camera brands are not cameras`() {
+        assertNull(HiddenCameraWifiRules.verdict("eufy RoboVac-1a2b", otherMac))
+        assertNull(HiddenCameraWifiRules.verdict("eufy Clean L60", otherMac))
+        assertNotNull(HiddenCameraWifiRules.verdict("eufy-cam-1a2b", otherMac))
+    }
+
+    @Test
+    fun `home camera systems are typed by brand`() {
+        val arlo = HiddenCameraWifiRules.verdict("ARLO_VMB_1234", otherMac)!!
+        assertTrue(arlo.homeCameraBrand)
+        assertEquals(com.flockyou.data.model.DeviceType.ARLO_CAMERA, HiddenCameraWifiRules.homeCameraType("ARLO_VMB_1234"))
+        assertEquals(com.flockyou.data.model.DeviceType.BLINK_CAMERA, HiddenCameraWifiRules.homeCameraType("Blink-1a2b"))
+        assertFalse(HiddenCameraWifiRules.verdict("spycam_01", otherMac)!!.homeCameraBrand)
+        assertNull(HiddenCameraWifiRules.homeCameraType("spycam_01"))
+    }
 }

@@ -120,6 +120,18 @@ class BleSpamAttributionTest {
     }
 
     @Test
+    fun `consistent adverts are judged without regard to age`() {
+        val earbuds = (0 until 30).map { event("AA:AA:AA:AA:AA:AA", ageMs = it * 200L, name = "AirPods") }
+        assertTrue(BleSpamAttribution.hasConsistentAdverts(earbuds))
+        val cycling = (0 until 30).map { event("CC:CC:CC:CC:CC:CC", payload = "071901%02X20".format(it)) }
+        assertFalse(BleSpamAttribution.hasConsistentAdverts(cycling))
+        val names = (0 until 5).map { event("CC:CC:CC:CC:CC:CC", name = "Device $it") }
+        assertFalse(BleSpamAttribution.hasConsistentAdverts(names))
+        assertFalse(BleSpamAttribution.hasConsistentAdverts(listOf(event("DD:DD:DD:DD:DD:DD", payload = ""))))
+        assertFalse(BleSpamAttribution.hasConsistentAdverts(emptyList()))
+    }
+
+    @Test
     fun `unknown first-seen time never excludes a source`() {
         val events = (0 until 5).map { event("EE:EE:EE:EE:EE:EE") }
         assertEquals(5, BleSpamAttribution.spamCandidates(events, emptyMap(), now, windowMs).size)

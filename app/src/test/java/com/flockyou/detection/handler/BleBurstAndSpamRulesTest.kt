@@ -189,10 +189,43 @@ class BleBurstAndSpamRulesTest {
         val few = handler.analyzeBleSpam(events(35, addresses = 5), "Apple")
         assertEquals(40, few.threatScore)
         assertFalse(few.isLikelySpam)
-        // Twelve accessories heard three times each: many addresses, none of them single shot
+        // Twelve accessories heard three times each: many addresses, none of them single shot,
+        // so only the smaller "multiple addresses" bonus
         val steady = handler.analyzeBleSpam(events(36, addresses = 12), "Apple")
-        assertEquals(60, steady.threatScore)
+        assertEquals(50, steady.threatScore)
         assertFalse(steady.isLikelySpam)
+    }
+
+    @Test
+    fun `one consistent accessory at an ordinary rate is not spam`() {
+        // Field case: one address, one model payload, about 4.5 adverts a second
+        val analysis = handler.analyzeBleSpam(events(90, addresses = 1), "Fast Pair")
+        assertEquals(55, analysis.threatScore)
+        assertFalse(analysis.isLikelySpam)
+        assertTrue(analysis.suspicionReasons.none { it.contains("Single source flooding") })
+    }
+
+    @Test
+    fun `one address cycling model payloads is still spam`() {
+        val cycling = events(90, addresses = 1).mapIndexed { i, e -> e.copy(manufacturerData = "071901%02X20".format(i % 40)) }
+        val analysis = handler.analyzeBleSpam(cycling, "Apple")
+        assertEquals(75, analysis.threatScore)
+        assertTrue(analysis.isLikelySpam)
+        // No payload to compare: consistency cannot be shown, so it is still counted
+        val blank = events(90, addresses = 1).map { it.copy(manufacturerData = "") }
+        assertTrue(handler.analyzeBleSpam(blank, "Fast Pair").isLikelySpam)
+    }
+
+    @Test
+    fun `many repeating devices at an ordinary rate are not spam`() {
+        // Field case: 30 addresses, about 7 adverts a second, every address heard repeatedly
+        val dense = handler.analyzeBleSpam(events(140, addresses = 30), "Fast Pair")
+        assertEquals(65, dense.threatScore)
+        assertFalse(dense.isLikelySpam)
+        // At a very high rate a dense window still counts
+        val fast = handler.analyzeBleSpam(events(200, addresses = 30), "Fast Pair")
+        assertEquals(75, fast.threatScore)
+        assertTrue(fast.isLikelySpam)
     }
 
     @Test
@@ -202,6 +235,49 @@ class BleBurstAndSpamRulesTest {
         val rotating = handler.analyzeBleSpam(events(200, addresses = 200), "Apple")
         assertTrue(rotating.isLikelySpam)
         assertEquals(100, rotating.threatScore)
+    }
+
+    private fun context(
+        manufacturerData: Map<Int, String> = emptyMap(),
+        fastPair: String? = null,
+        serviceData: Map<Int, String> = emptyMap()
+    ) = BleDetectionContext(
+        macAddress = "5B:00:00:00:00:01",
+        deviceName = null,
+        rssi = -70,
+        serviceUuids = emptyList(),
+        manufacturerData = manufacturerData,
+        advertisingRate = 3f,
+        fastPairServiceData = fastPair,
+        serviceData16 = serviceData
+    )
+
+    @Test
+    fun `only Fast Pair service data counts towards Fast Pair spam`() {
+        // Google company ID 0x00E0 (Chromecast, Nest, phones) raises no Fast Pair notification
+        handler.trackForBleSpam(context(manufacturerData = mapOf(0x00E0 to "0102030405")))
+        assertTrue(handler.fastPairAdvertisements["aggregate"].isNullOrEmpty())
+        handler.trackForBleSpam(context(fastPair = "00A1B2C3"))
+        assertEquals(1, handler.fastPairAdvertisements["aggregate"]!!.size)
+    }
+
+    @Test
+    fun `an attributed spam row carries none of the trigger packet's data`() {
+        val trigger = context(
+            manufacturerData = mapOf(0x004C to "1005031C6A"),
+            fastPair = "00A1B2C3",
+            serviceData = mapOf(0xFE9F to "0000000000")
+        )
+        val spam = events(35, addresses = 35)
+        val result = handler.createBleSpamDetection(
+            context = trigger,
+            spamType = BleSpamType.FAST_PAIR,
+            analysis = handler.analyzeBleSpam(spam, "Fast Pair"),
+            attribution = BleSpamAttribution.attribute(spam)
+        )
+        val raw = result.detection.rawData!!
+        assertFalse(raw, raw.contains("FE9F"))
+        assertFalse(raw, raw.contains("0x004C"))
     }
 
     @Test

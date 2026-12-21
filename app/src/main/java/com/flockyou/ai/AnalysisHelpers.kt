@@ -470,6 +470,8 @@ internal fun getCacheExpiryForDevice(deviceType: DeviceType): Long {
         // Unknown or suspicious device types get shorter expiry
         deviceType == DeviceType.UNKNOWN_SURVEILLANCE -> CACHE_EXPIRY_UNKNOWN_MS
         deviceType == DeviceType.STINGRAY_IMSI -> CACHE_EXPIRY_UNKNOWN_MS
+        deviceType == DeviceType.CELLULAR_ANOMALY -> CACHE_EXPIRY_UNKNOWN_MS
+        deviceType == DeviceType.GNSS_ANOMALY -> CACHE_EXPIRY_UNKNOWN_MS
         deviceType == DeviceType.SURVEILLANCE_VAN -> CACHE_EXPIRY_UNKNOWN_MS
         deviceType == DeviceType.HIDDEN_CAMERA -> CACHE_EXPIRY_UNKNOWN_MS
         deviceType == DeviceType.ROGUE_AP -> CACHE_EXPIRY_UNKNOWN_MS

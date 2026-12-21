@@ -1164,7 +1164,11 @@ class GnssSatelliteMonitor(
         }
 
         return Detection(
-            deviceType = deviceTypeFor(anomaly.type),
+            // Multipath / signal loss / inconsistent measurements below HIGH are observations
+            // (GNSS_ANOMALY); at HIGH and for spoofing, jamming, position jump the attacker type
+            deviceType = com.flockyou.detection.ObservationDeviceTypes.gnssType(
+                detectionMethod, anomaly.severity, deviceTypeFor(anomaly.type)
+            ),
             protocol = DetectionProtocol.GNSS,
             detectionMethod = detectionMethod,
             deviceName = "${anomaly.type.emoji} ${anomaly.type.displayName}",
@@ -1177,7 +1181,7 @@ class GnssSatelliteMonitor(
             threatLevel = anomaly.severity,
             threatScore = threatScore,
             manufacturer = anomaly.affectedConstellations.joinToString(", ") { it.displayName },
-            matchedPatterns = anomaly.contributingFactors.joinToString(", ")
+            matchedPatterns = com.flockyou.data.model.MatchedPatterns.toJson(anomaly.contributingFactors)
         )
     }
 

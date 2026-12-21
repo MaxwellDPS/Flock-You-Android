@@ -279,6 +279,135 @@ class WifiFollowingScorerTest {
         assertEquals(5560.0, analysis.maxSeparationMeters, 60.0)
         assertTrue(analysis.riskIndicators.isNotEmpty())
     }
+
+    // ==================== Position evidence (drive audit 2026-12-20) ====================
+
+    private val t0 = 1_800_000_000_000L
+    private val minute = 60_000L
+    private val day = 24 * 60 * minute
+
+    private fun at(
+        time: Long, lat: Double, lon: Double = -75.0, accuracy: Float? = null,
+        support: Int = 1, unknown: Boolean = false, rssi: Int = -60
+    ) = NetworkSighting(
+        timestamp = time, latitude = lat, longitude = lon, rssi = rssi,
+        userLatitude = lat, userLongitude = lon,
+        accuracyM = accuracy, supportCount = support, accuracyUnknown = unknown
+    )
+
+    @Test
+    fun `home router with one bad far place is not following`() {
+        // Synthetic: the router's remembered home place (heard 40 times), one place 30 km off
+        // from a fix of unknown accuracy heard once, and today's sightings at home
+        val sightings = listOf(
+            at(t0 - day, 40.0, support = 40, unknown = true),
+            at(t0 - day + 2 * 60 * minute, 40.27, support = 1, unknown = true)
+        ) + (0 until 20).map { at(t0 + it * 30_000L, 40.0 + (it % 3) * 0.0001) }
+
+        val analysis = WifiFollowingScorer.analyze(sightings, trackingDurationMs)
+        assertEquals(1, analysis.distinctLocations)
+        assertFalse(analysis.reappearedElsewhere)
+        assertFalse(WifiFollowingScorer.shouldReport(analysis, minDistance))
+    }
+
+    @Test
+    fun `home router with one inaccurate near place is not following`() {
+        // A 1.5 km-accuracy fix 770 m away: the certain separation is zero
+        val sightings = listOf(
+            at(t0 - day, 40.0, accuracy = 10f, support = 30),
+            at(t0 - day + 3 * 60 * minute, 40.007, accuracy = 1500f)
+        ) + (0 until 10).map { at(t0 + it * 30_000L, 40.0) }
+        assertFalse(WifiFollowingScorer.reappearedElsewhere(sightings))
+        val analysis = WifiFollowingScorer.analyze(sightings, trackingDurationMs)
+        assertTrue(analysis.maxSeparationMeters < 200.0)
+        assertFalse(WifiFollowingScorer.shouldReport(analysis, minDistance))
+    }
+
+    @Test
+    fun `a follower heard several times at each of four places is still following`() {
+        // Episodes at irregular times, 3 km apart, three sightings a minute apart at each;
+        // accuracy unknown everywhere (as after a restart): repetition makes each place count
+        val starts = listOf(0L, 40 * minute, 180 * minute, 200 * minute)
+        val sightings = starts.flatMapIndexed { i, start ->
+            (0 until 3).map { k -> at(t0 + start + k * minute, 40.0 + i * 0.027 + k * 0.0002, unknown = true) }
+        }
+        val analysis = WifiFollowingScorer.analyze(sightings, trackingDurationMs)
+        assertEquals(4, analysis.distinctLocations)
+        assertTrue(analysis.reappearedElsewhere)
+        assertTrue(WifiFollowingScorer.shouldReport(analysis, minDistance))
+    }
+
+    @Test
+    fun `a single accurate fix counts as a place, a single unknown one does not`() {
+        val accurate = at(t0, 40.0, accuracy = 8f)
+        val unknown = at(t0, 40.0, unknown = true)
+        val poor = at(t0, 40.0, accuracy = 300f)
+        assertTrue(WifiFollowingScorer.isTrustedPlace(accurate, listOf(accurate)))
+        assertFalse(WifiFollowingScorer.isTrustedPlace(unknown, listOf(unknown)))
+        assertFalse(WifiFollowingScorer.isTrustedPlace(poor, listOf(poor)))
+        // Heard again nearby at another time: trusted
+        val again = at(t0 + minute, 40.0005, accuracy = 300f)
+        assertTrue(WifiFollowingScorer.isTrustedPlace(poor, listOf(poor, again)))
+    }
+
+    @Test
+    fun `a roadside access point passed at the same spot on two days is not a reappearance`() {
+        val sightings = listOf(
+            at(t0, 40.0, accuracy = 5f), at(t0 + 20_000L, 40.0015, accuracy = 5f),
+            at(t0 + day, 40.0008, accuracy = 5f), at(t0 + day + 20_000L, 40.002, accuracy = 5f)
+        )
+        assertFalse(WifiFollowingScorer.reappearedElsewhere(sightings))
+        assertFalse(WifiFollowingScorer.cameBackAfterParting(sightings))
+    }
+
+    @Test
+    fun `turning up again at a new place still counts`() {
+        val sightings = listOf(
+            at(t0, 40.0, accuracy = 5f), at(t0 + minute, 40.0002, accuracy = 5f),
+            at(t0 + 60 * minute, 40.02, accuracy = 5f), at(t0 + 61 * minute, 40.0202, accuracy = 5f)
+        )
+        assertTrue(WifiFollowingScorer.reappearedElsewhere(sightings))
+        assertTrue(WifiFollowingScorer.cameBackAfterParting(sightings))
+    }
+
+    @Test
+    fun `stale fix drift counts only while moving and only for a fix the phone would have renewed`() {
+        assertEquals(600f, WifiFollowingScorer.staleDriftMeters(20_000L, 30.0), 0.01f)
+        assertEquals(0f, WifiFollowingScorer.staleDriftMeters(20_000L, 1.0), 0f)
+        assertEquals(0f, WifiFollowingScorer.staleDriftMeters(null, 30.0), 0f)
+        // Older than the renewal horizon: the phone had stopped (no new fix while standing)
+        assertEquals(0f, WifiFollowingScorer.staleDriftMeters(5 * minute, 30.0), 0f)
+        assertFalse(WifiFollowingScorer.mayRememberPlace(600f))
+        assertTrue(WifiFollowingScorer.mayRememberPlace(100f))
+    }
+
+    /** On a freeway at about 108 km/h in a straight line, one sighting every 15 s. */
+    private fun freeway(start: Long, minutes: Int, fromLat: Double = 40.0): List<NetworkSighting> =
+        (0..minutes * 4).map { i -> at(start + i * 15_000L, fromLat + i * 0.00405, accuracy = 5f, rssi = -70) }
+
+    @Test
+    fun `fast road co-traveller is capped below an hour and not after`() {
+        assertTrue(WifiFollowingScorer.fastRoadCapApplies(freeway(t0, 40)))
+        assertFalse(WifiFollowingScorer.fastRoadCapApplies(freeway(t0, 61)))
+    }
+
+    @Test
+    fun `staying through a stop of the user lifts the fast road cap`() {
+        val before = freeway(t0, 15)
+        val stopLat = before.last().latitude
+        val stopStart = before.last().timestamp
+        val stop = (1..48).map { i -> at(stopStart + i * 15_000L, stopLat, accuracy = 5f) } // 12 minutes
+        val after = freeway(stop.last().timestamp + 15_000L, 10, fromLat = stopLat + 0.004)
+        val sightings = before + stop + after
+        assertTrue(WifiFollowingScorer.survivedStop(sightings))
+        assertFalse(WifiFollowingScorer.fastRoadCapApplies(sightings))
+    }
+
+    @Test
+    fun `slow roads are never capped`() {
+        // followingCar is about 38 km/h
+        assertFalse(WifiFollowingScorer.fastRoadCapApplies(followingCar()))
+    }
 }
 
 class KeyedCooldownTest {

@@ -60,7 +60,8 @@ internal fun RogueWifiMonitor.analyzeNetwork(result: ScanResult, history: Networ
                 confidence = camera.confidence,
                 contributingFactors = HiddenCameraWifiRules.factors(camera, manufacturer),
                 cooldownKey = cameraKey,
-                threatScore = camera.threatScore
+                threatScore = camera.threatScore,
+                deviceType = if (camera.homeCameraBrand) HiddenCameraWifiRules.homeCameraType(ssid) else null
             )
         }
     }
@@ -225,27 +226,29 @@ internal fun RogueWifiMonitor.analyzeNetwork(result: ScanResult, history: Networ
 
 /**
  * How far apart (metres) this network has been seen: the phone's positions at its sightings,
- * from the network history and the following-detection sightings.
+ * from the following-detection sightings (last hour) and the remembered places (earlier, also
+ * other days), counting only positions at least [VehicleWifiRules.MOBILE_MIN_SPAN_MS] apart in
+ * time. The untimed location history is no longer used: a spread covered within a minute on a
+ * freeway is traffic (justification at [VehicleWifiRules.MOBILE_MIN_SPAN_MS]).
  */
-internal fun RogueWifiMonitor.observedSpreadMeters(bssid: String, history: NetworkHistory): Double {
-    val points = ArrayList<Pair<Double, Double>>(history.locationHistory)
-    // Places from before the last hour, also those stored on earlier days (WifiPlaceMemory)
-    points.addAll(placeMemory.positions(bssid))
+internal fun RogueWifiMonitor.observedSpreadMeters(bssid: String, @Suppress("UNUSED_PARAMETER") history: NetworkHistory): Double {
+    val points = ArrayList<VehicleWifiRules.TimedPoint>()
+    placeMemory.visits(bssid).mapTo(points) { VehicleWifiRules.TimedPoint(it.latitude, it.longitude, it.firstSeen, it.lastSeen) }
     followingNetworks[bssid]?.let { sightings ->
         synchronized(sightings) {
-            sightings.mapNotNullTo(points) { s ->
-                val lat = s.userLatitude ?: s.latitude
-                val lon = s.userLongitude ?: s.longitude
-                lat to lon
+            sightings.mapTo(points) { s ->
+                VehicleWifiRules.TimedPoint(s.userLatitude ?: s.latitude, s.userLongitude ?: s.longitude, s.timestamp)
             }
         }
     }
-    return VehicleWifiRules.spreadMeters(points)
+    return VehicleWifiRules.timedSpreadMeters(points)
 }
 
-/** How far apart (metres) the remembered places of [bssid] are; 0 with fewer than two. */
+/** How far apart (metres) the remembered places of [bssid] are, on occasions at least [VehicleWifiRules.MOBILE_MIN_SPAN_MS] apart; 0 with fewer than two. */
 internal fun RogueWifiMonitor.placeSpreadMeters(bssid: String): Double =
-    VehicleWifiRules.spreadMeters(placeMemory.positions(bssid.uppercase()))
+    VehicleWifiRules.timedSpreadMeters(
+        placeMemory.visits(bssid.uppercase()).map { VehicleWifiRules.TimedPoint(it.latitude, it.longitude, it.firstSeen, it.lastSeen) }
+    )
 
 /** Behaviour of a vehicle-named access point: places on separate occasions, arrival next to a stationary user. */
 internal fun RogueWifiMonitor.vanMobility(bssid: String, history: NetworkHistory, rssi: Int): VehicleWifiRules.VanMobility {
@@ -337,12 +340,16 @@ internal fun RogueWifiMonitor.checkForFollowingNetworks(currentBssids: Set<Strin
 
             // Determine confidence level based on enriched analysis
             // TUNED: Raised thresholds - CRITICAL should be rare
-            val confidence = when {
+            val scored = when {
                 analysis.followingConfidence >= 85 -> AnomalyConfidence.CRITICAL  // Raised from 80
                 analysis.followingConfidence >= 70 -> AnomalyConfidence.HIGH      // Raised from 60
                 analysis.followingConfidence >= 55 -> AnomalyConfidence.MEDIUM    // Raised from 40
                 else -> AnomalyConfidence.LOW
             }
+            // A co-traveller on a fast road stays at HIGH (still an alert) until it outlasts
+            // what traffic does; justification at WifiFollowingScorer.fastRoadCapApplies
+            val fastRoadCapped = scored == AnomalyConfidence.CRITICAL && WifiFollowingScorer.fastRoadCapApplies(evidence)
+            val confidence = if (fastRoadCapped) AnomalyConfidence.HIGH else scored
 
             // Build enriched description including FP context if relevant
             val distanceMiles = analysis.totalDistanceTraveledMeters / 1609.0
@@ -374,7 +381,8 @@ internal fun RogueWifiMonitor.checkForFollowingNetworks(currentBssids: Set<Strin
                 bssid = bssid,
                 rssi = recent.lastOrNull()?.rssi,
                 confidence = confidence,
-                contributingFactors = buildFollowingContributingFactors(analysis),
+                contributingFactors = buildFollowingContributingFactors(analysis) +
+                    if (fastRoadCapped) listOf(WifiFollowingScorer.FAST_ROAD_CAP_FACTOR) else emptyList(),
                 followingAnalysis = analysis
             )
         } else if (analysis.falsePositiveLikelihood > 50f) {

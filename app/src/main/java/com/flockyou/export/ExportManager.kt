@@ -17,6 +17,7 @@ import com.flockyou.data.repository.OwnDeviceMatcher
 import com.flockyou.data.repository.OwnDeviceRepository
 import com.flockyou.export.evidence.EvidenceMetadata
 import com.flockyou.privilege.PrivilegeMode
+import com.flockyou.security.SecureFileWiper
 import com.flockyou.service.ScanningServiceConnection
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
@@ -26,9 +27,11 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.ByteArrayOutputStream
+import java.io.BufferedOutputStream
 import java.io.File
 import java.io.IOException
+import java.io.OutputStream
+import java.security.MessageDigest
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -39,6 +42,10 @@ import javax.inject.Singleton
  * Output goes only where the user sends it: a document they create with the system file picker
  * (written straight to that stream, no temporary copy), or the share sheet. Nothing here opens a
  * network connection.
+ *
+ * An export that grows with the detection history is handed over as a function that writes to
+ * a stream ([writeTo], [shareIntent]), not as a byte array: the array of a long history does
+ * not fit in the app's heap next to the list it was made from.
  */
 @Singleton
 class ExportManager @Inject constructor(
@@ -56,8 +63,13 @@ class ExportManager @Inject constructor(
         /** A shared file is kept just long enough for the receiving app to read it. */
         const val SHARE_FILE_LIFETIME_MS = 10 * 60_000L
 
-        /** Upper bound for a bundle picked for import, so a wrong file cannot exhaust memory. */
+        /** Upper bound for a bundle picked for import, so a wrong file cannot fill the cache. */
         const val MAX_IMPORT_BYTES = 160L * 1024 * 1024
+
+        private const val STREAM_BUFFER = 64 * 1024
+
+        /** How much of a picked file is read before [copyForImport] asks whether to go on. */
+        private const val IMPORT_START_BYTES = 64
     }
 
     private val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -201,22 +213,76 @@ class ExportManager @Inject constructor(
         }
     }
 
-    /** Read a document the user picked with ACTION_OPEN_DOCUMENT, up to [MAX_IMPORT_BYTES]. */
-    suspend fun readFrom(uri: Uri): ByteArray = withContext(Dispatchers.IO) {
+    /**
+     * Write to a document the user created with ACTION_CREATE_DOCUMENT as a stream. [write]
+     * runs on the IO dispatcher and gets a buffered stream that is flushed and closed here.
+     * When it throws, the document is left with whatever was written: the caller decides
+     * whether to [discard] it.
+     */
+    suspend fun writeTo(uri: Uri, write: (OutputStream) -> Unit) = withContext(Dispatchers.IO) {
+        val stream = context.contentResolver.openOutputStream(uri, "wt")
+            ?: throw IOException("Could not open the chosen file for writing")
+        BufferedOutputStream(stream, STREAM_BUFFER).use { write(it) }
+    }
+
+    /** A picked file copied into the private work directory ([ExportShareFiles.workDirectory]). */
+    class ImportedFile(val file: File, val size: Long, val sha256: String)
+
+    /**
+     * Copy a document the user picked with ACTION_OPEN_DOCUMENT into the app's private work
+     * directory, up to [MAX_IMPORT_BYTES], hashing it on the way, so that it can be read more
+     * than once without being held in memory. [acceptStart] sees the first bytes before the
+     * rest is copied and throws to refuse the file. The caller removes the copy with
+     * [discardWorkFile]; one left behind by a process that died is wiped at app start.
+     */
+    suspend fun copyForImport(uri: Uri, acceptStart: (ByteArray) -> Unit = {}): ImportedFile = withContext(Dispatchers.IO) {
         val stream = context.contentResolver.openInputStream(uri)
             ?: throw IOException("Could not open the chosen file")
         stream.use { input ->
-            val out = ByteArrayOutputStream()
-            val chunk = ByteArray(64 * 1024)
-            var total = 0L
-            while (true) {
-                val n = input.read(chunk)
+            val start = ByteArray(IMPORT_START_BYTES)
+            var startLength = 0
+            while (startLength < start.size) {
+                val n = input.read(start, startLength, start.size - startLength)
                 if (n < 0) break
-                total += n
-                if (total > MAX_IMPORT_BYTES) throw IOException("The file is too large to be an evidence bundle")
-                out.write(chunk, 0, n)
+                startLength += n
             }
-            out.toByteArray()
+            acceptStart(start.copyOf(startLength))
+
+            val dir = ExportShareFiles.workDirectory(context.cacheDir).apply { mkdirs() }
+            val file = File.createTempFile("import-", ".fyeb", dir)
+            var complete = false
+            try {
+                val digest = MessageDigest.getInstance("SHA-256")
+                var total = startLength.toLong()
+                file.outputStream().use { out ->
+                    out.write(start, 0, startLength)
+                    digest.update(start, 0, startLength)
+                    val chunk = ByteArray(STREAM_BUFFER)
+                    while (true) {
+                        val n = input.read(chunk)
+                        if (n < 0) break
+                        total += n
+                        if (total > MAX_IMPORT_BYTES) throw IOException("The file is too large to be an evidence bundle")
+                        out.write(chunk, 0, n)
+                        digest.update(chunk, 0, n)
+                    }
+                }
+                complete = true
+                ImportedFile(file, total, digest.digest().joinToString("") { "%02x".format(it) })
+            } finally {
+                if (!complete) file.delete()
+            }
+        }
+    }
+
+    /**
+     * Remove a copy made by [copyForImport]. Not a suspend function, so that a view model can
+     * call it while it is being cleared. A plain delete: the copy is ciphertext, and a stream
+     * that still has it open keeps reading the real bytes.
+     */
+    fun discardWorkFile(file: File) {
+        cleanupScope.launch {
+            if (!file.delete() && file.exists()) Log.w(TAG, "Could not remove an import copy")
         }
     }
 
@@ -228,11 +294,24 @@ class ExportManager @Inject constructor(
      * and by every data wipe ([ExportShareFiles]); the cache directory is part of what the nuke
      * wipes.
      */
-    suspend fun shareIntent(fileName: String, mimeType: String, bytes: ByteArray): Intent = withContext(Dispatchers.IO) {
+    suspend fun shareIntent(fileName: String, mimeType: String, bytes: ByteArray): Intent =
+        shareIntent(fileName, mimeType) { it.write(bytes) }
+
+    /**
+     * [shareIntent] for content that is written as a stream. [write] runs on the IO dispatcher;
+     * when it throws, the unfinished copy is wiped before the exception is passed on.
+     */
+    suspend fun shareIntent(fileName: String, mimeType: String, write: (OutputStream) -> Unit): Intent = withContext(Dispatchers.IO) {
         wipeStaleShareFiles()
         val dir = ExportShareFiles.directory(context.cacheDir).apply { mkdirs() }
         val file = File(dir, fileName.replace(Regex("[^A-Za-z0-9._-]"), "_"))
-        file.writeBytes(bytes)
+        var complete = false
+        try {
+            BufferedOutputStream(file.outputStream(), STREAM_BUFFER).use { write(it) }
+            complete = true
+        } finally {
+            if (!complete) SecureFileWiper.secureDeleteFile(file, passes = 1)
+        }
         scheduleShareFileWipe()
         val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
         Intent(Intent.ACTION_SEND).apply {

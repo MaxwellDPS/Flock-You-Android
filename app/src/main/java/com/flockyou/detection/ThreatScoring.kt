@@ -255,7 +255,8 @@ object ThreatScoring {
         // Environmental factors
         if (input.environmentalFactors.isUrbanArea || input.environmentalFactors.isIndoor) {
             // GNSS multipath more likely in these environments
-            if (input.deviceType == DeviceType.GNSS_SPOOFER || input.deviceType == DeviceType.GNSS_JAMMER) {
+            if (input.deviceType == DeviceType.GNSS_SPOOFER || input.deviceType == DeviceType.GNSS_JAMMER ||
+                input.deviceType == DeviceType.GNSS_ANOMALY) {
                 confidence += ConfidenceAdjustments.MULTIPATH_LIKELY
                 confidenceFactors.add("-urban_multipath_likely")
             }

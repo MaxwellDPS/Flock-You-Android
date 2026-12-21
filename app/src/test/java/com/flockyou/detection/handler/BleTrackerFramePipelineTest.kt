@@ -87,8 +87,10 @@ class BleTrackerFramePipelineTest {
 
         val nearOwner = handler.handleDetection(advert("D8:00:00:00:10:02", apple = "12029000"))!!.detection
         assertEquals(DetectionMethod.AIRTAG_DETECTED, nearOwner.detectionMethod)
-        // Not lower than every Find My frame was before
-        assertEquals(60, nearOwner.threatScore)
+        // Heard once at -70 dBm near its owner, nothing else known: LOW until it stays 15 minutes
+        // or turns up elsewhere (TrackerRows.UNASSESSED_SCORE); the separated one keeps its 65
+        assertEquals(TrackerRows.UNASSESSED_SCORE, nearOwner.threatScore)
+        assertTrue(nearOwner.matchedPatterns!!.contains("held at low"))
         assertTrue(nearOwner.matchedPatterns!!.contains("Owner state: Owner's device is nearby"))
         assertTrue(nearOwner.matchedPatterns!!.contains("Battery: low"))
     }
@@ -111,7 +113,7 @@ class BleTrackerFramePipelineTest {
         assertEquals(DetectionMethod.UNKNOWN_TRACKER, appleDevice.detectionMethod)
         assertEquals(DeviceType.APPLE_FIND_MY_DEVICE, appleDevice.deviceType)
         assertEquals("Apple device (Find My)", appleDevice.deviceName)
-        assertEquals(55, appleDevice.threatScore)
+        assertEquals(TrackerRows.UNASSESSED_SCORE, appleDevice.threatScore)
         assertFalse(appleDevice.matchedPatterns!!.contains("Battery"))
     }
 
@@ -120,7 +122,10 @@ class BleTrackerFramePipelineTest {
         val result = handler.handleDetection(advert("D8:00:00:00:10:05", apple = "1202"))!!.detection
         assertEquals(DeviceType.AIRTAG, result.deviceType)
         assertEquals(DetectionMethod.AIRTAG_DETECTED, result.detectionMethod)
-        assertEquals(60, result.threatScore)
+        assertEquals(TrackerRows.UNASSESSED_SCORE, result.threatScore)
+        // A strong one keeps the AirTag base
+        val strong = handler.handleDetection(advert("D8:00:00:00:10:15", rssi = -55, apple = "1202"))!!.detection
+        assertEquals(60, strong.threatScore)
     }
 
     @Test
@@ -184,7 +189,7 @@ class BleTrackerFramePipelineTest {
         val nearOwner = handler.handleDetection(
             advert("D8:00:00:00:11:02", serviceData = mapOf(0xFCB2 to "0101"))
         )!!.detection
-        assertEquals(55, nearOwner.threatScore)
+        assertEquals(TrackerRows.UNASSESSED_SCORE, nearOwner.threatScore)
         assertTrue(nearOwner.matchedPatterns!!.contains("Finding network: Apple Find My"))
     }
 
@@ -234,8 +239,14 @@ class BleTrackerFramePipelineTest {
 
     @Test
     fun `iBeacon and Eddystone frames are informational beacons under the beacons toggle`() {
+        val iBeaconData = "0215" + "00112233445566778899AABBCCDDEEFF" + "0001" + "0002" + "C5"
+        val eddystoneData = mapOf(0xFEAA to "00EE" + "11".repeat(16))
+        // A beacon is held back until it recurs (BeaconSightingGate): first sighting, nothing
+        assertNull(handler.handleDetection(advert("D8:00:00:00:12:01", apple = iBeaconData)))
+        assertNull(handler.handleDetection(advert("D8:00:00:00:12:02", serviceData = eddystoneData)))
+        now += BeaconSightingGate.PRESENCE_MS
         val iBeacon = handler.handleDetection(
-            advert("D8:00:00:00:12:01", apple = "0215" + "00112233445566778899AABBCCDDEEFF" + "0001" + "0002" + "C5")
+            advert("D8:00:00:00:12:01", apple = iBeaconData)
         )!!.detection
         assertEquals(DeviceType.BLUETOOTH_BEACON, iBeacon.deviceType)
         assertEquals(DetectionMethod.RETAIL_BEACON_DETECTED, iBeacon.detectionMethod)
@@ -244,7 +255,7 @@ class BleTrackerFramePipelineTest {
         assertEquals(BlePattern.BEACONS, DetectionSettingsGate.blePattern(iBeacon.deviceType))
 
         val eddystone = handler.handleDetection(
-            advert("D8:00:00:00:12:02", serviceData = mapOf(0xFEAA to "00EE" + "11".repeat(16)))
+            advert("D8:00:00:00:12:02", serviceData = eddystoneData)
         )!!.detection
         assertEquals(DetectionMethod.RETAIL_BEACON_DETECTED, eddystone.detectionMethod)
         assertEquals("Eddystone-UID beacon", eddystone.deviceName)

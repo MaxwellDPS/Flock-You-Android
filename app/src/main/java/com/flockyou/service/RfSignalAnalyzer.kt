@@ -184,6 +184,20 @@ class RfSignalAnalyzer(
     @Volatile private var currentLongitude: Double? = null
     private val locationFixTracker = LocationFixTracker(stalenessThresholdMs = 120_000L)
 
+    /** Clock of the fix times passed to [updateLocation] (elapsedRealtime); replaceable in tests. */
+    internal var elapsedClock: () -> Long = { android.os.SystemClock.elapsedRealtime() }
+
+    /**
+     * Speed between the last two distinct fixes while the newest fix is fresh, m/s; null when
+     * unknown (no fix times, one fix only, or the fix is stale: a parked phone stops getting
+     * fixes, and its last driving speed must not stay in force).
+     */
+    private fun currentSpeedMps(): Double? {
+        if (locationFixTracker.lastFix == null) return null
+        if (!locationFixTracker.isFresh(elapsedClock())) return null
+        return locationFixTracker.speedMpsWithin(CellularMonitor.MAX_FIX_SPEED_SPAN_MS)
+    }
+
     /**
      * Guards all analysis state below. Scans are analysed on the scan thread while the wipe
      * and the debug export reach clearAnomalies() / clearHistory() / exportDebugInfo() from
@@ -197,6 +211,11 @@ class RfSignalAnalyzer(
 
     // Signal history for trend analysis
     internal val signalHistory = mutableListOf<RfSnapshot>()
+    /** Stored row of the hidden-network finding per place (HiddenNetworkRows). */
+    private val hiddenNetworkRows = HiddenNetworkRows()
+
+    /** BSSID -> RSSI of the last scans, in step with [signalHistory] (EnvironmentChangeRule). */
+    private val scanRssiHistory = ArrayDeque<Map<String, Int>>()
     internal var lastScanNetworkCount = 0
     internal var lastScanTimestamp = 0L
     internal var baselineNetworkCount: Int? = null
@@ -537,6 +556,11 @@ class RfSignalAnalyzer(
             scanRssi[bssid] = result.level
         }
         lastJammerEvidence = strongBssidTracker.update(scanRssi)
+        // Per-network RSSI of the recent scans, for the environment-change comparison
+        scanRssiHistory.addLast(scanRssi)
+        while (scanRssiHistory.size > MIN_BASELINE_SAMPLES + MIN_CONSECUTIVE_ANOMALOUS_READINGS) {
+            scanRssiHistory.removeFirst()
+        }
 
         // Check for jammers
         checkForJammer(snapshot)
@@ -687,12 +711,16 @@ class RfSignalAnalyzer(
 
         // The drop in network count must come with evidence that networks were knocked out
         // rather than left behind (JammerRule.looksLikeJamming, RfJammerEvidence.kt).
+        // "Strong networks lost abruptly" assumes a network fades before it is lost, which holds
+        // only while the phone covers little ground between scans: from a car a strong access
+        // point is gone by the next scan (JammerRule.abruptLossMeaningful).
+        val evidence = JammerRule.evidenceAtSpeed(lastJammerEvidence, currentSpeedMps())
         val looksLikeJamming = JammerRule.looksLikeJamming(
             baselineNetworks = baseline,
             baselineSignalDbm = baselineSignal,
             currentNetworks = current,
             currentAverageSignalDbm = snapshot.averageSignalStrength,
-            evidence = lastJammerEvidence,
+            evidence = evidence,
             signalDropDb = effectiveThresholds.jammerSignalDropDb
         )
 
@@ -771,7 +799,7 @@ class RfSignalAnalyzer(
                 if (leftBehind) "This phone moved ${travelled!!.toInt()} m while the networks were lost - " +
                     "they may simply be out of range (rated one level lower)" else null,
                 "Network count: $baseline → $current (${((baseline - current) * 100 / baseline)}% drop)",
-                "Strong, stable networks lost abruptly: ${lastJammerEvidence.lostStrong} of ${lastJammerEvidence.strongTotal}",
+                "Strong, stable networks lost abruptly: ${evidence.lostStrong} of ${evidence.strongTotal}",
                 "Signal strength: ${baselineSignal}dBm → ${recentAvgSignal}dBm",
                 "Sustained for $consecutiveJammerReadings readings",
                 "Inferred from WiFi scans; no radio spectrum was measured"
@@ -934,7 +962,9 @@ class RfSignalAnalyzer(
                     description = buildHiddenNetworkDescription(analysis),
                     technicalDetails = technicalDetails,
                     confidence = confidence,
-                    contributingFactors = contributingFactors
+                    contributingFactors = contributingFactors,
+                    // One row per place: later reports there update it (HiddenNetworkRows)
+                    rowKey = hiddenNetworkRows.rowKey(currentLatitude, currentLongitude, System.currentTimeMillis())
                 )
             }
         }
@@ -950,9 +980,19 @@ class RfSignalAnalyzer(
 
         if (olderSnapshots.size < MIN_BASELINE_SAMPLES / 2) return
 
+        // Only networks heard in both the older and the recent scans are compared
+        // (EnvironmentChangeRule): a changed set of networks is the user moving
+        val scans = scanRssiHistory.toList()
+        val recentScans = scans.takeLast(MIN_CONSECUTIVE_ANOMALOUS_READINGS)
+        val olderScans = scans.dropLast(MIN_CONSECUTIVE_ANOMALOUS_READINGS).takeLast(MIN_BASELINE_SAMPLES)
+        val sharedDelta = EnvironmentChangeRule.sharedSignalDelta(olderScans, recentScans)
+        if (sharedDelta == null) {
+            consecutiveInterferenceReadings = 0
+            return
+        }
         val recentAvg = recentSnapshots.map { it.averageSignalStrength }.average()
         val olderAvg = olderSnapshots.map { it.averageSignalStrength }.average()
-        val signalDelta = kotlin.math.abs(recentAvg - olderAvg)
+        val signalDelta = kotlin.math.abs(sharedDelta)
 
         // Check if the change is significant AND sustained
         val isSignificantChange = signalDelta > SIGNAL_INTERFERENCE_THRESHOLD_DBM
@@ -969,11 +1009,12 @@ class RfSignalAnalyzer(
             reportAnomaly(
                 type = RfAnomalyType.SIGNAL_INTERFERENCE,
                 description = "Sustained change in RF environment detected",
-                technicalDetails = "Average signal strength changed by ${signalDelta.toInt()}dBm " +
-                    "sustained over $consecutiveInterferenceReadings scans. May indicate interference.",
+                technicalDetails = "Signal strength of the networks heard throughout changed by ${signalDelta.toInt()}dB " +
+                    "on average, sustained over $consecutiveInterferenceReadings scans. May indicate interference.",
                 confidence = AnomalyConfidence.LOW,
                 contributingFactors = listOf(
-                    "Signal change: ${olderAvg.toInt()}dBm → ${recentAvg.toInt()}dBm",
+                    "Signal change of the networks heard throughout: ${"%+.0f".format(sharedDelta)} dB " +
+                        "(all networks: ${olderAvg.toInt()}dBm → ${recentAvg.toInt()}dBm)",
                     "Networks visible: ${snapshot.wifiNetworkCount}",
                     "Sustained for $consecutiveInterferenceReadings readings"
                 )
@@ -1169,6 +1210,8 @@ class RfSignalAnalyzer(
             currentLongitude = null
             locationFixTracker.clear()
             signalHistory.clear()
+            scanRssiHistory.clear()
+            hiddenNetworkRows.clear()
             detectedDrones.clear()
             eventHistory.clear()
             pendingDroneSightings.clear()

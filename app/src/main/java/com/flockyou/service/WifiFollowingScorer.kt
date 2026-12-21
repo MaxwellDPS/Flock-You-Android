@@ -55,12 +55,119 @@ object WifiFollowingScorer {
             meetsSeparation && !suppressDueToFP
     }
 
-    /** True when the network was lost for more than [EPISODE_GAP_MS] and next heard at least [REAPPEARANCE_MIN_SEPARATION_M] away. */
-    fun reappearedElsewhere(sightings: List<NetworkSighting>): Boolean =
-        sightings.zipWithNext().any { (a, b) ->
-            b.timestamp - a.timestamp > EPISODE_GAP_MS &&
-                haversineDistanceMeters(a.latitude, a.longitude, b.latitude, b.longitude) >= REAPPEARANCE_MIN_SEPARATION_M
+    // ==================== Position evidence ====================
+    //
+    // Drive audit 2026-12-20 (Pixel 9 Pro XL, long freeway drive): 129 of 201 "Network
+    // Following You" rows (94 CRITICAL) were the user's own and the neighbours' routers at
+    // home. Each had one remembered "place" hundreds of metres away: a position that was wrong
+    // (a fix with a large error, or a fix taken well before the scan while the phone moved).
+    // One such point made home, far, home look like "lost and heard again 500 m away". The
+    // rules below make a position evidence of movement only when it can carry it; they change
+    // nothing for a network that really is heard at several places.
+
+    /** A single fix this accurate (metres, as reported) counts as a place on its own. */
+    const val ACCURATE_FIX_M = 25f
+
+    /** Points this close (metres) are one place; same value as [WifiPlaceMemory.PLACE_RADIUS_M]. */
+    const val PLACE_RADIUS_M = 150.0
+
+    /** Below this speed (m/s) the age of the held fix adds no position error. */
+    const val MOVING_MIN_SPEED_MPS = 2.0
+
+    /**
+     * Age (ms) after which an unrenewed fix means the phone has stopped. The service asks for
+     * a fix every 15-30 s once the phone has moved 25 m (LocationUpdatesController), so a
+     * moving phone never holds a fix older than this; an older one says the phone moved less
+     * than 25 m since, and the speed measured at the fix no longer applies.
+     */
+    const val FIX_RENEWAL_HORIZON_MS = 45_000L
+
+    /**
+     * How far the phone may have moved since the held fix was taken: the speed at the fix
+     * times the fix's age, while the next fix is still due ([FIX_RENEWAL_HORIZON_MS]). At
+     * 30 m/s a scan 30 s after the fix is placed up to ~900 m from where it was heard.
+     * Known limit: a location provider that stops delivering while the phone moves (tunnel,
+     * no GPS and no network location) is not seen here.
+     */
+    fun staleDriftMeters(fixAgeMs: Long?, speedMps: Double?): Float {
+        if (fixAgeMs == null || fixAgeMs <= 0L || fixAgeMs > FIX_RENEWAL_HORIZON_MS) return 0f
+        if (speedMps == null || speedMps < MOVING_MIN_SPEED_MPS) return 0f
+        return (speedMps * fixAgeMs / 1000.0).toFloat()
+    }
+
+    /**
+     * Whether a sighting may be written to the long-lived place memory. A sighting whose
+     * position can be off by more than a place radius would make a place where the network
+     * never was. It stays in the in-memory sighting list (with its drift), so duration, path
+     * share and turns still count it.
+     */
+    fun mayRememberPlace(staleDriftM: Float): Boolean = staleDriftM <= PLACE_RADIUS_M
+
+    /** Position error of [s] in metres: reported accuracy plus drift (unknown accuracy counts as 0, as everywhere else). */
+    fun errorMeters(s: NetworkSighting): Double = (s.accuracyM ?: 0f).toDouble() + s.staleDriftM
+
+    /** Distance between two points minus both position errors: how far apart they certainly were. */
+    fun certainSeparationMeters(a: NetworkSighting, b: NetworkSighting): Double =
+        (haversineDistanceMeters(a.latitude, a.longitude, b.latitude, b.longitude) - errorMeters(a) - errorMeters(b))
+            .coerceAtLeast(0.0)
+
+    /**
+     * Whether [s] can stand as a place: it is backed by two or more sightings, or by one fix
+     * with a reported accuracy of [ACCURATE_FIX_M] or better, or another point of [all] lies
+     * within [PLACE_RADIUS_M] of it (the network was heard there more than once). A remembered
+     * place whose accuracy was not kept needs two sightings.
+     *
+     * Detection-lowering change, justification above (one wrong point made 94 CRITICAL rows).
+     * What still catches a real follower: at each place it is heard more than once (the user
+     * stays, the scans repeat), or with a GPS fix (3-10 m outdoors, the normal case on a road).
+     * What is given up: a place where a network was heard exactly once with a fix worse than
+     * 25 m; the other places of a follower still count.
+     */
+    fun isTrustedPlace(s: NetworkSighting, all: List<NetworkSighting>): Boolean {
+        if (s.supportCount >= 2) return true
+        if (!s.accuracyUnknown && (s.accuracyM ?: 0f) <= ACCURATE_FIX_M) return true
+        return all.any { other ->
+            other !== s && other.timestamp != s.timestamp &&
+                haversineDistanceMeters(s.latitude, s.longitude, other.latitude, other.longitude) <= PLACE_RADIUS_M
         }
+    }
+
+    /** The points of [sightings] that may count as places, in order. */
+    fun trustedPlaces(sightings: List<NetworkSighting>): List<NetworkSighting> =
+        sightings.filter { isTrustedPlace(it, sightings) }
+
+    /**
+     * [point] is where the network had been heard before: within [PLACE_RADIUS_M] (plus both
+     * position errors) of one of [earlier]. A fixed access point passed again on another day,
+     * at the same spot, is a revisit of the user's, not a network that moved.
+     */
+    fun isRevisit(point: NetworkSighting, earlier: List<NetworkSighting>): Boolean =
+        earlier.any { p ->
+            haversineDistanceMeters(p.latitude, p.longitude, point.latitude, point.longitude) <=
+                PLACE_RADIUS_M + errorMeters(p) + errorMeters(point)
+        }
+
+    /**
+     * True when the network was lost for more than [EPISODE_GAP_MS] and next heard at a place
+     * certainly at least [REAPPEARANCE_MIN_SEPARATION_M] away (position errors subtracted)
+     * where it had not been heard before. Only trusted places ([trustedPlaces]) take part.
+     *
+     * Detection-lowering change, justification: see the position-evidence notes above; a
+     * revisit of a spot (home again in the evening) is not the network turning up elsewhere.
+     * A follower still reappears when it turns up at a new place of the user's.
+     */
+    fun reappearedElsewhere(sightings: List<NetworkSighting>): Boolean {
+        val places = trustedPlaces(sightings)
+        for (i in 1 until places.size) {
+            val a = places[i - 1]
+            val b = places[i]
+            if (b.timestamp - a.timestamp <= EPISODE_GAP_MS) continue
+            if (certainSeparationMeters(a, b) < REAPPEARANCE_MIN_SEPARATION_M) continue
+            if (isRevisit(b, places.subList(0, i))) continue
+            return true
+        }
+        return false
+    }
 
     /**
      * Factory names of in-car infotainment hotspots. A 206 km drive reported 132 "Network
@@ -115,13 +222,26 @@ object WifiFollowingScorer {
      * user's stops and turned up at another. A car that stays behind for the whole drive is
      * still reported at [CAR_HOTSPOT_MIN_DURATION_MS].
      */
-    fun cameBackAfterParting(sightings: List<NetworkSighting>): Boolean =
-        sightings.zipWithNext().any { (a, b) ->
+    fun cameBackAfterParting(sightings: List<NetworkSighting>): Boolean {
+        for (i in 1 until sightings.size) {
+            val a = sightings[i - 1]
+            val b = sightings[i]
             val gapMs = b.timestamp - a.timestamp
-            if (gapMs <= EPISODE_GAP_MS) return@any false
+            if (gapMs <= EPISODE_GAP_MS) continue
             val km = haversineDistanceMeters(a.latitude, a.longitude, b.latitude, b.longitude) / 1000.0
-            km / (gapMs / 3_600_000.0) <= SAME_TRIP_MIN_KMH
+            if (km / (gapMs / 3_600_000.0) > SAME_TRIP_MIN_KMH) continue
+            // Detection-lowering change (drive audit 2026-12-20), justification: a roadside
+            // access point passed on two days at the same spot was "lost for two days and heard
+            // again" at walking-pace average speed, which passed this rule. Heard again where it
+            // had been heard before is the user coming back to it, not it coming back to the
+            // user. What is given up: a vehicle that leaves and returns to the very spot where
+            // the user waits; it is still reported once it stays 30 minutes or takes 3 turns
+            // with the user (outlastsSharedRoad), and a return at any new place still counts.
+            if (isRevisit(b, sightings.subList(0, i))) continue
+            return true
         }
+        return false
+    }
 
     /**
      * [shouldReport] for a named network. A network with a car-hotspot name is held back
@@ -222,6 +342,61 @@ object WifiFollowingScorer {
         if (!atVehicleSpeed(sightings)) return true
         if (carHotspotPersists(sightings)) return true
         return turnsWhileInRange(sightings) >= SHARED_ROAD_MIN_TURNS
+    }
+
+    /** Median moving speed (km/h) above which the user is on a fast road (freeway, highway). */
+    const val FREEWAY_MIN_MEDIAN_KMH = 80.0
+
+    /** Time together on a fast road after which a co-traveller may be rated above HIGH. */
+    const val FREEWAY_CAP_LIFT_MS = 60 * 60_000L
+
+    /** A stop of the user this long that a network survives lifts the fast-road cap. */
+    const val STOP_MIN_MS = 10 * 60_000L
+
+    /** The user counts as stopped while staying within this radius (metres). */
+    const val STOP_RADIUS_M = 300.0
+
+    /** Factor added when [fastRoadCapApplies] lowered a report to HIGH. */
+    const val FAST_ROAD_CAP_FACTOR = "Travelling with you on a fast road: rated HIGH until it stays " +
+        "with you for an hour, through one of your stops, or through 3 turns of your route"
+
+    /**
+     * The network was heard before a stop of the user of at least [STOP_MIN_MS] (consecutive
+     * sightings within [STOP_RADIUS_M] of the first, spanning that long, heard there or only on
+     * arrival and departure) and again after the user had moved on from it.
+     */
+    fun survivedStop(sightings: List<NetworkSighting>): Boolean {
+        for (i in sightings.indices) {
+            val anchor = sightings[i]
+            fun away(s: NetworkSighting) =
+                haversineDistanceMeters(anchor.latitude, anchor.longitude, s.latitude, s.longitude) > STOP_RADIUS_M
+            if (sightings.subList(0, i).none { away(it) }) continue
+            var j = i
+            while (j + 1 < sightings.size && !away(sightings[j + 1])) j++
+            if (sightings[j].timestamp - anchor.timestamp < STOP_MIN_MS) continue
+            if (sightings.subList(j + 1, sightings.size).any { away(it) }) return true
+        }
+        return false
+    }
+
+    /**
+     * Whether a following report about a co-traveller on a fast road is held at HIGH.
+     *
+     * Detection-lowering change (level only, nothing is dropped), justification: on a 500 km
+     * freeway drive (2026-12-20) eight cars and phones in the same traffic (car infotainment
+     * hotspots, a phone hotspot, a dashcam) reached CRITICAL after the 30 minutes that make a
+     * report on a straight road ([outlastsSharedRoad]). At 100+ km/h on one freeway, 30-75
+     * minutes in the same traffic is ordinary. They are still reported at HIGH, which alerts.
+     * CRITICAL needs what traffic does not do: an hour together, staying through a stop of the
+     * user's ([survivedStop]) or [SHARED_ROAD_MIN_TURNS] turns of the user's route.
+     */
+    fun fastRoadCapApplies(sightings: List<NetworkSighting>): Boolean {
+        if (sightings.size < 2) return false
+        val moving = speedsKmh(sightings).filter { it > 0 }.sorted()
+        if (moving.isEmpty() || moving[moving.size / 2] <= FREEWAY_MIN_MEDIAN_KMH) return false
+        if (sightings.last().timestamp - sightings.first().timestamp >= FREEWAY_CAP_LIFT_MS) return false
+        if (survivedStop(sightings)) return false
+        return turnsWhileInRange(sightings) < SHARED_ROAD_MIN_TURNS
     }
 
     fun haversineDistanceMeters(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
@@ -357,14 +532,17 @@ object WifiFollowingScorer {
      * @param trackingDurationThresholdMs the user-tunable "tracking duration" (5 min default)
      */
     fun analyze(sightings: List<NetworkSighting>, trackingDurationThresholdMs: Long): FollowingNetworkAnalysis {
-        // Distinct locations (100m apart)
-        val distinctLocs = mutableListOf<Pair<Double, Double>>()
-        for (sighting in sightings) {
-            val isDistinct = distinctLocs.none { existing ->
-                haversineDistanceMeters(sighting.latitude, sighting.longitude, existing.first, existing.second) < 100
+        // Distinct locations (100m apart), from the points that can stand as places
+        // ([trustedPlaces]; a single poor fix is not a location of its own)
+        val places = trustedPlaces(sightings)
+        val distinctPlaces = mutableListOf<NetworkSighting>()
+        for (sighting in places) {
+            val isDistinct = distinctPlaces.none { existing ->
+                haversineDistanceMeters(sighting.latitude, sighting.longitude, existing.latitude, existing.longitude) < 100
             }
-            if (isDistinct) distinctLocs.add(sighting.latitude to sighting.longitude)
+            if (isDistinct) distinctPlaces.add(sighting)
         }
+        val distinctLocs = distinctPlaces.map { it.latitude to it.longitude }
 
         val trackingDuration = if (sightings.isNotEmpty()) {
             sightings.last().timestamp - sightings.first().timestamp
@@ -396,13 +574,13 @@ object WifiFollowingScorer {
         val fpIndicators = mutableListOf<String>()
         var fpLikelihood = 0f
 
-        // 1. Neighbor/business WiFi: every sighting within 200m
+        // 1. Neighbor/business WiFi: every sighting within 200m. The separation is what is
+        // certain: distance minus both points' position errors (accuracy + stale-fix drift), so
+        // a 1.5 km-accuracy fix 767 m away no longer separates a home router from home.
         var maxSeparation = 0.0
-        for (i in distinctLocs.indices) {
-            for (j in i + 1 until distinctLocs.size) {
-                val d = haversineDistanceMeters(
-                    distinctLocs[i].first, distinctLocs[i].second, distinctLocs[j].first, distinctLocs[j].second
-                )
+        for (i in places.indices) {
+            for (j in i + 1 until places.size) {
+                val d = certainSeparationMeters(places[i], places[j])
                 if (d > maxSeparation) maxSeparation = d
             }
         }

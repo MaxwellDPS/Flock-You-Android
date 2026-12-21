@@ -60,6 +60,9 @@ interface OwnDeviceDao {
     @Query("DELETE FROM own_devices WHERE matchType = :matchType AND matchValue = :matchValue")
     suspend fun deleteByKey(matchType: String, matchValue: String)
 
+    @Query("SELECT COUNT(*) FROM own_devices WHERE matchType = :matchType AND matchValue = :matchValue")
+    suspend fun countByKey(matchType: String, matchValue: String): Int
+
     @Query("DELETE FROM own_devices WHERE groupId = :groupId")
     suspend fun deleteGroup(groupId: String)
 
@@ -97,6 +100,23 @@ object OwnDeviceMatcher {
     const val TYPE_BSSID = "BSSID"
     const val TYPE_SSID = "SSID"
     const val TYPE_BLE_ID = "BLE_ID"
+
+    /**
+     * Detection.deviceKey of the marked device (a rotating device's stable identity, set by its
+     * handler). Stored when the user marks a device, but NOT part of [keysFor]: nothing is
+     * lowered or suppressed on it unless the producer of the key asks for it explicitly through
+     * [matchesDeviceKey], because the key is computed (a rotation link), not an address.
+     */
+    const val TYPE_DEVICE_KEY = "DEVICE_KEY"
+
+    /**
+     * "My hotspot": a network name the user marked as theirs from a following report on a
+     * locally administered (randomised, changing) BSSID, such as a phone's hotspot. Honoured only
+     * by [suppressesTrackingAlert] for following reports ([hotspotKeyOf]); never for evil twin,
+     * deauth, rogue AP, hidden camera or any other finding, so a clone of the name is still
+     * reported, and never for the name on a vendor (globally administered) BSSID.
+     */
+    const val TYPE_HOTSPOT_SSID = "HOTSPOT_SSID"
 
     /** Detection methods that describe behaviour, not a device. Never suppressed. */
     private val behaviouralMethods: Set<DetectionMethod> = setOf(
@@ -159,6 +179,8 @@ object OwnDeviceMatcher {
         DeviceType.WIFI_PINEAPPLE,
         DeviceType.FLIPPER_ZERO_SPAM,
         DeviceType.STINGRAY_IMSI,
+        DeviceType.CELLULAR_ANOMALY,
+        DeviceType.GNSS_ANOMALY,
         DeviceType.SURVEILLANCE_VAN
     )
 
@@ -250,7 +272,26 @@ object OwnDeviceMatcher {
      */
     fun suppressesTrackingAlert(detection: Detection, ownKeys: Set<String>): Boolean {
         if (ownKeys.isEmpty() || !isTrackingDetection(detection)) return false
-        return keysFor(detection).any { (type, value) -> type in addressKeyTypes && key(type, value) in ownKeys }
+        if (keysFor(detection).any { (type, value) -> type in addressKeyTypes && key(type, value) in ownKeys }) return true
+        // "My hotspot": only a following report on a randomised BSSID ([hotspotKeyOf])
+        return hotspotKeyOf(detection)?.let { (type, value) -> key(type, value) in ownKeys } == true
+    }
+
+    /**
+     * The [TYPE_HOTSPOT_SSID] key of [detection], or null when it is not a following report of a
+     * tracking-type WiFi network on a locally administered BSSID with a name. Only such a
+     * report can store or match the key: an attack finding (evil twin, deauth, rogue AP, hidden
+     * camera, surveillance van, ...) never has [DetectionMethod.WIFI_FOLLOWING] with a tracker
+     * type, and a vendor BSSID is a fixed access point, not a phone hotspot.
+     */
+    fun hotspotKeyOf(detection: Detection): Pair<String, String>? {
+        if (detection.protocol != DetectionProtocol.WIFI) return null
+        if (detection.detectionMethod != DetectionMethod.WIFI_FOLLOWING) return null
+        if (detection.deviceType !in trackerDeviceTypes) return null
+        val mac = matchableMac(detection) ?: return null
+        if (!isRandomizedMac(mac)) return null
+        val ssid = detection.ssid?.takeIf { it.isNotBlank() } ?: return null
+        return TYPE_HOTSPOT_SSID to ssid
     }
 
     /** The device behind [detection] is in [ownKeys] (set of "TYPE\u0000value"). */
@@ -272,13 +313,26 @@ object OwnDeviceMatcher {
     fun keySet(devices: List<OwnDevice>): Set<String> =
         devices.mapTo(HashSet()) { key(it.matchType, it.matchValue) }
 
+    /** The deviceKey entry to store for [detection], or null when it has none. */
+    fun deviceKeyOf(detection: Detection): Pair<String, String>? =
+        detection.deviceKey?.trim()?.takeIf { it.isNotEmpty() }?.let { TYPE_DEVICE_KEY to it }
+
+    /**
+     * Whether the user marked the device with [detection]'s deviceKey as theirs. Opt-in for the
+     * producer of the key: [shouldLowerAlert] and [suppressesTrackingAlert] never look at it.
+     */
+    fun matchesDeviceKey(detection: Detection, ownKeys: Set<String>): Boolean {
+        val (type, value) = deviceKeyOf(detection) ?: return false
+        return key(type, value) in ownKeys
+    }
+
     /** Rows to store when the user marks [detection] as theirs. */
     fun entriesFor(detection: Detection, now: Long = System.currentTimeMillis()): List<OwnDevice> {
         val groupId = UUID.randomUUID().toString()
         val label = detection.deviceName?.takeIf { it.isNotBlank() }
             ?: detection.ssid?.takeIf { it.isNotBlank() }
             ?: detection.deviceType.displayName
-        return keysFor(detection).map { (type, value) ->
+        return (keysFor(detection) + listOfNotNull(deviceKeyOf(detection), hotspotKeyOf(detection))).map { (type, value) ->
             OwnDevice(
                 matchType = type,
                 matchValue = value,
@@ -314,8 +368,15 @@ class OwnDeviceRepository @Inject constructor(
     }
 
     suspend fun unmark(detection: Detection) {
-        OwnDeviceMatcher.keysFor(detection).forEach { (type, value) -> dao.deleteByKey(type, value) }
+        (OwnDeviceMatcher.keysFor(detection) + listOfNotNull(
+            OwnDeviceMatcher.deviceKeyOf(detection), OwnDeviceMatcher.hotspotKeyOf(detection)
+        ))
+            .forEach { (type, value) -> dao.deleteByKey(type, value) }
     }
+
+    /** Whether the device with this Detection.deviceKey was marked as the user's own. */
+    suspend fun isOwnDeviceKey(deviceKey: String): Boolean =
+        deviceKey.isNotBlank() && dao.countByKey(OwnDeviceMatcher.TYPE_DEVICE_KEY, deviceKey.trim()) > 0
 
     suspend fun remove(device: OwnDevice) = dao.deleteGroup(device.groupId)
 

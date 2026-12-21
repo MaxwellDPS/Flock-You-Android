@@ -136,6 +136,28 @@ object JammerRule {
             StrongBssidTracker.indicatesJamming(evidence) ||
             currentAverageSignalDbm < baselineSignalDbm - signalDropDb
     }
+
+    /** Speed (m/s) from which an abrupt loss of strong networks says nothing: 18 km/h, 50-150 m per scan. */
+    const val ABRUPT_LOSS_MAX_SPEED_MPS = 5.0
+
+    /** False when the phone moves at [ABRUPT_LOSS_MAX_SPEED_MPS] or faster; unknown speed keeps the evidence. */
+    fun abruptLossMeaningful(speedMps: Double?): Boolean = speedMps == null || speedMps < ABRUPT_LOSS_MAX_SPEED_MPS
+
+    /**
+     * [evidence] with its abruptly-lost strong networks dropped when the phone moves too fast
+     * for "lost abruptly" to mean anything.
+     *
+     * Detection-lowering change, justification: a strong access point fades before it is lost
+     * only while the phone covers little ground between scans. From a car, scans 10-30 s apart
+     * are 50-1000 m apart, and the strong networks of the place just left are gone in one scan.
+     * On 2026-12-18 that raised a HIGH "Possible RF Jammer" while driving (28 -> 5 networks,
+     * 2 of 3 strong networks "lost abruptly", survivors 31 dB STRONGER). Still caught while
+     * moving: a jammer that removes every network (empty scan), or one that drags the
+     * survivors' signal down by the slider's drop; at walking pace or standing still nothing
+     * changed, and unknown speed keeps the evidence.
+     */
+    fun evidenceAtSpeed(evidence: StrongBssidTracker.Evidence, speedMps: Double?): StrongBssidTracker.Evidence =
+        if (abruptLossMeaningful(speedMps)) evidence else evidence.copy(lostStrong = 0)
 }
 
 /**

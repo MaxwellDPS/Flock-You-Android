@@ -56,7 +56,7 @@ private const val TAG = "ScanningService"
 internal fun ScanningService.applyPrivacySettings(detection: Detection): Detection {
     return if (!currentPrivacySettings.storeLocationWithDetections) {
         // Strip location data for privacy
-        detection.copy(latitude = null, longitude = null)
+        detection.copy(latitude = null, longitude = null, firstLatitude = null, firstLongitude = null)
     } else {
         detection
     }
@@ -128,7 +128,7 @@ internal suspend fun ScanningService.handleDetection(
         val detectionWithFp = try {
             val quickFpResult = falsePositiveAnalyzer.quickCheckWithContext(privacyAwareDetection, baselineEvidence)
             privacyAwareDetection.copy(
-                fpScore = quickFpResult.confidence,
+                fpScore = quickFpResult.storedScore, // null when not scored, never 0.0
                 fpReason = quickFpResult.primaryReason,
                 fpCategory = quickFpResult.category?.name,
                 analyzedAt = if (storeInMemory) System.currentTimeMillis() else null,
@@ -155,9 +155,10 @@ internal suspend fun ScanningService.handleDetection(
         // detections but must not alert, trigger automations or feed the following/correlation
         // history, which would mix recorded devices into the live picture.
         val isTestData = com.flockyou.data.repository.DetectionUpsertPolicy.isTestMode(detection)
-        // Tracker / following detection of a device the user marked as theirs (exact address,
-        // OwnDeviceTrackingGate.kt): stored and shown, but no alert and no following card.
-        val ownTracked = isOwnTrackedDevice(stored)
+        // Tracker / following detection of a device the user marked as theirs (exact address, or
+        // the live tracker key of this sighting: OwnDeviceTrackingGate.kt): stored and shown, but
+        // no alert and no following card.
+        val ownTracked = isOwnTrackedDevice(stored, incoming = detectionWithFp)
         // Every real sighting feeds the per-device history used for following detection
         if (upsert.outcome != UpsertResult.Outcome.THROTTLED && !isTestData) {
             crossDomainAnalyzer.recordSighting(stored, detectionWithFp, isOwnDevice = ownTracked)
@@ -392,7 +393,7 @@ internal fun stampQuickAnalysis(
     result: com.flockyou.ai.QuickFpResult,
     now: Long
 ): Detection = detection.copy(
-    fpScore = result.confidence,
+    fpScore = result.storedScore,
     fpReason = result.primaryReason,
     fpCategory = result.category?.name,
     analyzedAt = now,

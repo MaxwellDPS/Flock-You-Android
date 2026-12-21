@@ -279,6 +279,9 @@ class BleDetectionHandler @Inject constructor(
     /** Unconfirmed advertising bursts, one row per burst episode (BleSignatureChecks.kt). */
     internal val unconfirmedBurstEpisodes = UnconfirmedBurstEpisodes()
 
+    /** Proximity beacons: held until they recur, one row per beacon and place (BleBeaconSightings.kt). */
+    internal val beaconSightings = BeaconSightingGate()
+
     // ==================== BLE Spam Detection State ====================
 
     /**
@@ -363,6 +366,7 @@ class BleDetectionHandler @Inject constructor(
         deviceNameHistory.entries.removeIf { entry -> entry.value.none { it.timestamp >= spamCutoff } }
         spamSourceTracker.prune(now)
         unconfirmedBurstEpisodes.prune(now)
+        beaconSightings.prune(now)
     }
 
     /** Number of addresses the per-address rate limit currently remembers (tests, dumps). */
@@ -440,6 +444,7 @@ class BleDetectionHandler @Inject constructor(
         trackerLedger.clear()
         axonActivations.clear()
         unconfirmedBurstEpisodes.clear()
+        beaconSightings.clear()
         // Clear BLE spam detection state
         appleAdvertisements.clear()
         fastPairAdvertisements.clear()
@@ -515,6 +520,8 @@ class BleDetectionHandler @Inject constructor(
             ?: return null
 
         lastDetectionTime[context.macAddress] = now
+        // A tracker sighting recorded in the ledger but not stored yet (BleTrackerRows.kt)
+        if (result.held) return null
         return result
     }
 

@@ -82,6 +82,8 @@ internal class SimTrack(val subscriptionId: Int) {
     val cellEvidence = ServingCellEvidence()
     // One report per camped test-network cell (CellularEvidence.kt)
     val testNetworkCamps = CampedTestNetworkReports()
+    // One row per rapid-switching episode per cell (CellularSwitchEpisodes.kt)
+    val rapidSwitchEpisodes = RapidSwitchEpisodes()
     /** Radio type of the last snapshot whose generation was known (CellularScoring.generationReference). */
     @Volatile var lastKnownNetworkType: Int? = null
 
@@ -111,6 +113,7 @@ internal class SimTrack(val subscriptionId: Int) {
         pendingTimingAdvanceMismatchReport = false
         cellEvidence.clear()
         testNetworkCamps.clear()
+        rapidSwitchEpisodes.clear()
         lastKnownNetworkType = null
     }
 }

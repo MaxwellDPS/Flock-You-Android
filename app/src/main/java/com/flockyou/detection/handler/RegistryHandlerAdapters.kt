@@ -214,6 +214,7 @@ class CellularRegistryHandler @Inject constructor(
 
     override val supportedDeviceTypes: Set<DeviceType> = setOf(
         DeviceType.STINGRAY_IMSI,
+        DeviceType.CELLULAR_ANOMALY,
         DeviceType.MOTOROLA_POLICE_TECH,
         DeviceType.L3HARRIS_SURVEILLANCE,
         DeviceType.CELLEBRITE_FORENSICS,
@@ -333,7 +334,8 @@ class GnssRegistryHandler @Inject constructor(
 
     override val supportedDeviceTypes: Set<DeviceType> = setOf(
         DeviceType.GNSS_SPOOFER,
-        DeviceType.GNSS_JAMMER
+        DeviceType.GNSS_JAMMER,
+        DeviceType.GNSS_ANOMALY
     )
 
     override val supportedMethods: Set<DetectionMethod> = setOf(

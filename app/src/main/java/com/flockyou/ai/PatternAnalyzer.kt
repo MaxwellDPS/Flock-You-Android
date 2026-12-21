@@ -499,7 +499,7 @@ private fun getComprehensiveDeviceInfoLegacy(deviceType: DeviceType): DeviceInfo
         )
 
         // Cell Site Simulators
-        DeviceType.STINGRAY_IMSI -> DeviceInfo(
+        DeviceType.STINGRAY_IMSI, DeviceType.CELLULAR_ANOMALY -> DeviceInfo(
             description = "Cell-site simulator (IMSI catcher/Stingray) that mimics a cell tower to force phones to connect. " +
                 "Detection analysis includes: encryption downgrade chain tracking (5G->4G->3G->2G), " +
                 "signal spike correlation with new tower appearances, IMSI catcher signature scoring (0-100%), " +
@@ -589,7 +589,7 @@ private fun getComprehensiveDeviceInfoLegacy(deviceType: DeviceType): DeviceInfo
             legalFramework = "Apple added anti-stalking alerts; illegal to track without consent"
         )
         DeviceType.APPLE_FIND_MY_DEVICE -> DeviceInfo(
-            description = "Device of Apple's Find My network that is not an AirTag: AirPods, a third-party Find My tag, or an iPhone / iPad / Mac / Watch that is offline. A third-party tag can track like an AirTag; AirPods and offline Apple devices are usually someone's own belongings. If you don't own it and see it repeatedly, check your belongings.",
+            description = "Device of Apple's Find My network that is not an AirTag: AirPods, a third-party Find My tag, or an iPhone / iPad / Mac / Watch with Find My on (it sends these frames with or without a network connection). A third-party tag can track like an AirTag; AirPods and Apple devices are usually someone's own belongings. If you don't own it and see it repeatedly, check your belongings.",
             category = "Personal Tracker",
             surveillanceType = "Location Tracking",
             typicalOperator = "Private individuals"
@@ -801,7 +801,7 @@ private fun getComprehensiveDeviceInfoLegacy(deviceType: DeviceType): DeviceInfo
             surveillanceType = "Location Manipulation",
             legalFramework = "Federal crime to interfere with GPS signals"
         )
-        DeviceType.GNSS_JAMMER -> DeviceInfo(
+        DeviceType.GNSS_JAMMER, DeviceType.GNSS_ANOMALY -> DeviceInfo(
             description = "GPS/GNSS jamming device detected. Blocks legitimate satellite signals, preventing accurate positioning.",
             category = "GNSS Attack",
             surveillanceType = "Signal Denial",

@@ -19,9 +19,16 @@ import kotlinx.coroutines.launch
 fun MainViewModel.canMarkAsOwnDevice(detection: Detection): Boolean =
     OwnDeviceMatcher.canMark(detection)
 
-/** The device behind [detection] is in the user's own-device list ([ownKeys] from [MainViewModel.ownDeviceKeys]). */
+/**
+ * The device behind [detection] is in the user's own-device list ([ownKeys] from
+ * [MainViewModel.ownDeviceKeys]): by address / stable id, or for a Bluetooth tracker by the
+ * tracker key of its row (TrackerDeviceKey), which stays with the device across address
+ * rotations. Display only ("Yours"); whether an alert is raised is decided in the scanning
+ * service on the live key of each sighting.
+ */
 fun MainViewModel.isOwnDevice(detection: Detection, ownKeys: Set<String>): Boolean =
-    OwnDeviceMatcher.shouldLowerAlert(detection, ownKeys)
+    OwnDeviceMatcher.shouldLowerAlert(detection, ownKeys) ||
+        com.flockyou.detection.framework.TrackerDeviceKey.isOwnByKey(detection, ownKeys)
 
 fun MainViewModel.markAsOwnDevice(detection: Detection) {
     viewModelScope.launch {
@@ -44,7 +51,8 @@ internal fun ownDeviceGroupsMatching(
     detection: Detection,
     devices: List<com.flockyou.data.repository.OwnDevice>
 ): Set<String> {
-    val keys = OwnDeviceMatcher.keysFor(detection)
+    // The tracker key too: after a rotation it is the only entry that still matches the row
+    val keys = (OwnDeviceMatcher.keysFor(detection) + listOfNotNull(OwnDeviceMatcher.deviceKeyOf(detection)))
         .mapTo(HashSet()) { (type, value) -> OwnDeviceMatcher.key(type, value) }
     return devices
         .filter { OwnDeviceMatcher.key(it.matchType, it.matchValue) in keys }

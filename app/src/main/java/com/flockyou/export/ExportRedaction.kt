@@ -25,11 +25,16 @@ data class ExportRedaction(
     fun apply(detection: Detection): Detection {
         val located = when (location) {
             LocationPrecision.EXACT -> detection
+            // The first-seen position is a second copy of where the user was: same treatment
             LocationPrecision.APPROXIMATE -> detection.copy(
                 latitude = detection.latitude?.let(::roundCoordinate),
-                longitude = detection.longitude?.let(::roundCoordinate)
+                longitude = detection.longitude?.let(::roundCoordinate),
+                firstLatitude = detection.firstLatitude?.let(::roundCoordinate),
+                firstLongitude = detection.firstLongitude?.let(::roundCoordinate)
             )
-            LocationPrecision.REMOVED -> detection.copy(latitude = null, longitude = null)
+            LocationPrecision.REMOVED -> detection.copy(
+                latitude = null, longitude = null, firstLatitude = null, firstLongitude = null
+            )
         }
         val scrubbed = if (location == LocationPrecision.EXACT) located else redactEmbeddedLocation(located)
         return if (includeUserNotes) scrubbed else scrubbed.copy(userNote = null)

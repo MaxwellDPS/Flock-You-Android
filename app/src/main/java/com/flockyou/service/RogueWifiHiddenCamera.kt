@@ -1,6 +1,7 @@
 package com.flockyou.service
 
 import com.flockyou.data.model.DetectionPatterns
+import com.flockyou.data.model.DeviceType
 import com.flockyou.data.model.ThreatLevel
 import com.flockyou.service.RogueWifiMonitor.AnomalyConfidence
 import com.flockyou.service.RogueWifiMonitor.Companion.HIDDEN_CAMERA_OUIS
@@ -65,6 +66,38 @@ internal object HiddenCameraWifiRules {
         Regex("(?i)^p2p[-_]?[0-9a-f]*$")
     )
 
+    /**
+     * Address blocks (IEEE assets/oui.csv) of ISP gateways and of Google's home devices. A
+     * setup-mode name on one of them ("SETUP-1A2B", "setup1A2B") is the gateway's or the Nest /
+     * Google Home device's own setup network: the drive audit of 2026-12-20 stored 100 "hidden
+     * camera" rows of that kind, all on these blocks or on locally-administered addresses
+     * derived from them (compared with [BssidSiblings.vendorKey]).
+     * Commscope, Vantiva (formerly Technicolor), Arcadyan, Google.
+     */
+    private val GATEWAY_SETUP_OUIS = setOf(
+        "10:E1:77", "1C:93:7C", "8C:76:3F", "F8:79:0A", "D4:6C:6D",                     // Commscope
+        "08:A7:C0", "3C:B7:4B", "48:4B:D4", "54:A6:5C", "6C:55:E8", "70:03:7E", "98:52:4A", // Vantiva USA
+        "A4:56:CC", "E4:BF:FA", "F4:C1:14", "88:9E:68", "A0:FF:70", "7C:9A:54", "F8:5E:42", // Vantiva USA
+        "80:D0:4A", "D4:B9:2F",                                                          // Vantiva USA
+        "18:60:41",                                                                      // Arcadyan
+        "3C:28:6D", "60:B7:6E", "9C:4F:5F", "B0:2A:43", "B0:6A:41"                       // Google
+    )
+
+    /** Generic setup names, the only ones excused on a gateway address. */
+    private val SETUP_NAME = Regex("(?i)^setup[-_]?[0-9a-f]+$")
+
+    /**
+     * Brand names of things that are not cameras: robot vacuums and other appliances of the
+     * camera brands ("eufy RoboVac", "eufy Clean"). They match the brand pattern of the table.
+     */
+    private val NOT_A_CAMERA_NAME = Regex("(?i).*(robovac|vacuum|robot|[-_ ]clean).*")
+
+    /**
+     * Consumer home-camera system names: the owner's own camera or its base station ("ARLO_VMB_...",
+     * "Blink-..."), recorded as such, not as a hidden camera. Matched only after the brand pattern did.
+     */
+    private val HOME_CAMERA_BRAND = Regex("(?i)^(arlo|blink|wyze|eufy|yi)([-_ ].*)?$")
+
     data class Verdict(
         /** The SSID names a camera; a generic name counts only together with the maker. */
         val ssidMatch: Boolean,
@@ -72,7 +105,9 @@ internal object HiddenCameraWifiRules {
         /** The signature database matches this network: `WifiDetectionHandler` reports it. */
         val coveredBySignature: Boolean,
         /** Only a generic setup-mode / smart-home name matched ([GENERIC_SSID_PATTERNS]). */
-        val genericNameOnly: Boolean = false
+        val genericNameOnly: Boolean = false,
+        /** The name is a consumer home-camera system's ([HOME_CAMERA_BRAND]): typed as a home camera. */
+        val homeCameraBrand: Boolean = false
     ) {
         val confidence: AnomalyConfidence
             get() = if (ssidMatch) AnomalyConfidence.MEDIUM else AnomalyConfidence.LOW
@@ -97,17 +132,39 @@ internal object HiddenCameraWifiRules {
     /** Null when neither the OUI nor the SSID is in the hidden-camera tables. */
     fun verdict(ssid: String, bssid: String): Verdict? {
         val ouiMatch = isCameraOui(bssid)
-        val anySsidMatch = isCameraSsid(ssid)
+        // An appliance of a camera brand is not a camera (justification: NOT_A_CAMERA_NAME).
+        // On a camera maker's address it is still reported, as a maker-only match.
+        val anySsidMatch = isCameraSsid(ssid) && !NOT_A_CAMERA_NAME.matches(ssid)
         if (!ouiMatch && !anySsidMatch) return null
         val generic = anySsidMatch && GENERIC_SSID_PATTERNS.any { it.matches(ssid) }
+        // Detection-lowering change (LOW row -> none), justification at GATEWAY_SETUP_OUIS. A
+        // camera cannot carry those addresses unless it copies them; a setup name on any other
+        // address is still recorded at LOW as before.
+        if (generic && !ouiMatch && SETUP_NAME.matches(ssid) &&
+            BssidSiblings.vendorKey(bssid) in GATEWAY_SETUP_OUIS
+        ) return null
         // A generic name is believed to be a camera only on a camera maker's address
         val ssidMatch = anySsidMatch && (!generic || ouiMatch)
         val covered = (ssid.isNotEmpty() && DetectionPatterns.matchSsidPattern(ssid) != null) ||
             DetectionPatterns.matchMacPrefix(bssid) != null
-        return Verdict(ssidMatch, ouiMatch, covered, genericNameOnly = generic && !ouiMatch)
+        return Verdict(
+            ssidMatch, ouiMatch, covered,
+            genericNameOnly = generic && !ouiMatch,
+            homeCameraBrand = anySsidMatch && HOME_CAMERA_BRAND.matches(ssid)
+        )
+    }
+
+    /** Device type of a home-camera system name, or null (stays a hidden camera). */
+    fun homeCameraType(ssid: String): DeviceType? = when (ssid.lowercase().takeWhile { it.isLetter() }) {
+        "arlo" -> DeviceType.ARLO_CAMERA
+        "blink" -> DeviceType.BLINK_CAMERA
+        "wyze" -> DeviceType.WYZE_CAMERA
+        "eufy" -> DeviceType.EUFY_CAMERA
+        else -> null
     }
 
     fun description(verdict: Verdict): String = when {
+        verdict.homeCameraBrand -> "Home camera system (camera or base station of a consumer brand)"
         verdict.ssidMatch && verdict.ouiMatch -> "Network name and maker match a WiFi camera"
         verdict.ssidMatch -> "Network name matches a WiFi camera"
         verdict.genericNameOnly -> "Network name used by smart devices in setup mode, cameras among them"
@@ -133,6 +190,7 @@ internal object HiddenCameraWifiRules {
     }
 
     fun factors(verdict: Verdict, manufacturer: String): List<String> = buildList {
+        if (verdict.homeCameraBrand) add("Name of a consumer home-camera system: most likely someone's own camera or base station")
         if (verdict.ssidMatch) add("SSID matches camera naming")
         if (verdict.ouiMatch) add("Camera maker MAC ($manufacturer)")
         if (verdict.genericNameOnly) add("Generic setup-mode name: most devices named like this are not cameras")

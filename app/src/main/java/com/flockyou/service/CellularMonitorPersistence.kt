@@ -306,7 +306,10 @@ internal suspend fun CellularMonitor.loadBaselineFromDatabase() {
     val restored = try {
         val since = System.currentTimeMillis() - CellularAnomalyRestore.MAX_AGE_MS
         CellularAnomalyRestore.fromDetections(
-            database.detectionDao().getRecentDetectionsByType(DeviceType.STINGRAY_IMSI.name, since),
+            // Both types a cellular anomaly row can have (observation rows are CELLULAR_ANOMALY)
+            com.flockyou.detection.ObservationDeviceTypes.cellularRowTypes.flatMap { type ->
+                database.detectionDao().getRecentDetectionsByType(type.name, since)
+            },
             merged
         )
     } catch (e: CancellationException) {

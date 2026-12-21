@@ -16,6 +16,13 @@ import com.flockyou.data.model.scoreToThreatLevel
  */
 internal fun BleDetectionHandler.checkVendorSignatures(context: BleDetectionContext): BleDetectionResult? {
     val signature = VendorBleSignatures.match(context.serviceUuids, context.manufacturerData) ?: return null
+    // A Meta advert that names itself a Quest is a VR headset, not camera glasses: a field drive
+    // typed "Quest 3" / "Quest 3S" as SMART_GLASSES. Only the generic Meta signature is skipped;
+    // the Luxottica / Ray-Ban signatures above it still match glasses whatever their name, and
+    // unnamed Meta adverts (glasses do not advertise a Quest name) are still reported.
+    if (signature.id == VendorBleSignatures.META_DEVICE_ID && VendorBleSignatures.isMetaQuestName(context.deviceName)) {
+        return null
+    }
 
     Log.d(TAG_VENDOR, "Vendor signature ${signature.id} -> ${signature.deviceType}")
 

@@ -48,6 +48,23 @@ class FlockBleSignaturesTest {
     }
 
     @Test
+    fun `bare ten digit name on an Apple Continuity advert is not a battery pack`() {
+        // Field case: the same ten-digit name on Apple Nearby Info adverts along a freeway
+        assertNull(FlockBleSignatures.match("0102000000", emptyList(), listOf(DetectionConstants.Ble.MANUFACTURER_ID_APPLE)))
+        assertNull(FlockBleSignatures.match("2302200077", emptyList(), listOf(0x004C, 0x0075)))
+    }
+
+    @Test
+    fun `a real pack is still matched next to Apple data`() {
+        // Stronger signatures do not depend on the absence of Apple data
+        val apple = listOf(DetectionConstants.Ble.MANUFACTURER_ID_APPLE)
+        assertTrue(FlockBleSignatures.match("Penguin-2302200077", emptyList(), apple)!!.threatScore >= 90)
+        assertTrue(FlockBleSignatures.match("2302200077", emptyList(), apple + DetectionConstants.Ble.MANUFACTURER_ID_XUNTONG)!!.threatScore >= 90)
+        // Bare serial with another vendor's data (not Apple) still MEDIUM
+        assertTrue(FlockBleSignatures.match("2302200077", emptyList(), listOf(0x1234))!!.threatScore in 50..69)
+    }
+
+    @Test
     fun `ordinary devices are not matched`() {
         // Apple 0x004C, Samsung 0x0075, Nordic 0x0059; near-miss names
         assertNull(FlockBleSignatures.match("AirPods", listOf(heartRate), listOf(0x004C, 0x0075, 0x0059)))

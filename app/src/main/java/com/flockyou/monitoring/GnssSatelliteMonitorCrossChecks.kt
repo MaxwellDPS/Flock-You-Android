@@ -149,7 +149,8 @@ internal fun GnssSatelliteMonitor.evaluateCrossChecks(
             indicators.add(
                 fmt(
                     "Doppler changes are the same on all %d satellites (common part %.2f m/s², direction-dependent " +
-                        "part %.2f m/s²): what signals arriving from one direction produce when the device moves",
+                        "part %.2f m/s², beyond what the receiver's stated clock drift explains): what signals arriving from " +
+                        "one transmitter produce",
                     raw.commonMode.satellites, raw.commonMode.commonMps2, raw.commonMode.motionMps2
                 )
             )
@@ -280,15 +281,32 @@ internal fun GnssSatelliteMonitor.reportCrossChecks(
     }
 
     val raw = checks.raw
-    if (raw != null && (checks.dopplerCommonMode || checks.codeCarrierMismatch)) {
-        val both = checks.dopplerCommonMode && checks.codeCarrierMismatch
+    // Another GNSS check that holds in this frame (position against cell/Wi-Fi, altitude
+    // against the barometer, the two bands against each other)
+    val otherCheck = when {
+        checks.positionSustained -> "the position disagrees with the cell/Wi-Fi position"
+        checks.altitudeMismatch -> "the altitude disagrees with the pressure sensor"
+        checks.dualBand?.isSuspicious == true -> "the two frequency bands disagree"
+        else -> null
+    }
+    val both = checks.dopplerCommonMode && checks.codeCarrierMismatch
+    // Detection-lowering change, justification: one raw-measurement check alone is no longer
+    // stored as a detection of its own. On a 2026-12-20 drive the Doppler common-mode check held
+    // for 4.5 hours of freeway driving and at home on a desk (52 + 34 rows, one per 5-minute
+    // cooldown, typed as a GNSS spoofer), and the code/carrier check fired indoors from
+    // reflections; neither is evidence on its own. It still counts: it is an indicator of the
+    // combined spoofing assessment (the indicators above), and it is reported here as soon as
+    // the other raw check or another GNSS check agrees. A spoofer that moves the position or
+    // time is caught by the position cross-check, the position / clock jump checks and C/N0
+    // uniformity, none of which changed.
+    if (raw != null && (checks.dopplerCommonMode || checks.codeCarrierMismatch) && (both || otherCheck != null)) {
         reportAnomaly(
             type = GnssAnomalyType.MEASUREMENT_INCONSISTENCY,
             description = when {
                 both -> "Raw satellite measurements are inconsistent: Doppler changes common to every satellite, " +
                     "and code and carrier disagree"
                 checks.dopplerCommonMode -> fmt(
-                    "Doppler changes are identical on all %d satellites while the device moves",
+                    "Doppler changes are identical on all %d satellites beyond what the receiver clock explains",
                     raw.commonMode.satellites
                 )
                 else -> fmt(
@@ -315,13 +333,15 @@ internal fun GnssSatelliteMonitor.reportCrossChecks(
             confidence = if (both) AnomalyConfidence.MEDIUM else AnomalyConfidence.LOW,
             contributingFactors = listOfNotNull(
                 if (checks.dopplerCommonMode) {
-                    "Moving a receiver changes the Doppler of each satellite differently, because they are in " +
-                        "different directions; here every satellite changed alike, as signals from one transmitter do"
+                    "Satellites lie in different directions, so a real sky changes their Doppler differently; here " +
+                        "every satellite changed alike, beyond what the receiver's own clock explains, as signals " +
+                        "from one transmitter do"
                 } else null,
                 if (checks.codeCarrierMismatch) {
                     "The range change measured from the code does not match the carrier Doppler; a real " +
                         "satellite keeps the two in step"
                 } else null,
+                otherCheck?.let { "Agrees with another GNSS check: $it" },
                 "Receiver firmware faults and heavy signal reflections can also cause this; it is weak evidence alone"
             ),
             affectedConstellations = affected,

@@ -98,6 +98,14 @@ class DetectionPatternsTest {
     }
 
     @Test
+    fun `a Raven name alone is HIGH, not CRITICAL`() {
+        // CRITICAL needs the Raven GATT services (checkRavenDevice); the name stays a HIGH alert
+        val result = DetectionPatterns.matchBleNamePattern("Raven 9ABC000000001")!!
+        assertEquals(DeviceType.RAVEN_GUNSHOT_DETECTOR, result.deviceType)
+        assertEquals(ThreatLevel.HIGH, scoreToThreatLevel(result.threatScore))
+    }
+
+    @Test
     fun `matchBleNamePattern detects ShotSpotter variant`() {
         val result = DetectionPatterns.matchBleNamePattern("ShotSpotter_Node")
         assertNotNull("Should detect ShotSpotter", result)

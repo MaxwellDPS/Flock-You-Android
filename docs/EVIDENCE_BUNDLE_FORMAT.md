@@ -46,7 +46,7 @@ The decrypted payload is an ordinary ZIP archive with flat file names:
 |------|---------|
 | `README.txt` | What the bundle is and how to read it |
 | `metadata.json` | Creation time, app version and build type, privilege mode and what this install could observe (for example whether it saw real or randomized MAC addresses), phone model and Android version, the selection used, and the privacy choices applied (location precision, whether notes were included) |
-| `detections.json` | Every stored field of each selected detection, including the raw advertisement/frame data, the user's note and the user's "confirmed threat" mark |
+| `detections.json` | Every stored field of each selected detection, including the raw advertisement/frame data, the user's note and the user's "confirmed threat" mark. One JSON array, oldest record first, written without line breaks (it can be tens of megabytes; `python3 -m json.tool detections.json` indents it). Every record has the same fields; a field without a value is `null` |
 | `timeline.csv` | First-seen and last-seen events of the selected detections in time order |
 | `report.html` | Readable summary with counts, a trace of detection points and possible followers. Self-contained: no scripts, loads nothing from the network |
 | `manifest.json` | Listed last. Size and SHA-256 of every other file |
@@ -66,6 +66,8 @@ The decrypted payload is an ordinary ZIP archive with flat file names:
 ```
 
 Readers (the app and the script) refuse an archive with more than 64 members, more than 128 MiB of unpacked content, a duplicate member name, or a member name that is not a plain file name (`[A-Za-z0-9][A-Za-z0-9._-]{0,99}`). A file in the archive that the manifest does not list is reported, as is a listed file that is missing or whose size or hash differs.
+
+The app does not write a bundle that a reader would refuse: when the selected detections come to more than these limits it reports that the selection is too large, and a smaller selection has to be exported instead. If writing a bundle fails half way, what was written has no authentication tag, cannot be opened, and is removed by the app.
 
 ## What the integrity checks prove
 
