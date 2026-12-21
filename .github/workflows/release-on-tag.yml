@@ -87,7 +87,7 @@ jobs:
           scripts/ci-release-signing.sh mode
 
       - name: Set up Python for ufbt
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: '3.11'
 
