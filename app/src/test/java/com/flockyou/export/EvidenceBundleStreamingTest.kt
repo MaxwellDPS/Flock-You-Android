@@ -351,6 +351,57 @@ class EvidenceBundleStreamingTest {
     }
 
     @Test
+    fun `a file changed after it was opened fails at the end of the read`() {
+        val file = bundleFile(synthetic(200))
+        EvidenceContainer.open(file, passphrase, minIterations = testIterations).use { container ->
+            val intact = container.plaintext().use { it.readBytes() }
+            assertEquals(container.plaintextLength, intact.size.toLong())
+
+            val bytes = file.readBytes()
+            val index = bytes.size / 2
+            bytes[index] = (bytes[index].toInt() xor 1).toByte()
+            file.writeBytes(bytes)
+            try {
+                container.plaintext().use { it.readBytes() }
+                fail("changed ciphertext was decrypted without an error")
+            } catch (expected: IOException) {
+            }
+        }
+    }
+
+    @Test
+    fun `a stream whose tag could not be written is complete and takes no more data`() {
+        val key = ByteArray(32) { it.toByte() }
+        val nonce = ByteArray(12) { (it + 1).toByte() }
+        var failing = false
+        val sink = object : OutputStream() {
+            val written = ByteArrayOutputStream()
+            override fun write(b: Int) = write(byteArrayOf(b.toByte()), 0, 1)
+            override fun write(b: ByteArray, off: Int, len: Int) {
+                if (failing) throw IOException("disk full")
+                written.write(b, off, len)
+            }
+        }
+        val stream = GcmStreams.EncryptingOutputStream(sink, key, nonce, ByteArray(38))
+        stream.write(ByteArray(100))
+        failing = true
+        try {
+            stream.finish()
+            fail("finish did not report the failed write")
+        } catch (expected: IOException) {
+        }
+        failing = false
+        val before = sink.written.size()
+        try {
+            stream.write(ByteArray(16))
+            fail("write after a failed finish")
+        } catch (expected: IOException) {
+        }
+        stream.finish()
+        assertEquals("nothing more, and no tag, after the failure", before, sink.written.size())
+    }
+
+    @Test
     fun `a closed container gives no more plaintext`() {
         val container = EvidenceContainer.open(bundleFile(synthetic(5)), passphrase, minIterations = testIterations)
         container.close()

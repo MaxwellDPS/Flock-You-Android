@@ -5,6 +5,7 @@ import java.io.EOFException
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.security.MessageDigest
 import java.util.Arrays
 import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
@@ -160,14 +161,21 @@ internal object GcmStreams {
             out.write(buffer, 0, count)
         }
 
-        /** Write whatever the cipher still holds, then the tag. */
+        /**
+         * Write whatever the cipher still holds, then the tag. The stream is complete from the
+         * first step on, also when a write below fails: a second attempt would reuse keystream
+         * and absorb the lengths twice.
+         */
         fun finish() {
             if (finished) return
-            emit(cipher.doFinal(buffer, 0))
-            out.write(authenticator.tag())
-            out.flush()
             finished = true
-            Arrays.fill(buffer, 0)
+            try {
+                emit(cipher.doFinal(buffer, 0))
+                out.write(authenticator.tag())
+                out.flush()
+            } finally {
+                Arrays.fill(buffer, 0)
+            }
         }
 
         override fun flush() = out.flush()
@@ -178,16 +186,23 @@ internal object GcmStreams {
     }
 
     /**
-     * Decrypts [cipherLength] bytes of ciphertext from [input]. It does not check the tag:
-     * the caller has compared [tagOf] the same bytes with the stored tag first.
+     * Decrypts [cipherLength] bytes of ciphertext from [input].
+     *
+     * The caller has compared [tagOf] the same bytes with the stored tag first, so nothing is
+     * released from data that never authenticated. With [aad] given, the bytes are also hashed
+     * as they are read and the 16-byte tag that follows them in [input] is compared at the end:
+     * a file changed between that first check and this read ends in an [IOException] instead
+     * of in silently different content. A reader that stops early gets no such check.
      */
     internal class DecryptingInputStream(
         private val input: InputStream,
         key: ByteArray,
         nonce: ByteArray,
-        cipherLength: Long
+        cipherLength: Long,
+        aad: ByteArray? = null
     ) : InputStream() {
         private val cipher = dataCipher(key, nonce)
+        private val authenticator = aad?.let { Authenticator(key, nonce, it) }
         private val encrypted = ByteArray(COPY_CHUNK)
         private val plain = ByteArray(COPY_CHUNK + 2 * BLOCK)
         private val single = ByteArray(1)
@@ -207,12 +222,14 @@ internal object GcmStreams {
                 if (drained) return -1
                 position = 0
                 if (remaining == 0L) {
+                    verifyTag()
                     available = cipher.doFinal(plain, 0)
                     drained = true
                 } else {
                     val n = input.read(encrypted, 0, minOf(encrypted.size.toLong(), remaining).toInt())
                     if (n < 0) throw EOFException("The encrypted data ended early")
                     remaining -= n
+                    authenticator?.ciphertext(encrypted, 0, n)
                     available = cipher.update(encrypted, 0, n, plain, 0)
                 }
             }
@@ -221,6 +238,22 @@ internal object GcmStreams {
             position += take
             available -= take
             return take
+        }
+
+        /** Compare the tag stored after the ciphertext with the one of the bytes just read. */
+        private fun verifyTag() {
+            val expected = authenticator?.tag() ?: return
+            val stored = ByteArray(TAG_BYTES)
+            var filled = 0
+            while (filled < TAG_BYTES) {
+                val n = input.read(stored, filled, TAG_BYTES - filled)
+                if (n < 0) throw EOFException("The encrypted data ended early")
+                filled += n
+            }
+            if (!MessageDigest.isEqual(expected, stored)) {
+                Arrays.fill(plain, 0)
+                throw IOException("The encrypted data changed while it was being read")
+            }
         }
 
         override fun close() {

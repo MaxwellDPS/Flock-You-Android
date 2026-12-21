@@ -200,15 +200,17 @@ object EvidenceContainer {
 
         /**
          * The decrypted content, read and decrypted as it is consumed. Each call starts from
-         * the beginning; the caller closes the stream.
+         * the beginning; the caller closes the stream. The tag is checked again at the end of
+         * each full read, so a file changed since [open] fails with an IOException.
          */
         @Synchronized
         fun plaintext(): InputStream {
             check(!closed) { "The bundle was closed" }
             val input = FileInputStream(file)
             try {
-                skipFully(input, HEADER_LENGTH.toLong())
-                return GcmStreams.DecryptingInputStream(input.buffered(), key, header.nonce, plaintextLength)
+                val headerBytes = ByteArray(HEADER_LENGTH)
+                if (readUpTo(input, headerBytes) != HEADER_LENGTH) throw EOFException("The encrypted data ended early")
+                return GcmStreams.DecryptingInputStream(input.buffered(), key, header.nonce, plaintextLength, headerBytes)
             } catch (e: Exception) {
                 input.close()
                 throw e
