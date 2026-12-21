@@ -1227,7 +1227,7 @@ class UltrasonicDetector(
                 anomaly.analysis?.trackingLikelihood?.let { kotlin.math.round(it).toInt() } ?: anomaly.type.baseScore,
                 anomaly.severity
             ),
-            matchedPatterns = anomaly.contributingFactors.joinToString(", ")
+            matchedPatterns = com.flockyou.data.model.MatchedPatterns.toJson(anomaly.contributingFactors)
         )
     }
 }

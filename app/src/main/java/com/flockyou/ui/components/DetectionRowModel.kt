@@ -6,6 +6,7 @@ import com.flockyou.data.model.Detection
 import com.flockyou.data.model.DetectionMethod
 import com.flockyou.data.model.DetectionProtocol
 import com.flockyou.data.model.ThreatLevel
+import com.flockyou.data.model.fpReasonText
 import com.flockyou.util.CopyText
 
 /** `contentType` for [DetectionRow] items in lazy lists. */
@@ -182,7 +183,7 @@ fun buildDetectionRowModel(
         llmAnalyzed = detection.llmAnalyzed,
         fpCategory = detection.fpCategory,
         deviceName = detection.deviceName,
-        fpReason = detection.fpReason,
+        fpReason = detection.fpReasonText(),
         isActive = detection.isActive,
         threatScore = detection.threatScore,
         detectionMethodName = detection.detectionMethod.displayName,
@@ -224,7 +225,7 @@ fun detectionRowSubtitle(detection: Detection): String {
         detection.fpCategory == FP_CATEGORY_USER_REVIEWED -> "Reviewed - ${detection.deviceType.displayName}"
         detection.fpCategory == FP_CATEGORY_USER_MARKED_FP -> "False positive - safe"
         (detection.fpScore ?: 0f) >= LIKELY_SAFE_FP_SCORE ->
-            "Likely safe - ${detection.fpReason?.takeIf { it.isNotBlank() } ?: "common device"}"
+            "Likely safe - ${detection.fpReasonText() ?: "common device"}"
         // A following row is never hidden by Quiet trackers; say why it is here
         detection.detectionMethod == DetectionMethod.TRACKER_FOLLOWING -> "Seen with you at several places"
         // Aircraft: which signal, never "confirmed" (ADS-B is unauthenticated)

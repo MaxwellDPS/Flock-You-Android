@@ -563,7 +563,7 @@ fun MainViewModel.exportAllDebugInfo(): String {
             sb.appendLine("  Protocol: ${detection.protocol}, Method: ${detection.detectionMethod}")
             sb.appendLine("  Threat: ${detection.threatLevel} (score: ${detection.threatScore})")
             // Only a hardware address is printed as MAC (DetectionAddress); other row keys keep their value
-            val address = com.flockyou.domain.usecase.ExportAddressColumns.of(detection.macAddress)
+            val address = com.flockyou.export.ExportAddressColumns.of(detection.macAddress)
             when {
                 address.mac != null -> sb.appendLine("  MAC: ${address.mac}")
                 address.sourceKey != null -> sb.appendLine("  Source key: ${address.sourceKey}")

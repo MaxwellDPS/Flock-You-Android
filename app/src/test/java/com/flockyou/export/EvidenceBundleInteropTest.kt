@@ -62,7 +62,13 @@ class EvidenceBundleInteropTest {
             userNotesIncluded = true, ephemeralMode = false, caseNote = null
         )
         val rows = listOf(detection("a1", rawData = "raw <data> \"x\"", note = "note"), detection("b1", firstSeen = T0 + MIN))
-        val zip = EvidenceBundle.build(EvidenceBundleContent.assemble(rows, "<html></html>", metadata), "2024-05-01T12:00:00Z")
-        File(target).writeBytes(EvidenceContainer.encrypt(zip, "interop passphrase 123".toCharArray()))
+        // The path the app takes: members streamed into the ZIP, the ZIP encrypted as it is written
+        File(target).outputStream().use { out ->
+            EvidenceContainer.encryptTo(out, "interop passphrase 123".toCharArray()) { plain ->
+                EvidenceBundle.write(plain, "2024-05-01T12:00:00Z") { bundle ->
+                    EvidenceBundleContent.writeMembers(bundle, rows, metadata) { it.append("<html></html>") }
+                }
+            }
+        }
     }
 }

@@ -30,13 +30,18 @@ internal class WifiApMobilityTracker(
         }
     }
 
-    /** How far apart [bssid] has been heard within the window, in metres. */
+    /**
+     * How far apart [bssid] has been heard within the window, in metres, counting only
+     * sightings at least [VehicleWifiRules.MOBILE_MIN_SPAN_MS] apart in time (justification
+     * there: at freeway speed any car is a kilometre from itself within a minute).
+     */
     fun spreadMeters(bssid: String, nowMs: Long): Double {
         val list = points[bssid.uppercase()] ?: return 0.0
         val recent = synchronized(list) {
-            list.filter { nowMs - it.timeMs <= windowMs }.map { it.latitude to it.longitude }
+            list.filter { nowMs - it.timeMs <= windowMs }
+                .map { VehicleWifiRules.TimedPoint(it.latitude, it.longitude, it.timeMs) }
         }
-        return VehicleWifiRules.spreadMeters(recent)
+        return VehicleWifiRules.timedSpreadMeters(recent)
     }
 
     fun clear() = points.clear()

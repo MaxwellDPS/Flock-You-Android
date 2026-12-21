@@ -89,7 +89,13 @@ data class BleDetectionContext(
  * UI process builds its own prompts from the stored row), so they are gone.
  */
 data class BleDetectionResult(
-    val detection: Detection
+    val detection: Detection,
+    /**
+     * The advert was recognised (so no later check in [BleDetectionHandler.handleDetection]
+     * claims it) and recorded, but gets no row yet: a tracker sighting held back by
+     * [TrackerRows]. handleDetection returns null for it.
+     */
+    val held: Boolean = false
 )
 
 // ==================== TRACKER ANALYSIS DATA CLASSES ====================

@@ -144,6 +144,16 @@ class VendorSignaturePatternsTest {
     }
 
     @Test
+    fun `Quest headset names are recognised, glasses names are not`() {
+        for (name in listOf("Quest 3", "Quest 3S", "Meta Quest Pro", "Oculus Quest 2", " quest ")) {
+            assertTrue(name, VendorBleSignatures.isMetaQuestName(name))
+        }
+        for (name in listOf(null, "", "Ray-Ban Meta 0A1B", "Questar", "My Quest 3", "Oakley Meta HSTN")) {
+            assertFalse("$name", VendorBleSignatures.isMetaQuestName(name))
+        }
+    }
+
+    @Test
     fun `SIG signatures ignore common consumer advertisers`() {
         assertNull(sig(data = mapOf(0x004C to "1219AABB")))  // Apple
         assertNull(sig(data = mapOf(0x0075 to "0042")))      // Samsung

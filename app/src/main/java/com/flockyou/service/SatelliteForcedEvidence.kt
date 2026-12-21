@@ -26,7 +26,11 @@ internal object ForcedSatelliteEvidenceSource {
         d.detectionMethod == DetectionMethod.GNSS_JAMMING ||
             d.detectionMethod == DetectionMethod.RF_JAMMER ||
             d.deviceType == DeviceType.GNSS_JAMMER ||
-            d.deviceType == DeviceType.RF_JAMMER
+            d.deviceType == DeviceType.RF_JAMMER ||
+            // Rows that were GNSS_JAMMER before the observation type existed still count, so
+            // the correlation is not quieter for the new type (ObservationDeviceTypes)
+            (d.deviceType == DeviceType.GNSS_ANOMALY &&
+                (d.detectionMethod == DetectionMethod.GNSS_SIGNAL_LOSS || d.detectionMethod == DetectionMethod.GNSS_MULTIPATH))
 
     /**
      * Cellular findings whose kind means terrestrial service was being interfered with: a

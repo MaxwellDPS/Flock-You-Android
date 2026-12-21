@@ -1,0 +1,1606 @@
+{
+  "formatVersion": 1,
+  "database": {
+    "version": 18,
+    "identityHash": "4ecd149e12f1a0f6a67052c5e0fc24d5",
+    "entities": [
+      {
+        "tableName": "detections",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `timestamp` INTEGER NOT NULL, `protocol` TEXT NOT NULL, `detectionMethod` TEXT NOT NULL, `deviceType` TEXT NOT NULL, `deviceName` TEXT, `macAddress` TEXT, `ssid` TEXT, `rssi` INTEGER NOT NULL, `signalStrength` TEXT NOT NULL, `latitude` REAL, `longitude` REAL, `threatLevel` TEXT NOT NULL, `threatScore` INTEGER NOT NULL, `manufacturer` TEXT, `firmwareVersion` TEXT, `serviceUuids` TEXT DEFAULT NULL, `matchedPatterns` TEXT, `rawData` TEXT, `isActive` INTEGER NOT NULL, `seenCount` INTEGER NOT NULL, `lastSeenTimestamp` INTEGER NOT NULL, `detectionSource` TEXT NOT NULL DEFAULT 'UNKNOWN', `fpScore` REAL DEFAULT NULL, `fpReason` TEXT DEFAULT NULL, `fpCategory` TEXT DEFAULT NULL, `analyzedAt` INTEGER DEFAULT NULL, `llmAnalyzed` INTEGER NOT NULL DEFAULT 0, `userNote` TEXT DEFAULT NULL, `confirmedThreat` INTEGER NOT NULL DEFAULT 0, `levelAssessedAt` INTEGER DEFAULT NULL, `firstLatitude` REAL DEFAULT NULL, `firstLongitude` REAL DEFAULT NULL, `analysisText` TEXT DEFAULT NULL, `fpBasisRssi` INTEGER DEFAULT NULL, `deviceKey` TEXT DEFAULT NULL, `previousAddresses` TEXT DEFAULT NULL, PRIMARY KEY(`id`))",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "timestamp",
+            "columnName": "timestamp",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "protocol",
+            "columnName": "protocol",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "detectionMethod",
+            "columnName": "detectionMethod",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "deviceType",
+            "columnName": "deviceType",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "deviceName",
+            "columnName": "deviceName",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "macAddress",
+            "columnName": "macAddress",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "ssid",
+            "columnName": "ssid",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "rssi",
+            "columnName": "rssi",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "signalStrength",
+            "columnName": "signalStrength",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "latitude",
+            "columnName": "latitude",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "longitude",
+            "columnName": "longitude",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "threatLevel",
+            "columnName": "threatLevel",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "threatScore",
+            "columnName": "threatScore",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "manufacturer",
+            "columnName": "manufacturer",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "firmwareVersion",
+            "columnName": "firmwareVersion",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "serviceUuids",
+            "columnName": "serviceUuids",
+            "affinity": "TEXT",
+            "defaultValue": "NULL"
+          },
+          {
+            "fieldPath": "matchedPatterns",
+            "columnName": "matchedPatterns",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "rawData",
+            "columnName": "rawData",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "isActive",
+            "columnName": "isActive",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "seenCount",
+            "columnName": "seenCount",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastSeenTimestamp",
+            "columnName": "lastSeenTimestamp",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "detectionSource",
+            "columnName": "detectionSource",
+            "affinity": "TEXT",
+            "notNull": true,
+            "defaultValue": "'UNKNOWN'"
+          },
+          {
+            "fieldPath": "fpScore",
+            "columnName": "fpScore",
+            "affinity": "REAL",
+            "defaultValue": "NULL"
+          },
+          {
+            "fieldPath": "fpReason",
+            "columnName": "fpReason",
+            "affinity": "TEXT",
+            "defaultValue": "NULL"
+          },
+          {
+            "fieldPath": "fpCategory",
+            "columnName": "fpCategory",
+            "affinity": "TEXT",
+            "defaultValue": "NULL"
+          },
+          {
+            "fieldPath": "analyzedAt",
+            "columnName": "analyzedAt",
+            "affinity": "INTEGER",
+            "defaultValue": "NULL"
+          },
+          {
+            "fieldPath": "llmAnalyzed",
+            "columnName": "llmAnalyzed",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "userNote",
+            "columnName": "userNote",
+            "affinity": "TEXT",
+            "defaultValue": "NULL"
+          },
+          {
+            "fieldPath": "confirmedThreat",
+            "columnName": "confirmedThreat",
+            "affinity": "INTEGER",
+            "notNull": true,
+            "defaultValue": "0"
+          },
+          {
+            "fieldPath": "levelAssessedAt",
+            "columnName": "levelAssessedAt",
+            "affinity": "INTEGER",
+            "defaultValue": "NULL"
+          },
+          {
+            "fieldPath": "firstLatitude",
+            "columnName": "firstLatitude",
+            "affinity": "REAL",
+            "defaultValue": "NULL"
+          },
+          {
+            "fieldPath": "firstLongitude",
+            "columnName": "firstLongitude",
+            "affinity": "REAL",
+            "defaultValue": "NULL"
+          },
+          {
+            "fieldPath": "analysisText",
+            "columnName": "analysisText",
+            "affinity": "TEXT",
+            "defaultValue": "NULL"
+          },
+          {
+            "fieldPath": "fpBasisRssi",
+            "columnName": "fpBasisRssi",
+            "affinity": "INTEGER",
+            "defaultValue": "NULL"
+          },
+          {
+            "fieldPath": "deviceKey",
+            "columnName": "deviceKey",
+            "affinity": "TEXT",
+            "defaultValue": "NULL"
+          },
+          {
+            "fieldPath": "previousAddresses",
+            "columnName": "previousAddresses",
+            "affinity": "TEXT",
+            "defaultValue": "NULL"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_detections_macAddress",
+            "unique": false,
+            "columnNames": [
+              "macAddress"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_detections_macAddress` ON `${TABLE_NAME}` (`macAddress`)"
+          },
+          {
+            "name": "index_detections_ssid",
+            "unique": false,
+            "columnNames": [
+              "ssid"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_detections_ssid` ON `${TABLE_NAME}` (`ssid`)"
+          },
+          {
+            "name": "index_detections_threatLevel",
+            "unique": false,
+            "columnNames": [
+              "threatLevel"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_detections_threatLevel` ON `${TABLE_NAME}` (`threatLevel`)"
+          },
+          {
+            "name": "index_detections_deviceType",
+            "unique": false,
+            "columnNames": [
+              "deviceType"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_detections_deviceType` ON `${TABLE_NAME}` (`deviceType`)"
+          },
+          {
+            "name": "index_detections_timestamp",
+            "unique": false,
+            "columnNames": [
+              "timestamp"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_detections_timestamp` ON `${TABLE_NAME}` (`timestamp`)"
+          },
+          {
+            "name": "index_detections_lastSeenTimestamp",
+            "unique": false,
+            "columnNames": [
+              "lastSeenTimestamp"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_detections_lastSeenTimestamp` ON `${TABLE_NAME}` (`lastSeenTimestamp`)"
+          },
+          {
+            "name": "index_detections_isActive",
+            "unique": false,
+            "columnNames": [
+              "isActive"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_detections_isActive` ON `${TABLE_NAME}` (`isActive`)"
+          },
+          {
+            "name": "index_detections_serviceUuids",
+            "unique": false,
+            "columnNames": [
+              "serviceUuids"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_detections_serviceUuids` ON `${TABLE_NAME}` (`serviceUuids`)"
+          },
+          {
+            "name": "index_detections_deviceKey",
+            "unique": false,
+            "columnNames": [
+              "deviceKey"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_detections_deviceKey` ON `${TABLE_NAME}` (`deviceKey`)"
+          }
+        ]
+      },
+      {
+        "tableName": "oui_entries",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`ouiPrefix` TEXT NOT NULL, `organizationName` TEXT NOT NULL, `registry` TEXT NOT NULL, `address` TEXT, `lastUpdated` INTEGER NOT NULL, PRIMARY KEY(`ouiPrefix`))",
+        "fields": [
+          {
+            "fieldPath": "ouiPrefix",
+            "columnName": "ouiPrefix",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "organizationName",
+            "columnName": "organizationName",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "registry",
+            "columnName": "registry",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "address",
+            "columnName": "address",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "lastUpdated",
+            "columnName": "lastUpdated",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "ouiPrefix"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_oui_entries_ouiPrefix",
+            "unique": true,
+            "columnNames": [
+              "ouiPrefix"
+            ],
+            "orders": [],
+            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `index_oui_entries_ouiPrefix` ON `${TABLE_NAME}` (`ouiPrefix`)"
+          }
+        ]
+      },
+      {
+        "tableName": "seen_cell_towers",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`cellId` TEXT NOT NULL, `lac` INTEGER, `tac` INTEGER, `mcc` TEXT, `mnc` TEXT, `operator` TEXT, `networkType` TEXT NOT NULL, `networkGeneration` TEXT NOT NULL, `firstSeen` INTEGER NOT NULL, `lastSeen` INTEGER NOT NULL, `seenCount` INTEGER NOT NULL, `minSignal` INTEGER NOT NULL, `maxSignal` INTEGER NOT NULL, `lastSignal` INTEGER NOT NULL, `latitude` REAL, `longitude` REAL, `isTrusted` INTEGER NOT NULL, PRIMARY KEY(`cellId`))",
+        "fields": [
+          {
+            "fieldPath": "cellId",
+            "columnName": "cellId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lac",
+            "columnName": "lac",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "tac",
+            "columnName": "tac",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "mcc",
+            "columnName": "mcc",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "mnc",
+            "columnName": "mnc",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "operator",
+            "columnName": "operator",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "networkType",
+            "columnName": "networkType",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "networkGeneration",
+            "columnName": "networkGeneration",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "firstSeen",
+            "columnName": "firstSeen",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastSeen",
+            "columnName": "lastSeen",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "seenCount",
+            "columnName": "seenCount",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "minSignal",
+            "columnName": "minSignal",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "maxSignal",
+            "columnName": "maxSignal",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastSignal",
+            "columnName": "lastSignal",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "latitude",
+            "columnName": "latitude",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "longitude",
+            "columnName": "longitude",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "isTrusted",
+            "columnName": "isTrusted",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "cellId"
+          ]
+        }
+      },
+      {
+        "tableName": "trusted_cells",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`cellId` TEXT NOT NULL, `seenCount` INTEGER NOT NULL, `firstSeen` INTEGER NOT NULL, `lastSeen` INTEGER NOT NULL, `locationsJson` TEXT NOT NULL, `operator` TEXT, `networkType` TEXT, PRIMARY KEY(`cellId`))",
+        "fields": [
+          {
+            "fieldPath": "cellId",
+            "columnName": "cellId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "seenCount",
+            "columnName": "seenCount",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "firstSeen",
+            "columnName": "firstSeen",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastSeen",
+            "columnName": "lastSeen",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "locationsJson",
+            "columnName": "locationsJson",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "operator",
+            "columnName": "operator",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "networkType",
+            "columnName": "networkType",
+            "affinity": "TEXT"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "cellId"
+          ]
+        }
+      },
+      {
+        "tableName": "cellular_events",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `timestamp` INTEGER NOT NULL, `eventType` TEXT NOT NULL, `title` TEXT NOT NULL, `description` TEXT NOT NULL, `cellId` TEXT, `networkType` TEXT, `signalStrength` INTEGER, `isAnomaly` INTEGER NOT NULL, `threatLevel` TEXT NOT NULL, `latitude` REAL, `longitude` REAL, PRIMARY KEY(`id`))",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "timestamp",
+            "columnName": "timestamp",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "eventType",
+            "columnName": "eventType",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "title",
+            "columnName": "title",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "description",
+            "columnName": "description",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "cellId",
+            "columnName": "cellId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "networkType",
+            "columnName": "networkType",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "signalStrength",
+            "columnName": "signalStrength",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "isAnomaly",
+            "columnName": "isAnomaly",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "threatLevel",
+            "columnName": "threatLevel",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "latitude",
+            "columnName": "latitude",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "longitude",
+            "columnName": "longitude",
+            "affinity": "REAL"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_cellular_events_timestamp",
+            "unique": false,
+            "columnNames": [
+              "timestamp"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_cellular_events_timestamp` ON `${TABLE_NAME}` (`timestamp`)"
+          }
+        ]
+      },
+      {
+        "tableName": "own_devices",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `matchType` TEXT NOT NULL, `matchValue` TEXT NOT NULL, `label` TEXT, `deviceType` TEXT, `protocol` TEXT, `groupId` TEXT NOT NULL, `addedAt` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "matchType",
+            "columnName": "matchType",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "matchValue",
+            "columnName": "matchValue",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "label",
+            "columnName": "label",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "deviceType",
+            "columnName": "deviceType",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "protocol",
+            "columnName": "protocol",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "groupId",
+            "columnName": "groupId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "addedAt",
+            "columnName": "addedAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_own_devices_matchType_matchValue",
+            "unique": true,
+            "columnNames": [
+              "matchType",
+              "matchValue"
+            ],
+            "orders": [],
+            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `index_own_devices_matchType_matchValue` ON `${TABLE_NAME}` (`matchType`, `matchValue`)"
+          }
+        ]
+      },
+      {
+        "tableName": "drone_flights",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `droneKey` TEXT NOT NULL, `uasId` TEXT, `startedAt` INTEGER NOT NULL, `endedAt` INTEGER NOT NULL, `pointCount` INTEGER NOT NULL, `track` TEXT NOT NULL, `operatorLatitude` REAL, `operatorLongitude` REAL, `maxHeightM` REAL, `pathLengthM` REAL NOT NULL, `verticalIsAltitude` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "droneKey",
+            "columnName": "droneKey",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "uasId",
+            "columnName": "uasId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "startedAt",
+            "columnName": "startedAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "endedAt",
+            "columnName": "endedAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "pointCount",
+            "columnName": "pointCount",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "track",
+            "columnName": "track",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "operatorLatitude",
+            "columnName": "operatorLatitude",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "operatorLongitude",
+            "columnName": "operatorLongitude",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "maxHeightM",
+            "columnName": "maxHeightM",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "pathLengthM",
+            "columnName": "pathLengthM",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "verticalIsAltitude",
+            "columnName": "verticalIsAltitude",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_drone_flights_endedAt",
+            "unique": false,
+            "columnNames": [
+              "endedAt"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_drone_flights_endedAt` ON `${TABLE_NAME}` (`endedAt`)"
+          },
+          {
+            "name": "index_drone_flights_droneKey",
+            "unique": false,
+            "columnNames": [
+              "droneKey"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_drone_flights_droneKey` ON `${TABLE_NAME}` (`droneKey`)"
+          }
+        ]
+      },
+      {
+        "tableName": "cell_sightings",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `cellId` TEXT NOT NULL, `timestamp` INTEGER NOT NULL, `latitude` REAL, `longitude` REAL, `accuracyM` REAL, `dbm` INTEGER NOT NULL, `rsrp` INTEGER, `rsrq` INTEGER, `sinr` INTEGER, `timingAdvance` INTEGER, `networkType` TEXT NOT NULL, `networkGeneration` TEXT NOT NULL, `simSlot` INTEGER, `pci` INTEGER, `arfcn` INTEGER)",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "cellId",
+            "columnName": "cellId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "timestamp",
+            "columnName": "timestamp",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "latitude",
+            "columnName": "latitude",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "longitude",
+            "columnName": "longitude",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "accuracyM",
+            "columnName": "accuracyM",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "dbm",
+            "columnName": "dbm",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "rsrp",
+            "columnName": "rsrp",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "rsrq",
+            "columnName": "rsrq",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "sinr",
+            "columnName": "sinr",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "timingAdvance",
+            "columnName": "timingAdvance",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "networkType",
+            "columnName": "networkType",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "networkGeneration",
+            "columnName": "networkGeneration",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "simSlot",
+            "columnName": "simSlot",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "pci",
+            "columnName": "pci",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "arfcn",
+            "columnName": "arfcn",
+            "affinity": "INTEGER"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_cell_sightings_cellId_timestamp",
+            "unique": false,
+            "columnNames": [
+              "cellId",
+              "timestamp"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_cell_sightings_cellId_timestamp` ON `${TABLE_NAME}` (`cellId`, `timestamp`)"
+          },
+          {
+            "name": "index_cell_sightings_timestamp",
+            "unique": false,
+            "columnNames": [
+              "timestamp"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_cell_sightings_timestamp` ON `${TABLE_NAME}` (`timestamp`)"
+          }
+        ]
+      },
+      {
+        "tableName": "probe_runs",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `probeId` TEXT NOT NULL, `executorKind` TEXT NOT NULL, `radioResource` TEXT NOT NULL, `ownerKey` TEXT NOT NULL, `executionMode` TEXT NOT NULL, `schemaVersion` INTEGER, `wireOperationId` INTEGER, `transportGeneration` INTEGER, `lifecycle` TEXT NOT NULL, `createdAtMs` INTEGER NOT NULL, `updatedAtMs` INTEGER NOT NULL, `endedAtMs` INTEGER, `cancelRequestedAtMs` INTEGER, `writeAcceptedAtMs` INTEGER, `workerAcceptedAtMs` INTEGER, `transmittedAtMs` INTEGER, `completionAckAtMs` INTEGER, `effectObservedAtMs` INTEGER, `operatorConfirmedAtMs` INTEGER, `operatorEffect` TEXT NOT NULL, `parametersJson` TEXT NOT NULL, `authorizationTimestampMs` INTEGER NOT NULL, `authorizationExpiresAtMs` INTEGER NOT NULL, `authorizationTokenHash` TEXT, `authorizationNote` TEXT, `latitude` REAL, `longitude` REAL, `firmwareIdentity` TEXT, `probeSchemaVersion` INTEGER, `implementedProbesMask` INTEGER, `externalRadioProtocolVersion` INTEGER, `externalCapabilitiesMask` INTEGER, `armStateKnown` INTEGER NOT NULL, `probesArmed` INTEGER, `armRemainingMs` INTEGER, `statusCapturedAtMs` INTEGER, `terminalErrorCode` INTEGER, `terminalDetail` TEXT, `observationCount` INTEGER NOT NULL, `observationPayloadBytes` INTEGER NOT NULL, `observationsDropped` INTEGER NOT NULL, PRIMARY KEY(`id`))",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "probeId",
+            "columnName": "probeId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "executorKind",
+            "columnName": "executorKind",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "radioResource",
+            "columnName": "radioResource",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "ownerKey",
+            "columnName": "ownerKey",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "executionMode",
+            "columnName": "executionMode",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "schemaVersion",
+            "columnName": "schemaVersion",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "wireOperationId",
+            "columnName": "wireOperationId",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "transportGeneration",
+            "columnName": "transportGeneration",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "lifecycle",
+            "columnName": "lifecycle",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "createdAtMs",
+            "columnName": "createdAtMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "updatedAtMs",
+            "columnName": "updatedAtMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "endedAtMs",
+            "columnName": "endedAtMs",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "cancelRequestedAtMs",
+            "columnName": "cancelRequestedAtMs",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "writeAcceptedAtMs",
+            "columnName": "writeAcceptedAtMs",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "workerAcceptedAtMs",
+            "columnName": "workerAcceptedAtMs",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "transmittedAtMs",
+            "columnName": "transmittedAtMs",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "completionAckAtMs",
+            "columnName": "completionAckAtMs",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "effectObservedAtMs",
+            "columnName": "effectObservedAtMs",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "operatorConfirmedAtMs",
+            "columnName": "operatorConfirmedAtMs",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "operatorEffect",
+            "columnName": "operatorEffect",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "parametersJson",
+            "columnName": "parametersJson",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "authorizationTimestampMs",
+            "columnName": "authorizationTimestampMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "authorizationExpiresAtMs",
+            "columnName": "authorizationExpiresAtMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "authorizationTokenHash",
+            "columnName": "authorizationTokenHash",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "authorizationNote",
+            "columnName": "authorizationNote",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "latitude",
+            "columnName": "latitude",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "longitude",
+            "columnName": "longitude",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "firmwareIdentity",
+            "columnName": "firmwareIdentity",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "probeSchemaVersion",
+            "columnName": "probeSchemaVersion",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "implementedProbesMask",
+            "columnName": "implementedProbesMask",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "externalRadioProtocolVersion",
+            "columnName": "externalRadioProtocolVersion",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "externalCapabilitiesMask",
+            "columnName": "externalCapabilitiesMask",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "armStateKnown",
+            "columnName": "armStateKnown",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "probesArmed",
+            "columnName": "probesArmed",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "armRemainingMs",
+            "columnName": "armRemainingMs",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "statusCapturedAtMs",
+            "columnName": "statusCapturedAtMs",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "terminalErrorCode",
+            "columnName": "terminalErrorCode",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "terminalDetail",
+            "columnName": "terminalDetail",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "observationCount",
+            "columnName": "observationCount",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "observationPayloadBytes",
+            "columnName": "observationPayloadBytes",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "observationsDropped",
+            "columnName": "observationsDropped",
+            "affinity": "INTEGER",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_probe_runs_createdAtMs",
+            "unique": false,
+            "columnNames": [
+              "createdAtMs"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_probe_runs_createdAtMs` ON `${TABLE_NAME}` (`createdAtMs`)"
+          },
+          {
+            "name": "index_probe_runs_probeId_createdAtMs",
+            "unique": false,
+            "columnNames": [
+              "probeId",
+              "createdAtMs"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_probe_runs_probeId_createdAtMs` ON `${TABLE_NAME}` (`probeId`, `createdAtMs`)"
+          },
+          {
+            "name": "index_probe_runs_ownerKey_lifecycle",
+            "unique": false,
+            "columnNames": [
+              "ownerKey",
+              "lifecycle"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_probe_runs_ownerKey_lifecycle` ON `${TABLE_NAME}` (`ownerKey`, `lifecycle`)"
+          }
+        ]
+      },
+      {
+        "tableName": "probe_observations",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `runId` TEXT NOT NULL, `phase` TEXT NOT NULL, `kind` TEXT NOT NULL, `outcome` TEXT NOT NULL, `correlation` TEXT NOT NULL, `receivedAtMs` INTEGER NOT NULL, `firmwareUptimeMs` INTEGER, `detectionId` TEXT, `captureId` TEXT, `payloadJson` TEXT NOT NULL, `payloadBytes` INTEGER NOT NULL, `dedupeKey` TEXT NOT NULL, PRIMARY KEY(`id`), FOREIGN KEY(`runId`) REFERENCES `probe_runs`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE )",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "runId",
+            "columnName": "runId",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "phase",
+            "columnName": "phase",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "kind",
+            "columnName": "kind",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "outcome",
+            "columnName": "outcome",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "correlation",
+            "columnName": "correlation",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "receivedAtMs",
+            "columnName": "receivedAtMs",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "firmwareUptimeMs",
+            "columnName": "firmwareUptimeMs",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "detectionId",
+            "columnName": "detectionId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "captureId",
+            "columnName": "captureId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "payloadJson",
+            "columnName": "payloadJson",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "payloadBytes",
+            "columnName": "payloadBytes",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "dedupeKey",
+            "columnName": "dedupeKey",
+            "affinity": "TEXT",
+            "notNull": true
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_probe_observations_runId_dedupeKey",
+            "unique": true,
+            "columnNames": [
+              "runId",
+              "dedupeKey"
+            ],
+            "orders": [],
+            "createSql": "CREATE UNIQUE INDEX IF NOT EXISTS `index_probe_observations_runId_dedupeKey` ON `${TABLE_NAME}` (`runId`, `dedupeKey`)"
+          },
+          {
+            "name": "index_probe_observations_detectionId",
+            "unique": false,
+            "columnNames": [
+              "detectionId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_probe_observations_detectionId` ON `${TABLE_NAME}` (`detectionId`)"
+          },
+          {
+            "name": "index_probe_observations_captureId",
+            "unique": false,
+            "columnNames": [
+              "captureId"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_probe_observations_captureId` ON `${TABLE_NAME}` (`captureId`)"
+          }
+        ],
+        "foreignKeys": [
+          {
+            "table": "probe_runs",
+            "onDelete": "CASCADE",
+            "onUpdate": "NO ACTION",
+            "columns": [
+              "runId"
+            ],
+            "referencedColumns": [
+              "id"
+            ]
+          }
+        ]
+      },
+      {
+        "tableName": "tracker_sightings",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `mac` TEXT NOT NULL, `deviceType` TEXT NOT NULL, `family` TEXT NOT NULL, `timestamp` INTEGER NOT NULL, `rssi` INTEGER NOT NULL, `latitude` REAL, `longitude` REAL, `accuracyM` REAL, `lastMotionAt` INTEGER)",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "mac",
+            "columnName": "mac",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "deviceType",
+            "columnName": "deviceType",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "family",
+            "columnName": "family",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "timestamp",
+            "columnName": "timestamp",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "rssi",
+            "columnName": "rssi",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "latitude",
+            "columnName": "latitude",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "longitude",
+            "columnName": "longitude",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "accuracyM",
+            "columnName": "accuracyM",
+            "affinity": "REAL"
+          },
+          {
+            "fieldPath": "lastMotionAt",
+            "columnName": "lastMotionAt",
+            "affinity": "INTEGER"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_tracker_sightings_timestamp",
+            "unique": false,
+            "columnNames": [
+              "timestamp"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_tracker_sightings_timestamp` ON `${TABLE_NAME}` (`timestamp`)"
+          }
+        ]
+      },
+      {
+        "tableName": "wifi_place_sightings",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `bssid` TEXT NOT NULL, `latitude` REAL NOT NULL, `longitude` REAL NOT NULL, `firstSeen` INTEGER NOT NULL, `lastSeen` INTEGER NOT NULL, `sightingCount` INTEGER NOT NULL, `lastRssi` INTEGER NOT NULL, `accuracyM` REAL DEFAULT NULL)",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "bssid",
+            "columnName": "bssid",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "latitude",
+            "columnName": "latitude",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "longitude",
+            "columnName": "longitude",
+            "affinity": "REAL",
+            "notNull": true
+          },
+          {
+            "fieldPath": "firstSeen",
+            "columnName": "firstSeen",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastSeen",
+            "columnName": "lastSeen",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "sightingCount",
+            "columnName": "sightingCount",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastRssi",
+            "columnName": "lastRssi",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "accuracyM",
+            "columnName": "accuracyM",
+            "affinity": "REAL",
+            "defaultValue": "NULL"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": true,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_wifi_place_sightings_bssid",
+            "unique": false,
+            "columnNames": [
+              "bssid"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_wifi_place_sightings_bssid` ON `${TABLE_NAME}` (`bssid`)"
+          },
+          {
+            "name": "index_wifi_place_sightings_lastSeen",
+            "unique": false,
+            "columnNames": [
+              "lastSeen"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_wifi_place_sightings_lastSeen` ON `${TABLE_NAME}` (`lastSeen`)"
+          }
+        ]
+      },
+      {
+        "tableName": "aircraft_sightings",
+        "createSql": "CREATE TABLE IF NOT EXISTS `${TABLE_NAME}` (`id` TEXT NOT NULL, `icaoHex` TEXT NOT NULL, `callsign` TEXT, `registration` TEXT, `category` TEXT, `aircraftType` TEXT, `registrant` TEXT, `basis` TEXT, `registrantSource` TEXT, `firstSeenAt` INTEGER NOT NULL, `lastSeenAt` INTEGER NOT NULL, `messageCount` INTEGER NOT NULL, `minAltitudeFt` INTEGER, `maxAltitudeFt` INTEGER, `hadPosition` INTEGER NOT NULL, `squawk` TEXT, `detectionId` TEXT, `detectionLevel` TEXT, PRIMARY KEY(`id`))",
+        "fields": [
+          {
+            "fieldPath": "id",
+            "columnName": "id",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "icaoHex",
+            "columnName": "icaoHex",
+            "affinity": "TEXT",
+            "notNull": true
+          },
+          {
+            "fieldPath": "callsign",
+            "columnName": "callsign",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "registration",
+            "columnName": "registration",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "category",
+            "columnName": "category",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "aircraftType",
+            "columnName": "aircraftType",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "registrant",
+            "columnName": "registrant",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "basis",
+            "columnName": "basis",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "registrantSource",
+            "columnName": "registrantSource",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "firstSeenAt",
+            "columnName": "firstSeenAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "lastSeenAt",
+            "columnName": "lastSeenAt",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "messageCount",
+            "columnName": "messageCount",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "minAltitudeFt",
+            "columnName": "minAltitudeFt",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "maxAltitudeFt",
+            "columnName": "maxAltitudeFt",
+            "affinity": "INTEGER"
+          },
+          {
+            "fieldPath": "hadPosition",
+            "columnName": "hadPosition",
+            "affinity": "INTEGER",
+            "notNull": true
+          },
+          {
+            "fieldPath": "squawk",
+            "columnName": "squawk",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "detectionId",
+            "columnName": "detectionId",
+            "affinity": "TEXT"
+          },
+          {
+            "fieldPath": "detectionLevel",
+            "columnName": "detectionLevel",
+            "affinity": "TEXT"
+          }
+        ],
+        "primaryKey": {
+          "autoGenerate": false,
+          "columnNames": [
+            "id"
+          ]
+        },
+        "indices": [
+          {
+            "name": "index_aircraft_sightings_lastSeenAt",
+            "unique": false,
+            "columnNames": [
+              "lastSeenAt"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_aircraft_sightings_lastSeenAt` ON `${TABLE_NAME}` (`lastSeenAt`)"
+          },
+          {
+            "name": "index_aircraft_sightings_icaoHex",
+            "unique": false,
+            "columnNames": [
+              "icaoHex"
+            ],
+            "orders": [],
+            "createSql": "CREATE INDEX IF NOT EXISTS `index_aircraft_sightings_icaoHex` ON `${TABLE_NAME}` (`icaoHex`)"
+          }
+        ]
+      }
+    ],
+    "setupQueries": [
+      "CREATE TABLE IF NOT EXISTS room_master_table (id INTEGER PRIMARY KEY,identity_hash TEXT)",
+      "INSERT OR REPLACE INTO room_master_table (id,identity_hash) VALUES(42, '4ecd149e12f1a0f6a67052c5e0fc24d5')"
+    ]
+  }
+}

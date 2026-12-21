@@ -84,15 +84,41 @@ class OwnDeviceTrackingTest {
     }
 
     @Test
-    fun `own WiFi hotspot following is suppressed by BSSID, never by SSID`() {
+    fun `own WiFi hotspot following is suppressed by BSSID, and by name only on a randomised BSSID`() {
         val own = keysOf(hotspot())
         assertTrue(OwnDeviceMatcher.canMark(hotspot()))
         assertTrue(OwnDeviceMatcher.suppressesTrackingAlert(hotspot(), own))
-        // Same SSID from another BSSID (anyone can broadcast it) is not mine
-        assertFalse(OwnDeviceMatcher.suppressesTrackingAlert(hotspot(bssid = "02:00:00:00:00:99"), own))
+        assertTrue(OwnDeviceMatcher.key(OwnDeviceMatcher.TYPE_HOTSPOT_SSID, "myhotspot") in own)
+        // "My hotspot": the phone hotspot comes back on another randomised BSSID
+        assertTrue(OwnDeviceMatcher.suppressesTrackingAlert(hotspot(bssid = "06:00:00:00:00:99"), own))
+        // The same name on a vendor (globally administered) BSSID is not covered
+        assertFalse(OwnDeviceMatcher.suppressesTrackingAlert(hotspot(bssid = "00:1B:00:00:00:99"), own))
         // An SSID-only key never suppresses a tracking alert
         val ssidOnly = keysOf(hotspot(bssid = null))
         assertFalse(OwnDeviceMatcher.suppressesTrackingAlert(hotspot(bssid = null), ssidOnly))
+    }
+
+    @Test
+    fun `my hotspot never covers an attack or a camera using the same name`() {
+        val own = keysOf(hotspot())
+        val clone = "0A:00:00:00:00:77"
+        for (method in listOf(
+            DetectionMethod.WIFI_EVIL_TWIN, DetectionMethod.WIFI_DEAUTH_ATTACK,
+            DetectionMethod.WIFI_ROGUE_AP, DetectionMethod.WIFI_KARMA_ATTACK,
+            DetectionMethod.WIFI_HIDDEN_CAMERA, DetectionMethod.WIFI_SURVEILLANCE_VAN
+        )) {
+            assertFalse(method.name, OwnDeviceMatcher.suppressesTrackingAlert(hotspot(method = method, bssid = clone), own))
+            assertFalse(method.name, OwnDeviceMatcher.shouldLowerAlert(hotspot(method = method, bssid = clone), own))
+        }
+        // A following report typed as a camera or surveillance van is not "my hotspot" either
+        for (type in listOf(DeviceType.HIDDEN_CAMERA, DeviceType.SURVEILLANCE_VAN, DeviceType.ROGUE_AP)) {
+            val row = hotspot(bssid = clone).copy(deviceType = type)
+            assertNull(type.name, OwnDeviceMatcher.hotspotKeyOf(row))
+            assertFalse(type.name, OwnDeviceMatcher.suppressesTrackingAlert(row, own))
+        }
+        // Marking a vendor-BSSID network stores no name key
+        assertNull(OwnDeviceMatcher.hotspotKeyOf(hotspot(bssid = "00:1B:00:00:00:01")))
+        assertFalse(OwnDeviceMatcher.key(OwnDeviceMatcher.TYPE_HOTSPOT_SSID, "myhotspot") in keysOf(hotspot(bssid = "00:1B:00:00:00:01")))
     }
 
     @Test

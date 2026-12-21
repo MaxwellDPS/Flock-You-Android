@@ -26,7 +26,7 @@ class QuietTrackersLabelTest {
         // One row per switch, and together the rows cover every quietable type
         assertEquals(QuietTrackerPolicy.switchCoverage.keys.toList(), quietTrackerRows.map { it.type })
         assertEquals(QuietTrackerPolicy.quietableDeviceTypes, quietTrackerRows.flatMap { it.covers }.toSet())
-        assertEquals(listOf("AirTags", "Tile trackers", "Samsung SmartTags"), quietTrackerRows.map { it.label })
+        assertEquals(listOf("AirTags", "Tile trackers", "Samsung SmartTags", "Other trackers"), quietTrackerRows.map { it.label })
         // The AirTag row quiets the other Apple Find My devices too, and its note says so
         assertEquals(
             setOf(DeviceType.AIRTAG, DeviceType.APPLE_FIND_MY_DEVICE),
@@ -36,7 +36,8 @@ class QuietTrackersLabelTest {
             listOf(
                 "Also AirPods and other Apple Find My devices.",
                 "Tile has no built-in anti-stalking alert.",
-                null
+                null,
+                QUIET_TRACKERS_OTHER_NOTE
             ),
             quietTrackerRows.map { it.note }
         )

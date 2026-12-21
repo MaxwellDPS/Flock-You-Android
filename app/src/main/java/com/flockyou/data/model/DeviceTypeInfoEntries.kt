@@ -754,6 +754,51 @@ internal object DeviceTypeInfoEntries {
                     "Affects emergency services"
                 )
             )
+            // Observation types (detection/ObservationDeviceTypes.kt): below HIGH, everyday causes
+            DeviceType.CELLULAR_ANOMALY -> DetectionPatterns.DeviceTypeInfo(
+                name = "Cellular Anomaly",
+                shortDescription = "Unusual Cell Network Behaviour (observation, not proof of an attack)",
+                fullDescription = "Your phone's cell connection did something unusual: it changed or switched " +
+                    "cells while you stayed put, a cell's signal or distance changed suddenly, or the cells " +
+                    "around you do not match what this phone recorded here before. This is an observation, " +
+                    "not proof of an attack. Networks balance load, cells are serviced, and phones at the edge " +
+                    "of coverage switch often. A cell-site simulator can cause the same signs, so the row " +
+                    "becomes a Cell Site Simulator detection when the evidence reaches HIGH.",
+                capabilities = listOf(
+                    "Recorded: cell changes, switching rate, signal and timing changes, neighbour cells",
+                    "Not recorded: any sign of interception by itself"
+                ),
+                privacyConcerns = listOf(
+                    "A repeating pattern while you are stationary is worth watching",
+                    "Together with a downgrade to 2G or a test network it would be a strong sign of a fake tower"
+                ),
+                recommendations = listOf(
+                    "Note whether it repeats in the same place over several days",
+                    "Check the cell ID against a public cell map (OpenCellID, CellMapper)",
+                    "Watch for a drop to 2G or a network you do not recognise"
+                )
+            )
+            DeviceType.GNSS_ANOMALY -> DetectionPatterns.DeviceTypeInfo(
+                name = "GNSS Anomaly",
+                shortDescription = "Unusual Satellite Positioning Readings (observation, not proof of an attack)",
+                fullDescription = "Your phone's satellite positioning readings were unusual: reflected signals " +
+                    "(multipath), satellites lost together, or measurements that do not agree. This is an " +
+                    "observation, not proof of an attack. Buildings, being indoors, car roofs and water cause " +
+                    "it often. Jamming or spoofing can cause the same signs, so the row becomes a GNSS Jammer or " +
+                    "GNSS Spoofer detection when the evidence reaches HIGH.",
+                capabilities = listOf(
+                    "Recorded: signal strength per satellite, reflections, lost satellites, measurement checks",
+                    "Not recorded: any sign of a jammer or spoofer by itself"
+                ),
+                privacyConcerns = listOf(
+                    "Repeated losses in open sky away from buildings are worth watching",
+                    "A sudden position jump would be a strong sign of spoofing"
+                ),
+                recommendations = listOf(
+                    "Note whether you were indoors, in a garage or between tall buildings",
+                    "Compare your shown position with where you are"
+                )
+            )
             DeviceType.UNKNOWN_SURVEILLANCE -> DetectionPatterns.DeviceTypeInfo(
                 name = "Unknown Surveillance Device",
                 shortDescription = "Unidentified Surveillance Equipment",
@@ -881,7 +926,7 @@ internal object DeviceTypeInfoEntries {
                 shortDescription = "Find My Device (not an AirTag)",
                 fullDescription = "A device advertising on Apple's Find My network whose advertisement says it is " +
                     "not an AirTag: AirPods, a Find My accessory made by another company (a tag, possibly a " +
-                    "second-generation AirTag) or an iPhone / iPad / Mac / Watch that is offline. A third-party " +
+                    "second-generation AirTag) or an iPhone / iPad / Mac / Watch with Find My on. A third-party " +
                     "Find My tag can be misused for stalking like an AirTag.",
                 capabilities = listOf("Find My network location reports"),
                 privacyConcerns = listOf("Stalking potential (third-party Find My tags)", "Movement tracking"),

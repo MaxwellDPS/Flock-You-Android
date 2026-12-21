@@ -38,7 +38,9 @@ internal fun CellularMonitor.feedNeighbourhood(snapshot: CellSnapshot) {
     if (normalCellularService == false) return
     val track = sim
     val now = elapsedClock()
-    val fresh = hasRecentLocationData()
+    // A fix too old for the current speed no longer names the place (NeighbourhoodRules.fixStillNamesPlace)
+    val fresh = hasRecentLocationData() &&
+        NeighbourhoodRules.fixStillNamesPlace(fixSpeedMps(), locationFixAgeMs())
     val lat = snapshot.latitude.takeIf { fresh }
     val lon = snapshot.longitude.takeIf { fresh }
     val plmn = if (snapshot.mcc != null && snapshot.mnc != null) snapshot.mcc + snapshot.mnc else null

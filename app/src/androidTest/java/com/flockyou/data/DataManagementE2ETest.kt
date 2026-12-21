@@ -4,7 +4,6 @@ import android.content.Context
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.flockyou.data.repository.DetectionRepository
 import com.flockyou.data.repository.FlockYouDatabase
-import com.flockyou.domain.usecase.ExportDetectionsUseCase
 import com.flockyou.utils.TestDataFactory
 import com.flockyou.utils.TestHelpers
 import dagger.hilt.android.testing.HiltAndroidRule
@@ -27,7 +26,6 @@ import javax.inject.Inject
  * Tests cover:
  * - Database encryption with SQLCipher
  * - Detection repository CRUD operations
- * - Data export functionality (CSV, JSON, KML)
  * - Database migration and integrity
  * - Backup and restore capabilities
  */
@@ -41,13 +39,7 @@ class DataManagementE2ETest {
     @Inject
     lateinit var detectionRepository: DetectionRepository
 
-    @Inject
-    lateinit var exportDetectionsUseCase: ExportDetectionsUseCase
-
     private val context: Context = TestHelpers.getContext()
-
-    private fun readExport(uri: android.net.Uri): String =
-        context.contentResolver.openInputStream(uri)!!.bufferedReader().use { it.readText() }
 
     @Before
     fun setup() {
@@ -207,107 +199,6 @@ class DataManagementE2ETest {
         // Verify seen count incremented
         val retrieved = detectionRepository.getDetectionByMacAddress(mac)
         assertEquals("Seen count should be 2", 2, retrieved?.seenCount)
-    }
-
-    // ==================== Export Functionality Tests ====================
-
-    @Test
-    fun export_csvCreatesValidFile() = runTest {
-        // Insert test data
-        val detections = TestDataFactory.createMixedProtocolDetections()
-        detections.forEach { detectionRepository.insertDetection(it) }
-
-
-        val result = exportDetectionsUseCase.exportToCsv()
-
-        assertTrue("Export should succeed", result.isSuccess)
-        // The use case now chooses the file itself and returns a FileProvider Uri
-        val content = readExport(result.getOrThrow())
-        assertTrue("CSV file should have content", content.isNotEmpty())
-
-        // Verify CSV content
-        // CSV header column is now "ID" (was "id")
-        assertTrue("Should have header", content.contains("ID"))
-        assertTrue("Should have data", content.lines().size > 1)
-
-    }
-
-    @Test
-    fun export_jsonCreatesValidFile() = runTest {
-        // Insert test data
-        val detections = TestDataFactory.createMultipleDetections(5)
-        detections.forEach { detectionRepository.insertDetection(it) }
-
-
-        val result = exportDetectionsUseCase.exportToJson()
-
-        assertTrue("Export should succeed", result.isSuccess)
-        // The use case now chooses the file itself and returns a FileProvider Uri
-        val content = readExport(result.getOrThrow())
-        assertTrue("JSON file should have content", content.isNotEmpty())
-
-        // Verify JSON content
-        assertTrue("Should be JSON array or object", content.startsWith("[") || content.startsWith("{"))
-        assertTrue("Should contain detection data", content.contains("protocol"))
-
-    }
-
-    @Test
-    fun export_kmlCreatesValidFile() = runTest {
-        // Insert detections with location
-        val detectionsWithLocation = listOf(
-            TestDataFactory.createFlockSafetyCameraDetection(),
-            TestDataFactory.createDroneDetection(),
-            TestDataFactory.createSatelliteDetection()
-        )
-        detectionsWithLocation.forEach { detectionRepository.insertDetection(it) }
-
-
-        val result = exportDetectionsUseCase.exportToKml()
-
-        assertTrue("Export should succeed", result.isSuccess)
-        // The use case now chooses the file itself and returns a FileProvider Uri
-        val content = readExport(result.getOrThrow())
-        assertTrue("KML file should have content", content.isNotEmpty())
-
-        // Verify KML content
-        assertTrue("Should have KML header", content.contains("<?xml") || content.contains("<kml"))
-        assertTrue("Should have Placemark elements", content.contains("Placemark") || content.contains("coordinates"))
-
-    }
-
-    @Test
-    fun export_handlesEmptyDatabase() = runTest {
-        // Export with no data
-
-        val result = exportDetectionsUseCase.exportToCsv()
-
-        // Should still succeed, creating file with header only
-        assertTrue("Export should succeed even with no data", result.isSuccess)
-
-        val content = readExport(result.getOrThrow())
-        // CSV header column is now "ID" (was "id")
-        assertTrue("Should have header", content.contains("ID") || content.isEmpty())
-    }
-
-    @Test
-    fun export_handlesLargeDataset() = runTest {
-        // Insert large dataset
-        val largeDataset = TestDataFactory.createMultipleDetections(1000)
-        largeDataset.forEach { detectionRepository.insertDetection(it) }
-
-
-        val startTime = System.currentTimeMillis()
-        val result = exportDetectionsUseCase.exportToCsv()
-        val duration = System.currentTimeMillis() - startTime
-
-        assertTrue("Export should succeed", result.isSuccess)
-        val content = readExport(result.getOrThrow())
-        assertTrue("CSV file should have substantial content", content.length > 10000)
-
-        // Export should be reasonably fast
-        assertTrue("Export should complete in reasonable time (<5s)", duration < 5000)
-
     }
 
     // ==================== Data Integrity Tests ====================

@@ -261,14 +261,18 @@ internal fun RogueWifiMonitor.evaluateEvilTwin(
     val ouiDiversity = uniqueOuis.size.toFloat() / apDetails.size
     val late = lateArrivals(apDetails, now)
     val established = apDetails.filter { it !in late }
-    val establishedOuis = established.map { it.bssid.take(8) }.toSet()
+    // Vendor prefixes as the hardware has them: the locally-administered bit cleared. Mesh and
+    // ISP routers derive extra BSSIDs by setting that bit (38:94:ED.. and 3E:94:ED.. are one
+    // NETGEAR), which made a node of the same router "a vendor new to the network" (drive
+    // audit 2026-12-20, ORBI / Spectrum / eero rows).
     val establishedMax = established.mapNotNull { WifiRssi.measuredOrNull(it.rssi) }.maxOrNull()
 
     // The suspect is the newcomer, not necessarily the strongest AP: a rogue twin that is
     // weaker than the real AP must still be reported. Another vendor's newcomer first, then
     // the most recent one.
     val newestFirst = late.sortedByDescending { firstHeardHere(it.bssid) ?: Long.MAX_VALUE }
-    val suspect = newestFirst.firstOrNull { it.bssid.take(8) !in establishedOuis } ?: newestFirst.firstOrNull()
+    val suspect = newestFirst.firstOrNull { BssidSiblings.isNewVendor(it.bssid, established.map { e -> e.bssid }) }
+        ?: newestFirst.firstOrNull()
     val suspectRssi = suspect?.let { WifiRssi.measuredOrNull(it.rssi) }
     // What the access points broadcast about their hardware (Android 11+): a late access
     // point that carries the network's vendor prefix but not its hardware profile has
@@ -278,7 +282,11 @@ internal fun RogueWifiMonitor.evaluateEvilTwin(
     // the phone has not joined this name through that vendor before it turned up, and its
     // information elements do not match an established access point's (one make, two prefix
     // blocks). "Arrived late and is another vendor" is the strongest evidence a scan gives.
-    val suspectNewPrefix = suspect != null && suspect.bssid.take(8) !in establishedOuis
+    // Detection-lowering change, justification above: a BSSID derived from an established
+    // access point's own address is the same router. What still catches a rogue AP: any other
+    // prefix, or the same prefix with a different hardware profile, a security downgrade, a
+    // much stronger signal or a channel / arrival mismatch (all unchanged below).
+    val suspectNewPrefix = suspect != null && BssidSiblings.isNewVendor(suspect.bssid, established.map { it.bssid })
     val suspectOtherVendor = suspect != null && suspectNewPrefix &&
         !joinedVendorBefore(ssid, suspect.bssid, firstHeardHere(suspect.bssid) ?: now) &&
         hardware?.sameHardware != true
@@ -679,8 +687,8 @@ internal fun RogueWifiMonitor.findMeshOutsider(apDetails: List<ApDetails>): ApDe
         val seen = firstSeen[ap]
         seen != null && seen - oldest <= EVIL_TWIN_NEW_AP_AGE_MS
     }
-    val establishedOuis = established.map { it.bssid.take(8) }.toSet()
-    late.firstOrNull { it.bssid.take(8) !in establishedOuis }?.let { return it }
+    // Locally-administered derivations of an established node are that node's vendor (see evaluateEvilTwin)
+    late.firstOrNull { BssidSiblings.isNewVendor(it.bssid, established.map { e -> e.bssid }) }?.let { return it }
 
     val establishedMax = established.mapNotNull { WifiRssi.measuredOrNull(it.rssi) }.maxOrNull() ?: return null
     return late.firstOrNull { ap ->

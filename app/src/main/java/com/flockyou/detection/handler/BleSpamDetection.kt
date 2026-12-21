@@ -14,7 +14,6 @@ import com.flockyou.detection.handler.BleDetectionHandler.Companion.BLE_SPAM_DET
 import com.flockyou.detection.handler.BleDetectionHandler.Companion.DEVICE_NAME_CHANGE_THRESHOLD
 import com.flockyou.detection.handler.BleDetectionHandler.Companion.FAST_PAIR_SPAM_THRESHOLD
 import com.flockyou.detection.handler.BleDetectionHandler.Companion.MANUFACTURER_ID_APPLE
-import com.flockyou.detection.handler.BleDetectionHandler.Companion.MANUFACTURER_ID_GOOGLE
 import com.flockyou.detection.handler.BleDetectionHandler.Companion.MULTIPLE_SPAM_SOURCES_LABEL
 import com.flockyou.detection.handler.BleDetectionHandler.Companion.SPAM_THREAT_SCORE_THRESHOLD
 import com.flockyou.detection.handler.BleDetectionHandler.Companion.UUID_GOOGLE_FAST_PAIR
@@ -65,8 +64,32 @@ internal fun BleDetectionHandler.spamCandidates(events: List<BleSpamEvent>, now:
         firstSeenByMac = spamSourceTracker.firstSeenSnapshot(now),
         now = now,
         windowMs = BLE_SPAM_DETECTION_WINDOW_MS,
-        bondedMacs = currentBondedMacs(now)
+        bondedMacs = currentBondedMacs(now),
+        steadyTrackerMacs = steadyTrackerMacs(events, now)
     )
+
+/**
+ * Addresses among [events] that the tracker following ledger has heard continuously for
+ * [BleSpamAttribution.STEADY_TRACKER_MIN_MS] up to now ([BleSpamAttribution.isSteadyTracker]).
+ * Counted on the address's own sightings, not on a linked device's.
+ */
+internal fun BleDetectionHandler.steadyTrackerMacs(events: List<BleSpamEvent>, now: Long): Set<String> {
+    // Below the smaller spam threshold leaving addresses out cannot change the outcome; this
+    // runs for every advert, so the ledger is only asked when it can matter
+    if (events.size < minOf(APPLE_SPAM_THRESHOLD, FAST_PAIR_SPAM_THRESHOLD)) return emptySet()
+    val result = HashSet<String>()
+    for (mac in events.mapTo(HashSet()) { it.macAddress.uppercase() }) {
+        val own = trackerLedger.sightingTimesOf(mac)
+        if (own.isEmpty()) continue
+        val gapMs = com.flockyou.detection.framework.TrackerFollowingLedger.DEFAULT_PRESENCE_GAP_MS
+        // Start of the address's current continuous presence (no silence over the presence gap)
+        var start = own.first()
+        for (i in 1 until own.size) if (own[i] - own[i - 1] > gapMs) start = own[i]
+        val recent = now - own.last() <= gapMs
+        if (recent && now - start >= BleSpamAttribution.STEADY_TRACKER_MIN_MS) result.add(mac)
+    }
+    return result
+}
 
 /**
  * Check if spam detection is confirmed (sustained activity).
@@ -149,9 +172,13 @@ internal fun BleDetectionHandler.trackForBleSpam(context: BleDetectionContext) {
 
     // Track Fast Pair advertisements (for Android spam detection). Fast Pair adverts carry
     // their model id in FE2C service data, which need not appear in the service UUID list.
+    // Only the Fast Pair service (0xFE2C) counts. Google's company ID 0x00E0 used to count
+    // too, but it is on Chromecast / Nest / phone adverts that trigger no Fast Pair
+    // notification: in a residential street they made "30 Fast Pair sources". Fast Pair
+    // spam has to send FE2C service data to raise the notification it is built for, so it
+    // is still counted.
     if (context.serviceUuids.any { it == UUID_GOOGLE_FAST_PAIR } ||
-        context.fastPairServiceData != null ||
-        context.manufacturerData.containsKey(MANUFACTURER_ID_GOOGLE)) {
+        context.fastPairServiceData != null) {
         val events = fastPairAdvertisements.computeIfAbsent("aggregate") { CopyOnWriteArrayList() }
         spamSourceTracker.noteSeen(context.macAddress, now)
         events.add(BleSpamEvent(
@@ -160,8 +187,7 @@ internal fun BleDetectionHandler.trackForBleSpam(context: BleDetectionContext) {
             deviceName = context.deviceName,
             // The payload signature must reflect the advertised model, so a fixed-MAC
             // spammer cycling model ids is not mistaken for a steady accessory.
-            manufacturerData = context.fastPairServiceData
-                ?: context.manufacturerData[MANUFACTURER_ID_GOOGLE] ?: "",
+            manufacturerData = context.fastPairServiceData ?: "",
             rssi = context.rssi
         ))
         // Prune old events
@@ -383,9 +409,21 @@ internal fun BleDetectionHandler.analyzeBleSpam(events: List<BleSpamEvent>, spam
         threatScore += 15
     }
 
+    // A new address for every advertisement (see BleSpamRotation below).
+    val singleShotAddresses = BleSpamRotation.singleShotAddresses(events)
+    val rotating = BleSpamRotation.isRotating(events.size, uniqueMacs.size, singleShotAddresses)
+
     // Many unique MACs broadcasting similar ads is suspicious
-    // (Flipper cycles through random MACs) - raised threshold
-    if (uniqueMacs.size > 8) {
+    // (Flipper cycles through random MACs) - raised threshold.
+    // Without rotation evidence many addresses are only many devices: a residential street
+    // or a car park has dozens of phones and earbuds, each heard again and again. A field
+    // test stored two "multi-source Fast Pair spam" rows (22 and 30 addresses, median about
+    // -87 dBm, none heard only once) at a house that way. Those windows get the smaller
+    // bonus, so density plus an ordinary rate (40 + 15 + 10 = 65) stays under the threshold.
+    // A spam tool that sends each forged advert from a fresh address still gets the full
+    // bonus plus the rotation bonus (40 + 20 + 15 = 75 even at a low rate), and a dense
+    // window at a very high rate (over 8 a second) still reaches 40 + 25 + 10 = 75.
+    if (uniqueMacs.size > 8 && rotating) {
         suspicionReasons.add("Many unique MAC addresses (${uniqueMacs.size}) - likely MAC randomization")
         threatScore += 20
     } else if (uniqueMacs.size > 5) {
@@ -398,8 +436,7 @@ internal fun BleDetectionHandler.analyzeBleSpam(events: List<BleSpamEvent>, spam
     // a tool at a few adverts a second (the scan is duty-cycled, the tool may be slow) used
     // to stop at 40 + 20 = 60, under the threshold of 70, however long the flood went on.
     // Genuine accessories keep their address and are heard again and again within the window.
-    val singleShotAddresses = BleSpamRotation.singleShotAddresses(events)
-    if (BleSpamRotation.isRotating(events.size, uniqueMacs.size, singleShotAddresses)) {
+    if (rotating) {
         suspicionReasons.add("$singleShotAddresses of ${uniqueMacs.size} addresses heard only once - a new address per advertisement")
         threatScore += BleSpamRotation.SCORE
     }
@@ -413,11 +450,23 @@ internal fun BleDetectionHandler.analyzeBleSpam(events: List<BleSpamEvent>, spam
         threatScore += 5
     }
 
-    // Single MAC with many events is suspicious (stationary attacker) - raised threshold
-    if (uniqueMacs.size == 1 && events.size > 20) {
+    // Single MAC with many events is suspicious (stationary attacker) - raised threshold.
+    // But one address repeating one model payload under one name is what a genuine accessory
+    // does. The steady-accessory exclusion (BleSpamAttribution.spamCandidates) only applies
+    // after an address has been present for a whole window (20 s), while the event threshold
+    // and the two-step confirmation complete in about 15 s. So every earbud / phone that came
+    // into range was confirmed as "single source flooding" first: a field drive stored Apple
+    // and Fast Pair "spam" rows from single, consistent addresses at 4-7 adverts a second.
+    // Such an address gets the flooding bonus only at a very high rate (over 8 a second).
+    // A fixed-address spammer cycling models or names (the way a fixed-address tool raises
+    // many pop-ups) is not consistent and still gets it; a fast fixed flood still scores
+    // 40 + 25 + 20 = 85.
+    val consistentSingleSource = uniqueMacs.size == 1 && BleSpamAttribution.hasConsistentAdverts(events)
+    val floodingCounts = !consistentSingleSource || eventsPerSecond > 8f
+    if (uniqueMacs.size == 1 && events.size > 20 && floodingCounts) {
         suspicionReasons.add("Single source flooding: ${events.size} events from one MAC")
         threatScore += 20
-    } else if (uniqueMacs.size == 1 && events.size > 15) {
+    } else if (uniqueMacs.size == 1 && events.size > 15 && floodingCounts) {
         suspicionReasons.add("Concentrated source: ${events.size} events from one MAC")
         threatScore += 10
     }
@@ -455,12 +504,16 @@ internal fun BleDetectionHandler.createBleSpamDetection(
     // With several (randomised) sources there is no single MAC to report at all.
     val triggerContext = context
     @Suppress("NAME_SHADOWING")
+    // Service data, Fast Pair data and the advertising rate are the trigger packet's too.
     val context = if (attribution == null) triggerContext else triggerContext.copy(
         macAddress = attribution.macAddress ?: MULTIPLE_SPAM_SOURCES_LABEL,
         deviceName = attribution.deviceName,
         rssi = attribution.rssi ?: triggerContext.rssi,
         serviceUuids = emptyList(),
-        manufacturerData = emptyMap()
+        manufacturerData = emptyMap(),
+        serviceData16 = emptyMap(),
+        fastPairServiceData = null,
+        advertisingRate = analysis.eventsPerSecond
     )
     val detectionMac = if (attribution == null) context.macAddress else attribution.macAddress
 

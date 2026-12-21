@@ -159,16 +159,39 @@ internal fun CellularMonitor.buildCellularAnalysis(
             val hours = speedIntervalMs / 3_600_000.0
             speedKmh = (distanceMeters / 1000.0) / hours
         }
-        // Without a fresh fix both snapshots carry the same stale position and the
-        // user only looks stationary.
-        movementKnown = hasRecentLocationData()
+    }
+    // Speed of the snapshot pair itself, kept for the impossible-movement check below
+    val pairSpeedKmh = speedKmh
+
+    // Movement is known only from two DISTINCT fixes at least 6 s apart. Fixes arrive every
+    // 15-30 s while cell snapshots arrive every 2-3 s, so two snapshots usually carry the same
+    // fix: the pair then measures 0 m in 0 s, which used to read as "Stationary 0.0 km/h".
+    // On a 2026-12-20 drive every one of 29 cellular reports at 32-127 km/h said
+    // "stationary" and got the stationary bonuses (rapid switching rated HIGH as an IMSI
+    // catcher). When the pair has no usable interval, the speed between the tracker's last two
+    // distinct fixes is used; without one, movement is unknown, which keeps the strict
+    // (stationary) switching threshold but adds no "standing still" points.
+    // Still caught: a phone that really stands still has distinct fixes (or a pair interval)
+    // reading about 0 km/h and is stationary exactly as before; downgrades, test networks,
+    // modem cipher reports and impossible movement do not depend on this.
+    val fresh = hasRecentLocationData()
+    if (speedReference != null && speedIntervalMs >= LocationFixTracker.MIN_SPEED_INTERVAL_MS) {
+        movementKnown = fresh
+    } else {
+        val fixSpeed = if (fresh) fixSpeedMps() else null
+        if (fixSpeed != null) {
+            speedKmh = fixSpeed * 3.6
+            movementKnown = true
+        } else {
+            movementKnown = false
+        }
     }
 
     val movementType = inferMovementType(speedKmh)
     // Impossible movement counts as an indicator only when both fixes are accurate, and on the
     // smallest distance the two fixes allow: a 2 km network fix next to a GPS fix taken
     // seconds later otherwise reads as a teleport.
-    val impossibleSpeed = movementType == MovementType.IMPOSSIBLE && speedReference != null &&
+    val impossibleSpeed = inferMovementType(pairSpeedKmh) == MovementType.IMPOSSIBLE && speedReference != null &&
         speedIntervalMs >= CellularMonitor.MIN_SPEED_SAMPLE_INTERVAL_MS &&
         CellularScoring.isImpossibleWithAccuracy(
             distanceMeters, speedIntervalMs,

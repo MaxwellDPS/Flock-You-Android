@@ -86,6 +86,18 @@ class ExportEscapingTest {
     }
 
     @Test
+    fun `redaction treats the first-seen position like the last one`() {
+        val d = detection("01", lat = 40.123456, lon = -75.987654, note = null)
+            .copy(firstLatitude = 41.555555, firstLongitude = -74.444444)
+        val approx = ExportRedaction(LocationPrecision.APPROXIMATE).apply(d)
+        assertEquals(41.56, approx.firstLatitude!!, 1e-9)
+        assertEquals(-74.44, approx.firstLongitude!!, 1e-9)
+        val removed = ExportRedaction(LocationPrecision.REMOVED).apply(d)
+        assertNull(removed.firstLatitude)
+        assertNull(removed.firstLongitude)
+    }
+
+    @Test
     fun `redaction also removes positions held outside the coordinate fields`() {
         val snapshot = com.flockyou.detection.remoteid.RemoteIdSnapshot(
             droneLatitude = 40.123456, droneLongitude = -75.987654,

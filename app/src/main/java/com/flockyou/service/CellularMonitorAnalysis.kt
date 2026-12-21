@@ -315,7 +315,11 @@ internal fun CellularMonitor.analyzeForAnomaliesImproved(previous: CellSnapshot,
     val rapidSwitching = recentChanges > switchThreshold && patternOn(AnomalyType.RAPID_CELL_SWITCHING)
     if (rapidSwitching) {
         contributingFactors.add("$recentChanges cell changes in last minute")
-        contributingFactors.add("Movement: ${analysis.movementType.displayName}")
+        // Unknown movement is not "Stationary": the speed then reads 0 only for want of a fix pair
+        contributingFactors.add(
+            if (movementKnown) "Movement: ${analysis.movementType.displayName}"
+            else "Movement: unknown (no two recent distinct location fixes)"
+        )
         totalScore += AnomalyType.RAPID_CELL_SWITCHING.baseScore
 
         if (isStationary) {
@@ -520,6 +524,12 @@ internal fun CellularMonitor.analyzeForAnomaliesImproved(previous: CellSnapshot,
         evidence?.factors?.forEach { if (it !in reportFactors) reportFactors.add(it) }
         if (cloneFloor > 0 && cloneFloor >= weakRulesScore) reportFactors.add(CLONE_FACTOR)
 
+        // Rapid switching on the same cell within an open episode updates the episode's row;
+        // a more severe report is still a new one (RapidSwitchEpisodes)
+        val levelNow = CellularScoring.severityForScore(effectiveScore)
+        val switchDecision = if (primaryType == AnomalyType.RAPID_CELL_SWITCHING) {
+            sim.rapidSwitchEpisodes.decide(cellKey, levelNow, now)
+        } else null
         val id = reportAnomalyImproved(
             type = primaryType,
             description = specificDescription,
@@ -529,8 +539,12 @@ internal fun CellularMonitor.analyzeForAnomaliesImproved(previous: CellSnapshot,
             current = current,
             previous = previous,
             analysis = scoredAnalysis,
-            contributingTypes = ((evidence?.types ?: facts.map { it.type }) + primaryType).distinct()
+            contributingTypes = ((evidence?.types ?: facts.map { it.type }) + primaryType).distinct(),
+            resightingOf = (switchDecision as? RapidSwitchEpisodes.Decision.Resight)?.anomalyId
         )
+        if (id != null && switchDecision is RapidSwitchEpisodes.Decision.Report) {
+            sim.rapidSwitchEpisodes.reported(cellKey, id, levelNow, now)
+        }
         if (id != null && cellKey != null) sim.cellEvidence.markReported(cellKey, severityNow)
     } else if (contributingFactors.isNotEmpty() && effectiveScore >= 15) {
         // Low score (15-29) - log to timeline as informational, don't alert

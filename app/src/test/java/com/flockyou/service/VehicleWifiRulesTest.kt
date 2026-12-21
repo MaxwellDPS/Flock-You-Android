@@ -2,6 +2,7 @@ package com.flockyou.service
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -331,5 +332,59 @@ class VehicleWifiRulesTest {
         assertTrue(VehicleWifiRules.isFixedSiteRouterSsid("IBR600C-a79-5g"))
         assertFalse(VehicleWifiRules.isFixedSiteRouterSsid("IBR900-0f3"))
         assertFalse(VehicleWifiRules.isFixedSiteRouterSsid("IBR6000-abc"))
+    }
+
+    // ==================== Drive audit 2026-12-20 ====================
+
+    @Test
+    fun `hex suffix of a default name is not an agency token`() {
+        for (ssid in listOf("Madoec_FD92", "DIRECT-JQ-Car_fd83")) {
+            assertNull(ssid, VehicleWifiRules.emergencyVehicleVerdict(ssid, globalMac, 0.0))
+        }
+        // A real unit number still matches
+        assertNotNull(VehicleWifiRules.emergencyVehicleVerdict("Engine_FD-12", globalMac, 0.0))
+        assertNotNull(VehicleWifiRules.emergencyVehicleVerdict("CITY PD 12", globalMac, 0.0))
+    }
+
+    @Test
+    fun `department acronyms on a fleet router are corroborated agency vehicles`() {
+        for (ssid in listOf("OPD 3484", "OPDMCT", "KCFD-PRIME", "SDFD", "BFD_R6_2G")) {
+            val verdict = VehicleWifiRules.emergencyVehicleVerdict(ssid, cradlepointMac, 0.0)
+            assertNotNull(ssid, verdict)
+            assertTrue(ssid, verdict!!.corroborated)
+            assertTrue(ssid, verdict.threatScore >= 70)
+            // Not on any other address: too short to trust there
+            assertNull(ssid, VehicleWifiRules.emergencyVehicleVerdict(ssid, globalMac, 0.0))
+        }
+        assertNull(VehicleWifiRules.emergencyVehicleVerdict("ALSO", cradlepointMac, 0.0))
+    }
+
+    @Test
+    fun `spread only counts between sightings five minutes apart`() {
+        val t = 1_800_000_000_000L
+        // 1.5 km in 50 s on a freeway: traffic
+        val fast = listOf(
+            VehicleWifiRules.TimedPoint(35.0, -119.0, t),
+            VehicleWifiRules.TimedPoint(35.0135, -119.0, t + 50_000L)
+        )
+        assertEquals(0.0, VehicleWifiRules.timedSpreadMeters(fast), 0.0)
+        val slow = fast + VehicleWifiRules.TimedPoint(35.0135, -119.0, t + 6 * 60_000L)
+        assertTrue(VehicleWifiRules.timedSpreadMeters(slow) > 1400.0)
+    }
+
+    @Test
+    fun `fixed-site IBR names on a Cradlepoint MAC do not corroborate the fleet OUI`() {
+        val verdict = VehicleWifiRules.fleetOuiVerdict(tableScore = 85, ssid = "IBR600C-a79", spreadMeters = 0.0)
+        assertFalse(verdict.corroborated)
+        assertTrue(verdict.threatScore < 50)
+    }
+
+    @Test
+    fun `car name on an infotainment maker address is a car hotspot at LOW`() {
+        val verdict = VehicleWifiRules.surveillanceVanVerdict("Car-4821", "74:D7:CA:00:11:22", spreadMeters = 0.0)!!
+        assertFalse(verdict.corroborated)
+        assertTrue(verdict.threatScore!! < 50)
+        assertTrue(verdict.factors.any { it.contains("infotainment") })
+        assertNull(VehicleWifiRules.infotainmentMaker(globalMac))
     }
 }

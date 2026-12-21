@@ -1,5 +1,6 @@
 package com.flockyou.data.repository
 
+import androidx.room.ColumnInfo
 import androidx.room.Dao
 import androidx.room.Entity
 import androidx.room.Index
@@ -40,7 +41,14 @@ data class WifiPlaceSightingEntity(
     /** Wall-clock time of the latest sighting at this place. */
     val lastSeen: Long,
     val sightingCount: Int,
-    val lastRssi: Int
+    val lastRssi: Int,
+    /**
+     * Best position uncertainty of the sightings at this place, metres (0 = exact or not
+     * reported). NULL = unknown: a row stored before schema 18, which counts as evidence only
+     * with two or more sightings (WifiFollowingScorer.isTrustedPlace).
+     */
+    @ColumnInfo(defaultValue = "NULL")
+    val accuracyM: Double? = null
 )
 
 @Dao
@@ -52,8 +60,8 @@ interface WifiPlaceSightingDao {
     suspend fun insertAll(rows: List<WifiPlaceSightingEntity>): List<Long>
 
     /** @return rows changed: 0 when the row is gone (history cleared by the other process) */
-    @Query("UPDATE wifi_place_sightings SET lastSeen = :lastSeen, sightingCount = :sightingCount, lastRssi = :lastRssi WHERE id = :id")
-    suspend fun touch(id: Long, lastSeen: Long, sightingCount: Int, lastRssi: Int): Int
+    @Query("UPDATE wifi_place_sightings SET lastSeen = :lastSeen, sightingCount = :sightingCount, lastRssi = :lastRssi, accuracyM = :accuracyM WHERE id = :id")
+    suspend fun touch(id: Long, lastSeen: Long, sightingCount: Int, lastRssi: Int, accuracyM: Double?): Int
 
     @Query("SELECT COUNT(*) FROM wifi_place_sightings")
     suspend fun count(): Int
@@ -89,8 +97,8 @@ class WifiPlaceSightingRepository @Inject constructor(private val dao: WifiPlace
         rows.chunked(INSERT_CHUNK).flatMap { dao.insertAll(it) }
 
     /** @return false when the row no longer exists */
-    suspend fun touch(id: Long, lastSeen: Long, sightingCount: Int, lastRssi: Int): Boolean =
-        dao.touch(id, lastSeen, sightingCount, lastRssi) > 0
+    suspend fun touch(id: Long, lastSeen: Long, sightingCount: Int, lastRssi: Int, accuracyM: Double? = null): Boolean =
+        dao.touch(id, lastSeen, sightingCount, lastRssi, accuracyM) > 0
 
     /** Drop the least recently seen places above [maxTotal], and everything older than [oldest]. */
     suspend fun enforceLimits(oldest: Long, maxTotal: Int = MAX_TOTAL) {

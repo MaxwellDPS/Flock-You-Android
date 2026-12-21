@@ -41,6 +41,8 @@ import com.flockyou.data.AiAnalysisResult
 import com.flockyou.data.AiModelStatus
 import com.flockyou.data.model.Detection
 import com.flockyou.data.model.ThreatLevel
+import com.flockyou.data.model.fpReasonText
+import com.flockyou.data.model.storedAnalysisText
 import com.flockyou.ui.components.CollapsibleSection
 import com.flockyou.ui.components.InsightTone
 import com.flockyou.ui.components.LocalAdvancedMode
@@ -100,7 +102,10 @@ internal fun DetectionAnalysisSection(
 ) {
     val advanced = LocalAdvancedMode.current
     val fpScore = detection.fpScore
-    if (fpScore == null && aiResult == null && !advanced) return
+    // Stored description (analysisText; older rows kept it in fpReason), shown also when the
+    // detection has no FP score (excluded from scoring: known surveillance type, HIGH / CRITICAL)
+    val storedAnalysis = detection.storedAnalysisText()
+    if (fpScore == null && aiResult == null && storedAnalysis == null && !advanced) return
 
     // A rule-based result is final unless an LLM engine is active; only then is an LLM pass still outstanding.
     val llmEngineActive by EnrichmentStatus.llmEngineActive.collectAsStateWithLifecycle()
@@ -121,9 +126,11 @@ internal fun DetectionAnalysisSection(
         Column(verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)) {
             if (fpScore != null) {
                 FpVerdictCard(detection = detection, fpScore = fpScore, llmStillPossible = canPrioritize, literals = literals)
+            } else if (storedAnalysis != null) {
+                MarkdownLiteText(text = storedAnalysis, literals = literals, color = MaterialTheme.colorScheme.onSurface, comfortable = true)
             } else if (aiResult == null) {
                 Text(
-                    text = "Not analysed yet",
+                    text = detection.fpReasonText()?.takeIf { detection.analyzedAt != null } ?: "Not analysed yet",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -242,7 +249,7 @@ private fun FpVerdictCard(detection: Detection, fpScore: Float, llmStillPossible
             )
 
             // Reason
-            detection.fpReason?.let { reason ->
+            (detection.storedAnalysisText() ?: detection.fpReasonText())?.let { reason ->
                 Spacer(modifier = Modifier.height(FlockTheme.spacing.md))
                 Text(
                     text = "Analysis:",

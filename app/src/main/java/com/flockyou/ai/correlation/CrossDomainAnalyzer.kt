@@ -263,7 +263,9 @@ class CrossDomainAnalyzer @Inject constructor(
     ): List<CorrelatedThreat> {
         val correlations = mutableListOf<CorrelatedThreat>()
 
-        // Look for cellular anomalies that suggest IMSI catcher
+        // Look for cellular anomalies that suggest IMSI catcher. The observation types
+        // (CELLULAR_ANOMALY, GNSS_ANOMALY; ObservationDeviceTypes) do not count by their type:
+        // only at HIGH or above, where the row has the attacker type anyway.
         val imsiSuspects = cellularDetections.filter {
             it.deviceType == DeviceType.STINGRAY_IMSI ||
                     it.detectionMethod == DetectionMethod.CELL_ENCRYPTION_DOWNGRADE ||

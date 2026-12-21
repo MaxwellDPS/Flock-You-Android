@@ -82,6 +82,8 @@ class CellularMonitor(
 
         // How stale location data can be before we consider movement unknown
         private const val LOCATION_STALENESS_THRESHOLD_MS = 30_000L // 30 seconds
+        // Longest span between two fixes whose average speed still describes the movement now
+        internal const val MAX_FIX_SPEED_SPAN_MS = 300_000L
 
         // Anomaly list bound. The list is Gson-serialised to IPC clients on every emission,
         // so it must not grow for the lifetime of the service.
@@ -993,6 +995,17 @@ class CellularMonitor(
      * If location data is stale, we cannot confidently say the user is stationary.
      */
     internal fun hasRecentLocationData(): Boolean = locationFixes.isFresh(elapsedClock())
+
+    /**
+     * Speed between the last two distinct fixes (at least 6 s apart, at most
+     * [MAX_FIX_SPEED_SPAN_MS]), m/s; null when there is no such pair. Used when two cell
+     * snapshots carry the same fix: fixes arrive every 15-30 s, snapshots every 2-3 s, and the
+     * snapshot pair alone then reads 0 km/h for a car on the freeway.
+     */
+    internal fun fixSpeedMps(): Double? = locationFixes.speedMpsWithin(MAX_FIX_SPEED_SPAN_MS)
+
+    /** Age of the newest location fix on the elapsed clock, ms; null with no fix. */
+    internal fun locationFixAgeMs(): Long? = locationFixes.lastFix?.let { elapsedClock() - it.fixTimeMs }
 
     /**
      * Append an anomaly and keep the list bounded: the oldest anomalies the consumer has

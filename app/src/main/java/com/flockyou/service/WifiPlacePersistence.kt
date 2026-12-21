@@ -17,7 +17,12 @@ import kotlinx.coroutines.sync.withLock
  */
 internal class WifiPlaceStore(
     private val memory: WifiPlaceMemory,
-    private val repository: WifiPlaceSightingRepository
+    private val repository: WifiPlaceSightingRepository,
+    /**
+     * Marker file of the one-time purge of places stored by earlier versions; null = no purge
+     * (tests). See [purgeLegacyPlacesOnce].
+     */
+    private val legacyPurgeMarker: java.io.File? = null
 ) {
     private val mutex = Mutex()
     private var lastLimitCheck = 0L
@@ -32,6 +37,7 @@ internal class WifiPlaceStore(
     suspend fun sync(bssids: Collection<String>, now: Long, oldestKept: Long, mayStore: () -> Boolean): Boolean =
         mutex.withLock {
             if (!mayStore()) return@withLock false
+            purgeLegacyPlacesOnce()
 
             val toLoad = memory.unhydrated(bssids)
             if (toLoad.isNotEmpty()) {
@@ -41,7 +47,8 @@ internal class WifiPlaceStore(
                         WifiPlaceMemory.StoredPlace(
                             rowId = it.id, bssid = it.bssid, latitude = it.latitude, longitude = it.longitude,
                             firstSeen = it.firstSeen, lastSeen = it.lastSeen,
-                            sightingCount = it.sightingCount, lastRssi = it.lastRssi
+                            sightingCount = it.sightingCount, lastRssi = it.lastRssi,
+                            accuracyM = it.accuracyM?.toFloat()
                         )
                     }
                 memory.hydrate(toLoad, stored)
@@ -54,14 +61,18 @@ internal class WifiPlaceStore(
                         WifiPlaceSightingEntity(
                             bssid = it.row.bssid, latitude = it.row.latitude, longitude = it.row.longitude,
                             firstSeen = it.row.firstSeen, lastSeen = it.row.lastSeen,
-                            sightingCount = it.row.sightingCount, lastRssi = it.row.lastRssi
+                            sightingCount = it.row.sightingCount, lastRssi = it.row.lastRssi,
+                            accuracyM = it.row.accuracyM?.toDouble()
                         )
                     }
                 )
                 pending.inserts.zip(ids).forEach { (write, id) -> memory.markStored(write.place, id, write.row.lastSeen) }
             }
             for (write in pending.updates) {
-                val kept = repository.touch(write.row.rowId, write.row.lastSeen, write.row.sightingCount, write.row.lastRssi)
+                val kept = repository.touch(
+                    write.row.rowId, write.row.lastSeen, write.row.sightingCount, write.row.lastRssi,
+                    write.row.accuracyM?.toDouble()
+                )
                 if (kept) memory.markStored(write.place, write.row.rowId, write.row.lastSeen) else memory.markRowMissing(write.place)
             }
 
@@ -72,6 +83,38 @@ internal class WifiPlaceStore(
             true
         }
 
+    /**
+     * Delete, once, every place stored before this version (drive audit 2026-12-20). Earlier
+     * versions stored places from fixes with a kilometre of error and from fixes taken well
+     * before the scan while the phone moved; one such place made a home router "follow" the
+     * user for days (94 CRITICAL rows). Their accuracy was never kept, so the bad ones cannot
+     * be told from the good ones: all go. Runs before anything is loaded, under the lock.
+     * What is lost: following evidence older than the upgrade; a network that really follows
+     * builds it again from the next sightings. A marker file in filesDir records that the
+     * purge ran (the nuke wipes both, so a purge after it deletes nothing that is left).
+     * A marker that cannot be written makes the purge run again at the next start; nothing
+     * worse.
+     */
+    /** Set once the purge ran or was found done in this process (read and written under the lock). */
+    private var legacyPurgeChecked = false
+
+    private suspend fun purgeLegacyPlacesOnce() {
+        if (legacyPurgeChecked) return
+        val marker = legacyPurgeMarker ?: return
+        if (marker.exists()) {
+            legacyPurgeChecked = true
+            return
+        }
+        repository.deleteAll()
+        legacyPurgeChecked = true
+        try {
+            marker.parentFile?.mkdirs()
+            marker.createNewFile()
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not record the WiFi place purge: ${e.message}")
+        }
+    }
+
     /** Forget every place, in memory and (when [rows] is true) in the database. */
     suspend fun deleteAll(rows: Boolean) = mutex.withLock {
         memory.clear()
@@ -80,6 +123,9 @@ internal class WifiPlaceStore(
 
     companion object {
         const val LIMIT_CHECK_INTERVAL_MS = 60 * 60_000L
+
+        /** Marker of [purgeLegacyPlacesOnce]; bump the suffix to purge again after a format change. */
+        const val LEGACY_PURGE_MARKER = "wifi_place_memory_purged_v2"
     }
 }
 
@@ -125,7 +171,11 @@ internal fun ScanningService.syncWifiPlaceMemory(monitor: RogueWifiMonitor, resu
 /** The store of [monitor]'s place memory; one per monitor instance. */
 internal fun ScanningService.wifiPlaceStore(monitor: RogueWifiMonitor): WifiPlaceStore =
     monitor.placeStore ?: synchronized(monitor) {
-        monitor.placeStore ?: WifiPlaceStore(monitor.placeMemory, wifiPlaceSightingRepository).also { monitor.placeStore = it }
+        monitor.placeStore ?: WifiPlaceStore(
+            monitor.placeMemory,
+            wifiPlaceSightingRepository,
+            java.io.File(applicationContext.filesDir, WifiPlaceStore.LEGACY_PURGE_MARKER)
+        ).also { monitor.placeStore = it }
     }
 
 /**

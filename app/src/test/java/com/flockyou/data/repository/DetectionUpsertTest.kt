@@ -192,7 +192,8 @@ class DetectionUpsertTest {
         assertTrue(repo.upsertDetection(test))
         coVerify { dao.getUpsertMatchByMac(test.macAddress!!, true) }
         coVerify(exactly = 0) { dao.getUpsertMatchByMac(any(), false) }
-        coVerify { dao.insertDetection(test) }
+        // Stored as given, plus its assessment time (DetectionUpsertPolicy.prepareNew)
+        coVerify { dao.insertDetection(match { it.id == test.id && it.matchedPatterns == "[TEST_MODE]" && it.levelAssessedAt == test.timestamp }) }
     }
 
     // ---------------- Policy ----------------

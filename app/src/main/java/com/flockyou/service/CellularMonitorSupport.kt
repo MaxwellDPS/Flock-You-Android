@@ -26,6 +26,21 @@ class LocationFixTracker(private val stalenessThresholdMs: Long) {
     var speedMps: Double? = null
         private set
 
+    /** Time between the two fixes [speedMps] was measured over, ms; null with no estimate. */
+    @Volatile
+    var speedSpanMs: Long? = null
+        private set
+
+    /**
+     * [speedMps] when it was measured over at most [maxSpanMs] (two distinct fixes at least
+     * [MIN_SPEED_INTERVAL_MS] apart); null otherwise. Over a longer span the average says
+     * little about the movement now.
+     */
+    fun speedMpsWithin(maxSpanMs: Long): Double? {
+        val span = speedSpanMs ?: return null
+        return if (span <= maxSpanMs) speedMps else null
+    }
+
     /**
      * Record a fix. Returns false (and changes nothing) when it is not newer than the fix
      * already held, i.e. a re-push of the same cached location.
@@ -37,6 +52,7 @@ class LocationFixTracker(private val stalenessThresholdMs: Long) {
             val dtMs = fixTimeMs - last.fixTimeMs
             if (dtMs >= MIN_SPEED_INTERVAL_MS) {
                 speedMps = haversineMeters(last.latitude, last.longitude, latitude, longitude) / (dtMs / 1000.0)
+                speedSpanMs = dtMs
             }
         }
         lastFix = Fix(fixTimeMs, latitude, longitude)
@@ -53,6 +69,7 @@ class LocationFixTracker(private val stalenessThresholdMs: Long) {
     fun clear() {
         lastFix = null
         speedMps = null
+        speedSpanMs = null
     }
 
     companion object {

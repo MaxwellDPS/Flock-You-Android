@@ -468,11 +468,14 @@ class FalsePositiveAnalyzer @Inject constructor(
         // IMPORTANT: Exclude known surveillance devices from FP analysis
         // These should always be shown to users regardless of other factors
         if (shouldExcludeFromFpAnalysis(detection)) {
+            // Not scored, so no score is stored (null, not 0.0) and the text says so: the old
+            // "Known surveillance device" was also written for home routers seen as following.
             return QuickFpResult(
                 confidence = 0f,
                 isFalsePositive = false,
-                primaryReason = "Known surveillance device",
-                category = null
+                primaryReason = com.flockyou.data.repository.DetectionColumnsMigration.NOT_CHECKED_REASON,
+                category = null,
+                checked = false
             )
         }
 
@@ -555,6 +558,7 @@ class FalsePositiveAnalyzer @Inject constructor(
         DeviceType.POLICE_RADIO,
         DeviceType.POLICE_VEHICLE,
         DeviceType.STINGRAY_IMSI,
+        DeviceType.CELLULAR_ANOMALY, // never hidden as a false positive, as before
         DeviceType.SHOTSPOTTER,
         DeviceType.CLEARVIEW_AI,
         DeviceType.PALANTIR_DEVICE,
@@ -564,6 +568,7 @@ class FalsePositiveAnalyzer @Inject constructor(
         DeviceType.HIDDEN_TRANSMITTER,
         DeviceType.GNSS_SPOOFER,
         DeviceType.GNSS_JAMMER,
+        DeviceType.GNSS_ANOMALY,
         DeviceType.RF_JAMMER,
         DeviceType.WIFI_PINEAPPLE,
         DeviceType.PACKET_SNIFFER,
@@ -662,10 +667,11 @@ class FalsePositiveAnalyzer @Inject constructor(
                 isFalsePositive = false,
                 confidence = 0f,
                 confidenceLevel = FpConfidenceLevel.NONE,
-                primaryReason = "Not checked for false positives: this device type or threat level is always shown",
+                primaryReason = com.flockyou.data.repository.DetectionColumnsMigration.NOT_CHECKED_REASON,
                 allReasons = emptyList(),
                 bannerMessage = null,
-                analysisMethod = FpAnalysisMethod.RULE_BASED
+                analysisMethod = FpAnalysisMethod.RULE_BASED,
+                checked = false
             )
         }
 
@@ -1202,8 +1208,13 @@ data class QuickFpResult(
     val confidence: Float,           // 0.0-1.0
     val isFalsePositive: Boolean,    // confidence >= LOW_CONFIDENCE_FP_THRESHOLD
     val primaryReason: String?,
-    val category: FpCategory?
-)
+    val category: FpCategory?,
+    /** False when the detection is never scored (known surveillance type, HIGH / CRITICAL). */
+    val checked: Boolean = true
+) {
+    /** The score to store in Detection.fpScore: null for a detection that was not scored. */
+    val storedScore: Float? get() = if (checked) confidence else null
+}
 
 /**
  * Result of false positive analysis
@@ -1218,8 +1229,13 @@ data class FalsePositiveResult(
     val bannerMessage: String?,               // User-friendly explanation for UI banner
     val analysisMethod: FpAnalysisMethod = FpAnalysisMethod.RULE_BASED,
     val llmExplanation: String? = null,       // LLM's user-friendly explanation
-    val processingTimeMs: Long = 0
-)
+    val processingTimeMs: Long = 0,
+    /** False when the detection is never scored (known surveillance type, HIGH / CRITICAL). */
+    val checked: Boolean = true
+) {
+    /** The score to store in Detection.fpScore: null for a detection that was not scored. */
+    val storedScore: Float? get() = if (checked) confidence else null
+}
 
 /**
  * Individual reason for FP classification

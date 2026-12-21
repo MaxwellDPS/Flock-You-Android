@@ -19,7 +19,8 @@ import java.util.UUID
         Index(value = ["timestamp"]),
         Index(value = ["lastSeenTimestamp"]),
         Index(value = ["isActive"]),
-        Index(value = ["serviceUuids"])
+        Index(value = ["serviceUuids"]),
+        Index(value = ["deviceKey"])
     ]
 )
 data class Detection(
@@ -68,8 +69,61 @@ data class Detection(
     @ColumnInfo(name = "userNote", defaultValue = "NULL")
     val userNote: String? = null,            // User-added note about this detection
     @ColumnInfo(name = "confirmedThreat", defaultValue = "0")
-    val confirmedThreat: Boolean = false     // User confirmed this as a real threat
+    val confirmedThreat: Boolean = false,    // User confirmed this as a real threat
+
+    // Schema 18 (DetectionColumnsMigration). All nullable: rows from older versions and
+    // Detection objects built by handlers simply carry null.
+
+    /**
+     * When the stored level was last assessed: insert, escalation, or a re-sighting by the same
+     * behavioural method at the stored level (DetectionUpsertPolicy.merge). "Needs attention"
+     * keys its 24 h window on this, not on last seen: a row raised days ago that is merely seen
+     * again must not come back as new. Null: use last seen (see [attentionTime]).
+     */
+    @ColumnInfo(name = "levelAssessedAt", defaultValue = "NULL")
+    val levelAssessedAt: Long? = null,
+    /** Where the device was first seen; set once. latitude/longitude follow the latest sighting. */
+    @ColumnInfo(name = "firstLatitude", defaultValue = "NULL")
+    val firstLatitude: Double? = null,
+    @ColumnInfo(name = "firstLongitude", defaultValue = "NULL")
+    val firstLongitude: Double? = null,
+    /** Descriptive (LLM) analysis text, untruncated. fpReason holds only the false-positive reason. */
+    @ColumnInfo(name = "analysisText", defaultValue = "NULL")
+    val analysisText: String? = null,
+    /** RSSI the stored FP analysis was made at; a sighting 10 dB stronger resets the analysis. */
+    @ColumnInfo(name = "fpBasisRssi", defaultValue = "NULL")
+    val fpBasisRssi: Int? = null,
+    /**
+     * Stable identity of a device whose address rotates, set by the handler that can compute
+     * one (e.g. a tracker's payload identity, a beacon's UUID/major/minor). A sighting with a
+     * deviceKey and no address match is merged into the row with the same key
+     * (DetectionUpsertPolicy.deviceKeyMatch). Namespace it: "<producer>:<value>".
+     */
+    @ColumnInfo(name = "deviceKey", defaultValue = "NULL")
+    val deviceKey: String? = null,
+    /** Earlier addresses of a row matched by [deviceKey]: JSON array, newest first, bounded. */
+    @ColumnInfo(name = "previousAddresses", defaultValue = "NULL")
+    val previousAddresses: String? = null
 )
+
+/** Time the 24 h "needs attention" window is measured from: [Detection.levelAssessedAt], else last seen. */
+fun Detection.attentionTime(): Long = levelAssessedAt ?: maxOf(timestamp, lastSeenTimestamp)
+
+/**
+ * The stored descriptive analysis: [Detection.analysisText], or for rows written before schema 18
+ * the description the worker kept in fpReason (an LLM description of a row excluded from FP
+ * scoring: llmAnalyzed with no FP category).
+ */
+fun Detection.storedAnalysisText(): String? =
+    analysisText?.takeIf { it.isNotBlank() }
+        ?: fpReason?.takeIf { isLegacyAnalysisInFpReason() }
+
+/** The false-positive reason only, never a legacy description stored in fpReason. */
+fun Detection.fpReasonText(): String? = fpReason?.takeIf { it.isNotBlank() && !isLegacyAnalysisInFpReason() }
+
+private fun Detection.isLegacyAnalysisInFpReason(): Boolean =
+    analysisText == null && llmAnalyzed && fpCategory == null && !fpReason.isNullOrBlank() &&
+        (fpScore == null || fpScore == 0f)
 
 enum class DetectionProtocol(val displayName: String, val icon: String) {
     WIFI("WiFi", "📡"),
@@ -256,6 +310,8 @@ enum class DeviceType(val displayName: String, val emoji: String) {
     POLICE_VEHICLE("Police/Emergency Vehicle", "🚔"),
     FLEET_VEHICLE("Fleet Vehicle", "🚐"),
     STINGRAY_IMSI("Cell Site Simulator", "📶"),
+    /** Cellular observation below HIGH (cell change, switching, neighbourhood); not proof of a cell site simulator. See ObservationDeviceTypes. */
+    CELLULAR_ANOMALY("Cellular Anomaly", "📶"),
     // WiFi threat device types
     ROGUE_AP("Rogue Access Point", "🏴"),
     HIDDEN_CAMERA("Hidden Camera", "📹"),
@@ -280,6 +336,8 @@ enum class DeviceType(val displayName: String, val emoji: String) {
     // GNSS device types
     GNSS_SPOOFER("GNSS Spoofer", "🎯"),
     GNSS_JAMMER("GNSS Jammer", "📵"),
+    /** GNSS observation below HIGH (multipath, signal loss, inconsistent measurements); not proof of an attack. See ObservationDeviceTypes. */
+    GNSS_ANOMALY("GNSS Anomaly", "🛰️"),
     // Smart home/IoT surveillance devices
     RING_DOORBELL("Ring Doorbell", "🔔"),
     NEST_CAMERA("Nest/Google Camera", "📷"),

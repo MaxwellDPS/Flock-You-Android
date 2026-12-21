@@ -221,7 +221,29 @@ class DatabaseMigrationCoverageTest {
         assertEquals("CREATE INDEX IF NOT EXISTS index_aircraft_sightings_lastSeenAt ON aircraft_sightings(lastSeenAt)", statements[1])
         assertEquals("CREATE INDEX IF NOT EXISTS index_aircraft_sightings_icaoHex ON aircraft_sightings(icaoHex)", statements[2])
         assertEquals(AircraftSightingMigration.FROM + 1, AircraftSightingMigration.TO)
-        assertEquals(AircraftSightingMigration.TO, FlockYouDatabase.SCHEMA_VERSION)
+        assertEquals(AircraftSightingMigration.TO, DetectionColumnsMigration.MIGRATION_17_18.startVersion)
+    }
+
+    @Test
+    fun `17 to 18 only adds nullable detection columns, the deviceKey index and back-fills`() {
+        val statements = mutableListOf<String>()
+        val db = io.mockk.mockk<SupportSQLiteDatabase>(relaxed = true)
+        io.mockk.every { db.execSQL(capture(statements)) } returns Unit
+        registered.single { it.startVersion == 17 && it.endVersion == 18 }.migrate(db)
+
+        val alters = statements.filter { it.startsWith("ALTER TABLE detections ADD COLUMN") }
+        assertEquals(
+            listOf("levelAssessedAt", "firstLatitude", "firstLongitude", "analysisText", "fpBasisRssi", "deviceKey", "previousAddresses"),
+            alters.map { it.removePrefix("ALTER TABLE detections ADD COLUMN ").substringBefore(' ') }
+        )
+        // Nullable with a NULL default, as the entity declares (Room validates the default)
+        assertTrue(alters.all { it.endsWith("DEFAULT NULL") && !it.contains("NOT NULL") })
+        assertTrue(statements.contains("CREATE INDEX IF NOT EXISTS index_detections_deviceKey ON detections(deviceKey)"))
+        assertTrue(statements.contains("UPDATE detections SET levelAssessedAt = timestamp"))
+        assertTrue(statements.contains("ALTER TABLE wifi_place_sightings ADD COLUMN accuracyM REAL DEFAULT NULL"))
+        // Nothing is dropped or deleted
+        assertFalse(statements.any { it.contains("DROP", ignoreCase = true) || it.startsWith("DELETE") })
+        assertEquals(18, FlockYouDatabase.SCHEMA_VERSION)
     }
 
     @Test

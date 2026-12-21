@@ -221,4 +221,26 @@ class RouteSweepGeneratorTest {
         val swapped = TripWindows.custom(T0 + MIN, T0)
         assertEquals(T0, swapped.startMs)
     }
+
+    @Test
+    fun `a single fix minutes away is not where the user was`() {
+        // Only fix near the first sighting is 2.5 minutes earlier: at motorway speed that is
+        // kilometres off, so no estimated point and no follower claim
+        val before = detection("p1", firstSeen = T0 + 7 * MIN + 30_000L, lat = 40.00, lon = -75.0)
+        val tracker = detection("t7", firstSeen = T0 + 10 * MIN, lastSeen = T0 + 41 * MIN, lat = 40.04, lon = -75.0)
+        val report = RouteSweepGenerator.generate(listOf(before, tracker), window, now)
+        assertTrue(report.followers.isEmpty())
+    }
+
+    @Test
+    fun `first-seen position is interpolated between the fixes around it`() {
+        val before = detection("p2", firstSeen = T0 + 9 * MIN, lat = 40.00, lon = -75.0)
+        val after = detection("p3", firstSeen = T0 + 11 * MIN, lat = 40.02, lon = -75.0)
+        val tracker = detection("t8", firstSeen = T0 + 10 * MIN, lastSeen = T0 + 41 * MIN, lat = 40.04, lon = -75.0)
+        val report = RouteSweepGenerator.generate(listOf(before, after, tracker), window, now)
+        val follower = report.followers.single()
+        val first = follower.points.first()
+        assertTrue(first.estimated)
+        assertEquals(40.01, first.latitude, 1e-9)
+    }
 }

@@ -362,7 +362,10 @@ data class DetectionSettings(
     // never applies to a tracker that follows the user.
     val quietAirTags: Boolean = false,
     val quietTiles: Boolean = false,
-    val quietSmartTags: Boolean = false
+    val quietSmartTags: Boolean = false,
+    // "Other trackers": Find My Device network and unwanted-tracking frames of no known make
+    // (GENERIC_BLE_TRACKER), e.g. the user's own earbuds or phones nearby. Off by default.
+    val quietOtherTrackers: Boolean = false
 ) {
     /**
      * Returns a new DetectionSettings instance with the specified preset applied.
@@ -431,6 +434,7 @@ class DetectionSettingsRepository @Inject constructor(
         val QUIET_AIRTAGS = booleanPreferencesKey("detection_quiet_airtags")
         val QUIET_TILES = booleanPreferencesKey("detection_quiet_tiles")
         val QUIET_SMARTTAGS = booleanPreferencesKey("detection_quiet_smarttags")
+        val QUIET_OTHER_TRACKERS = booleanPreferencesKey("detection_quiet_other_trackers")
 
         // UI settings
         val ADVANCED_MODE = booleanPreferencesKey("ui_advanced_mode")
@@ -1078,6 +1082,7 @@ class DetectionSettingsRepository @Inject constructor(
                 DeviceType.AIRTAG, DeviceType.APPLE_FIND_MY_DEVICE -> prefs[Keys.QUIET_AIRTAGS] = enabled
                 DeviceType.TILE_TRACKER -> prefs[Keys.QUIET_TILES] = enabled
                 DeviceType.SAMSUNG_SMARTTAG -> prefs[Keys.QUIET_SMARTTAGS] = enabled
+                DeviceType.GENERIC_BLE_TRACKER -> prefs[Keys.QUIET_OTHER_TRACKERS] = enabled
                 else -> Unit
             }
         }
@@ -1105,6 +1110,7 @@ class DetectionSettingsRepository @Inject constructor(
                 quietAirTags = prefs[Keys.QUIET_AIRTAGS] ?: false,
                 quietTiles = prefs[Keys.QUIET_TILES] ?: false,
                 quietSmartTags = prefs[Keys.QUIET_SMARTTAGS] ?: false,
+                quietOtherTrackers = prefs[Keys.QUIET_OTHER_TRACKERS] ?: false,
                 advancedMode = advancedModeOf(prefs),
                 showAdvancedSettings = advancedModeOf(prefs),
 

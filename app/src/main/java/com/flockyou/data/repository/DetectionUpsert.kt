@@ -177,12 +177,16 @@ object DetectionUpsertPolicy {
         // Level and score move together: the raised level is authoritative and the score is
         // kept in its band (ThreatScoring.reconcile), so "max of both scores" cannot leave a
         // score from a higher band next to the new level.
-        return com.flockyou.detection.ThreatScoring.reconcile(
-            existing.copy(
-                threatLevel = incoming.threatLevel,
-                threatScore = maxOf(existing.threatScore, incoming.threatScore),
-                detectionMethod = incoming.detectionMethod,
-                matchedPatterns = mergeMatchedPatterns(existing.matchedPatterns, incoming.matchedPatterns)
+        // An observation row (CELLULAR_ANOMALY / GNSS_ANOMALY) raised to HIGH, or to an
+        // attack-evidence method, takes the attacker type (ObservationDeviceTypes.forLevel).
+        return com.flockyou.detection.ObservationDeviceTypes.forLevel(
+            com.flockyou.detection.ThreatScoring.reconcile(
+                existing.copy(
+                    threatLevel = incoming.threatLevel,
+                    threatScore = maxOf(existing.threatScore, incoming.threatScore),
+                    detectionMethod = incoming.detectionMethod,
+                    matchedPatterns = mergeMatchedPatterns(existing.matchedPatterns, incoming.matchedPatterns)
+                )
             )
         )
     }
@@ -262,14 +266,200 @@ object DetectionUpsertPolicy {
     /** [base] as stored after a re-sighting by [incoming] (in-memory mirror of the DAO updates). */
     fun applySighting(base: Detection, existing: Detection, incoming: Detection, seenAt: Long): Detection {
         val rssi = measuredRssi(incoming)
+        // First location: set once. A row that never had a location takes this sighting's.
+        val noLocationYet = existing.firstLatitude == null && existing.latitude == null
         return base.copy(
             lastSeenTimestamp = maxOf(existing.lastSeenTimestamp, seenAt),
             rssi = rssi ?: existing.rssi,
             signalStrength = measuredSignalStrength(incoming) ?: existing.signalStrength,
             latitude = incoming.latitude ?: existing.latitude,
             longitude = incoming.longitude ?: existing.longitude,
+            firstLatitude = if (noLocationYet) incoming.latitude else existing.firstLatitude,
+            firstLongitude = if (existing.firstLongitude == null && existing.longitude == null) incoming.longitude else existing.firstLongitude,
             seenCount = existing.seenCount + 1,
             isActive = true
         )
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Schema 18: assessment time, FP reset, first location, deviceKey identity, spam isolation
+    // ---------------------------------------------------------------------------------------
+
+    /**
+     * A new row as it is stored: assessment time (now = its sighting), first location (where it
+     * is now), the RSSI its quick FP score was made at, and matched patterns as a JSON array.
+     * Values the caller already set are kept (restores, imports, forwarded rows).
+     */
+    fun prepareNew(detection: Detection): Detection = com.flockyou.detection.ObservationDeviceTypes.forLevel(detection).copy(
+        levelAssessedAt = detection.levelAssessedAt ?: sightingTime(detection),
+        firstLatitude = detection.firstLatitude ?: detection.latitude,
+        firstLongitude = detection.firstLongitude ?: detection.longitude,
+        fpBasisRssi = detection.fpBasisRssi ?: if (detection.fpScore != null) measuredRssi(detection) else null,
+        matchedPatterns = com.flockyou.data.model.MatchedPatterns.normalise(detection.matchedPatterns)
+    )
+
+    /**
+     * Whether [incoming] re-asserts the stored assessment: the same behavioural method
+     * (following, evil twin, a subsystem anomaly, ...; OwnDeviceMatcher.isBehavioural) at the
+     * stored level or above. Such a row is live again and goes back into "Needs attention"
+     * ([Detection.levelAssessedAt]). A mere re-sighting of a device (an identity match, or a
+     * less serious method) is not: it does not re-alert either.
+     */
+    fun reassertsAssessment(existing: Detection, incoming: Detection): Boolean =
+        incoming.detectionMethod == existing.detectionMethod &&
+            OwnDeviceMatcher.isBehavioural(incoming) &&
+            incoming.threatLevel.severity >= existing.threatLevel.severity
+
+    /** RSSI rise (dB) over the RSSI an FP analysis was made at that makes it stale. */
+    const val FP_RESET_RSSI_RISE_DB = 10
+
+    /** Seen count at which an FP analysis made on fewer sightings is redone ("single brief detection" etc.). */
+    const val FP_RESET_SEEN_COUNT = 10
+
+    /** `fpCategory` values of the user's own verdicts all start with this (EnrichmentStatus.hasUserVerdict). */
+    private const val USER_VERDICT_PREFIX = "USER_"
+
+    private fun hasAutomaticAnalysis(d: Detection): Boolean =
+        d.fpScore != null || d.analyzedAt != null || d.fpReason != null || d.analysisText != null || d.llmAnalyzed
+
+    /**
+     * Whether the stored automatic analysis (FP score, reasons, description) no longer describes
+     * the row after this re-sighting and must be redone: the row was escalated, the signal is
+     * [FP_RESET_RSSI_RISE_DB] dB stronger than when it was scored, or the seen count reaches
+     * [FP_RESET_SEEN_COUNT]. A stale "very weak signal" score must never keep hiding a tracker
+     * that is now strong and persistent. The user's own verdict is never touched.
+     */
+    fun shouldResetFpAnalysis(existing: Detection, incoming: Detection, escalated: Boolean): Boolean {
+        if (existing.fpCategory?.startsWith(USER_VERDICT_PREFIX) == true) return false
+        if (!hasAutomaticAnalysis(existing)) return false
+        if (escalated) return true
+        val rssi = measuredRssi(incoming)
+        val basis = existing.fpBasisRssi ?: existing.rssi.takeIf { isMeasuredRssi(it) }
+        if (rssi != null && basis != null && rssi - basis >= FP_RESET_RSSI_RISE_DB) return true
+        return existing.seenCount < FP_RESET_SEEN_COUNT && existing.seenCount + 1 >= FP_RESET_SEEN_COUNT
+    }
+
+    /** [d] with no automatic analysis: unchecked, picked up again by the analysis worker. */
+    fun clearAutomaticAnalysis(d: Detection): Detection = d.copy(
+        fpScore = null, fpReason = null, fpCategory = null, analyzedAt = null,
+        llmAnalyzed = false, fpBasisRssi = null, analysisText = null
+    )
+
+    /** Methods of BLE spam floods: one advertiser impersonating many device kinds. */
+    private val spamMethods: Set<com.flockyou.data.model.DetectionMethod> = setOf(
+        com.flockyou.data.model.DetectionMethod.FLIPPER_BLE_SPAM,
+        com.flockyou.data.model.DetectionMethod.FLIPPER_FAST_PAIR_SPAM,
+        com.flockyou.data.model.DetectionMethod.FLIPPER_APPLE_SPAM
+    )
+
+    fun isSpamDetection(d: Detection): Boolean =
+        d.detectionMethod in spamMethods || d.deviceType == com.flockyou.data.model.DeviceType.FLIPPER_ZERO_SPAM
+
+    /**
+     * Whether [incoming] may be merged into [existing] that has the same address. A spam
+     * detection is never merged into a row of another device type, nor another detection into a
+     * spam row: spam reuses (or forges) addresses, and the merge would either raise an innocent
+     * device's row to "spam" or bury the spam finding in a tracker / headphone row.
+     */
+    fun mayMergeByAddress(incoming: Detection, existing: Detection): Boolean {
+        if (!canMerge(incoming, existing)) return false
+        if ((isSpamDetection(incoming) || isSpamDetection(existing)) && incoming.deviceType != existing.deviceType) return false
+        return true
+    }
+
+    /** The newest of [candidates] (same address, newest first) that [incoming] may merge into. */
+    fun addressMatch(incoming: Detection, candidates: List<Detection>): Detection? =
+        candidates.firstOrNull { mayMergeByAddress(incoming, it) }
+
+    /** Earlier addresses kept on a deviceKey row ([Detection.previousAddresses]). */
+    const val MAX_PREVIOUS_ADDRESSES = 8
+
+    /** The deviceKey [detection] is matched by, or null (blank or none). */
+    fun deviceKeyIdentity(detection: Detection): String? = detection.deviceKey?.trim()?.takeIf { it.isNotEmpty() }
+
+    /**
+     * Whether [incoming] may be merged into [existing] by deviceKey. Opt-in is setting
+     * [Detection.deviceKey] at all; then: same key, same side of the test-mode boundary, same
+     * protocol, and the same device type (any two consumer tracker types count as one, as a
+     * tracker can be classified more precisely later), and never across spam isolation.
+     */
+    fun mayMergeByDeviceKey(incoming: Detection, existing: Detection): Boolean {
+        val key = deviceKeyIdentity(incoming) ?: return false
+        if (key != deviceKeyIdentity(existing)) return false
+        if (!mayMergeByAddress(incoming, existing)) return false
+        if (incoming.protocol != existing.protocol) return false
+        val trackers = OwnDeviceMatcher.trackerDeviceTypes
+        return incoming.deviceType == existing.deviceType ||
+            (incoming.deviceType in trackers && existing.deviceType in trackers)
+    }
+
+    /** The most recently seen of [candidates] that [incoming] may merge into by deviceKey, or null. */
+    fun deviceKeyMatch(incoming: Detection, candidates: List<Detection>): Detection? =
+        candidates.filter { mayMergeByDeviceKey(incoming, it) }.maxByOrNull { lastSeenAt(it) }
+
+    /**
+     * Identity columns after [incoming] was merged into [existing]: the current address replaces
+     * the stored one when the match was by deviceKey (the old one goes to
+     * [Detection.previousAddresses], newest first, at most
+     * [MAX_PREVIOUS_ADDRESSES]); a deviceKey is adopted if the row had none, or when the same
+     * address arrives under a new key. Null when nothing changes.
+     */
+    fun identityUpdate(existing: Detection, incoming: Detection, matchedByDeviceKey: Boolean): Triple<String?, String?, String?>? {
+        val newMac = incoming.macAddress?.trim()?.takeIf { it.isNotEmpty() }
+        val oldMac = existing.macAddress?.trim()?.takeIf { it.isNotEmpty() }
+        // Only a deviceKey match moves the row to a new address: a row matched by SSID, service
+        // UUID or composite key keeps its own address (another BSSID of one network is not it)
+        val macChanged = matchedByDeviceKey && newMac != null && !newMac.equals(oldMac, ignoreCase = true)
+        // The same address heard under a new key (the producer re-keyed the device, e.g. a link
+        // chain rebuilt after a restart): the row follows the producer, so the next rotation
+        // still finds it. Any other match keeps the row's own key.
+        val incomingKey = deviceKeyIdentity(incoming)
+        val sameAddress = newMac != null && newMac.equals(oldMac, ignoreCase = true)
+        val key = if (sameAddress && incomingKey != null) incomingKey else existing.deviceKey ?: incomingKey
+        if (!macChanged && key == existing.deviceKey) return null
+        val previous = if (macChanged && oldMac != null) {
+            val earlier = com.flockyou.data.model.MatchedPatterns.parse(existing.previousAddresses)
+            com.flockyou.data.model.MatchedPatterns.toJson(
+                (listOf(oldMac) + earlier).filterNot { it.equals(newMac, ignoreCase = true) }
+                    .distinctBy { it.uppercase() }.take(MAX_PREVIOUS_ADDRESSES)
+            )
+        } else existing.previousAddresses
+        return Triple(if (macChanged) newMac else existing.macAddress, previous, key)
+    }
+
+    /**
+     * Everything one re-sighting does to a stored row, as the row is stored afterwards.
+     * Shared by the database and the in-memory store so both behave the same.
+     */
+    data class Merge(
+        val row: Detection,
+        /** Non-null when the row was raised ([escalate]); then the caller alerts. */
+        val escalated: Detection?,
+        /** Patterns refreshed by a same-method sighting (no escalation), else null. */
+        val refreshedPatterns: String?,
+        /** The level was (re)assessed now: set levelAssessedAt to [seenAt]. */
+        val reassessed: Boolean,
+        /** The automatic FP analysis was cleared ([shouldResetFpAnalysis]). */
+        val fpReset: Boolean,
+        /** New (macAddress, previousAddresses, deviceKey), or null when unchanged ([identityUpdate]). */
+        val identity: Triple<String?, String?, String?>?,
+        val seenAt: Long
+    )
+
+    fun merge(existing: Detection, incoming: Detection, matchedByDeviceKey: Boolean = false): Merge {
+        val escalated = escalate(existing, incoming)
+        val refreshed = if (escalated == null) refreshedPatterns(existing, incoming) else null
+        val seenAt = sightingTime(incoming)
+        val base = (escalated ?: existing).let { it.copy(matchedPatterns = refreshed ?: it.matchedPatterns) }
+        var row = applySighting(base, existing, incoming, seenAt)
+        val reassessed = escalated != null || reassertsAssessment(existing, incoming)
+        if (reassessed) row = row.copy(levelAssessedAt = maxOf(existing.levelAssessedAt ?: 0L, seenAt))
+        val fpReset = shouldResetFpAnalysis(existing, incoming, escalated != null)
+        if (fpReset) row = clearAutomaticAnalysis(row)
+        val identity = identityUpdate(existing, incoming, matchedByDeviceKey)
+        if (identity != null) {
+            row = row.copy(macAddress = identity.first, previousAddresses = identity.second, deviceKey = identity.third)
+        }
+        return Merge(row, escalated, refreshed, reassessed, fpReset, identity, seenAt)
     }
 }

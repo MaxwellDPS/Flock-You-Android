@@ -62,8 +62,14 @@ internal fun RfSignalAnalyzer.buildHiddenNetworkAnalysis(
     val maxChannelCount = hiddenChannelDist.values.maxOrNull() ?: 0
     val channelConcentration = hiddenChannelDist.size <= 3 && maxChannelCount >= hiddenNetworks.size / 2
 
-    // OUI analysis
+    // OUI analysis, per radio: one access point announcing several hidden SSIDs (multi-BSSID:
+    // mesh backhaul, guest and IoT networks) uses consecutive BSSIDs of one vendor. Counted per
+    // BSSID, a single mesh node or hotel AP read as "60 networks share the same vendor" and
+    // scored as a coordinated deployment (2026-12-20, at a destination, 62 rows). Collapsing
+    // siblings first keeps that rule for what it is meant to find: many separate radios of one
+    // vendor. Known surveillance OUIs are still counted per network below.
     val ouiDistribution = hiddenNetworks.filter { it.oui.isNotEmpty() }
+        .distinctBy { hiddenRadioKey(it.bssid) }
         .groupingBy { it.oui }.eachCount()
     val uniqueOuiCount = ouiDistribution.size
     val sharedOuiCount = ouiDistribution.values.filter { it > 1 }.sum()
@@ -149,6 +155,18 @@ internal fun RfSignalAnalyzer.buildHiddenNetworkAnalysis(
         hiddenNearSurveillanceCameras = hiddenNearCameras,
         openAndHiddenFromSameOui = openAndHiddenSameOui
     )
+}
+
+/**
+ * Key of the radio behind a BSSID: the address without its last octet and with the
+ * locally-administered bit of the first octet cleared, which is how access points derive the
+ * BSSIDs of their extra SSIDs. Addresses that do not parse are their own radio.
+ */
+internal fun hiddenRadioKey(bssid: String): String {
+    val octets = bssid.uppercase().split(':')
+    if (octets.size != 6) return bssid.uppercase()
+    val first = octets[0].toIntOrNull(16) ?: return bssid.uppercase()
+    return "%02X:".format(first and 0x02.inv()) + octets.subList(1, 5).joinToString(":")
 }
 
 /**

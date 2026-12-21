@@ -139,15 +139,35 @@ internal fun mergeOwnerState(vararg states: TrackerOwnerState?): TrackerOwnerSta
  * receives nothing and follows nobody. So this is the weakest BLE finding: INFO, the retail
  * beacon likelihood of [ThreatScoring.BaseLikelihoods]. It follows the "Beacons" toggle, and
  * runs last so that anything more specific about the same advert wins.
+ *
+ * A beacon is stored once it recurs (heard for 2 min, or heard again later) and re-sightings
+ * at one place share one row ([BeaconSightingGate], BleBeaconSightings.kt). Vehicle phone-key
+ * adverts with an iBeacon frame are labelled as such ([VehicleKeyBeacons]).
  */
 internal fun BleDetectionHandler.checkBeaconFrames(context: BleDetectionContext): BleDetectionResult? {
     val frame: BeaconFrame = BeaconFrame.parseIBeacon(context.manufacturerData[MANUFACTURER_ID_APPLE])
         ?: BeaconFrame.parseEddystone(context.serviceData16[BeaconFrame.EDDYSTONE_SERVICE_UUID_16])
         ?: return null
 
-    val patterns = mutableListOf("${frame.label} proximity beacon frame")
+    val identity = BeaconSightingGate.identityOf(frame, context.deviceName, context.macAddress)
+    val rowAddress = beaconSightings.rowAddressFor(
+        identity, context.macAddress, trackerClock(), context.latitude, context.longitude
+    ) ?: return null
+
+    val vehicle = VehicleKeyBeacons.match(context.deviceName, frame)
+    val patterns = mutableListOf<String>()
+    if (vehicle != null) {
+        patterns.add(vehicle.description)
+        patterns.add("${frame.label} frame of a vehicle phone key")
+    } else {
+        patterns.add("${frame.label} proximity beacon frame")
+    }
     if (frame is BeaconFrame.IBeacon) {
         patterns.add("Beacon ID: ${frame.proximityUuid} major ${frame.major} minor ${frame.minor}")
+    }
+    if (rowAddress != context.macAddress) {
+        // The row keeps the address it was stored with; this advert's own address is in rawData
+        patterns.add("Same beacon at this place under a new random address")
     }
     val score = ThreatScoring.BaseLikelihoods.BLUETOOTH_BEACON_RETAIL
 
@@ -155,15 +175,16 @@ internal fun BleDetectionHandler.checkBeaconFrames(context: BleDetectionContext)
         protocol = DetectionProtocol.BLUETOOTH_LE,
         detectionMethod = DetectionMethod.RETAIL_BEACON_DETECTED,
         deviceType = DeviceType.BLUETOOTH_BEACON,
-        deviceName = context.deviceName?.takeIf { it.isNotBlank() } ?: "${frame.label} beacon",
-        macAddress = context.macAddress,
+        deviceName = context.deviceName?.takeIf { it.isNotBlank() }
+            ?: if (vehicle != null) "Vehicle phone key (${frame.label})" else "${frame.label} beacon",
+        macAddress = rowAddress,
         rssi = context.rssi,
         signalStrength = rssiToSignalStrength(context.rssi),
         latitude = context.latitude,
         longitude = context.longitude,
         threatLevel = scoreToThreatLevel(score),
         threatScore = score,
-        manufacturer = null,
+        manufacturer = vehicle?.maker,
         serviceUuids = context.serviceUuids.joinToString(",") { it.toString() },
         matchedPatterns = buildMatchedPatternsJson(patterns),
         rawData = formatRawBleData(context)

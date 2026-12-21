@@ -23,7 +23,7 @@ androidTest/
 ├── java/com/flockyou/
 │   ├── HiltTestRunner.kt                  # Instrumentation runner (HiltTestApplication)
 │   ├── ai/LlmE2ETest.kt                   # [29] LLM engines and analysis
-│   ├── data/DataManagementE2ETest.kt      # [21] Database, export, repositories
+│   ├── data/DataManagementE2ETest.kt      # [16] Database, repositories
 │   ├── detection/DetectionSystemE2ETest.kt # [26] All detection protocols & methods
 │   ├── edge/ErrorHandlingE2ETest.kt       # [28] Error handling and edge cases
 │   ├── integration/
@@ -390,13 +390,6 @@ The sections below cover five of the suites (`OemReadinessE2ETest`, `SecurityFea
 - ✓ Delete all works
 - ✓ Bulk insert works
 - ✓ Upsert creates or updates
-
-**Export Functionality**
-- ✓ CSV export creates valid file
-- ✓ JSON export creates valid file
-- ✓ KML export creates valid file
-- ✓ Handles empty database
-- ✓ Handles large datasets efficiently
 
 **Data Integrity**
 - ✓ All fields are stored

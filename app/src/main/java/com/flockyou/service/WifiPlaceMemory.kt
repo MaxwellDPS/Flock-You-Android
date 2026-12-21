@@ -36,6 +36,14 @@ internal class WifiPlaceMemory(
 
         /** A stored place is rewritten at most this often while the network stays in range. */
         const val TOUCH_INTERVAL_MS = 5 * 60_000L
+
+        /**
+         * Position uncertainty of an observation: the fix's reported accuracy plus the stale-fix
+         * drift ([WifiFollowingScorer.staleDriftMeters]). Null when neither is known (an exact
+         * fix as far as anyone can tell, as everywhere else in the app).
+         */
+        fun uncertaintyOf(accuracyM: Float?, staleDriftM: Float): Float? =
+            if (accuracyM == null && staleDriftM <= 0f) null else (accuracyM ?: 0f) + staleDriftM
     }
 
     /** One access point heard by the phone at one position. */
@@ -44,7 +52,9 @@ internal class WifiPlaceMemory(
         val latitude: Double,
         val longitude: Double,
         val rssi: Int,
-        val timestamp: Long
+        val timestamp: Long,
+        /** Position uncertainty in metres ([uncertaintyOf]); null when none was reported. */
+        val accuracyM: Float? = null
     )
 
     /** A place as stored: what [WifiPlacePersistence] reads and writes. */
@@ -56,7 +66,9 @@ internal class WifiPlaceMemory(
         val firstSeen: Long,
         val lastSeen: Long,
         val sightingCount: Int,
-        val lastRssi: Int
+        val lastRssi: Int,
+        /** Best position uncertainty, metres (0 = exact / not reported); null = unknown (stored before schema 18). */
+        val accuracyM: Float? = null
     )
 
     class Place internal constructor(
@@ -76,7 +88,15 @@ internal class WifiPlaceMemory(
          * location storage off). Such a place is never written, also not after the mode
          * changes back.
          */
-        var mayStore: Boolean
+        var mayStore: Boolean,
+        /** Best (smallest) position uncertainty of the sightings here, metres; null = exact / not reported. */
+        var bestAccuracyM: Float? = null,
+        /**
+         * The place was loaded from a store row without accuracy (written before schema 18,
+         * when the table had no such column), and no live sighting has joined it since. Such a place
+         * counts as evidence only with two or more sightings ([WifiFollowingScorer.isTrustedPlace]).
+         */
+        var accuracyUnknown: Boolean = false
     )
 
     /** A place to write, with its values as they were when [pendingWrites] ran. */
@@ -113,7 +133,9 @@ internal class WifiPlaceMemory(
                         bssid = row.bssid, latitude = row.latitude, longitude = row.longitude,
                         firstSeen = row.firstSeen, lastSeen = row.lastSeen,
                         sightingCount = row.sightingCount, lastRssi = row.lastRssi,
-                        rowId = row.rowId, storedLastSeen = row.lastSeen, mayStore = true
+                        rowId = row.rowId, storedLastSeen = row.lastSeen, mayStore = true,
+                        bestAccuracyM = row.accuracyM,
+                        accuracyUnknown = row.accuracyM == null
                     )
                 )
             } else if (near.mayStore) {
@@ -147,6 +169,9 @@ internal class WifiPlaceMemory(
             }
             place.firstSeen = minOf(place.firstSeen, observation.timestamp)
             place.sightingCount++
+            val accuracy = observation.accuracyM ?: 0f
+            place.bestAccuracyM = if (place.accuracyUnknown) accuracy else minOf(place.bestAccuracyM ?: 0f, accuracy)
+            place.accuracyUnknown = false
             return
         }
         if (list.size >= maxPlacesPerBssid) {
@@ -159,7 +184,8 @@ internal class WifiPlaceMemory(
                 bssid = observation.bssid, latitude = observation.latitude, longitude = observation.longitude,
                 firstSeen = observation.timestamp, lastSeen = observation.timestamp,
                 sightingCount = 1, lastRssi = observation.rssi,
-                rowId = null, storedLastSeen = null, mayStore = mayStore
+                rowId = null, storedLastSeen = null, mayStore = mayStore,
+                bestAccuracyM = observation.accuracyM
             )
         )
         if (places.size > maxBssids) evictOldest()
@@ -205,7 +231,9 @@ internal class WifiPlaceMemory(
 
     private fun Place.toStored(rowId: Long) = StoredPlace(
         rowId = rowId, bssid = bssid, latitude = latitude, longitude = longitude,
-        firstSeen = firstSeen, lastSeen = lastSeen, sightingCount = sightingCount, lastRssi = lastRssi
+        firstSeen = firstSeen, lastSeen = lastSeen, sightingCount = sightingCount, lastRssi = lastRssi,
+        // Unknown stays unknown (null); a known accuracy is stored, "not reported" as 0
+        accuracyM = if (accuracyUnknown) null else (bestAccuracyM ?: 0f)
     )
 
     /** [place] is stored as row [rowId] with its current last-seen time. */
@@ -276,7 +304,10 @@ internal class WifiPlaceMemory(
         longitude = longitude,
         rssi = lastRssi,
         userLatitude = latitude,
-        userLongitude = longitude
+        userLongitude = longitude,
+        accuracyM = bestAccuracyM,
+        supportCount = sightingCount,
+        accuracyUnknown = accuracyUnknown
     )
 
     /** Forget places last seen before [cutoff] (retention). */

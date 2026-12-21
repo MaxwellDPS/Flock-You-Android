@@ -231,7 +231,7 @@ internal suspend fun ScanningService.handleWifiAnomaly(anomaly: WifiAnomaly) {
                 val withFp = try {
                     val quick = falsePositiveAnalyzer.quickCheckWithContext(det, baselinePlace)
                     det.copy(
-                        fpScore = quick.confidence,
+                        fpScore = quick.storedScore, // null when not scored, never 0.0
                         fpReason = quick.primaryReason,
                         fpCategory = quick.category?.name
                     )

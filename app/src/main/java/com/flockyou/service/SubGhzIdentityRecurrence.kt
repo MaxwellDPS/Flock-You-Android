@@ -122,12 +122,15 @@ internal object SubGhzRecurrenceRule {
         if (detection.detectionMethod != DetectionMethod.RF_SUBGHZ_SIGNAL) return detection
         if (detection.threatLevel != ThreatLevel.LOW) return detection
         val reason = ambientReason(recurrence.episodes, recurrence.days)
-        // An earlier ambient note (always the last entry) is replaced, not repeated
-        val base = detection.matchedPatterns.orEmpty().substringBefore("Ambient: ").trimEnd(' ', ';')
+        // An earlier ambient note is replaced, not repeated. Stored as a JSON list; a row
+        // written before that held "a; b; Ambient: ..." text, whose note is cut off the same way.
+        val base = com.flockyou.data.model.MatchedPatterns.parse(detection.matchedPatterns)
+            .map { it.substringBefore("Ambient: ").trimEnd(' ', ';') }
+            .filter { it.isNotBlank() }
         return detection.copy(
             threatLevel = ThreatLevel.INFO,
             threatScore = ThreatScoring.alignScore(detection.threatScore, ThreatLevel.INFO),
-            matchedPatterns = if (base.isBlank()) reason else "$base; $reason"
+            matchedPatterns = com.flockyou.data.model.MatchedPatterns.toJson(base + reason)
         )
     }
 
@@ -153,7 +156,7 @@ internal object SubGhzRecurrenceRule {
             longitude = source.longitude,
             threatLevel = recurrence.followingLevel,
             threatScore = recurrence.followingScore,
-            matchedPatterns = recurrence.reasons.joinToString("; "),
+            matchedPatterns = com.flockyou.data.model.MatchedPatterns.toJson(recurrence.reasons),
             rawData = buildString {
                 append("${SubGhzIdentityFields.KEY_IDENTITY}:${identity.hex}")
                 append(",${SubGhzIdentityFields.KEY_FLAGS}:${identity.flags}")

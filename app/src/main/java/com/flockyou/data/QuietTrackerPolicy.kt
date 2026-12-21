@@ -12,6 +12,7 @@ fun DetectionSettings.quietedTrackerTypes(): Set<DeviceType> = buildSet {
     if (quietAirTags) addAll(QuietTrackerPolicy.typesOfSwitch(DeviceType.AIRTAG))
     if (quietTiles) addAll(QuietTrackerPolicy.typesOfSwitch(DeviceType.TILE_TRACKER))
     if (quietSmartTags) addAll(QuietTrackerPolicy.typesOfSwitch(DeviceType.SAMSUNG_SMARTTAG))
+    if (quietOtherTrackers) addAll(QuietTrackerPolicy.typesOfSwitch(DeviceType.GENERIC_BLE_TRACKER))
 }
 
 /**
@@ -42,8 +43,13 @@ fun DetectionSettings.quietedTrackerTypes(): Set<DeviceType> = buildSet {
  *    a following pattern (see [correlatedIds]). Being near other devices once is not that
  *  - the user confirmed it as a threat
  *
- * Only [quietableDeviceTypes] can be quieted. Generic and unknown trackers
- * (GENERIC_BLE_TRACKER, TRACKING_DEVICE, anything else) never are.
+ * Only [quietableDeviceTypes] can be quieted. "Other trackers" ([DetectionSettings.quietOtherTrackers])
+ * covers GENERIC_BLE_TRACKER: trackers known only by a standard frame (Google's Find My Device
+ * network, the unwanted-tracking advertisement), which every Android phone and pair of earbuds
+ * near the user sends as well; on a drive (2026-12-20) one pair of earbuds beside the phone made about
+ * 70 such rows a day. It has its own switch, off by default, so nothing is quieter unless the
+ * user chooses it; the exemptions above (following, HIGH and above, correlation, confirmed)
+ * apply to it as to every brand. TRACKING_DEVICE and anything else are never quieted.
  *
  * Pure (no Android types) so both processes use the same rule: the scanning service for the
  * alert, the UI for the list.
@@ -62,7 +68,8 @@ object QuietTrackerPolicy {
     val switchCoverage: Map<DeviceType, Set<DeviceType>> = linkedMapOf(
         DeviceType.AIRTAG to setOf(DeviceType.AIRTAG, DeviceType.APPLE_FIND_MY_DEVICE),
         DeviceType.TILE_TRACKER to setOf(DeviceType.TILE_TRACKER),
-        DeviceType.SAMSUNG_SMARTTAG to setOf(DeviceType.SAMSUNG_SMARTTAG)
+        DeviceType.SAMSUNG_SMARTTAG to setOf(DeviceType.SAMSUNG_SMARTTAG),
+        DeviceType.GENERIC_BLE_TRACKER to setOf(DeviceType.GENERIC_BLE_TRACKER)
     )
 
     /** Every device type the switch named by [switchType] quiets; empty for a type without a switch. */

@@ -220,6 +220,8 @@ class GnssRawConsistency {
         var prevTimeNanos = 0L
         var prevRate = 0.0
         var prevRateUsable = false
+        /** Stated clock drift at the epoch before the last one (check 2), ns/s; NaN when not stated. */
+        var prevDrift = Double.NaN
         var hasLast = false
         var hasPrev = false
     }
@@ -248,7 +250,7 @@ class GnssRawConsistency {
 
         val drift = epoch.driftNanosPerSecond?.takeIf { it.isFinite() } ?: Double.NaN
         val seen = HashSet<String>()
-        val secondDifferences = ArrayList<DoubleArray>()   // d, azimuth rad, elevation rad
+        val secondDifferences = ArrayList<DoubleArray>()   // d, azimuth rad, elevation rad, clock part (m/s^2, NaN = unknown)
         for (m in epoch.measurements) {
             if (!seen.add(m.key)) continue
             if (!m.pseudorangeRateMps.isFinite()) continue
@@ -305,7 +307,13 @@ class GnssRawConsistency {
                     max(dt, dt1) / kotlin.math.min(dt, dt1) <= MAX_SPACING_RATIO
                 if (spacingOk) {
                     val d = (m.pseudorangeRateMps - track.lastRate) / dt - (track.lastRate - track.prevRate) / dt1
-                    secondDifferences.add(doubleArrayOf(d, Math.toRadians(az), Math.toRadians(el)))
+                    // The same second difference of the receiver's stated clock drift, in m/s^2:
+                    // the uncorrected pseudorange rate carries c * drift, so a change in the
+                    // oscillator's drift rate is common to every satellite (NaN propagates when
+                    // the drift was not stated at all three epochs)
+                    val clockD = SPEED_OF_LIGHT_MPS * 1e-9 *
+                        ((drift - track.lastDrift) / dt - (track.lastDrift - track.prevDrift) / dt1)
+                    secondDifferences.add(doubleArrayOf(d, Math.toRadians(az), Math.toRadians(el), clockD))
                 }
             }
 
@@ -314,6 +322,7 @@ class GnssRawConsistency {
             track.prevTimeNanos = track.lastTimeNanos
             track.prevRate = track.lastRate
             track.prevRateUsable = track.lastRateUsable
+            track.prevDrift = track.lastDrift
             track.hasLast = true
             track.lastTimeNanos = epoch.timeNanos
             track.lastSvNanos = m.receivedSvTimeNanos
@@ -326,7 +335,9 @@ class GnssRawConsistency {
 
         if (secondDifferences.size >= COMMON_MODE_MIN_SATELLITES) {
             fitCommonMode(secondDifferences)?.let { (common, motion) ->
-                commonSamples.addLast(CommonSample(epoch.nowMs, abs(common), motion, secondDifferences.size))
+                commonSamples.addLast(
+                    CommonSample(epoch.nowMs, commonBeyondClock(common, secondDifferences), motion, secondDifferences.size)
+                )
             }
         }
         while (commonSamples.isNotEmpty() && epoch.nowMs - commonSamples.first().timeMs > COMMON_MODE_WINDOW_MS) {
@@ -393,6 +404,30 @@ class GnssRawConsistency {
             satellites = window.lastOrNull()?.satellites ?: 0
         )
         return Result(codeRate, commonMode)
+    }
+
+    /**
+     * |k| less what the receiver's stated clock drift explains.
+     *
+     * Detection-lowering change, justification: k is, by construction, exactly what a change
+     * in the receiver oscillator's drift rate produces (common to every satellite, no motion
+     * part). Without removing it the check fired on a phone's own oscillator: on a 2026-12-20
+     * drive it held for 4.5 hours of freeway driving and also at home on a desk (one report per
+     * 5-minute cooldown, typed as a spoofer). The sign convention of the stated drift is not
+     * documented consistently across receivers (see [RateConvention]), so the convention that
+     * explains more is taken. With no stated drift at the three epochs, |k| is used as before.
+     *
+     * What is lost: a receiver locked to one transmitter may attribute the transmitter's common
+     * Doppler to its own clock and state it as drift; this check then stays quiet. It was weak
+     * evidence alone (receiver faults and reflections do the same), and a spoofer that moves the
+     * position or time is caught by the position cross-check against cell/Wi-Fi, the position
+     * and clock jump checks, C/N0 uniformity and the code-carrier check, none of which changed.
+     */
+    private fun commonBeyondClock(k: Double, rows: List<DoubleArray>): Double {
+        val clock = rows.map { it[3] }
+        if (clock.isEmpty() || clock.any { !it.isFinite() }) return abs(k)
+        val kc = clock.average()
+        return kotlin.math.min(abs(k - kc), abs(k + kc))
     }
 
     /**

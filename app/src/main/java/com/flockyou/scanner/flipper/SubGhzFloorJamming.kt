@@ -276,7 +276,7 @@ internal object SubGhzFloorJamming {
                 SubGhzFloorVerdict.Step.SUSPECTED -> ThreatLevel.MEDIUM
                 SubGhzFloorVerdict.Step.CONFIRMED -> ThreatLevel.HIGH
             },
-            matchedPatterns = reasons.joinToString("; "),
+            matchedPatterns = com.flockyou.data.model.MatchedPatterns.toJson(reasons),
             rawData = "kind:FLOOR_JAMMING,step:${verdict.step.name}" +
                 ",frequencies:${verdict.raised.joinToString("|") { it.frequency.toString() }}" +
                 ",floors_dbm:${verdict.raised.joinToString("|") { it.floorDbm.toString() }}" +

@@ -171,8 +171,11 @@ class EvidenceBundleTest {
 
     // ---------------------------------------------------------------- bundle
 
-    private fun bundle(): ByteArray =
-        EvidenceBundle.build(EvidenceBundleContent.assemble(rows, "<html>r</html>", metadata), "2024-05-01T12:00:00Z")
+    private fun bundle(): ByteArray = ByteArrayOutputStream().also { out ->
+        EvidenceBundle.write(out, "2024-05-01T12:00:00Z") { bundle ->
+            EvidenceBundleContent.writeMembers(bundle, rows, metadata) { it.append("<html>r</html>") }
+        }
+    }.toByteArray()
 
     @Test
     fun `bundle round-trips and every member matches its manifest hash`() {
@@ -219,8 +222,28 @@ class EvidenceBundleTest {
     }
 
     @Test
+    fun `the bundle's detections member is the same records on one line`() {
+        val member = EvidenceBundle.read(bundle()).members.getValue("detections.json")
+        val text = String(member, Charsets.UTF_8)
+        assertFalse(text.contains("\n"))
+        assertEquals(
+            JsonParser.parseString(EvidenceBundleContent.detectionsJson(rows)),
+            JsonParser.parseString(text)
+        )
+    }
+
+    @Test
+    fun `a number json cannot carry is written as null`() {
+        val odd = rows[0].copy(latitude = Double.NaN, longitude = Double.POSITIVE_INFINITY, fpScore = 0.25f)
+        val record = JsonParser.parseString(EvidenceBundleContent.detectionsJson(listOf(odd))).asJsonArray[0].asJsonObject
+        assertTrue(record.get("latitude").isJsonNull)
+        assertTrue(record.get("longitude").isJsonNull)
+        assertEquals(0.25, record.get("falsePositiveScore").asDouble, 1e-9)
+    }
+
+    @Test
     fun `timeline is time ordered and neutralises formulas`() {
-        val lines = EvidenceBundleContent.timelineCsv(rows).trimEnd().split("\r\n")
+        val lines = buildString { EvidenceBundleContent.writeTimelineCsv(this, rows) }.trimEnd().split("\r\n")
         assertEquals(4, lines.size)
         assertTrue(lines[0].startsWith("TimeUtc,Event,DetectionId"))
         assertTrue(lines[1].startsWith("2024-05-01T12:00:00Z,FIRST_SEEN,\"a1\""))

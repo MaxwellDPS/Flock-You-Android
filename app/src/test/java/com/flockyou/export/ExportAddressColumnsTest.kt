@@ -1,10 +1,6 @@
 package com.flockyou.export
 
 import com.flockyou.data.model.DetectionProtocol
-import com.flockyou.domain.usecase.DETECTIONS_CSV_HEADER
-import com.flockyou.domain.usecase.ExportAddressColumns
-import com.flockyou.domain.usecase.buildDetectionsCsv
-import com.flockyou.domain.usecase.toExportDetectionRecord
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull

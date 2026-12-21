@@ -598,7 +598,7 @@ internal fun infrastructureAndConsumerProfiles(): Map<DeviceType, DeviceTypeProf
 
         DeviceType.APPLE_FIND_MY_DEVICE to DeviceTypeProfile(
             deviceType = DeviceType.APPLE_FIND_MY_DEVICE,
-            description = "Device of Apple's Find My network that is not an AirTag: AirPods, a third-party Find My tag, or an iPhone / iPad / Mac / Watch that is offline. A third-party tag tracks like an AirTag; AirPods and offline Apple devices are usually someone's own belongings. If you don't own it and see it repeatedly, it may be tracking you.",
+            description = "Device of Apple's Find My network that is not an AirTag: AirPods, a third-party Find My tag, or an iPhone / iPad / Mac / Watch with Find My on. A third-party tag tracks like an AirTag; AirPods and Apple devices are usually someone's own belongings. If you don't own it and see it repeatedly, it may be tracking you.",
             category = "Personal Tracker",
             surveillanceType = "Location Tracking",
             typicalOperator = "Private individuals",

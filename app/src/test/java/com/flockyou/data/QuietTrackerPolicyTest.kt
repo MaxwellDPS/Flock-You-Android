@@ -80,6 +80,7 @@ class QuietTrackerPolicyTest {
         assertFalse(defaults.quietAirTags)
         assertFalse(defaults.quietTiles)
         assertFalse(defaults.quietSmartTags)
+        assertFalse(defaults.quietOtherTrackers)
         assertTrue(defaults.quietedTrackerTypes().isEmpty())
         for (type in allThree) {
             assertFalse(QuietTrackerPolicy.isQuietedTracker(ble("x", type), defaults, emptySet()))
@@ -97,6 +98,20 @@ class QuietTrackerPolicyTest {
             DetectionSettings(quietAirTags = true, quietTiles = true, quietSmartTags = true).quietedTrackerTypes()
         )
         assertTrue(QuietTrackerPolicy.isQuietedTracker(ble("t", tile), DetectionSettings(quietTiles = true), emptySet()))
+        // "Other trackers": the standard-frame trackers of no known make, a switch of their own
+        val generic = DeviceType.GENERIC_BLE_TRACKER
+        assertEquals(setOf(generic), DetectionSettings(quietOtherTrackers = true).quietedTrackerTypes())
+        assertTrue(QuietTrackerPolicy.isQuietedTracker(ble("g", generic), DetectionSettings(quietOtherTrackers = true), emptySet()))
+        assertFalse(QuietTrackerPolicy.isQuietedTracker(ble("g", generic), DetectionSettings(quietAirTags = true), emptySet()))
+        // and it follows the same exemptions: following and HIGH stay loud
+        assertFalse(QuietTrackerPolicy.isQuietedTracker(
+            ble("g", generic).copy(detectionMethod = DetectionMethod.TRACKER_FOLLOWING),
+            DetectionSettings(quietOtherTrackers = true), emptySet()
+        ))
+        assertFalse(QuietTrackerPolicy.isQuietedTracker(
+            ble("g", generic).copy(threatLevel = com.flockyou.data.model.ThreatLevel.HIGH),
+            DetectionSettings(quietOtherTrackers = true), emptySet()
+        ))
     }
 
     @Test
@@ -119,7 +134,12 @@ class QuietTrackerPolicyTest {
         assertEquals(airTagSwitch + tag, repo.parse(prefs).quietedTrackerTypes())
 
         // A type without a switch writes nothing
+        repo.applyQuietTracker(prefs, DeviceType.TRACKING_DEVICE, true)
+        assertEquals(airTagSwitch + tag, repo.parse(prefs).quietedTrackerTypes())
+        // The "Other trackers" switch
         repo.applyQuietTracker(prefs, DeviceType.GENERIC_BLE_TRACKER, true)
+        assertTrue(repo.parse(prefs).quietOtherTrackers)
+        repo.applyQuietTracker(prefs, DeviceType.GENERIC_BLE_TRACKER, false)
         assertEquals(airTagSwitch + tag, repo.parse(prefs).quietedTrackerTypes())
 
         // A Find My device's own type flips the AirTag switch: there is no separate one
@@ -188,8 +208,8 @@ class QuietTrackerPolicyTest {
 
     @Test
     fun `other tracker types and unknown devices are untouched with all three on`() {
+        // GENERIC_BLE_TRACKER has its own switch ("Other trackers"), tested above
         for (type in listOf(
-            DeviceType.GENERIC_BLE_TRACKER,
             DeviceType.TRACKING_DEVICE,
             DeviceType.UNKNOWN_SURVEILLANCE,
             DeviceType.BLUETOOTH_BEACON
@@ -198,13 +218,20 @@ class QuietTrackerPolicyTest {
             // not even if such a type were passed in as "quieted"
             assertFalse(type.name, quieted(ble("x", type), types = allThree + type))
         }
-        assertEquals(allThree + findMy, QuietTrackerPolicy.quietableDeviceTypes)
+        assertEquals(allThree + findMy + DeviceType.GENERIC_BLE_TRACKER, QuietTrackerPolicy.quietableDeviceTypes)
+        // Generic trackers only through their own switch: the three brand switches never quiet them
+        val generic = ble("g", DeviceType.GENERIC_BLE_TRACKER)
+        assertFalse(QuietTrackerPolicy.isQuietedTracker(
+            generic, DetectionSettings(quietAirTags = true, quietTiles = true, quietSmartTags = true), emptySet()))
+        assertFalse(quieted(generic, types = allThree + findMy))
     }
 
     @Test
     fun `the AirTag switch quiets other Apple Find My devices and no other switch does`() {
         assertEquals(airTagSwitch, QuietTrackerPolicy.typesOfSwitch(air))
-        assertEquals(setOf(air, tile, tag), QuietTrackerPolicy.switchCoverage.keys)
+        assertEquals(setOf(air, tile, tag, DeviceType.GENERIC_BLE_TRACKER), QuietTrackerPolicy.switchCoverage.keys)
+        // Each brand switch covers its brand only; "Other trackers" covers the generic type only
+        assertEquals(setOf(DeviceType.GENERIC_BLE_TRACKER), QuietTrackerPolicy.typesOfSwitch(DeviceType.GENERIC_BLE_TRACKER))
         val airPods = ble("x", findMy)
         assertTrue(QuietTrackerPolicy.isQuietedTracker(airPods, DetectionSettings(quietAirTags = true), emptySet()))
         assertFalse(QuietTrackerPolicy.isQuietedTracker(airPods, DetectionSettings(quietTiles = true, quietSmartTags = true), emptySet()))

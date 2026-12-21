@@ -105,6 +105,25 @@ internal object BssidSiblings {
     fun isLocallyAdministered(firstOctet: Int): Boolean = firstOctet and 0x02 != 0
 
     /**
+     * The vendor prefix of [bssid] with the locally-administered bit cleared, upper case:
+     * "3E:94:ED:.." and "3C:94:ED:.." give the same key. Routers derive extra BSSIDs from
+     * their base address by setting that bit. Not a MAC address: its first 8 characters.
+     */
+    fun vendorKey(bssid: String): String {
+        val o = octets(bssid) ?: return bssid.take(8).uppercase()
+        return String.format(java.util.Locale.ROOT, "%02X:%02X:%02X", o[0] and 0x02.inv(), o[1], o[2])
+    }
+
+    /**
+     * Whether [bssid] is of a vendor none of [established] belongs to: its [vendorKey] is not
+     * theirs and it is not a virtual BSSID of one of them ([looksLikeSameRadio]).
+     */
+    fun isNewVendor(bssid: String, established: Collection<String>): Boolean {
+        val key = vendorKey(bssid)
+        return established.none { vendorKey(it) == key || looksLikeSameRadio(it, bssid) }
+    }
+
+    /**
      * True when [a] and [b] fit the virtual-BSSID scheme of one radio: octets 2-5 equal, the
      * first octets equal or differing where a locally-administered derivation writes (never in
      * the multicast bit, and at least one of them has the LA bit set), and the last octets

@@ -477,8 +477,10 @@ class SimilarityCache(
 
             // Suspicious/threat devices - shorter cache for fresh analysis
             DeviceType.STINGRAY_IMSI,
+            DeviceType.CELLULAR_ANOMALY,
             DeviceType.GNSS_SPOOFER,
             DeviceType.GNSS_JAMMER,
+            DeviceType.GNSS_ANOMALY,
             DeviceType.FLIPPER_ZERO,
             DeviceType.FLIPPER_ZERO_SPAM,
             DeviceType.WIFI_PINEAPPLE,

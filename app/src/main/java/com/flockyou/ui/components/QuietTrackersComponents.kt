@@ -34,6 +34,8 @@ const val QUIET_TRACKERS_EXPLANATION =
 const val QUIET_TRACKERS_TILE_NOTE = "Tile has no built-in anti-stalking alert."
 
 const val QUIET_TRACKERS_AIRTAG_NOTE = "Also AirPods and other Apple Find My devices."
+const val QUIET_TRACKERS_OTHER_NOTE =
+    "Find My Device network and other trackers of no known make - also sent by Android phones and earbuds."
 
 /**
  * One switch row: the type naming the switch, its label and an optional note under it.
@@ -43,13 +45,14 @@ internal data class QuietTrackerRow(val type: DeviceType, val label: String, val
     val covers: Set<DeviceType> get() = QuietTrackerPolicy.typesOfSwitch(type)
 }
 
-/** The three brands with a switch, in display order. */
+/** The switches, in display order. */
 internal val quietTrackerRows: List<QuietTrackerRow> = listOf(
     // The AirTag switch also quiets APPLE_FIND_MY_DEVICE (AirPods, Find My accessories,
     // offline Apple devices): the note has to say so
     QuietTrackerRow(DeviceType.AIRTAG, "AirTags", QUIET_TRACKERS_AIRTAG_NOTE),
     QuietTrackerRow(DeviceType.TILE_TRACKER, "Tile trackers", QUIET_TRACKERS_TILE_NOTE),
-    QuietTrackerRow(DeviceType.SAMSUNG_SMARTTAG, "Samsung SmartTags")
+    QuietTrackerRow(DeviceType.SAMSUNG_SMARTTAG, "Samsung SmartTags"),
+    QuietTrackerRow(DeviceType.GENERIC_BLE_TRACKER, "Other trackers", QUIET_TRACKERS_OTHER_NOTE)
 )
 
 /**

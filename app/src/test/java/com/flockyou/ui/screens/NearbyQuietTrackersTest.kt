@@ -143,7 +143,7 @@ class NearbyQuietTrackersTest {
     // ---- tracker type of a seen device ----
 
     @Test
-    fun `Find My payload is an AirTag and generic trackers are never quietable`() {
+    fun `Find My payload is an AirTag and trackers without a switch are never quietable`() {
         val findMy = SeenDevice(id = "a", name = null, type = "BLE", rssi = -60, manufacturerData = mapOf(0x004C to "1219000000"))
         assertEquals(DeviceType.AIRTAG, nearbyTrackerType(findMy, null))
         val smartTag = SeenDevice(id = "b", name = null, type = "BLE", rssi = -60, serviceUuids = listOf("0000FD5A-0000-1000-8000-00805F9B34FB"))
@@ -152,8 +152,9 @@ class NearbyQuietTrackersTest {
         assertEquals(DeviceType.TILE_TRACKER, nearbyTrackerType(tileDevice, null))
         val generic = SeenDevice(id = "d", name = null, type = "BLE", rssi = -60)
         assertEquals(DeviceType.GENERIC_BLE_TRACKER, nearbyTrackerType(generic, DeviceType.GENERIC_BLE_TRACKER))
-        val genericRow = row("g", trackerType = DeviceType.GENERIC_BLE_TRACKER)
-        val result = nearbyQuietResult(listOf(genericRow), inputs(types = setOf(DeviceType.GENERIC_BLE_TRACKER)))
+        // GENERIC_BLE_TRACKER has the "Other trackers" switch; TRACKING_DEVICE has none
+        val unknownRow = row("g", trackerType = DeviceType.TRACKING_DEVICE)
+        val result = nearbyQuietResult(listOf(unknownRow), inputs(types = setOf(DeviceType.TRACKING_DEVICE)))
         assertEquals(1, result.rows.size)
     }
 

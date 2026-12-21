@@ -105,8 +105,10 @@ class BleHandlerPipelineTest {
         now += 5_000L
         assertNull(handler.handleDetection(advert(mac, uuids = listOf(tileUuid))))
         assertEquals(1, handler.rateLimitedAddressCount)
-        // Another address is not held back by the first one
-        assertNotNull(handler.handleDetection(advert("D8:00:00:00:00:04", uuids = listOf(tileUuid))))
+        // Another address is not held back by the first one's rate limit. (At a signal close to
+        // the first one's it could be that address rotated, and is held until the first one's
+        // silence is confirmed - TrackerRows.holdsForHandover - so a clearly different signal.)
+        assertNotNull(handler.handleDetection(advert("D8:00:00:00:00:04", uuids = listOf(tileUuid), rssi = -80)))
         now += DetectionConstants.Common.DETECTION_RATE_LIMIT_MS
         assertNotNull(handler.handleDetection(advert(mac, uuids = listOf(tileUuid))))
     }
@@ -221,12 +223,14 @@ class BleHandlerPipelineTest {
         val mac = "D8:00:00:00:03:01"
         // Spread of about 4.5 dB: over the old limit of 10 dB^2, inside the new one
         val first = handler.handleDetection(advert(mac, uuids = listOf(tileUuid), rssi = -50))!!
-        assertFalse(first.detection.matchedPatterns!!.contains("PROXIMITY"))
+        assertFalse(first.detection.matchedPatterns!!.contains("may be in your possession"))
         now += 30_000L
         handler.handleDetection(advert(mac, uuids = listOf(tileUuid), rssi = -56))
         now += 30_000L
         val third = handler.handleDetection(advert(mac, uuids = listOf(tileUuid), rssi = -45))!!
-        assertTrue(third.detection.matchedPatterns!!.contains("PROXIMITY"))
+        assertTrue(third.detection.matchedPatterns!!.contains("may be in your possession"))
+        // One possession line: the "PROXIMITY: ..." repetition of it is gone
+        assertFalse(third.detection.matchedPatterns!!.contains("PROXIMITY"))
         assertTrue(handler.analyzeTracker(advert(mac, uuids = listOf(tileUuid), rssi = -45), DeviceType.TILE_TRACKER).isPossessionSignal)
     }
 
@@ -330,5 +334,50 @@ class BleHandlerPipelineTest {
         assertEquals("Old", BleDetectionHandler.advertisedName(null, "Old"))
         assertEquals("Old", BleDetectionHandler.advertisedName("  ", "Old"))
         assertNull(BleDetectionHandler.advertisedName(null, null))
+    }
+
+    // ---- Field-drive cases (made-up addresses and payloads of the same structure) ----
+
+    @Test
+    fun `a Meta Quest headset is not typed as camera glasses, an unnamed Meta advert still is`() {
+        val meta = mapOf(com.flockyou.data.model.VendorBleSignatures.COMPANY_META_TECHNOLOGIES to "3132333435")
+        val quest = handler.handleDetection(advert("5A:01:02:03:04:05", name = "Quest 3S", manufacturerData = meta))
+        assertTrue(quest == null || quest.detection.deviceType != DeviceType.SMART_GLASSES)
+        val unnamed = handler.handleDetection(
+            advert("5A:01:02:03:04:06", manufacturerData = mapOf(com.flockyou.data.model.VendorBleSignatures.COMPANY_META_PLATFORMS to "800201FF14"))
+        )!!.detection
+        assertEquals(DeviceType.SMART_GLASSES, unnamed.deviceType)
+    }
+
+    @Test
+    fun `a ten digit name on an Apple Continuity advert is not a Flock battery pack`() {
+        val nearbyInfo = mapOf(DetectionConstants.Ble.MANUFACTURER_ID_APPLE to "1007111F2233445566")
+        val result = handler.handleDetection(advert("4C:01:02:03:04:05", name = "0102000000", manufacturerData = nearbyInfo))
+        assertTrue(result == null || result.detection.deviceType != DeviceType.FLOCK_SAFETY_CAMERA)
+        // Without Apple data the bare serial is still reported (MEDIUM)
+        val bare = handler.handleDetection(advert("4C:01:02:03:04:06", name = "2302200077"))!!.detection
+        assertEquals(DeviceType.FLOCK_SAFETY_CAMERA, bare.deviceType)
+        assertEquals(ThreatLevel.MEDIUM, bare.threatLevel)
+    }
+
+    @Test
+    fun `a Raven name without the Raven services is a HIGH alert`() {
+        val result = handler.handleDetection(advert("5B:01:02:03:04:05", name = "Raven 9ABC000000001"))!!.detection
+        assertEquals(DeviceType.RAVEN_GUNSHOT_DETECTOR, result.deviceType)
+        assertEquals(ThreatLevel.HIGH, result.threatLevel)
+    }
+
+    @Test
+    fun `a passing car phone key is held back, a recurring one is labelled as a vehicle`() {
+        val key = mapOf(
+            DetectionConstants.Ble.MANUFACTURER_ID_APPLE to "0215" + "74278BDAB64445208F0C720EAF059935" + "0000" + "1234" + "C5"
+        )
+        assertNull(handler.handleDetection(advert("6A:01:02:03:04:05", name = "S0123456789abcdefC", manufacturerData = key)))
+        now += BeaconSightingGate.PRESENCE_MS
+        val row = handler.handleDetection(advert("6A:01:02:03:04:05", name = "S0123456789abcdefC", manufacturerData = key))!!.detection
+        assertEquals(DeviceType.BLUETOOTH_BEACON, row.deviceType)
+        assertEquals(ThreatLevel.INFO, row.threatLevel)
+        assertTrue(row.manufacturer!!.startsWith("Tesla"))
+        assertTrue(row.matchedPatterns!!.contains("vehicle phone key"))
     }
 }

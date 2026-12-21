@@ -65,14 +65,23 @@ object ModemSecurityEvents {
     /** Export-grade ciphers that are broken in real time (A5/2, GEA1). */
     private val BROKEN = setOf("A52", "GEA1")
     /** Ciphers with practical attacks but still the norm on 2G networks (A5/1, GEA2). */
-    private val WEAK = setOf("A51", "GEA2", "ORYX", "DES_EDE3_CBC", "HMAC_MD5_96")
+    private val WEAK = setOf("A51", "GEA2", "ORYX")
+    /**
+     * Legacy algorithms of the IMS IPsec security association (3GPP TS 33.203): 3DES and
+     * HMAC-MD5-96 protect SIP between the phone and the operator's P-CSCF. They are chosen
+     * by the IMS core, not by the radio cell, so a fake base station cannot select them;
+     * several operators simply configure them. They were in [WEAK] with the 2G ciphers, read
+     * "the norm on 2G networks", and a nearby false stationary-cell-change report lifted one
+     * to MEDIUM "fake cell tower" (VONR_SIP, 2026-12-18).
+     */
+    private val IMS_WEAK = setOf("DES_EDE3_CBC", "HMAC_MD5_96")
 
     fun strengthOf(algorithm: String): CipherStrength {
         val name = normalise(algorithm)
         return when {
             name in RADIO_NULL || name in IMS_NULL -> CipherStrength.NULL
             name in BROKEN -> CipherStrength.BROKEN
-            name in WEAK -> CipherStrength.WEAK
+            name in WEAK || name in IMS_WEAK -> CipherStrength.WEAK
             name.isEmpty() || name == "UNKNOWN" || name == "OTHER" || name.all { it.isDigit() } -> CipherStrength.UNKNOWN
             else -> CipherStrength.OK
         }
@@ -128,6 +137,18 @@ object ModemSecurityEvents {
                 summary = "Voice/IMS signalling or media is running without its own encryption ($enc). " +
                     "Often a carrier configuration choice."
                 factors += "IMS-layer null protection"
+            }
+            enc in IMS_WEAK -> {
+                // Detection-lowering, justification in IMS_WEAK. Always LOW, also when another
+                // anomaly is recent: a LOW record is never counted as corroboration
+                // (CorroborationTracker.record keeps MEDIUM and above), so it cannot lift a
+                // fake-cell finding either. Still caught: a fake cell shows at the radio layer,
+                // as a null or broken cipher (RADIO_NULL / BROKEN), null integrity, a 2G
+                // downgrade or an identifier disclosure, all assessed as before.
+                severity = ThreatLevel.LOW
+                summary = "The IMS (voice/SIP) security association uses a legacy algorithm ($enc). " +
+                    "It is configured by the operator's IMS core, not by the cell, and is not a sign of a fake base station."
+                factors += "Legacy IMS IPsec algorithm (operator configuration)"
             }
             enc in WEAK -> {
                 // A5/1 and GEA2 are simply what 2G uses. The 2G downgrade itself is what matters

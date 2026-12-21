@@ -342,7 +342,6 @@
     <string name="debug_export_header">FLOCK-YOU DETECTION DEBUG EXPORT</string>
     <string name="rf_debug_export_header">FLOCK-YOU RF DETECTION DEBUG EXPORT</string>
     <string name="rf_signal_analyzer_export_header">FLOCK-YOU RF SIGNAL ANALYZER DEBUG EXPORT</string>
-    <string name="kml_export_name">Flock You Detections</string>
 
     <!-- Quick Wipe -->
     <string name="quick_wipe_content_description">Clear all Flock You detection history</string>

@@ -244,7 +244,8 @@ class GnssSatelliteMonitorSessionTest {
         assertFalse(monitor.gnssStatus.value!!.jammingDetected)
 
         val detection = monitor.anomalyToDetection(loss[0])
-        assertEquals(DeviceType.GNSS_JAMMER, detection.deviceType)
+        // An observation below HIGH, not a jammer (ObservationDeviceTypes)
+        assertEquals(DeviceType.GNSS_ANOMALY, detection.deviceType)
         assertEquals(DetectionMethod.GNSS_SIGNAL_LOSS, detection.detectionMethod)
         // Supporting evidence only for the cross-detector rule, never a jamming band
         val stored = detection.copy(protocol = com.flockyou.data.model.DetectionProtocol.GNSS)

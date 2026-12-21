@@ -324,10 +324,10 @@ class DetectionBatcher @Inject constructor() {
             DeviceType.PACKET_SNIFFER -> "NETWORK_ATTACK"
 
             // Cell Site Simulators
-            DeviceType.STINGRAY_IMSI -> "IMSI_CATCHER"
+            DeviceType.STINGRAY_IMSI, DeviceType.CELLULAR_ANOMALY -> "IMSI_CATCHER"
 
             // GNSS Threats
-            DeviceType.GNSS_SPOOFER, DeviceType.GNSS_JAMMER -> "GNSS_THREAT"
+            DeviceType.GNSS_SPOOFER, DeviceType.GNSS_JAMMER, DeviceType.GNSS_ANOMALY -> "GNSS_THREAT"
 
             // RF Threats
             DeviceType.RF_JAMMER, DeviceType.RF_INTERFERENCE, DeviceType.RF_ANOMALY,

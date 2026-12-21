@@ -91,14 +91,31 @@ class TrackerFollowingLedger(
         /** Start of the current continuous presence (restarts after [presenceGapMs] silence). */
         val presenceStart: Long,
         val firstSeen: Long,
-        val lastSeen: Long
+        val lastSeen: Long,
+        /**
+         * Identity for the stored detection row ([TrackerDeviceKey]): the key of the device's
+         * first address, inherited by every address linked to it. A split-off device gets the
+         * key of its own first address, so a broken link never shares a key.
+         */
+        val stableKey: String? = null
     ) {
         val distinctPlaces: Int get() = places.size
     }
 
+    /**
+     * How the detection row of one sighting is to be identified ([rowIdentity]).
+     *
+     * @property deviceKey [TrackerDeviceKey] of the device (see [Summary.stableKey])
+     * @property awaitingHandover the address is new and may turn out to be the successor of a
+     *   device that went silent just before it appeared; whether it is, is known at the latest
+     *   [confirmSilenceMs] after that silence began. A row stored before that would be a row
+     *   of its own, which the next sightings (matched by address first) would keep using.
+     */
+    data class RowIdentity(val deviceKey: String, val awaitingHandover: Boolean)
+
     private class Segment(val mac: String, val firstSeen: Long, var lastSeen: Long, var lastRssi: Int)
 
-    private class Device(val key: String, val type: String, val family: String) {
+    private class Device(val key: String, val type: String, val family: String, val rootAddress: String) {
         val chain = ArrayList<Segment>()
         val sightings = ArrayList<Sighting>()
         /** Time the newest segment was linked by hand-over; null when it was not linked. */
@@ -137,7 +154,7 @@ class TrackerFollowingLedger(
                 splitAfter(device, index)
             }
         } else {
-            device = Device(newKey(), type, family)
+            device = Device(newKey(), type, family, address)
             device.chain.add(Segment(address, now, now, rssi))
             byMac[address] = device
             // A new address that could equally have been the successor in a recent link
@@ -162,6 +179,23 @@ class TrackerFollowingLedger(
 
     /** Summaries of every device in the ledger (diagnostics). */
     fun summaries(): List<Summary> = synchronized(lock) { byMac.values.toSet().map { summarize(it) } }
+
+    /**
+     * Identity of the detection row for a sighting of [mac] just recorded at [now], or null when
+     * the address was never recorded. The key is [Summary.stableKey]: the same for every address
+     * of a linked device (also while a fresh link is on probation, so the rotated address is
+     * stored in the device's row and not in a row of its own), different after a split.
+     */
+    fun rowIdentity(mac: String, now: Long): RowIdentity? = synchronized(lock) {
+        val device = byMac[mac.trim().uppercase()] ?: return null
+        RowIdentity(TrackerDeviceKey.of(device.rootAddress), awaitingHandover(device, now))
+    }
+
+    /** Times of the sightings of [mac] itself (not of linked addresses), oldest first. */
+    fun sightingTimesOf(mac: String): List<Long> = synchronized(lock) {
+        val address = mac.trim().uppercase()
+        byMac[address]?.sightings?.filter { it.mac == address }?.map { it.timestamp }?.sorted().orEmpty()
+    }
 
     /** Device key for [mac], or null when unknown. */
     fun deviceKeyFor(mac: String): String? = synchronized(lock) { byMac[mac.trim().uppercase()]?.key }
@@ -304,7 +338,7 @@ class TrackerFollowingLedger(
         val moved = device.chain.subList(index + 1, device.chain.size).toList()
         if (moved.isEmpty()) return
         val movedMacs = moved.mapTo(HashSet()) { it.mac }
-        val split = Device(newKey(), device.type, device.family)
+        val split = Device(newKey(), device.type, device.family, moved.first().mac)
         split.chain.addAll(moved)
         split.lastLinkAt = null
         device.sightings.filter { it.mac in movedMacs }.let { split.sightings.addAll(it) }
@@ -348,8 +382,25 @@ class TrackerFollowingLedger(
             places = DistinctPlaces.anchors(sightings, placeRadiusMeters, placeMinIntervalMs),
             presenceStart = presenceStart,
             firstSeen = sightings.firstOrNull()?.timestamp ?: 0L,
-            lastSeen = sightings.lastOrNull()?.timestamp ?: 0L
+            lastSeen = sightings.lastOrNull()?.timestamp ?: 0L,
+            stableKey = TrackerDeviceKey.of(device.rootAddress)
         )
+    }
+
+    /**
+     * [Device] whose newest address [device] (a single, unlinked address) may still be linked
+     * to: the silence of its newest address is not yet confirmed and this address fits the
+     * hand-over. While one exists, [tryLinkToPredecessor] may still link the two.
+     */
+    private fun awaitingHandover(device: Device, now: Long): Boolean {
+        if (device.chain.size != 1) return false
+        val segment = device.chain.single()
+        val firstRssi = device.sightings.firstOrNull { it.mac == segment.mac }?.rssi ?: segment.lastRssi
+        return byMac.values.toSet().any { other ->
+            other !== device && sameKind(other, device) &&
+                fitsHandover(other.newest, segment.firstSeen, firstRssi) &&
+                now - other.newest.lastSeen < confirmSilenceMs
+        }
     }
 
     companion object {

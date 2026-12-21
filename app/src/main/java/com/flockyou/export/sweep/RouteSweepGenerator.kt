@@ -115,6 +115,16 @@ object RouteSweepGenerator {
         val followerMinSpanMs: Long = 5 * 60_000L,
         /** How far in time another located detection may be and still stand in for the user's position. */
         val positionMaxSkewMs: Long = 3 * 60_000L,
+        /**
+         * A first-sighting position taken from a single fix on one side of it (no fix on the
+         * other side to interpolate with) is used only this close in time. At motorway speed
+         * the user covers 5 km in [positionMaxSkewMs]; a point that far off made a car passed
+         * once "seen at points 5 km apart" (drive audit 2026-12-20). Between two fixes the
+         * position is interpolated, which follows the route. One minute: at most 1.8 km off
+         * at motorway speed instead of 5.4 km; the follower rule also needs five minutes between
+         * the points, which a car passed once does not have.
+         */
+        val positionSingleFixSkewMs: Long = 60_000L,
         val topThreatLimit: Int = 10
     )
 
@@ -278,17 +288,31 @@ object RouteSweepGenerator {
         // The first sighting's own location was overwritten by later ones; recover it from where
         // the user was at that moment, according to some OTHER located detection.
         if (d.seenCount > 1 && d.lastSeenTimestamp > d.timestamp) {
-            nearestFix(fixes, d.timestamp, d.id, options.positionMaxSkewMs)?.let {
-                points += SightingPoint(it.latitude, it.longitude, d.timestamp, estimated = true)
+            positionAt(fixes, d.timestamp, d.id, options)?.let { (lat0, lon0) ->
+                points += SightingPoint(lat0, lon0, d.timestamp, estimated = true)
             }
         }
         return points
     }
 
-    private fun nearestFix(fixes: List<Fix>, timeMs: Long, excludeId: String, maxSkewMs: Long): Fix? =
-        fixes.asSequence()
-            .filter { it.detectionId != excludeId && abs(it.timeMs - timeMs) <= maxSkewMs }
-            .minByOrNull { abs(it.timeMs - timeMs) }
+    /**
+     * Where the user was at [timeMs] according to other rows' fixes: interpolated between the
+     * nearest fix before and after (each within [Options.positionMaxSkewMs]), or the nearest
+     * single fix when it is within [Options.positionSingleFixSkewMs]; null otherwise.
+     */
+    private fun positionAt(fixes: List<Fix>, timeMs: Long, excludeId: String, options: Options): Pair<Double, Double>? {
+        val near = fixes.filter { it.detectionId != excludeId && abs(it.timeMs - timeMs) <= options.positionMaxSkewMs }
+        val before = near.filter { it.timeMs <= timeMs }.maxByOrNull { it.timeMs }
+        val after = near.filter { it.timeMs >= timeMs }.minByOrNull { it.timeMs }
+        if (before != null && after != null) {
+            if (after.timeMs == before.timeMs) return before.latitude to before.longitude
+            val f = (timeMs - before.timeMs).toDouble() / (after.timeMs - before.timeMs)
+            return (before.latitude + (after.latitude - before.latitude) * f) to
+                (before.longitude + (after.longitude - before.longitude) * f)
+        }
+        val single = before ?: after ?: return null
+        return if (abs(single.timeMs - timeMs) <= options.positionSingleFixSkewMs) single.latitude to single.longitude else null
+    }
 
     private fun maxSeparation(points: List<SightingPoint>): Double {
         var max = 0.0

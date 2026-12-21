@@ -48,8 +48,10 @@ class WifiHandlerPrecisionTest {
         bssid: String,
         rssi: Int = -70,
         lat: Double? = 32.70,
-        lon: Double? = -117.10
+        lon: Double? = -117.10,
+        timestamp: Long = System.currentTimeMillis()
     ) = WifiDetectionContext(
+        timestamp = timestamp,
         ssid = ssid,
         bssid = bssid,
         rssi = rssi,
@@ -74,12 +76,26 @@ class WifiHandlerPrecisionTest {
 
     @Test
     fun `fleet router that travels with the user keeps HIGH 85`() {
+        // 1.3 km over 12 minutes (the old fixture had all three sightings at one instant,
+        // which no phone produces; spread now needs sightings minutes apart)
         val bssid = "00:30:44:5A:6B:7C"
-        handler.handlePatternMatching(context("", bssid, lat = 32.7000))
-        handler.handlePatternMatching(context("", bssid, lat = 32.7060))
-        val detection = handler.handlePatternMatching(context("", bssid, lat = 32.7120))!!.detection
+        val t = System.currentTimeMillis() - 12 * 60_000L
+        handler.handlePatternMatching(context("", bssid, lat = 32.7000, timestamp = t))
+        handler.handlePatternMatching(context("", bssid, lat = 32.7060, timestamp = t + 6 * 60_000L))
+        val detection = handler.handlePatternMatching(context("", bssid, lat = 32.7120, timestamp = t + 12 * 60_000L))!!.detection
         assertEquals(85, detection.threatScore)
         assertEquals(ThreatLevel.HIGH, detection.threatLevel)
+    }
+
+    @Test
+    fun `fleet router passed in freeway traffic within a minute stays LOW`() {
+        // 1.3 km in 40 s: every car in range does that at motorway speed
+        val bssid = "00:30:44:5A:6B:7D"
+        val t = System.currentTimeMillis() - 40_000L
+        handler.handlePatternMatching(context("", bssid, lat = 32.7000, timestamp = t))
+        handler.handlePatternMatching(context("", bssid, lat = 32.7060, timestamp = t + 20_000L))
+        val detection = handler.handlePatternMatching(context("", bssid, lat = 32.7120, timestamp = t + 40_000L))!!.detection
+        assertEquals(40, detection.threatScore)
     }
 
     @Test

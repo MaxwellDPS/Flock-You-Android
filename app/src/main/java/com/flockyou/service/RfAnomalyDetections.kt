@@ -48,7 +48,7 @@ internal fun rfAnomalyToDetection(anomaly: RfSignalAnalyzer.RfAnomaly): Detectio
     longitude = anomaly.longitude,
     threatLevel = anomaly.severity,
     threatScore = anomaly.type.baseScore,
-    matchedPatterns = anomaly.contributingFactors.joinToString(", ")
+    matchedPatterns = com.flockyou.data.model.MatchedPatterns.toJson(anomaly.contributingFactors)
 )
 
 /**
@@ -70,5 +70,5 @@ internal fun rfDroneToDetection(drone: RfSignalAnalyzer.DroneInfo): Detection = 
     threatLevel = ThreatLevel.MEDIUM,
     threatScore = 70,
     manufacturer = drone.manufacturer,
-    matchedPatterns = "Drone WiFi pattern, Est. distance: ${drone.estimatedDistance}"
+    matchedPatterns = com.flockyou.data.model.MatchedPatterns.toJson(listOf("Drone WiFi pattern", "Est. distance: ${drone.estimatedDistance}"))
 )

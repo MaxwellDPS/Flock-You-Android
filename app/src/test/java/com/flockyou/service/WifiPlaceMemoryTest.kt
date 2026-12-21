@@ -32,10 +32,10 @@ class WifiPlaceMemoryTest {
             id
         }
 
-        override suspend fun touch(id: Long, lastSeen: Long, sightingCount: Int, lastRssi: Int): Int {
+        override suspend fun touch(id: Long, lastSeen: Long, sightingCount: Int, lastRssi: Int, accuracyM: Double?): Int {
             val index = rows.indexOfFirst { it.id == id }
             if (index < 0) return 0
-            rows[index] = rows[index].copy(lastSeen = lastSeen, sightingCount = sightingCount, lastRssi = lastRssi)
+            rows[index] = rows[index].copy(lastSeen = lastSeen, sightingCount = sightingCount, lastRssi = lastRssi, accuracyM = accuracyM)
             return 1
         }
 
@@ -181,8 +181,12 @@ class WifiPlaceMemoryTest {
     fun `places stored before a restart are known again when the access point is next heard`() = runBlocking {
         val dao = FakeDao()
         val before = WifiPlaceMemory()
+        val beforeStore = store(before, dao)
+        // Heard twice at home; the place keeps its accuracy across the restart
         before.observe(at(homeLat, t0), mayStore = true)
-        store(before, dao).sync(listOf(bssid), t0, 0L) { true }
+        beforeStore.sync(listOf(bssid), t0, 0L) { true }
+        before.observe(at(homeLat, t0 + 6 * minute), mayStore = true)
+        beforeStore.sync(listOf(bssid), t0 + 6 * minute, 0L) { true }
 
         // New process: heard at the office a day later
         val day = 24 * 60 * minute
@@ -194,8 +198,80 @@ class WifiPlaceMemoryTest {
         assertEquals(2, after.placeCount(bssid))
         assertEquals(2, dao.rows.size)
         val sightings = after.sightingsBefore(bssid, t0 + 2 * day)
-        assertEquals(listOf(t0, t0 + day), sightings.map { it.timestamp })
+        assertEquals(listOf(t0, t0 + 6 * minute, t0 + day), sightings.map { it.timestamp })
+        assertFalse(sightings.first().accuracyUnknown)
         assertTrue(WifiFollowingScorer.reappearedElsewhere(sightings))
+    }
+
+    @Test
+    fun `a place stored with an accurate fix counts after a restart even when heard once`() = runBlocking {
+        val dao = FakeDao()
+        val before = WifiPlaceMemory()
+        before.observe(at(officeLat, t0).copy(accuracyM = 8f), mayStore = true)
+        store(before, dao).sync(listOf(bssid), t0, 0L) { true }
+        assertEquals(8.0, dao.rows.single().accuracyM!!, 0.0)
+
+        val day = 24 * 60 * minute
+        val after = WifiPlaceMemory()
+        after.observe(at(homeLat, t0 + day).copy(accuracyM = 8f), mayStore = true)
+        store(after, dao).sync(listOf(bssid), t0 + day, 0L) { true }
+        val sightings = after.sightingsBefore(bssid, t0 + 2 * day)
+        assertEquals(8f, sightings.first().accuracyM!!, 0f)
+        assertFalse(sightings.first().accuracyUnknown)
+        assertTrue(WifiFollowingScorer.reappearedElsewhere(sightings))
+    }
+
+    @Test
+    fun `a stored place heard once does not make a reappearance after a restart`() = runBlocking {
+        // A row stored before schema 18 has no accuracy (NULL): a single one is not evidence
+        // of movement on its own
+        val dao = FakeDao()
+        dao.insertAll(listOf(WifiPlaceSightingEntity(
+            bssid = bssid, latitude = officeLat, longitude = lon,
+            firstSeen = t0, lastSeen = t0, sightingCount = 1, lastRssi = -60, accuracyM = null
+        )))
+
+        val day = 24 * 60 * minute
+        val after = WifiPlaceMemory()
+        after.observe(at(homeLat, t0 + day), mayStore = true)
+        store(after, dao).sync(listOf(bssid), t0 + day, 0L) { true }
+        val sightings = after.sightingsBefore(bssid, t0 + 2 * day)
+        assertEquals(2, sightings.size)
+        assertFalse(WifiFollowingScorer.reappearedElsewhere(sightings))
+    }
+
+    @Test
+    fun `accuracy is kept per place and the best fix wins`() {
+        val memory = WifiPlaceMemory()
+        memory.observe(at(homeLat, t0).copy(accuracyM = 400f), mayStore = true)
+        assertEquals(400f, memory.sightingsBefore(bssid, t0 + 1).single().accuracyM!!, 0f)
+        memory.observe(at(homeLat, t0 + minute).copy(accuracyM = 8f), mayStore = true)
+        val s = memory.sightingsBefore(bssid, t0 + 2 * minute)
+        assertEquals(8f, s.first().accuracyM!!, 0f)
+        assertEquals(2, s.first().supportCount)
+        assertFalse(s.first().accuracyUnknown)
+    }
+
+    @Test
+    fun `places stored by an earlier version are purged once`() = runBlocking {
+        val dao = FakeDao()
+        dao.rows += WifiPlaceSightingEntity(
+            id = 99, bssid = bssid, latitude = officeLat, longitude = lon,
+            firstSeen = t0, lastSeen = t0, sightingCount = 1, lastRssi = -60
+        )
+        val marker = java.io.File(java.nio.file.Files.createTempDirectory("wifi-place").toFile(), WifiPlaceStore.LEGACY_PURGE_MARKER)
+        val memory = WifiPlaceMemory()
+        val store = WifiPlaceStore(memory, WifiPlaceSightingRepository(dao), marker)
+        memory.observe(at(homeLat, t0 + minute), mayStore = true)
+        store.sync(listOf(bssid), t0 + minute, 0L) { true }
+        assertTrue(marker.exists())
+        assertEquals(listOf(homeLat), dao.rows.map { it.latitude })
+        assertEquals(1, memory.placeCount(bssid))
+
+        // Not again: a place stored after the purge stays
+        val again = WifiPlaceStore(WifiPlaceMemory(), WifiPlaceSightingRepository(dao), marker)
+        again.sync(listOf(bssid), t0 + 2 * minute, 0L) { true }
+        assertEquals(1, dao.rows.size)
     }
 
     @Test

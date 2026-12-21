@@ -85,8 +85,9 @@ class BackgroundAnalysisWorker @AssistedInject constructor(
         // Foreground notification ID (unique to avoid conflicts with other notifications)
         private const val FOREGROUND_NOTIFICATION_ID = 9001
 
-        // Longest LLM description stored in the detection's analysis column
-        private const val MAX_DESCRIPTION_CHARS = 600
+        // Upper bound on an LLM description stored in Detection.analysisText (its own column
+        // since schema 18; the former 600-character cut lost the actions and context sections)
+        private const val MAX_DESCRIPTION_CHARS = 8_000
 
         // Analysis age threshold - re-analyze detections older than this
         internal const val ANALYSIS_STALE_THRESHOLD_MS = 24 * 60 * 60 * 1000L // 24 hours
@@ -674,7 +675,8 @@ class BackgroundAnalysisWorker @AssistedInject constructor(
                 results[detection.id] = fpResult
 
                 var llmAnalyzed = fpResult.analysisMethod == FpAnalysisMethod.LLM_ENHANCED
-                var analysisReason = fpResult.primaryReason
+                // The FP reason stays the FP reason; a description goes to analysisText
+                var analysisText: String? = null
 
                 // Known-surveillance / attack-tool / HIGH+ detections are never sent to the
                 // LLM for a false-positive verdict (it must not be able to dismiss them).
@@ -683,7 +685,7 @@ class BackgroundAnalysisWorker @AssistedInject constructor(
                 if (llmAllowed && !llmAnalyzed && falsePositiveAnalyzer.isExcludedFromFpAnalysis(detection) && isLlmActive()) {
                     describeWithLlm(detection)?.let { description ->
                         llmAnalyzed = true
-                        analysisReason = description
+                        analysisText = description
                     }
                 }
 
@@ -698,10 +700,12 @@ class BackgroundAnalysisWorker @AssistedInject constructor(
                 }
                 detectionRepository.updateFpAnalysis(
                     detectionId = detection.id,
-                    fpScore = fpResult.confidence,
-                    fpReason = analysisReason,
+                    // null when the detection is not scored at all (excluded), never 0.0
+                    fpScore = fpResult.storedScore,
+                    fpReason = fpResult.primaryReason,
                     fpCategory = fpResult.allReasons.firstOrNull()?.category?.name,
-                    llmAnalyzed = llmAnalyzed
+                    llmAnalyzed = llmAnalyzed,
+                    analysisText = analysisText
                 )
 
                 if (BuildConfig.DEBUG) {

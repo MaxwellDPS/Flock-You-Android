@@ -74,6 +74,28 @@ object NeighbourhoodRules {
     /** Grid step in degrees: about 220 m of latitude, the radius the cell trust table uses. */
     const val PLACE_GRID_DEGREES = 0.002
 
+    /** Half a grid square, m: the most the phone may have moved since its fix for it to still name the place. */
+    const val PLACE_FIX_DRIFT_MAX_M = 110.0
+
+    /**
+     * True when the newest fix still places the phone in its grid square: speed (m/s, between
+     * the last two distinct fixes) times the fix's age stays within [PLACE_FIX_DRIFT_MAX_M].
+     * Unknown speed or age keeps the fix (as before).
+     *
+     * Detection-lowering change, justification: a fix up to 30 s old at 100 km/h is 830 m
+     * behind the car, so four grid squares of freeway were filed under one "place", and two
+     * cells far apart that reuse a physical identity (PCI reuse distance is a few km) read as
+     * a copied identity: three NEIGHBOURHOOD_ANOMALY reports at 60-90 km/h on a 2026-12-20
+     * drive. Still caught: these rules compare against what the phone learned at a place,
+     * which a phone passing at speed never learns anyway; a copied cell where the user lives,
+     * works or stands (walking pace or still: under 3.7 m/s with a 30 s fix) is unaffected, and
+     * a downgrade, test network or modem cipher report does not use the place at all.
+     */
+    fun fixStillNamesPlace(speedMps: Double?, fixAgeMs: Long?): Boolean {
+        if (speedMps == null || fixAgeMs == null || fixAgeMs < 0) return true
+        return speedMps * (fixAgeMs / 1000.0) <= PLACE_FIX_DRIFT_MAX_M
+    }
+
     /** Oldest cell info that counts as an observation (same limit as the neighbour-collapse rule). */
     const val SAMPLE_MAX_AGE_MS = 30_000L
 

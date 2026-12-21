@@ -172,13 +172,13 @@ class EphemeralDetectionRepository @Inject constructor(
     suspend fun insertDetection(detection: Detection) = write {
         val current = _detections.value.toMutableList()
         // Same level/score rule as the database (ThreatScoring.reconcile)
-        current.add(0, com.flockyou.detection.ThreatScoring.reconcile(detection))
+        current.add(0, com.flockyou.detection.ThreatScoring.reconcile(DetectionUpsertPolicy.prepareNew(detection)))
         storeCapped(current)
     }
 
     suspend fun insertDetections(detections: List<Detection>) = write {
         val current = _detections.value.toMutableList()
-        current.addAll(0, detections.map(com.flockyou.detection.ThreatScoring::reconcile))
+        current.addAll(0, detections.map { com.flockyou.detection.ThreatScoring.reconcile(DetectionUpsertPolicy.prepareNew(it)) })
         storeCapped(current)
     }
 
@@ -186,7 +186,9 @@ class EphemeralDetectionRepository @Inject constructor(
         val current = _detections.value.toMutableList()
         val index = current.indexOfFirst { it.id == detection.id }
         if (index >= 0) {
-            current[index] = com.flockyou.detection.ThreatScoring.reconcile(detection)
+            current[index] = com.flockyou.detection.ThreatScoring.reconcile(
+                com.flockyou.detection.ObservationDeviceTypes.forLevel(detection)
+            )
             _detections.value = current
         }
     }
@@ -256,22 +258,31 @@ class EphemeralDetectionRepository @Inject constructor(
             val currentList = _detections.value
             val candidatesList = currentList.filter { DetectionUpsertPolicy.canMerge(detection, it) }
 
-            // 2. Try existing match strategies (MAC, SSID)
-            val existingByMac = detection.macAddress?.let { mac -> candidatesList.find { it.macAddress == mac } }
-            val existingBySsid = if (existingByMac == null) {
-                DetectionUpsertPolicy.ssidIdentity(detection)?.let { ssid -> candidatesList.find { it.ssid == ssid } }
+            // 2. Try existing match strategies (MAC, deviceKey, SSID); spam is never merged across
+            // device types (DetectionUpsertPolicy.mayMergeByAddress)
+            val existingByMac = detection.macAddress?.let { mac ->
+                DetectionUpsertPolicy.addressMatch(detection, candidatesList.filter { it.macAddress == mac })
+            }
+            val existingByDeviceKey = if (existingByMac == null) {
+                DetectionUpsertPolicy.deviceKeyIdentity(detection)?.let { DetectionUpsertPolicy.deviceKeyMatch(detection, candidatesList) }
+            } else null
+            val existingBySsid = if (existingByMac == null && existingByDeviceKey == null) {
+                DetectionUpsertPolicy.ssidIdentity(detection)?.let { ssid ->
+                    candidatesList.find { it.ssid == ssid }?.takeIf { DetectionUpsertPolicy.mayMergeByAddress(detection, it) }
+                }
             } else null
 
             // 3. Try service UUID match for BLE devices
             // Not for BLE sightings with an address: a shared UUID (e.g. every Tile's) is no identity
-        val existingByServiceUuid = if (existingByMac == null && existingBySsid == null &&
+        val existingByServiceUuid = if (existingByMac == null && existingByDeviceKey == null && existingBySsid == null &&
             !com.flockyou.detection.framework.BleIdentityPolicy.requiresExactAddressMatch(detection)) {
                 // Same device type, seen within the window, and never on a family-wide UUID alone
                 DetectionUpsertPolicy.serviceUuidMatch(detection, candidatesList)
             } else null
 
             // 4. Try composite key match as fallback
-            val existingByComposite = if (existingByMac == null && existingBySsid == null && existingByServiceUuid == null) {
+            val existingByComposite = if (existingByMac == null && existingByDeviceKey == null &&
+                existingBySsid == null && existingByServiceUuid == null) {
                 val candidates = getRecentDetectionsByType(
                     detection.deviceType,
                     System.currentTimeMillis() - COMPOSITE_KEY_WINDOW_MS
@@ -279,19 +290,14 @@ class EphemeralDetectionRepository @Inject constructor(
                 deduplicator.findMatch(detection, candidates)
             } else null
 
-            val existing = existingByMac ?: existingBySsid ?: existingByServiceUuid ?: existingByComposite
+            val existing = existingByMac ?: existingByDeviceKey ?: existingBySsid ?: existingByServiceUuid ?: existingByComposite
 
             if (existing != null) {
-                // Raise the row if this sighting is more serious; never downgrade it
-                val escalated = DetectionUpsertPolicy.escalate(existing, detection)
-                val refreshedPatterns =
-                    if (escalated == null) DetectionUpsertPolicy.refreshedPatterns(existing, detection) else null
-                val updated = DetectionUpsertPolicy.applySighting(
-                    (escalated ?: existing).copy(
-                        matchedPatterns = refreshedPatterns ?: (escalated ?: existing).matchedPatterns
-                    ),
-                    existing, detection, DetectionUpsertPolicy.sightingTime(detection)
-                )
+                // Raise the row if this sighting is more serious; never downgrade it. Same merge
+                // as the database (assessment time, FP reset, deviceKey identity).
+                val merge = DetectionUpsertPolicy.merge(existing, detection, matchedByDeviceKey = existing === existingByDeviceKey)
+                val escalated = merge.escalated
+                val updated = merge.row.copy(matchedPatterns = com.flockyou.data.model.MatchedPatterns.normalise(merge.row.matchedPatterns))
                 val mutableList = currentList.toMutableList()
                 val index = mutableList.indexOfFirst { it.id == existing.id }
                 if (index >= 0) {
@@ -306,7 +312,7 @@ class EphemeralDetectionRepository @Inject constructor(
                     UpsertResult(UpsertResult.Outcome.SEEN_AGAIN, updated)
                 }
             } else {
-                val consistent = com.flockyou.detection.ThreatScoring.reconcile(detection)
+                val consistent = com.flockyou.detection.ThreatScoring.reconcile(DetectionUpsertPolicy.prepareNew(detection))
                 val mutableList = currentList.toMutableList()
                 mutableList.add(0, consistent)
                 storeCapped(mutableList)
@@ -321,14 +327,22 @@ class EphemeralDetectionRepository @Inject constructor(
         val row = current.firstOrNull { it.id == existing.id } ?: existing
         val patterns = DetectionUpsertPolicy.refreshedPatterns(row, incoming)
         val rawData = incoming.rawData?.takeIf { incoming.detectionMethod == row.detectionMethod }
-        val updated = DetectionUpsertPolicy.applySighting(
+        val seenAt = DetectionUpsertPolicy.sightingTime(incoming)
+        var updated = DetectionUpsertPolicy.applySighting(
             row.copy(
-                matchedPatterns = patterns ?: row.matchedPatterns,
+                matchedPatterns = com.flockyou.data.model.MatchedPatterns.normalise(patterns ?: row.matchedPatterns),
                 rawData = rawData ?: row.rawData,
                 threatScore = DetectionUpsertPolicy.resightingScore(row, incoming)
             ),
-            row, incoming, DetectionUpsertPolicy.sightingTime(incoming)
+            row, incoming, seenAt
         )
+        // Same bookkeeping as DetectionRepository.recordResighting
+        if (DetectionUpsertPolicy.reassertsAssessment(row, incoming)) {
+            updated = updated.copy(levelAssessedAt = maxOf(row.levelAssessedAt ?: 0L, seenAt))
+        }
+        if (DetectionUpsertPolicy.shouldResetFpAnalysis(row, incoming, escalated = false)) {
+            updated = DetectionUpsertPolicy.clearAutomaticAnalysis(updated)
+        }
         val index = current.indexOfFirst { it.id == row.id }
         if (index >= 0) {
             _detections.value = current.toMutableList().also { it[index] = updated }

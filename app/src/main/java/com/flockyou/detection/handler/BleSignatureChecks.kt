@@ -428,6 +428,33 @@ internal fun BleDetectionHandler.checkRavenDevice(context: BleDetectionContext):
 }
 
 /**
+ * Scoring of a Bluetooth address-block (OUI) match. Pure.
+ *
+ * The fleet / "unknown surveillance" entries of the OUI table name vendors of modems, routers
+ * and embedded modules (Sierra Wireless, Cradlepoint, Digi, CalAmp, Microchip, Telit, u-blox,
+ * Toradex, Raspberry Pi). Their parts are in police cars, but also in car accessories, kiosks,
+ * buses and hobby boards, and over Bluetooth nothing else in the advert says "vehicle". A
+ * field drive stored two HIGH "fleet vehicle" rows that way, both on 00:1E:C0 (Microchip
+ * Technology in the bundled IEEE list assets/oui.csv), one named after a car air-suspension
+ * controller. Wi-Fi already treats such an OUI alone as LOW unless a vehicle SSID or movement
+ * backs it up (service/RogueWifiVehicleRules.kt, FLEET_OUI_ONLY_SCORE = 40); Bluetooth now uses
+ * the same LOW score. The device is still reported, on the map and in the list, and a named
+ * police / fleet device is matched earlier by its name pattern at the full score.
+ * Vendor-specific blocks (Flock Safety, Axon, ...) keep their table score.
+ */
+internal object BleMacPrefixRules {
+    /** Score of a fleet / module vendor OUI with nothing else (LOW band), as for Wi-Fi. */
+    const val OUI_ONLY_SCORE = 40
+
+    /** Device types whose OUI entries name general module / router vendors. */
+    val VENDOR_ONLY_TYPES = setOf(DeviceType.FLEET_VEHICLE, DeviceType.UNKNOWN_SURVEILLANCE)
+
+    fun score(prefix: DetectionPatterns.MacPrefix): Int =
+        if (prefix.deviceType in VENDOR_ONLY_TYPES) minOf(prefix.threatScore, OUI_ONLY_SCORE)
+        else prefix.threatScore
+}
+
+/**
  * Check MAC address prefix (OUI) against known manufacturers.
  */
 internal fun BleDetectionHandler.checkMacPrefix(context: BleDetectionContext): BleDetectionResult? {
@@ -447,7 +474,11 @@ internal fun BleDetectionHandler.checkMacPrefix(context: BleDetectionContext): B
     // Add context based on device type
     when (macPrefix.deviceType) {
         DeviceType.FLEET_VEHICLE -> {
-            patterns.add("FLEET: Mobile router commonly used in police/government vehicles")
+            patterns.add("FLEET: vendor whose modems/modules are used in fleet and police vehicles, " +
+                "and in many other products - the address block alone does not show a vehicle")
+        }
+        DeviceType.UNKNOWN_SURVEILLANCE -> {
+            patterns.add("Module vendor only: the address block alone does not identify the product")
         }
         DeviceType.FLOCK_SAFETY_CAMERA -> {
             patterns.add("ALPR: LTE modem manufacturer commonly used in Flock cameras")
@@ -468,8 +499,8 @@ internal fun BleDetectionHandler.checkMacPrefix(context: BleDetectionContext): B
         signalStrength = rssiToSignalStrength(context.rssi),
         latitude = context.latitude,
         longitude = context.longitude,
-        threatLevel = scoreToThreatLevel(macPrefix.threatScore),
-        threatScore = macPrefix.threatScore,
+        threatLevel = scoreToThreatLevel(BleMacPrefixRules.score(macPrefix)),
+        threatScore = BleMacPrefixRules.score(macPrefix),
         manufacturer = macPrefix.manufacturer,
         serviceUuids = context.serviceUuids.joinToString(",") { it.toString() },
         matchedPatterns = buildMatchedPatternsJson(patterns),

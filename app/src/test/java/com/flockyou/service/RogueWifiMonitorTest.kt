@@ -445,7 +445,7 @@ class RogueWifiMonitorTest {
         assertEquals(first.id, second.id)
         assertEquals(ThreatLevel.MEDIUM, first.threatLevel)
         assertEquals(35, first.threatScore)
-        assertEquals("a, b", first.matchedPatterns)
+        assertEquals("[\"a\",\"b\"]", first.matchedPatterns)
         assertEquals(DeviceType.ROGUE_AP, first.deviceType)
         assertEquals(DeviceType.HIDDEN_CAMERA, monitor.anomalyToDetection(anomaly(WifiAnomalyType.HIDDEN_CAMERA)).deviceType)
         assertEquals(DeviceType.TRACKING_DEVICE, monitor.anomalyToDetection(anomaly(WifiAnomalyType.FOLLOWING_NETWORK)).deviceType)

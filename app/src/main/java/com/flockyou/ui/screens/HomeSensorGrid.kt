@@ -231,7 +231,9 @@ internal fun homeSensorTiles(
         }
         tiles += HomeTileSpec(
             key = "rf",
-            name = if (features.flipperEnabled) "RF (Flipper)" else "RF",
+            // Without a connected Flipper the RF findings come from the phone's own WiFi scans
+            // (RfSignalAnalyzer), so the tile does not name the Flipper then
+            name = if (features.flipperEnabled && flipper.isLinked()) "RF (Flipper)" else "RF",
             hueToken = HomeTileHue.RF,
             stateText = text,
             tone = tone,
@@ -313,6 +315,10 @@ private fun flipperTileState(state: FlipperConnectionState): Triple<String, Stat
         FlipperConnectionState.DISCONNECTED -> Triple(flipperStateWords(state), StatusTone.INACTIVE, null)
         else -> Triple(flipperStateWords(state), StatusTone.INFO, null)
     }
+
+/** A Flipper is attached (connecting through ready), so RF findings may come from it. */
+private fun FlipperConnectionState.isLinked(): Boolean =
+    this != FlipperConnectionState.DISCONNECTED && this != FlipperConnectionState.ERROR
 
 /** Statuses worth appending to a threat / anomaly line: the subsystem is not running normally. */
 private fun SubsystemStatus.isNotable(): Boolean =

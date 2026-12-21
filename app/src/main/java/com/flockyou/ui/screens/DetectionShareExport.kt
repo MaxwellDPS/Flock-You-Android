@@ -92,7 +92,7 @@ internal fun buildDetectionExportJson(detection: Detection): String {
     // The macAddress column is not always an address (DetectionAddress): a hardware address is
     // written as macAddress, a raw-frame / sniffer-board row key as sourceKey, anything else
     // (anomaly UUID, peer token) as identifier. All three are always present, null when unused.
-    val address = com.flockyou.domain.usecase.ExportAddressColumns.of(detection.macAddress)
+    val address = com.flockyou.export.ExportAddressColumns.of(detection.macAddress)
     put("macAddress", address.mac)
     put("sourceKey", address.sourceKey)
     put("identifier", address.identifier)
@@ -119,6 +119,15 @@ internal fun buildDetectionExportJson(detection: Detection): String {
     put("llmAnalyzed", detection.llmAnalyzed)
     put("userNote", detection.userNote)
     put("confirmedThreat", detection.confirmedThreat)
+    // Added with schema 18; null on rows stored before it
+    put("levelAssessedAt", detection.levelAssessedAt?.let(::exportTime))
+    put("levelAssessedAtMillis", detection.levelAssessedAt)
+    put("firstLatitude", detection.firstLatitude?.takeIf { it.isFinite() })
+    put("firstLongitude", detection.firstLongitude?.takeIf { it.isFinite() })
+    put("analysisText", detection.analysisText)
+    put("fpBasisRssi", detection.fpBasisRssi)
+    put("deviceKey", detection.deviceKey)
+    put("previousAddresses", detection.previousAddresses)
     put("exportedAt", exportTime(System.currentTimeMillis()))
 
     return GsonBuilder()

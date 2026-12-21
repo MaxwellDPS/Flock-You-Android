@@ -386,10 +386,12 @@ private suspend fun ScanningService.processMonitorStations(
             nearbyApCount
         ) ?: continue
         match.enrichedData?.let { enrichedDataCache.putWifiSsidMatch(match.detection.id, it) }
+        // A vendor prefix on a client is a weak sign (WifiStationRules)
+        val rated = WifiStationRules.rate(match.detection)
         handleDetection(
-            match.detection.copy(
+            rated.copy(
                 matchedPatterns = MatchedPatterns.merge(
-                    match.detection.matchedPatterns, MatchedPatterns.toJson(listOf(source.stationPattern))
+                    rated.matchedPatterns, MatchedPatterns.toJson(listOf(source.stationPattern))
                 )
             )
         )

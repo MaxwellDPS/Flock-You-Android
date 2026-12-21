@@ -367,6 +367,15 @@ class RogueWifiMonitor(
 
     /** Fix time of [currentLatitude]/[currentLongitude]; null if the caller gave none. */
     @Volatile private var currentFixTimeMs: Long? = null
+
+    /** Reported accuracy (m) of the held fix; null when none was reported. */
+    @Volatile internal var currentFixAccuracyM: Float? = null
+
+    /**
+     * Clock of the fix times given to [updateLocation] (elapsedRealtime, as the service passes
+     * them). Only read when a fix time was given. Replaceable for tests.
+     */
+    internal var fixClock: () -> Long = { android.os.SystemClock.elapsedRealtime() }
     private val locationFixTracker = LocationFixTracker(stalenessThresholdMs = 120_000L)
 
     // Network history for pattern detection - use concurrent collections for thread safety
@@ -599,7 +608,23 @@ class RogueWifiMonitor(
         val userLatitude: Double? = null,  // User's location at time of sighting
         val userLongitude: Double? = null,
         /** Time of the location fix this sighting used; null when the caller gave none. */
-        val fixTimeMs: Long? = null
+        val fixTimeMs: Long? = null,
+        /** Accuracy the fix reported, in metres; null when none was reported (treated as exact, as everywhere else). */
+        val accuracyM: Float? = null,
+        /**
+         * How far the phone may have moved between the fix and this sighting (speed times the
+         * fix's age, [WifiFollowingScorer.staleDriftMeters]); 0 when the phone stood still or
+         * the fix was fresh. Added to [accuracyM] wherever two positions are compared.
+         */
+        val staleDriftM: Float = 0f,
+        /** Sightings behind this point: 1 for a live sighting, the place's count for a remembered place. */
+        val supportCount: Int = 1,
+        /**
+         * A remembered place whose accuracy was not kept (stored by an earlier version or
+         * reloaded from the database, which has no accuracy column): it is evidence only with
+         * [supportCount] of 2 or more ([WifiFollowingScorer.isTrustedPlace]).
+         */
+        val accuracyUnknown: Boolean = false
     )
 
     /**
@@ -685,7 +710,9 @@ class RogueWifiMonitor(
         // Full heuristics analysis for LLM processing (for following network anomalies)
         val followingAnalysis: FollowingNetworkAnalysis? = null,
         /** Threat score computed by the reporter; null uses the type's [WifiAnomalyType.baseScore]. */
-        val threatScore: Int? = null
+        val threatScore: Int? = null,
+        /** Device type set by the reporter (a home camera brand); null uses the type's default. */
+        val deviceType: DeviceType? = null
     )
 
     enum class AnomalyConfidence(val displayName: String) {
@@ -831,6 +858,7 @@ class RogueWifiMonitor(
         currentLatitude = latitude
         currentLongitude = longitude
         currentFixTimeMs = fixTimeMs
+        currentFixAccuracyM = accuracyMeters
         currentFixCoarse = CoarseFixPolicy.isCoarse(accuracyMeters)
         stationary.onLocation(latitude, longitude, System.currentTimeMillis())
     }
@@ -862,6 +890,12 @@ class RogueWifiMonitor(
      */
     private fun processScanResultsInternal(results: List<ScanResult>) {
         val now = System.currentTimeMillis()
+        // Position error of this scan's sightings: the fix's accuracy, and how far the phone
+        // may have moved since the fix was taken (fixes arrive every 15-30 s)
+        val fixAccuracy = currentFixAccuracyM
+        val scanDriftM = currentFixTimeMs?.let { fixTime ->
+            WifiFollowingScorer.staleDriftMeters(fixClock() - fixTime, locationFixTracker.speedMps)
+        } ?: 0f
         val currentBssids = mutableSetOf<String>()
         var openCount = 0
         var hiddenCount = 0
@@ -950,12 +984,23 @@ class RogueWifiMonitor(
                                 rssi = result.level,
                                 userLatitude = userLat,
                                 userLongitude = userLon,
-                                fixTimeMs = fixTime
+                                fixTimeMs = fixTime,
+                                accuracyM = fixAccuracy,
+                                staleDriftM = scanDriftM
                             ))
-                            placeMemory.observe(
-                                WifiPlaceMemory.Observation(bssid, userLat, userLon, result.level, now),
-                                mayStore = placeStorageAllowed
-                            )
+                            // A fix taken while the phone moved, and old enough to be off by
+                            // more than a place radius, is not remembered as a place: it would
+                            // put the network where it never was (drive audit 2026-12-20). It
+                            // stays in the sighting list above, with its drift.
+                            if (WifiFollowingScorer.mayRememberPlace(scanDriftM)) {
+                                placeMemory.observe(
+                                    WifiPlaceMemory.Observation(
+                                        bssid, userLat, userLon, result.level, now,
+                                        accuracyM = WifiPlaceMemory.uncertaintyOf(fixAccuracy, scanDriftM)
+                                    ),
+                                    mayStore = placeStorageAllowed
+                                )
+                            }
                         }
                         // Keep only recent sightings
                         sightings.removeAll { now - it.timestamp > FOLLOWING_SIGHTING_RETENTION_MS }
@@ -1132,7 +1177,8 @@ class RogueWifiMonitor(
         // together" report does not hold back a HIGH one on the same name for the cooldown
         // (as the disconnect reports do); the rest on the BSSID.
         cooldownKey: String? = if (type == WifiAnomalyType.EVIL_TWIN) "${ssid ?: bssid}|${confidence.name}" else bssid ?: ssid,
-        threatScore: Int? = null
+        threatScore: Int? = null,
+        deviceType: DeviceType? = null
     ): Boolean {
         val now = System.currentTimeMillis()
         // Check-and-set is atomic (KeyedCooldown is synchronized): the disconnect receiver and
@@ -1162,7 +1208,8 @@ class RogueWifiMonitor(
             contributingFactors = contributingFactors,
             relatedNetworks = relatedNetworks,
             followingAnalysis = followingAnalysis,
-            threatScore = threatScore
+            threatScore = threatScore,
+            deviceType = deviceType
         )
 
         synchronized(anomalyReportLock) {
@@ -1402,57 +1449,5 @@ class RogueWifiMonitor(
 
     fun destroy() {
         stopMonitoring()
-    }
-
-    // ==================== ENRICHMENT ANALYSIS FUNCTIONS ====================
-
-    /**
-     * Convert WiFi anomaly to Detection for storage
-     */
-    fun anomalyToDetection(anomaly: WifiAnomaly): Detection {
-        val detectionMethod = when (anomaly.type) {
-            WifiAnomalyType.EVIL_TWIN -> DetectionMethod.WIFI_EVIL_TWIN
-            WifiAnomalyType.DEAUTH_ATTACK -> DetectionMethod.WIFI_DEAUTH_ATTACK
-            WifiAnomalyType.HIDDEN_CAMERA -> DetectionMethod.WIFI_HIDDEN_CAMERA
-            WifiAnomalyType.FORCED_DISCONNECTS, WifiAnomalyType.FORCED_RECONNECT -> DetectionMethod.WIFI_FORCED_DISCONNECT
-            WifiAnomalyType.SUSPICIOUS_OPEN_NETWORK -> DetectionMethod.WIFI_ROGUE_AP
-            WifiAnomalyType.FOLLOWING_NETWORK -> DetectionMethod.WIFI_FOLLOWING
-            WifiAnomalyType.SURVEILLANCE_VAN -> DetectionMethod.WIFI_SURVEILLANCE_VAN
-            WifiAnomalyType.KARMA_ATTACK -> DetectionMethod.WIFI_KARMA_ATTACK
-            WifiAnomalyType.NETWORK_MITM, WifiAnomalyType.GATEWAY_CHANGE, WifiAnomalyType.DNS_TAMPERING,
-            WifiAnomalyType.SECURITY_DOWNGRADE, WifiAnomalyType.ACCESS_POINT_CHANGE,
-            WifiAnomalyType.LINK_STATE_ANOMALY ->
-                JoinedNetworkReport.detectionMethod(anomaly.type) ?: DetectionMethod.WIFI_ROGUE_AP
-        }
-
-        val deviceType = when (anomaly.type) {
-            WifiAnomalyType.HIDDEN_CAMERA -> DeviceType.HIDDEN_CAMERA
-            WifiAnomalyType.SURVEILLANCE_VAN -> DeviceType.SURVEILLANCE_VAN
-            WifiAnomalyType.FOLLOWING_NETWORK -> DeviceType.TRACKING_DEVICE
-            else -> JoinedNetworkReport.deviceType(anomaly.type) ?: DeviceType.ROGUE_AP
-        }
-
-        return Detection(
-            // Stable id: converting the same anomaly twice (the anomaly list is re-emitted on
-            // every change) must yield the same detection, not a new row each time.
-            id = anomaly.id,
-            timestamp = anomaly.timestamp,
-            deviceType = deviceType,
-            protocol = DetectionProtocol.WIFI,
-            detectionMethod = detectionMethod,
-            deviceName = "${anomaly.type.emoji} ${anomaly.type.displayName}",
-            macAddress = anomaly.bssid,
-            ssid = anomaly.ssid,
-            // No reading is stored as unknown (0 / SignalStrength.UNKNOWN), never as a value:
-            // -100 used to read as "very weak" and a raw 0 as "0 dBm (Excellent)"
-            rssi = WifiRssi.storedValue(anomaly.rssi),
-            signalStrength = WifiRssi.signalStrength(anomaly.rssi),
-            latitude = anomaly.latitude,
-            longitude = anomaly.longitude,
-            threatLevel = anomaly.severity,
-            threatScore = anomaly.threatScore ?: anomaly.type.baseScore,
-            manufacturer = anomaly.bssid?.let { getManufacturerFromOui(it.take(8)) },
-            matchedPatterns = anomaly.contributingFactors.joinToString(", ")
-        )
     }
 }

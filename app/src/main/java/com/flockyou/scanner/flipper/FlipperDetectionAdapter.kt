@@ -227,7 +227,7 @@ class FlipperDetectionAdapter {
             latitude = latitude,
             longitude = longitude,
             threatLevel = assessment.threatLevel,
-            matchedPatterns = assessment.reasons.joinToString("; "),
+            matchedPatterns = com.flockyou.data.model.MatchedPatterns.toJson(assessment.reasons),
             detectionSource = DetectionSource.FLIPPER_SUBGHZ,
             rawData = metadata.entries.joinToString(",") { "${it.key}:${it.value}" },
             lastSeenTimestamp = timestamp

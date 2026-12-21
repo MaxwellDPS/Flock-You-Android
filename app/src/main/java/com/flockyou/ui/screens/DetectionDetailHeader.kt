@@ -130,6 +130,9 @@ private fun detectionDeviceClassContext(deviceType: DeviceType): String = when (
     in SIGNAL_MANIPULATION_TYPES -> "signal manipulation detected"
     in SMART_HOME_CAMERA_TYPES -> "smart home camera nearby"
     DeviceType.ROGUE_AP -> "rogue access point detected"
+    // Observations, not a detected device (ObservationDeviceTypes)
+    DeviceType.CELLULAR_ANOMALY -> "unusual cell network behaviour, not proof of a fake tower"
+    DeviceType.GNSS_ANOMALY -> "unusual satellite positioning readings, not proof of an attack"
     // An indication from an unauthenticated broadcast, not a detected device
     DeviceType.SURVEILLANCE_AIRCRAFT -> "aircraft flagged by your watch list or its flight path"
     DeviceType.MAN_IN_MIDDLE -> "network attack detected"

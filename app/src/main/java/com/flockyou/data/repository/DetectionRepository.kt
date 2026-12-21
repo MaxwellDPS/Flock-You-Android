@@ -4,6 +4,8 @@ import android.util.Log
 import com.flockyou.data.model.*
 import com.flockyou.detection.ThreatScoring
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -28,6 +30,14 @@ class DetectionRepository @Inject constructor(
         private const val TAG = "DetectionRepository"
         private const val COMPOSITE_KEY_WINDOW_MS = 3600000L  // 1 hour
     }
+    /**
+     * Serialises every check-then-write of a sighting ([upsertDetectionWithResult],
+     * [recordResighting]). Without it two sightings of one device stored at the same moment
+     * both found no row and both inserted one (seen in the field: one address, two rows with
+     * the same first-seen millisecond). Only the :scanning process stores sightings.
+     */
+    private val upsertMutex = Mutex()
+
     val allDetections: Flow<List<Detection>> = detectionDao.getAllDetections()
     val activeDetections: Flow<List<Detection>> = detectionDao.getActiveDetections()
     val totalDetectionCount: Flow<Int> = detectionDao.getTotalDetectionCount()
@@ -91,16 +101,24 @@ class DetectionRepository @Inject constructor(
 
     // Every write passes through ThreatScoring.reconcile: a stored row's score always lies in
     // the band of its threat level (the level is authoritative; see ThreatScoring.alignScore).
+    // New rows also get their assessment time, first location and JSON patterns
+    // (DetectionUpsertPolicy.prepareNew).
     suspend fun insertDetection(detection: Detection) {
-        detectionDao.insertDetection(ThreatScoring.reconcile(detection))
+        detectionDao.insertDetection(ThreatScoring.reconcile(DetectionUpsertPolicy.prepareNew(detection)))
     }
     
     suspend fun insertDetections(detections: List<Detection>) {
-        detectionDao.insertDetections(detections.map(ThreatScoring::reconcile))
+        detectionDao.insertDetections(detections.map { ThreatScoring.reconcile(DetectionUpsertPolicy.prepareNew(it)) })
     }
     
     suspend fun updateDetection(detection: Detection) {
-        detectionDao.updateDetection(ThreatScoring.reconcile(detection))
+        detectionDao.updateDetection(
+            ThreatScoring.reconcile(
+                com.flockyou.detection.ObservationDeviceTypes.forLevel(
+                    detection.copy(matchedPatterns = MatchedPatterns.normalise(detection.matchedPatterns))
+                )
+            )
+        )
     }
     
     /** Set or clear the user's note on one detection without touching other columns. */
@@ -164,18 +182,36 @@ class DetectionRepository @Inject constructor(
             Log.d(TAG, "Throttled rapid detection: ${detection.logLabel()}")
             return UpsertResult(UpsertResult.Outcome.THROTTLED, detection)
         }
+        return upsertMutex.withLock { upsertLocked(detection) }
+    }
 
+    private suspend fun upsertLocked(detection: Detection): UpsertResult {
         val testMode = DetectionUpsertPolicy.isTestMode(detection)
 
-        // 2. Try existing match strategies (MAC, SSID)
-        val existingByMac = detection.macAddress?.let { detectionDao.getUpsertMatchByMac(it, testMode) }
-        val existingBySsid = if (existingByMac == null) {
+        // 2. Try existing match strategies (MAC, deviceKey, SSID). A spam detection is never
+        // merged into a row of another device type with the same address (or the reverse).
+        val existingByMac = detection.macAddress?.let { mac ->
+            val newest = detectionDao.getUpsertMatchByMac(mac, testMode)
+            when {
+                newest == null -> null
+                DetectionUpsertPolicy.mayMergeByAddress(detection, newest) -> newest
+                else -> DetectionUpsertPolicy.addressMatch(detection, detectionDao.getUpsertMatchesByMac(mac, testMode))
+            }
+        }
+        // A rotating device's stable key (Detection.deviceKey), for producers that set one
+        val existingByDeviceKey = if (existingByMac == null) {
+            DetectionUpsertPolicy.deviceKeyIdentity(detection)?.let { key ->
+                DetectionUpsertPolicy.deviceKeyMatch(detection, detectionDao.getUpsertCandidatesByDeviceKey(key, testMode))
+            }
+        } else null
+        val existingBySsid = if (existingByMac == null && existingByDeviceKey == null) {
             DetectionUpsertPolicy.ssidIdentity(detection)?.let { detectionDao.getUpsertMatchBySsid(it, testMode) }
+                ?.takeIf { DetectionUpsertPolicy.mayMergeByAddress(detection, it) }
         } else null
 
         // 3. Try service UUID match for BLE devices
         // Not for BLE sightings with an address: a shared UUID (e.g. every Tile's) is no identity
-        val existingByServiceUuid = if (existingByMac == null && existingBySsid == null &&
+        val existingByServiceUuid = if (existingByMac == null && existingByDeviceKey == null && existingBySsid == null &&
             !com.flockyou.detection.framework.BleIdentityPolicy.requiresExactAddressMatch(detection)) {
             // Same device type, seen within the window, and never on a family-wide UUID alone
             DetectionUpsertPolicy.serviceUuidIdentity(detection)?.let { uuid ->
@@ -191,69 +227,85 @@ class DetectionRepository @Inject constructor(
         } else null
 
         // 4. Try composite key match as fallback
-        val existingByComposite = if (existingByMac == null && existingBySsid == null && existingByServiceUuid == null) {
+        val existingByComposite = if (existingByMac == null && existingByDeviceKey == null &&
+            existingBySsid == null && existingByServiceUuid == null) {
             findByCompositeKey(detection)
         } else null
 
-        val existing = existingByMac ?: existingBySsid ?: existingByServiceUuid ?: existingByComposite
+        val existing = existingByMac ?: existingByDeviceKey ?: existingBySsid ?: existingByServiceUuid ?: existingByComposite
 
         if (existing == null) {
-            val consistent = ThreatScoring.reconcile(detection)
-            insertDetection(consistent)
+            val consistent = ThreatScoring.reconcile(DetectionUpsertPolicy.prepareNew(detection))
+            detectionDao.insertDetection(consistent)
             return UpsertResult(UpsertResult.Outcome.NEW, consistent)
         }
 
         // Update the row that actually matched. The match may have come from the SSID,
-        // a service UUID or the composite key while the new sighting carries a
+        // a service UUID, the deviceKey or the composite key while the new sighting carries a
         // different (e.g. rotated) MAC, so updating by the new sighting's own MAC or
         // SSID could touch zero rows and silently drop the sighting.
-        val escalated = DetectionUpsertPolicy.escalate(existing, detection)
-        val seenAt = DetectionUpsertPolicy.sightingTime(detection)
-        val refreshedPatterns = if (escalated == null) DetectionUpsertPolicy.refreshedPatterns(existing, detection) else null
+        val merge = DetectionUpsertPolicy.merge(existing, detection, matchedByDeviceKey = existing === existingByDeviceKey)
+        writeMerge(existing, detection, merge)
+        val escalated = merge.escalated
         if (escalated != null) {
-            detectionDao.updateEscalationById(
+            Log.i(TAG, "Escalated ${existing.id}: ${existing.threatLevel}/${existing.detectionMethod} -> " +
+                "${escalated.threatLevel}/${escalated.detectionMethod}")
+        }
+        // A deviceKey match is a re-sighting of a known device: no alert unless it escalated
+        return UpsertResult(
+            if (escalated != null) UpsertResult.Outcome.ESCALATED else UpsertResult.Outcome.SEEN_AGAIN,
+            merge.row
+        )
+    }
+
+    /** The targeted DAO updates for one [DetectionUpsertPolicy.Merge] (never a whole-row write). */
+    private suspend fun writeMerge(existing: Detection, incoming: Detection, merge: DetectionUpsertPolicy.Merge) {
+        val escalated = merge.escalated
+        val rssi = DetectionUpsertPolicy.measuredRssi(incoming)
+        val signal = DetectionUpsertPolicy.measuredSignalStrength(incoming)?.name
+        when {
+            escalated != null -> detectionDao.updateEscalationById(
                 id = existing.id,
-                timestamp = seenAt,
-                rssi = DetectionUpsertPolicy.measuredRssi(detection),
-                signalStrength = DetectionUpsertPolicy.measuredSignalStrength(detection)?.name,
-                latitude = detection.latitude,
-                longitude = detection.longitude,
+                timestamp = merge.seenAt,
+                rssi = rssi,
+                signalStrength = signal,
+                latitude = incoming.latitude,
+                longitude = incoming.longitude,
                 threatLevel = escalated.threatLevel,
                 threatScore = escalated.threatScore,
                 detectionMethod = escalated.detectionMethod,
-                matchedPatterns = escalated.matchedPatterns
+                matchedPatterns = MatchedPatterns.normalise(escalated.matchedPatterns)
             )
-            Log.i(TAG, "Escalated ${existing.id}: ${existing.threatLevel}/${existing.detectionMethod} -> " +
-                "${escalated.threatLevel}/${escalated.detectionMethod}")
-        } else if (refreshedPatterns != null) {
-            detectionDao.updateSeenWithPatternsById(
+            merge.refreshedPatterns != null -> detectionDao.updateSeenWithPatternsById(
                 id = existing.id,
-                timestamp = seenAt,
-                rssi = DetectionUpsertPolicy.measuredRssi(detection),
-                signalStrength = DetectionUpsertPolicy.measuredSignalStrength(detection)?.name,
-                latitude = detection.latitude,
-                longitude = detection.longitude,
-                matchedPatterns = refreshedPatterns
+                timestamp = merge.seenAt,
+                rssi = rssi,
+                signalStrength = signal,
+                latitude = incoming.latitude,
+                longitude = incoming.longitude,
+                matchedPatterns = MatchedPatterns.normalise(merge.refreshedPatterns)
             )
-        } else {
-            detectionDao.updateSeenById(
+            else -> detectionDao.updateSeenById(
                 id = existing.id,
-                timestamp = seenAt,
-                rssi = DetectionUpsertPolicy.measuredRssi(detection),
-                signalStrength = DetectionUpsertPolicy.measuredSignalStrength(detection)?.name,
-                latitude = detection.latitude,
-                longitude = detection.longitude
+                timestamp = merge.seenAt,
+                rssi = rssi,
+                signalStrength = signal,
+                latitude = incoming.latitude,
+                longitude = incoming.longitude
             )
         }
-        // The row as now stored (it keeps the existing id)
-        val stored = DetectionUpsertPolicy.applySighting(
-            (escalated ?: existing).copy(matchedPatterns = refreshedPatterns ?: (escalated ?: existing).matchedPatterns),
-            existing, detection, seenAt
-        )
-        return UpsertResult(
-            if (escalated != null) UpsertResult.Outcome.ESCALATED else UpsertResult.Outcome.SEEN_AGAIN,
-            stored
-        )
+        // An observation row raised to HIGH takes the attacker type (ObservationDeviceTypes)
+        if (escalated != null && escalated.deviceType != existing.deviceType) {
+            detectionDao.updateDeviceTypeById(existing.id, escalated.deviceType)
+        }
+        writeMergeExtras(existing, merge)
+    }
+
+    /** Assessment time, FP reset and identity of a merge; shared with [recordResighting]. */
+    private suspend fun writeMergeExtras(existing: Detection, merge: DetectionUpsertPolicy.Merge) {
+        if (merge.reassessed) detectionDao.markLevelAssessed(existing.id, merge.seenAt)
+        if (merge.fpReset) detectionDao.resetFpAnalysis(existing.id)
+        merge.identity?.let { (mac, previous, key) -> detectionDao.updateIdentity(existing.id, mac, previous, key) }
     }
 
     /**
@@ -263,7 +315,7 @@ class DetectionRepository @Inject constructor(
      * [incoming] is by the same method, its patterns and raw analysis text. The score is
      * never lowered and stays in the stored level's band; level, method and id are kept.
      */
-    suspend fun recordResighting(existing: Detection, incoming: Detection): Detection {
+    suspend fun recordResighting(existing: Detection, incoming: Detection): Detection = upsertMutex.withLock {
         val seenAt = DetectionUpsertPolicy.sightingTime(incoming)
         val patterns = DetectionUpsertPolicy.refreshedPatterns(existing, incoming)
         val rawData = incoming.rawData?.takeIf { incoming.detectionMethod == existing.detectionMethod }
@@ -275,11 +327,17 @@ class DetectionRepository @Inject constructor(
             signalStrength = DetectionUpsertPolicy.measuredSignalStrength(incoming)?.name,
             latitude = incoming.latitude,
             longitude = incoming.longitude,
-            matchedPatterns = patterns,
+            matchedPatterns = MatchedPatterns.normalise(patterns),
             rawData = rawData,
             threatScore = score
         )
-        return DetectionUpsertPolicy.applySighting(
+        // Level and method are kept here, so there is no escalation; the subsystem finding
+        // firing again by its own method is a new assessment of the same row
+        val reassessed = DetectionUpsertPolicy.reassertsAssessment(existing, incoming)
+        val fpReset = DetectionUpsertPolicy.shouldResetFpAnalysis(existing, incoming, escalated = false)
+        if (reassessed) detectionDao.markLevelAssessed(existing.id, seenAt)
+        if (fpReset) detectionDao.resetFpAnalysis(existing.id)
+        var stored = DetectionUpsertPolicy.applySighting(
             existing.copy(
                 matchedPatterns = patterns ?: existing.matchedPatterns,
                 rawData = rawData ?: existing.rawData,
@@ -287,6 +345,9 @@ class DetectionRepository @Inject constructor(
             ),
             existing, incoming, seenAt
         )
+        if (reassessed) stored = stored.copy(levelAssessedAt = maxOf(existing.levelAssessedAt ?: 0L, seenAt))
+        if (fpReset) stored = DetectionUpsertPolicy.clearAutomaticAnalysis(stored)
+        stored
     }
 
     /**
@@ -344,16 +405,30 @@ class DetectionRepository @Inject constructor(
         fpScore: Float?,
         fpReason: String?,
         fpCategory: String?,
-        llmAnalyzed: Boolean
+        llmAnalyzed: Boolean,
+        /** Descriptive analysis to store in analysisText; null keeps the stored one. */
+        analysisText: String? = null
     ) {
-        detectionDao.updateFpAnalysis(
-            id = detectionId,
-            fpScore = fpScore,
-            fpReason = fpReason,
-            fpCategory = fpCategory,
-            analyzedAt = System.currentTimeMillis(),
-            llmAnalyzed = llmAnalyzed
-        )
+        if (analysisText == null) {
+            detectionDao.updateFpAnalysis(
+                id = detectionId,
+                fpScore = fpScore,
+                fpReason = fpReason,
+                fpCategory = fpCategory,
+                analyzedAt = System.currentTimeMillis(),
+                llmAnalyzed = llmAnalyzed
+            )
+        } else {
+            detectionDao.updateFpAnalysisWithText(
+                id = detectionId,
+                fpScore = fpScore,
+                fpReason = fpReason,
+                fpCategory = fpCategory,
+                analyzedAt = System.currentTimeMillis(),
+                llmAnalyzed = llmAnalyzed,
+                analysisText = analysisText
+            )
+        }
     }
 
     /**

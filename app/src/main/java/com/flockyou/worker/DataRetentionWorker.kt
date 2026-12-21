@@ -73,10 +73,17 @@ class DataRetentionWorker @AssistedInject constructor(
          */
         const val QUARANTINE_MAX_AGE_MS = 7L * 24 * 60 * 60 * 1000
 
-        /** Repeat interval for a retention period: short periods are enforced more often. */
+        /**
+         * Repeat interval for a retention period: short periods are enforced more often.
+         * A row is deleted only at the first run after it expires, so it can outlive the period
+         * by up to one interval plus WorkManager's flex. With the default 3 days the interval was
+         * daily: a field database held 313 rows last seen 72 to 94 hours earlier. Up to 3 days
+         * now runs every 6 hours (at most ~9 hours late).
+         */
         fun repeatIntervalHours(retentionHours: Int): Long = when {
             retentionHours <= 4 -> 1L  // Every hour for 4-hour retention
             retentionHours <= 24 -> 4L // Every 4 hours for 1-day retention
+            retentionHours <= 72 -> 6L // Every 6 hours up to 3 days (the default)
             else -> 24L // Daily for longer retention periods
         }
 

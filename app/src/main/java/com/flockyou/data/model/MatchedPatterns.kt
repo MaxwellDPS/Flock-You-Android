@@ -64,30 +64,78 @@ object MatchedPatterns {
 
         val marker = (storedItems + incomingItems).firstOrNull { isMarker(it) }?.let { normaliseMarker(it) }
             ?: if (stored.trim().startsWith(TEST_MARKER) || incoming.trim().startsWith(TEST_MARKER)) "[TEST_MODE]" else null
-        val newItems = incomingItems.filterNot { isMarker(it) }
-        // A replaced line keeps its stored position, so the list does not reshuffle on every
-        // sighting; incoming lines of new kinds go to the end.
+        // "FOLLOWING: Detected at 5 distinct locations" and "Detected at 5 distinct locations"
+        // are one fact: of place counts only the new sighting's last line is kept.
+        val lastCount = incomingItems.lastOrNull { !isMarker(it) && kindKey(it) == LOCATION_COUNT_KIND }
+        val newItems = incomingItems.filter { !isMarker(it) && (kindKey(it) != LOCATION_COUNT_KIND || it === lastCount) }
         val newestByKind = LinkedHashMap<String, String>()
         for (item in newItems) newestByKind[kindKey(item)] = item
+        // Signal verdicts ("Weak/variable signal ...", "Strong signal ...", "Signal stays strong
+        // ...", "PROXIMITY: ...") describe the latest readings as a whole: when the new sighting
+        // states one, every stored verdict goes and the new ones take the first one's place.
+        val newVerdicts = newItems.filter { kindKey(it).startsWith(SIGNAL_VERDICT_KIND) }
+        // A replaced line keeps its stored position, so the list does not reshuffle on every
+        // sighting; incoming lines of new kinds go to the end.
         val placed = HashSet<String>()
-        val kept = storedItems.filterNot { isMarker(it) }.map { item ->
+        var verdictsPlaced = false
+        val kept = storedItems.filterNot { isMarker(it) }.flatMap { item ->
             val kind = kindKey(item)
-            val replacement = newestByKind[kind]
-            if (replacement != null) { placed.add(kind); replacement } else item
+            if (newVerdicts.isNotEmpty() && kind.startsWith(SIGNAL_VERDICT_KIND)) {
+                if (verdictsPlaced) emptyList() else { verdictsPlaced = true; newVerdicts }
+            } else {
+                val replacement = newestByKind[kind]
+                if (replacement != null) { placed.add(kind); listOf(replacement) } else listOf(item)
+            }
         }
-        val appended = newItems.filter { kindKey(it) !in placed }
+        val appended = newItems.filter { item ->
+            val kind = kindKey(item)
+            kind !in placed && !(verdictsPlaced && kind.startsWith(SIGNAL_VERDICT_KIND))
+        }
 
         val merged = (listOfNotNull(marker) + kept + appended).distinct()
         return toJson(merged)
     }
 
     /**
+     * [raw] as a JSON array of strings, the one format new rows are stored in. Comma / semicolon
+     * joined text (subsystem monitors) is split the way [parse] reads it. Test-mode lists and
+     * values that are already a JSON array are returned unchanged, so the test-mode marker keeps
+     * the form DetectionUpsertPolicy.isTestModePatterns and the DAO match queries expect.
+     */
+    fun normalise(raw: String?): String? {
+        if (raw.isNullOrBlank()) return raw
+        val s = raw.trim()
+        if (s.startsWith(TEST_MARKER) || s.startsWith("[\"" + TEST_MARKER)) return raw
+        if (s.startsWith("[") && s.endsWith("]") && (s == "[]" || s.substring(1).trimStart().startsWith("\""))) {
+            if (parseJsonStrings(s.substring(1, s.length - 1).trim()) != null) return raw
+        }
+        val items = parse(s)
+        return if (items.isEmpty()) raw else toJson(items)
+    }
+
+    /** Kind prefix shared by every signal-verdict line ([kindKey]). */
+    private const val SIGNAL_VERDICT_KIND = "signal-verdict"
+
+    /** Kind of the line counting the places a device was seen at ([kindKey]). */
+    private const val LOCATION_COUNT_KIND = "location-count"
+
+    private val signalVerdictPrefixes = listOf(
+        "weak/variable signal", "strong signal", "signal stays strong", "proximity:",
+        "signal has stayed strong"
+    )
+
+    /**
      * What a pattern line is about, so a newer line about the same thing replaces it.
-     * "Label: value" lines are keyed by the label; other lines by their first two words with
-     * numbers removed ("Detected at 3 distinct locations" and "Detected at 5 ..." agree).
+     * Signal verdicts share one kind family, and place counts ("Detected at N distinct
+     * locations", with or without a "FOLLOWING:" label) one kind. Other "Label: value" lines are
+     * keyed by the label; other lines by their first two words with numbers removed
+     * ("Detected at 3 ..." and "Detected at 5 ..." agree).
      */
     internal fun kindKey(line: String): String {
         val lower = line.trim().lowercase()
+        signalVerdictPrefixes.firstOrNull { lower.startsWith(it) }?.let { return "$SIGNAL_VERDICT_KIND:$it" }
+        val unlabelled = lower.removePrefix("following:").trim()
+        if (unlabelled.startsWith("detected at ") && unlabelled.contains("distinct location")) return LOCATION_COUNT_KIND
         val colon = lower.indexOf(':')
         if (colon in 1..40) return lower.substring(0, colon).trim()
         val words = lower.replace(Regex("[-+]?\\d+([.,]\\d+)?"), "#")

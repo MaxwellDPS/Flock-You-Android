@@ -21,8 +21,11 @@ import com.flockyou.export.sweep.SweepReportRenderer
 import com.flockyou.export.sweep.SweepWindow
 import com.flockyou.security.SecureMemory
 import com.google.gson.JsonParser
+import com.google.gson.stream.JsonReader
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -31,6 +34,11 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.InputStream
+import java.io.InputStreamReader
+import java.io.OutputStream
 import javax.inject.Inject
 
 enum class EvidenceRange(val label: String, val durationMs: Long?) {
@@ -90,9 +98,13 @@ class EvidenceBundleViewModel @Inject constructor(
     private var pendingPassphrase: CharArray? = null
     private var pendingCaseNote: String = ""
 
-    /** The encrypted file picked for import, and its plaintext once opened. Wiped on close. */
-    private var importContainer: ByteArray? = null
-    private var openedZip: ByteArray? = null
+    /**
+     * The encrypted file picked for import, copied into the app's private cache so that it is
+     * read as a stream instead of being held in memory, and the same file once its passphrase
+     * was accepted (holds the derived key, not the content). Removed and wiped on close.
+     */
+    private var importFile: File? = null
+    private var openedContainer: EvidenceContainer.OpenedContainer? = null
 
     init {
         viewModelScope.launch {
@@ -197,27 +209,39 @@ class EvidenceBundleViewModel @Inject constructor(
         val state = _uiState.value
         val selected = state.candidates.filter { it.id in state.selectedIds }
         if (passphrase == null) {
-            viewModelScope.launch { _messages.send("The passphrase was not kept. Enter it again.") }
+            viewModelScope.launch {
+                // The picker has already created the document: without this an empty file stays
+                target?.let { exportManager.discard(it) }
+                _messages.send("The passphrase was not kept. Enter it again.")
+            }
             return
         }
         if (selected.isEmpty() || state.busy) {
             SecureMemory.clear(passphrase)
+            viewModelScope.launch { target?.let { exportManager.discard(it) } }
             return
         }
+        val caseNote = pendingCaseNote
         _uiState.update { it.copy(busy = true) }
         viewModelScope.launch {
             try {
-                val container = withContext(Dispatchers.Default) { buildContainer(selected, state, passphrase) }
+                // The bundle is produced while it is written: nothing of it is held as a whole
+                val write: (OutputStream) -> Unit = { out -> writeBundle(out, selected, state, passphrase, caseNote) }
                 if (target != null) {
-                    exportManager.writeTo(target, container)
+                    exportManager.writeTo(target, write)
                     _messages.send("Encrypted bundle saved (${selected.size} detections)")
                 } else {
                     // The share copy is ciphertext; it is still wiped after a few minutes.
-                    _shareIntents.send(exportManager.shareIntent(suggestedFileName(), "application/octet-stream", container))
+                    _shareIntents.send(exportManager.shareIntent(suggestedFileName(), "application/octet-stream", write))
                 }
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
+                // Throwable, not Exception: running out of memory has to end as a message, not
+                // as a dead app. What reached the document has no authentication tag and can
+                // never be opened, so it is removed (the share copy is wiped by ExportManager).
+                val removed = target == null || withContext(NonCancellable) { exportManager.discard(target) }
+                if (e is CancellationException) throw e
                 Log.e(TAG, "Bundle creation failed", e)
-                _messages.send("Could not create the bundle: ${e.message ?: "unknown error"}")
+                _messages.send(creationFailure(e, removed))
             } finally {
                 SecureMemory.clear(passphrase)
                 _uiState.update { it.copy(busy = false) }
@@ -225,7 +249,26 @@ class EvidenceBundleViewModel @Inject constructor(
         }
     }
 
-    private fun buildContainer(selected: List<Detection>, state: EvidenceUiState, passphrase: CharArray): ByteArray {
+    private fun creationFailure(e: Throwable, partialFileRemoved: Boolean): String {
+        val reason = when (e) {
+            is OutOfMemoryError -> "not enough memory for this many detections. Select fewer and try again."
+            else -> e.message ?: "unknown error"
+        }
+        return "Could not create the bundle: $reason" +
+            if (partialFileRemoved) "" else " An incomplete file was left where you saved it; it cannot be opened and can be deleted."
+    }
+
+    /**
+     * Produce the bundle straight into [out]: every member is written into the ZIP as it is
+     * generated, and the ZIP is encrypted as it is written. Blocking; runs on the IO dispatcher.
+     */
+    private fun writeBundle(
+        out: OutputStream,
+        selected: List<Detection>,
+        state: EvidenceUiState,
+        passphrase: CharArray,
+        caseNote: String
+    ) {
         val now = System.currentTimeMillis()
         val redaction = ExportRedaction(
             location = ExportRedaction.allowedLocation(state.locationPrecision, state.storeLocation),
@@ -236,18 +279,18 @@ class EvidenceBundleViewModel @Inject constructor(
         // Only the selected rows feed the report, so nothing about unselected detections
         // (including where the user was) can end up in the bundle.
         val report = RouteSweepGenerator.generate(rows, window, now, isOwnDevice = isOwnDevice)
-        val html = SweepReportRenderer.toHtml(report, exportManager.appName, exportManager.appVersion)
         val selection = "${rows.size} of ${state.candidates.size} detections; ${state.range.label}; " +
             "minimum threat level ${state.minThreat.displayName}" +
             if (state.confirmedOnly) "; user-confirmed threats only" else ""
-        val metadata = exportManager.evidenceMetadata(now, selection, redaction, state.ephemeralMode, pendingCaseNote)
-        val members = EvidenceBundleContent.assemble(rows, html, metadata)
-        val zip = EvidenceBundle.build(members, ExportEscaping.isoUtc(now))
-        try {
-            return EvidenceContainer.encrypt(zip, passphrase)
-        } finally {
-            SecureMemory.clear(zip)
-            members.values.forEach { SecureMemory.clear(it) }
+        val metadata = exportManager.evidenceMetadata(now, selection, redaction, state.ephemeralMode, caseNote)
+        val appName = exportManager.appName
+        val appVersion = exportManager.appVersion
+        EvidenceContainer.encryptTo(out, passphrase) { plain ->
+            EvidenceBundle.write(plain, ExportEscaping.isoUtc(now)) { bundle ->
+                EvidenceBundleContent.writeMembers(bundle, rows, metadata) { html ->
+                    SweepReportRenderer.writeHtml(html, report, appName, appVersion)
+                }
+            }
         }
     }
 
@@ -257,18 +300,28 @@ class EvidenceBundleViewModel @Inject constructor(
         closeImport()
         _uiState.update { it.copy(busy = true) }
         viewModelScope.launch {
+            var copy: ExportManager.ImportedFile? = null
             try {
-                val bytes = exportManager.readFrom(uri)
-                withContext(Dispatchers.Default) { EvidenceContainer.parseHeader(bytes) }
-                importContainer = bytes
-                val sha = withContext(Dispatchers.Default) { EvidenceBundle.sha256Hex(bytes) }
-                _uiState.update { it.copy(importFileSha256 = sha, importFileSize = bytes.size.toLong()) }
+                // Refused on its first bytes, before a file that is not a bundle is copied
+                val picked = exportManager.copyForImport(uri) { start ->
+                    if (!EvidenceContainer.looksLikeContainer(start)) {
+                        throw EvidenceContainerException(
+                            EvidenceContainerException.Reason.NOT_A_BUNDLE, "This file is not a Flock-You evidence bundle"
+                        )
+                    }
+                }
+                copy = picked
+                withContext(Dispatchers.IO) { EvidenceContainer.readHeader(picked.file) }
+                importFile = picked.file
+                copy = null
+                _uiState.update { it.copy(importFileSha256 = picked.sha256, importFileSize = picked.size) }
             } catch (e: EvidenceContainerException) {
                 _messages.send(e.message ?: "This file cannot be opened")
             } catch (e: Exception) {
                 Log.e(TAG, "Could not read the picked file", e)
                 _messages.send("Could not read the file: ${e.message ?: "unknown error"}")
             } finally {
+                copy?.let { exportManager.discardWorkFile(it.file) }
                 _uiState.update { it.copy(busy = false) }
             }
         }
@@ -276,31 +329,40 @@ class EvidenceBundleViewModel @Inject constructor(
 
     /** Decrypt and verify the picked file. [passphrase] is wiped here. */
     fun openImport(passphrase: CharArray) {
-        val container = importContainer
-        if (container == null || _uiState.value.busy) {
+        val file = importFile
+        if (file == null || _uiState.value.busy) {
             SecureMemory.clear(passphrase)
             return
         }
         _uiState.update { it.copy(busy = true) }
         viewModelScope.launch {
             try {
-                val (zip, opened) = withContext(Dispatchers.Default) {
-                    val plain = EvidenceContainer.decrypt(container, passphrase)
+                val (container, opened) = withContext(Dispatchers.IO) {
+                    // The tag is checked over the whole file before anything is decrypted
+                    val authentic = EvidenceContainer.open(file, passphrase)
                     try {
-                        plain to describe(EvidenceBundle.read(plain))
-                    } catch (e: Exception) {
-                        SecureMemory.clear(plain)
+                        authentic to describe(authentic)
+                    } catch (e: Throwable) {
+                        authentic.close()
                         throw e
                     }
                 }
-                SecureMemory.clear(openedZip)
-                openedZip = zip
+                if (importFile !== file) {
+                    // Closed, or another file picked, while this one was being checked
+                    container.close()
+                    return@launch
+                }
+                openedContainer?.close()
+                openedContainer = container
                 _uiState.update { it.copy(opened = opened) }
             } catch (e: EvidenceContainerException) {
                 _messages.send(e.message ?: "The bundle could not be decrypted")
             } catch (e: EvidenceBundleException) {
                 _messages.send("Decrypted, but the content is not a valid bundle: ${e.message}")
-            } catch (e: Exception) {
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                // Throwable: content made to exhaust memory must not take the app down
                 Log.e(TAG, "Bundle open failed", e)
                 _messages.send("Could not open the bundle")
             } finally {
@@ -310,19 +372,24 @@ class EvidenceBundleViewModel @Inject constructor(
         }
     }
 
-    private fun describe(verified: EvidenceBundle.Verified): OpenedEvidence {
-        val details = ArrayList<Pair<String, String>>()
+    /**
+     * Check every member against the manifest and collect what the screen shows, reading the
+     * decrypted archive as a stream: members are hashed as they pass, the records are counted
+     * without being kept, and only the small metadata file is held.
+     */
+    private fun describe(container: EvidenceContainer.OpenedContainer): OpenedEvidence {
         var count: Int? = null
+        var metadata: ByteArray? = null
         // The content was written by whoever made the bundle: read it defensively.
-        try {
-            verified.members[EvidenceBundleContent.DETECTIONS]?.let {
-                count = JsonParser.parseString(String(it, Charsets.UTF_8)).asJsonArray.size()
+        val inspection = EvidenceBundle.inspect(container.plaintext()) { name, content ->
+            when (name) {
+                EvidenceBundleContent.DETECTIONS -> count = countRecords(content)
+                EvidenceBundleContent.METADATA -> metadata = readAtMost(content, MAX_METADATA_BYTES)
             }
-        } catch (e: Exception) {
-            Log.w(TAG, "detections.json is not readable")
         }
+        val details = ArrayList<Pair<String, String>>()
         try {
-            verified.members[EvidenceBundleContent.METADATA]?.let { bytes ->
+            metadata?.let { bytes ->
                 val root = JsonParser.parseString(String(bytes, Charsets.UTF_8)).asJsonObject
                 fun text(vararg path: String): String? {
                     var node = root
@@ -342,49 +409,90 @@ class EvidenceBundleViewModel @Inject constructor(
             Log.w(TAG, "metadata.json is not readable")
         }
         return OpenedEvidence(
-            createdUtc = verified.manifest.createdUtc,
-            intact = verified.intact,
-            checks = verified.checks,
+            createdUtc = inspection.manifest.createdUtc,
+            intact = inspection.intact,
+            checks = inspection.checks,
             detectionCount = count,
             details = details.map { (k, v) -> k to v.take(300) }
         )
+    }
+
+    /** How many records `detections.json` holds, or null when it is not a JSON array. */
+    private fun countRecords(content: InputStream): Int? = try {
+        val reader = JsonReader(InputStreamReader(content, Charsets.UTF_8))
+        reader.isLenient = true
+        var records = 0
+        reader.beginArray()
+        while (reader.hasNext()) {
+            reader.skipValue()
+            records++
+        }
+        reader.endArray()
+        records
+    } catch (e: EvidenceBundleException) {
+        // The size limit of the archive, not a fault of this member
+        throw e
+    } catch (e: Exception) {
+        Log.w(TAG, "detections.json is not readable")
+        null
+    }
+
+    /** The whole of [content] when it is at most [limit] bytes, otherwise null. */
+    private fun readAtMost(content: InputStream, limit: Int): ByteArray? {
+        val held = ByteArrayOutputStream()
+        val chunk = ByteArray(8192)
+        while (true) {
+            val n = content.read(chunk)
+            if (n < 0) return held.toByteArray()
+            if (held.size() + n > limit) {
+                Log.w(TAG, "metadata.json is not readable")
+                return null
+            }
+            held.write(chunk, 0, n)
+        }
     }
 
     fun suggestedZipName(): String = "flockyou-evidence-decrypted.zip"
 
     /** Save the decrypted ZIP where the user chose. This leaves the content unencrypted there. */
     fun saveDecryptedZip(uri: Uri) {
-        // A private copy, so closing the import while the write runs cannot blank what is being written.
-        val zip = openedZip?.copyOf() ?: return
+        val container = openedContainer ?: return
         viewModelScope.launch {
             try {
-                exportManager.writeTo(uri, zip)
+                // Decrypted as it is written. Once started, the stream has its own cipher and its
+                // own handle on the file, so closing the import meanwhile does not cut it short.
+                exportManager.writeTo(uri) { out -> container.plaintext().use { it.copyTo(out, COPY_BUFFER) } }
                 _messages.send("Decrypted archive saved")
             } catch (e: Exception) {
                 Log.e(TAG, "Could not save the decrypted archive", e)
+                // An unfinished archive is not left behind in the clear
+                withContext(NonCancellable) { exportManager.discard(uri) }
                 _messages.send("Could not save: ${e.message ?: "unknown error"}")
-            } finally {
-                SecureMemory.clear(zip)
             }
         }
     }
 
     fun closeImport() {
-        SecureMemory.clear(openedZip)
-        openedZip = null
-        importContainer = null
+        releaseImport()
         _uiState.update { it.copy(importFileSha256 = null, importFileSize = 0, opened = null) }
+    }
+
+    private fun releaseImport() {
+        openedContainer?.close()
+        openedContainer = null
+        importFile?.let(exportManager::discardWorkFile)
+        importFile = null
     }
 
     override fun onCleared() {
         SecureMemory.clear(pendingPassphrase)
         pendingPassphrase = null
-        SecureMemory.clear(openedZip)
-        openedZip = null
-        importContainer = null
+        releaseImport()
     }
 
     private companion object {
         const val TAG = "EvidenceBundleViewModel"
+        const val MAX_METADATA_BYTES = 1024 * 1024
+        const val COPY_BUFFER = 64 * 1024
     }
 }
