@@ -518,8 +518,8 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     
     // Hilt
-    implementation("com.google.dagger:hilt-android:2.58")
-    ksp("com.google.dagger:hilt-android-compiler:2.58")
+    implementation("com.google.dagger:hilt-android:2.61")
+    ksp("com.google.dagger:hilt-android-compiler:2.61")
     implementation("androidx.hilt:hilt-navigation-compose:1.2.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
     
@@ -616,8 +616,8 @@ dependencies {
     androidTestImplementation("app.cash.turbine:turbine:1.0.0")
 
     // Hilt Testing
-    androidTestImplementation("com.google.dagger:hilt-android-testing:2.58")
-    kspAndroidTest("com.google.dagger:hilt-android-compiler:2.58")
+    androidTestImplementation("com.google.dagger:hilt-android-testing:2.61")
+    kspAndroidTest("com.google.dagger:hilt-android-compiler:2.61")
     
     // Debug implementations
     debugImplementation("androidx.compose.ui:ui-tooling")
