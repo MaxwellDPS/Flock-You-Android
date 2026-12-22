@@ -31,6 +31,16 @@ import kotlin.math.sqrt
  *    fitting RSSI: it is not known which of the two is the successor;
  *  - the old address is heard again after the link: both were present at the same time, so
  *    they are two devices; the link and everything after it is split off.
+ *
+ * Second chance, for a device that travels with the user ([tryLinkTravellingPredecessor]): in
+ * traffic there is nearly always a passing stranger that fits the same hand-over, and a single
+ * RSSI reading in a moving car swings by more than the limit. On a 2026-12-21 drive one laptop
+ * in the car was split at about half of its rotations, so an address started again at one place
+ * and was rated MEDIUM while the device had been following for hours. Once the new address has itself been
+ * heard at two places, only devices that also travelled are considered, on both sides, and
+ * typical signal levels are compared instead of single readings. Two that fit are still kept
+ * apart, and an old address that is heard again still splits the link.
+ *
  * When it is not known, addresses stay separate devices. A following count built on merged
  * strangers would be false; a single unlinked device still reaches its own count once that
  * device itself is seen across places.
@@ -167,7 +177,9 @@ class TrackerFollowingLedger(
         device.sightings.add(Sighting(address, now, latitude, longitude, rssi, accuracyMeters, lastMotionAt))
         prune(device, now)
         // An unlinked single address may now be confirmed as the successor of a silent one
-        val owner = if (device.chain.size == 1) tryLinkToPredecessor(device, now) ?: device else device
+        val owner = if (device.chain.size == 1) {
+            tryLinkToPredecessor(device, now) ?: tryLinkTravellingPredecessor(device, now) ?: device
+        } else device
         owner.key
     }
 
@@ -312,6 +324,56 @@ class TrackerFollowingLedger(
                     other.sightings.firstOrNull()?.rssi ?: other.chain[0].lastRssi)
         }
         if (rival) return null
+        return link(predecessor, device, now)
+    }
+
+    /**
+     * The hand-over of a device that moves with the user, judged once the new address [device]
+     * has itself been heard at [TRAVEL_MIN_PLACES] places (see class doc). Strangers passed on
+     * the road are heard at one place, so they count neither as predecessor nor as rival.
+     */
+    private fun tryLinkTravellingPredecessor(device: Device, now: Long): Device? {
+        val segment = device.chain.single()
+        // Cheap test first: this runs for every sighting of every unlinked address
+        val candidates = byMac.values.toSet().filter { other ->
+            other !== device && sameKind(other, device) &&
+                fitsGap(other.newest, segment.firstSeen) &&
+                now - other.newest.lastSeen >= confirmSilenceMs
+        }
+        if (candidates.isEmpty() || !travelled(device)) return null
+        val signal = typicalRssi(device.sightings.take(TYPICAL_RSSI_SAMPLES))
+        val predecessor = candidates.filter { travelled(it) && fitsTypicalSignal(it, signal) }
+            .singleOrNull() ?: return null
+        val old = predecessor.newest
+        val oldSignal = typicalRssi(lastSightingsOf(predecessor, old))
+        val rival = byMac.values.toSet().any { other ->
+            other !== device && other !== predecessor && sameKind(other, device) &&
+                other.chain.size == 1 && fitsGap(old, other.chain[0].firstSeen) &&
+                abs(typicalRssi(other.sightings.take(TYPICAL_RSSI_SAMPLES)) - oldSignal) <= handoverMaxRssiDeltaDb &&
+                travelled(other)
+        }
+        if (rival) return null
+        return link(predecessor, device, now)
+    }
+
+    private fun fitsGap(old: Segment, firstSeen: Long): Boolean =
+        firstSeen - old.lastSeen in 1..handoverMaxGapMs
+
+    private fun fitsTypicalSignal(old: Device, signal: Int): Boolean =
+        abs(typicalRssi(lastSightingsOf(old, old.newest)) - signal) <= handoverMaxRssiDeltaDb
+
+    private fun lastSightingsOf(device: Device, segment: Segment): List<Sighting> =
+        device.sightings.filter { it.mac == segment.mac }.takeLast(TYPICAL_RSSI_SAMPLES)
+
+    private fun typicalRssi(sightings: List<Sighting>): Int =
+        sightings.map { it.rssi }.sorted().let { it[it.size / 2] }
+
+    private fun travelled(device: Device): Boolean =
+        DistinctPlaces.anchors(device.sightings, placeRadiusMeters, placeMinIntervalMs).size >= TRAVEL_MIN_PLACES
+
+    /** Append the single address of [device] to [predecessor]. */
+    private fun link(predecessor: Device, device: Device, now: Long): Device {
+        val segment = device.chain.single()
         predecessor.chain.add(segment)
         predecessor.sightings.addAll(device.sightings)
         predecessor.sightings.sortBy { it.timestamp }
@@ -410,6 +472,10 @@ class TrackerFollowingLedger(
         const val DEFAULT_CONFIRM_SILENCE_MS = 90 * 1000L
         /** Largest RSSI jump across a hand-over (same tag, same place, seconds apart). */
         const val DEFAULT_HANDOVER_MAX_RSSI_DELTA_DB = 12
+        /** Places a device must have been heard at to count as travelling with the user. */
+        const val TRAVEL_MIN_PLACES = 2
+        /** Readings behind a typical (median) signal level; about 2.5 minutes of sightings. */
+        const val TYPICAL_RSSI_SAMPLES = 5
         const val DEFAULT_MAX_AGE_MS = 24 * 60 * 60 * 1000L
         /**
          * How long a hand-over link has to hold before the new address inherits the history

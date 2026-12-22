@@ -350,4 +350,53 @@ class DetectionPipelineFixesTest {
         assertEquals("[\"a\",\"b\"]", inserted.matchedPatterns)
         assertNotEquals("a, b", inserted.matchedPatterns)
     }
+
+    // ---------------- second row of a device that was linked later ----------------
+
+    @Test
+    fun `ephemeral - a row stored before its address was linked is folded into the device's row`() = runTest {
+        val repo = EphemeralDetectionRepository(noThrottle())
+        val first = det(mac = "5A:00:00:00:00:01", deviceKey = "tracker:k1")
+        repo.upsertDetectionWithResult(first)
+        repo.upsertDetectionWithResult(det(mac = "5A:00:00:00:00:02", deviceKey = "tracker:k2", at = t0 + 100_000))
+        assertEquals(2, repo.getAllDetectionsSnapshot().size)
+        // The producer links the two: same address, the earlier device's key
+        val r = repo.upsertDetectionWithResult(det(mac = "5A:00:00:00:00:02", deviceKey = "tracker:k1", at = t0 + 400_000))
+        assertEquals(UpsertResult.Outcome.SEEN_AGAIN, r.outcome)
+        val row = repo.getAllDetectionsSnapshot().single()
+        assertEquals(first.id, row.id)
+        assertEquals("5A:00:00:00:00:02", row.macAddress)
+        assertEquals(listOf("5A:00:00:00:00:01"), MatchedPatterns.parse(row.previousAddresses))
+        assertEquals(3, row.seenCount)
+    }
+
+    @Test
+    fun `db - folding deletes the second row and moves its sightings and address`() = runTest {
+        val dao = mockk<DetectionDao>(relaxed = true)
+        val first = det(mac = "5A:00:00:00:00:01", deviceKey = "tracker:k1")
+        val twin = det(mac = "5A:00:00:00:00:02", deviceKey = "tracker:k2", at = t0 + 100_000).copy(seenCount = 7)
+        coEvery { dao.getUpsertMatchByMac(any(), false) } returns twin
+        coEvery { dao.getUpsertCandidatesByDeviceKey("tracker:k1", false) } returns listOf(first)
+        val r = DetectionRepository(dao, noThrottle())
+            .upsertDetectionWithResult(det(mac = "5A:00:00:00:00:02", deviceKey = "tracker:k1", at = t0 + 400_000))
+        assertEquals(first.id, r.detection.id)
+        coVerify { dao.addSeenCount(first.id, 7) }
+        coVerify { dao.deleteDetection(twin) }
+        coVerify { dao.updateIdentity(first.id, "5A:00:00:00:00:02", "[\"5A:00:00:00:00:01\"]", "tracker:k1") }
+    }
+
+    @Test
+    fun `a second row is kept when folding it would lose something`() {
+        val earlier = det(mac = "5A:00:00:00:00:01", deviceKey = "tracker:k1")
+        val twin = det(mac = "5A:00:00:00:00:02", deviceKey = "tracker:k2", at = t0 + 100_000)
+        val now = det(mac = "5A:00:00:00:00:02", deviceKey = "tracker:k1", at = t0 + 400_000)
+        fun fold(t: Detection, e: Detection = earlier) = DetectionUpsertPolicy.earlierRowOfSameDevice(now, t, listOf(t, e))
+        assertEquals(earlier.id, fold(twin)?.id)
+        assertEquals("note", null, fold(twin.copy(userNote = "seen at the gate")))
+        assertEquals("verdict", null, fold(twin.copy(fpCategory = "USER_REVIEWED")))
+        assertEquals("confirmed", null, fold(twin.copy(confirmedThreat = true)))
+        assertEquals("higher level", null, fold(twin.copy(threatLevel = ThreatLevel.HIGH)))
+        assertEquals("present at the same time", null, fold(twin, earlier.copy(lastSeenTimestamp = t0 + 200_000)))
+        assertEquals("already the same key", null, fold(twin.copy(deviceKey = "tracker:k1")))
+    }
 }

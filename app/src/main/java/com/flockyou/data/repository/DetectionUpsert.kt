@@ -371,6 +371,28 @@ object DetectionUpsertPolicy {
     fun addressMatch(incoming: Detection, candidates: List<Detection>): Detection? =
         candidates.firstOrNull { mayMergeByAddress(incoming, it) }
 
+    /**
+     * The device's earlier row, when [byAddress] turns out to be a second row of the same device.
+     *
+     * A rotated address that could not be linked at once is stored in a row of its own. When the
+     * producer links it later, [incoming] arrives with the earlier device's key: matching by
+     * address alone re-keyed the second row and left two rows of one device (6 pairs on
+     * 2026-12-21). The second row is folded into the earlier one, unless that would lose
+     * something: a user's note or verdict, or a level the earlier row would not reach. Rows whose
+     * times overlap are never folded: both addresses were present, so they are two devices.
+     */
+    fun earlierRowOfSameDevice(incoming: Detection, byAddress: Detection, sameKey: List<Detection>): Detection? {
+        val key = deviceKeyIdentity(incoming) ?: return null
+        if (key == deviceKeyIdentity(byAddress)) return null
+        if (byAddress.userNote != null || byAddress.confirmedThreat ||
+            byAddress.fpCategory?.startsWith("USER_") == true) return null
+        val earlier = deviceKeyMatch(incoming, sameKey.filter {
+            it.id != byAddress.id && lastSeenAt(it) <= byAddress.timestamp
+        }) ?: return null
+        val reached = maxOf(earlier.threatLevel.severity, incoming.threatLevel.severity)
+        return earlier.takeIf { reached >= byAddress.threatLevel.severity }
+    }
+
     /** Earlier addresses kept on a deviceKey row ([Detection.previousAddresses]). */
     const val MAX_PREVIOUS_ADDRESSES = 8
 

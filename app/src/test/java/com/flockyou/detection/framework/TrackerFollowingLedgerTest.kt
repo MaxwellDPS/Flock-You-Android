@@ -189,4 +189,63 @@ class TrackerFollowingLedgerTest {
         val back = stops + DistinctPlaces.Point(40 * min, 10.0, 20.0)
         assertEquals(3, DistinctPlaces.count(back))
     }
+
+    // ---------------- hand-over in traffic (drive of 2026-12-21) ----------------
+
+    /** A device in the car: heard every 30 s from [from] to [to], one place per 6 minutes. */
+    private fun TrackerFollowingLedger.ride(mac: String, from: Long, to: Long, firstRssi: Int = -66) {
+        var t = from
+        while (t <= to) {
+            at(mac, t, place = (t / (6 * min)).toInt(), rssi = if (t == from) firstRssi else -66)
+            t += 30_000
+        }
+    }
+
+    @Test
+    fun `a device riding along keeps its history past strangers and one odd reading`() {
+        val ledger = TrackerFollowingLedger()
+        ledger.ride("C1:00:00:00:00:01", 0, 16 * min)
+        // Strangers in traffic: one goes silent just before, one appears just after the rotation
+        ledger.at("A1:00:00:00:00:0A", 16 * min - 20_000, place = 2, rssi = -70)
+        ledger.at("A2:00:00:00:00:0B", 16 * min + 50_000, place = 2, rssi = -70)
+        // First reading of the new address is 16 dB off, as in a moving car
+        ledger.ride("D2:00:00:00:00:02", 16 * min + 10_000, 32 * min, firstRssi = -82)
+
+        val summary = ledger.summary("D2:00:00:00:00:02")!!
+        assertEquals(listOf("C1:00:00:00:00:01", "D2:00:00:00:00:02"), summary.addresses)
+        assertTrue("places carried over: ${summary.distinctPlaces}", summary.distinctPlaces >= 5)
+        assertEquals(0L, summary.presenceStart)
+    }
+
+    @Test
+    fun `two devices that both ride along and rotate together stay apart`() {
+        val ledger = TrackerFollowingLedger()
+        ledger.ride("C1:00:00:00:00:01", 0, 16 * min)
+        ledger.ride("C3:00:00:00:00:03", 0, 16 * min)
+        ledger.ride("D2:00:00:00:00:02", 16 * min + 10_000, 32 * min)
+        ledger.ride("D4:00:00:00:00:04", 16 * min + 15_000, 32 * min)
+        for (mac in listOf("D2:00:00:00:00:02", "D4:00:00:00:00:04")) {
+            assertEquals(listOf(mac), ledger.summary(mac)!!.addresses)
+        }
+    }
+
+    @Test
+    fun `a device that never travelled is not the predecessor of one that does`() {
+        val ledger = TrackerFollowingLedger()
+        ledger.at("C1:00:00:00:00:01", 0, place = 0, rssi = -66)
+        ledger.at("C3:00:00:00:00:03", 1_000, place = 0, rssi = -66)
+        ledger.ride("D2:00:00:00:00:02", 10_000, 16 * min)
+        assertEquals(listOf("D2:00:00:00:00:02"), ledger.summary("D2:00:00:00:00:02")!!.addresses)
+    }
+
+    @Test
+    fun `a travelling link is undone when the old address is heard again`() {
+        val ledger = TrackerFollowingLedger()
+        ledger.ride("C1:00:00:00:00:01", 0, 16 * min)
+        ledger.at("A2:00:00:00:00:0B", 16 * min + 50_000, place = 2, rssi = -70)
+        ledger.ride("D2:00:00:00:00:02", 16 * min + 10_000, 32 * min)
+        assertEquals(ledger.deviceKeyFor("C1:00:00:00:00:01"), ledger.deviceKeyFor("D2:00:00:00:00:02"))
+        ledger.at("C1:00:00:00:00:01", 33 * min, place = 5, rssi = -66)
+        assertNotEquals(ledger.deviceKeyFor("C1:00:00:00:00:01"), ledger.deviceKeyFor("D2:00:00:00:00:02"))
+    }
 }

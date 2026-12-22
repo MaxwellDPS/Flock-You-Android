@@ -346,6 +346,10 @@ interface DetectionDao {
     @Query("UPDATE detections SET levelAssessedAt = MAX(COALESCE(levelAssessedAt, 0), :at) WHERE id = :id")
     suspend fun markLevelAssessed(id: String, at: Long)
 
+    /** Sightings taken over from a folded second row (DetectionUpsertPolicy.earlierRowOfSameDevice). */
+    @Query("UPDATE detections SET seenCount = seenCount + :count WHERE id = :id")
+    suspend fun addSeenCount(id: String, count: Int)
+
     /** Identity columns after a deviceKey match (DetectionUpsertPolicy.identityUpdate). */
     @Query("UPDATE detections SET macAddress = :macAddress, previousAddresses = :previousAddresses, deviceKey = :deviceKey WHERE id = :id")
     suspend fun updateIdentity(id: String, macAddress: String?, previousAddresses: String?, deviceKey: String?)

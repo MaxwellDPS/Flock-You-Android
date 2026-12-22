@@ -22,6 +22,10 @@ internal object WifiAnomalyResighting {
      * the same ongoing condition with newer numbers ("Seen at 16 distinct locations" becomes
      * "... 18 ..."); keeping both lines would contradict itself. The level, method and id are
      * kept, and the score never goes down.
+     *
+     * A report rated below the stored level does not replace the text: the row keeps its level,
+     * so it has to keep the reason for that level. One access point can raise several findings
+     * of one method, and on 2026-12-21 a row stayed HIGH with only the text of a MEDIUM one.
      */
     fun merge(existing: Detection, incoming: Detection): Detection {
         val signalKnown = incoming.signalStrength != SignalStrength.UNKNOWN &&
@@ -35,7 +39,10 @@ internal object WifiAnomalyResighting {
             signalStrength = if (signalKnown) incoming.signalStrength else existing.signalStrength,
             latitude = incoming.latitude ?: existing.latitude,
             longitude = incoming.longitude ?: existing.longitude,
-            matchedPatterns = incoming.matchedPatterns?.takeIf { it.isNotBlank() } ?: existing.matchedPatterns,
+            matchedPatterns = incoming.matchedPatterns?.takeIf {
+                it.isNotBlank() && (existing.matchedPatterns.isNullOrBlank() ||
+                    incoming.threatLevel.severity >= existing.threatLevel.severity)
+            } ?: existing.matchedPatterns,
             threatScore = maxOf(existing.threatScore, incoming.threatScore)
         )
     }
