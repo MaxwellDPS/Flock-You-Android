@@ -78,6 +78,14 @@ internal fun RfSignalAnalyzer.buildHiddenNetworkAnalysis(
     // Temporal analysis - track hidden BSSIDs across scans
     val currentHiddenBssids = hiddenNetworks.map { it.bssid }.toSet()
 
+    // New = not heard in the last five minutes (hiddenBssidHistory), counted before this scan is
+    // added. Compared with the previous scan only, networks that a single scan happened to miss
+    // came back as "appeared simultaneously", +2 points: on 2026-12-21 that helped rate "Many
+    // Hidden WiFi Networks" HIGH in a place the phone stayed at for hours, with 32 of the 34
+    // networks also listed as persistent. Networks that really switch on together are still new.
+    val recentHidden = hiddenBssidHistory.filterValues { seen -> seen.any { it >= timestamp - 300_000L } }.keys
+    val newBssids = countNewHiddenBssids(currentHiddenBssids, recentHidden, lastHiddenBssidSet)
+
     // Update history
     for (bssid in currentHiddenBssids) {
         val history = hiddenBssidHistory.getOrPut(bssid) { mutableListOf() }
@@ -95,9 +103,6 @@ internal fun RfSignalAnalyzer.buildHiddenNetworkAnalysis(
     val persistentBssids = currentHiddenBssids.count { bssid ->
         (hiddenBssidHistory[bssid]?.size ?: 0) > 1
     }
-
-    // Count new BSSIDs this scan
-    val newBssids = currentHiddenBssids.count { it !in lastHiddenBssidSet }
 
     // Check for simultaneous appearance (many new hidden networks at once)
     val simultaneousAppearance = newBssids >= effectiveThresholds.hiddenNetworkBurstCount &&
@@ -156,6 +161,10 @@ internal fun RfSignalAnalyzer.buildHiddenNetworkAnalysis(
         openAndHiddenFromSameOui = openAndHiddenSameOui
     )
 }
+
+/** Hidden BSSIDs of this scan that neither the recent history nor the previous scan holds. */
+internal fun countNewHiddenBssids(current: Set<String>, recent: Set<String>, previous: Set<String>): Int =
+    current.count { it !in recent && it !in previous }
 
 /**
  * Key of the radio behind a BSSID: the address without its last octet and with the

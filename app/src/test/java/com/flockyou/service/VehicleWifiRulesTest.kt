@@ -387,4 +387,23 @@ class VehicleWifiRulesTest {
         assertTrue(verdict.factors.any { it.contains("infotainment") })
         assertNull(VehicleWifiRules.infotainmentMaker(globalMac))
     }
+
+    @Test
+    fun `fixed-site model with the owner's own suffix and AER branch routers are low until they move`() {
+        for (ssid in listOf("IBR600C-Site Secured", "IBR600", "IBR200_lobby", "AER1600-0ff", "AER2200-1a2-5g")) {
+            assertTrue(ssid, VehicleWifiRules.isFixedSiteRouterSsid(ssid))
+            val parked = VehicleWifiRules.surveillanceVanVerdict(ssid, cradlepointMac, spreadMeters = 0.0)!!
+            assertFalse(ssid, parked.corroborated)
+            val moving = VehicleWifiRules.surveillanceVanVerdict(ssid, cradlepointMac, spreadMeters = 1500.0)!!
+            assertTrue(ssid, moving.supportedBeyondName)
+        }
+        for (ssid in listOf("IBR900-0f3", "IBR1100-1a2", "IBR1700-abc", "R1900-12d", "IBR6000-abc")) {
+            assertFalse(ssid, VehicleWifiRules.isFixedSiteRouterSsid(ssid))
+        }
+    }
+
+    @Test
+    fun `an agency name on a fixed-site model is still an agency`() {
+        assertTrue(VehicleWifiRules.emergencyVehicleVerdict("IBR600-Police 12", cradlepointMac, 0.0)!!.corroborated)
+    }
 }
