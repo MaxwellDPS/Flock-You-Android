@@ -380,8 +380,20 @@ object VehicleWifiRules {
         Regex("(?i)^mp70[-_]?[0-9a-f]+$")
     )
 
-    /** Vehicle-grade router default SSID on its maker's MAC, no agency name (HIGH band). */
-    const val VEHICLE_ROUTER_SCORE = 70
+    /**
+     * Vehicle-grade router default SSID on its maker's MAC, no agency name (MEDIUM band).
+     *
+     * Detection-lowering change (HIGH 70 -> MEDIUM 55), confirmed by the owner on 2026-12-22.
+     * Justification: one day of driving passed 51 such routers (66 rows, both bands), none with an
+     * agency name: buses and commercial fleets carry the same models, and that many HIGH police
+     * alerts bury the real ones. What is lost: an unmarked police car whose router keeps its
+     * factory name is stored at MEDIUM when passed. An agency name is still HIGH, and so is a
+     * router that travels with the user ([VEHICLE_ROUTER_TRAVELLING_SCORE]).
+     */
+    const val VEHICLE_ROUTER_SCORE = 55
+
+    /** The same router seen travelling with the user (HIGH band: alerts). */
+    const val VEHICLE_ROUTER_TRAVELLING_SCORE = 75
 
     fun isVehicleGradeRouterSsid(ssid: String): Boolean =
         VEHICLE_GRADE_ROUTER_SSID_PATTERNS.any { it.matches(ssid) }
@@ -444,13 +456,15 @@ object VehicleWifiRules {
             // No agency name, but a vehicle-grade router on its maker's MAC is a vehicle. Who
             // operates it is not known, and the description says so.
             if (!isVehicleRouterOnVendorMac(ssid, bssid)) return null
+            val travelling = spreadMeters >= MOBILE_MIN_SPREAD_M
             return EmergencyVehicleVerdict(
                 corroborated = true,
-                threatScore = VEHICLE_ROUTER_SCORE,
-                factors = listOf(
+                threatScore = if (travelling) VEHICLE_ROUTER_TRAVELLING_SCORE else VEHICLE_ROUTER_SCORE,
+                factors = listOfNotNull(
                     "Factory SSID of a vehicle-grade fleet router",
                     "Fleet router vendor MAC (${DetectionPatterns.matchMacPrefix(bssid)?.manufacturer})",
-                    "Operator unknown: these routers are fitted to police, fire, EMS and transit vehicles"
+                    "Operator unknown: these routers are fitted to police, fire, EMS and transit vehicles",
+                    if (travelling) "Seen over ${spreadMeters.toInt()} m - travelling with you" else null
                 ),
                 agencyNamed = false
             )

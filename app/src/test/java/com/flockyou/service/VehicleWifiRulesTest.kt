@@ -180,12 +180,15 @@ class VehicleWifiRulesTest {
     }
 
     @Test
-    fun `vehicle grade router on its maker MAC is a vehicle in the HIGH band, operator unknown`() {
+    fun `vehicle grade router on its maker MAC is a vehicle at MEDIUM, HIGH when it travels with the user`() {
         for (ssid in listOf("IBR1100-1a2-5g", "IBR900-0f3", "IBR1700-abc", "R1900-12d-5g")) {
             val verdict = VehicleWifiRules.emergencyVehicleVerdict(ssid, cradlepointMac, spreadMeters = 0.0)!!
             assertTrue(ssid, verdict.corroborated)
             assertFalse(verdict.agencyNamed)
-            assertTrue(verdict.threatScore in 70..89)
+            assertTrue(verdict.threatScore in 50..69)
+            val travelling = VehicleWifiRules.emergencyVehicleVerdict(ssid, cradlepointMac, spreadMeters = 1500.0)!!
+            assertTrue(travelling.threatScore in 70..89)
+            assertTrue(travelling.factors.any { it.contains("travelling with you") })
             assertTrue(verdict.toPattern().description.contains("Fleet vehicle router"))
             assertNull("not also a surveillance van", VehicleWifiRules.surveillanceVanVerdict(ssid, cradlepointMac, 0.0))
         }
