@@ -136,10 +136,23 @@ object VehicleWifiRules {
     fun isFleetRouterDefaultSsid(ssid: String): Boolean =
         FLEET_ROUTER_DEFAULT_SSID_PATTERNS.any { it.matches(ssid) }
 
-    /** Factory SSID of Cradlepoint's fixed-site IBR200 / IBR600 line: model, three hex digits of the MAC, optional band. */
-    private val FIXED_SITE_ROUTER_SSID = Regex("(?i)^ibr[26]00[a-z]?-[0-9a-f]{3}(-5g)?$")
+    /**
+     * SSID starting with a Cradlepoint fixed-site model name: the IBR200 / IBR600 line, with the
+     * factory suffix or the owner's own, and the AER (branch office) line in its factory form.
+     *
+     * Detection-lowering change (HIGH -> LOW), justification: on 2026-12-21 four routers named
+     * "<IBR600C>-<site name> Secured" within ten minutes and three "AER1600-xxx" were each
+     * "Possible Surveillance Van, HIGH 85" after one or two sightings, because the rule knew the
+     * IBR600 factory suffix only and no AER model. The model is what makes them fixed-site, not
+     * the suffix. Movement with the user, recurrence or arriving and staying still raises them
+     * (surveillanceVanVerdict), and an agency name is still judged first (emergencyVehicleVerdict).
+     */
+    private val FIXED_SITE_ROUTER_SSIDS = listOf(
+        Regex("(?i)^ibr[26]00[a-z]?([-_ ].*)?$"),
+        Regex("(?i)^aer[0-9]{4}[a-z]?-[0-9a-f]{3}(-5g)?$")
+    )
 
-    fun isFixedSiteRouterSsid(ssid: String): Boolean = FIXED_SITE_ROUTER_SSID.matches(ssid)
+    fun isFixedSiteRouterSsid(ssid: String): Boolean = FIXED_SITE_ROUTER_SSIDS.any { it.matches(ssid) }
 
     fun isGenericVehicleSsid(ssid: String): Boolean =
         GENERIC_VEHICLE_SSID_PATTERNS.any { it.matches(ssid) }
@@ -367,8 +380,20 @@ object VehicleWifiRules {
         Regex("(?i)^mp70[-_]?[0-9a-f]+$")
     )
 
-    /** Vehicle-grade router default SSID on its maker's MAC, no agency name (HIGH band). */
-    const val VEHICLE_ROUTER_SCORE = 70
+    /**
+     * Vehicle-grade router default SSID on its maker's MAC, no agency name (MEDIUM band).
+     *
+     * Detection-lowering change (HIGH 70 -> MEDIUM 55), confirmed by the owner on 2026-12-22.
+     * Justification: one day of driving passed 51 such routers (66 rows, both bands), none with an
+     * agency name: buses and commercial fleets carry the same models, and that many HIGH police
+     * alerts bury the real ones. What is lost: an unmarked police car whose router keeps its
+     * factory name is stored at MEDIUM when passed. An agency name is still HIGH, and so is a
+     * router that travels with the user ([VEHICLE_ROUTER_TRAVELLING_SCORE]).
+     */
+    const val VEHICLE_ROUTER_SCORE = 55
+
+    /** The same router seen travelling with the user (HIGH band: alerts). */
+    const val VEHICLE_ROUTER_TRAVELLING_SCORE = 75
 
     fun isVehicleGradeRouterSsid(ssid: String): Boolean =
         VEHICLE_GRADE_ROUTER_SSID_PATTERNS.any { it.matches(ssid) }
@@ -431,13 +456,15 @@ object VehicleWifiRules {
             // No agency name, but a vehicle-grade router on its maker's MAC is a vehicle. Who
             // operates it is not known, and the description says so.
             if (!isVehicleRouterOnVendorMac(ssid, bssid)) return null
+            val travelling = spreadMeters >= MOBILE_MIN_SPREAD_M
             return EmergencyVehicleVerdict(
                 corroborated = true,
-                threatScore = VEHICLE_ROUTER_SCORE,
-                factors = listOf(
+                threatScore = if (travelling) VEHICLE_ROUTER_TRAVELLING_SCORE else VEHICLE_ROUTER_SCORE,
+                factors = listOfNotNull(
                     "Factory SSID of a vehicle-grade fleet router",
                     "Fleet router vendor MAC (${DetectionPatterns.matchMacPrefix(bssid)?.manufacturer})",
-                    "Operator unknown: these routers are fitted to police, fire, EMS and transit vehicles"
+                    "Operator unknown: these routers are fitted to police, fire, EMS and transit vehicles",
+                    if (travelling) "Seen over ${spreadMeters.toInt()} m - travelling with you" else null
                 ),
                 agencyNamed = false
             )

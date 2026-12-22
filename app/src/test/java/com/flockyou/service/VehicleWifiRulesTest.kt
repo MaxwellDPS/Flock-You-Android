@@ -180,12 +180,15 @@ class VehicleWifiRulesTest {
     }
 
     @Test
-    fun `vehicle grade router on its maker MAC is a vehicle in the HIGH band, operator unknown`() {
+    fun `vehicle grade router on its maker MAC is a vehicle at MEDIUM, HIGH when it travels with the user`() {
         for (ssid in listOf("IBR1100-1a2-5g", "IBR900-0f3", "IBR1700-abc", "R1900-12d-5g")) {
             val verdict = VehicleWifiRules.emergencyVehicleVerdict(ssid, cradlepointMac, spreadMeters = 0.0)!!
             assertTrue(ssid, verdict.corroborated)
             assertFalse(verdict.agencyNamed)
-            assertTrue(verdict.threatScore in 70..89)
+            assertTrue(verdict.threatScore in 50..69)
+            val travelling = VehicleWifiRules.emergencyVehicleVerdict(ssid, cradlepointMac, spreadMeters = 1500.0)!!
+            assertTrue(travelling.threatScore in 70..89)
+            assertTrue(travelling.factors.any { it.contains("travelling with you") })
             assertTrue(verdict.toPattern().description.contains("Fleet vehicle router"))
             assertNull("not also a surveillance van", VehicleWifiRules.surveillanceVanVerdict(ssid, cradlepointMac, 0.0))
         }
@@ -386,5 +389,24 @@ class VehicleWifiRulesTest {
         assertTrue(verdict.threatScore!! < 50)
         assertTrue(verdict.factors.any { it.contains("infotainment") })
         assertNull(VehicleWifiRules.infotainmentMaker(globalMac))
+    }
+
+    @Test
+    fun `fixed-site model with the owner's own suffix and AER branch routers are low until they move`() {
+        for (ssid in listOf("IBR600C-Site Secured", "IBR600", "IBR200_lobby", "AER1600-0ff", "AER2200-1a2-5g")) {
+            assertTrue(ssid, VehicleWifiRules.isFixedSiteRouterSsid(ssid))
+            val parked = VehicleWifiRules.surveillanceVanVerdict(ssid, cradlepointMac, spreadMeters = 0.0)!!
+            assertFalse(ssid, parked.corroborated)
+            val moving = VehicleWifiRules.surveillanceVanVerdict(ssid, cradlepointMac, spreadMeters = 1500.0)!!
+            assertTrue(ssid, moving.supportedBeyondName)
+        }
+        for (ssid in listOf("IBR900-0f3", "IBR1100-1a2", "IBR1700-abc", "R1900-12d", "IBR6000-abc")) {
+            assertFalse(ssid, VehicleWifiRules.isFixedSiteRouterSsid(ssid))
+        }
+    }
+
+    @Test
+    fun `an agency name on a fixed-site model is still an agency`() {
+        assertTrue(VehicleWifiRules.emergencyVehicleVerdict("IBR600-Police 12", cradlepointMac, 0.0)!!.corroborated)
     }
 }
