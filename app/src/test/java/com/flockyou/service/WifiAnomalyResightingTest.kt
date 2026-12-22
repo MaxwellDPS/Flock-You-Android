@@ -85,4 +85,18 @@ class WifiAnomalyResightingTest {
         assertEquals(32.70, merged.latitude!!, 0.0)
         assertEquals(-117.10, merged.longitude!!, 0.0)
     }
+
+    @Test
+    fun `a report below the stored level does not replace the reason for that level`() {
+        val stored = following(t0, locations = 16)
+        val weaker = following(t0 + 60_000L, locations = 3, score = 60).copy(threatLevel = ThreatLevel.MEDIUM)
+
+        val merged = WifiAnomalyResighting.merge(stored, weaker)
+
+        assertEquals(ThreatLevel.HIGH, merged.threatLevel)
+        assertEquals(stored.matchedPatterns, merged.matchedPatterns)
+        assertEquals("still a sighting", 2, merged.seenCount)
+        assertEquals("text where there was none", weaker.matchedPatterns,
+            WifiAnomalyResighting.merge(stored.copy(matchedPatterns = null), weaker).matchedPatterns)
+    }
 }

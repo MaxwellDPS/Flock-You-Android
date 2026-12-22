@@ -232,7 +232,23 @@ class DetectionRepository @Inject constructor(
             findByCompositeKey(detection)
         } else null
 
-        val existing = existingByMac ?: existingByDeviceKey ?: existingBySsid ?: existingByServiceUuid ?: existingByComposite
+        // The address has a row of its own, but the producer now links it to an earlier device:
+        // that device's row goes on and the second row is folded into it
+        val earlier = existingByMac?.let { twin ->
+            DetectionUpsertPolicy.deviceKeyIdentity(detection)?.takeIf { it != DetectionUpsertPolicy.deviceKeyIdentity(twin) }
+                ?.let { key ->
+                    DetectionUpsertPolicy.earlierRowOfSameDevice(
+                        detection, twin, detectionDao.getUpsertCandidatesByDeviceKey(key, testMode)
+                    )
+                }
+        }
+        if (existingByMac != null && earlier != null) {
+            detectionDao.addSeenCount(earlier.id, existingByMac.seenCount)
+            detectionDao.deleteDetection(existingByMac)
+        }
+        val continued = earlier?.let { it.copy(seenCount = it.seenCount + existingByMac.seenCount) }
+
+        val existing = continued ?: existingByMac ?: existingByDeviceKey ?: existingBySsid ?: existingByServiceUuid ?: existingByComposite
 
         if (existing == null) {
             val consistent = ThreatScoring.reconcile(DetectionUpsertPolicy.prepareNew(detection))
@@ -244,7 +260,7 @@ class DetectionRepository @Inject constructor(
         // a service UUID, the deviceKey or the composite key while the new sighting carries a
         // different (e.g. rotated) MAC, so updating by the new sighting's own MAC or
         // SSID could touch zero rows and silently drop the sighting.
-        val merge = DetectionUpsertPolicy.merge(existing, detection, matchedByDeviceKey = existing === existingByDeviceKey)
+        val merge = DetectionUpsertPolicy.merge(existing, detection, matchedByDeviceKey = existing === continued || existing === existingByDeviceKey)
         writeMerge(existing, detection, merge)
         val escalated = merge.escalated
         if (escalated != null) {

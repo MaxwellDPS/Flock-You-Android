@@ -290,15 +290,20 @@ class EphemeralDetectionRepository @Inject constructor(
                 deduplicator.findMatch(detection, candidates)
             } else null
 
-            val existing = existingByMac ?: existingByDeviceKey ?: existingBySsid ?: existingByServiceUuid ?: existingByComposite
+            // Second row of a device linked later: folded into the earlier one, as in the database
+            val earlier = existingByMac?.let { DetectionUpsertPolicy.earlierRowOfSameDevice(detection, it, candidatesList) }
+            val continued = earlier?.let { it.copy(seenCount = it.seenCount + existingByMac.seenCount) }
+
+            val existing = continued ?: existingByMac ?: existingByDeviceKey ?: existingBySsid ?: existingByServiceUuid ?: existingByComposite
 
             if (existing != null) {
                 // Raise the row if this sighting is more serious; never downgrade it. Same merge
                 // as the database (assessment time, FP reset, deviceKey identity).
-                val merge = DetectionUpsertPolicy.merge(existing, detection, matchedByDeviceKey = existing === existingByDeviceKey)
+                val merge = DetectionUpsertPolicy.merge(existing, detection, matchedByDeviceKey = existing === continued || existing === existingByDeviceKey)
                 val escalated = merge.escalated
                 val updated = merge.row.copy(matchedPatterns = com.flockyou.data.model.MatchedPatterns.normalise(merge.row.matchedPatterns))
                 val mutableList = currentList.toMutableList()
+                if (continued != null) mutableList.removeAll { it.id == existingByMac?.id }
                 val index = mutableList.indexOfFirst { it.id == existing.id }
                 if (index >= 0) {
                     mutableList[index] = updated
