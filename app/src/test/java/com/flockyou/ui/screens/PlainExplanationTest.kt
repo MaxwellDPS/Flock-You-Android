@@ -181,4 +181,17 @@ class PlainExplanationTest {
         assertTrue(fields.none { it.label == "Maker" })
         assertEquals("74 / 100", fields.single { it.label == "Threat score" }.value)
     }
+
+    @Test
+    fun `an unconfirmed cell event names no attacker and does not pass by`() {
+        fun e(level: ThreatLevel) = explain(
+            detection(
+                DeviceType.STINGRAY_IMSI, DetectionMethod.CELL_ENCRYPTION_DOWNGRADE, DetectionProtocol.CELLULAR, level, seen = 1
+            )
+        )
+        val medium = e(ThreatLevel.MEDIUM)
+        assertTrue(medium.pickedUp.none { it.label == "Type" })
+        assertTrue(medium.pointsAway.none { it.detail.contains("passing by") })
+        assertTrue(e(ThreatLevel.HIGH).pickedUp.any { it.label == "Type" })
+    }
 }

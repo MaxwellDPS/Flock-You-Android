@@ -14,6 +14,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
@@ -34,7 +35,6 @@ import com.flockyou.data.model.DeviceType
 import com.flockyou.data.model.SignalStrength
 import com.flockyou.data.model.ThreatLevel
 import com.flockyou.service.CellularMonitor
-import com.flockyou.ui.components.LIKELY_SAFE_FP_SCORE
 import com.flockyou.ui.components.LocalAdvancedMode
 import com.flockyou.ui.components.LocalPlaceBaseline
 import com.flockyou.ui.components.PlaceBaselineLine
@@ -53,28 +53,6 @@ import com.flockyou.ui.theme.FlockTheme
 import com.flockyou.ui.theme.FlockYouTheme
 import com.flockyou.ui.theme.tintedContainer
 import java.util.Calendar
-
-/** Confidence word of the header; see [detectionConfidenceWord]. */
-internal enum class ConfidenceWord(val label: String) { LOW("Low"), MEDIUM("Medium"), HIGH("High") }
-
-/**
- * How sure the app is that this is what it says, in one word.
- *
- * - The false-positive analysis wins when it says "likely safe" (fpScore at or above
- *   [LIKELY_SAFE_FP_SCORE]): LOW.
- * - Otherwise the confidence estimate of the score breakdown ([estimatedScoreConfidence], from
- *   persistence and measured signal): 0.8 and above HIGH, 0.6 and above MEDIUM, else LOW.
- */
-internal fun detectionConfidenceWord(detection: Detection): ConfidenceWord {
-    val fp = detection.fpScore
-    if (fp != null && fp >= LIKELY_SAFE_FP_SCORE) return ConfidenceWord.LOW
-    val estimate = estimatedScoreConfidence(detection)
-    return when {
-        estimate >= 0.8 -> ConfidenceWord.HIGH
-        estimate >= 0.6 -> ConfidenceWord.MEDIUM
-        else -> ConfidenceWord.LOW
-    }
-}
 
 /**
  * Severity plus device class, e.g. "High severity - cell interception device detected".
@@ -159,15 +137,14 @@ internal fun headerTimeLabel(epochMillis: Long, now: Long): String {
     return UiTimeFormat.format(epochMillis, if (sameDay) "HH:mm" else "d MMM HH:mm")
 }
 
-/** The chip row under the title: first / last seen, sighting count, confidence. */
+/** The chip row under the title: first / last seen and sighting count. */
 internal fun detectionHeaderChips(detection: Detection, now: Long): List<String> {
     val last = detection.lastSeenAt()
     val first = minOf(detection.timestamp, last)
     return listOf(
         "First ${headerTimeLabel(first, now)}",
         "Last ${headerTimeLabel(last, now)}",
-        "Seen ${detection.seenCount}×",
-        "${detectionConfidenceWord(detection).label} confidence"
+        "Seen ${detection.seenCount}×"
     )
 }
 
@@ -243,7 +220,7 @@ internal fun buildDetectionHeaderModel(
  * Hero header of the detection detail screen: what it is in everyday words, how serious, when it was
  * last seen and what it means, then the place baseline line and the user's note.
  * Advanced mode adds the stored score, the row title, device class, raw device type, identifier line,
- * what the detector measured, the time / count / confidence chips, the state words (ACTIVE,
+ * what the detector measured, the time and count chips, the state words (ACTIVE,
  * CONFIRMED) and every place baseline field.
  */
 @OptIn(ExperimentalLayoutApi::class)
@@ -280,16 +257,18 @@ internal fun DetectionDetailHeader(
             horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md),
             verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xs)
         ) {
-            ThreatBadge(detection.threatLevel)
+            ThreatBadge(detection.threatLevel, modifier = Modifier.align(Alignment.CenterVertically))
             Text(
                 text = plain.severityWord,
                 style = MaterialTheme.typography.titleSmall,
-                color = detection.threatLevel.toTextColor()
+                color = detection.threatLevel.toTextColor(),
+                modifier = Modifier.align(Alignment.CenterVertically)
             )
             Text(
                 text = "Last seen ${model.lastSeen}",
                 style = MaterialTheme.typography.bodyMedium,
-                color = variant
+                color = variant,
+                modifier = Modifier.align(Alignment.CenterVertically)
             )
         }
 

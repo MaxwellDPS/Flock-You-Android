@@ -24,6 +24,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
@@ -87,48 +89,62 @@ internal fun DetectionDetailBottomBar(
                 verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
             ) {
                 VerdictLine(verdict)
-                Row(horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)) {
-                    OutlinedButton(
-                        onClick = onMarkSafe,
+                val buttons: @Composable (Modifier) -> Unit = { size ->
+                    VerdictButton(
+                        label = MARK_SAFE_LABEL,
+                        state = markSafeStateDescription(verdict),
+                        icon = Icons.Default.CheckCircle,
                         enabled = verdict != UserVerdict.SAFE,
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = FlockTheme.sizes.touchTarget)
-                            .semantics {
-                                contentDescription = MARK_SAFE_LABEL
-                                stateDescription = markSafeStateDescription(verdict)
-                            }
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.CheckCircle,
-                            contentDescription = null,
-                            modifier = Modifier.size(FlockTheme.sizes.iconSm)
-                        )
-                        Spacer(modifier = Modifier.width(FlockTheme.spacing.sm))
-                        Text(MARK_SAFE_LABEL)
-                    }
-                    OutlinedButton(
-                        onClick = onMarkThreat,
+                        onClick = onMarkSafe,
+                        modifier = size
+                    )
+                    VerdictButton(
+                        label = MARK_THREAT_LABEL,
+                        state = markThreatStateDescription(verdict),
+                        icon = Icons.Default.Warning,
                         enabled = verdict != UserVerdict.THREAT,
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = FlockTheme.sizes.touchTarget)
-                            .semantics {
-                                contentDescription = MARK_THREAT_LABEL
-                                stateDescription = markThreatStateDescription(verdict)
-                            }
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Warning,
-                            contentDescription = null,
-                            modifier = Modifier.size(FlockTheme.sizes.iconSm)
-                        )
-                        Spacer(modifier = Modifier.width(FlockTheme.spacing.sm))
-                        Text(MARK_THREAT_LABEL)
+                        onClick = onMarkThreat,
+                        modifier = size
+                    )
+                }
+                // Side by side a large label would break inside the word
+                if (LocalDensity.current.fontScale >= STACK_BUTTONS_FONT_SCALE) {
+                    buttons(Modifier.fillMaxWidth())
+                } else {
+                    Row(horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)) {
+                        buttons(Modifier.weight(1f))
                     }
                 }
             }
         }
+    }
+}
+
+/** Text size from which the two verdict buttons are stacked. */
+private const val STACK_BUTTONS_FONT_SCALE = 1.3f
+
+@Composable
+private fun VerdictButton(
+    label: String,
+    state: String,
+    icon: ImageVector,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    OutlinedButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier
+            .heightIn(min = FlockTheme.sizes.touchTarget)
+            .semantics {
+                contentDescription = label
+                stateDescription = state
+            }
+    ) {
+        Icon(imageVector = icon, contentDescription = null, modifier = Modifier.size(FlockTheme.sizes.iconSm))
+        Spacer(modifier = Modifier.width(FlockTheme.spacing.sm))
+        Text(label)
     }
 }
 

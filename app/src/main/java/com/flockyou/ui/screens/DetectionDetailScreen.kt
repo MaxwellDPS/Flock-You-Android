@@ -399,7 +399,8 @@ private fun DetectionDetailBody(
             detailItem("remote_id") { DetectionRemoteIdSection(remoteId) }
         }
         if (model.isAircraft) detailItem("aircraft") { DetectionAircraftSection(detection) }
-        if (model.hasUwb) detailItem("uwb") { DetectionUwbNote(detection.deviceType) }
+        // Hardware background, not something to act on: simple mode has it in the expander below
+        if (advanced && model.hasUwb) detailItem("uwb") { DetectionUwbNote(detection.deviceType) }
         if (model.reliabilityNote != null) detailItem("reliability") { DetectionReliabilityNote(model.reliabilityNote) }
         // active-confirm wiring: WiFi presence check. Draws nothing unless this is a WiFi
         // detection and the scanning service reports the active-probe gate could open.
@@ -476,6 +477,7 @@ private fun LocationTimelineRawSection(
             // Every field the old sheet listed under "Detection Details" (identity, method, source, ...)
             DetectionDetailsSection(detection = detection, ouiVendor = ouiVendor)
             DetectionAboutDeviceSection(model.description)
+            if (!advanced && model.hasUwb) DetectionUwbNote(detection.deviceType)
             if (model.recommendations.isNotEmpty()) MoreAdviceSection(model.recommendations)
             if (model.capabilities.isNotEmpty()) DetectionCapabilitiesSection(model.capabilities)
             if (model.privacyConcerns.isNotEmpty()) DetectionPrivacyConcernsSection(model.privacyConcerns)

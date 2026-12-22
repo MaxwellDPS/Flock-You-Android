@@ -719,18 +719,18 @@ h1, h2, h3, p { margin: 0; }
       </div>
     </div></div>
   </div>
-  <div class="actionbar"><span class="btn safe"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 1 3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4z"/></svg>Safe</span><span class="btn threat"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z"/></svg>Threat</span></div>
+  <div class="actionbar"><span class="btn safe"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 1 3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4z"/></svg>It's fine</span><span class="btn threat"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z"/></svg>Concerning</span></div>
 </div>
 <h3 class="ds-sub">Reading order</h3>
 <table class="tok compact"><tbody>
-  <tr><td>1</td><td>Header (<code>DetectionDetailHeader</code>): level badge, score / 100, plain title and explanation, first / last / seen / confidence chips</td></tr>
-  <tr><td>2</td><td>Why it was flagged (<code>DetectionFlagReasons</code>): each reason with its estimated points and a bar in the level accent</td></tr>
-  <tr><td>3</td><td>What you can do: the device type's recommendations, numbered, always visible</td></tr>
-  <tr><td>4</td><td>Evidence (<code>DetectionEvidence</code>): protocol facts as <code>KeyValueRow</code>s</td></tr>
-  <tr><td>5</td><td>Analysis and tips, Remote ID, UWB note, reliability note, Locate</td></tr>
+  <tr><td>1</td><td>Header (<code>DetectionDetailHeader</code>): plain title, level badge with the severity word, last seen, meaning; advanced adds score, type, identifier and chips</td></tr>
+  <tr><td>2</td><td>Key facts and "What to do" (<code>DetectionPlainSections</code>): steps from <code>ThreatAdvice.plainSteps</code>, numbered, with their buttons</td></tr>
+  <tr><td>3</td><td>"Why we think so": certainty in words and four bars, then what points to it and away from it</td></tr>
+  <tr><td>4</td><td>Map or places, then "What your phone picked up": the few identifying values</td></tr>
+  <tr><td>5</td><td>AI analysis, Remote ID, reliability note; advanced adds why it was flagged, evidence, rule-based insight and the UWB note</td></tr>
   <tr><td>6</td><td>Location, timeline and raw data: collapsed by default in both modes</td></tr>
   <tr><td>7</td><td>Technical details (advanced): every <code>Detection</code> column incl. nulls, raw hex, heuristics, score breakdown, enriched data with every key, all related detections; ends in <code>RawFieldsSection</code></td></tr>
-  <tr><td>Bar</td><td>sticky Safe / Threat (<code>DetectionDetailBottomBar</code>), shows the current verdict and stays on screen; note, delete, share, export, own device and AI analysis in the overflow</td></tr>
+  <tr><td>Bar</td><td>sticky "It's fine" / "Concerning", both outlined (<code>DetectionDetailBottomBar</code>), shows the current verdict and stays on screen; note, delete, share, export, own device and AI analysis in the overflow</td></tr>
 </tbody></table>
 <h3 class="ds-sub">Rules</h3>
 <table class="tok compact"><tbody>
@@ -782,18 +782,18 @@ h1, h2, h3, p { margin: 0; }
       </div>
     </div></div>
   </div>
-  <div class="actionbar"><span class="btn safe"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 1 3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4z"/></svg>Safe</span><span class="btn threat"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z"/></svg>Threat</span></div>
+  <div class="actionbar"><span class="btn safe"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 1 3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4z"/></svg>It's fine</span><span class="btn threat"><svg class="ic" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z"/></svg>Concerning</span></div>
 </div>
 <h3 class="ds-sub">Reading order</h3>
 <table class="tok compact"><tbody>
-  <tr><td>1</td><td>Header (<code>DetectionDetailHeader</code>): level badge, score / 100, plain title and explanation, first / last / seen / confidence chips</td></tr>
-  <tr><td>2</td><td>Why it was flagged (<code>DetectionFlagReasons</code>): each reason with its estimated points and a bar in the level accent</td></tr>
-  <tr><td>3</td><td>What you can do: the device type's recommendations, numbered, always visible</td></tr>
-  <tr><td>4</td><td>Evidence (<code>DetectionEvidence</code>): protocol facts as <code>KeyValueRow</code>s</td></tr>
-  <tr><td>5</td><td>Analysis and tips, Remote ID, UWB note, reliability note, Locate</td></tr>
+  <tr><td>1</td><td>Header (<code>DetectionDetailHeader</code>): plain title, level badge with the severity word, last seen, meaning; advanced adds score, type, identifier and chips</td></tr>
+  <tr><td>2</td><td>Key facts and "What to do" (<code>DetectionPlainSections</code>): steps from <code>ThreatAdvice.plainSteps</code>, numbered, with their buttons</td></tr>
+  <tr><td>3</td><td>"Why we think so": certainty in words and four bars, then what points to it and away from it</td></tr>
+  <tr><td>4</td><td>Map or places, then "What your phone picked up": the few identifying values</td></tr>
+  <tr><td>5</td><td>AI analysis, Remote ID, reliability note; advanced adds why it was flagged, evidence, rule-based insight and the UWB note</td></tr>
   <tr><td>6</td><td>Location, timeline and raw data: collapsed by default in both modes</td></tr>
   <tr><td>7</td><td>Technical details (advanced): every <code>Detection</code> column incl. nulls, raw hex, heuristics, score breakdown, enriched data with every key, all related detections; ends in <code>RawFieldsSection</code></td></tr>
-  <tr><td>Bar</td><td>sticky Safe / Threat (<code>DetectionDetailBottomBar</code>), shows the current verdict and stays on screen; note, delete, share, export, own device and AI analysis in the overflow</td></tr>
+  <tr><td>Bar</td><td>sticky "It's fine" / "Concerning", both outlined (<code>DetectionDetailBottomBar</code>), shows the current verdict and stays on screen; note, delete, share, export, own device and AI analysis in the overflow</td></tr>
 </tbody></table>
 <h3 class="ds-sub">Rules</h3>
 <table class="tok compact"><tbody>

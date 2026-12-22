@@ -228,9 +228,15 @@ with the map layer (step 3 under "Changing something").
 `pattern-settings-category.html` the retired tabbed Detection settings screen; they are kept only for reference (marked
 superseded).
 
+**Plain words come first on the detail.** Title, meaning, steps and severity word come from `PlainWords` and
+`ThreatAdvice.plainSteps`, never from enum display names. The severity word always stands beside the `ThreatBadge`, never
+instead of it: CRITICAL "Very serious", HIGH "Serious", MEDIUM "Worth checking", LOW "Probably nothing", INFO "For
+information". The two verdict buttons are both outlined: neither answer is recommended, and green reads as "safe". From
+font scale 1.3 they are stacked.
+
 **The detail opens on the first tap**, in simple and advanced mode, from every list (Detections, Home "Needs attention",
 related detections, map sheet) and from notifications. No row expands in place first, and swipes are shortcuts, never the
-only path to an action (Safe / Threat are also on the detail's bottom bar).
+only path to an action ("It's fine" / "Concerning" are also on the detail's bottom bar).
 
 ### Sensor screens
 
@@ -420,7 +426,7 @@ spoken text they build is unit-tested (`AccessibilityTextTest`, `CoreComponentSe
   identifiers it shows.
 - **Swipe is never the only path**: swipe actions are also TalkBack custom actions
   (`Modifier.swipeActionsSemantics(listOf("Mark reviewed" to ..., "Mark false positive" to ...))`) on the focused
-  row node; the row also opens the detail on a tap, where the Safe / Threat bar gives the verdict as buttons.
+  row node; the row also opens the detail on a tap, where the "It's fine" / "Concerning" bar gives the verdict as buttons.
 - **Live regions** for things that change by themselves and matter (an error appearing, an alert banner, scan
   state).
 - Type is sp and follows the system font scale; titles wrap or ellipsize, they do not push other content off.

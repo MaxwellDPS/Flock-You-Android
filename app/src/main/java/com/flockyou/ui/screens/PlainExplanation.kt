@@ -335,7 +335,14 @@ private fun reasonsAgainst(detection: Detection, enriched: EnrichedDetectorData?
         }
         else -> Unit
     }
-    if (!moving && detection.seenCount <= 1) add(PlainReason("Seen only once", "It may just be passing by"))
+    if (!moving && detection.seenCount <= 1) {
+        // Only a device can pass by; a network or GPS reading just happened once
+        val isDevice = detection.protocol == DetectionProtocol.BLUETOOTH_LE || detection.protocol == DetectionProtocol.WIFI
+        add(
+            if (isDevice) PlainReason("Seen only once", "It may just be passing by")
+            else PlainReason("Happened only once", "A single reading can be a glitch")
+        )
+    }
     if (ThreatAdvice.categoryOf(detection.deviceType) == ThreatAdvice.Category.RECORDING && !moving) {
         add(PlainReason("Recording not confirmed", "Your phone can't see if it is switched on"))
     }
@@ -345,12 +352,17 @@ private fun reasonsAgainst(detection: Detection, enriched: EnrichedDetectorData?
 
 private fun String?.known(): String? = this?.trim()?.takeUnless { it.isEmpty() || CopyText.isPlaceholder(it) }
 
+private val attackerTypes = setOf(DeviceType.STINGRAY_IMSI, DeviceType.GNSS_SPOOFER, DeviceType.GNSS_JAMMER)
+
 /** The few identifying values worth showing without opening Technical details. */
 private fun pickedUpFacts(detection: Detection, ouiVendor: String?): List<DetectionField> = buildList {
     val wifi = detection.protocol == DetectionProtocol.WIFI
     detection.ssid.known()?.let { add(DetectionField(if (wifi) "Wi-Fi name" else "Network", it, monospace = true)) }
     detection.deviceName.known()?.takeIf { it != detection.ssid }?.let { add(DetectionField("Name", it, monospace = true)) }
-    add(DetectionField("Type", detection.deviceType.displayName, monospace = false))
+    // Below HIGH these type names would claim an attacker that the title says is not confirmed
+    val unconfirmedAttacker = detection.deviceType in attackerTypes &&
+        detection.threatLevel.severity < ThreatLevel.HIGH.severity
+    if (!unconfirmedAttacker) add(DetectionField("Type", detection.deviceType.displayName, monospace = false))
     // The cellular handler stores "Cell: 48211" in the maker column
     val maker = detection.manufacturer.known()
     if (maker != null && maker.startsWith("Cell:")) {
