@@ -203,6 +203,22 @@ internal fun DetectionFollowingTrackSection(
     }
 }
 
+/** "Where": the map of one detection, visible without opening anything. Nothing without a position or a map. */
+@Composable
+internal fun DetectionWhereSection(detection: Detection, modifier: Modifier = Modifier) {
+    val lat = detection.latitude ?: return
+    val lon = detection.longitude ?: return
+    if (!OemFeatureFlags.MAP_ENABLED) return
+    PlainCard(title = "Where", modifier = modifier) {
+        DetectionMiniMap(detection = detection, lat = lat, lon = lon, track = emptyList())
+        Text(
+            text = "Where you were when your phone last picked it up.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
 /** Spoken name of the detail mini map: "Map of where Body camera was detected, High threat". */
 internal fun detailMapContentDescription(detection: Detection): String =
     "Map of where ${detection.deviceType.displayName} was detected, ${mapMarkerThreatText(detection.threatLevel)}"

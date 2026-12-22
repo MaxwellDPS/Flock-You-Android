@@ -6,13 +6,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.material.icons.Icons
@@ -37,7 +34,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
@@ -47,10 +43,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import com.flockyou.data.AiAnalysisResult
 import com.flockyou.data.AiModelStatus
@@ -100,15 +94,18 @@ internal class DetectionDetailActions(
     val onAnalyze: (() -> Unit)? = null,
     val onPrioritize: (() -> Unit)? = null,
     /** Opens the map's live drone layer; non-null only for Remote ID drones when the map is built in. */
-    val onOpenDroneMap: (() -> Unit)? = null
+    val onOpenDroneMap: (() -> Unit)? = null,
+    /** Opens the phone's mobile network settings; offered for cell detections. */
+    val onOpenNetworkSettings: (() -> Unit)? = null
 )
 
 /**
  * Full-screen detection detail (design: docs/ui-rework/designs/Detail.dc.html). Stateless: the route
  * ([DetectionDetailRoute]) resolves the state and owns dialogs, intents and snackbars.
  *
- * Order: hero, "Why it was flagged", "What you can do", "Evidence", analysis and tips, Remote ID / UWB /
- * reliability / Locate, the "Location, timeline and raw data" expander (collapsed in simple mode, expanded in
+ * Order: what it is (hero, key facts), "What to do", "Why we think so", where, "What your phone picked up", AI
+ * analysis, Remote ID / UWB / reliability; in advanced mode also "Why it was flagged" (score factors), "Evidence"
+ * and the rule-based insight. Then the "Location, timeline and raw data" expander (collapsed in simple mode, expanded in
  * advanced), then "Technical details" (raw columns + hex + every Detection field, heuristics and score
  * breakdown, enriched data with every key). Every section of the old detail sheet is present.
  *
@@ -134,7 +131,7 @@ internal fun DetectionDetailScreen(
         modifier = modifier,
         topBar = {
             FlockTopBar(
-                title = "${detection.protocol.displayName} detection",
+                title = if (LocalAdvancedMode.current) "${detection.protocol.displayName} detection" else "Detection",
                 onBack = actions.onBack,
                 hue = detection.protocol.toColor(),
                 actions = {
@@ -248,6 +245,7 @@ internal const val MORE_OPTIONS_LABEL = "More options"
 /** Precomputed, composition-free inputs of the body (Gson parse, pattern lookups, date formatting). */
 @Immutable
 private class DetailBodyModel(
+    val plain: PlainExplanation,
     val flagReasons: List<FlagReason>,
     val recommendations: List<String>,
     val evidence: List<com.flockyou.ui.components.DetectionField>,
@@ -272,10 +270,12 @@ private class DetailBodyModel(
 private fun buildDetailBodyModel(
     detection: Detection,
     state: DetectionDetailUiState,
-    privilegeMode: PrivilegeMode?
+    privilegeMode: PrivilegeMode?,
+    ouiVendor: String?
 ): DetailBodyModel {
     val info = DetectionPatterns.getDeviceTypeInfo(detection.deviceType)
     return DetailBodyModel(
+        plain = buildPlainExplanation(detection, state.enrichedData, ouiVendor, System.currentTimeMillis()),
         flagReasons = detectionFlagReasons(detection, state.enrichedData),
         recommendations = detectionRecommendations(detection),
         evidence = detectionEvidenceFacts(detection, state.enrichedData),
@@ -325,8 +325,8 @@ private fun DetectionDetailBody(
     contentPadding: PaddingValues
 ) {
     val advanced = LocalAdvancedMode.current
-    val model = remember(detection, state.enrichedData, state.sightings, state.sightingsLoaded, privilegeMode) {
-        buildDetailBodyModel(detection, state, privilegeMode)
+    val model = remember(detection, state.enrichedData, state.sightings, state.sightingsLoaded, privilegeMode, ouiVendor) {
+        buildDetailBodyModel(detection, state, privilegeMode, ouiVendor)
     }
     val hPad = FlockTheme.spacing.lg
 
@@ -339,14 +339,13 @@ private fun DetectionDetailBody(
             end = hPad
         )
     ) {
-        detailItem("header") { DetectionDetailHeader(detection = detection, enrichedData = state.enrichedData) }
-
-        if (model.flagReasons.isNotEmpty()) {
-            detailItem("why") {
-                DetectionFlagReasonsSection(reasons = model.flagReasons, threatLevel = detection.threatLevel)
-            }
+        detailItem("header") {
+            DetectionDetailHeader(detection = detection, enrichedData = state.enrichedData, plain = model.plain)
         }
-        // Following detections: the places and times are the evidence, so they come first
+        detailItem("stats") { PlainStatsSection(model.plain.stats) }
+        detailItem("what") { PlainStepsSection(model.plain.steps, stepActions(detection, state, actions)) }
+        detailItem("plain_why") { PlainWhySection(model.plain, detection.threatLevel) }
+        // Following detections: the places and times are the evidence, so they show the track
         if (showsFollowingTrack(detection)) {
             detailItem("following_track") {
                 DetectionFollowingTrackSection(
@@ -356,11 +355,20 @@ private fun DetectionDetailBody(
                     sightingNote = model.sightingNote
                 )
             }
+        } else if (detection.latitude != null && detection.longitude != null &&
+            com.flockyou.config.OemFeatureFlags.MAP_ENABLED
+        ) {
+            detailItem("where") { DetectionWhereSection(detection) }
         }
-        if (model.recommendations.isNotEmpty()) {
-            detailItem("what") { WhatYouCanDoSection(model.recommendations) }
+        detailItem("picked_up") { PlainPickedUpSection(model.plain.pickedUp) }
+
+        // The detector's own wording, score factors and protocol values
+        if (advanced && model.flagReasons.isNotEmpty()) {
+            detailItem("why") {
+                DetectionFlagReasonsSection(reasons = model.flagReasons, threatLevel = detection.threatLevel)
+            }
         }
-        if (model.evidence.isNotEmpty()) {
+        if (advanced && model.evidence.isNotEmpty()) {
             detailItem("evidence") { DetectionEvidenceSection(model.evidence) }
         }
 
@@ -379,7 +387,7 @@ private fun DetectionDetailBody(
                 )
             }
         }
-        detailItem("insight") { DetectionInsightSection(detection) }
+        if (advanced) detailItem("insight") { DetectionInsightSection(detection) }
 
         model.remoteId?.let { remoteId ->
             // Flight track and pattern (approach / circling / following) with the way to the live map
@@ -393,7 +401,6 @@ private fun DetectionDetailBody(
         if (model.isAircraft) detailItem("aircraft") { DetectionAircraftSection(detection) }
         if (model.hasUwb) detailItem("uwb") { DetectionUwbNote(detection.deviceType) }
         if (model.reliabilityNote != null) detailItem("reliability") { DetectionReliabilityNote(model.reliabilityNote) }
-        actions.onLocate?.let { locate -> detailItem("locate") { DetectionLocateButton(onLocate = locate) } }
         // active-confirm wiring: WiFi presence check. Draws nothing unless this is a WiFi
         // detection and the scanning service reports the active-probe gate could open.
         if (detection.protocol == com.flockyou.data.model.DetectionProtocol.WIFI &&
@@ -469,6 +476,7 @@ private fun LocationTimelineRawSection(
             // Every field the old sheet listed under "Detection Details" (identity, method, source, ...)
             DetectionDetailsSection(detection = detection, ouiVendor = ouiVendor)
             DetectionAboutDeviceSection(model.description)
+            if (model.recommendations.isNotEmpty()) MoreAdviceSection(model.recommendations)
             if (model.capabilities.isNotEmpty()) DetectionCapabilitiesSection(model.capabilities)
             if (model.privacyConcerns.isNotEmpty()) DetectionPrivacyConcernsSection(model.privacyConcerns)
             // Simple mode caps the list with an in-place "See all"; advanced mode lists every related detection
@@ -480,41 +488,34 @@ private fun LocationTimelineRawSection(
     }
 }
 
-/** "What you can do": the device type's recommendations as a numbered list, always visible. */
+/** Buttons of the "What to do" card: only those that help with the steps of this kind of detection. */
+internal fun stepActions(
+    detection: Detection,
+    state: DetectionDetailUiState,
+    actions: DetectionDetailActions
+): List<StepAction> = buildList {
+    actions.onLocate?.let { add(StepAction("Find it", primary = true, onClick = it)) }
+    val mayBeOwn = com.flockyou.ai.PlainWords.isMovingWithYou(detection.detectionMethod) ||
+        com.flockyou.ai.ThreatAdvice.categoryOf(detection.deviceType) == com.flockyou.ai.ThreatAdvice.Category.TRACKER
+    if (mayBeOwn) {
+        actions.onToggleOwnDevice?.let { add(StepAction(if (state.isOwnDevice) "Not mine" else "This is mine", onClick = it)) }
+    }
+    if (detection.protocol == DetectionProtocol.CELLULAR) {
+        actions.onOpenNetworkSettings?.let { add(StepAction("Open network settings", onClick = it)) }
+    }
+}
+
+/** The device profile's own, longer advice. The steps to take first are in the "What to do" card. */
 @Composable
-private fun WhatYouCanDoSection(recommendations: List<String>) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = FlockTheme.shapes.md,
-        color = MaterialTheme.colorScheme.surface
-    ) {
-        Column(
-            modifier = Modifier.padding(FlockTheme.spacing.lg),
-            verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
-        ) {
-            Text(
-                text = "What you can do",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.semantics { heading() }
-            )
-            recommendations.forEachIndexed { index, text ->
-                // Number and text read as one item
-                Row(modifier = Modifier.semantics(mergeDescendants = true) {}) {
-                    Text(
-                        text = "${index + 1}.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    Spacer(modifier = Modifier.width(FlockTheme.spacing.sm))
-                    Text(
-                        text = text,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
+private fun MoreAdviceSection(recommendations: List<String>) {
+    PlainCard(title = "More advice for this kind of device") {
+        Column(verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)) {
+            recommendations.forEach { text ->
+                Text(
+                    text = text,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
             }
         }
     }

@@ -61,7 +61,7 @@ Total: 117 tests in 8 classes.
   loading, no-detections and filtered-empty states ("Clear Filters"), swipe actions through their
   accessibility actions (`Mark reviewed`, `Mark false positive`).
 - Detection detail: top bar title / Back / Share, More actions (Delete, Export JSON, advanced-only
-  "Analyze with AI" and "Prioritize enrichment"), Safe / Threat bottom bar and its disabled state,
+  "Analyze with AI" and "Prioritize enrichment"), "It's fine" / "Concerning" bottom bar and its disabled state,
   detections with null fields.
 - Nearby: Bluetooth default segment, segment switching, an advanced segment falls back to Bluetooth
   when advanced mode is switched off, Hold list freeze, clear confirmation dialog, row expansion,

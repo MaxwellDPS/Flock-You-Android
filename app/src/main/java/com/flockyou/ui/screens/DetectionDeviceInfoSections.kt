@@ -12,9 +12,7 @@ import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.material.icons.filled.List
-import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.PrivacyTip
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -263,17 +261,6 @@ internal fun DetectionRemoteIdSection(snapshot: RemoteIdSnapshot, modifier: Modi
 }
 
 // ==================== Locate ====================
-
-/** "Locate this tracker" button; [onLocate] is non-null only for locatable BLE trackers. */
-@Composable
-internal fun DetectionLocateButton(onLocate: () -> Unit, modifier: Modifier = Modifier) {
-    // Heading too, so the Locate entry is reachable with heading navigation
-    Button(onClick = onLocate, modifier = modifier.fillMaxWidth().semantics { heading() }) {
-        Icon(Icons.Default.MyLocation, contentDescription = null, modifier = Modifier.size(FlockTheme.sizes.iconSm))
-        Spacer(modifier = Modifier.width(FlockTheme.spacing.sm))
-        Text("Locate this tracker")
-    }
-}
 
 // ==================== Detection details ====================
 

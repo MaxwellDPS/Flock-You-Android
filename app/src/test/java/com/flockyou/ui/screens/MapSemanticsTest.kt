@@ -129,13 +129,13 @@ class MapSemanticsTest {
     }
 
     @Test
-    fun `safe and threat buttons speak their state`() {
-        assertEquals("Mark as safe", MARK_SAFE_LABEL)
-        assertEquals("Mark as threat", MARK_THREAT_LABEL)
-        assertEquals("Marked safe", markSafeStateDescription(UserVerdict.SAFE))
-        assertEquals("Not marked safe", markSafeStateDescription(UserVerdict.THREAT))
-        assertEquals("Marked as threat", markThreatStateDescription(UserVerdict.THREAT))
-        assertEquals("Not marked as threat", markThreatStateDescription(UserVerdict.NONE))
+    fun `fine and concerning buttons speak their state`() {
+        assertEquals("It's fine", MARK_SAFE_LABEL)
+        assertEquals("Concerning", MARK_THREAT_LABEL)
+        assertEquals("Marked as fine", markSafeStateDescription(UserVerdict.SAFE))
+        assertEquals("Not marked as fine", markSafeStateDescription(UserVerdict.THREAT))
+        assertEquals("Marked as concerning", markThreatStateDescription(UserVerdict.THREAT))
+        assertEquals("Not marked as concerning", markThreatStateDescription(UserVerdict.NONE))
     }
 
     @Test

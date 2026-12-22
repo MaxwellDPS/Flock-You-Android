@@ -7,6 +7,7 @@ import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.ui.graphics.vector.ImageVector
+import com.flockyou.ai.ThreatAdvice
 import com.flockyou.data.model.Detection
 import com.flockyou.data.model.DetectionMethod
 import com.flockyou.data.model.DetectionProtocol
@@ -84,12 +85,8 @@ fun generateDetectionInsight(detection: Detection): DetectionInsight {
         severity == ThreatLevel.CRITICAL.severity -> DetectionInsight(
             headline = "Active Surveillance",
             summary = getCriticalSummary(detection),
-            actions = listOf(
-                "Leave the area if possible",
-                "Disable WiFi/Bluetooth temporarily",
-                "Note location and time for records",
-                "Consider if this is expected (police station, courthouse)"
-            ),
+            // One source of advice: "leave the area" is wrong for a tracker that travels with the user
+            actions = ThreatAdvice.plainSteps(detection.deviceType, detection.detectionMethod, detection.threatLevel),
             technicalDetails = "Threat: ${detection.threatScore}/100 • Signal: ${detection.signalReading().label}",
             tone = InsightTone.CRITICAL,
             fpReason = detection.fpReason

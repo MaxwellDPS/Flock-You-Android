@@ -4,6 +4,7 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.provider.Settings
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -70,7 +71,7 @@ import kotlinx.coroutines.launch
  * "no longer available", owns the note and delete dialogs, the share / export / navigate intents and the
  * snackbars, and wires every action through [MainViewModel] as the old detail sheet host did.
  *
- * Safe / Threat stay on the screen and show the new state; Delete returns with [onNavigateBack].
+ * The verdict buttons stay on the screen and show the new state; Delete returns with [onNavigateBack].
  */
 @Composable
 fun DetectionDetailRoute(
@@ -217,11 +218,11 @@ private fun DetectionDetailFound(
         onDelete = { showDeleteDialog = true },
         onMarkSafe = {
             viewModel.markAsFalsePositive(detection)
-            showMessage("Marked safe")
+            showMessage("Marked as fine")
         },
         onMarkThreat = {
             viewModel.markAsConfirmedThreat(detection)
-            showMessage("Marked as a confirmed threat")
+            showMessage("Marked as concerning")
         },
         onOpenRelated = { related -> onOpenDetection(related.id) },
         onNavigate = if (hasPosition) ({ openInMaps(context, detection) }) else null,
@@ -231,6 +232,7 @@ private fun DetectionDetailFound(
         onOpenDroneMap = if (com.flockyou.config.OemFeatureFlags.MAP_ENABLED &&
             com.flockyou.detection.remoteid.DroneFlightPattern.isRemoteIdMethod(detection.detectionMethod)
         ) ({ onNavigate(Route.Map) }) else null,
+        onOpenNetworkSettings = { openNetworkSettings(context) },
         onPrioritize = {
             showMessage(prioritizeResultMessage(viewModel.prioritizeEnrichment(detection)))
         }
@@ -403,6 +405,20 @@ private fun startChooser(context: Context, intent: Intent, title: String) {
         context.startActivity(Intent.createChooser(intent, title))
     } catch (_: ActivityNotFoundException) {
         // No app can receive it; nothing to do
+    }
+}
+
+/** Mobile network settings, or the general wireless page on phones that do not have that screen. */
+private fun openNetworkSettings(context: Context) {
+    for (action in listOf(Settings.ACTION_NETWORK_OPERATOR_SETTINGS, Settings.ACTION_WIRELESS_SETTINGS)) {
+        try {
+            context.startActivity(Intent(action))
+            return
+        } catch (_: ActivityNotFoundException) {
+            // Try the next page
+        } catch (_: SecurityException) {
+            // Some phones do not let apps open this page
+        }
     }
 }
 
