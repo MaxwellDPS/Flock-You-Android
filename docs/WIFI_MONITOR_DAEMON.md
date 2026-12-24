@@ -54,6 +54,8 @@ only; a channel with nothing on the air is not `unsupported`, the session stays 
 `internal` (for example the WiFi framework could not be switched off). The app treats
 `unsupported` and `version` as permanent, `busy` as "ask again in a minute" and the rest as
 faults to retry with backoff.
+The ChaOS daemon answers `internal` when monitor mode fails to start for the first time (it may
+be a passing fault) and `unsupported` from the second failure in a row until the next boot.
 
 ## Start
 
@@ -124,8 +126,10 @@ WiFi scanning on in the app (`WifiMonitorAutoPolicy`, `service/WifiMonitorAutoMo
   session end are not taken as the user's; the daemon may toggle WiFi again at 15 s and
   once more after that when the interface does not come up).
 - **Leave**: the user switches WiFi on (`WIFI_STATE_CHANGED` to enabling / enabled while
-  streaming), or presses "Use WiFi" on the notification. The app sends `STOP wifi=on` and
-  closes. It never toggles WiFi itself.
+  streaming), or presses "Use WiFi" on the notification. The app sends `STOP wifi=on`, also
+  while `START` is still being answered, and keeps the connection open until the daemon
+  closes it (at most 40 s). A daemon must still read what is left in the socket before it
+  treats a hang-up as a plain stop. The app never toggles WiFi itself.
 - **After leaving** capture is not entered again while WiFi stays on. It is armed again
   when WiFi connects and later disconnects, or when the user switches WiFi off (30 s wait
   again). Turning the switch off closes the socket (plain stop).

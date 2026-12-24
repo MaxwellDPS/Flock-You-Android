@@ -162,10 +162,12 @@ internal object WifiMonitorAuto {
  * is a broadcast receiver or `onStartCommand`, and this writes to a socket.
  */
 internal fun ScanningService.leaveWifiMonitorForWifi() {
+    // Capture is no longer wanted from here on, so the scan loop may stop it before the
+    // coroutine below runs: that stop must carry the user's wish too
+    WifiMonitorGate.leavingForWifi = true
     serviceScope.launch(Dispatchers.IO) {
         try {
             synchronized(WifiMonitorGate) {
-                wifiMonitorScanner?.stop(turnWifiOn = true)
                 stopWifiMonitorCapture()
             }
         } catch (e: Exception) {

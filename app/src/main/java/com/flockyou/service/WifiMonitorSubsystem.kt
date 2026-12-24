@@ -53,6 +53,9 @@ internal object WifiMonitorGate {
      */
     @Volatile var heldForActionUntilMs: Long = 0L
 
+    /** The user asked for WiFi: the next stop sends `STOP wifi=on`. Cleared by that stop. */
+    @Volatile var leavingForWifi: Boolean = false
+
     const val ACTION_HOLD_MAX_MS = 30_000L
 
     fun isHeldForAction(nowMs: Long = System.currentTimeMillis()): Boolean =
@@ -157,7 +160,8 @@ internal fun ScanningService.stopWifiMonitorCapture(): Unit = synchronized(WifiM
     wifiMonitorJob?.cancel()
     wifiMonitorJob = null
     val hadScanner = wifiMonitorScanner != null
-    wifiMonitorScanner?.stop()
+    wifiMonitorScanner?.stop(turnWifiOn = WifiMonitorGate.leavingForWifi)
+    WifiMonitorGate.leavingForWifi = false
     wifiMonitorScanner = null
     val wasCapturing = WifiMonitorGate.ownsRadio
     WifiMonitorGate.ownsRadio = false
