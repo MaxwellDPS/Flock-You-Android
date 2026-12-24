@@ -1091,6 +1091,11 @@ internal fun ScanningService.startShannonDiagMonitoring() {
         shannonAnomalyJob = null
         shannonSessionWanted = false
         shannonDiagMonitor?.stopMonitoring()
+        if (decision == com.flockyou.shannon.ShannonSwitchPolicy.Decision.USER_OFF ||
+            decision == com.flockyou.shannon.ShannonSwitchPolicy.Decision.CELLULAR_OFF) {
+            // Also when it was switched off while this process was not running
+            shannonDiagMonitor?.releaseModemLogDaemon()
+        }
         ScanningServiceState.shannonDiagStatus.value = shannonSubsystemStatusFor(decision, capability)
         ScanningServiceState.shannonStatusReport.value =
             com.flockyou.shannon.ShannonSwitchPolicy.report(decision, capability)
@@ -1104,7 +1109,8 @@ internal fun ScanningService.startShannonDiagMonitoring() {
 
     shannonSessionWanted = true
     shannonDiagMonitor?.startMonitoring()
-    ScanningServiceState.shannonDiagStatus.value = SubsystemStatus.Active
+    // Not Active yet: that comes with the first byte from the modem
+    ScanningServiceState.shannonDiagStatus.value = SubsystemStatus.Idle
     ScanningServiceState.shannonStatusReport.value =
         com.flockyou.shannon.ShannonStatusReport(com.flockyou.shannon.ShannonStatusReport.State.STARTING)
     broadcastSubsystemStatus()
@@ -1130,7 +1136,7 @@ internal fun ScanningService.startShannonDiagMonitoring() {
             ScanningServiceState.shannonDiagStatus.value = when (status) {
                 com.flockyou.shannon.ShannonDiagStatus.ACTIVE -> SubsystemStatus.Active
                 com.flockyou.shannon.ShannonDiagStatus.READ_ONLY -> SubsystemStatus.Active
-                com.flockyou.shannon.ShannonDiagStatus.STARTING -> SubsystemStatus.Active
+                com.flockyou.shannon.ShannonDiagStatus.STARTING -> SubsystemStatus.Idle
                 com.flockyou.shannon.ShannonDiagStatus.IDLE -> SubsystemStatus.Idle
                 // The monitor keeps retrying in these states; the message says why it is not capturing
                 com.flockyou.shannon.ShannonDiagStatus.RECONNECTING -> SubsystemStatus.Error(-4, detail ?: "Reconnecting")
@@ -1206,6 +1212,10 @@ internal fun ScanningService.stopShannonDiagMonitoring() {
     val featureEnabled = com.flockyou.config.OemFeatureFlags.SHANNON_DIAG_ENABLED
     // null = settings not read yet: not "off"
     val userEnabled = ScanningServiceState.shannonUserEnabled != false
+    // Switched off by the user, not just scanning stopped: the vendor's log daemon gets the node back
+    if (!userEnabled || !ScanningServiceState.currentSettings.value.enableCellular) {
+        shannonDiagMonitor?.releaseModemLogDaemon()
+    }
     // "Off" rather than "Idle" when the user's own switch is what keeps it stopped
     ScanningServiceState.shannonDiagStatus.value =
         if (featureEnabled && !userEnabled) SubsystemStatus.Disabled else SubsystemStatus.Idle

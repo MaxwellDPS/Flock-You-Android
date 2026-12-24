@@ -547,7 +547,7 @@ RRC messages are ASN.1 unaligned PER. `UperDecoder` is a small schema-driven dec
 | IMSI requested in a plain message on 4G, and the phone's own security mode complete follows within 15 s | `IMSI_PAGING` | LOW, 0.9 |
 | IMSI requested and, within 30 s, the connection refused or ended (attach / TAU / service / location updating reject, network detach). Reported in addition to the request. Attach reject cause #8 is left out: that is what a SIM without service gets | `IMSI_PAGING` | HIGH, 0.9 |
 | IMEI / IMEISV requested on 4G or 5G before security was set up | `DEVICE_IDENTITY_REQUEST` | LOW, 0.9 |
-| 4G connection released with a redirect to 2G, or 4G handover / cell change order to 2G | `FORCED_2G` | HIGH, 0.85; MEDIUM, 0.85 when the network marks it as fallback for a voice call |
+| 4G connection released with a redirect to 2G, or 4G handover / cell change order to 2G | `FORCED_2G` | HIGH, 0.85; MEDIUM, 0.85 when the phone itself asked for voice-call fallback up to 20 s before (Extended Service Request), or a handover carries the fallback indicator |
 | 4G cell broadcasts a reselection priority for 2G that is not below its own (SIB3 against SIB7) | `LEGACY_PRIORITY` | HIGH, 0.85 |
 | Same for 3G (SIB3 against SIB6) | `LEGACY_PRIORITY` | MEDIUM, 0.8 |
 | 4G cell's SIB1 schedules no SIB3 at all | `NO_RESELECTION_INFO` | LOW, 0.7 |
