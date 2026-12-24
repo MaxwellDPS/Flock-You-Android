@@ -297,6 +297,10 @@ class ScanningService : Service() {
 
     internal var currentNotificationSettings: com.flockyou.data.NotificationSettings = com.flockyou.data.NotificationSettings()
 
+    /** The stored cellular switch has been read since scanning started (CellularServiceSwitch.kt). */
+    @Volatile
+    internal var cellularSwitchRead = false
+
     // Volatile: written by the settings collectors, read by the watchdog on other threads
     @Volatile
     internal var currentDetectionSettings: com.flockyou.data.DetectionSettings = com.flockyou.data.DetectionSettings()
@@ -944,7 +948,8 @@ class ScanningService : Service() {
 
         // Install the broadcast / privacy / scan / notification / detection settings
         // collectors (ServiceSettingsCollectors.kt). They also start the subsystems that are
-        // gated on settings: ultrasonic, RF and GNSS.
+        // gated on settings: cellular, satellite, ultrasonic, RF and GNSS.
+        cellularSwitchRead = false
         startSettingsCollectors()
 
         // Device Integrity: microphone / camera in-use monitor (follows its own settings toggle)
@@ -966,8 +971,6 @@ class ScanningService : Service() {
 
         // Register battery receiver for adaptive scanning
         registerBatteryReceiver()
-
-        val config = currentSettings.value
 
         // Check permissions first
         if (!hasBluetoothPermissions()) {
@@ -995,12 +998,8 @@ class ScanningService : Service() {
         // or not BLE scanning is enabled; it also applies the privileged throttle bypass.
         wifiScanController.start()
 
-        // Start cellular monitoring
-        if (config.enableCellular) {
-            startCellularMonitoring()
-            // Start Shannon SDM diagnostic monitoring (OEM only, after cellular)
-            startShannonDiagMonitoring()
-        }
+        // Cellular monitoring (and Shannon diagnostics) is started by the detection settings
+        // collector above once it has read the user's switch (CellularServiceSwitch.kt).
 
         // Satellite monitoring is started by the detection settings collector above on its
         // first emission: it is gated on the satellite master switch, which is not loaded yet.
