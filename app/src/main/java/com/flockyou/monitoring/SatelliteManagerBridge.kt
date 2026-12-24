@@ -3,6 +3,7 @@ package com.flockyou.monitoring
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.IBinder
 import android.util.Log
 import java.lang.reflect.InvocationHandler
 import java.lang.reflect.Method
@@ -35,9 +36,12 @@ import java.util.concurrent.Executor
  */
 internal class SatelliteManagerBridge(
     private val context: Context,
-    private val manager: Any,
-    private val managerClass: Class<*>,
-    private val listener: Listener
+    internal val manager: Any,
+    internal val managerClass: Class<*>,
+    private val listener: Listener,
+    /** Replaced in tests, like [phoneService]. */
+    private val sdkInt: Int = Build.VERSION.SDK_INT,
+    private val phoneService: () -> IBinder? = { platformPhoneService() }
 ) {
     interface Listener {
         /** Raw `SATELLITE_MODEM_STATE_*` value plus its constant name suffix (e.g. "CONNECTED"). */
@@ -46,16 +50,35 @@ internal class SatelliteManagerBridge(
         fun onNtnSignalLevel(level: Int)
         fun onProvisionedChanged(provisioned: Boolean)
         fun onEnabledChanged(enabled: Boolean)
+        /** The phone process died and took the privileged callbacks with it. */
+        fun onCallbacksLost()
     }
 
-    private data class Registration(
+    private class Registration(
+        val registerName: String,
         val unregisterName: String,
         val callbackType: Class<*>,
         val callback: Any,
+        val handler: CallbackHandler,
         val privileged: Boolean
     )
 
     private val registrations = mutableListOf<Registration>()
+
+    /** Serialises registering, unregistering and the loss of the phone process. */
+    private val registerLock = Any()
+
+    /** No registration may be added: not started yet, or unregistered for good. */
+    private var closed = true
+
+    /** Registered with a phone process that has died; taken out of the manager before a retry. */
+    private val lost = mutableListOf<Registration>()
+
+    /** Register methods that exist but failed for a reason that can pass. */
+    private val failed = mutableSetOf<String>()
+
+    private var phoneBinder: IBinder? = null
+    private var phoneDeath: IBinder.DeathRecipient? = null
 
     /** value -> name suffix, from the platform's own constants when readable. */
     private val modemStateNames: Map<Int, String> by lazy { resolveModemStateNames() }
@@ -70,6 +93,17 @@ internal class SatelliteManagerBridge(
      */
     val privilegedRegistrations: Int
         get() = synchronized(registrations) { registrations.count { it.privileged } }
+
+    /** The modem-state callback, the only one that reports a satellite link, is registered. */
+    val modemStateRegistered: Boolean
+        get() = isRegistered(REGISTER_MODEM_STATE)
+
+    /** A registration failed for a reason that can pass, or was lost: [registerMissing] may help. */
+    val needsRetry: Boolean
+        get() = synchronized(registerLock) { !closed && failed.isNotEmpty() }
+
+    private fun isRegistered(registerName: String): Boolean =
+        synchronized(registrations) { registrations.any { it.registerName == registerName } }
 
     /**
      * Live registrations of the public Android 16 state-change listener, which needs no
@@ -90,10 +124,24 @@ internal class SatelliteManagerBridge(
      * number of successful registrations and never throws.
      */
     fun registerAll(executor: Executor): Int {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return 0
-        unregisterAll()
+        if (sdkInt < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return 0
+        synchronized(registerLock) {
+            unregisterAll()
+            closed = false
+            return registerMissing(executor)
+        }
+    }
+
+    /** Register what is not registered yet; does nothing after [unregisterAll]. */
+    fun registerMissing(executor: Executor): Int = synchronized(registerLock) {
+        if (closed) return 0
+        failed.clear()
+        lost.forEach { unregister(it) }
+        lost.clear()
 
         if (hasSatellitePermission()) {
+            // Before registering, so that a death in between is not missed
+            watchPhoneProcess()
             REGISTRATIONS_PRIVILEGED.forEach { (reg, unreg) -> tryRegister(reg, unreg, executor, privileged = true) }
         } else {
             Log.i(TAG, "SATELLITE_COMMUNICATION not granted - skipping privileged satellite callbacks")
@@ -101,34 +149,89 @@ internal class SatelliteManagerBridge(
         // Public on Android 16+; needs no privileged permission there.
         REGISTRATIONS_PUBLIC.forEach { (reg, unreg) -> tryRegister(reg, unreg, executor, privileged = false) }
 
-        return activeRegistrations
+        activeRegistrations
     }
 
-    fun unregisterAll() {
+    fun unregisterAll() = synchronized(registerLock) {
+        closed = true
+        failed.clear()
+        stopWatchingPhoneProcess()
         val toRemove = synchronized(registrations) {
-            val copy = registrations.toList()
+            val copy = registrations + lost
             registrations.clear()
             copy
         }
-        toRemove.forEach { reg ->
-            try {
-                val method = managerClass.methods.firstOrNull {
-                    it.name == reg.unregisterName &&
-                        it.parameterTypes.size == 1 &&
-                        it.parameterTypes[0].isAssignableFrom(reg.callbackType)
-                }
-                if (method != null) {
-                    method.invoke(manager, reg.callback)
-                } else {
-                    Log.w(TAG, "${reg.unregisterName} not found; callback left registered")
-                }
-            } catch (e: Exception) {
-                Log.w(TAG, "${reg.unregisterName} failed: ${rootMessage(e)}")
+        lost.clear()
+        toRemove.forEach { unregister(it) }
+    }
+
+    private fun unregister(reg: Registration) {
+        reg.handler.active = false
+        try {
+            val method = managerClass.methods.firstOrNull {
+                it.name == reg.unregisterName &&
+                    it.parameterTypes.size == 1 &&
+                    it.parameterTypes[0].isAssignableFrom(reg.callbackType)
             }
+            if (method != null) {
+                method.invoke(manager, reg.callback)
+            } else {
+                Log.w(TAG, "${reg.unregisterName} not found; callback left registered")
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "${reg.unregisterName} failed: ${rootMessage(e)}")
         }
     }
 
+    /**
+     * SatelliteManager does not register its callbacks again after the phone process restarts,
+     * and nothing tells the app: the last modem state would stand for ever.
+     */
+    private fun watchPhoneProcess() {
+        if (phoneBinder != null) return
+        try {
+            val binder = phoneService() ?: return
+            val recipient = IBinder.DeathRecipient { onPhoneProcessDied(binder) }
+            binder.linkToDeath(recipient, 0)
+            phoneBinder = binder
+            phoneDeath = recipient
+        } catch (e: Exception) {
+            Log.w(TAG, "Phone process is not watched: ${rootMessage(e)}")
+        }
+    }
+
+    private fun stopWatchingPhoneProcess() {
+        val binder = phoneBinder
+        val recipient = phoneDeath
+        phoneBinder = null
+        phoneDeath = null
+        if (binder == null || recipient == null) return
+        try {
+            binder.unlinkToDeath(recipient, 0)
+        } catch (e: Exception) {
+            Log.d(TAG, "Phone process watch already gone: ${e.message}")
+        }
+    }
+
+    /** The public listener is held by the system server, not the phone process: it stays. */
+    private fun onPhoneProcessDied(binder: IBinder) {
+        synchronized(registerLock) {
+            if (closed || phoneBinder !== binder) return
+            phoneBinder = null
+            phoneDeath = null
+            val gone = synchronized(registrations) {
+                registrations.filter { it.privileged }.also { registrations.removeAll(it) }
+            }
+            gone.forEach { it.handler.active = false }
+            lost += gone
+            failed += gone.map { it.registerName }
+        }
+        listener.onCallbacksLost()
+    }
+
     private fun tryRegister(registerName: String, unregisterName: String, executor: Executor, privileged: Boolean) {
+        if (isRegistered(registerName)) return
+        var attempt: Registration? = null
         try {
             val method = managerClass.methods.firstOrNull { m ->
                 m.name == registerName && m.parameterTypes.size == 2 &&
@@ -142,11 +245,10 @@ internal class SatelliteManagerBridge(
             val callbackType = method.parameterTypes.first {
                 it.isInterface && !Executor::class.java.isAssignableFrom(it)
             }
-            val callback = Proxy.newProxyInstance(
-                callbackType.classLoader,
-                arrayOf(callbackType),
-                CallbackHandler(callbackType.simpleName)
-            )
+            val handler = CallbackHandler(callbackType.simpleName)
+            val callback = Proxy.newProxyInstance(callbackType.classLoader, arrayOf(callbackType), handler)
+            val registration = Registration(registerName, unregisterName, callbackType, callback, handler, privileged)
+            attempt = registration
             val args = method.parameterTypes.map { type ->
                 if (Executor::class.java.isAssignableFrom(type)) executor else callback
             }.toTypedArray()
@@ -156,20 +258,33 @@ internal class SatelliteManagerBridge(
             // SatelliteResult int; 0 is SATELLITE_RESULT_SUCCESS.
             if (result is Int && result != 0) {
                 Log.w(TAG, "$registerName returned error $result")
+                registrationFailed(registration)
                 return
             }
             synchronized(registrations) {
-                registrations.add(Registration(unregisterName, callbackType, callback, privileged))
+                registrations.add(registration)
             }
             Log.i(TAG, "Registered $registerName (${callbackType.simpleName})")
         } catch (e: Exception) {
             // SecurityException (permission / hidden API), IllegalStateException (no telephony
             // service), SatelliteException... all arrive wrapped in InvocationTargetException.
             Log.w(TAG, "$registerName failed: ${rootMessage(e)}")
+            // A refused permission does not change by asking again
+            if (rootCause(e) !is SecurityException) attempt?.let { registrationFailed(it) }
         }
     }
 
+    /** The manager may have kept the callback of a failed attempt: take it out before the next one. */
+    private fun registrationFailed(attempt: Registration) {
+        failed += attempt.registerName
+        unregister(attempt)
+    }
+
     private inner class CallbackHandler(private val typeName: String) : InvocationHandler {
+        /** False once unregistered or lost: a callback still queued then is out of date. */
+        @Volatile
+        var active = true
+
         override fun invoke(proxy: Any, method: Method, args: Array<out Any?>?): Any? {
             // The manager keeps callbacks in a hash map, so Object methods must behave.
             when (method.name) {
@@ -178,7 +293,7 @@ internal class SatelliteManagerBridge(
                 "toString" -> if (args.isNullOrEmpty()) return "FlockYou$typeName@${System.identityHashCode(proxy)}"
             }
             try {
-                dispatch(method.name, args?.getOrNull(0))
+                if (active) dispatch(method.name, args?.getOrNull(0))
             } catch (e: Exception) {
                 Log.w(TAG, "Satellite callback ${method.name} failed: ${e.message}")
             }
@@ -231,8 +346,11 @@ internal class SatelliteManagerBridge(
         return fromPlatform.ifEmpty { FALLBACK_MODEM_STATE_NAMES }
     }
 
+    private fun rootCause(e: Exception): Throwable =
+        (e as? java.lang.reflect.InvocationTargetException)?.targetException ?: e
+
     private fun rootMessage(e: Exception): String {
-        val cause = (e as? java.lang.reflect.InvocationTargetException)?.targetException ?: e
+        val cause = rootCause(e)
         return "${cause.javaClass.simpleName}: ${cause.message}"
     }
 
@@ -240,9 +358,18 @@ internal class SatelliteManagerBridge(
         private const val TAG = "SatelliteManagerBridge"
         const val PERMISSION_SATELLITE_COMMUNICATION = "android.permission.SATELLITE_COMMUNICATION"
         private const val MODEM_STATE_PREFIX = "SATELLITE_MODEM_STATE_"
+        private const val REGISTER_MODEM_STATE = "registerForModemStateChanged"
+        const val STATE_ENABLING = "ENABLING_SATELLITE"
+
+        /** Binder of the phone process; null where it is not up or not reachable for this app. */
+        @android.annotation.SuppressLint("PrivateApi", "DiscouragedPrivateApi")
+        private fun platformPhoneService(): IBinder? =
+            Class.forName("android.os.ServiceManager")
+                .getMethod("getService", String::class.java)
+                .invoke(null, Context.TELEPHONY_SERVICE) as? IBinder
 
         private val REGISTRATIONS_PRIVILEGED = listOf(
-            "registerForModemStateChanged" to "unregisterForModemStateChanged",
+            REGISTER_MODEM_STATE to "unregisterForModemStateChanged",
             "registerForNtnSignalStrengthChanged" to "unregisterForNtnSignalStrengthChanged",
             "registerForProvisionStateChanged" to "unregisterForProvisionStateChanged"
         )
@@ -265,7 +392,7 @@ internal class SatelliteManagerBridge(
             5 to "UNAVAILABLE",
             6 to "NOT_CONNECTED",
             7 to "CONNECTED",
-            8 to "ENABLING_SATELLITE",
+            8 to STATE_ENABLING,
             9 to "DISABLING_SATELLITE"
         )
 
@@ -273,6 +400,12 @@ internal class SatelliteManagerBridge(
         private val LINK_ACTIVE_STATES = setOf(
             "CONNECTED", "DATAGRAM_TRANSFERRING", "DATAGRAM_RETRYING", "LISTENING"
         )
+
+        /** Linked, or switched on without a link: cellular service may be down because of it. */
+        private val SESSION_OPEN_STATES = LINK_ACTIVE_STATES +
+            setOf("IDLE", "NOT_CONNECTED", STATE_ENABLING, "DISABLING_SATELLITE")
+
+        fun isSessionOpen(stateName: String): Boolean = stateName in SESSION_OPEN_STATES
 
         fun isLinkActive(stateName: String): Boolean = stateName in LINK_ACTIVE_STATES
 
