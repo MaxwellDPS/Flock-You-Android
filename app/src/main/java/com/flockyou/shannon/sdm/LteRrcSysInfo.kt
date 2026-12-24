@@ -23,7 +23,7 @@ package com.flockyou.shannon.sdm
  *    SIB").
  *
  * The cell is told apart by the cell identity in SIB1; a SIB1 with another identity starts
- * over. The identity is kept in memory for that comparison only.
+ * over. Identities are kept in memory only, for that comparison and to report each cell once.
  *
  * **Dedicated messages (DL-DCCH).**
  *  - RRCConnectionReconfiguration with `securityConfigHO`: a handover names the algorithms
@@ -46,28 +46,49 @@ class LteRrcSysInfo(private val decoder: UperDecoder? = UperDecoder.lteRrc) {
     private var cellIdentity: String? = null
     private var servingPriority: Int? = null
     private val legacyPriority = HashMap<String, Int>()
-    private val reported = HashSet<String>()
+    /** (cell identity, finding) already reported; kept over cell changes, oldest dropped first */
+    private val reported = LinkedHashSet<Pair<String?, String>>()
+    /** Messages of the current cell already looked at */
     private val recent = ArrayDeque<Int>()
+    /** The last SIB1 looked at: the one of the current cell */
+    private var lastSib1: Int? = null
 
     fun reset() {
         newCell(null)
-        recent.clear()
+        reported.clear()
+        lastSib1 = null
     }
 
     private fun newCell(identity: String?) {
         cellIdentity = identity
         servingPriority = null
         legacyPriority.clear()
-        reported.clear()
+        // Neighbouring cells often send byte-identical SIBs: this cell's must be looked at again
+        recent.clear()
+    }
+
+    /** True the first time the current cell gives this finding. */
+    private fun firstReport(finding: String): Boolean {
+        if (!reported.add(cellIdentity to finding)) return false
+        if (reported.size > MAX_REPORTED) reported.remove(reported.first())
+        return true
     }
 
     /** One BCCH-DL-SCH-Message: SIB1 or a system information message carrying other SIBs. */
     fun onBcchDlSch(pdu: ByteArray, timestamp: Long): List<NasSignalingEvent> {
         // Cells repeat their system information; the modem may deliver it again and again
         val hash = pdu.contentHashCode()
-        if (hash in recent) return emptyList()
-        recent.addLast(hash)
-        if (recent.size > RECENT_PDUS) recent.removeFirst()
+        // SIB1 says which cell this is, so it is only compared with the last one: a cell that
+        // comes back (A, B, A) is a cell change although its SIB1 was seen before
+        val isSib1 = pdu.isNotEmpty() && (pdu[0].toInt() and 0xC0) == SIB1_PREFIX
+        val seen = if (isSib1) hash == lastSib1 else hash in recent
+        if (seen) return emptyList()
+        if (isSib1) {
+            lastSib1 = hash
+        } else {
+            recent.addLast(hash)
+            if (recent.size > RECENT_PDUS) recent.removeFirst()
+        }
 
         val message = decode(ROOT_BCCH, pdu)?.uperPath("message", "c1") ?: return emptyList()
         val events = ArrayList<NasSignalingEvent>()
@@ -101,7 +122,7 @@ class LteRrcSysInfo(private val decoder: UperDecoder? = UperDecoder.lteRrc) {
         if (identity != cellIdentity) newCell(identity)
         val schedule = sib1.uperPath("schedulingInfoList") as? List<*> ?: return
         val scheduled = schedule.flatMap { it.uperPath("sib-MappingInfo") as? List<*> ?: emptyList<Any?>() }
-        if ("sibType3" !in scheduled && reported.add(KEY_NO_SIB3)) {
+        if ("sibType3" !in scheduled && firstReport(KEY_NO_SIB3)) {
             events += NasSignalingEvent.NoReselectionInfo(timestamp, System.currentTimeMillis(), isDownlink = true)
         }
     }
@@ -109,7 +130,7 @@ class LteRrcSysInfo(private val decoder: UperDecoder? = UperDecoder.lteRrc) {
     private fun compare(timestamp: Long, events: MutableList<NasSignalingEvent>) {
         val serving = servingPriority ?: return
         for ((rat, priority) in legacyPriority) {
-            if (priority >= serving && reported.add(rat)) {
+            if (priority >= serving && firstReport(rat)) {
                 events += NasSignalingEvent.LegacyReselectionPriority(
                     timestamp, System.currentTimeMillis(), isDownlink = true,
                     targetRat = rat, legacyPriority = priority, servingPriority = serving
@@ -154,7 +175,8 @@ class LteRrcSysInfo(private val decoder: UperDecoder? = UperDecoder.lteRrc) {
         if (!to2g) return null
         return NasSignalingEvent.Forced2gRedirect(
             timestamp, now, sourceRat = AuthType.LTE.displayName, isDownlink = true,
-            releaseCause = if (mobility.uperPath("cs-FallbackIndicator") == true) LteRrcParser.RELEASE_CAUSE_CS_FALLBACK else purpose.name
+            releaseCause = if (mobility.uperPath("cs-FallbackIndicator") == true) LteRrcParser.RELEASE_CAUSE_CS_FALLBACK else purpose.name,
+            csFallbackIndicated = mobility.uperPath("cs-FallbackIndicator") == true
         )
     }
 
@@ -179,5 +201,8 @@ class LteRrcSysInfo(private val decoder: UperDecoder? = UperDecoder.lteRrc) {
         private const val ROOT_DCCH = "DL-DCCH-Message"
         private const val KEY_NO_SIB3 = "no-sib3"
         private const val RECENT_PDUS = 32
+        private const val MAX_REPORTED = 64
+        /** First two bits of a BCCH-DL-SCH-Message that is a SIB1: c1 (0), second alternative (1) */
+        private const val SIB1_PREFIX = 0x40
     }
 }

@@ -3,7 +3,6 @@ package com.flockyou.shannon
 import com.flockyou.shannon.sdm.AuthType
 import com.flockyou.shannon.sdm.IdentityType
 import com.flockyou.shannon.sdm.IntegrityAlgorithm
-import com.flockyou.shannon.sdm.LteRrcParser
 import com.flockyou.shannon.sdm.LteRrcSysInfo
 import com.flockyou.shannon.sdm.NasSignalingEvent
 import com.flockyou.shannon.sdm.SecurityLayer
@@ -17,9 +16,11 @@ import java.util.UUID
  * multiplies into a score:
  *
  *  - Null cipher (EEA0 / NEA0 / A5/0) in a security mode command, NAS or LTE RRC: CRITICAL, 1.0.
- *  - LTE connection released with a redirect to 2G: HIGH, 0.85; MEDIUM, 0.85 when the release
- *    cause marks it as fallback for a voice call, which networks without voice over 4G send
- *    whenever a call starts. The network sets that cause, so it is still reported.
+ *  - LTE connection released with a redirect to 2G, or handed over to it: HIGH, 0.85; MEDIUM,
+ *    0.85 when the phone itself asked for voice-call fallback at most [CS_FALLBACK_WINDOW_MS]
+ *    before (its Extended Service Request), or when a handover carries the fallback indicator.
+ *    The release cause `cs-FallbackHighPriority` lowers nothing: TS 36.331 defines it for a
+ *    redirect to 3G only, and the network chooses it.
  *  - Null integrity (EIA0 / NIA0) with a real cipher: HIGH, 0.9. Without integrity the
  *    network's signalling can be forged, whatever the cipher.
  *  - Identity request for the IMSI sent with a NAS security header: CRITICAL, 0.95. A
@@ -81,6 +82,9 @@ class ShannonAnomalyRules(
     /** Plain LTE IMSI request whose outcome is not known yet. */
     private var held: NasSignalingEvent.IdentityRequest? = null
 
+    /** When the phone last asked for voice-call fallback; used up by the move to 2G it explains. */
+    private var csFallbackRequestMs: Long? = null
+
     /**
      * Forget what came before. Call when the diagnostic session restarts. Returns the held
      * IMSI request, at its full rating, if its outcome was still open.
@@ -89,6 +93,7 @@ class ShannonAnomalyRules(
         val pending = releaseHeld("the diagnostic session ended before the outcome was seen")
         lastImsiRequestMs = null
         lastImsiRequestRat = null
+        csFallbackRequestMs = null
         return pending
     }
 
@@ -114,6 +119,10 @@ class ShannonAnomalyRules(
             "Type 0 SMS is always reported"
         )
         is NasSignalingEvent.Forced2gRedirect -> redirectTo2g(event)
+        is NasSignalingEvent.CsFallbackRequested -> {
+            csFallbackRequestMs = event.wallClockMs
+            none("the phone asked to leave 4G for a voice call")
+        }
         is NasSignalingEvent.LegacyReselectionPriority -> legacyPriority(event)
         is NasSignalingEvent.NoReselectionInfo -> one(
             anomaly(
@@ -172,13 +181,21 @@ class ShannonAnomalyRules(
     private fun redirectTo2g(event: NasSignalingEvent.Forced2gRedirect): Verdict {
         // Being sent to 2G is no proof of a real network: a held IMSI request keeps its rating
         val pending = releaseHeld("the network then redirected the phone to 2G")
-        val callFallback = event.releaseCause == LteRrcParser.RELEASE_CAUSE_CS_FALLBACK
-        val details = mapOf("sourceRat" to event.sourceRat, "releaseCause" to (event.releaseCause ?: "unknown"))
+        val requestedAt = csFallbackRequestMs
+        csFallbackRequestMs = null
+        val phoneAsked = requestedAt != null && event.wallClockMs - requestedAt in 0..CS_FALLBACK_WINDOW_MS
+        val callFallback = phoneAsked || event.csFallbackIndicated
+        val details = mapOf(
+            "sourceRat" to event.sourceRat,
+            "releaseCause" to (event.releaseCause ?: "unknown"),
+            "phoneAskedForCallFallback" to phoneAsked.toString()
+        )
         val finding = if (callFallback) {
             anomaly(
                 event, ShannonAnomalyType.FORCED_2G, ShannonSeverity.MEDIUM, 0.85f,
-                "Network released the ${event.sourceRat} connection with a redirect to 2G (GSM), marked as " +
-                    "fallback for a voice call. Networks without voice over 4G do this when a call starts or " +
+                "Network moved the phone from ${event.sourceRat} to 2G (GSM), " +
+                    (if (phoneAsked) "after the phone asked for voice call fallback" else "marked as fallback for a voice call") +
+                    ". Networks without voice over 4G do this when a call starts or " +
                     "comes in. If no call was being set up, treat it as a forced downgrade: 2G has weaker " +
                     "encryption and is easier to intercept.",
                 details
@@ -193,7 +210,7 @@ class ShannonAnomalyRules(
         }
         return Verdict(
             listOfNotNull(pending, finding),
-            if (callFallback) "redirect to 2G marked as voice-call fallback" else "redirect to 2G with no call fallback"
+            if (callFallback) "move to 2G for a voice call" else "redirect to 2G with no call fallback"
         )
     }
 
@@ -397,8 +414,20 @@ class ShannonAnomalyRules(
          * authentication and security mode normally take under two seconds; the network's
          * retransmission timers for them (T3470, T3460: 6 s each, TS 24.301 table 10.2.2)
          * fit inside this.
+         *
+         * Measured in arrival time, not with the modem's own time stamps: nobody has checked on
+         * a device that those count microseconds without a break, and a wrong unit would lower
+         * the rating of a request whose secured connection came much later.
          */
         const val OUTCOME_HOLD_MS = 15_000L
+
+        /**
+         * Longest gap between the phone's request for voice-call fallback and the move to 2G it
+         * explains. The phone waits 10 s for the network's answer (T3417ext, TS 24.301 table
+         * 10.2.1); the rest is delivery: times here are arrival times, and the modem hands
+         * messages over in bursts up to 10 s apart ([ShannonStreamRefresh]).
+         */
+        const val CS_FALLBACK_WINDOW_MS = 20_000L
 
         /** EMM cause #8, EPS services and non-EPS services not allowed (TS 24.301 9.9.3.9) */
         const val CAUSE_EPS_AND_NON_EPS_NOT_ALLOWED = 8
@@ -417,6 +446,7 @@ class ShannonAnomalyRules(
                     (if (event.causeCode != 0) " #${event.causeCode}" else "") +
                     ", ${if (event.securityProtected) "protected" else "plain"}"
             is NasSignalingEvent.SilentSms -> "Type 0 (silent) SMS"
+            is NasSignalingEvent.CsFallbackRequested -> "Extended service request for a voice call (phone)"
             is NasSignalingEvent.Forced2gRedirect ->
                 when (event.releaseCause) {
                     "handover", "cellChangeOrder" -> "Handover to 2G from ${event.sourceRat} (${event.releaseCause})"
@@ -429,4 +459,22 @@ class ShannonAnomalyRules(
                 "Authentication request with unusual parameters, ${event.authType.displayName}"
         }
     }
+}
+
+/**
+ * One [ShannonAnomalyRules] per radio (SIM) index, so that one SIM's secured connection cannot
+ * explain the other SIM's IMSI request, nor one SIM's reject complete the other's pattern. With
+ * a modem that gives no index, or one SIM, everything is radio 0. Not thread safe, like the rules.
+ */
+class ShannonRuleSet(private val newId: () -> String = { UUID.randomUUID().toString() }) {
+    private val byRadio = LinkedHashMap<Int, ShannonAnomalyRules>()
+
+    fun evaluate(event: NasSignalingEvent): ShannonAnomalyRules.Verdict =
+        byRadio.getOrPut(event.radioId) { ShannonAnomalyRules(newId) }.evaluate(event)
+
+    /** [ShannonAnomalyRules.flush] of every radio. */
+    fun flush(nowMs: Long): List<ShannonAnomaly> = byRadio.values.mapNotNull { it.flush(nowMs) }
+
+    /** [ShannonAnomalyRules.reset] of every radio. */
+    fun reset(): List<ShannonAnomaly> = byRadio.values.mapNotNull { it.reset() }
 }

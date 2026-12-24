@@ -105,6 +105,8 @@ internal fun ScanningService.clearStoredCellSightings() {
  * Also wanted when ephemeral mode is toggled (ServiceSettingsCollectors).
  */
 internal fun ScanningService.clearCellularSnapshots() {
+    // The monitor first: its lists refill the mirrored state within a second
+    shannonDiagMonitor?.clearHistory()
     ScanningServiceState.clearCellularSnapshots()
     broadcastCellularData()
     broadcastShannonData()

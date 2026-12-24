@@ -9,7 +9,9 @@ class SdmSignalingMessage(
     val isDownlink: Boolean,
     /** Modem timestamp of the SDM record */
     val timestamp: Long,
-    val pdu: ByteArray
+    val pdu: ByteArray,
+    /** Radio (SIM) index of the SDM frame, [SdmFrame.radioId] */
+    val radioId: Int = 0
 )
 
 /**
@@ -64,25 +66,25 @@ class SdmSignalingExtractor {
                 val length = u(1) or (u(2) shl 8)
                 if (length != p.size - 4) return null
                 SdmSignalingMessage(
-                    NasPduLocator.Layout.EPS_MM, u(0) == 0, frame.timestamp, p.copyOfRange(4, p.size)
+                    NasPduLocator.Layout.EPS_MM, u(0) == 0, frame.timestamp, p.copyOfRange(4, p.size), frame.radioId
                 )
             }
             SdmFrameParser.GROUP_COMMON -> when (frame.command) {
                 SdmFrameParser.COMMON_NR_NAS_SIGNALING_INFO -> {
                     if (p.size <= 5) return null
                     SdmSignalingMessage(
-                        NasPduLocator.Layout.FIVEG_MM, u(0) == 0, frame.timestamp, p.copyOfRange(5, p.size)
+                        NasPduLocator.Layout.FIVEG_MM, u(0) == 0, frame.timestamp, p.copyOfRange(5, p.size), frame.radioId
                     )
                 }
                 SdmFrameParser.COMMON_SIGNALING_INFO -> {
                     if (p.size <= 5) return null
-                    layer3(u(0), u(2), frame.timestamp, p.copyOfRange(5, p.size))
+                    layer3(u(0), u(2), frame, p.copyOfRange(5, p.size))
                 }
                 SdmFrameParser.COMMON_MULTI_SIGNALING_INFO -> {
                     if (p.size <= 8) return null
                     val whole = reassemble(frame.radioId, u(0), u(1), u(2), p.copyOfRange(8, p.size))
                         ?: return null
-                    layer3(u(3), u(5), frame.timestamp, whole)
+                    layer3(u(3), u(5), frame, whole)
                 }
                 else -> null
             }
@@ -90,7 +92,7 @@ class SdmSignalingExtractor {
         }
     }
 
-    private fun layer3(type: Int, direction: Int, timestamp: Long, msg: ByteArray): SdmSignalingMessage? {
+    private fun layer3(type: Int, direction: Int, frame: SdmFrame, msg: ByteArray): SdmSignalingMessage? {
         if (type != SIGNALING_TYPE_L3 && type != SIGNALING_TYPE_GSM_RR) return null
         if (msg.isEmpty()) return null
         // Skip indicator 0 + protocol discriminator (TS 24.007 11.2.3.1.1)
@@ -99,7 +101,7 @@ class SdmSignalingExtractor {
             GSM_RR_PD -> NasPduLocator.Layout.GSM_RR
             else -> return null
         }
-        return SdmSignalingMessage(layout, direction == SIGNALING_DIRECTION_DL, timestamp, msg)
+        return SdmSignalingMessage(layout, direction == SIGNALING_DIRECTION_DL, frame.timestamp, msg, frame.radioId)
     }
 
     private fun reassemble(radioId: Int, total: Int, number: Int, msgId: Int, chunk: ByteArray): ByteArray? {

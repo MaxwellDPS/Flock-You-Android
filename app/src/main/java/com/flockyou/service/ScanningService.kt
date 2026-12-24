@@ -653,6 +653,7 @@ class ScanningService : Service() {
                         // clearHistory() also dropped the monitor's location: hand it back
                         locationFanout.replay(LocationFanout.KEY_CELLULAR)
                         clearCellularHistory()
+                        clearCellularSnapshots() // also in the Shannon monitor
                         clearStoredCellSightings()
                         broadcastCellularData()
                     }

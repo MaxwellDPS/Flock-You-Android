@@ -143,6 +143,30 @@ class ShannonReconnectPolicyTest {
     }
 
     @Test
+    fun `unanswered refreshes without a single byte are no data, after data a fault`() {
+        val tracker = ShannonReconnectTracker()
+        val silent = silentSessionEnd(DiagAccess.READ_WRITE, sessionStarted = true, bytesRead = 0L, cause = "stopped answering")
+        val decisions = (1..5).map { tracker.onSessionEnd(silent) }
+        assertTrue(decisions.all { it.health == DiagHealth.NO_DATA && it.delayMs == ShannonReconnectTracker.BASE_DELAY_MS })
+        assertEquals(1, decisions.count { it.announce })
+
+        val lost = tracker.onSessionEnd(silentSessionEnd(DiagAccess.READ_WRITE, true, 10L, "stopped answering"))
+        assertEquals(DiagHealth.RECONNECTING, lost.health)
+        assertTrue(lost.reason.contains("stopped answering"))
+    }
+
+    @Test
+    fun `a session is active only from its first byte`() {
+        val s = ShannonSessionStatus
+        assertEquals(ShannonDiagStatus.STARTING, s.onOpen(logging = true, current = ShannonDiagStatus.STARTING))
+        assertEquals(ShannonDiagStatus.STARTING, s.onOpen(logging = true, current = ShannonDiagStatus.RECONNECTING))
+        assertEquals(ShannonDiagStatus.NO_DATA, s.onOpen(logging = true, current = ShannonDiagStatus.NO_DATA))
+        assertEquals(ShannonDiagStatus.READ_ONLY, s.onOpen(logging = false, current = ShannonDiagStatus.STARTING))
+        assertEquals(ShannonDiagStatus.ACTIVE, s.onFirstData(logging = true))
+        assertEquals(ShannonDiagStatus.READ_ONLY, s.onFirstData(logging = false))
+    }
+
+    @Test
     fun `progress lines come every minute at first and then thin out`() {
         assertEquals(ShannonHeartbeat.FAST_INTERVAL_MS, ShannonHeartbeat.intervalMs(0))
         assertEquals(ShannonHeartbeat.FAST_INTERVAL_MS, ShannonHeartbeat.intervalMs(ShannonHeartbeat.FAST_LINES - 1))
@@ -159,6 +183,8 @@ class ShannonReconnectPolicyTest {
         val head = ShannonHeartbeat.hexHead(ByteArray(64) { 0x7F }, 64)
         assertEquals(16, head.split(" ").size)
         assertEquals("7f 00", ShannonHeartbeat.hexHead(byteArrayOf(0x7F, 0x00, 0x11), 2))
+        // The rest of a frame begun earlier could be message content
+        assertEquals("(not at a frame start)", ShannonHeartbeat.hexHead(byteArrayOf(0x07, 0x55, 0x01), 3))
     }
 
     @Test

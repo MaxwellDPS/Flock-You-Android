@@ -103,6 +103,22 @@ class SatelliteClassificationTest {
     }
 
     @Test
+    fun `the Starlink PLMNs name the provider of a flagged link and never make one`() {
+        for (plmn in listOf("310830", "310210")) {
+            assertEquals(
+                SatelliteConnectionType.T_MOBILE_STARLINK,
+                SatelliteClassification.classifyConnection("T-Mobile", "T-Mobile", plmn, true)
+            )
+            for (flag in listOf(null, false)) {
+                assertEquals(
+                    SatelliteConnectionType.NONE,
+                    SatelliteClassification.classifyConnection("T-Mobile", "T-Mobile", plmn, flag)
+                )
+            }
+        }
+    }
+
+    @Test
     fun `provider follows the connection type, then names, then the PLMN`() {
         assertEquals(
             SatelliteProvider.STARLINK,

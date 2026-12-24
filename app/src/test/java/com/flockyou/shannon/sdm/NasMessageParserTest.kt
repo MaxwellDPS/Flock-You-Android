@@ -413,6 +413,42 @@ class NasMessageParserTest {
         assertNull(up(NasPduLocator.Layout.EPS_MM))
     }
 
+    // ==================== Phone's request for voice call fallback ====================
+
+    private fun uplink(vararg b: Int, radio: Int = 0) = parser.parse(
+        SdmSignalingMessage(NasPduLocator.Layout.EPS_MM, false, 1L, b.map { it.toByte() }.toByteArray(), radio)
+    )
+
+    @Test
+    fun `extended service request for a voice call is read, plain or integrity protected`() {
+        // 0x4C, service type 0 (own call) with key set 1, M-TMSI (invented)
+        val plain = uplink(0x07, 0x4C, 0x10, 5, 0xF4, 1, 2, 3, 4)
+        assertTrue(plain is NasSignalingEvent.CsFallbackRequested)
+        assertFalse(plain!!.isDownlink)
+        val protected = uplink(0x17, 9, 9, 9, 9, 0, 0x07, 0x4C, 0x02, 5, 0xF4, 1, 2, 3, 4, radio = 1)
+        assertTrue(protected is NasSignalingEvent.CsFallbackRequested)
+        assertEquals(1, protected!!.radioId)
+    }
+
+    @Test
+    fun `refused calls and other service types are no call fallback`() {
+        assertTrue(uplink(0x07, 0x4C, 0x11, 5, 0xF4, 1, 2, 3, 4, 0xB1) is NasSignalingEvent.CsFallbackRequested) // accepted
+        assertNull(uplink(0x07, 0x4C, 0x11, 5, 0xF4, 1, 2, 3, 4, 0xB0)) // incoming call refused
+        assertNull(uplink(0x07, 0x4C, 0x18, 5, 0xF4, 1, 2, 3, 4))       // packet services
+        assertNull(uplink(0x07, 0x4C))
+        // The same message type sent by the network is not the phone asking
+        assertNull(parser.parse(SdmSignalingMessage(NasPduLocator.Layout.EPS_MM, true, 1L, byteArrayOf(0x07, 0x4C, 0x10))))
+    }
+
+    @Test
+    fun `an SDM record's radio index reaches the event`() {
+        val frame = SdmFrame(
+            SdmFrameParser.GROUP_LTE, SdmFrameParser.LTE_NAS_EMM_MESSAGE, radioId = 1, timestamp = 1L,
+            payload = byteArrayOf(0, 3, 0, 0, 0x07, 0x55, 0x01)
+        )
+        assertEquals(1, parser.parse(frame)!!.radioId)
+    }
+
     // ==================== Null/Edge Cases ====================
 
     @Test

@@ -17,10 +17,10 @@ class LteRrcParserTest {
     private fun hex(s: String) = ByteArray(s.length / 2) { s.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
     private fun dcch(s: String) = parser.parseDlDcch(hex(s), timestamp = 7L)
 
-    private fun record(channel: Int, direction: Int, pdu: ByteArray, length: Int = pdu.size) = SdmFrame(
+    private fun record(channel: Int, direction: Int, pdu: ByteArray, length: Int = pdu.size, radio: Int = 0) = SdmFrame(
         group = SdmFrameParser.GROUP_LTE,
         command = SdmFrameParser.LTE_RRC_OTA_PACKET,
-        radioId = 0,
+        radioId = radio,
         timestamp = 7L,
         payload = byteArrayOf(channel.toByte(), direction.toByte(), length.toByte(), (length ushr 8).toByte()) + pdu
     )
@@ -146,6 +146,18 @@ class LteRrcParserTest {
         assertTrue(p.parse(record(4, 0, RrcVectors.named("mob_r8_ho_geran"))) is NasSignalingEvent.Forced2gRedirect)
         assertTrue(p.parse(record(4, 0, RrcVectors.named("rc_intra_eea0_eia2"))) is NasSignalingEvent.SecurityModeCommand)
         assertTrue(p.parseAll(record(3, 1, RrcVectors.named("si_sib7_p2"))).isEmpty()) // uplink
+    }
+
+    @Test
+    fun `system information of two SIMs is not mixed, and events say which radio`() {
+        val p = LteRrcParser()
+        p.parseAll(record(3, 0, RrcVectors.named("si_sib3_p6"), radio = 0))
+        assertTrue(p.parseAll(record(3, 0, RrcVectors.named("si_sib7_p7"), radio = 1)).isEmpty())
+        assertEquals(0, p.parseAll(record(3, 0, RrcVectors.named("si_sib7_p7"), radio = 0)).single().radioId)
+        assertEquals(1, p.parse(record(4, 0, hex("2c2221f0107e2300"), radio = 1))!!.radioId)
+        assertEquals(3L, p.schemaDecoded)
+        p.forgetCells() // a wipe: SIB3 and SIB7 of radio 0 are gone
+        assertTrue(p.parseAll(record(3, 0, RrcVectors.named("si_sib7_p6"), radio = 0)).isEmpty())
     }
 
     @Test
