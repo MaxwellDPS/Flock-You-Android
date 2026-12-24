@@ -238,6 +238,32 @@ class MainFeatureFlowsTest {
     }
 
     @Test
+    fun `rows that read the same are stacked and a new or raised one shows at once`() = runTest {
+        val crowd = (1..3).map { detection("t$it", now - it * 1_000L) }
+        val state = MutableStateFlow(MainUiState(isLoading = false, detections = crowd))
+        val flows = flows(state)
+        val seen = mutableListOf<DetectionListUiState>()
+        backgroundScope.launch { flows.detectionList.collect { seen += it } }
+        runCurrent()
+        fun entries() = seen.last().groups.single().entries!!
+        assertEquals(3, (entries().single() as DetectionListEntry.Stack).model.count)
+        // Nothing is dropped from the list itself
+        assertEquals(3, seen.last().groups.single().rows.size)
+        assertEquals(seen.last().uncorrelatedItems.size, seen.last().uncorrelatedRows.size)
+
+        // One more of the kind: counted. One of them raised: a row of its own.
+        state.value = state.value.copy(detections = crowd + detection("t4", now))
+        runCurrent()
+        assertEquals(4, (entries().single() as DetectionListEntry.Stack).model.count)
+        state.value = state.value.copy(
+            detections = crowd + detection("t4", now).copy(threatLevel = ThreatLevel.HIGH, threatScore = 75)
+        )
+        runCurrent()
+        assertEquals(1, entries().count { it is DetectionListEntry.Row })
+        assertEquals(3, entries().filterIsInstance<DetectionListEntry.Stack>().single().model.count)
+    }
+
+    @Test
     fun `row models follow the items, carry related counts and the new filters apply`() = runTest {
         val crit = detection("crit", now - 1_000).copy(threatLevel = ThreatLevel.CRITICAL, threatScore = 95)
         val med = detection("med", now - 2_000)

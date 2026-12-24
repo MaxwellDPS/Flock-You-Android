@@ -19,14 +19,21 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import com.flockyou.data.model.Detection
 import com.flockyou.ui.components.DETECTION_ROW_CONTENT_TYPE
+import com.flockyou.ui.components.DETECTION_STACK_CONTENT_TYPE
 import com.flockyou.ui.components.DetectionRowModel
+import com.flockyou.ui.components.DetectionStackModel
+import com.flockyou.ui.components.DetectionStackRow
 import com.flockyou.ui.components.FilteredEmptyState
 import com.flockyou.ui.components.IncidentCard
 import com.flockyou.ui.components.PatternAlertBanner
@@ -80,6 +87,12 @@ internal fun DetectionsList(
     }
     val onIncidentDetectionClick = remember<(Detection) -> Unit>(onOpenDetection) {
         { detection -> onOpenDetection(detection.id) }
+    }
+
+    // Ids of the open stacks; closed by default, kept when the user opens a detection and comes back
+    var openStacks by rememberSaveable { mutableStateOf(emptyList<String>()) }
+    val onToggleStack = remember<(String) -> Unit> {
+        { id -> openStacks = if (id in openStacks) openStacks - id else openStacks + id }
     }
 
     LazyColumn(
@@ -139,6 +152,9 @@ internal fun DetectionsList(
                         detectionRows(
                             rows = listState.uncorrelatedRows,
                             detections = listState.uncorrelatedItems,
+                            entries = listState.uncorrelatedEntries,
+                            openStacks = openStacks,
+                            onToggleStack = onToggleStack,
                             listState = listState,
                             onOpenDetection = onOpenDetection,
                             onMarkReviewed = onMarkReviewed,
@@ -157,6 +173,9 @@ internal fun DetectionsList(
                         detectionRows(
                             rows = group.rows,
                             detections = group.items,
+                            entries = group.entries,
+                            openStacks = openStacks,
+                            onToggleStack = onToggleStack,
                             listState = listState,
                             onOpenDetection = onOpenDetection,
                             onMarkReviewed = onMarkReviewed,
@@ -169,31 +188,60 @@ internal fun DetectionsList(
     }
 }
 
-/** Rows of one group. [rows] and [detections] are aligned 1:1 by the ViewModel. */
+/** One drawn line: the head of a stack, or the detection row at [index]. */
+private class ListLine(val stack: DetectionStackModel?, val index: Int, val inStack: Boolean)
+
+/**
+ * Rows of one group. [rows] and [detections] are aligned 1:1 by the ViewModel; [entries] says
+ * which of them are drawn as a stack (DetectionStacks.kt). An open stack shows its members below it.
+ */
 private fun LazyListScope.detectionRows(
     rows: List<DetectionRowModel>,
     detections: List<Detection>,
+    entries: List<DetectionListEntry>?,
+    openStacks: List<String>,
+    onToggleStack: (String) -> Unit,
     listState: DetectionListUiState,
     onOpenDetection: (String) -> Unit,
     onMarkReviewed: (Detection) -> Unit,
     onMarkFalsePositive: (Detection) -> Unit
 ) {
+    val lines = entries?.flatMap { entry ->
+        when (entry) {
+            is DetectionListEntry.Row -> listOf(ListLine(null, entry.index, inStack = false))
+            is DetectionListEntry.Stack -> listOf(ListLine(entry.model, -1, inStack = false)) +
+                if (entry.model.id in openStacks) entry.indices.map { ListLine(null, it, inStack = true) } else emptyList()
+        }
+    } ?: rows.indices.map { ListLine(null, it, inStack = false) }
     items(
-        count = rows.size,
-        key = { index -> rows[index].id },
-        contentType = { DETECTION_ROW_CONTENT_TYPE }
-    ) { index ->
-        val model = rows[index]
-        val detection = detections.getOrNull(index)?.takeIf { it.id == model.id }
-        DetectionListRow(
-            model = model,
-            detection = detection,
-            isOwnDevice = model.id in listState.ownDeviceIds,
-            placeTag = listState.placeTags[model.id],
-            onOpenDetection = onOpenDetection,
-            onMarkReviewed = onMarkReviewed,
-            onMarkFalsePositive = onMarkFalsePositive
-        )
+        count = lines.size,
+        key = { i -> lines[i].stack?.let { "stack_${it.id}" } ?: rows[lines[i].index].id },
+        contentType = { i -> if (lines[i].stack != null) DETECTION_STACK_CONTENT_TYPE else DETECTION_ROW_CONTENT_TYPE }
+    ) { i ->
+        val line = lines[i]
+        val stack = line.stack
+        if (stack != null) {
+            DetectionStackRow(
+                model = stack,
+                expanded = stack.id in openStacks,
+                onToggle = { onToggleStack(stack.id) },
+                modifier = if (stack.safe) Modifier.graphicsLayer { alpha = SAFE_ROW_ALPHA } else Modifier
+            )
+        } else {
+            val model = rows[line.index]
+            val detection = detections.getOrNull(line.index)?.takeIf { it.id == model.id }
+            Box(modifier = if (line.inStack) Modifier.padding(start = FlockTheme.spacing.lg) else Modifier) {
+                DetectionListRow(
+                    model = model,
+                    detection = detection,
+                    isOwnDevice = model.id in listState.ownDeviceIds,
+                    placeTag = listState.placeTags[model.id],
+                    onOpenDetection = onOpenDetection,
+                    onMarkReviewed = onMarkReviewed,
+                    onMarkFalsePositive = onMarkFalsePositive
+                )
+            }
+        }
     }
 }
 
