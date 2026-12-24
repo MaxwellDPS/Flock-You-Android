@@ -17,6 +17,7 @@ import com.flockyou.service.CellularMonitor.AnomalyType
 import com.flockyou.service.CellularMonitor.CellSnapshot
 import com.flockyou.service.CellularMonitor.Companion.TAG
 import com.flockyou.service.CellularMonitor.StationaryCellChangeEvent
+import com.flockyou.service.telephony.NullSafeCellCallback
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlinx.coroutines.launch
 
@@ -276,21 +277,19 @@ private fun CellularMonitor.registerListener(track: SimTrack) {
     val manager = track.telephony ?: telephonyManager
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         // API 31+ uses TelephonyCallback with DisplayInfoListener for 5G NSA detection
-        val callback = object : TelephonyCallback(),
-            TelephonyCallback.CellInfoListener,
-            TelephonyCallback.ServiceStateListener,
-            TelephonyCallback.DisplayInfoListener {
-            override fun onServiceStateChanged(serviceState: ServiceState) {
-                withSim(track) { onServiceStateForRadioWatch(serviceState) }
+        // (null payloads are dropped by the Java base class: Android 12 sends a null cell list)
+        val callback = object : NullSafeCellCallback() {
+            override fun onService(state: ServiceState) {
+                withSim(track) { onServiceStateForRadioWatch(state) }
             }
 
-            override fun onCellInfoChanged(cellInfo: MutableList<CellInfo>) {
-                processCellInfoChange(cellInfo, track)
+            override fun onCells(cells: List<CellInfo>) {
+                processCellInfoChange(cells, track)
             }
 
-            override fun onDisplayInfoChanged(telephonyDisplayInfo: TelephonyDisplayInfo) {
+            override fun onDisplay(info: TelephonyDisplayInfo) {
                 // In 5G NSA mode, CellInfo shows LTE but DisplayInfo shows NR_NSA
-                track.displayInfoOverrideType = telephonyDisplayInfo.overrideNetworkType
+                track.displayInfoOverrideType = info.overrideNetworkType
                 // The status card follows the primary SIM
                 if (track === primarySim) track.lastKnownCell?.let { updateCellStatus(it) }
             }
