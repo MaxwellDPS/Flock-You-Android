@@ -33,9 +33,16 @@ class LocateScanner(context: Context) {
 
     private val appContext = context.applicationContext
     private val devices = ConcurrentHashMap<String, BluetoothDevice>()
+    private val connectable = ConcurrentHashMap<String, Boolean>()
 
     /** The platform device object for an address heard by this scan (needed to open GATT to a random address). */
     fun deviceFor(address: String): BluetoothDevice? = devices[address.uppercase()]
+
+    /**
+     * Whether the latest advertisement from [address] accepts connections; null when it has not
+     * been heard. Tags can change this, e.g. when they are separated from their owner.
+     */
+    fun isConnectable(address: String): Boolean? = connectable[address.uppercase()]
 
     fun requiredPermissions(): Array<String> =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -99,7 +106,11 @@ class LocateScanner(context: Context) {
     private fun toAdvert(result: ScanResult): LocateAdvert? {
         val address = result.device?.address?.uppercase() ?: return null
         devices[address] = result.device
-        if (devices.size > MAX_DEVICES) devices.keys.take(devices.size - MAX_DEVICES).forEach { devices.remove(it) }
+        connectable[address] = result.isConnectable
+        if (devices.size > MAX_DEVICES) devices.keys.take(devices.size - MAX_DEVICES).forEach {
+            devices.remove(it)
+            connectable.remove(it)
+        }
         val record = result.scanRecord
         val manufacturer = record?.manufacturerSpecificData
         val manufacturerId = if (manufacturer != null && manufacturer.size() > 0) manufacturer.keyAt(0) else null

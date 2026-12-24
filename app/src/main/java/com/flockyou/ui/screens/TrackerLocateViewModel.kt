@@ -1,6 +1,7 @@
 package com.flockyou.ui.screens
 
 import android.content.Context
+import android.util.Log
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -15,6 +16,7 @@ import com.flockyou.locate.LocateSignalTracker
 import com.flockyou.locate.LocateTarget
 import com.flockyou.locate.LocateTargetFollower
 import com.flockyou.locate.SignalState
+import com.flockyou.locate.LocateGuidance
 import com.flockyou.locate.TrackerLocate
 import com.flockyou.locate.TrackerSoundClient
 import com.flockyou.locate.TrackerSoundState
@@ -260,6 +262,12 @@ class TrackerLocateViewModel @Inject constructor(
             }
             return
         }
+        val connectable = scanner.isConnectable(address)
+        Log.i(TAG, "Play sound: connectable=$connectable")
+        if (connectable == false) {
+            _uiState.update { it.copy(soundState = TrackerSoundState.Failed(LocateGuidance.NOT_CONNECTABLE)) }
+            return
+        }
         soundClient.play(device)
     }
 
@@ -277,6 +285,7 @@ class TrackerLocateViewModel @Inject constructor(
     }
 
     companion object {
+        private const val TAG = "TrackerLocate"
         private const val REFRESH_MS = 250L
         private const val IDLE_TICK_POLL_MS = 200L
         private const val BLUETOOTH_CHECK_MS = 2_000L

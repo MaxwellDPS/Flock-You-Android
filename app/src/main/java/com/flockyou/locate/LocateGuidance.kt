@@ -133,6 +133,12 @@ object LocateGuidance {
     fun deviceRecommendations(deviceType: DeviceType?): List<String> =
         deviceType?.let { DetectionPatterns.getDeviceTypeInfo(it).recommendations } ?: emptyList()
 
+    /** Shown when the device's broadcasts do not accept connections, so no command can reach it. */
+    const val NOT_CONNECTABLE =
+        "This device isn't accepting connections right now, so it can't be told to play a sound. Trackers " +
+            "usually refuse while their owner's phone is near, and phones, laptops and earbuds that use Find My " +
+            "may never accept. Use the signal gauge to find it."
+
     /** False for tags that only ring for their owner, so the button could never work. */
     fun canTryPlaySound(deviceType: DeviceType?): Boolean = deviceType != DeviceType.TILE_TRACKER
 
