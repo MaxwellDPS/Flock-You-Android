@@ -4,12 +4,15 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Text
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
@@ -23,9 +26,11 @@ import com.flockyou.data.model.ThreatLevel
 import com.flockyou.ui.components.ProvideAdvancedMode
 import com.flockyou.ui.components.SWIPE_ACTION_MARK_FALSE_POSITIVE
 import com.flockyou.ui.components.SWIPE_ACTION_MARK_REVIEWED
+import com.flockyou.ui.components.UiTestTags
 import com.flockyou.ui.components.buildDetectionRowModel
 import com.flockyou.ui.theme.FlockYouTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -131,6 +136,25 @@ class DetectionsScreenTest {
     /** The clickable row node; its single contentDescription carries the title (see detectionRowSpokenSummary). */
     private fun row(title: String): SemanticsMatcher =
         hasContentDescription(title, substring = true) and hasClickAction()
+
+    // ==================== Stacks ====================
+
+    @Test
+    fun stack_opensToItsRows_andClosesAgain() {
+        val rows = (1..3).map { detection(id = "s$it", threatLevel = ThreatLevel.LOW) }
+        val state = listStateOf(rows)
+        val calls = setList(
+            state.copy(groups = state.groups.map { it.copy(entries = stackEntries(rows, it.key, now)) }),
+            advanced = false
+        )
+        composeTestRule.onAllNodes(hasTestTag(UiTestTags.detectionRow("s1"))).assertCountEquals(0)
+        composeTestRule.onNode(row("3 detections")).performClick()
+        composeTestRule.onNodeWithTag(UiTestTags.detectionRow("s1")).assertExists()
+        composeTestRule.onNodeWithTag(UiTestTags.detectionRow("s3")).assertExists()
+        assertTrue(calls.opened.isEmpty())
+        composeTestRule.onNode(row("3 detections")).performClick()
+        composeTestRule.onAllNodes(hasTestTag(UiTestTags.detectionRow("s1"))).assertCountEquals(0)
+    }
 
     // ==================== First tap opens the detail ====================
 

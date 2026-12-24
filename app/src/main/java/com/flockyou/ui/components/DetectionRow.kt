@@ -269,7 +269,7 @@ internal const val PRIORITIZE_ACTION_LABEL = "Prioritize AI analysis"
  * is spoken through the row description.
  */
 @Composable
-private fun ProtocolTile(protocol: DetectionProtocol, deviceType: DeviceType?) {
+internal fun ProtocolTile(protocol: DetectionProtocol, deviceType: DeviceType?) {
     // No 40dp size token exists: iconLg (32) + sm spacing (8) gives the design's 40dp tile.
     val tileSize = FlockTheme.sizes.iconLg + FlockTheme.spacing.sm
     Box(modifier = Modifier.size(tileSize)) {
@@ -616,7 +616,7 @@ private fun DetectionRowLargeFontAdvancedPreview() = DetectionRowGallery(darkThe
 
 /** "SAFE" badge of a reviewed / user-marked-false-positive row (secondary container, 4.5:1 text). */
 @Composable
-private fun SafeBadge() {
+internal fun SafeBadge() {
     Surface(
         shape = FlockTheme.shapes.xs,
         color = MaterialTheme.colorScheme.secondaryContainer,

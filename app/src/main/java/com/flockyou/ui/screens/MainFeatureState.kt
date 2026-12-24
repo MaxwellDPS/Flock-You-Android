@@ -118,7 +118,9 @@ data class DetectionTimeGroup(
     val items: List<Detection> = emptyList(),
     val highestThreatScore: Int = 0,
     /** Row models of [items], aligned 1:1 (same order, same size). */
-    val rows: List<DetectionRowModel> = emptyList()
+    val rows: List<DetectionRowModel> = emptyList(),
+    /** The lines to draw ([stackEntries]); null = one line per row. */
+    val entries: List<DetectionListEntry>? = null
 )
 
 /** The history list, filtered, sorted, held in a stable order and grouped, off the main thread. */
@@ -140,6 +142,8 @@ data class DetectionListUiState(
     val uncorrelatedItems: List<Detection> = emptyList(),
     /** Row models of [uncorrelatedItems], aligned 1:1. */
     val uncorrelatedRows: List<DetectionRowModel> = emptyList(),
+    /** The lines to draw for [uncorrelatedItems] ([stackEntries]); null = one line per row. */
+    val uncorrelatedEntries: List<DetectionListEntry>? = null,
     /** Ids of [items] the user marked as their own device. */
     val ownDeviceIds: Set<String> = emptySet(),
     val placeTags: Map<String, BaselineAssessment> = emptyMap(),

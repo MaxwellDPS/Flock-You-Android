@@ -24,6 +24,16 @@ import com.flockyou.data.model.DetectionProtocol
  * address: a row never mixes strangers, and the following pattern of one rotating tracker is
  * still raised from the ledger.
  *
+ * Samsung SmartTag service data (0xFD5A) does not help either. Octets 4-11 (the privacy ID)
+ * change together with the address, every 15 minutes. Octets 1-3 (the aging counter, one higher
+ * after each change) are a clock: (time - 1593648000) / 900, "the same for all SmartTags in sync
+ * with the server time" (Yu, Henderson, Tiu, Haines, "Privacy Analysis of Samsung's Crowd-Sourced
+ * Bluetooth Location Tracking System", arXiv 2210.14702). "One higher than before" therefore fits
+ * every SmartTag nearby and is no evidence of one device.
+ *
+ * The history list draws rows that read the same as one row that opens
+ * (ui/screens/DetectionStacks.kt); the stored rows stay separate.
+ *
  * Other protocols are unchanged (WiFi has its own rules; cellular / GNSS / RF rows have no
  * device address).
  */
