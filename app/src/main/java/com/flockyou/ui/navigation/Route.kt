@@ -112,6 +112,9 @@ sealed interface Route {
     /** Aircraft heard before (stored sightings, lookup links); gated by [OemFeatureFlags.ADSB_ENABLED]. */
     @Serializable data object AdsbHistory : Route
 
+    /** App updates page; gated by [OemFeatureFlags.SELF_UPDATE_ENABLED]. */
+    @Serializable data object AppUpdates : Route
+
     /** Alert customization settings page (sounds, vibration, per-threat-level alerts). */
     @Serializable data object AlertCustomization : Route
 
@@ -215,7 +218,7 @@ sealed interface Route {
             Home, Detections, Cellular, Flipper,
             Bluetooth, Gnss, CellInfo, CellTimeline, ActiveProbeHistory,
             Protection, Automation, BackgroundScanning, Developer, EspSniffer, AdsbReceiver,
-            AlertCustomization, Drones, AdsbWatchList, AdsbHistory
+            AlertCustomization, Drones, AdsbWatchList, AdsbHistory, AppUpdates
         )
 
         private val byLegacyName: kotlin.collections.Map<String, Route> by lazy {
@@ -329,6 +332,7 @@ val Route.legacyName: String
         Route.AdsbHistory -> "aircraft_history"
         Route.AlertCustomization -> "alert_customization"
         Route.Drones -> "drones"
+        Route.AppUpdates -> "app_updates"
         is Route.ProtectionSensor ->
             "${Route.PROTECTION_SENSOR_NAME}?${Route.PROTECTION_SENSOR_ARG}=${Route.encode(sensor)}"
         is Route.CellTower ->
@@ -355,6 +359,7 @@ fun Route.isEnabled(): Boolean = when (this) {
     Route.FlipperSettings, Route.Flipper -> OemFeatureFlags.FLIPPER_ZERO_ENABLED
     Route.EspSniffer -> OemFeatureFlags.ESP32_SNIFFER_ENABLED
     Route.AdsbReceiver, Route.AdsbWatchList, Route.AdsbHistory -> OemFeatureFlags.ADSB_ENABLED
+    Route.AppUpdates -> OemFeatureFlags.SELF_UPDATE_ENABLED
     is Route.ProtectionSensor -> when {
         !Route.isValidProtectionSensor(sensor) -> false
         sensor == ProtectionSensors.ULTRASONIC -> OemFeatureFlags.ULTRASONIC_DETECTION_ENABLED

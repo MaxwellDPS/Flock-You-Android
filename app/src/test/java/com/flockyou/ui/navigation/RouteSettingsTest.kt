@@ -17,7 +17,8 @@ class RouteSettingsTest {
         Route.Developer to "developer",
         Route.EspSniffer to "esp_sniffer",
         Route.AdsbReceiver to "aircraft_receiver",
-        Route.AlertCustomization to "alert_customization"
+        Route.AlertCustomization to "alert_customization",
+        Route.AppUpdates to "app_updates"
     )
 
     @Test
@@ -86,6 +87,7 @@ class RouteSettingsTest {
     @Test
     fun `isEnabled gating`() {
         assertEquals(OemFeatureFlags.ESP32_SNIFFER_ENABLED, Route.EspSniffer.isEnabled())
+        assertEquals(OemFeatureFlags.SELF_UPDATE_ENABLED, Route.AppUpdates.isEnabled())
         assertTrue(Route.Protection.isEnabled())
         assertTrue(Route.Automation.isEnabled())
         assertTrue(Route.BackgroundScanning.isEnabled())

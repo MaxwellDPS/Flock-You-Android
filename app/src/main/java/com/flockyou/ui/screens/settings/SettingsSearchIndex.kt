@@ -122,6 +122,8 @@ fun buildSettingsSearchEntries(
         "background", "battery", "boot")
     e("service_health", "Service health", G_SYSTEM, Route.ServiceHealth,
         "health", "detectors", "threads", "threading", "watchdog", "errors", "diagnostics", "status")
+    e("app_updates", "App updates", G_SYSTEM, Route.AppUpdates,
+        "update", "updates", "upgrade", "new version", "install")
     e("developer", "Developer", G_SYSTEM, Route.Developer,
         "developer", "debug", "export", "test mode")
 

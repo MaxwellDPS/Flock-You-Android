@@ -128,7 +128,7 @@ Every route in `ui/navigation/Route.kt`, with its `legacyName`:
 | Settings: Alerts | `Notifications` (`notifications`), `AlertCustomization` (`alert_customization`), `Automation` (`automation`), `SurfaceSettings` (`surface_settings`), `Places` (`places`), `KnownCameras` (`known_cameras`) |
 | Settings: Privacy and security | `Security` (`security`), `NukeSettings` (`nuke_settings`), `Privacy` (`privacy`), `DeviceIntegrity` (`device_integrity`) |
 | Settings: Devices and AI | `FlipperSettings` (`flipper_settings`), `EspSniffer` (`esp_sniffer`), `ActiveProbes` (`active_probes`), `AiSettings` (`ai_settings`), `BugSweep` (also a hub row) |
-| Settings: System | `BackgroundScanning` (`background_scanning`), `ServiceHealth` (`service_health`), `Developer` (`developer`), `TestMode` (`test_mode`, from Developer) |
+| Settings: System | `BackgroundScanning` (`background_scanning`), `ServiceHealth` (`service_health`), `AppUpdates` (`app_updates`, `SELF_UPDATE_ENABLED`), `Developer` (`developer`), `TestMode` (`test_mode`, from Developer) |
 
 `MainViewModel` is scoped to the `Route.Main` back-stack entry (`hiltViewModel(navController.getBackStackEntry<Route.Main>())`): the four tabs and the pushed detail and sensor screens share that one instance. Never `hiltViewModel<MainViewModel>()` in a destination's own entry (it would start a second set of IPC collectors). The detail opens on the **first tap** in every mode; swipes on list rows are shortcuts, never the only path. One app-wide snackbar host (`LocalAppSnackbarHostState`, `ui/components/AppSnackbar.kt`) is provided by the scaffold and survives tab switches.
 
@@ -701,6 +701,7 @@ Compile-time flags set in `gradle.properties`; they apply to the `oem` flavor on
 | `OEM_FEATURE_TOR_ENABLED` | Tor network routing |
 | `OEM_FEATURE_MAP_ENABLED` | Map display and geolocation |
 | `OEM_FEATURE_ADSB_ENABLED` | Aircraft receiver pages and subsystem |
+| `OEM_FEATURE_SELF_UPDATE_ENABLED` | App updates page, daily check and installer (`update/`, OEM flavor only; feed from `URL_APP_UPDATES`, see `docs/SELF_UPDATE.md`) |
 | `OEM_FEATURE_SHANNON_DIAG_ENABLED` | Shannon modem diagnostic capture (OEM flavor only; always off in sideload and system builds) |
 | `OEM_FEATURE_WIFI_MONITOR_ENABLED` | WiFi monitor-mode frame capture and the WiFi presence check (OEM flavor only; needs the image's sniffer daemon) |
 | `OEM_FEATURE_ESP32_SNIFFER_ENABLED` | ESP32 USB sniffer boards (always on in sideload and system builds) |
