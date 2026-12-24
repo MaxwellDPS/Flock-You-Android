@@ -376,8 +376,12 @@ internal fun satObservationRows(state: SatelliteConnectionState?): List<SatSuppo
         ),
         SatSupportRow(
             "Satellite modem callbacks",
-            if (o.modemCallbacks) "Registered" else "Not available on this install",
-            o.modemCallbacks
+            when {
+                o.modemStateCallback -> "Registered"
+                o.modemCallbacks -> "Partly registered: no modem state, so no satellite link from the modem"
+                else -> "Not available on this install"
+            },
+            o.modemStateCallback
         ),
         SatSupportRow(
             "Satellite network callback",

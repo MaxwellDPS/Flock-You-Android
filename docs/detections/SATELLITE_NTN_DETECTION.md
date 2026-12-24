@@ -549,7 +549,7 @@ How a satellite connection is recognised (`SatelliteClassification` in `Satellit
 - The evidence set is `REGISTRATION_FLAG`, `MODEM_STATE`, `NETWORK_TRANSPORT`, `SESSION_ENABLED` and `NETWORK_NAME`. The connection is **platform-confirmed** when any evidence other than the name is present. Only the subscription's own NTN registration flag (or no name being relied on) confirms the *network* (`networkConfirmed`): device-level evidence says a satellite link exists somewhere on the phone, not that this named network is it, so it does not suppress `UNKNOWN_SATELLITE_NETWORK` or the band check.
 - NR-ARFCN is never used to decide that a connection is satellite, because every NTN band overlaps a terrestrial band.
 
-The state machine reports `UNCHANGED`, `CONNECTED`, `UPDATED` or `DISCONNECTED`. Connection anomalies fire only on `CONNECTED`; the band check runs once per NR-ARFCN per connection, and the forced-to-satellite check repeats for a short while after the attach.
+The state machine reports `UNCHANGED`, `CONNECTED`, `UPDATED` or `DISCONNECTED`. A connection ends when the subscription is back on a terrestrial network, when the platform ends the link, when the radio is switched off, or after at least 3 checks over 10 s without service. Link drops inside one open satellite session are one connection. Connection anomalies fire only on `CONNECTED`; the band check runs once per NR-ARFCN per connection, and the forced-to-satellite check repeats for a short while after the attach.
 
 The anomalies that `SatelliteMonitor` raises:
 
@@ -690,8 +690,8 @@ sequenceDiagram
 | Sign | Counts when |
 |------|-------------|
 | (a) Interference-type cellular finding | A `CELLULAR` detection whose kind means terrestrial service was interfered with (2G downgrade, SDM forced 2G, neighbour collapse, suspicious network ID, registration reject, cell barring) above INFO, or any cellular finding at HIGH or above; first seen within 5 minutes before the attach and no later than the last poll that still saw this subscription off satellite. Rows the user marked false positive do not count. Plain cell changes or signal steps (what a drive out of coverage produces) do not count |
-| (b) Jamming | A `GNSS_JAMMING` / `RF_JAMMER` detection (or `GNSS_JAMMER` / `RF_JAMMER` device type) from 5 minutes before to 2 minutes after the attach |
-| (c) Abrupt terrestrial loss | The subscription's last usable signal was at a good level (8 dB above the usable level) and the very next reading had no usable signal or was 15 dB or more weaker; a gradual fade does not count |
+| (b) Jamming | A `GNSS_JAMMING` / `RF_JAMMER` detection (or `GNSS_JAMMER` / `RF_JAMMER` device type) from 5 minutes before to 2 minutes after the attach. GNSS signal loss and multipath count only at HIGH or above |
+| (c) Abrupt terrestrial loss | The subscription's last usable signal was at a good level (8 dB above the usable level) and the very next reading had no usable signal or was 15 dB or more weaker; a gradual fade does not count. Losses during the user's own satellite session (radio on or modem not off), and up to 30 s after it, are not recorded |
 | (d) Terrestrial service working here recently | Trusted terrestrial cells of the cellular detector within 500 m of the current position that it saw within 5 minutes before the attach; having been here before is not enough. Cells with a satellite name and cells seen at or after the attach do not count |
 
 Test-mode detections are left out.
@@ -821,7 +821,7 @@ The anomaly fires on a new connection when the connection events inside the rapi
 | Indicator | Points |
 |-----------|--------|
 | Last terrestrial signal before the switch better than -90 dBm | +10 |
-| Provider unknown | +10 |
+| Provider unknown, and the network is not flagged non-terrestrial by Android | +10 |
 | NR cell outside the NTN bands on a name-only, non-direct-to-cell link (not added to `NRARFCN_NTN_BAND_INVALID` itself) | +15 |
 | More than 3 satellite connections in the rapid-switching window | +5 per connection above 3, at most +20 |
 

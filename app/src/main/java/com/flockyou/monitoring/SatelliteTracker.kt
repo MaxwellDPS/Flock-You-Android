@@ -29,6 +29,8 @@ internal class SatelliteTracker {
         val modemLinkActive: Boolean = false,
         val transportActive: Boolean = false,
         val sessionEnabled: Boolean = false,
+        /** The user's satellite session is open, linked or not (modem in any state but off). */
+        val sessionOpen: Boolean = false,
         val modemSessionType: SatelliteConnectionType = SatelliteConnectionType.GENERIC_NTN,
         val serviceExpected: Boolean = false,
         /** The platform said the satellite link ended: clear even with no service. */
@@ -40,6 +42,9 @@ internal class SatelliteTracker {
         val observation: SatelliteObservation = SatelliteObservation(evaluated = true)
     ) {
         val platformSession: Boolean get() = modemLinkActive || transportActive || sessionEnabled
+
+        /** A session of the device itself, as opposed to a carrier's satellite attach. */
+        val deviceSession: Boolean get() = sessionOpen || modemLinkActive || sessionEnabled
     }
 
     /** The forced-to-satellite state of one connection. */
@@ -62,6 +67,9 @@ internal class SatelliteTracker {
         var forced: ForcedCheck? = null
         /** Wall time of the last poll after which this track was not connected. */
         var lastNotConnectedWall: Long? = null
+        /** Polls in a row, and since when, that Android said "no service" while connected. */
+        var outOfServicePolls: Int = 0
+        var outOfServiceSince: Long = 0L
     }
 
     /** A forced-to-satellite re-check to run with the other detectors' evidence. */
@@ -83,6 +91,9 @@ internal class SatelliteTracker {
     /** Terrestrial signal record per subscription id ([DEFAULT_SUBSCRIPTION] when unknown). */
     private val baselines = HashMap<Int, TerrestrialBaseline>()
 
+    /** Until when a missing signal of a subscription is put down to the satellite session. */
+    private val sessionLossUntil = HashMap<Int, Long>()
+
     /** Satellite connections seen since monitoring started, oldest first. */
     var history: List<SatelliteConnectionEvent> = emptyList()
         private set
@@ -95,6 +106,7 @@ internal class SatelliteTracker {
         tracks.clear()
         primaryKey = null
         baselines.clear()
+        sessionLossUntil.clear()
         history = emptyList()
     }
 
@@ -114,11 +126,24 @@ internal class SatelliteTracker {
 
         // Terrestrial baseline of every subscription that is not on satellite, refreshed on
         // every poll. A readable signal with no usable reading is recorded as a loss, so an
-        // abrupt loss followed by a satellite attach can be told from a fade.
+        // abrupt loss followed by a satellite attach can be told from a fade. A loss during the
+        // user's own satellite session is not recorded: switching satellite on takes cellular
+        // down, and it needs a moment to come back afterwards.
+        for (snap in poll.snapshots) {
+            val usable = snap.signalDbm.let { it != null && it > poll.thresholds.minTerrestrialDbm }
+            when {
+                poll.deviceSession -> sessionLossUntil[snap.subscriptionId] = poll.nowElapsed + SESSION_SETTLE_MS
+                usable || poll.nowElapsed > (sessionLossUntil[snap.subscriptionId] ?: 0L) ->
+                    sessionLossUntil.remove(snap.subscriptionId)
+            }
+        }
         if (!poll.platformSession) {
             for (snap in poll.snapshots) {
                 if (snap.connectionType != SatelliteConnectionType.NONE) continue
                 val dbm = snap.signalDbm
+                if (snap.subscriptionId in sessionLossUntil &&
+                    (dbm == null || dbm <= poll.thresholds.minTerrestrialDbm)
+                ) continue
                 when {
                     dbm != null -> baselines.getOrPut(snap.subscriptionId) { TerrestrialBaseline() }.record(poll.nowElapsed, dbm)
                     snap.signalReadable -> baselines.getOrPut(snap.subscriptionId) { TerrestrialBaseline() }.recordLoss(poll.nowElapsed)
@@ -126,7 +151,7 @@ internal class SatelliteTracker {
             }
         }
 
-        val chosen = chooseSnapshot(poll.snapshots, primaryKey)
+        val chosen = chooseWithSession(poll)
         val present = poll.snapshots.map { it.subscriptionId }.toSet()
 
         // A subscription that went away (SIM removed, permission lost) ends its connection
@@ -172,15 +197,23 @@ internal class SatelliteTracker {
                 legacyRadio = onSatellite && snap.nameUnauthenticated,
                 subscriptionId = snap.subscriptionId.takeIf { onSatellite },
                 cellInfo = if (onSatellite || deviceSession) cellInfoFor(snap) else null,
-                force = isChosen && poll.force,
+                force = (isChosen && poll.force) || linkEnded(t, isChosen, poll) || serviceEnded(t, snap, poll),
                 nowMs = poll.nowWall
             )
-            val r = SatelliteDetermination.reduce(base, input)
+            val r = if (heldBySession(t, snap, isChosen, poll)) {
+                SatelliteDetermination.Result(base, SatelliteDetermination.Transition.UNCHANGED)
+            } else {
+                SatelliteDetermination.reduce(base, input)
+            }
             var state = r.state
             if (isChosen) {
                 state = state.copy(
                     observation = poll.observation,
-                    signalStrength = if (state.isConnected) (snap.signalLevel ?: state.signalStrength) else null,
+                    signalStrength = if (state.isConnected) {
+                        // The cellular level says nothing about a link of the satellite modem
+                        state.ntnSignalStrength?.level?.takeIf { SatelliteDetermination.isSessionOnly(state) }
+                            ?: snap.signalLevel ?: state.signalStrength
+                    } else null,
                     terrestrial = if (state.isConnected) null else terrestrialLink(state.terrestrial, snap)
                 )
             }
@@ -222,6 +255,49 @@ internal class SatelliteTracker {
         }
 
         return Step(publishedState, anomalies, requests)
+    }
+
+    /**
+     * [chooseSnapshot], except that a link known only from device-level signals stays with the
+     * subscription it was given to while they last: the other SIM finding a network would
+     * otherwise take the link over as a second connection.
+     */
+    private fun chooseWithSession(poll: Poll): SubscriptionSnapshot? {
+        val preferred = chooseSnapshot(poll.snapshots, primaryKey)
+        if (preferred == null || preferred.connectionType != SatelliteConnectionType.NONE) return preferred
+        if (!poll.platformSession && !poll.sessionOpen) return preferred
+        val holder = tracks.values.firstOrNull { SatelliteDetermination.isDeviceOnly(it.state) } ?: return preferred
+        return poll.snapshots.firstOrNull { it.subscriptionId == holder.key } ?: preferred
+    }
+
+    /**
+     * The link of a session comes and goes with the view of the sky. While the session stays
+     * open and the phone is on no ground network, that is one connection.
+     */
+    private fun heldBySession(t: Track, snap: SubscriptionSnapshot, isChosen: Boolean, poll: Poll): Boolean =
+        isChosen && poll.sessionOpen && !poll.platformSession &&
+            SatelliteDetermination.isSessionOnly(t.state) &&
+            snap.connectionType == SatelliteConnectionType.NONE &&
+            snap.operatorName.isBlank() && snap.plmn.isBlank()
+
+    /** The device-level signal behind [t]'s connection ended, whichever subscription is primary now. */
+    private fun linkEnded(t: Track, isChosen: Boolean, poll: Poll): Boolean =
+        (poll.force && SatelliteDetermination.hasDeviceEvidence(t.state)) ||
+            (!(isChosen && poll.platformSession) && SatelliteDetermination.isDeviceOnly(t.state))
+
+    /**
+     * Android says [t]'s subscription has no service: at once with the radio off, otherwise
+     * only when it lasts, since a single blank reading happens during a handover.
+     */
+    private fun serviceEnded(t: Track, snap: SubscriptionSnapshot, poll: Poll): Boolean {
+        if (!t.state.isConnected || !snap.noServingEvidence || !(snap.radioOff || snap.outOfService)) {
+            t.outOfServicePolls = 0
+            return false
+        }
+        if (snap.radioOff) return true
+        if (t.outOfServicePolls++ == 0) t.outOfServiceSince = poll.nowElapsed
+        return t.outOfServicePolls >= OUT_OF_SERVICE_POLLS &&
+            poll.nowElapsed - t.outOfServiceSince >= OUT_OF_SERVICE_MS
     }
 
     /**
@@ -333,6 +409,13 @@ internal class SatelliteTracker {
     companion object {
         /** Longer than the store's rapid-detection throttle (DetectionDeduplicator, 5 s). */
         const val FORCED_RAISE_SPACING_MS = 6_000L
+
+        /** How long after a satellite session a missing cellular signal is still put down to it. */
+        const val SESSION_SETTLE_MS = 30_000L
+
+        /** "No service" ends a satellite connection after this many polls over at least [OUT_OF_SERVICE_MS]. */
+        const val OUT_OF_SERVICE_POLLS = 3
+        const val OUT_OF_SERVICE_MS = 10_000L
 
         /** A shown terrestrial signal is replaced only when it moved at least this far. */
         const val TERRESTRIAL_DISPLAY_STEP_DB = 3

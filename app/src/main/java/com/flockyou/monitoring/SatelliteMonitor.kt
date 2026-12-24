@@ -13,20 +13,20 @@ import android.util.Log
 import androidx.core.content.ContextCompat
 import com.flockyou.data.SatelliteThresholds
 import com.flockyou.detection.config.ThresholdMapping
+import com.flockyou.service.telephony.NullSafeSignalCallback
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.BufferOverflow
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -205,17 +205,10 @@ class SatelliteMonitor(
     private val lifecycleLock = Any()
 
     @Volatile
-    private var generation = 0L
+    internal var generation = 0L
 
     /** Wakes the evaluation loop early (telephony callbacks, modem state changes). */
-    private val evaluationRequests = MutableSharedFlow<Unit>(
-        extraBufferCapacity = 1,
-        onBufferOverflow = BufferOverflow.DROP_OLDEST
-    )
-
-    /** The platform said the satellite link ended: clear the state even with no service. */
-    @Volatile
-    private var forceNextEvaluation = false
+    private val evaluationRequests = EvaluationRequests(MIN_EVALUATION_SPACING_MS)
 
     private val evaluationMutex = Mutex()
 
@@ -245,6 +238,20 @@ class SatelliteMonitor(
     /** True once [currentModemState] comes from a real modem-state callback. */
     @Volatile
     internal var modemStateFromPlatform = false
+
+    /**
+     * The modem-state callback says a satellite session is open: the modem is in any state but
+     * off, a link or not. Cellular service may be down because of it. See [satelliteSessionOpen].
+     */
+    @Volatile
+    internal var modemSessionOpen = false
+
+    /** The modem is switching to satellite: an "enabled = false" now is the old answer. */
+    @Volatile
+    private var modemEnabling = false
+
+    /** Repeats failed SatelliteManager registrations (see SatelliteMonitorManager.kt). */
+    internal var registrationRetryJob: Job? = null
 
     /** Set once isNonTerrestrialNetwork() is found missing, so the lookup is not retried. */
     @Volatile
@@ -379,8 +386,10 @@ class SatelliteMonitor(
         val registrationFlag: RegistrationFlagSource = RegistrationFlagSource.UNAVAILABLE,
         /** Terrestrial signal strength is readable (needed for the "unexpected" checks). */
         val terrestrialSignalReadable: Boolean = false,
-        /** SatelliteManager modem callbacks are registered (system / OEM installs). */
+        /** At least one privileged SatelliteManager callback is registered (system / OEM installs). */
         val modemCallbacks: Boolean = false,
+        /** The modem-state callback itself is registered: the only one that reports a satellite link. */
+        val modemStateCallback: Boolean = false,
         val subscriptionsMonitored: Int = 0,
         /** The satellite network transport callback is registered (Android 15+). */
         val transportCallback: Boolean = false,
@@ -395,7 +404,7 @@ class SatelliteMonitor(
     ) {
         /** Nothing identifies a satellite link here except the network name. */
         val nameOnly: Boolean
-            get() = registrationFlag == RegistrationFlagSource.UNAVAILABLE && !modemCallbacks &&
+            get() = registrationFlag == RegistrationFlagSource.UNAVAILABLE && !modemStateCallback &&
                 !transportCallback && !sessionListener
     }
 
@@ -594,10 +603,10 @@ class SatelliteMonitor(
             Log.e(TAG, "Error unregistering SatelliteManager listeners", e)
         }
         satelliteManagerBridge = null
-        modemReportsSatelliteLink = null
-        modemStateFromPlatform = false
-        // A stale "enabled" would read as a satellite session after a restart
-        satelliteEnabled = null
+        registrationRetryJob?.cancel()
+        registrationRetryJob = null
+        // A stale link or "enabled" would read as a satellite session after a restart
+        clearModemCallbackState()
         satelliteProvisioned = null
 
         transportWatcher?.stop()
@@ -617,7 +626,7 @@ class SatelliteMonitor(
             _satelliteState.update { cur ->
                 SatelliteConnectionState(satelliteManagerSupported = cur.satelliteManagerSupported)
             }
-            forceNextEvaluation = false
+            evaluationRequests.clear()
             _connectionHistory.value = emptyList()
         }
 
@@ -626,8 +635,7 @@ class SatelliteMonitor(
 
     /** Ask for an evaluation now instead of at the next interval. */
     internal fun requestEvaluation(force: Boolean = false) {
-        if (force) forceNextEvaluation = true
-        evaluationRequests.tryEmit(Unit)
+        evaluationRequests.request(force)
     }
 
     /**
@@ -640,15 +648,13 @@ class SatelliteMonitor(
         try {
             telephonyCallback?.let { telephonyManager.unregisterTelephonyCallback(it) }
 
-            val callback = object : TelephonyCallback(),
-                TelephonyCallback.ServiceStateListener,
-                TelephonyCallback.SignalStrengthsListener {
-
-                override fun onServiceStateChanged(serviceState: ServiceState) {
+            // Null payloads are dropped by the Java base class (see NullSafeCellCallback)
+            val callback = object : NullSafeSignalCallback() {
+                override fun onService(state: ServiceState) {
                     requestEvaluation()
                 }
 
-                override fun onSignalStrengthsChanged(signalStrength: TelephonySignalStrength) {
+                override fun onSignal(signal: TelephonySignalStrength) {
                     requestEvaluation()
                 }
             }
@@ -671,10 +677,7 @@ class SatelliteMonitor(
                 } catch (e: Exception) {
                     Log.e(TAG, "Error in satellite evaluation", e)
                 }
-                delay(MIN_EVALUATION_SPACING_MS)
-                withTimeoutOrNull((periodicCheckIntervalMs - MIN_EVALUATION_SPACING_MS).coerceAtLeast(1L)) {
-                    evaluationRequests.first()
-                }
+                evaluationRequests.awaitNext(periodicCheckIntervalMs)
             }
         }
     }
@@ -687,8 +690,7 @@ class SatelliteMonitor(
      */
     internal suspend fun evaluate() = evaluationMutex.withLock {
         val gen = generation
-        val force = forceNextEvaluation
-        forceNextEvaluation = false
+        val force = evaluationRequests.takeForce()
 
         val nowWall = System.currentTimeMillis()
         val nowElapsed = SystemClock.elapsedRealtime()
@@ -701,6 +703,9 @@ class SatelliteMonitor(
         // Android 16 public listener: the satellite radio is switched on. Used only where no
         // modem-state callback gives the precise link state (then that decides).
         val sessionEnabled = satelliteEnabled == true && !modemStateFromPlatform
+        // Read after the snapshots: the modem reports the session before cellular goes down, so
+        // a snapshot without service never comes with a stale "no session"
+        val sessionOpen = satelliteSessionOpen()
 
         val observation = SatelliteObservation(
             evaluated = true,
@@ -714,6 +719,7 @@ class SatelliteMonitor(
             },
             terrestrialSignalReadable = snapshots.any { it.signalReadable },
             modemCallbacks = (satelliteManagerBridge?.privilegedRegistrations ?: 0) > 0,
+            modemStateCallback = satelliteManagerBridge?.modemStateRegistered == true,
             subscriptionsMonitored = snapshots.size,
             transportCallback = transportWatcher?.registered == true,
             transportCallbackProblem = transportWatcher?.failure,
@@ -725,6 +731,7 @@ class SatelliteMonitor(
             modemLinkActive = modemLink,
             transportActive = transportActive,
             sessionEnabled = sessionEnabled,
+            sessionOpen = sessionOpen,
             modemSessionType = modemSessionConnectionType(),
             serviceExpected = SatelliteExpectation.serviceExpected(serviceExpectedByUser, satelliteFeatureDeclared),
             force = force,
@@ -781,26 +788,50 @@ class SatelliteMonitor(
         }
     }
 
+    /**
+     * A satellite session is open on the device, linked or not. The modem-state callback
+     * decides where there is one, so a stale "enabled" cannot keep a session open after the
+     * modem reported off; otherwise the enabled state does.
+     */
+    private fun satelliteSessionOpen(): Boolean =
+        if (modemStateFromPlatform) modemSessionOpen else satelliteEnabled == true
+
+    /** Forget everything the SatelliteManager callbacks said about a session or link. */
+    private fun clearModemCallbackState() {
+        modemReportsSatelliteLink = null
+        modemSessionOpen = false
+        modemEnabling = false
+        modemStateFromPlatform = false
+        satelliteEnabled = null
+        currentModemState = SatelliteModemState.UNKNOWN
+    }
+
     internal val satelliteManagerListener = object : SatelliteManagerBridge.Listener {
         override fun onModemState(rawState: Int, stateName: String) {
             val mapped = SatelliteManagerBridge.toMonitorState(stateName)
             val linkActive = SatelliteManagerBridge.isLinkActive(stateName)
+            val sessionOpen = SatelliteManagerBridge.isSessionOpen(stateName)
             val wasActive = modemReportsSatelliteLink == true
+            val wasOpen = modemSessionOpen
             Log.i(TAG, "Satellite modem state: $stateName ($rawState) linkActive=$linkActive")
 
+            modemSessionOpen = sessionOpen
+            modemEnabling = stateName == SatelliteManagerBridge.STATE_ENABLING
             modemStateFromPlatform = true
             currentModemState = mapped
             modemReportsSatelliteLink = linkActive
             satelliteManagerSupported = true
             _satelliteState.update { it.copy(modemState = mapped, satelliteManagerSupported = true) }
 
-            if (linkActive != wasActive) {
+            if (linkActive != wasActive || sessionOpen != wasOpen) {
                 // Positive: the platform itself says the modem is on a satellite link.
                 // Negative: the session ended; force the cleared state through even when
-                // the device has no service at all. A session that is merely off never
+                // the device has no service at all. A link lost while the session stays open
+                // is kept by the tracker (one session, one connection); the session closing
+                // ends it. A session that is merely off never
                 // suppresses carrier-roaming NTN, which is still detected from the
                 // registration info / operator names.
-                requestEvaluation(force = !linkActive)
+                requestEvaluation(force = !linkActive && (wasActive || wasOpen))
             }
         }
 
@@ -827,11 +858,27 @@ class SatelliteMonitor(
         override fun onEnabledChanged(enabled: Boolean) {
             val was = satelliteEnabled
             satelliteEnabled = enabled
+            // Off is off: a link or session the modem callback never ended (its last callback
+            // lost) must not stay
+            val stale = !enabled && !modemEnabling && (modemReportsSatelliteLink == true || modemSessionOpen)
+            if (stale) {
+                modemReportsSatelliteLink = false
+                modemSessionOpen = false
+                currentModemState = SatelliteModemState.DISABLED
+            }
             publishModemState()
             // Session signal: the satellite radio was switched on or off. On: evaluate now.
             // Off after on: the session ended, force the cleared state through even with no
             // service. (Where modem-state callbacks exist they decide; see evaluate().)
-            if (was != enabled && (enabled || was == true)) requestEvaluation(force = !enabled)
+            if (stale || (was != enabled && (enabled || was == true))) requestEvaluation(force = !enabled)
+        }
+
+        override fun onCallbacksLost() {
+            Log.w(TAG, "Phone process died: satellite callbacks lost, registering again")
+            clearModemCallbackState()
+            publishModemState()
+            requestEvaluation(force = true)
+            scheduleRegistrationRetry()
         }
     }
 
