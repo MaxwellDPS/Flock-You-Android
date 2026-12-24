@@ -10,8 +10,9 @@ import java.util.concurrent.ConcurrentSkipListMap
  * a decoder has to be written from.
  *
  * Only [SAMPLE_BYTES] bytes of one record per kind are kept, plus [SHAPE_BYTES] bytes of each
- * distinct record shape, in memory and in the local log: enough for a record header and the
- * start of a message. Nothing is decoded and nothing leaves the device.
+ * distinct record shape, in memory and in the local log: a record header and the message
+ * type. No more than that: the bytes after it can hold a temporary subscriber identity (RRC
+ * setup request, paging), and the log lines are at warning level, which release builds keep. Nothing is decoded and nothing leaves the device.
  */
 class RecordSampler {
     @Volatile
@@ -64,9 +65,10 @@ class RecordSampler {
     }
 
     companion object {
-        /** Header plus a few message bytes; the shortest 5G RRC message is three bytes long */
-        const val SHAPE_BYTES = 16
+        /** The 7-byte 5G RRC record header plus the message byte that holds the type */
+        const val SHAPE_BYTES = 8
         private const val MAX_SHAPES = 64
+        /** Inside the record header */
         const val SAMPLE_BYTES = 6
         private const val MAX_KINDS = 16
     }
