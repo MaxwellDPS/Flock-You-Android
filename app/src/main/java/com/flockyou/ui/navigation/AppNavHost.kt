@@ -69,6 +69,7 @@ import com.flockyou.ui.screens.SATELLITE_TAB_CONNECTION
 import com.flockyou.ui.screens.SATELLITE_TAB_GNSS
 import com.flockyou.ui.screens.cellhistory.CellTimelineScreen
 import com.flockyou.ui.screens.cellhistory.CellTowerDetailScreen
+import com.flockyou.ui.screens.settings.AppUpdatesScreen
 import com.flockyou.ui.screens.settings.AutomationSettingsScreen
 import com.flockyou.ui.screens.settings.BackgroundScanningScreen
 import com.flockyou.ui.screens.settings.DeveloperSettingsScreen
@@ -472,6 +473,11 @@ private fun AppNavGraph(
         }
         composable<Route.BackgroundScanning> {
             BackgroundScanningScreen(
+                onNavigateBack = { navController.popBackGuarded() }
+            )
+        }
+        if (OemFeatureFlags.SELF_UPDATE_ENABLED) composable<Route.AppUpdates> {
+            AppUpdatesScreen(
                 onNavigateBack = { navController.popBackGuarded() }
             )
         }

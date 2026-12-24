@@ -114,6 +114,7 @@ object SettingsHubRows {
     const val BUG_SWEEP = "bug_sweep"
     const val BACKGROUND_SCANNING = "background_scanning"
     const val SERVICE_HEALTH = "service_health"
+    const val APP_UPDATES = "app_updates"
     const val DEVELOPER = "developer"
     const val ABOUT = "about"
 }
@@ -197,6 +198,7 @@ fun buildSettingsHubState(
                 row(SettingsHubRows.BACKGROUND_SCANNING, "Background scanning", backgroundSummary(inputs),
                     Route.BackgroundScanning),
                 row(SettingsHubRows.SERVICE_HEALTH, "Service health", serviceHealthSummary(inputs), Route.ServiceHealth),
+                row(SettingsHubRows.APP_UPDATES, "App updates", "Check for a newer version", Route.AppUpdates),
                 row(SettingsHubRows.DEVELOPER, "Developer",
                     "Advanced mode ${onOff(inputs.advancedMode)} · test mode, export", Route.Developer),
                 row(SettingsHubRows.ABOUT, "About", aboutSummary(inputs), route = null)

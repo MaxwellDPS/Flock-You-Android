@@ -19,6 +19,8 @@ import com.flockyou.service.BootReceiver
 import com.flockyou.service.ScanningService
 import com.flockyou.service.nuke.NukeTriggerMonitor
 import com.flockyou.security.SecureFileWiper
+import com.flockyou.update.AppUpdateSettingsRepository
+import com.flockyou.update.AppUpdateWorker
 import com.flockyou.util.NotificationChannelIds
 import com.flockyou.worker.BackgroundAnalysisWorker
 import com.flockyou.worker.DataRetentionWorker
@@ -50,6 +52,9 @@ class FlockYouApplication : Application(), Configuration.Provider {
 
     @Inject
     lateinit var ouiRepository: OuiRepository
+
+    @Inject
+    lateinit var appUpdateSettingsRepository: AppUpdateSettingsRepository
 
     @Inject
     lateinit var aiSettingsRepository: AiSettingsRepository
@@ -103,6 +108,11 @@ class FlockYouApplication : Application(), Configuration.Provider {
         // Initialize OUI database updates
         applicationScope.launch {
             initializeOuiUpdates()
+        }
+
+        // Daily self-update check (OEM builds, opt-in): scheduled while on, cancelled otherwise
+        applicationScope.launch {
+            AppUpdateWorker.applySetting(this@FlockYouApplication, appUpdateSettingsRepository.settings.first())
         }
 
         // Initialize AI model if enabled

@@ -10,7 +10,15 @@
       oemPersistentProcess          <- -POEM_PERSISTENT_PROCESS            (default false)
       featureDirectBootScanEnabled  <- -POEM_FEATURE_DIRECT_BOOT_SCAN_ENABLED (default false)
       featureWifiMonitorEnabled     <- -POEM_FEATURE_WIFI_MONITOR_ENABLED  (default true)
+      featureSelfUpdateEnabled      <- -POEM_FEATURE_SELF_UPDATE_ENABLED   (default true)
     -->
+
+    <!--
+    Self-update (com.flockyou.update). Neither permission is privileged, so an image whose
+    privapp allowlist predates them still boots and still grants them.
+    -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
 
     <!--
     android:persistent is honoured only for system apps. It keeps the app's MAIN process
@@ -61,6 +69,19 @@
             android:permission="android.permission.DUMP">
             <intent-filter>
                 <action android:name="com.flockyou.SET_WIFI_MONITOR" />
+            </intent-filter>
+        </receiver>
+
+        <!--
+        Install results of a self-update, and the restart after it. Not exported: the results
+        come through this app's own PendingIntent and MY_PACKAGE_REPLACED from the system.
+        -->
+        <receiver
+            android:name="com.flockyou.update.AppUpdateReceiver"
+            android:enabled="${featureSelfUpdateEnabled}"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
 

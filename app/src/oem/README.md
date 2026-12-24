@@ -114,11 +114,12 @@ if (BuildConfig.IS_OEM_BUILD) {
 
 ## OEM-only components
 
-`AndroidManifest.xml` in this directory is merged over `app/src/main/AndroidManifest.xml` for the `oem` flavor only. It requests no permissions. It sets:
+`AndroidManifest.xml` in this directory is merged over `app/src/main/AndroidManifest.xml` for the `oem` flavor only. It requests `REQUEST_INSTALL_PACKAGES` and `UPDATE_PACKAGES_WITHOUT_USER_ACTION` for the self-updater (neither is privileged). It sets:
 
 - `android:persistent` on the application from `-POEM_PERSISTENT_PROCESS` (default `false`).
 - `com.flockyou.directboot.DirectBootReceiver`, enabled by `-POEM_FEATURE_DIRECT_BOOT_SCAN_ENABLED` (default `false`). A skeleton: enabling it crashes the `:directboot` process on every boot until the application class is safe to create before first unlock.
 - `com.flockyou.monitor.WifiMonitorShellReceiver`, enabled by `-POEM_FEATURE_WIFI_MONITOR_ENABLED` (default `true`). Exported, guarded by `android.permission.DUMP`; it stores the WiFi monitor-mode switch when the shell sends `com.flockyou.SET_WIFI_MONITOR` with the boolean extra `enabled` (see `docs/WIFI_MONITOR_DAEMON.md`).
+- `com.flockyou.update.AppUpdateReceiver`, enabled by `-POEM_FEATURE_SELF_UPDATE_ENABLED` (default `true`). Not exported; receives install results and `MY_PACKAGE_REPLACED` (see `docs/SELF_UPDATE.md`).
 
 ## Signing
 

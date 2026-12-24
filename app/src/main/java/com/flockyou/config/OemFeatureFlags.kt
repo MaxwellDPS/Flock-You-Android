@@ -144,6 +144,13 @@ object OemFeatureFlags {
         get() = BuildConfig.FEATURE_ADSB_ENABLED
 
     /**
+     * Self-update from the ChaOS host (`com.flockyou.update`). OEM builds only: sideload and
+     * system builds do not declare the install permissions or the receiver.
+     */
+    val SELF_UPDATE_ENABLED: Boolean
+        get() = BuildConfig.FEATURE_SELF_UPDATE_ENABLED
+
+    /**
      * Pre-unlock (direct boot) observation capture. OEM builds only, default FALSE.
      *
      * When enabled, the OEM manifest overlay's direct-boot-aware receiver/service
@@ -190,6 +197,7 @@ object OemFeatureFlags {
         if (WIFI_MONITOR_ENABLED) add("WiFi Monitor Mode")
         if (ESP32_SNIFFER_ENABLED) add("ESP32 USB Sniffer")
         if (ADSB_ENABLED) add("Aircraft Receiver")
+        if (SELF_UPDATE_ENABLED) add("Self Update")
         if (DIRECT_BOOT_SCAN_ENABLED) add("Direct Boot Capture")
     }
 
@@ -208,6 +216,7 @@ object OemFeatureFlags {
         if (!WIFI_MONITOR_ENABLED) add("WiFi Monitor Mode")
         if (!ESP32_SNIFFER_ENABLED) add("ESP32 USB Sniffer")
         if (!ADSB_ENABLED) add("Aircraft Receiver")
+        if (!SELF_UPDATE_ENABLED) add("Self Update")
         if (!DIRECT_BOOT_SCAN_ENABLED) add("Direct Boot Capture")
     }
 
@@ -232,6 +241,7 @@ object OemFeatureFlags {
         appendLine("  WiFi Monitor Mode: $WIFI_MONITOR_ENABLED")
         appendLine("  ESP32 USB Sniffer: $ESP32_SNIFFER_ENABLED")
         appendLine("  Aircraft Receiver: $ADSB_ENABLED")
+        appendLine("  Self Update: $SELF_UPDATE_ENABLED")
         appendLine("  Direct Boot Capture: $DIRECT_BOOT_SCAN_ENABLED")
     }
 }
