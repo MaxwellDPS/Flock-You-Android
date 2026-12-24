@@ -55,6 +55,14 @@ class TrackerSoundClient(context: Context) {
     private var lastWritten: ByteArray? = null
     private var soundStarted = false
     private var startWritten = false
+    private var target: BluetoothDevice? = null
+    private var attempts = 0
+
+    private val retry = Runnable {
+        synchronized(lock) {
+            if (_state.value == TrackerSoundState.Connecting && gatt == null) connect()
+        }
+    }
 
     private val timeout = Runnable {
         synchronized(lock) {
@@ -71,7 +79,6 @@ class TrackerSoundClient(context: Context) {
     }
 
     /** Connect to [device] and start the sound. Ignored while an attempt is running. */
-    @SuppressLint("MissingPermission")
     fun play(device: BluetoothDevice) {
         synchronized(lock) {
             if (_state.value.isActive) return
@@ -80,18 +87,27 @@ class TrackerSoundClient(context: Context) {
                 return
             }
             resetSession()
+            target = device
             _state.value = TrackerSoundState.Connecting
-            try {
-                gatt = device.connectGatt(appContext, false, callback, BluetoothDevice.TRANSPORT_LE)
-            } catch (e: SecurityException) {
-                finish(TrackerSoundState.Failed("Bluetooth permission is needed to connect to the tracker."))
-                return
-            }
-            if (gatt == null) {
-                finish(TrackerSoundState.Failed("Bluetooth could not start a connection. Check that Bluetooth is on."))
-                return
-            }
+            // Covers all connection attempts together. Posted first, so a failed start clears it.
             handler.postDelayed(timeout, CONNECT_TIMEOUT_MS)
+            connect()
+        }
+    }
+
+    /** Must be called with [lock] held. */
+    @SuppressLint("MissingPermission")
+    private fun connect() {
+        val device = target ?: return
+        attempts++
+        try {
+            gatt = device.connectGatt(appContext, false, callback, BluetoothDevice.TRANSPORT_LE)
+        } catch (e: SecurityException) {
+            finish(TrackerSoundState.Failed("Bluetooth permission is needed to connect to the tracker."))
+            return
+        }
+        if (gatt == null) {
+            finish(TrackerSoundState.Failed("Bluetooth could not start a connection. Check that Bluetooth is on."))
         }
     }
 
@@ -141,13 +157,24 @@ class TrackerSoundClient(context: Context) {
                     }
                     if (!started) finish(TrackerSoundState.Failed("Connected, but could not read the tracker's services."))
                 } else if (newState == BluetoothProfile.STATE_DISCONNECTED || status != BluetoothGatt.GATT_SUCCESS) {
+                    // Tags often miss the first connection request (HCI 0x3E, reported as status 147
+                    // or 133). Nothing has been sent to the tag yet, so trying again is safe.
+                    if (_state.value == TrackerSoundState.Connecting &&
+                        TrackerSoundCommands.shouldRetryConnect(attempts)
+                    ) {
+                        Log.i(TAG, "Connection attempt $attempts failed (status $status), trying again")
+                        closeQuietly(g)
+                        gatt = null
+                        handler.postDelayed(retry, RETRY_DELAY_MS)
+                        return
+                    }
                     // An AirTag ends the sound by dropping the link ([AirGuard]); for the other
                     // protocols a drop after the sound started also means it is over.
                     finish(
                         if (soundStarted) TrackerSoundState.Completed
                         else TrackerSoundState.Failed(
-                            "The tracker did not accept the connection (status $status). It may be out of range, " +
-                                "near its owner, or may have changed its address."
+                            "The tracker did not answer after $attempts tries (status $status). It may be out of " +
+                                "range, near its owner, or may have changed its address."
                         )
                     )
                 }
@@ -301,6 +328,7 @@ class TrackerSoundClient(context: Context) {
     /** Must be called with [lock] held. */
     private fun finish(result: TrackerSoundState) {
         handler.removeCallbacks(timeout)
+        handler.removeCallbacks(retry)
         gatt?.let { closeQuietly(it) }
         gatt = null
         characteristic = null
@@ -309,6 +337,9 @@ class TrackerSoundClient(context: Context) {
 
     private fun resetSession() {
         handler.removeCallbacks(timeout)
+        handler.removeCallbacks(retry)
+        target = null
+        attempts = 0
         gatt?.let { closeQuietly(it) }
         gatt = null
         protocol = null
@@ -345,6 +376,7 @@ class TrackerSoundClient(context: Context) {
     companion object {
         private const val TAG = "TrackerSoundClient"
         private const val CONNECT_TIMEOUT_MS = 15_000L
+        private const val RETRY_DELAY_MS = 500L
         private const val SOUND_END_MARGIN_MS = 3_000L
     }
 }

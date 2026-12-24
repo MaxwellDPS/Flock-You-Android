@@ -159,4 +159,12 @@ class TrackerLocateTest {
         assertTrue(LocateGuidance.deviceRecommendations(DeviceType.AIRTAG).isNotEmpty())
         assertTrue(LocateGuidance.deviceRecommendations(null).isEmpty())
     }
+
+    @Test
+    fun `play sound is not offered for Tile, which only rings for its owner`() {
+        assertFalse(LocateGuidance.canTryPlaySound(DeviceType.TILE_TRACKER))
+        assertTrue(LocateGuidance.playSoundNote(DeviceType.TILE_TRACKER).contains("only ring for their owner"))
+        assertTrue(LocateGuidance.canTryPlaySound(DeviceType.AIRTAG))
+        assertTrue(LocateGuidance.canTryPlaySound(null))
+    }
 }

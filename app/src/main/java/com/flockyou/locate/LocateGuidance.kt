@@ -133,6 +133,9 @@ object LocateGuidance {
     fun deviceRecommendations(deviceType: DeviceType?): List<String> =
         deviceType?.let { DetectionPatterns.getDeviceTypeInfo(it).recommendations } ?: emptyList()
 
+    /** False for tags that only ring for their owner, so the button could never work. */
+    fun canTryPlaySound(deviceType: DeviceType?): Boolean = deviceType != DeviceType.TILE_TRACKER
+
     /**
      * Whether "play sound" is worth offering. Known when the device type says so; otherwise the
      * attempt itself finds out from the tag's GATT services.
@@ -141,7 +144,8 @@ object LocateGuidance {
         DeviceType.AIRTAG ->
             "AirTags accept a play-sound command from any phone once they have been away from their owner."
         DeviceType.TILE_TRACKER ->
-            "Tile has no published way for a non-owner to ring a tag, so this will most likely be refused."
+            "Tile tags only ring for their owner, from the Tile app, so Flock-You can't make this one play a " +
+                "sound. If it isn't yours, use the signal gauge to find it."
         DeviceType.SAMSUNG_SMARTTAG ->
             "SmartTags have no published way for a non-owner to ring them, so this will most likely be refused."
         else ->

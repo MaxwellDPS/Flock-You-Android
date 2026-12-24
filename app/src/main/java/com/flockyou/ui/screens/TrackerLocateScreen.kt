@@ -210,6 +210,7 @@ fun TrackerLocateScreen(
                     )
                     PlaySoundCard(
                         soundState = state.soundState,
+                        canTry = LocateGuidance.canTryPlaySound(state.target?.deviceType),
                         note = LocateGuidance.playSoundNote(state.target?.deviceType),
                         onPlay = viewModel::playSound,
                         onStop = viewModel::stopSound,
@@ -511,6 +512,7 @@ private fun FeedbackToggles(
 @Composable
 private fun PlaySoundCard(
     soundState: TrackerSoundState,
+    canTry: Boolean,
     note: String,
     onPlay: () -> Unit,
     onStop: () -> Unit,
@@ -544,11 +546,13 @@ private fun PlaySoundCard(
             when (soundState) {
                 TrackerSoundState.Idle -> {
                     Text(note, style = MaterialTheme.typography.bodySmall)
-                    Text(
-                        "This connects to the tracker and makes it ring. The sound is audible to anyone nearby.",
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                    Button(onClick = onPlay) { Text("Play sound") }
+                    if (canTry) {
+                        Text(
+                            "This connects to the tracker and makes it ring. The sound is audible to anyone nearby.",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        Button(onClick = onPlay) { Text("Play sound") }
+                    }
                 }
                 TrackerSoundState.Connecting, TrackerSoundState.Starting -> {
                     Row(

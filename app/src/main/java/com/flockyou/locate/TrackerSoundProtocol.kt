@@ -87,6 +87,12 @@ object TrackerSoundCommands {
         return byteArrayOf((opcode and 0xFF).toByte(), ((opcode shr 8) and 0xFF).toByte())
     }
 
+    /** Connection attempts per button press; a tag missing a single request is normal. */
+    const val MAX_CONNECT_ATTEMPTS = 5
+
+    /** Whether to connect again after [attempts] attempts that never got a working link. */
+    fun shouldRetryConnect(attempts: Int): Boolean = attempts < MAX_CONNECT_ATTEMPTS
+
     /** Order in which the services are tried when a tag exposes more than one. */
     val PROTOCOL_PRIORITY = listOf(
         TrackerSoundProtocol.DULT,
