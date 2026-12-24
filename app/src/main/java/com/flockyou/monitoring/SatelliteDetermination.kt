@@ -316,6 +316,21 @@ internal object SatelliteDetermination {
         )
     }
 
+    private val SESSION_EVIDENCE = setOf(SatelliteEvidence.MODEM_STATE, SatelliteEvidence.SESSION_ENABLED)
+    private val DEVICE_EVIDENCE = SESSION_EVIDENCE + SatelliteEvidence.NETWORK_TRANSPORT
+
+    /** The connection is known only from the device's own satellite session (modem state, radio on). */
+    fun isSessionOnly(state: SatelliteConnectionState): Boolean =
+        state.isConnected && state.evidence.isNotEmpty() && state.evidence.all { it in SESSION_EVIDENCE }
+
+    /** The connection is known only from device-level signals, which belong to no subscription. */
+    fun isDeviceOnly(state: SatelliteConnectionState): Boolean =
+        state.isConnected && state.evidence.isNotEmpty() && state.evidence.all { it in DEVICE_EVIDENCE }
+
+    /** Some device-level signal supports the connection. */
+    fun hasDeviceEvidence(state: SatelliteConnectionState): Boolean =
+        state.isConnected && state.evidence.any { it in DEVICE_EVIDENCE }
+
     /** [cur] with the connection dropped; what describes the device (not the link) is kept. */
     fun disconnected(cur: SatelliteConnectionState, nowMs: Long): SatelliteConnectionState =
         SatelliteConnectionState(

@@ -33,11 +33,12 @@ class SatelliteTrackerTest {
         legacyRadio = false, signalDbm = dbm, signalLevel = 3, signalReadable = readable
     )
 
-    private fun noService(sub: Int = 1) = SubscriptionSnapshot(
+    private fun noService(sub: Int = 1, radioOff: Boolean = false, outOfService: Boolean = false) = SubscriptionSnapshot(
         subscriptionId = sub, telephony = null, operatorName = "", simOperatorName = "T-Mobile",
         plmn = "", simPlmn = "310260", ntnFlag = null, registrationFlagInText = false,
         connectionType = SatelliteConnectionType.NONE, radioTechnology = SatelliteMonitor.Companion.NTRadioTechnology.UNKNOWN,
-        legacyRadio = false, signalDbm = null, signalLevel = 0, signalReadable = true, radioUnknown = true
+        legacyRadio = false, signalDbm = null, signalLevel = 0, signalReadable = true, radioUnknown = true,
+        radioOff = radioOff, outOfService = outOfService
     )
 
     private fun starlink(sub: Int = 1, radioUnknown: Boolean = false) = SubscriptionSnapshot(
@@ -68,6 +69,9 @@ class SatelliteTrackerTest {
             vararg snaps: SubscriptionSnapshot,
             transport: Boolean = false,
             serviceExpected: Boolean = false,
+            modemLink: Boolean = false,
+            sessionOpen: Boolean = false,
+            force: Boolean = false,
             evidence: ForcedSatelliteCorrelation.Evidence? = ForcedSatelliteCorrelation.Evidence()
         ): List<SatelliteAnomaly> {
             offset = atMs
@@ -75,6 +79,7 @@ class SatelliteTrackerTest {
                 published,
                 SatelliteTracker.Poll(
                     snapshots = snaps.toList(), transportActive = transport, serviceExpected = serviceExpected,
+                    modemLinkActive = modemLink, sessionOpen = sessionOpen, force = force,
                     nowWall = t0Wall + atMs, nowElapsed = t0Elapsed + atMs,
                     thresholds = defaults, intervalMs = interval
                 )
@@ -213,6 +218,137 @@ class SatelliteTrackerTest {
         )
         val forced = withBefore.single { it.type == SatelliteAnomalyType.FORCED_TO_SATELLITE }
         assertEquals("Downgrade to 2G", forced.technicalDetails[SatelliteAnomalyKeys.FORCED_CELLULAR])
+    }
+
+    // ---------- The user's own satellite session ----------
+
+    private val cellsHere = ForcedSatelliteCorrelation.Evidence(trustedCellsNearby = 2)
+
+    @Test
+    fun `cellular going down for the user's own session is not an abrupt loss`() {
+        val d = Driver()
+        for (i in 0..4) d.poll(i * interval, terrestrial(dbm = -80))
+        // Satellite switched on: cellular is off while the modem searches, then it links
+        for (i in 5..10) d.poll(i * interval, noService(outOfService = true), sessionOpen = true)
+        val linked = d.poll(11 * interval, noService(), modemLink = true, sessionOpen = true, evidence = cellsHere)
+        assertTrue(d.published.isConnected)
+        assertFalse(SatelliteAnomalyType.UNEXPECTED_SATELLITE_CONNECTION in linked.types())
+        assertFalse(SatelliteAnomalyType.SATELLITE_IN_COVERED_AREA in linked.types())
+        val forced = linked.single { it.type == SatelliteAnomalyType.FORCED_TO_SATELLITE }
+        assertEquals("the recently used cells only", AnomalySeverity.LOW, forced.severity)
+    }
+
+    @Test
+    fun `a loss before the session was opened still counts`() {
+        val d = Driver()
+        for (i in 0..4) d.poll(i * interval, terrestrial(dbm = -80))
+        d.poll(5 * interval, noService()) // jammed, then the user opens a session
+        d.poll(6 * interval, noService(), sessionOpen = true)
+        val linked = d.poll(7 * interval, noService(), modemLink = true, sessionOpen = true, evidence = cellsHere)
+        assertEquals(
+            AnomalySeverity.HIGH, linked.single { it.type == SatelliteAnomalyType.FORCED_TO_SATELLITE }.severity
+        )
+    }
+
+    @Test
+    fun `losses count again once cellular is back after a session, or the settling time is over`() {
+        val d = Driver()
+        d.poll(0, noService(), modemLink = true, sessionOpen = true)
+        d.poll(interval, noService(), force = true)
+        assertFalse(d.published.isConnected)
+        d.poll(2 * interval, terrestrial(dbm = -80))
+        d.poll(3 * interval, noService())
+        val attach = d.poll(5 * interval, starlink(), evidence = cellsHere)
+        assertEquals(
+            AnomalySeverity.HIGH, attach.single { it.type == SatelliteAnomalyType.FORCED_TO_SATELLITE }.severity
+        )
+
+        val late = Driver()
+        late.poll(0, terrestrial(dbm = -80))
+        late.poll(interval, noService(), sessionOpen = true)
+        late.poll(interval + SatelliteTracker.SESSION_SETTLE_MS + 1, noService())
+        val lateAttach = late.poll(interval + SatelliteTracker.SESSION_SETTLE_MS + interval, starlink(), evidence = cellsHere)
+        assertEquals(
+            AnomalySeverity.HIGH, lateAttach.single { it.type == SatelliteAnomalyType.FORCED_TO_SATELLITE }.severity
+        )
+    }
+
+    @Test
+    fun `link drops inside one session are one connection, the session closing ends it`() {
+        val d = Driver()
+        d.poll(0, noService(), modemLink = true, sessionOpen = true)
+        for (i in 1..6) {
+            val a = d.poll(i * interval, noService(outOfService = true), modemLink = i % 2 == 0, sessionOpen = true, force = i % 2 == 1)
+            assertTrue(a.types().toString(), a.isEmpty())
+            assertTrue(d.published.isConnected)
+        }
+        assertEquals(1, d.tracker.history.size)
+        d.poll(7 * interval, noService(), force = true)
+        assertFalse(d.published.isConnected)
+    }
+
+    @Test
+    fun `an open session does not hold a connection once the phone is on a ground network`() {
+        val d = Driver()
+        d.poll(0, noService(), modemLink = true, sessionOpen = true)
+        d.poll(interval, terrestrial(), sessionOpen = true)
+        assertFalse(d.published.isConnected)
+        // Nor does it hide a carrier attach
+        assertTrue(SatelliteAnomalyType.SATELLITE_SWITCHOVER in d.poll(2 * interval, starlink(), sessionOpen = true).types())
+    }
+
+    @Test
+    fun `the satellite modem's level is shown during its session, not the cellular one`() {
+        val d = Driver()
+        d.poll(0, noService(), modemLink = true, sessionOpen = true)
+        d.published = d.published.copy(ntnSignalStrength = SatelliteMonitor.NtnSignalStrength(level = 3, dbm = null))
+        d.poll(interval, noService(), modemLink = true, sessionOpen = true)
+        assertEquals(3, d.published.signalStrength)
+        // A carrier link: the cellular level is the link's own
+        val carrier = Driver()
+        carrier.poll(0, starlink())
+        carrier.published = carrier.published.copy(ntnSignalStrength = SatelliteMonitor.NtnSignalStrength(level = 3, dbm = null))
+        carrier.poll(interval, starlink())
+        assertEquals(1, carrier.published.signalStrength)
+    }
+
+    // ---------- No service after satellite ----------
+
+    @Test
+    fun `airplane mode ends the connection at once`() {
+        val d = Driver()
+        d.poll(0, starlink())
+        d.poll(interval, noService(radioOff = true))
+        assertFalse(d.published.isConnected)
+        assertTrue(SatelliteAnomalyType.SATELLITE_SWITCHOVER in d.poll(2 * interval, starlink()).types())
+    }
+
+    @Test
+    fun `lasting no service ends the connection, a blank reading or a short burst does not`() {
+        val d = Driver()
+        d.poll(0, starlink())
+        d.poll(interval, noService()) // blank, service state unknown
+        assertTrue(d.published.isConnected)
+        for (i in 0..3) d.poll(2 * interval + i * 1_000, noService(outOfService = true))
+        assertTrue("four polls in 3 s", d.published.isConnected)
+        d.poll(3 * interval, starlink())
+        for (i in 4..5) d.poll(i * interval, noService(outOfService = true))
+        assertTrue(d.published.isConnected)
+        d.poll(6 * interval, noService(outOfService = true))
+        assertFalse(d.published.isConnected)
+    }
+
+    @Test
+    fun `the end of a link reaches the SIM that held it, and the other SIM does not take it over`() {
+        val d = Driver()
+        d.poll(0, noService(sub = 1), noService(sub = 2), modemLink = true, sessionOpen = true)
+        assertEquals(setOf(1), d.tracker.connectedKeys)
+        d.poll(interval, noService(sub = 1), terrestrial(sub = 2), modemLink = true, sessionOpen = true)
+        assertEquals(setOf(1), d.tracker.connectedKeys)
+        assertEquals(1, d.tracker.history.size)
+        d.poll(2 * interval, noService(sub = 1), terrestrial(sub = 2), force = true)
+        assertTrue(d.tracker.connectedKeys.isEmpty())
+        assertFalse(d.published.isConnected)
     }
 
     // ---------- Stop ----------

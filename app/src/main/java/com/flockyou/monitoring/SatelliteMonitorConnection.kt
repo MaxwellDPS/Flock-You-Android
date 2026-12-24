@@ -55,8 +55,17 @@ internal class SubscriptionSnapshot(
     val signalLevel: Int?,
     val signalReadable: Boolean,
     /** Neither the data nor the voice network type is known (limited service, no permission). */
-    val radioUnknown: Boolean = false
+    val radioUnknown: Boolean = false,
+    /** ServiceState says the cellular radio is off (airplane mode). */
+    val radioOff: Boolean = false,
+    /** ServiceState says there is no normal service (out of service or emergency calls only). */
+    val outOfService: Boolean = false
 ) {
+    /** Nothing at all is known about a serving network. */
+    val noServingEvidence: Boolean
+        get() = connectionType == SatelliteConnectionType.NONE &&
+            operatorName.isBlank() && plmn.isBlank() && ntnFlag != false
+
     /**
      * The network name may not be authenticated: 2G, or a radio type Android does not report.
      * Limited service reports NETWORK_TYPE_UNKNOWN, and a 2G registration cannot be ruled out
@@ -154,7 +163,10 @@ private fun SatelliteMonitor.readSubscription(
         signalDbm = dbm,
         signalLevel = level,
         signalReadable = signalReadable,
-        radioUnknown = dataType == unknownType && voiceType == unknownType
+        radioUnknown = dataType == unknownType && voiceType == unknownType,
+        radioOff = serviceState?.state == ServiceState.STATE_POWER_OFF,
+        outOfService = serviceState?.state == ServiceState.STATE_OUT_OF_SERVICE ||
+            serviceState?.state == ServiceState.STATE_EMERGENCY_ONLY
     )
 }
 
