@@ -176,7 +176,8 @@ object OemFeatureFlags {
         "flipper_settings" to { FLIPPER_ZERO_ENABLED },
         "flipper" to { FLIPPER_ZERO_ENABLED },
         "esp_sniffer" to { ESP32_SNIFFER_ENABLED },
-        "adsb" to { ADSB_ENABLED }
+        "adsb" to { ADSB_ENABLED },
+        "app_updates" to { SELF_UPDATE_ENABLED }
     )
 
     /** True unless [route] belongs to a feature this build disables. */
