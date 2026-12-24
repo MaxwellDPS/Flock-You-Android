@@ -112,6 +112,39 @@ class LteRrcSysInfoTest {
         assertTrue(bcch("si_sib7_p7").isEmpty())
     }
 
+    @Test
+    fun `a new cell that sends the old cell's SIBs byte for byte is judged on its own`() {
+        bcch("sib1_a_3_7")
+        assertTrue(bcch("si_sib3_p6").isEmpty())
+        bcch("sib1_b_3") // for example a clone of A that adds a 2G list
+        assertTrue(bcch("si_sib3_p6").isEmpty())
+        assertEquals(6, (bcch("si_sib7_p7").single() as LegacyReselectionPriority).servingPriority)
+    }
+
+    @Test
+    fun `coming back to a cell is a cell change, and each cell is reported once`() {
+        bcch("sib1_a_3_7")
+        bcch("si_sib3_p3")
+        assertEquals(1, bcch("si_sib7_p6").size)
+        bcch("sib1_b_3")
+        assertTrue(bcch("si_sib3_p6").isEmpty())
+        bcch("sib1_a_3_7") // A again, byte-identical
+        // B's SIB3 (priority 6) must not be compared with A's list
+        assertTrue(bcch("si_sib6_p4").isEmpty())
+        val threeG = bcch("si_sib3_p3").single() as LegacyReselectionPriority
+        assertEquals(LteRrcSysInfo.RAT_3G, threeG.targetRat)
+        assertEquals(3, threeG.servingPriority)
+        assertTrue(bcch("si_sib7_p6").isEmpty()) // 2G was reported for A before
+    }
+
+    @Test
+    fun `a repeated SIB1 is decoded once`() {
+        bcch("sib1_a_3_7")
+        val before = info.decoded
+        assertTrue(bcch("sib1_a_3_7").isEmpty())
+        assertEquals(before, info.decoded)
+    }
+
     // ---- SIB1 schedule
 
     @Test
@@ -164,10 +197,10 @@ class LteRrcSysInfoTest {
         assertEquals("handover", (dcch("mob_r8_ho_geran") as NasSignalingEvent.Forced2gRedirect).releaseCause)
         assertEquals("handover", (dcch("mob_r9_ho_geran") as NasSignalingEvent.Forced2gRedirect).releaseCause)
         assertEquals("cellChangeOrder", (dcch("mob_r8_cco") as NasSignalingEvent.Forced2gRedirect).releaseCause)
-        assertEquals(
-            LteRrcParser.RELEASE_CAUSE_CS_FALLBACK,
-            (dcch("mob_r8_ho_geran_csfb") as NasSignalingEvent.Forced2gRedirect).releaseCause
-        )
+        val callFallback = dcch("mob_r8_ho_geran_csfb") as NasSignalingEvent.Forced2gRedirect
+        assertEquals(LteRrcParser.RELEASE_CAUSE_CS_FALLBACK, callFallback.releaseCause)
+        assertTrue(callFallback.csFallbackIndicated)
+        assertEquals(false, (dcch("mob_r8_ho_geran") as NasSignalingEvent.Forced2gRedirect).csFallbackIndicated)
         assertNull(dcch("mob_r8_ho_utra"))
     }
 
