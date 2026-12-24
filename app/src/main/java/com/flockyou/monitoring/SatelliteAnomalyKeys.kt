@@ -91,8 +91,13 @@ object SatelliteClassification {
     private val NTN_BOOLEAN_PATTERN =
         Regex("NON[_-]?TERRESTRIAL(?:[_-]?NETWORK)?\\s*[=:]\\s*TRUE\\b")
 
-    /** T-Mobile US: its satellite service uses the same PLMNs as its terrestrial network. */
-    private val T_MOBILE_PLMNS = setOf("310260", "311490", "310120")
+    /**
+     * T-Mobile US: its satellite service uses the same PLMNs as its terrestrial network. 310830
+     * and 310210 are reported for the Starlink cells (crowdsourced, not confirmed by the
+     * carrier; docs/aosp-satellite-connectivity.md). A PLMN only names the provider of a link
+     * already found to be satellite; it never makes one.
+     */
+    private val T_MOBILE_PLMNS = setOf("310260", "311490", "310120", "310830", "310210")
 
     /** AT&T (AST SpaceMobile partner). */
     private const val ATT_PLMN = "310410"

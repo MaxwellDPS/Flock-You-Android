@@ -365,7 +365,11 @@ class SatelliteDetectionHandler @Inject constructor(
         val terrestrialDbm = (details[SatelliteAnomalyKeys.LAST_TERRESTRIAL_SIGNAL] as? Number)?.toInt()
         if (terrestrialDbm != null && terrestrialDbm > STRONG_TERRESTRIAL_DBM) score += 10
 
-        if (state.provider == SatelliteProvider.UNKNOWN) score += 10
+        // Not for a network Android itself flags as non-terrestrial: a carrier missing from the
+        // provider list is then our gap, not a sign of anything
+        if (state.provider == SatelliteProvider.UNKNOWN && SatelliteEvidence.REGISTRATION_FLAG !in state.evidence) {
+            score += 10
+        }
 
         // The band anomaly is itself the band evidence; it only adds to other anomalies
         if (anomaly.type != SatelliteAnomalyType.NRARFCN_NTN_BAND_INVALID && cellOutsideNtnBands(anomaly, state)) {

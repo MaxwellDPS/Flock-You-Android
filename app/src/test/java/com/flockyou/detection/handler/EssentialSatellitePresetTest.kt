@@ -329,6 +329,11 @@ class EssentialSatellitePresetTest {
             technicalDetails = unexpected.technicalDetails + (SatelliteAnomalyKeys.LAST_TERRESTRIAL_SIGNAL to -98)
         )
         assertEquals(65, handler.calculateThreatScore(weak, session))
+        // Android's own flag on the network: no unidentified-provider points. A modem link beside it is not enough.
+        val flagged = session.copy(evidence = setOf(SatelliteEvidence.REGISTRATION_FLAG))
+        assertEquals(65, handler.calculateThreatScore(unexpected, flagged))
+        val deviceOnly = session.copy(evidence = setOf(SatelliteEvidence.NETWORK_NAME, SatelliteEvidence.MODEM_STATE))
+        assertEquals(75, handler.calculateThreatScore(unexpected, deviceOnly))
     }
 
     @Test
