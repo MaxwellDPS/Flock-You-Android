@@ -13,7 +13,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import com.flockyou.ui.components.accessibleToggleable
@@ -28,8 +27,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.flockyou.R
-import com.flockyou.privilege.PrivilegeMode
-import com.flockyou.privilege.PrivilegeModeDetector
 import com.flockyou.ui.components.KeyValueRow
 import com.flockyou.ui.components.ProvideAdvancedMode
 import com.flockyou.ui.components.RawFieldsSection
@@ -118,96 +115,6 @@ fun BatteryOptimizationScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             technicalDetails()
-        }
-    }
-}
-
-/**
- * Composable showing the current privilege mode and capabilities.
- * This can be shown in settings or as a debug screen.
- */
-@Composable
-fun PrivilegeModeInfoCard(
-    privilegeMode: PrivilegeMode,
-    modifier: Modifier = Modifier
-) {
-    Card(
-        modifier = modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = when (privilegeMode) {
-                is PrivilegeMode.OEM -> MaterialTheme.colorScheme.primaryContainer
-                is PrivilegeMode.System -> MaterialTheme.colorScheme.secondaryContainer
-                is PrivilegeMode.Sideload -> MaterialTheme.colorScheme.surfaceVariant
-            }
-        )
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = when (privilegeMode) {
-                        is PrivilegeMode.OEM -> Icons.Default.VerifiedUser
-                        is PrivilegeMode.System -> Icons.Default.AdminPanelSettings
-                        is PrivilegeMode.Sideload -> Icons.Default.Security
-                    },
-                    contentDescription = null,
-                    tint = when (privilegeMode) {
-                        is PrivilegeMode.OEM -> MaterialTheme.colorScheme.primary
-                        is PrivilegeMode.System -> MaterialTheme.colorScheme.secondary
-                        is PrivilegeMode.Sideload -> MaterialTheme.colorScheme.onSurfaceVariant
-                    }
-                )
-                Spacer(modifier = Modifier.width(12.dp))
-                Column {
-                    Text(
-                        text = when (privilegeMode) {
-                            is PrivilegeMode.OEM -> "OEM Mode"
-                            is PrivilegeMode.System -> "System Mode"
-                            is PrivilegeMode.Sideload -> "Standard Mode"
-                        },
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.headingSemantics()
-                    )
-                    Text(
-                        text = PrivilegeModeDetector.getModeDescription(privilegeMode),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(12.dp))
-            Divider()
-            Spacer(modifier = Modifier.height(12.dp))
-
-            // Show capabilities
-            val capabilities = PrivilegeModeDetector.getCapabilitiesSummary(privilegeMode)
-            capabilities.forEach { (name, available) ->
-                // The tick / cross is icon and colour only, so the row speaks "<name>: Available" / "Not available".
-                val capabilityText = privilegeCapabilityDescription(name, available)
-                Row(
-                    modifier = Modifier
-                        .clearAndSetSemantics { contentDescription = capabilityText }
-                        .padding(vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = if (available) Icons.Default.CheckCircle else Icons.Default.Cancel,
-                        contentDescription = null,
-                        tint = if (available) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = name,
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                }
-            }
         }
     }
 }
@@ -383,10 +290,6 @@ private fun GettingStartedFeatureItem(
         }
     }
 }
-
-/** Spoken form of one privilege capability row: "Real MAC addresses: Available". Pure. */
-internal fun privilegeCapabilityDescription(name: String, available: Boolean): String =
-    "$name: ${if (available) "Available" else "Not available"}"
 
 // region Previews
 

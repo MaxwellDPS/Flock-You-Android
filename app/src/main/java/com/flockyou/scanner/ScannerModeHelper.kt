@@ -210,23 +210,6 @@ class ScannerModeHelper(private val context: Context) {
     }
 
     /**
-     * Get the optimal BLE scan mode based on privilege level.
-     *
-     * For privileged apps, we can use LOW_LATENCY continuously.
-     * For sideload apps, we should use BALANCED to avoid OS intervention.
-     *
-     * @return ScanSettings.SCAN_MODE_* constant
-     */
-    fun getOptimalBleScanMode(): Int {
-        return if (privilegeMode.hasContinuousBleScan) {
-            android.bluetooth.le.ScanSettings.SCAN_MODE_LOW_LATENCY
-        } else {
-            // Use LOW_LATENCY but expect the OS to downgrade us eventually
-            android.bluetooth.le.ScanSettings.SCAN_MODE_LOW_LATENCY
-        }
-    }
-
-    /**
      * Get the recommended BLE scan duration based on privilege level.
      *
      * Privileged apps can scan longer without OS intervention.

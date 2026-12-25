@@ -7,7 +7,6 @@ import com.flockyou.data.NetworkSettingsRepository
 import com.flockyou.network.geo.IpCountryDatabase
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import okhttp3.Dns
 import okhttp3.OkHttpClient
@@ -129,14 +128,6 @@ class TorAwareHttpClient @Inject constructor(
 
         Log.d(TAG, "Using Tor proxy at ${settings.torProxyHost}:${settings.torProxyPort}")
         return createTorClient(settings.torProxyHost, settings.torProxyPort)
-    }
-
-    /**
-     * Synchronous version for use in contexts where suspend is not available.
-     * Use sparingly - prefer the suspend version when possible.
-     */
-    fun getClientSync(): OkHttpClient {
-        return runBlocking { getClient() }
     }
 
     /**

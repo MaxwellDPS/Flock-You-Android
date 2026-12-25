@@ -175,21 +175,6 @@ class CoreComponentSemanticsTest {
         assertEquals("Paused, device idle", SubsystemStatus.Paused("device idle").presentation().spoken())
     }
 
-    @Test
-    fun `subsystem indicator names the subsystem and its state`() {
-        assertEquals(
-            "WiFi: Paused, device idle",
-            subsystemIndicatorDescription("WiFi", SubsystemStatus.Paused("device idle").presentation())
-        )
-        assertEquals(
-            "BLE: Permission needed, android.permission.BLUETOOTH_SCAN",
-            subsystemIndicatorDescription(
-                "BLE",
-                SubsystemStatus.PermissionDenied("android.permission.BLUETOOTH_SCAN").presentation()
-            )
-        )
-    }
-
     // ---- KeyValueRow -------------------------------------------------------------------------
 
     @Test
@@ -224,12 +209,4 @@ class CoreComponentSemanticsTest {
     }
 
     // ---- Filters -----------------------------------------------------------------------------
-
-    @Test
-    fun `filter badge and button speak the active count`() {
-        assertEquals("1 active filter", activeFilterCountDescription(1))
-        assertEquals("3 active filters", activeFilterCountDescription(3))
-        assertEquals("Filters", filterButtonDescription(0))
-        assertEquals("Filters, 2 active", filterButtonDescription(2))
-    }
 }

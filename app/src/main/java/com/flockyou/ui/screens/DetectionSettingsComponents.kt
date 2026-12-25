@@ -102,26 +102,6 @@ internal fun GlobalToggleCard(
     }
 }
 
-/** Collapsible thresholds card with hoisted state. Kept for existing callers; delegates to [ExpandableSection]. */
-@Composable
-internal fun ThresholdsSectionCard(
-    title: String,
-    expanded: Boolean,
-    onToggle: () -> Unit,
-    content: @Composable () -> Unit
-) {
-    ExpandableSection(
-        title = title,
-        expanded = expanded,
-        onExpandedChange = { onToggle() },
-        icon = Icons.Default.Tune
-    ) {
-        Column(verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)) {
-            content()
-        }
-    }
-}
-
 /**
  * "Thresholds" section of a sensor page: collapsed in simple mode, expanded in advanced mode (the saved state
  * resets when the mode changes).
@@ -204,30 +184,6 @@ private fun feasibilityAccent(level: FeasibilityLevel?): Color = when (level) {
     FeasibilityLevel.HEURISTIC_ONLY -> FlockTheme.colors.statusWarning
     FeasibilityLevel.NOT_FEASIBLE -> MaterialTheme.colorScheme.error
     null -> MaterialTheme.colorScheme.onSurfaceVariant
-}
-
-/** One pattern toggle in its own card. Kept for existing callers; the row itself is [PatternSwitchRow]. */
-@Composable
-internal fun PatternToggleCard(
-    name: String,
-    description: String,
-    enabled: Boolean,
-    globalEnabled: Boolean,
-    onToggle: (Boolean) -> Unit,
-    feasibilityNote: String? = null,
-    feasibilityLevel: FeasibilityLevel? = null
-) {
-    SettingsGroup {
-        PatternSwitchRow(
-            name = name,
-            description = description,
-            enabled = enabled,
-            globalEnabled = globalEnabled,
-            onToggle = onToggle,
-            feasibilityNote = feasibilityNote,
-            feasibilityLevel = feasibilityLevel
-        )
-    }
 }
 
 /**

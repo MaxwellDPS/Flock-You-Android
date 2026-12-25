@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.material.icons.filled.List
 import androidx.compose.material.icons.filled.PrivacyTip
 import androidx.compose.material3.Card
@@ -111,32 +110,6 @@ internal fun DetectionPrivacyConcernsSection(concerns: List<String>, modifier: M
         bulletColor = MaterialTheme.colorScheme.error,
         modifier = modifier
     )
-}
-
-/** "What you can do" (collapsed in simple mode, expanded in advanced). Nothing when [recommendations] is empty. */
-@Composable
-internal fun DetectionRecommendationsSection(recommendations: List<String>, modifier: Modifier = Modifier) {
-    if (recommendations.isEmpty()) return
-    val advanced = LocalAdvancedMode.current
-    CollapsibleSection(
-        title = "What You Can Do",
-        icon = Icons.Default.Lightbulb,
-        defaultExpanded = advanced,
-        persistKey = sectionKey("detection_recommendations", advanced),
-        badge = "${recommendations.size}",
-        modifier = modifier
-    ) {
-        Column {
-            recommendations.forEach { recommendation ->
-                Text(
-                    text = recommendation,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(vertical = FlockTheme.spacing.xs)
-                )
-            }
-        }
-    }
 }
 
 @Composable

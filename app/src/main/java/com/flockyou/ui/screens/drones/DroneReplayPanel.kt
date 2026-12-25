@@ -37,7 +37,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flockyou.detection.remoteid.DroneFact
 import com.flockyou.detection.remoteid.DroneFlightReplay
 import com.flockyou.detection.remoteid.DroneInfo
-import com.flockyou.detection.remoteid.DroneReplayState
 import com.flockyou.detection.remoteid.GroundPosition
 import com.flockyou.detection.remoteid.RemoteIdSnapshot
 import com.flockyou.ui.components.LocalAdvancedMode
@@ -45,19 +44,7 @@ import com.flockyou.ui.components.RawFieldsSection
 import com.flockyou.ui.components.ToggleFilterChip
 import com.flockyou.ui.theme.FlockTheme
 import kotlinx.coroutines.flow.StateFlow
-import java.util.Locale
 import kotlin.math.roundToInt
-
-/** "62 m up · 11 m/s · heading 270°" ("altitude 1600 m" for a flight without broadcast height); unknown parts are left out. */
-internal fun replayStateLine(state: DroneReplayState?, verticalIsAltitude: Boolean): String {
-    if (state == null) return ""
-    return listOfNotNull(
-        state.heightM?.let { if (verticalIsAltitude) "altitude ${it.toInt()} m" else "${it.toInt()} m up" },
-        state.speedMps?.let { "%.0f m/s".format(Locale.US, it) },
-        state.courseDeg?.let { "heading ${it.toInt()}°" },
-        "no positions received here".takeIf { state.inGap }
-    ).joinToString(" · ")
-}
 
 /** The whole flight in facts: what does not change while it plays. */
 internal fun flightSummaryFacts(replay: DroneReplayUi, startedAtText: String, endedAtText: String): List<DroneFact> = buildList {

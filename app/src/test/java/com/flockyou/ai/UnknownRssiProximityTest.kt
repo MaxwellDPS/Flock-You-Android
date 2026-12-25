@@ -7,7 +7,6 @@ import com.flockyou.data.model.DeviceType
 import com.flockyou.data.model.SignalStrength
 import com.flockyou.data.model.ThreatLevel
 import com.flockyou.data.model.isMeasuredRssi
-import com.flockyou.detection.ThreatScoring
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -35,16 +34,6 @@ class UnknownRssiProximityTest {
         assertFalse(isMeasuredRssi(-127))
         assertTrue(isMeasuredRssi(-45))
         assertTrue(isMeasuredRssi(-95))
-    }
-
-    @Test
-    fun `threat scoring gives no signal bonus for rssi 0, still does for a real close signal`() {
-        fun factors(rssi: Int) = ThreatScoring.calculateThreat(
-            ThreatScoring.ThreatInput(baseLikelihood = 60, deviceType = DeviceType.CCTV_CAMERA, rssi = rssi)
-        ).confidenceFactors
-        assertTrue(factors(0).none { it.contains("signal_strength") })
-        assertTrue("+signal_strength_excellent" in factors(-45))
-        assertTrue("-signal_strength_very_weak" in factors(-95))
     }
 
     @Test

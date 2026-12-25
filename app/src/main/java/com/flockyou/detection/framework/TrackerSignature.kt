@@ -1,6 +1,5 @@
 package com.flockyou.detection.framework
 
-import com.flockyou.data.model.DeviceType
 import com.flockyou.data.model.ThreatLevel
 
 /**
@@ -319,21 +318,6 @@ sealed class EddystoneFrame {
 // ============================================================================
 // BLE Address Analysis
 // ============================================================================
-
-/**
- * Analysis of BLE MAC address behavior
- */
-data class BleAddressAnalysis(
-    val macAddress: String,
-    val addressType: BleAddressCategory,
-    val isRotating: Boolean,
-    val rotationIntervalMs: Long?,
-    val firstSeen: Long,
-    val lastSeen: Long,
-    val seenAtLocations: Int,
-    val advertisementConsistency: Float,  // 0-1, same payload with different MACs?
-    val followingScore: Float              // 0-1, appears at multiple user locations?
-)
 
 /**
  * BLE address type categories

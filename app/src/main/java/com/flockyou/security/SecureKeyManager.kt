@@ -108,30 +108,6 @@ class SecureKeyManager @Inject constructor(
     }
 
     /**
-     * Check if a specific key is hardware-backed (StrongBox or TEE).
-     */
-    fun isKeyHardwareBacked(alias: String): Boolean {
-        return try {
-            val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE)
-            keyStore.load(null)
-            val key = keyStore.getKey(alias, null) as? SecretKey ?: return false
-            val factory = SecretKeyFactory.getInstance(key.algorithm, ANDROID_KEYSTORE)
-            val keyInfo = factory.getKeySpec(key, KeyInfo::class.java) as KeyInfo
-
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                keyInfo.securityLevel == KeyProperties.SECURITY_LEVEL_TRUSTED_ENVIRONMENT ||
-                        keyInfo.securityLevel == KeyProperties.SECURITY_LEVEL_STRONGBOX
-            } else {
-                @Suppress("DEPRECATION")
-                keyInfo.isInsideSecureHardware
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "Error checking key hardware backing for alias: $alias", e)
-            false
-        }
-    }
-
-    /**
      * Get the security level of an existing key.
      */
     fun getKeySecurityLevel(alias: String): SecurityLevel {

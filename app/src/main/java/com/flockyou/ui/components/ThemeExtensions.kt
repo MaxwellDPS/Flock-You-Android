@@ -46,12 +46,6 @@ fun ThreatLevel.toIcon(): ImageVector = when (this) {
     ThreatLevel.INFO -> Icons.Outlined.Info
 }
 
-/** Spoken / written severity, e.g. "Critical severity". Use in content descriptions. */
-fun ThreatLevel.toSeverityLabel(): String = when (this) {
-    ThreatLevel.INFO -> "Informational"
-    else -> "$displayName severity"
-}
-
 /**
  * Get color for signal strength
  */

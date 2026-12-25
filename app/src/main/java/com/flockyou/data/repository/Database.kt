@@ -206,11 +206,7 @@ interface DetectionDao {
     @Query("UPDATE detections SET isActive = 0 WHERE lastSeenTimestamp < :before")
     suspend fun markOldInactive(before: Long)
     
-    @Query("UPDATE detections SET isActive = 1, seenCount = seenCount + 1, lastSeenTimestamp = :timestamp, rssi = :rssi, latitude = COALESCE(:latitude, latitude), longitude = COALESCE(:longitude, longitude) WHERE macAddress = :macAddress")
-    suspend fun updateSeenByMac(macAddress: String, timestamp: Long, rssi: Int, latitude: Double?, longitude: Double?)
     
-    @Query("UPDATE detections SET isActive = 1, seenCount = seenCount + 1, lastSeenTimestamp = :timestamp, rssi = :rssi, latitude = COALESCE(:latitude, latitude), longitude = COALESCE(:longitude, longitude) WHERE ssid = :ssid")
-    suspend fun updateSeenBySsid(ssid: String, timestamp: Long, rssi: Int, latitude: Double?, longitude: Double?)
     
     /**
      * Record a re-sighting of one specific row. Used when the match was found by a key
@@ -390,9 +386,6 @@ interface DetectionDao {
 
     @Query("UPDATE detections SET confirmedThreat = :confirmed WHERE id = :id")
     suspend fun updateConfirmedThreat(id: String, confirmed: Boolean)
-
-    @Query("UPDATE detections SET isActive = 1, seenCount = seenCount + 1, lastSeenTimestamp = :timestamp, rssi = :rssi, latitude = COALESCE(:latitude, latitude), longitude = COALESCE(:longitude, longitude) WHERE serviceUuids LIKE '%' || :serviceUuid || '%'")
-    suspend fun updateSeenByServiceUuid(serviceUuid: String, timestamp: Long, rssi: Int, latitude: Double?, longitude: Double?)
 
     // Related detections queries
 
@@ -597,17 +590,6 @@ object DatabaseKeyManager {
     @Suppress("DEPRECATION")
     private fun keyPrefs(context: Context): SharedPreferences =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE or Context.MODE_MULTI_PROCESS)
-
-    /**
-     * Get or create the database passphrase with hardware-backed protection.
-     * The passphrase is generated once and stored encrypted using Android Keystore.
-     *
-     * @throws IllegalStateException if the stored passphrase exists but cannot be
-     *         decrypted right now for a reason that may be temporary. The stored
-     *         passphrase is left untouched in that case.
-     */
-    fun getOrCreatePassphrase(context: Context): ByteArray =
-        withKeyLock(context) { getOrCreatePassphraseLocked(context) }
 
     /** Caller must hold [withKeyLock]. */
     internal fun getOrCreatePassphraseLocked(context: Context): ByteArray {

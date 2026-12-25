@@ -289,54 +289,6 @@ object BeaconParser {
         override fun hashCode(): Int = publicKey.contentHashCode()
     }
 
-    /**
-     * Parse Apple Find My advertisement
-     */
-    fun parseFindMy(manufacturerData: ByteArray, rssi: Int): FindMyData? {
-        // Find My uses specific payload structure
-        // This is a simplified parser - full implementation requires crypto analysis
-        if (manufacturerData.size < 3) return null
-
-        try {
-            val type = manufacturerData[0].toInt() and 0xFF
-
-            // Find My payloads typically start with specific type indicators
-            val status = when {
-                type == 0x07 -> FindMyData.FindMyStatus.SEPARATED
-                type == 0x05 -> FindMyData.FindMyStatus.PAIRED_NEARBY
-                type == 0x02 -> FindMyData.FindMyStatus.UNPAIRED
-                else -> FindMyData.FindMyStatus.UNKNOWN
-            }
-
-            // Extract public key portion (varies by payload type)
-            val keyStart = if (type == 0x07) 2 else 1
-            val keyEnd = minOf(keyStart + 22, manufacturerData.size)
-            val publicKey = manufacturerData.sliceArray(keyStart until keyEnd)
-
-            // Battery level might be encoded in status byte
-            val batteryLevel = if (manufacturerData.size > 2) {
-                val batteryBits = (manufacturerData[2].toInt() and 0x0C) shr 2
-                when (batteryBits) {
-                    0 -> FindMyData.BatteryLevel.FULL
-                    1 -> FindMyData.BatteryLevel.MEDIUM
-                    2 -> FindMyData.BatteryLevel.LOW
-                    3 -> FindMyData.BatteryLevel.CRITICAL
-                    else -> FindMyData.BatteryLevel.UNKNOWN
-                }
-            } else null
-
-            return FindMyData(
-                publicKey = publicKey,
-                status = status,
-                batteryLevel = batteryLevel,
-                rssi = rssi
-            )
-        } catch (e: Exception) {
-            Log.w(TAG, "Failed to parse Find My data: ${e.message}")
-            return null
-        }
-    }
-
     // ============================================================================
     // Exposure Notification / Unwanted Tracking Detection
     // ============================================================================
@@ -368,42 +320,6 @@ object BeaconParser {
         override fun hashCode(): Int = rollingProximityId.contentHashCode()
     }
 
-    /**
-     * Parse Exposure Notification service data
-     * This can indicate:
-     * 1. COVID-19 exposure notification
-     * 2. Unwanted tracking alert from Find My device
-     */
-    fun parseExposureNotification(serviceData: ByteArray, rssi: Int): UnwantedTrackingData? {
-        // Exposure notification format:
-        // - Bytes 0-15: Rolling Proximity Identifier
-        // - Bytes 16+: Associated Encrypted Metadata (optional)
-        if (serviceData.size < 16) return null
-
-        try {
-            val rpi = serviceData.sliceArray(0..15)
-            val metadata = if (serviceData.size > 16) {
-                serviceData.sliceArray(16 until serviceData.size)
-            } else {
-                ByteArray(0)
-            }
-
-            // Heuristic: Unwanted tracking alerts tend to have specific patterns
-            // This is a simplified check - real implementation needs more analysis
-            val isUnwantedTracking = serviceData.size >= 20
-
-            return UnwantedTrackingData(
-                rollingProximityId = rpi,
-                encryptedMetadata = metadata,
-                isUnwantedTrackingAlert = isUnwantedTracking,
-                rssi = rssi
-            )
-        } catch (e: Exception) {
-            Log.w(TAG, "Failed to parse Exposure Notification: ${e.message}")
-            return null
-        }
-    }
-
     // ============================================================================
     // AltBeacon Parsing
     // ============================================================================
@@ -430,30 +346,6 @@ object BeaconParser {
         }
 
         override fun hashCode(): Int = beaconId.contentHashCode()
-    }
-
-    fun parseAltBeacon(manufacturerData: ByteArray, rssi: Int): AltBeaconData? {
-        if (manufacturerData.size < 24) return null
-
-        try {
-            val code = ((manufacturerData[0].toInt() and 0xFF) shl 8) or
-                       (manufacturerData[1].toInt() and 0xFF)
-            if (code != ALTBEACON_CODE) return null
-
-            val beaconId = manufacturerData.sliceArray(2..21)
-            val refRssi = manufacturerData[22].toInt()
-            val mfrReserved = manufacturerData[23].toInt() and 0xFF
-
-            return AltBeaconData(
-                beaconId = beaconId,
-                referenceRssi = refRssi,
-                manufacturerReserved = mfrReserved,
-                rssi = rssi
-            )
-        } catch (e: Exception) {
-            Log.w(TAG, "Failed to parse AltBeacon: ${e.message}")
-            return null
-        }
     }
 
     // ============================================================================

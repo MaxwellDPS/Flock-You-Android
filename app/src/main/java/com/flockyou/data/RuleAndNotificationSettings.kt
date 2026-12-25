@@ -402,11 +402,6 @@ class RuleSettingsRepository @Inject constructor(
         val enabledCustomRules: List<CustomRule> get() = customRules.filter { it.enabled }
         val enabledHeuristicRules: List<HeuristicRule> get() = heuristicRules.filter { it.enabled }
 
-        fun getCustomRulesByScannerType(scannerType: ScannerType): List<CustomRule> =
-            enabledCustomRules.filter { it.scannerType == scannerType }
-
-        fun getHeuristicRulesByScannerType(scannerType: ScannerType): List<HeuristicRule> =
-            enabledHeuristicRules.filter { it.scannerType == scannerType }
     }
 
     val settings: Flow<RuleSettings> = context.ruleDataStore.data.map { prefs ->
@@ -439,14 +434,6 @@ class RuleSettingsRepository @Inject constructor(
             } else {
                 prefs[key] = updated
             }
-        }
-    }
-
-    suspend fun toggleBuiltinRule(ruleId: String, enabled: Boolean) {
-        editList(Keys.DISABLED_BUILTIN_RULES) { array ->
-            val current = array.mapNotNull { e -> e.takeIf { it.isJsonPrimitive }?.asString }.toSet()
-            val updated = if (enabled) current - ruleId else current + ruleId
-            RuleJsonCodec.toJsonTree(updated).asJsonArray
         }
     }
 

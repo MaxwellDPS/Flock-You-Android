@@ -140,8 +140,6 @@ class SurveillanceAircraftRules(
         state.stored = StoredMark(stored.id, stored.threatLevel, AircraftDetectionText.rowSubtitle(stored))
     }
 
-    fun storedMark(icaoHex: String): StoredMark? = states[icaoHex]?.stored
-
     /** [snapshot] with the aircraft that have a stored detection marked, for the map and list. */
     fun mark(snapshot: AdsbLiveSnapshot): AdsbLiveSnapshot {
         if (states.values.none { it.stored != null }) return snapshot

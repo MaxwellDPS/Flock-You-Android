@@ -152,16 +152,12 @@ object ScanningServiceState {
     private val packetCountsLock = Any()
     val highActivityDevices = MutableStateFlow<List<String>>(emptyList())
 
-    private const val MAX_ERROR_LOG_SIZE = 50
-    private const val MAX_SEEN_DEVICES = 100
     private const val PACKET_RATE_WINDOW_MS = 5000L
     private const val HIGH_ACTIVITY_THRESHOLD = 20f
     private const val MAX_TRACKED_PACKET_DEVICES = 2000
     private const val PACKET_PRUNE_INTERVAL_MS = 30_000L
     private const val PACKET_PRUNE_MIN_INTERVAL_MS = 1_000L
     private var lastPacketPruneMs = 0L // guarded by packetCountsLock
-
-    private val seenDevicesLock = Any()
 
     fun clearErrors() {
         errorLog.value = emptyList()

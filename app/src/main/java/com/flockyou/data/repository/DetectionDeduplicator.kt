@@ -2,7 +2,6 @@ package com.flockyou.data.repository
 
 import android.util.Log
 import com.flockyou.data.model.Detection
-import com.flockyou.data.model.DeviceType
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -326,16 +325,4 @@ class DetectionDeduplicator @Inject constructor() {
         Log.d(TAG, "Evicted ${entriesToRemove.size} oldest throttle entries")
     }
 
-    /**
-     * Clear all throttle state. Call when starting a new scan session.
-     */
-    fun clearThrottleState() {
-        lastDetectionTimes.clear()
-        Log.d(TAG, "Throttle state cleared")
-    }
-
-    /**
-     * Get current throttle cache size (for diagnostics).
-     */
-    fun getThrottleCacheSize(): Int = lastDetectionTimes.size
 }

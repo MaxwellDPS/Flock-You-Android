@@ -94,7 +94,6 @@ class IrCameraController(
 
     fun hasFrontCamera(): Boolean = findCamera(front = true) != null
     fun hasBackCamera(): Boolean = findCamera(front = false) != null
-    fun hasAnyCamera(): Boolean = hasFrontCamera() || hasBackCamera()
 
     /** True when the back camera has a flash unit that can be used as a torch. */
     fun backCameraHasFlash(): Boolean {

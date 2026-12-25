@@ -27,7 +27,6 @@ class QuickWipeTileService : TileService() {
 
     companion object {
         private const val TAG = "QuickWipeTileService"
-        const val ACTION_QUICK_WIPE = "com.flockyou.ACTION_QUICK_WIPE"
         const val ACTION_QUICK_WIPE_CONFIRMED = "com.flockyou.ACTION_QUICK_WIPE_CONFIRMED"
     }
 

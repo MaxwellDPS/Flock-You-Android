@@ -7,7 +7,6 @@ import android.bluetooth.le.ScanResult
 import android.content.*
 import android.os.*
 import android.util.Log
-import com.flockyou.BuildConfig
 import com.flockyou.data.model.*
 import com.flockyou.service.ScanningService.Companion.BLE_HEALTH_UPDATE_THROTTLE_MS
 import com.flockyou.service.ScanningService.Companion.currentSettings
@@ -447,13 +446,3 @@ internal fun ScanningService.formatRawBleData(
     return if (hexParts.isNotEmpty()) hexParts.joinToString("|") else null
 }
 
-/**
- * Format raw BLE data from pre-extracted manufacturer data map.
- */
-internal fun ScanningService.formatRawBleDataFromMap(manufacturerData: Map<Int, String>): String? {
-    if (manufacturerData.isEmpty()) return null
-
-    return manufacturerData.entries.joinToString("|") { (id, data) ->
-        "%04X".format(id) + data
-    }
-}

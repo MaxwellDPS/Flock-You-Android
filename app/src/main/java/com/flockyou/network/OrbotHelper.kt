@@ -86,15 +86,4 @@ class OrbotHelper @Inject constructor(
         }
     }
 
-    fun requestOrbotStart() {
-        try {
-            // Send broadcast to request Orbot to start
-            val intent = Intent("org.torproject.android.intent.action.START").apply {
-                setPackage(ORBOT_PACKAGE_NAME)
-            }
-            context.sendBroadcast(intent)
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to request Orbot start", e)
-        }
-    }
 }

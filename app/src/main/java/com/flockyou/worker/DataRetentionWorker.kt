@@ -129,46 +129,6 @@ class DataRetentionWorker @AssistedInject constructor(
         }
 
         /**
-         * Schedule periodic data cleanup.
-         * Runs daily to enforce retention policy.
-         */
-        fun schedulePeriodicCleanup(context: Context, retentionDays: Int) {
-            val actualRetentionDays = retentionDays.coerceIn(1, MAX_RETENTION_DAYS)
-
-            val inputData = Data.Builder()
-                .putInt(KEY_RETENTION_DAYS, actualRetentionDays)
-                .build()
-
-            val constraints = Constraints.Builder()
-                .setRequiresBatteryNotLow(true)
-                .build()
-
-            val workRequest = PeriodicWorkRequestBuilder<DataRetentionWorker>(
-                1, TimeUnit.DAYS,  // Run daily
-                6, TimeUnit.HOURS  // Flex interval of 6 hours
-            )
-                .setConstraints(constraints)
-                .setInputData(inputData)
-                .setBackoffCriteria(
-                    BackoffPolicy.EXPONENTIAL,
-                    WorkRequest.MIN_BACKOFF_MILLIS,
-                    TimeUnit.MILLISECONDS
-                )
-                .addTag(TAG)
-                .build()
-
-            WorkManager.getInstance(context).enqueueUniquePeriodicWork(
-                WORK_NAME,
-                ExistingPeriodicWorkPolicy.UPDATE,
-                workRequest
-            )
-
-            if (BuildConfig.DEBUG) {
-                Log.d(TAG, "Scheduled periodic data cleanup (retention: $actualRetentionDays days)")
-            }
-        }
-
-        /**
          * Trigger immediate cleanup.
          */
         fun triggerImmediateCleanup(context: Context, retentionDays: Int): java.util.UUID {
