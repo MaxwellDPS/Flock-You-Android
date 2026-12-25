@@ -521,9 +521,10 @@ class BleDetectionHandler @Inject constructor(
             return result
         }
 
-        // Rate limiting check
+        // Rate limiting check. A clock that was set back counts as due: a last time in the future
+        // used to silence every address already heard until the clock had caught up with it.
         val lastTime = lastDetectionTime[context.macAddress]
-        if (lastTime != null && now - lastTime < config.rateLimitMs) {
+        if (lastTime != null && now - lastTime in 0 until config.rateLimitMs) {
             return rateLimitedAxonBurst(context, now)
         }
 
@@ -561,7 +562,7 @@ class BleDetectionHandler @Inject constructor(
     private fun rateLimitedAxonBurst(context: BleDetectionContext, now: Long): BleDetectionResult? {
         if (context.advertisingRate < config.advertisingRateSpikeThreshold) return null
         val lastBurst = axonActivations[context.macAddress]?.maxOfOrNull { it.timestamp }
-        if (lastBurst != null && now - lastBurst < config.rateLimitMs) return null
+        if (lastBurst != null && now - lastBurst in 0 until config.rateLimitMs) return null
         if (checkAxonSpoofTool(context) != null) return null
         val result = checkAdvertisingRateSpike(context) ?: return null
         lastDetectionTime[context.macAddress] = now

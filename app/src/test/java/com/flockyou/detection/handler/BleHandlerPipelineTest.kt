@@ -426,4 +426,12 @@ class BleHandlerPipelineTest {
         assertTrue(later.matchedPatterns!!.contains("2 activations in past 24h"))
         assertTrue(later.matchedPatterns!!.contains("RECURRING"))
     }
+
+    @Test
+    fun `a clock set back does not silence known addresses`() {
+        val mac = "D8:00:00:00:03:03"
+        assertNotNull(handler.handleDetection(advert(mac, uuids = listOf(tileUuid))))
+        now -= 60 * min
+        assertNotNull(handler.handleDetection(advert(mac, uuids = listOf(tileUuid))))
+    }
 }
