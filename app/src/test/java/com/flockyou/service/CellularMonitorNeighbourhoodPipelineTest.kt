@@ -270,4 +270,63 @@ class CellularMonitorNeighbourhoodPipelineTest {
             monitor.anomalies.value.none { it.severity.severity >= ThreatLevel.HIGH.severity }
         )
     }
+
+    // ==================== the same reused identity on every visit ====================
+
+    private fun visit(cellId: Long) = repeat(3) {
+        locatedStep {
+            cell(cellId, pci = 101, arfcn = 1850, located = true, neighbours = listOf(sight(4, 102, 1850)))
+        }
+    }
+
+    private fun reuseReports() = monitor.anomalies.value.filter { it.type == AnomalyType.NEIGHBOURHOOD_ANOMALY }
+
+    @Test
+    fun `one conflicting cell ID is one report over several visits, with the earlier cell in the details`() =
+        kotlinx.coroutines.test.runTest {
+            learnPlace()
+            visit(5_550_001L)
+            val first = reuseReports().single()
+            assertEquals(ThreatLevel.MEDIUM, first.severity)
+            repeat(3) {
+                visit(7_001_001L)
+                visit(5_550_001L)
+                assertTrue("still an indicator", monitor.primarySim.neighbourhood.current.identityReused)
+            }
+            assertEquals(listOf(first.id), reuseReports().map { it.id })
+
+            val line = "Earlier cell at this place: cell ID 7001001, PCI 101, channel 1850"
+            assertTrue(first.technicalDetails, first.technicalDetails.contains(line))
+            val raw = handler().evaluateAnomaly(first).detectionOrNull?.rawData ?: ""
+            assertTrue(raw, raw.contains(line))
+        }
+
+    @Test
+    fun `a repeated conflict together with a new sign is reported again`() {
+        learnPlace()
+        visit(5_550_001L)
+        visit(7_001_001L)
+        // The same cell ID, now far stronger than any ordinary cell
+        val before = monitor.anomalies.value.map { it.id }.toSet()
+        repeat(3) {
+            locatedStep {
+                cell(5_550_001L, signal = -50, pci = 101, arfcn = 1850, located = true,
+                    neighbours = listOf(sight(4, 102, 1850)))
+            }
+        }
+        val new = monitor.anomalies.value.filter { it.id !in before }
+        assertTrue(new.toString(), new.any {
+            NeighbourhoodFactors.IDENTITY_REUSED in it.contributingFactors && it.severity.severity >= ThreatLevel.MEDIUM.severity
+        })
+    }
+
+    @Test
+    fun `yet another cell ID on the same physical identity is reported at the same level`() {
+        learnPlace()
+        visit(5_550_001L)
+        visit(7_001_001L)
+        visit(5_550_002L)
+        assertEquals(listOf(5_550_001L, 5_550_002L), reuseReports().map { it.cellId })
+        assertTrue(reuseReports().all { it.severity == ThreatLevel.MEDIUM })
+    }
 }

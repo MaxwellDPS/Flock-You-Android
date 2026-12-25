@@ -119,8 +119,16 @@ class CrossDomainAnalyzer @Inject constructor(
      * @param stored the stored detection row for the device; its id is the device key, which
      *   stays the same when the device's MAC rotates and the upsert still matched the row
      * @param sighting this sighting (its location and timestamp are recorded)
+     * @param accuracyMeters accuracy of the sighting's position; null when not known
+     * @param lastMotionAt DeviceMotionMonitor.lastMotionAtOrNull() at the sighting
      */
-    fun recordSighting(stored: Detection, sighting: Detection, isOwnDevice: Boolean = false) {
+    fun recordSighting(
+        stored: Detection,
+        sighting: Detection,
+        isOwnDevice: Boolean = false,
+        accuracyMeters: Float? = null,
+        lastMotionAt: Long? = null
+    ) {
         if (stored.protocol != DetectionProtocol.BLUETOOTH_LE) return
         sightingHistory.record(
             deviceKey = stored.id,
@@ -128,7 +136,9 @@ class CrossDomainAnalyzer @Inject constructor(
             latitude = sighting.latitude,
             longitude = sighting.longitude,
             timestamp = sighting.timestamp,
-            ownDevice = isOwnDevice
+            ownDevice = isOwnDevice,
+            accuracyMeters = accuracyMeters,
+            lastMotionAt = lastMotionAt
         )
     }
 
@@ -148,11 +158,13 @@ class CrossDomainAnalyzer @Inject constructor(
      *
      * @param recentDetections List of recent detections to analyze
      * @param timeWindowMs Time window for correlation analysis (default 10 minutes)
+     * @param ownKeys keys of the devices the user marked as theirs (OwnDeviceMatcher.keySet)
      * @return CorrelationAnalysisResult containing all detected correlations
      */
     suspend fun analyzeCorrelations(
         recentDetections: List<Detection>,
-        timeWindowMs: Long = 600_000 // 10 minutes
+        timeWindowMs: Long = 600_000, // 10 minutes
+        ownKeys: Set<String> = emptySet()
     ): CorrelationAnalysisResult = withContext(Dispatchers.Default) {
         _isAnalyzing.value = true
         Log.i(TAG, "Starting correlation analysis on ${recentDetections.size} detections")
@@ -172,14 +184,15 @@ class CrossDomainAnalyzer @Inject constructor(
             // sighting history below, not from this list.
             // Nor a tracker the user marked as theirs: it is with them all day, so their own
             // tag and one MEDIUM cellular event were "coordinated surveillance", CRITICAL.
+            // The same for their own WiFi network (CorrelationMembers.isOwnTrackingNetwork).
             val ownTrackerRows = sightingHistory.ownDeviceKeys()
             val windowedDetections = recentDetections.filter {
                 now - CorrelationTiming.lastSeenAt(it) <= timeWindowMs && isEvidence(it) &&
-                    it.id !in ownTrackerRows
+                    it.id !in ownTrackerRows && !CorrelationMembers.isOwnTrackingNetwork(it, ownKeys)
             }
 
             // Following is judged from the sighting history, which outlives the window
-            val followingPatterns = detectFollowingPattern(now, timeWindowMs)
+            val followingPatterns = detectFollowingPattern(now, timeWindowMs, ownKeys)
 
             if (windowedDetections.isEmpty() && followingPatterns.isEmpty()) {
                 // Clear what the last pass found, or stale threats stay on screen
@@ -207,7 +220,7 @@ class CrossDomainAnalyzer @Inject constructor(
             correlations.addAll(followingPatterns)
 
             // 3. Check for Coordinated Surveillance
-            val coordinatedSurveillance = detectCoordinatedSurveillance(windowedDetections)
+            val coordinatedSurveillance = detectCoordinatedSurveillance(windowedDetections, now)
             correlations.addAll(coordinatedSurveillance)
 
             // 4. Check for Tracker Networks
@@ -368,8 +381,18 @@ class CrossDomainAnalyzer @Inject constructor(
      * Tile in the user's own car showed "18 distinct locations" after 41 minutes while the
      * tracker row (which always used the 5-minute spacing) said 5. A device that really travels
      * with the user to 3 places over 10+ minutes is still reported (CrossDomainFollowingTest).
+     *
+     * Two more detection-lowering rules, both already used for the tracker row:
+     *  - a tracker needs the row's own verdict (TrackerFollowingRule), not places alone. A tag in a
+     *    parked car that the user passed twice had a card while its row said it was not following.
+     *  - the position accuracy and the phone's last motion go into the place count of other
+     *    devices, so a cell-tower fix or indoor drift is no new place. A fix without accuracy
+     *    counts as exact, as before.
+     * Safe because a device that travels with the user is heard beyond 400 m or without a silence,
+     * and at places further apart than the fixes are wrong. Remaining gap: a device that is with
+     * the user only inside one 400 m area, or heard only with cell-tower positions, gets no card.
      */
-    private fun detectFollowingPattern(now: Long, timeWindowMs: Long): List<CorrelatedThreat> {
+    private fun detectFollowingPattern(now: Long, timeWindowMs: Long, ownKeys: Set<String>): List<CorrelatedThreat> {
         val correlations = mutableListOf<CorrelatedThreat>()
 
         // One entry per device. A tracker the BLE handler knows is counted from the shared
@@ -381,7 +404,7 @@ class CrossDomainAnalyzer @Inject constructor(
             val stops = history.stops
             if (now - stops.maxOf { it.lastSeen } > timeWindowMs) continue
             // A device the user marked as theirs (exact address) is recorded, never alerted
-            if (history.ownDevice) continue
+            if (history.ownDevice || CorrelationMembers.isOwnForFollowingCard(history.latest, ownKeys)) continue
 
             val summary = history.latest.macAddress?.let { trackerLedger.summary(it) }
             if (summary != null && !ledgerSeen.add(summary.deviceKey)) continue
@@ -390,6 +413,8 @@ class CrossDomainAnalyzer @Inject constructor(
             val followingDuration: Long
             val deviceKey: String
             if (summary != null) {
+                if (!com.flockyou.detection.handler.TrackerFollowingRule.isFollowing(
+                        summary, config.followingPatternMinLocations)) continue
                 distinctLocations = summary.places.map {
                     DeviceSightingHistory.Stop(it.latitude!!, it.longitude!!, it.timestamp, it.timestamp)
                 }
@@ -399,7 +424,11 @@ class CrossDomainAnalyzer @Inject constructor(
                 // Same place rule as the tracker row (DistinctPlaces): far from every place
                 // already counted AND at least 5 minutes after the last one. Counting every stop
                 // 50 m apart made one drive past a device "18 distinct locations" in minutes.
-                val points = stops.map { com.flockyou.detection.framework.DistinctPlaces.Point(it.firstSeen, it.latitude, it.longitude) }
+                val points = stops.map {
+                    com.flockyou.detection.framework.DistinctPlaces.Point(
+                        it.firstSeen, it.latitude, it.longitude, it.accuracyMeters?.toDouble() ?: 0.0, it.lastMotionAt
+                    )
+                }
                 val sorted = points.sortedBy { it.timestamp }
                 val indices = com.flockyou.detection.framework.DistinctPlaces.anchorIndices(
                     sorted,
@@ -485,9 +514,12 @@ class CrossDomainAnalyzer @Inject constructor(
      * Detection-lowering change, decided by the user (2026-12-24). What still catches the real
      * case: a serious finding is HIGH by its own row and lifts the pattern as before. Remaining
      * gap: several MEDIUM findings of one operation are shown as a pattern, without an alert.
+     *
+     * HIGH by itself means assessed so recently, see [CorrelationMembers.liftingLevel].
      */
     private fun detectCoordinatedSurveillance(
-        allDetections: List<Detection>
+        allDetections: List<Detection>,
+        now: Long
     ): List<CorrelatedThreat> {
         val correlations = mutableListOf<CorrelatedThreat>()
 
@@ -525,7 +557,12 @@ class CrossDomainAnalyzer @Inject constructor(
 
                 if (timeSpan <= config.coordinatedSurveillanceWindowMs) {
                     val threatLevels = detections.map { it.threatLevel }
-                    val maxThreat = threatLevels.maxByOrNull { it.severity } ?: ThreatLevel.LOW
+                    val maxThreat = detections
+                        .map { CorrelationMembers.liftingLevel(it, now, config.coordinatedSurveillanceWindowMs) }
+                        .maxByOrNull { it.severity } ?: ThreatLevel.LOW
+                    // Weak only because the serious member was not confirmed lately
+                    val outdated = maxThreat.severity < ThreatLevel.HIGH.severity &&
+                        threatLevels.any { it.severity >= ThreatLevel.HIGH.severity }
 
                     // Calculate correlation score
                     val protocolDiversity = protocols.size.toFloat() / DetectionProtocol.entries.size
@@ -562,10 +599,11 @@ class CrossDomainAnalyzer @Inject constructor(
                                 correlationScore = correlationScore,
                                 timeWindow = timeSpan,
                                 spatialProximity = config.coordinatedSurveillanceRadiusMeters,
-                                analysis = buildCoordinatedAnalysis(detections, protocols, weak),
+                                analysis = buildCoordinatedAnalysis(detections, protocols, weak, outdated),
                                 combinedThreatLevel = combinedThreatLevel,
                                 recommendations = if (weak) listOf(
-                                    "No action needed: none of these findings is serious by itself",
+                                    if (outdated) "Look at the serious finding by itself: it was not confirmed again lately"
+                                    else "No action needed: none of these findings is serious by itself",
                                     "Look at each finding if they are still with you somewhere else"
                                 ) else listOf(
                                     "This area has multiple active surveillance systems",
@@ -1019,7 +1057,8 @@ class CrossDomainAnalyzer @Inject constructor(
     private fun buildCoordinatedAnalysis(
         detections: List<Detection>,
         protocols: Set<DetectionProtocol>,
-        weak: Boolean
+        weak: Boolean,
+        outdated: Boolean
     ): String {
         return buildString {
             appendLine(if (weak) "## Different Findings Close Together" else "## Multi-Vector Surveillance Detected")
@@ -1036,7 +1075,8 @@ class CrossDomainAnalyzer @Inject constructor(
             appendLine()
             appendLine("### Assessment")
             if (weak) {
-                appendLine("None of them is serious by itself, and being close together does not show that they are connected.")
+                appendLine((if (outdated) "The serious one was not confirmed again lately" else "None of them is serious by itself") +
+                    ", and being close together does not show that they are connected.")
                 return@buildString
             }
             appendLine("This pattern of multiple surveillance vectors suggests either:")

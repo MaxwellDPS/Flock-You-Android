@@ -88,6 +88,7 @@ fun CellularMonitor.forgetLocationTraces() {
         track.neighbourhood.clear()
         track.timingAdvanceHistory.clear()
         track.cellEvidence.clear()
+        track.downgradeReports.clear()
         track.pendingNeighbourhoodReport = false
         track.pendingTimingAdvanceMismatchReport = false
     }

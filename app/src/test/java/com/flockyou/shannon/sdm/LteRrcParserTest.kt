@@ -182,4 +182,26 @@ class LteRrcParserTest {
         assertNull(parser.parse(nas))
         assertEquals(0L, parser.pdusSeen)
     }
+
+    @Test
+    fun `the serving cell is known per radio and another SIB1 is another cell`() {
+        val p = LteRrcParser()
+        assertNull(p.servingCell(0))
+        p.parseAll(record(3, 0, RrcVectors.named("sib1_a_3_7")))
+        val a = p.servingCell(0)!!
+        assertNull(p.servingCell(1))
+        p.parseAll(record(3, 0, RrcVectors.named("sib1_a_3_7")))
+        assertTrue(!p.servingCell(0)!!.differsFrom(a))
+        p.parseAll(record(3, 0, RrcVectors.named("sib1_b_3")))
+        assertTrue(p.servingCell(0)!!.differsFrom(a))
+        p.endSession()
+        assertNull(p.servingCell(0))
+    }
+
+    @Test
+    fun `a copied cell identity under another network is another cell`() {
+        val cell = LteServingCell("0001", setOf("73456"))
+        assertTrue(cell.differsFrom(LteServingCell("0001", setOf("73499"))))
+        assertTrue(!cell.differsFrom(LteServingCell("0001", emptySet()))) // networks not read
+    }
 }

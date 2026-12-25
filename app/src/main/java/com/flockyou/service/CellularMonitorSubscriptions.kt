@@ -85,6 +85,8 @@ internal class SimTrack(val subscriptionId: Int) {
     val testNetworkCamps = CampedTestNetworkReports()
     // One row per rapid-switching episode per cell (CellularSwitchEpisodes.kt)
     val rapidSwitchEpisodes = RapidSwitchEpisodes()
+    // One row per 2G cell and set of signs a day (CellularDowngradeReports.kt)
+    val downgradeReports = DowngradeReports()
     /** Radio type of the last snapshot whose generation was known (CellularScoring.generationReference). */
     @Volatile var lastKnownNetworkType: Int? = null
 
@@ -115,6 +117,7 @@ internal class SimTrack(val subscriptionId: Int) {
         cellEvidence.clear()
         testNetworkCamps.clear()
         rapidSwitchEpisodes.clear()
+        downgradeReports.clear()
         lastKnownNetworkType = null
     }
 }

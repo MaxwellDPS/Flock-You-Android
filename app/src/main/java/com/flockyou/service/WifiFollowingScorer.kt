@@ -155,6 +155,14 @@ object WifiFollowingScorer {
      * Detection-lowering change, justification: see the position-evidence notes above; a
      * revisit of a spot (home again in the evening) is not the network turning up elsewhere.
      * A follower still reappears when it turns up at a new place of the user's.
+     *
+     * Detection-lowering change, justification: two cars in the same traffic that lose each
+     * other for six minutes and meet again some kilometres on were "heard again at a different
+     * place", which adds 25 points. A gap the user drove through ([droveThrough]) is the same
+     * trip, as in [cameBackAfterParting]. A gap of [SEPARATE_TRIP_MS] or more always counts:
+     * after that long the average speed no longer says it was one trip (home in the morning,
+     * another city in the evening). Remaining gap: a follower lost and met again on one drive
+     * gets no points for it; time together, turns and stops still count.
      */
     fun reappearedElsewhere(sightings: List<NetworkSighting>): Boolean {
         val places = trustedPlaces(sightings)
@@ -163,6 +171,7 @@ object WifiFollowingScorer {
             val b = places[i]
             if (b.timestamp - a.timestamp <= EPISODE_GAP_MS) continue
             if (certainSeparationMeters(a, b) < REAPPEARANCE_MIN_SEPARATION_M) continue
+            if (b.timestamp - a.timestamp < SEPARATE_TRIP_MS && droveThrough(a, b)) continue
             if (isRevisit(b, places.subList(0, i))) continue
             return true
         }
@@ -204,29 +213,75 @@ object WifiFollowingScorer {
     }
 
     /**
-     * The longest time the network was with the user without a gap of more than
-     * [CAR_HOTSPOT_MIN_DURATION_MS]. The time from the first to the last sighting is not that:
-     * the sightings include remembered places of earlier days, so two short encounters a day
-     * apart counted as a day together. Two remembered sightings of one place are its first and
-     * last, and count as one stay when the place was heard often enough in between.
+     * The longest time the network was with the user: it was heard through at least half of it
+     * ([heardBetween]), and no silence in it is longer than [CAR_HOTSPOT_MIN_DURATION_MS]. The
+     * time from the first to the last sighting is not that: the sightings include remembered
+     * places of earlier days, so two short encounters a day apart counted as a day together.
+     *
+     * Detection-lowering change, justification: any silence of up to 30 minutes used to count
+     * as time together, so a car hotspot heard for a moment at 0, 25 and 34 minutes of a drive
+     * was "with the user for 34 minutes" and reported. A device in the user's own car is heard
+     * in nearly every scan, and a scan or position outage of some minutes still leaves it heard
+     * for most of the drive. Remaining gap: a vehicle that follows on one road but is out of
+     * WiFi range for more than half of the time does not reach the 30 minutes. It is still
+     * reported when it takes 3 turns with the user or is there again after a stop.
      */
     fun longestStretchMs(sightings: List<NetworkSighting>): Long {
         var longest = 0L
-        var start = sightings.firstOrNull()?.timestamp ?: return 0L
+        var first = 0
+        // heardMs[i] = time up to sighting i during which the network was with the user
+        val heardMs = LongArray(sightings.size)
         for (i in 1 until sightings.size) {
             val a = sightings[i - 1]
             val b = sightings[i]
             val gapMs = b.timestamp - a.timestamp
-            val oneStay = a.latitude == b.latitude && a.longitude == b.longitude &&
-                gapMs / b.supportCount.coerceAtLeast(1) <= EPISODE_GAP_MS
-            if (gapMs > CAR_HOTSPOT_MIN_DURATION_MS && !oneStay) start = b.timestamp
-            longest = maxOf(longest, b.timestamp - start)
+            val heard = heardBetween(a, b)
+            heardMs[i] = heardMs[i - 1] + if (heard) gapMs else 0L
+            if (!heard && gapMs > CAR_HOTSPOT_MIN_DURATION_MS) {
+                first = i
+                continue
+            }
+            for (k in first until i) {
+                val spanMs = b.timestamp - sightings[k].timestamp
+                if (spanMs <= longest) break
+                if ((heardMs[i] - heardMs[k]) * 2 >= spanMs) {
+                    longest = spanMs
+                    break
+                }
+            }
         }
         return longest
     }
 
+    /**
+     * Whether the network can be taken as in range from sighting [a] to the next one [b]:
+     *  - no more than [EPISODE_GAP_MS] apart, which the app's own scan cadence explains; or
+     *  - up to [CAR_HOTSPOT_MIN_DURATION_MS] apart with the user still in the same place (within
+     *    [REAPPEARANCE_MIN_SEPARATION_M]): a sighting is only recorded with a new position, and
+     *    a phone that stands still gets none, so this silence says nothing; or
+     *  - the first and the last sighting of one remembered place (all that is kept of it), when
+     *    the place was heard often enough in between.
+     */
+    private fun heardBetween(a: NetworkSighting, b: NetworkSighting): Boolean {
+        val gapMs = b.timestamp - a.timestamp
+        if (gapMs <= EPISODE_GAP_MS) return true
+        if (a.latitude == b.latitude && a.longitude == b.longitude &&
+            gapMs / b.supportCount.coerceAtLeast(1) <= EPISODE_GAP_MS
+        ) return true
+        return gapMs <= CAR_HOTSPOT_MIN_DURATION_MS && metersBetween(a, b) <= REAPPEARANCE_MIN_SEPARATION_M
+    }
+
+    private fun metersBetween(a: NetworkSighting, b: NetworkSighting): Double =
+        haversineDistanceMeters(a.latitude, a.longitude, b.latitude, b.longitude)
+
     /** Speed over a gap in the sightings above which the user simply kept driving through it. */
     const val SAME_TRIP_MIN_KMH = 15.0
+
+    /** Two sightings this far apart in time are two trips, whatever the average speed between them. */
+    const val SEPARATE_TRIP_MS = 6 * 60 * 60_000L
+
+    /** The user kept driving from [a] to the later [b]: more than [SAME_TRIP_MIN_KMH] on average. */
+    private fun droveThrough(a: NetworkSighting, b: NetworkSighting): Boolean = speedKmh(a, b) > SAME_TRIP_MIN_KMH
 
     /**
      * The network was not heard for more than [EPISODE_GAP_MS] and then heard again, and the
@@ -247,10 +302,8 @@ object WifiFollowingScorer {
         for (i in 1 until sightings.size) {
             val a = sightings[i - 1]
             val b = sightings[i]
-            val gapMs = b.timestamp - a.timestamp
-            if (gapMs <= EPISODE_GAP_MS) continue
-            val km = haversineDistanceMeters(a.latitude, a.longitude, b.latitude, b.longitude) / 1000.0
-            if (km / (gapMs / 3_600_000.0) > SAME_TRIP_MIN_KMH) continue
+            if (b.timestamp - a.timestamp <= EPISODE_GAP_MS) continue
+            if (droveThrough(a, b)) continue
             // Detection-lowering change (drive audit 2026-12-20), justification: a roadside
             // access point passed on two days at the same spot was "lost for two days and heard
             // again" at walking-pace average speed, which passed this rule. Heard again where it
@@ -410,6 +463,9 @@ object WifiFollowingScorer {
      * minutes in the same traffic is ordinary. They are still reported at HIGH, which alerts.
      * CRITICAL needs what traffic does not do: an hour together, staying through a stop of the
      * user's ([survivedStop]) or [SHARED_ROAD_MIN_TURNS] turns of the user's route.
+     *
+     * The hour is measured by [longestStretchMs]: a car heard now and then over an hour, silent
+     * for more than half of it, no longer lifts the cap. It stays at HIGH, which alerts.
      */
     fun fastRoadCapApplies(sightings: List<NetworkSighting>): Boolean {
         if (sightings.size < 2) return false
@@ -418,6 +474,83 @@ object WifiFollowingScorer {
         if (longestStretchMs(sightings) >= FREEWAY_CAP_LIFT_MS) return false
         if (survivedStop(sightings)) return false
         return turnsWhileInRange(sightings) < SHARED_ROAD_MIN_TURNS
+    }
+
+    /** Factor added when [oneRideCapApplies] lowered a report to HIGH. */
+    const val ONE_RIDE_CAP_FACTOR = "Heard on one unbroken ride only: it can belong to the vehicle you are in " +
+        "(bus, train, taxi) or to someone in it. Rated HIGH until it is heard after you got out or on another trip"
+
+    /**
+     * Whether a following report is held at HIGH because everything known about the network is
+     * one unbroken ride in a vehicle.
+     *
+     * Detection-lowering change (level only, nothing is dropped), justification: the WiFi of the
+     * bus, train or taxi the user sits in, and a passenger's hotspot, are heard the whole way,
+     * take every turn and stay for the whole ride, so each such ride ended in "CRITICAL, network
+     * following you". They are still reported at HIGH, which alerts. CRITICAL needs what the
+     * vehicle itself cannot do, any one of:
+     *  - it was there through a stop of the user of [STOP_MIN_MS] and again further on ([survivedStop]);
+     *  - it was heard while the user walked ([heardOnFoot]);
+     *  - it was heard on another trip ([heardOnSeparateTrips]).
+     * Remaining gap: a car that tails the user without a stop on the way is HIGH, not CRITICAL,
+     * until the user has stopped for ten minutes or walked. Not covered: a ride whose median
+     * speed is below [VEHICLE_MIN_MEDIAN_KMH] and a vehicle that waits ten minutes on the way
+     * are rated as before.
+     */
+    fun oneRideCapApplies(sightings: List<NetworkSighting>): Boolean =
+        atVehicleSpeed(sightings) && !survivedStop(sightings) && !heardOnFoot(sightings) &&
+            !heardOnSeparateTrips(sightings)
+
+    /**
+     * The network stayed in range (no gap over [EPISODE_GAP_MS]) while the user walked: at least
+     * [STOP_MIN_MS] at walking pace that led [STOP_RADIUS_M] or further away. One step in ten
+     * may be faster, for position scatter. Standing still is not walking: a vehicle waits too.
+     */
+    fun heardOnFoot(sightings: List<NetworkSighting>): Boolean = sightings.indices.any { i ->
+        val start = sightings[i]
+        var fast = 0
+        var j = i
+        while (j + 1 < sightings.size && sightings[j].timestamp - start.timestamp < STOP_MIN_MS &&
+            sightings[j + 1].timestamp - sightings[j].timestamp <= EPISODE_GAP_MS
+        ) {
+            if (speedKmh(sightings[j], sightings[j + 1]) > VEHICLE_MIN_MEDIAN_KMH) fast++
+            j++
+        }
+        val end = sightings[j]
+        end.timestamp - start.timestamp >= STOP_MIN_MS && fast * 10 <= j - i &&
+            metersBetween(start, end) >= STOP_RADIUS_M && speedKmh(start, end) <= VEHICLE_MIN_MEDIAN_KMH
+    }
+
+    /**
+     * The network was lost for at least [STOP_MIN_MS] and heard again elsewhere, and the user did
+     * not drive through that gap ([droveThrough]); or [SEPARATE_TRIP_MS] or more lie between two
+     * sightings. A silence at one place is a phone that stands still and gets no new position.
+     */
+    fun heardOnSeparateTrips(sightings: List<NetworkSighting>): Boolean =
+        sightings.zipWithNext().any { (a, b) ->
+            val gapMs = b.timestamp - a.timestamp
+            gapMs >= SEPARATE_TRIP_MS ||
+                (gapMs >= STOP_MIN_MS && metersBetween(a, b) > REAPPEARANCE_MIN_SEPARATION_M && !droveThrough(a, b))
+        }
+
+    /** The reason a CRITICAL following report is held at HIGH, as a factor for its row; null when it is not. */
+    fun criticalCapFactor(sightings: List<NetworkSighting>): String? = when {
+        // First: while it applies, an hour or three turns do not lift the level
+        oneRideCapApplies(sightings) -> ONE_RIDE_CAP_FACTOR
+        fastRoadCapApplies(sightings) -> FAST_ROAD_CAP_FACTOR
+        else -> null
+    }
+
+    /**
+     * Whether a vehicle's WiFi (router default or bland vehicle name) travels with the user
+     * rather than sharing a road: [outlastsSharedRoad], or it was there through a stop of the
+     * user ([survivedStop]). Two sightings alone are too few to tell slow traffic from a walk,
+     * so they need at least [STOP_MIN_MS] between them.
+     */
+    fun vehicleTravelsWithUser(sightings: List<NetworkSighting>): Boolean {
+        if (sightings.size < 2) return false
+        if (sightings.size == 2 && sightings[1].timestamp - sightings[0].timestamp < STOP_MIN_MS) return false
+        return outlastsSharedRoad(sightings) || survivedStop(sightings)
     }
 
     fun haversineDistanceMeters(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
@@ -523,11 +656,12 @@ object WifiFollowingScorer {
     }
 
     private fun speedsKmh(sightings: List<NetworkSighting>): List<Double> =
-        sightings.zipWithNext { a, b ->
-            val distance = haversineDistanceMeters(a.latitude, a.longitude, b.latitude, b.longitude)
-            val timeHours = (b.timestamp - a.timestamp) / 3_600_000.0
-            if (timeHours > 0) distance / 1000.0 / timeHours else 0.0
-        }
+        sightings.zipWithNext { a, b -> speedKmh(a, b) }
+
+    private fun speedKmh(a: NetworkSighting, b: NetworkSighting): Double {
+        val timeHours = (b.timestamp - a.timestamp) / 3_600_000.0
+        return if (timeHours > 0) metersBetween(a, b) / 1000.0 / timeHours else 0.0
+    }
 
     private fun isVehicleMounted(sightings: List<NetworkSighting>): Boolean {
         if (sightings.size < 3) return false

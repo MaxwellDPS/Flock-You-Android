@@ -135,7 +135,10 @@ internal fun BleDetectionHandler.createFindMyDetection(
         // A separated state for "store at once" only when a tag (or a standard frame) says so
         separatedTag = ownerState == TrackerOwnerState.SEPARATED &&
             (!appleDevice || standard?.ownerState == TrackerOwnerState.SEPARATED),
-        nearOwnerTag = ownerState == TrackerOwnerState.NEAR_OWNER && deviceClass != null && !appleDevice
+        nearOwnerTag = ownerState == TrackerOwnerState.NEAR_OWNER && deviceClass != null && !appleDevice,
+        appleDevice = appleDevice,
+        // The merged state: not online when a standard frame next to it says separated
+        onlineAppleDevice = appleDevice && ownerState == TrackerOwnerState.NEAR_OWNER
     )
 }
 
@@ -151,7 +154,8 @@ internal fun separatedBonus(ownerState: TrackerOwnerState): Int =
  * What stays as the name match had it: the method is BLE_DEVICE_NAME until the tracker is
  * following, the manufacturer is the pattern's (null for the generic brands), and the score
  * is never below the pattern's (the "passing by" reduction is not applied: this change adds
- * an escalation path and must not make any named tracker quieter than before).
+ * an escalation path and must not make any named tracker quieter than before). The hold for
+ * one shared ride ([SharedRide]) does apply: it ends at MEDIUM, never below the pattern's score.
  */
 internal fun BleDetectionHandler.createNamedTrackerDetection(
     context: BleDetectionContext,
@@ -197,7 +201,11 @@ internal fun BleDetectionHandler.createTrackerDetection(
     /** The frame says this is a tag away from its owner: never held back (TrackerRows). */
     separatedTag: Boolean = ownerState == TrackerOwnerState.SEPARATED,
     /** The frame says this is a tag with its owner's device nearby ([TrackerRows.holdsNearOwner]). */
-    nearOwnerTag: Boolean = ownerState == TrackerOwnerState.NEAR_OWNER
+    nearOwnerTag: Boolean = ownerState == TrackerOwnerState.NEAR_OWNER,
+    /** An Apple device (Find My class 0), online or not ([SharedRide]). */
+    appleDevice: Boolean = false,
+    /** An Apple device whose frame says it is online ([TrackerRows.holdsOnlineAppleDevice]). */
+    onlineAppleDevice: Boolean = false
 ): BleDetectionResult {
     // Record sighting for tracking analysis (every sighting, also one whose row is held back)
     recordTrackerSighting(context, deviceType)
@@ -211,16 +219,26 @@ internal fun BleDetectionHandler.createTrackerDetection(
     // Nothing known yet, held at LOW instead of the make's MEDIUM base (TrackerRows.UNASSESSED_SCORE)
     val unassessed = lowerWhenPassingBy && TrackerRows.isUnassessed(analysis)
 
+    // Somebody's online phone or laptop near a phone that lies still: stays LOW
+    val onlineAppleHeld = lowerWhenPassingBy &&
+        TrackerRows.holdsOnlineAppleDevice(analysis, onlineAppleDevice, TRACKER_POSSESSION_RSSI)
+
     // Adjust threat score based on stalking analysis
-    val adjustedThreatScore = when {
+    val assessedScore = when {
         nearOwnerHeld -> minOf(threatScore, if (analysis.isPassingBy) 30 else TrackerRows.UNASSESSED_SCORE)
         analysis.suspicionScore >= 80 -> maxOf(threatScore, 90)  // Critical - likely stalking
         analysis.suspicionScore >= 60 -> maxOf(threatScore, 75)  // High - suspicious
         analysis.suspicionScore >= 40 -> maxOf(threatScore, 60)  // Medium - investigate
         analysis.isPassingBy && lowerWhenPassingBy -> minOf(threatScore, 30) // Reduce for passing traffic
-        unassessed -> minOf(threatScore, TrackerRows.UNASSESSED_SCORE)
+        unassessed || onlineAppleHeld -> minOf(threatScore, TrackerRows.UNASSESSED_SCORE)
         else -> threatScore
     }
+
+    // Following, but so far only through one shared ride: at most MEDIUM (SharedRide)
+    val rideHeld = analysis.isFollowingUser && assessedScore > SharedRide.MAX_SCORE &&
+        threatScore <= SharedRide.MAX_SCORE && (appleDevice || nearOwnerTag) && !separatedTag &&
+        SharedRide.explains(trackerLedger.summary(context.macAddress)?.sightings.orEmpty())
+    val adjustedThreatScore = if (rideHeld) SharedRide.MAX_SCORE else assessedScore
     val unassessedHeld = unassessed && !nearOwnerHeld && adjustedThreatScore < threatScore
 
     // Build display name - NEVER null
@@ -238,6 +256,8 @@ internal fun BleDetectionHandler.createTrackerDetection(
     patterns.addAll(analysis.suspicionReasons.map { line ->
         when {
             unassessedHeld && line.startsWith(PRESENT_FOR_PREFIX) -> line + TrackerRows.UNASSESSED_NOTE
+            onlineAppleHeld && line.startsWith(PRESENT_FOR_PREFIX) -> line + TrackerRows.ONLINE_APPLE_DEVICE_NOTE
+            rideHeld && line.startsWith(DETECTED_AT_PREFIX) -> line + SharedRide.NOTE
             nearOwnerHeld && line.startsWith(OWNER_STATE_PREFIX) -> line + TrackerRows.NEAR_OWNER_NOTE
             else -> line
         }
@@ -275,6 +295,9 @@ internal fun BleDetectionHandler.createTrackerDetection(
 /** Start of the owner line of [analyzeTracker]. */
 internal const val OWNER_STATE_PREFIX = "Owner state: "
 
+/** Start of the place-count line of [analyzeTracker]. */
+internal const val DETECTED_AT_PREFIX = "Detected at "
+
 /** Start of the presence line of [analyzeTracker]; one per analysis, so a newer one replaces it. */
 internal const val PRESENT_FOR_PREFIX = "Present for "
 
@@ -303,7 +326,9 @@ internal fun BleDetectionHandler.recordTrackerSighting(context: BleDetectionCont
         longitude = context.longitude.takeIf { fixUsable },
         timestamp = now,
         accuracyMeters = context.locationAccuracyMeters.takeIf { fixUsable },
-        lastMotionAt = context.lastMotionAtMs
+        lastMotionAt = com.flockyou.detection.framework.MotionStamp.of(
+            context.lastMotionAtMs, context.motionMonitoredSinceMs
+        )
     )
     trackerLedger.record(
         mac = record.mac,
@@ -565,11 +590,13 @@ internal object PassedTwice {
  * capped at +10. Nothing is masked: the tracker is still reported at its full base score; the
  * signal term (+30 for a tracker that really is next to the phone) is untouched; and with
  * the first movement the cap is gone, the full +25 applies for the whole presence, and places
- * start to count. Without the sensor, or when the presence began before this process watched
- * it, the term is +25 as before.
+ * start to count. Without the sensor the term is +25 as before; when the presence began before
+ * this process watched the sensor, the stored sightings decide ([TrackerMotionEvidence.phoneMotion]).
  * createTrackerDetection then raises the stored score to at least 90 / 75 / 60 for a
  * suspicion score of 80 / 60 / 40 and caps a passing tracker at 30, and a tag whose owner is
- * nearby at 40 while it is not following ([TrackerRows.holdsNearOwner]). Nothing else (time of
+ * nearby at 40 while it is not following ([TrackerRows.holdsNearOwner]). An online Apple device
+ * near a phone lying still stays at 40 ([TrackerRows.holdsOnlineAppleDevice]), and a following
+ * verdict that rests on one shared ride is held at MEDIUM ([SharedRide]). Nothing else (time of
  * day, home or work location, who is nearby) enters the rule.
  */
 internal fun BleDetectionHandler.analyzeTracker(
@@ -596,7 +623,10 @@ internal fun BleDetectionHandler.analyzeTracker(
     val rssiVariance = BleTrackerSignal.variance(recentRssi)
 
     // The phone's own motion (significant-motion sensor), see TrackerMotionEvidence
-    val phoneMotion = TrackerMotionEvidence.phoneMotion(firstSeen, context.lastMotionAtMs, context.motionMonitoredSinceMs)
+    val phoneMotion = TrackerMotionEvidence.phoneMotion(
+        firstSeen, context.lastMotionAtMs, context.motionMonitoredSinceMs, now,
+        summary?.sightings.orEmpty().map { TrackerMotionEvidence.Reading(it.timestamp, it.rssi, it.lastMotionAt) }
+    )
     val closeAcrossMotion = TrackerMotionEvidence.staysCloseAcrossMotion(
         recent.map { TrackerMotionEvidence.Reading(it.timestamp, it.rssi, it.lastMotionAt) },
         TRACKER_POSSESSION_RSSI
@@ -644,9 +674,12 @@ internal fun BleDetectionHandler.analyzeTracker(
 
     // Duration-based scoring. One "Present for ..." line, so a newer one replaces it in the
     // stored row; what the phone did in that time is part of the same line.
-    val phoneStill = phoneMotion == TrackerMotionEvidence.PhoneMotion.STATIONARY
+    val phoneStill = phoneMotion == TrackerMotionEvidence.PhoneMotion.STATIONARY ||
+        phoneMotion == TrackerMotionEvidence.PhoneMotion.STATIONARY_BUT_FOR_GAP
     val motionNote = when (phoneMotion) {
         TrackerMotionEvidence.PhoneMotion.STATIONARY -> " (this phone has not moved in that time)"
+        TrackerMotionEvidence.PhoneMotion.STATIONARY_BUT_FOR_GAP ->
+            " (this phone has not moved in that time except for a short gap in which its motion was not watched)"
         TrackerMotionEvidence.PhoneMotion.MOVED -> " (this phone moved in that time)"
         TrackerMotionEvidence.PhoneMotion.UNKNOWN -> ""
     }

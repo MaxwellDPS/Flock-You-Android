@@ -702,7 +702,9 @@ class CellularMonitor(
         val contributingTypes: List<AnomalyType>? = null,
         // A re-sighting of the anomaly with this id (same camped test-network cell): it updates
         // that anomaly's stored detection and raises no new alert
-        val resightingOf: String? = null
+        val resightingOf: String? = null,
+        // Which cell had this cell's physical identity here before (NeighbourhoodFactors.earlierCellDetails)
+        val placeDetails: String? = null
     )
     
     /**

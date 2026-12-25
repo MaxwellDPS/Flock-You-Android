@@ -71,7 +71,9 @@ internal class ServingCellEvidence(
         val types: List<AnomalyType>,
         /** Facts that were not held before this pass. */
         val newFacts: Set<CellFact>,
-        val reportedSeverity: Int
+        val reportedSeverity: Int,
+        /** Every live fact. */
+        val facts: Set<CellFact> = emptySet()
     )
 
     private val cells = LinkedHashMap<String, Cell>(16, 0.75f, true)
@@ -107,7 +109,8 @@ internal class ServingCellEvidence(
             factors = cell.facts.values.map { it.factor },
             types = cell.facts.values.map { it.type }.distinct(),
             newFacts = added,
-            reportedSeverity = cell.reportedSeverity
+            reportedSeverity = cell.reportedSeverity,
+            facts = cell.facts.keys.toSet()
         )
     }
 

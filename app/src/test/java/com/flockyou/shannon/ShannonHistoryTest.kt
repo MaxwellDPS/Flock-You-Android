@@ -74,4 +74,25 @@ class ShannonHistoryTest {
         assertTrue(history.anomalies.value.isEmpty())
         assertTrue(notes().isEmpty())
     }
+
+    @Test
+    fun `a clock correction does not release a held request`() {
+        // The wall clock jumps an hour ahead; the arrival clock does not
+        history.record(imsi(1_000L), arrivedMs = 500L)
+        assertTrue(history.flushOverdue(2_500L, wallClockMs = 3_601_000L).isEmpty())
+        history.record(
+            NasSignalingEvent.SecurityEstablished(0L, 3_601_500L, AuthType.LTE, isDownlink = false), arrivedMs = 3_000L
+        )
+        val anomaly = history.anomalies.value.single()
+        assertEquals(ShannonSeverity.LOW, anomaly.severity)
+        assertEquals(1_000L, anomaly.timestamp)
+    }
+
+    @Test
+    fun `an overdue request is reported in full although the clock was set back`() {
+        history.record(imsi(3_600_000L), arrivedMs = 500L)
+        val released = history.flushOverdue(500L + ShannonAnomalyRules.OUTCOME_HOLD_MS + 1, wallClockMs = 16_000L)
+        assertEquals(ShannonSeverity.CRITICAL, released.single().severity)
+        assertEquals(16_000L, notes().first().timestamp)
+    }
 }

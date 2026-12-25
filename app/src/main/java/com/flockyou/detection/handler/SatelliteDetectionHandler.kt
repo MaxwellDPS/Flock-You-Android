@@ -13,6 +13,7 @@ import com.flockyou.data.model.ThreatLevel
 import com.flockyou.data.model.scoreToThreatLevel
 import com.flockyou.monitoring.SatelliteAnomalyKeys
 import com.flockyou.monitoring.SatelliteClassification
+import com.flockyou.monitoring.SatelliteDetermination
 import com.flockyou.monitoring.SatelliteMonitor.AnomalySeverity
 import com.flockyou.monitoring.SatelliteMonitor.Companion.NTNBands
 import com.flockyou.monitoring.SatelliteMonitor.Companion.NTRadioTechnology
@@ -367,7 +368,9 @@ class SatelliteDetectionHandler @Inject constructor(
 
         // Not for a network Android itself flags as non-terrestrial: a carrier missing from the
         // provider list is then our gap, not a sign of anything
-        if (state.provider == SatelliteProvider.UNKNOWN && SatelliteEvidence.REGISTRATION_FLAG !in state.evidence) {
+        if (state.provider == SatelliteProvider.UNKNOWN && SatelliteEvidence.REGISTRATION_FLAG !in state.evidence &&
+            !ownSessionWithoutNetwork(anomaly, state)
+        ) {
             score += 10
         }
 
@@ -381,6 +384,23 @@ class SatelliteDetectionHandler @Inject constructor(
 
         return score.coerceIn(0, 100)
     }
+
+    /**
+     * The satellite link is known only from the phone's own satellite session (modem state,
+     * satellite radio on) and no network is claimed.
+     *
+     * Detection-lowering: such a session names no provider, and that was scored like a network
+     * hiding its provider (+10), so the user's own satellite SOS or demo in good coverage came
+     * out HIGH. It is safe because there is no network here that could be unknown: the anomaly
+     * itself, its severity and all other points stay. A network with a satellite name, or one
+     * seen as a satellite data network, still gets the points, and so does every
+     * unknown-network finding.
+     *
+     * Remaining gap: a phone made to open a satellite session by someone else, with no network
+     * name shown, scores 10 lower.
+     */
+    private fun ownSessionWithoutNetwork(anomaly: SatelliteAnomaly, state: SatelliteConnectionState): Boolean =
+        anomaly.type != SatelliteAnomalyType.UNKNOWN_SATELLITE_NETWORK && SatelliteDetermination.isSessionOnly(state)
 
     private fun buildMatchedPatterns(anomaly: SatelliteAnomaly): String {
         val facts = anomaly.technicalDetails

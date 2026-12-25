@@ -59,5 +59,8 @@ data class CellularDetectionContext(
     val twoGGuidance: String? = null,
 
     // Anomaly types of every indicator a combined report is made of (pattern gate)
-    val contributingTypes: List<CellularMonitor.AnomalyType> = emptyList()
+    val contributingTypes: List<CellularMonitor.AnomalyType> = emptyList(),
+
+    // Place-based finding: the cell that had this physical identity here before
+    val placeDetails: String? = null
 )

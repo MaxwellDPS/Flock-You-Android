@@ -30,6 +30,11 @@ object TrackerMotionEvidence {
         UNKNOWN,
         /** Watched for the whole presence, and the sensor did not fire in it. */
         STATIONARY,
+        /**
+         * The sensor did not fire whenever it was watched, but for at most [MAX_UNWATCHED_MS]
+         * of the presence it was not watched (the app was restarted).
+         */
+        STATIONARY_BUT_FOR_GAP,
         /** The sensor fired while the tracker was present. */
         MOVED
     }
@@ -43,6 +48,13 @@ object TrackerMotionEvidence {
      * still reads as strong.
      */
     const val MIN_MOTION_SPAN_MS = 3 * 60_000L
+
+    /**
+     * Longest part of a presence without a watched sensor that still gives
+     * [PhoneMotion.STATIONARY_BUT_FOR_GAP]; the same three minutes of walking. A journey that
+     * goes on for longer fires the sensor again once it is watched.
+     */
+    const val MAX_UNWATCHED_MS = MIN_MOTION_SPAN_MS
 
     /** As [BleTrackerSignal.MIN_READINGS_FOR_POSSESSION]: "stays strong" needs several readings. */
     const val MIN_READINGS = 3
@@ -59,6 +71,57 @@ object TrackerMotionEvidence {
         // being watched from the start of it (a restarted process knows nothing of before).
         return if (monitoredSince != null && monitoredSince <= presenceStart) PhoneMotion.STATIONARY
         else PhoneMotion.UNKNOWN
+    }
+
+    /**
+     * [phoneMotion], and where this process cannot tell because it started after the tracker
+     * appeared, what the stored sightings of the presence prove.
+     *
+     * After a restart of the scanning process the answer used to be "unknown" for the whole
+     * presence, so a tracker near a phone that had lain still for hours got the full presence
+     * term. Every sighting carries the time since which the sensor was watched without firing
+     * ([com.flockyou.detection.framework.MotionStamp]), so each one proves stillness for the
+     * time from then to itself.
+     *
+     * The restart itself: from the last sighting before it to the start of watching in the new
+     * process nothing is known. That time is never called still. When all such gaps together
+     * are at most [MAX_UNWATCHED_MS] the answer is [PhoneMotion.STATIONARY_BUT_FOR_GAP]: the
+     * presence term is capped, and the row says motion was not watched all the time. Longer
+     * gaps, and sightings that do not carry the start of watching, stay unknown.
+     *
+     * Remaining gap: a walk of under three minutes that falls entirely into a restart is not
+     * seen. A new place reached in it still counts by its position.
+     *
+     * @param history the tracker's sightings, any order
+     */
+    fun phoneMotion(
+        presenceStart: Long,
+        lastMotionAt: Long?,
+        monitoredSince: Long?,
+        now: Long,
+        history: List<Reading>
+    ): PhoneMotion {
+        val live = phoneMotion(presenceStart, lastMotionAt, monitoredSince)
+        if (live != PhoneMotion.UNKNOWN) return live
+        val present = history.filter { it.timestamp in presenceStart..now }
+        if (present.any { it.lastMotionAt != null && it.lastMotionAt > 0L && it.lastMotionAt >= presenceStart }) {
+            return PhoneMotion.MOVED
+        }
+        if (lastMotionAt == null || monitoredSince == null) return PhoneMotion.UNKNOWN
+        val quiet = present.mapNotNull { r ->
+            com.flockyou.detection.framework.MotionStamp.quietSince(r.lastMotionAt)?.let { it to r.timestamp }
+        } + (maxOf(lastMotionAt, monitoredSince) to now)
+        var knownUntil = presenceStart
+        var unwatchedMs = 0L
+        for ((from, to) in quiet.sortedBy { it.first }) {
+            if (from > knownUntil) unwatchedMs += from - knownUntil
+            knownUntil = maxOf(knownUntil, to)
+        }
+        return when {
+            unwatchedMs == 0L -> PhoneMotion.STATIONARY
+            unwatchedMs <= MAX_UNWATCHED_MS -> PhoneMotion.STATIONARY_BUT_FOR_GAP
+            else -> PhoneMotion.UNKNOWN
+        }
     }
 
     /**

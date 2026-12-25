@@ -22,6 +22,11 @@ internal object NeighbourhoodFactors {
     const val IDENTITY_REUSED =
         "Same physical cell identity and channel as an earlier cell at this place, but a different cell ID"
 
+    /** Line of the technical details behind [IDENTITY_REUSED]: which cell had this identity here before. */
+    fun earlierCellDetails(earlier: EarlierCell): String =
+        "Earlier cell at this place: cell ID ${earlier.cellIds.joinToString(" / ")}, " +
+            "PCI ${earlier.pci ?: "?"}, channel ${earlier.arfcn ?: "?"}"
+
     fun only2g(modernSharePercent: Int): String =
         "No 4G/5G cell reported here now; one was present in $modernSharePercent% of earlier observations at this place"
 
@@ -92,10 +97,15 @@ internal data class NeighbourhoodContribution(
     /** The timing advance record behind the mismatch is long (TimingAdvanceVerdict.solidHistory). */
     val timingAdvanceSolid: Boolean = false,
     val factors: List<String> = emptyList(),
+    /** The cell that had the serving cell's physical identity here before, for the technical details. */
+    val earlierCellDetails: String? = null,
     /** A rule started to hold and has not been reported yet: worth a report of its own. */
     val reportType: AnomalyType? = null
 ) {
     val active: Boolean get() = servingNeverSeen || identityReused || only2g || timingAdvanceMismatch
+    /** The reused physical identity is the only place-based rule that holds. */
+    val onlyIdentityReused: Boolean
+        get() = identityReused && !servingNeverSeen && !only2g && !timingAdvanceMismatch
     val points: Int
         get() = NeighbourhoodScoring.points(servingNeverSeen, identityReused, only2g, timingAdvanceMismatch)
     val indicators: Int
@@ -127,6 +137,7 @@ internal fun CellularMonitor.neighbourhoodContribution(): NeighbourhoodContribut
                 add(NeighbourhoodFactors.timingAdvanceMismatch(ta.nowMeters, ta.earlierMinMeters, ta.earlierMaxMeters))
             }
         },
+        earlierCellDetails = hood.earlierCell?.let(NeighbourhoodFactors::earlierCellDetails),
         reportType = when {
             track.pendingNeighbourhoodReport -> AnomalyType.NEIGHBOURHOOD_ANOMALY
             track.pendingTimingAdvanceMismatchReport -> AnomalyType.TIMING_ADVANCE_MISMATCH

@@ -52,6 +52,18 @@ class PlainExplanationTest {
     )
 
     @Test
+    fun `a network name like police equipment is not described as a cell event`() {
+        val byName = detection(type = DeviceType.STINGRAY_IMSI, level = ThreatLevel.MEDIUM)
+        assertEquals("Wi-Fi network named like police equipment", PlainWords.title(byName))
+        assertTrue(PlainWords.meaning(byName).contains("name of this Wi-Fi network"))
+        val measured = detection(
+            type = DeviceType.STINGRAY_IMSI, method = DetectionMethod.CELL_ENCRYPTION_DOWNGRADE,
+            protocol = DetectionProtocol.CELLULAR
+        )
+        assertFalse(PlainWords.meaning(measured).contains("name of this Wi-Fi network"))
+    }
+
+    @Test
     fun `every type and level has a title a meaning and steps without jargon`() {
         for (type in DeviceType.entries) for (level in ThreatLevel.entries) {
             val e = explain(detection(type = type, method = DetectionMethod.BEHAVIOR_ANALYSIS, level = level))

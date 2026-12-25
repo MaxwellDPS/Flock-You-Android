@@ -74,8 +74,9 @@ class WifiDriveAuditRulesTest {
     fun `patterns that are not name-only are left alone`() {
         val axon = DetectionPatterns.ssidPatterns.firstOrNull { it.deviceType == DeviceType.BODY_CAMERA && it.pattern.contains("axon", ignoreCase = true) }
         if (axon != null) assertNull(WifiNameOnlyRules.verdict(axon, "axon", globalMac))
-        val watchguard = DetectionPatterns.matchSsidPattern("watchguard_1")!!
-        assertNull(WifiNameOnlyRules.verdict(watchguard, "watchguard_1", globalMac))
+        for (name in listOf("L3Harris_Tactical", "taser_1", "Cellebrite_UFED")) {
+            assertNull(name, WifiNameOnlyRules.verdict(DetectionPatterns.matchSsidPattern(name)!!, name, globalMac))
+        }
     }
 
     // ==================== Monitor-mode stations ====================

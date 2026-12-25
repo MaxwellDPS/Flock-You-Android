@@ -41,7 +41,11 @@ internal class DeviceSightingHistory(
         val latitude: Double,
         val longitude: Double,
         val firstSeen: Long,
-        val lastSeen: Long
+        val lastSeen: Long,
+        /** Horizontal accuracy of the fix in metres; null when not known (treated as exact). */
+        val accuracyMeters: Float? = null,
+        /** When the phone last really moved, as known at the latest sighting; null without the sensor. */
+        val lastMotionAt: Long? = null
     )
 
     /**
@@ -75,7 +79,9 @@ internal class DeviceSightingHistory(
         latitude: Double?,
         longitude: Double?,
         timestamp: Long,
-        ownDevice: Boolean = false
+        ownDevice: Boolean = false,
+        accuracyMeters: Float? = null,
+        lastMotionAt: Long? = null
     ) {
         val entry = devices.computeIfAbsent(deviceKey) { Entry(latest) }
         entry.latest = latest
@@ -84,14 +90,37 @@ internal class DeviceSightingHistory(
             synchronized(entry) {
                 val last = entry.stops.lastOrNull()
                 if (last != null && haversineMeters(last.latitude, last.longitude, latitude, longitude) < mergeRadiusMeters) {
-                    entry.stops[entry.stops.size - 1] = last.copy(lastSeen = maxOf(last.lastSeen, timestamp))
+                    entry.stops[entry.stops.size - 1] =
+                        extend(last, latitude, longitude, timestamp, accuracyMeters, lastMotionAt)
                 } else {
-                    entry.stops.addLast(Stop(latitude, longitude, timestamp, timestamp))
+                    entry.stops.addLast(Stop(latitude, longitude, timestamp, timestamp, accuracyMeters, lastMotionAt))
                     while (entry.stops.size > maxStopsPerDevice) entry.stops.removeFirst()
                 }
             }
         }
         if (devices.size > maxDevices) evictLeastRecent()
+    }
+
+    /**
+     * [last] with one more sighting at it. A better fix replaces a coarse one: left coarse, the
+     * stop's error circle would swallow a real place inside it (DistinctPlaces.COARSE_FIX_METERS).
+     * The newest motion time is kept, so moving on within the stop still counts as having moved;
+     * once it is not known it stays unknown.
+     */
+    private fun extend(
+        last: Stop, latitude: Double, longitude: Double, timestamp: Long, accuracyMeters: Float?, lastMotionAt: Long?
+    ): Stop {
+        val coarse = last.accuracyMeters
+        val better = coarse != null && accuracyMeters != null && accuracyMeters < coarse &&
+            coarse > com.flockyou.detection.framework.DistinctPlaces.COARSE_FIX_METERS
+        return last.copy(
+            latitude = if (better) latitude else last.latitude,
+            longitude = if (better) longitude else last.longitude,
+            accuracyMeters = if (better) accuracyMeters else coarse,
+            lastSeen = maxOf(last.lastSeen, timestamp),
+            lastMotionAt = if (last.lastMotionAt == null || lastMotionAt == null) null
+            else maxOf(last.lastMotionAt, lastMotionAt)
+        )
     }
 
     /** Snapshot of every device with at least one stop newer than the age limit. */
