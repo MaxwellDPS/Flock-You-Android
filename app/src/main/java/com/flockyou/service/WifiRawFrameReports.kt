@@ -100,7 +100,8 @@ internal object WifiRawFrameReports {
                 add("Names answered for: $listed" + if (more > 0) " and $more more" else "")
                 add(RAW_FRAME_SOURCE_LINE)
             },
-            cooldownKey = responder.bssid
+            // With the rating: three names and then thirty is a stronger finding, not a repeat
+            cooldownKey = "${responder.bssid}|${if (responder.high) "HIGH" else "MEDIUM"}"
         )
     }
 

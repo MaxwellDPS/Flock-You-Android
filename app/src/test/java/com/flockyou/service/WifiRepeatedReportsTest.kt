@@ -13,6 +13,7 @@ import io.mockk.mockkStatic
 import io.mockk.unmockkStatic
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -96,5 +97,21 @@ class WifiRepeatedReportsTest {
         )
         monitor.processScanResults(listOf(ap("EC:71:DB:5A:6B:7C", "Zq7Network")))
         assertEquals(WifiIeCameraRules.DECLARED_SCORE, anomalies(WifiAnomalyType.HIDDEN_CAMERA).single().threatScore)
+    }
+
+    // ==================== A stronger finding is not held back ====================
+
+    private fun report(type: WifiAnomalyType, confidence: AnomalyConfidence) = monitor.reportAnomaly(
+        type = type, description = "d", technicalDetails = "t", ssid = "Zq7Network", bssid = "C4:55:66:77:88:10",
+        rssi = -60, confidence = confidence, contributingFactors = emptyList()
+    )
+
+    @Test
+    fun `burst that grows into a flood is reported again within the cooldown`() {
+        for (type in listOf(WifiAnomalyType.DEAUTH_ATTACK, WifiAnomalyType.SURVEILLANCE_VAN)) {
+            assertTrue(report(type, AnomalyConfidence.MEDIUM))
+            assertFalse("same strength is a repeat", report(type, AnomalyConfidence.MEDIUM))
+            assertTrue("$type HIGH after MEDIUM", report(type, AnomalyConfidence.HIGH))
+        }
     }
 }

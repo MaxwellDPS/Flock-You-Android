@@ -395,7 +395,7 @@ class RogueWifiMonitor(
     private val disconnectHistory = java.util.concurrent.CopyOnWriteArrayList<WifiDisconnectRules.Disconnect>()
     /** One scan is processed at a time: the per-network histories are plain lists. */
     private val scanLock = Any()
-    internal val followingCooldown = KeyedCooldown<String>(FOLLOWING_REPORT_COOLDOWN_MS)
+    internal val followingReports = WifiDeviceReports(FOLLOWING_REPORT_COOLDOWN_MS, sameDevice = WifiSameDevice::sameRadio)
     internal val openNetworkCooldown = KeyedCooldown<String>(OPEN_NETWORK_REPORT_COOLDOWN_MS)
 
     /**
@@ -1200,10 +1200,11 @@ class RogueWifiMonitor(
         followingAnalysis: FollowingNetworkAnalysis? = null,
         // The cooldown is per anomaly type AND per source: one network's report must not
         // silence a different network of the same type. Evil twins are keyed on the SSID
-        // (the suspect BSSID can change between scans), with the rating, so that a LOW "seen
-        // together" report does not hold back a HIGH one on the same name for the cooldown
-        // (as the disconnect reports do); the rest on the BSSID.
-        cooldownKey: String? = if (type == WifiAnomalyType.EVIL_TWIN) "${ssid ?: bssid}|${confidence.name}" else bssid ?: ssid,
+        // (the suspect BSSID can change between scans), the rest on the BSSID; always with the
+        // rating, so that a weak report does not hold back a stronger one (a MEDIUM deauth
+        // burst that grows into a HIGH flood) for the cooldown.
+        cooldownKey: String? =
+            "${if (type == WifiAnomalyType.EVIL_TWIN) ssid ?: bssid else bssid ?: ssid}|${confidence.name}",
         threatScore: Int? = null,
         deviceType: DeviceType? = null
     ): Boolean {
@@ -1390,7 +1391,7 @@ class RogueWifiMonitor(
         }
         anomalyCooldown.clear()
         hiddenCameraReports.clear()
-        followingCooldown.clear()
+        followingReports.clear()
         openNetworkCooldown.clear()
     }
 

@@ -358,10 +358,6 @@ internal fun RogueWifiMonitor.checkForFollowingNetworks(currentBssids: Set<Strin
         )
 
         if (shouldReport) {
-            // The evidence is kept after a report (it used to be cleared, so a network that
-            // went on following started from nothing). Re-reported at most every
-            // FOLLOWING_REPORT_COOLDOWN_MS; the service refreshes the stored detection.
-            if (!followingCooldown.tryAcquire(bssid, now)) continue
             val history = networkHistory[bssid]
 
             // Determine confidence level based on enriched analysis
@@ -376,6 +372,11 @@ internal fun RogueWifiMonitor.checkForFollowingNetworks(currentBssids: Set<Strin
             // what traffic does; justification at WifiFollowingScorer.fastRoadCapApplies
             val fastRoadCapped = scored == AnomalyConfidence.CRITICAL && WifiFollowingScorer.fastRoadCapApplies(evidence)
             val confidence = if (fastRoadCapped) AnomalyConfidence.HIGH else scored
+            // The evidence is kept after a report (it used to be cleared, so a network that
+            // went on following started from nothing). Re-reported at most every
+            // FOLLOWING_REPORT_COOLDOWN_MS, or at once when it is rated higher; the service
+            // refreshes the stored detection. The bands of one radio are one report.
+            if (!followingReports.tryReport(history?.ssid.orEmpty(), bssid, confidence.ordinal, now)) continue
 
             // Build enriched description including FP context if relevant
             val distanceMiles = analysis.totalDistanceTraveledMeters / 1609.0
