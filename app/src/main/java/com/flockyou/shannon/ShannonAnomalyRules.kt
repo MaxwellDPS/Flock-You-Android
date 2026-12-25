@@ -36,7 +36,8 @@ import java.util.UUID
  *    ended (attach / TAU / service / location updating reject, network detach): HIGH, 0.9,
  *    in addition to the request itself. The pattern of a catcher that takes the identity and
  *    sends the phone away. An attach reject with cause #8 is left out: that is what a SIM
- *    without service gets.
+ *    without service gets. LOW, 0.9 on LTE when the tower is not of a SIM's home network; see
+ *    the second lowered case below.
  *  - A reject or detach with no IMSI request before it: no anomaly. The same causes reach
  *    the app through `onRegistrationFailed`, where they are rated with the home network and
  *    registration state known ([com.flockyou.service.telephony.TelephonyRejectCauses]).
@@ -63,7 +64,21 @@ import java.util.UUID
  * authentication through to the real network. No NAS-only observer can tell that case apart
  * (Rayhunter rates the same sequence informational).
  *
- * Cost: the alert for a plain LTE IMSI request is held until its outcome is known, at most
+ * ## The second lowered case: the refusal after an IMSI request, away from home
+ *
+ * LOW, 0.9 instead of HIGH, 0.9 (score 40 instead of 76), lowered 2026-12-24. A foreign network
+ * has no temporary identity for the phone, so it asks for the IMSI, and refuses the SIM when
+ * there is no roaming agreement: the same two messages as a catcher's. EFF Rayhunter (GPL-3.0,
+ * `imsi_requested.rs`) rates it high on the home network only, for this reason.
+ *
+ * Only the follow-up finding is lowered. The IMSI request itself keeps its CRITICAL, 0.85:
+ * still nothing but the phone's SECURITY MODE COMPLETE lowers that. The follow-up is lowered
+ * only when the cell's SIB1 was read and names no network that is home to any active SIM. Not
+ * known, a request or refusal outside LTE, or a cell of the home network: HIGH as before. A
+ * catcher that broadcasts a foreign network code gets the lower follow-up, next to the
+ * unchanged alert for the request.
+ *
+ * Cost of the first case: the alert for a plain LTE IMSI request is held until its outcome is known, at most
  * [OUTCOME_HOLD_MS].
  *
  * Pure Kotlin, unit tested in `ShannonAnomalyRulesTest`. Not thread safe: used from the
@@ -78,6 +93,8 @@ class ShannonAnomalyRules(
 
     private var lastImsiRequestMs: Long? = null
     private var lastImsiRequestRat: AuthType? = null
+    /** [NasSignalingEvent.IdentityRequest.homeNetwork] of that request */
+    private var lastImsiRequestHome: Boolean? = null
 
     /** Plain LTE IMSI request whose outcome is not known yet. */
     private var held: NasSignalingEvent.IdentityRequest? = null
@@ -161,7 +178,8 @@ class ShannonAnomalyRules(
                 if (to2g) ShannonSeverity.HIGH else ShannonSeverity.MEDIUM,
                 if (to2g) 0.85f else 0.8f,
                 "The 4G cell tells idle phones to prefer ${event.targetRat} over itself: reselection priority " +
-                    "${event.legacyPriority} for ${event.targetRat}, ${event.servingPriority} for its own frequency " +
+                    "${event.legacyPriority} for ${event.targetRat}, ${event.servingPriority} for its own frequency" +
+                    (event.otherLtePriority?.let { ", at most $it for other 4G frequencies" } ?: "") + " " +
                     "(higher wins). Real networks rank 4G above older technologies. " +
                     if (to2g) {
                         "This moves phones to 2G, which has weak or no encryption, without any message addressed to them."
@@ -172,7 +190,7 @@ class ShannonAnomalyRules(
                     "targetRat" to event.targetRat,
                     "legacyPriority" to event.legacyPriority.toString(),
                     "servingPriority" to event.servingPriority.toString()
-                )
+                ) + (event.otherLtePriority?.let { mapOf("otherLtePriority" to it.toString()) } ?: emptyMap())
             ),
             "${event.targetRat} priority ${event.legacyPriority} is not below the cell's own ${event.servingPriority}"
         )
@@ -216,7 +234,11 @@ class ShannonAnomalyRules(
 
     private fun securityMode(event: NasSignalingEvent.SecurityModeCommand): Verdict {
         val radioLink = event.layer != SecurityLayer.NAS
-        val where = if (event.layer == SecurityLayer.RRC_HANDOVER) "for the radio link after a handover (RRC)" else "for the radio link (RRC)"
+        val where = when (event.layer) {
+            SecurityLayer.RRC_HANDOVER -> "for the radio link after a handover (RRC)"
+            SecurityLayer.RRC_SECONDARY -> "for the radio link to a second base station (RRC, dual connectivity)"
+            else -> "for the radio link (RRC)"
+        }
         val details = mapOf(
             "cipher" to event.cipherAlgorithm.displayName,
             "integrity" to (event.integrityAlgorithm?.displayName ?: "N/A"),
@@ -279,6 +301,7 @@ class ShannonAnomalyRules(
         val earlier = held
         lastImsiRequestMs = event.wallClockMs
         lastImsiRequestRat = event.authType
+        lastImsiRequestHome = event.homeNetwork
         if (event.securityProtected) {
             val pending = releaseHeld("a second IMSI request followed")
             val finding = anomaly(
@@ -349,20 +372,36 @@ class ShannonAnomalyRules(
         }
         lastImsiRequestMs = null
         lastImsiRequestRat = null
+        val away = lastImsiRequestHome == false && rat == AuthType.LTE && event.rejectType in LTE_REFUSALS
         val finding = anomaly(
-            event, ShannonAnomalyType.IMSI_PAGING, ShannonSeverity.HIGH, 0.9f,
+            event, ShannonAnomalyType.IMSI_PAGING, if (away) ShannonSeverity.LOW else ShannonSeverity.HIGH, 0.9f,
             "Network requested the IMSI and ${elapsed / 1000} s later refused or ended the connection: " +
-                "$what$cause. Taking the identity and then sending the phone away is how an IMSI " +
-                "catcher that does not carry traffic behaves.",
+                "$what$cause. " + if (away) {
+                    "The tower does not belong to the home network of a SIM in this phone, and a network " +
+                        "without a roaming agreement does the same, so this is rated low."
+                } else {
+                    "Taking the identity and then sending the phone away is how an IMSI " +
+                        "catcher that does not carry traffic behaves."
+                },
             mapOf(
                 "followUp" to event.rejectType,
                 "cause" to event.causeCode.toString(),
                 "secondsAfterIdentityRequest" to (elapsed / 1000).toString(),
                 "securityHeader" to if (event.securityProtected) "protected" else "plain",
-                "rat" to (rat?.displayName ?: "unknown")
+                "rat" to (rat?.displayName ?: "unknown"),
+                // Whether it matched, never the codes: the home network's is part of the IMSI
+                "towerNetwork" to when (lastImsiRequestHome) {
+                    true -> "home network"
+                    false -> "not the home network"
+                    null -> "not known"
+                }
             )
         )
-        return Verdict(listOfNotNull(pending, finding), "IMSI taken, then the connection refused or ended")
+        return Verdict(
+            listOfNotNull(pending, finding),
+            if (away) "IMSI taken, then refused by a network that is not the SIM's own: likely roaming"
+            else "IMSI taken, then the connection refused or ended"
+        )
     }
 
     /** The held request at its full rating, if there is one. */
@@ -428,6 +467,11 @@ class ShannonAnomalyRules(
          * messages over in bursts up to 10 s apart ([ShannonStreamRefresh]).
          */
         const val CS_FALLBACK_WINDOW_MS = 20_000L
+
+        /** The refusals that arrive in LTE signalling; the ones of 2G / 3G and 5G are other cells */
+        private val LTE_REFUSALS = setOf(
+            NasSignalingEvent.REJECT_ATTACH, NasSignalingEvent.REJECT_SERVICE, NasSignalingEvent.NETWORK_DETACH, "TAU_REJECT"
+        )
 
         /** EMM cause #8, EPS services and non-EPS services not allowed (TS 24.301 9.9.3.9) */
         const val CAUSE_EPS_AND_NON_EPS_NOT_ALLOWED = 8

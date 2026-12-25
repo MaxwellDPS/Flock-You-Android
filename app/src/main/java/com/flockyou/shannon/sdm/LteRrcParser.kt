@@ -82,6 +82,14 @@ class LteRrcParser {
      */
     fun forgetCells() = sysInfoByRadio.clear()
 
+    /** Networks broadcast by the LTE cell this radio last read system information from; empty when unknown. */
+    fun towerPlmns(radioId: Int): Set<String> = sysInfoByRadio[radioId]?.towerPlmns ?: emptySet()
+
+    /** [LteRrcSysInfo.flush] of every radio. */
+    fun flush(nowMs: Long): List<NasSignalingEvent> = sysInfoByRadio.flatMap { (radio, info) ->
+        info.flush(nowMs).onEach { it.radioId = radio }
+    }
+
     private val channelTally = java.util.concurrent.ConcurrentSkipListMap<String, Long>()
     private val channelSample = java.util.concurrent.ConcurrentSkipListMap<String, String>()
 
@@ -244,5 +252,7 @@ enum class SecurityLayer(val displayName: String) {
     /** The radio link: RRC signalling and user data (access stratum) */
     RRC("RRC"),
     /** The radio link after a handover: algorithms named in the handover command */
-    RRC_HANDOVER("RRC handover")
+    RRC_HANDOVER("RRC handover"),
+    /** The radio link to the second base station of LTE dual connectivity (secondary cell group) */
+    RRC_SECONDARY("RRC secondary cell group")
 }

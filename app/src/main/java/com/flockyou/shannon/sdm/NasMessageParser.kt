@@ -662,7 +662,12 @@ sealed class NasSignalingEvent {
         val authType: AuthType,
         override val isDownlink: Boolean,
         /** Sent with a NAS security header, i.e. after authentication. Always false on GSM. */
-        val securityProtected: Boolean = false
+        val securityProtected: Boolean = false,
+        /**
+         * LTE: whether the tower that asked belongs to a SIM's home network; null when not
+         * known. Set by the monitor ([com.flockyou.shannon.HomeNetworkSource]).
+         */
+        val homeNetwork: Boolean? = null
     ) : NasSignalingEvent()
 
     /**
@@ -757,7 +762,7 @@ sealed class NasSignalingEvent {
     ) : NasSignalingEvent()
 
     /**
-     * The LTE cell's system information ranks 2G or 3G at or above its own frequency, so
+     * The LTE cell's system information ranks 2G or 3G at or above every LTE frequency, so
      * idle phones move to the old technology on their own. See [LteRrcSysInfo].
      */
     data class LegacyReselectionPriority(
@@ -769,7 +774,9 @@ sealed class NasSignalingEvent {
         /** Highest reselection priority the cell gives that technology, 0 to 7 */
         val legacyPriority: Int,
         /** The cell's priority for its own frequency, 0 to 7 */
-        val servingPriority: Int
+        val servingPriority: Int,
+        /** Highest priority it gives another LTE frequency; null when none was received */
+        val otherLtePriority: Int? = null
     ) : NasSignalingEvent()
 
     /** The LTE cell's SIB1 schedules no SIB3: it broadcasts no reselection settings. */

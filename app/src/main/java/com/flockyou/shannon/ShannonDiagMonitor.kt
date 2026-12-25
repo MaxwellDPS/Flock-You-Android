@@ -109,6 +109,7 @@ class ShannonDiagMonitor(
     private val frameParser = SdmFrameParser()
     private val nasParser = NasMessageParser()
     private val rrcParser = LteRrcParser()
+    private val homeNetworks = HomeNetworkSource(context)
     private val nrRrcSampler = com.flockyou.shannon.sdm.RecordSampler()
     private val nrRrcParser = com.flockyou.shannon.sdm.NrRrcParser()
     private val modemLogDaemon = ShannonModemLogDaemon.create(context)
@@ -264,8 +265,14 @@ class ShannonDiagMonitor(
                 when (intent?.action) {
                     Intent.ACTION_AIRPLANE_MODE_CHANGED ->
                         if (!intent.getBooleanExtra("state", false)) requestRetry("airplane mode off")
-                    ACTION_SIM_STATE_CHANGED -> requestRetry("SIM state change")
-                    ACTION_SERVICE_STATE -> requestRetry("radio service state change")
+                    ACTION_SIM_STATE_CHANGED -> {
+                        scope.launch { homeNetworks.noteRegistrations() }
+                        requestRetry("SIM state change")
+                    }
+                    ACTION_SERVICE_STATE -> {
+                        scope.launch { homeNetworks.noteRegistrations() }
+                        requestRetry("radio service state change")
+                    }
                 }
             }
         }
@@ -542,7 +549,7 @@ class ShannonDiagMonitor(
                         nrRrcSampler.note(frame.payload)
                         listOfNotNull(nrRrcParser.parseRecord(frame.payload, frame.timestamp, frame.radioId))
                     } else {
-                        listOfNotNull(nasParser.parse(frame))
+                        listOfNotNull(nasParser.parse(frame)?.let(::withHomeNetwork))
                     }
                     for (event in found) {
                         eventsParsed++
@@ -624,6 +631,15 @@ class ShannonDiagMonitor(
 
     // ==================== Event Processing ====================
 
+    /** An LTE request for the IMSI is told whose tower it came from; every other event is left as it is. */
+    private fun withHomeNetwork(event: NasSignalingEvent): NasSignalingEvent {
+        if (event !is NasSignalingEvent.IdentityRequest ||
+            event.identityType != IdentityType.IMSI || event.authType != AuthType.LTE
+        ) return event
+        return event.copy(homeNetwork = homeNetworks.isHome(rrcParser.towerPlmns(event.radioId)))
+            .also { it.radioId = event.radioId } // not part of what copy() copies
+    }
+
     private fun processEvent(event: NasSignalingEvent) {
         history.record(event) { note, found ->
             // Log.i is stripped from release builds (proguard-rules.pro), so this is a warning like the statistics line
@@ -633,9 +649,27 @@ class ShannonDiagMonitor(
     }
 
     /** A held IMSI request whose outcome is overdue is reported at its full rating. */
-    private fun flushOverdue() = released(history.flushOverdue(System.currentTimeMillis()))
+    private fun flushOverdue() {
+        val now = System.currentTimeMillis()
+        flushSystemInformation(now)
+        released(history.flushOverdue(now))
+    }
 
-    private fun endHistorySession() = released(history.endSession(System.currentTimeMillis()))
+    /** A cell's system information whose scheduled SIB5 did not come by [until] is judged without it. */
+    private fun flushSystemInformation(until: Long) {
+        val events = rrcParser.flush(until)
+        for (event in events) {
+            eventsParsed++
+            _events.tryEmit(event)
+            processEvent(event)
+        }
+        if (events.isNotEmpty()) updateStatistics()
+    }
+
+    private fun endHistorySession() {
+        flushSystemInformation(Long.MAX_VALUE)
+        released(history.endSession(System.currentTimeMillis()))
+    }
 
     private fun released(anomalies: List<ShannonAnomaly>) {
         if (anomalies.isEmpty()) return
