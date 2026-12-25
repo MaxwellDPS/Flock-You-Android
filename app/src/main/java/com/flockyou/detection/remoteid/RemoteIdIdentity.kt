@@ -23,7 +23,7 @@ import java.util.Locale
  *
  * ICAO publishes no list of the codes it has assigned (its Manufacturers Codes page gives
  * only a contact address, checked 2026-12-17), so the code is shown as it is, without a
- * manufacturer name.
+ * manufacturer name. [RemoteIdModels] adds a name for the few prefixes known from FAA filings.
  */
 data class RemoteIdSerialNumber(val manufacturerCode: String, val serial: String) {
 
