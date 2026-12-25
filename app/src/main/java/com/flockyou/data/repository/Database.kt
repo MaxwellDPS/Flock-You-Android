@@ -199,6 +199,10 @@ interface DetectionDao {
     @Query("UPDATE detections SET isActive = 0 WHERE id = :id")
     suspend fun markInactiveById(id: String)
 
+    /** "Mark reviewed": the same columns the app's own "reviewed" sets; the FP score is kept. */
+    @Query("UPDATE detections SET fpCategory = 'USER_REVIEWED', fpReason = :reason, analyzedAt = :at, isActive = 0 WHERE id = :id")
+    suspend fun markReviewedById(id: String, reason: String, at: Long)
+
     @Query("UPDATE detections SET isActive = 0 WHERE lastSeenTimestamp < :before")
     suspend fun markOldInactive(before: Long)
     

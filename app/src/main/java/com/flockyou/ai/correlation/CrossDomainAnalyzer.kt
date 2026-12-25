@@ -163,9 +163,19 @@ class CrossDomainAnalyzer @Inject constructor(
 
             // Filter to time window, by last seen: `timestamp` is first seen, and a device
             // that stays (an IMSI catcher parked for an hour) must not drop out of every
-            // correlation ten minutes after it appeared
+            // correlation ten minutes after it appeared.
+            // Only rows that may count as evidence: a replayed capture or demo aircraft is a
+            // stored row like any other, and together with a real one it raised a CRITICAL
+            // pattern alert about devices that were never there; and a row the user marked as
+            // a false positive went on raising patterns, alerts included. A marked row that
+            // gets worse still alerts by itself, and a following device is judged from the
+            // sighting history below, not from this list.
+            // Nor a tracker the user marked as theirs: it is with them all day, so their own
+            // tag and one MEDIUM cellular event were "coordinated surveillance", CRITICAL.
+            val ownTrackerRows = sightingHistory.ownDeviceKeys()
             val windowedDetections = recentDetections.filter {
-                now - CorrelationTiming.lastSeenAt(it) <= timeWindowMs
+                now - CorrelationTiming.lastSeenAt(it) <= timeWindowMs && isEvidence(it) &&
+                    it.id !in ownTrackerRows
             }
 
             // Following is judged from the sighting history, which outlives the window
@@ -565,15 +575,30 @@ class CrossDomainAnalyzer @Inject constructor(
     }
 
     /**
-     * Detect Tracker Network - multiple trackers with similar behavior.
+     * Detect Tracker Network - several trackers of one maker in range within minutes.
+     *
+     * Always MEDIUM. It was always HIGH, and told the user to have their vehicle swept, although
+     * all it knows is a shared maker: two passers-by with AirTags are enough, and most trackers
+     * in use come from two or three makers. Detection-lowering change, justification: a shared
+     * maker says nothing about who a tracker is following. What still catches the real case
+     * keeps its rating: a tracker that moves with the user is HIGH by its own row
+     * (TRACKER_FOLLOWING) and as a Following Pattern, whatever its maker. Remaining gap:
+     * several hidden trackers are only MEDIUM together until one of them has been seen at three
+     * of the user's places. MEDIUM, not lower, because each member row is MEDIUM by itself.
      */
     private fun detectTrackerNetwork(
         bleDetections: List<Detection>
     ): List<CorrelatedThreat> {
         val correlations = mutableListOf<CorrelatedThreat>()
 
-        // Filter to tracker types
-        val trackers = bleDetections.filter { isTracker(it) }
+        // One row per device: a tracker that changed its address can have a row per address, and
+        // one tag was then "several trackers".
+        val trackers = bleDetections
+            .filter { isTracker(it) }
+            .sortedByDescending { CorrelationTiming.lastSeenAt(it) }
+            .distinctBy { row ->
+                row.macAddress?.let { trackerLedger.summary(it)?.deviceKey } ?: row.deviceKey ?: row.id
+            }
 
         if (trackers.size < config.trackerNetworkMinTrackers) {
             return emptyList()
@@ -614,13 +639,11 @@ class CrossDomainAnalyzer @Inject constructor(
                             timeWindow = timeSpan,
                             spatialProximity = null,
                             analysis = buildTrackerNetworkAnalysis(manufacturerTrackers, metadata),
-                            combinedThreatLevel = ThreatLevel.HIGH,
+                            combinedThreatLevel = ThreatLevel.MEDIUM,
                             recommendations = listOf(
-                                "Multiple trackers detected - thorough search recommended",
-                                "Check vehicle thoroughly (wheel wells, bumpers, undercarriage)",
-                                "Search all bags, coats, and frequently carried items",
-                                "Consider professional counter-surveillance sweep",
-                                "Document all found devices before removing"
+                                "In a busy place this is normal: trackers from one maker are common",
+                                "Check whether the same trackers are still in range after you move on",
+                                "If one is, search your bags, coat and vehicle for it"
                             ),
                             metadata = metadata
                         )
@@ -881,6 +904,12 @@ class CrossDomainAnalyzer @Inject constructor(
 
     // ==================== Helper Functions ====================
 
+    /** Not test data, and not marked a false positive by the user. */
+    private fun isEvidence(detection: Detection): Boolean =
+        !com.flockyou.data.repository.DetectionUpsertPolicy.isTestMode(detection) &&
+            (detection.confirmedThreat ||
+                detection.fpCategory != com.flockyou.ai.FalsePositiveAnalyzer.USER_MARKED_FP_CATEGORY)
+
     private fun isTracker(detection: Detection): Boolean {
         return detection.deviceType in setOf(
             DeviceType.AIRTAG,
@@ -1014,7 +1043,7 @@ class CrossDomainAnalyzer @Inject constructor(
             if (metadata.sharedManufacturer != null) {
                 appendLine()
                 appendLine("All trackers appear to be from the same manufacturer: ${metadata.sharedManufacturer}")
-                appendLine("This suggests they may have been placed by the same person.")
+                appendLine("A shared maker alone does not show that they belong together or follow you.")
             }
         }
     }

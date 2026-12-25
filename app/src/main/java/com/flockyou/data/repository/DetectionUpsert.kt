@@ -339,6 +339,18 @@ object DetectionUpsertPolicy {
         return existing.seenCount < FP_RESET_SEEN_COUNT && existing.seenCount + 1 >= FP_RESET_SEEN_COUNT
     }
 
+    /**
+     * [raised], a stored row the caller itself has just raised (subsystem anomalies, which do not
+     * go through [merge]), with what every escalation carries: it was assessed at [at], and the
+     * automatic analysis made at the lower level is gone. Without the first, a row stored more
+     * than a day ago alerted when it was raised and was still missing from "Needs attention";
+     * without the second a stale "likely false positive" kept a raised row out of the list.
+     */
+    fun reassessed(raised: Detection, at: Long): Detection {
+        val row = raised.copy(levelAssessedAt = maxOf(raised.levelAssessedAt ?: 0L, at))
+        return if (row.fpCategory?.startsWith(USER_VERDICT_PREFIX) == true) row else clearAutomaticAnalysis(row)
+    }
+
     /** [d] with no automatic analysis: unchecked, picked up again by the analysis worker. */
     fun clearAutomaticAnalysis(d: Detection): Detection = d.copy(
         fpScore = null, fpReason = null, fpCategory = null, analyzedAt = null,

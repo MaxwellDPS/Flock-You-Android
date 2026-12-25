@@ -30,7 +30,7 @@ internal suspend fun ScanningService.raiseRfAnomalyRow(existing: Detection, inco
         val raised = raisedRfAnomalyRow(existing, privacyAware)
         recordSightingOf(raised.id, privacyAware)
         if (useEphemeralStorage) {
-            ephemeralRepository.updateDetection(raised)
+            ephemeralRepository.updateDetection(withQuickAnalysisIfNone(raised))
             broadcastEphemeralDetections()
         } else {
             repository.updateDetection(raised)

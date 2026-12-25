@@ -529,17 +529,19 @@ class DetectionDeduplicator @Inject constructor() {
 
     /**
      * Generate a throttle key for rapid detection checking.
-     * Uses the most stable identifier available.
+     *
+     * The address (or row key) decides whenever there is one, also when it is a random or
+     * locally administered address. Those used to share a key made of device type, maker and
+     * the first three octets, which says "the same kind of device", not "the same device": of
+     * two networks one custom rule matched in a scan, both with locally administered BSSIDs of
+     * one vendor, the second was dropped as a rapid repeat of the first in every scan, so it
+     * was never stored and never alerted. A sighting of one address repeated within the window
+     * is still dropped.
      */
     private fun generateThrottleKey(detection: Detection): String {
-        // Prefer MAC address if available and not randomized
-        detection.macAddress?.let { mac ->
-            if (!isRandomizedMac(mac)) {
-                return "MAC:${mac.uppercase()}"
-            }
-        }
+        detection.macAddress?.trim()?.takeIf { it.isNotEmpty() }?.let { return "MAC:${it.uppercase()}" }
 
-        // For BLE with randomized MAC, use stable identifier
+        // BLE without an address: the most stable identifier available
         if (detection.protocol == DetectionProtocol.BLUETOOTH_LE) {
             generateBleStableIdentifier(detection)?.let { stableId ->
                 return "BLE:$stableId"
@@ -549,23 +551,6 @@ class DetectionDeduplicator @Inject constructor() {
         // Fall back to composite key
         val dedupeKey = generateDedupeKey(detection)
         return "COMPOSITE:${dedupeKey.compositeKey}"
-    }
-
-    /**
-     * Check if a MAC address appears to be randomized (locally administered).
-     * Randomized MACs have the second-least-significant bit of the first octet set to 1.
-     *
-     * @param mac The MAC address to check
-     * @return true if the MAC appears to be randomized
-     */
-    private fun isRandomizedMac(mac: String): Boolean {
-        try {
-            val firstOctet = mac.take(2).toIntOrNull(16) ?: return false
-            // Check if locally administered bit (bit 1) is set
-            return (firstOctet and 0x02) != 0
-        } catch (e: Exception) {
-            return false
-        }
     }
 
     /**

@@ -68,11 +68,13 @@ internal object DeviceTypeInfoEntries {
                 privacyConcerns = listOf("Mass surveillance", "Data retention unknown")
             )
             DeviceType.MOTOROLA_POLICE_TECH -> DetectionPatterns.DeviceTypeInfo(
-                name = "Motorola Police Technology",
-                shortDescription = "Law Enforcement Equipment",
-                fullDescription = "Motorola Solutions provides extensive police technology including " +
-                    "body cameras (V300/V500), in-car video systems, APX radios, and the Vigilant ALPR platform. " +
-                    "Evidence is typically stored in their CommandCentral platform.",
+                name = "Motorola Solutions Device",
+                shortDescription = "Radio, Camera or Building Equipment",
+                fullDescription = "Equipment made by Motorola Solutions. The company sells two-way radios, cameras " +
+                    "and door access readers to shops, schools, hotels and other businesses, and also body cameras " +
+                    "(V300/V500), in-car video, APX radios and the Vigilant ALPR platform to police. " +
+                    "The maker alone does not show which of these it is or who uses it. " +
+                    "What follows applies to some of its products only.",
                 capabilities = listOf(
                     "Body-worn camera recording",
                     "In-car video systems",

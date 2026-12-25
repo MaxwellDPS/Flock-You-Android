@@ -140,6 +140,89 @@ class CrossDomainFollowingTest {
         assertTrue(following().isEmpty())
     }
 
+    // ---- What a pattern may be built from ----
+
+    /** Two rows that make a CRITICAL coordinated pattern: a cellular and a WiFi finding at one place. */
+    private fun coordinatedPair(): List<Detection> {
+        val now = System.currentTimeMillis()
+        fun finding(id: String, protocol: DetectionProtocol, type: DeviceType, method: DetectionMethod) = Detection(
+            id = id, protocol = protocol, detectionMethod = method, deviceType = type, macAddress = "row-$id",
+            rssi = -60, signalStrength = SignalStrength.GOOD, threatLevel = ThreatLevel.HIGH,
+            latitude = 10.0, longitude = 20.0, timestamp = now - 30_000, lastSeenTimestamp = now - 30_000
+        )
+        return listOf(
+            finding("cell", DetectionProtocol.CELLULAR, DeviceType.STINGRAY_IMSI, DetectionMethod.CELL_ENCRYPTION_DOWNGRADE),
+            finding("wifi", DetectionProtocol.WIFI, DeviceType.ROGUE_AP, DetectionMethod.WIFI_EVIL_TWIN)
+        )
+    }
+
+    private suspend fun levels(rows: List<Detection>) =
+        analyzer.analyzeCorrelations(rows, timeWindowMs = 10 * min).correlatedThreats.map { it.combinedThreatLevel }
+
+    @Test
+    fun `replayed test data and false positives marked by the user make no pattern`() = runTest {
+        val (cell, wifi) = coordinatedPair()
+        assertTrue("two real findings", ThreatLevel.CRITICAL in levels(listOf(cell, wifi)))
+
+        assertTrue(levels(listOf(cell, wifi.copy(matchedPatterns = "[TEST_MODE] replay"))).isEmpty())
+        assertTrue(levels(listOf(cell, wifi.copy(fpCategory = "USER_MARKED_FP"))).isEmpty())
+        // An automatic estimate is not a verdict, and a confirmed threat wins over an old mark
+        assertTrue(ThreatLevel.CRITICAL in levels(listOf(cell, wifi.copy(fpCategory = "WEAK_SIGNAL", fpScore = 0.7f))))
+        assertTrue(ThreatLevel.CRITICAL in levels(listOf(cell, wifi.copy(fpCategory = "USER_MARKED_FP", confirmedThreat = true))))
+    }
+
+    @Test
+    fun `trackers that only share a maker are MEDIUM, one that follows the user stays HIGH`() = runTest {
+        val now = System.currentTimeMillis()
+        fun tag(i: Int) = row("t$i", "E3:00:00:00:00:0$i", DeviceType.AIRTAG)
+            .copy(manufacturer = "Apple", timestamp = now - 60_000, lastSeenTimestamp = now - 30_000)
+        val follower = tag(1)
+        listOf(13 * min, 7 * min, 1 * min).forEachIndexed { i, ago ->
+            ledger.record(follower.macAddress!!, "AIRTAG", "fam", -62, 10.0 + i * 0.005, 20.0, now - ago)
+            analyzer.recordSighting(follower, follower.copy(latitude = 10.0 + i * 0.005, longitude = 20.0, timestamp = now - ago))
+        }
+        val byType = analyzer.analyzeCorrelations(listOf(follower, tag(2), tag(3)), timeWindowMs = 10 * min)
+            .correlatedThreats.associate { it.correlationType to it.combinedThreatLevel }
+        assertEquals(ThreatLevel.MEDIUM, byType[CorrelationType.TRACKER_NETWORK])
+        assertEquals(ThreatLevel.HIGH, byType[CorrelationType.FOLLOWING_PATTERN])
+    }
+
+    @Test
+    fun `one tracker under two addresses and the user's own tags are not several trackers`() = runTest {
+        val now = System.currentTimeMillis()
+        suspend fun network(vararg rows: Detection) = analyzer.analyzeCorrelations(rows.toList(), timeWindowMs = 10 * min)
+            .correlatedThreats.filter { it.correlationType == CorrelationType.TRACKER_NETWORK }
+        fun apple(id: String, mac: String) = row(id, mac, DeviceType.AIRTAG)
+            .copy(manufacturer = "Apple", timestamp = now - 5 * min, lastSeenTimestamp = now - 60_000)
+        val a = "C1:00:00:00:00:01"
+        val b = "D2:00:00:00:00:02"
+        ledger.record(a, "AIRTAG", "f", -60, 10.01, 20.0, now - 9 * min)
+        ledger.record(b, "AIRTAG", "f", -61, 10.01, 20.0, now - 9 * min + 30_000)
+        ledger.record(b, "AIRTAG", "f", -60, 10.01, 20.0, now - 1 * min)
+        assertEquals(ledger.deviceKeyFor(a), ledger.deviceKeyFor(b))
+        assertTrue(network(apple("a", a), apple("b", b)).isEmpty())
+
+        val stranger = apple("s", "E4:00:00:00:00:01")
+        assertEquals(2, network(apple("a", a), apple("b", b), stranger).single().detections.size)
+
+        val mine = apple("mine", "E4:00:00:00:00:02")
+        analyzer.recordSighting(mine, mine.copy(latitude = 10.0, longitude = 20.0, timestamp = now - 60_000), isOwnDevice = true)
+        assertTrue(network(mine, stranger).isEmpty())
+    }
+
+    @Test
+    fun `the user's own tag is no part of any pattern, located or not`() = runTest {
+        val now = System.currentTimeMillis()
+        val cell = coordinatedPair().first().copy(threatLevel = ThreatLevel.MEDIUM)
+        val tag = row("tag", "E4:00:00:00:00:03", DeviceType.AIRTAG)
+            .copy(latitude = 10.0, longitude = 20.0, timestamp = now - 30_000, lastSeenTimestamp = now - 30_000)
+        assertTrue("a stranger's tag", ThreatLevel.CRITICAL in levels(listOf(cell, tag)))
+
+        // Marked as theirs; this sighting had no position
+        analyzer.recordSighting(tag, tag.copy(latitude = null, longitude = null), isOwnDevice = true)
+        assertTrue(levels(listOf(cell, tag)).isEmpty())
+    }
+
     // ---- Quiet trackers: what releases a held-back alert (QuietTrackerPolicy) ----
 
     @Test

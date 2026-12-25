@@ -43,7 +43,12 @@ internal object WifiAnomalyResighting {
                 it.isNotBlank() && (existing.matchedPatterns.isNullOrBlank() ||
                     incoming.threatLevel.severity >= existing.threatLevel.severity)
             } ?: existing.matchedPatterns,
-            threatScore = maxOf(existing.threatScore, incoming.threatScore)
+            threatScore = maxOf(existing.threatScore, incoming.threatScore),
+            // The same attack reported again at the stored level is live again, as for every other
+            // re-sighting: an evil twin first seen last week and back today "needs attention"
+            levelAssessedAt = if (com.flockyou.data.repository.DetectionUpsertPolicy.reassertsAssessment(existing, incoming)) {
+                maxOf(existing.levelAssessedAt ?: 0L, incoming.timestamp)
+            } else existing.levelAssessedAt
         )
     }
 }

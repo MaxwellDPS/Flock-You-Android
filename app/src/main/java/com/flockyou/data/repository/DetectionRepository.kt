@@ -29,6 +29,7 @@ class DetectionRepository @Inject constructor(
     companion object {
         private const val TAG = "DetectionRepository"
         private const val COMPOSITE_KEY_WINDOW_MS = 3600000L  // 1 hour
+        internal const val REVIEWED_REASON = "Manually reviewed and dismissed by user"
     }
     /**
      * Serialises every check-then-write of a sighting ([upsertDetectionWithResult],
@@ -463,30 +464,48 @@ class DetectionRepository @Inject constructor(
     }
 
     /**
-     * Mark a detection as reviewed (dismissed).
+     * "Mark reviewed" on an alert: the verdict the app itself stores for "reviewed"
+     * (MainViewModel.markAsReviewed). [dismiss], which this button used, stores none: the row
+     * stayed in "Needs attention", and the next sighting made it active again as if the user
+     * had said nothing.
+     */
+    suspend fun markReviewed(detectionId: String) {
+        detectionDao.markReviewedById(detectionId, REVIEWED_REASON, System.currentTimeMillis())
+        Log.d(TAG, "Detection marked as reviewed: $detectionId")
+    }
+
+    /**
+     * Dismiss a detection without a verdict (Flipper alerts).
      * Sets isActive to false to indicate the user has acknowledged it.
      */
-    suspend fun markAsReviewed(detectionId: String) {
+    suspend fun dismiss(detectionId: String) {
         // Targeted update: a read-modify-write of the whole row here could overwrite
         // fields the scanning process wrote in between.
         detectionDao.markInactiveById(detectionId)
-        Log.d(TAG, "Detection marked as reviewed: $detectionId")
+        Log.d(TAG, "Detection dismissed: $detectionId")
     }
 
     /**
      * Mark a detection as a false positive.
      * Sets fpScore to 1.0 (definitely false positive) and updates FP metadata.
+     *
+     * Used by the alert buttons, and stores the same verdict as "Safe" on the detail screen
+     * (MainViewModel.markAsFalsePositive), including that the row is no longer a confirmed
+     * threat. It used a category of its own that nothing else knew: a HIGH row marked from its
+     * notification stayed in the default list with no verdict shown, did not count towards a
+     * known safe area, and still served as evidence for other findings.
      */
     suspend fun markAsFalsePositive(detectionId: String) {
         updateFpAnalysis(
             detectionId = detectionId,
             fpScore = 1.0f,
             fpReason = "User marked as false positive",
-            fpCategory = "USER_REPORTED",
+            fpCategory = com.flockyou.ai.FalsePositiveAnalyzer.USER_MARKED_FP_CATEGORY,
             llmAnalyzed = false
         )
+        detectionDao.updateConfirmedThreat(detectionId, false)
         // Also mark as inactive since it's been reviewed
-        markAsReviewed(detectionId)
+        dismiss(detectionId)
         Log.d(TAG, "Detection marked as false positive: $detectionId")
     }
 

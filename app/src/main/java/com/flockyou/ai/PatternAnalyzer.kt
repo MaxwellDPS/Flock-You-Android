@@ -744,8 +744,8 @@ private fun getComprehensiveDeviceInfoLegacy(deviceType: DeviceType): DeviceInfo
         )
         DeviceType.MOTOROLA_POLICE_TECH -> DeviceInfo(
             description = "Motorola Solutions equipment detected. The company supplies police, but also businesses and buildings: it may be a radio, a camera or door access equipment.",
-            category = "Law Enforcement Tech",
-            surveillanceType = "Police Technology"
+            category = "Radio or Camera Equipment",
+            surveillanceType = "Depends on the product"
         )
         DeviceType.AXON_POLICE_TECH -> DeviceInfo(
             description = "Axon (formerly Taser) law enforcement technology. May include body cameras, Tasers, or fleet management systems.",

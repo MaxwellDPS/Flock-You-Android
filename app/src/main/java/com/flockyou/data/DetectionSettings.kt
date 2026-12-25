@@ -94,7 +94,7 @@ enum class BlePattern(val displayName: String, val description: String, val defa
     FLOCK_RAVEN("Flock Raven Audio", "Flock Raven gunshot/audio sensors", true),
     SHOTSPOTTER("ShotSpotter", "ShotSpotter acoustic detection devices", true),
     AXON_DEVICES("Axon/Taser Devices", "Axon body cameras and Taser devices", true),
-    MOTOROLA_POLICE("Motorola Police Radios", "Motorola law enforcement equipment", true),
+    MOTOROLA_POLICE("Motorola Solutions Devices", "Motorola Solutions radios, cameras and building equipment (business and police)", true),
     L3HARRIS("L3Harris Equipment", "L3Harris surveillance equipment", true),
     CELLEBRITE("Cellebrite Devices", "Cellebrite mobile forensics equipment", true),
     GRAYKEY("GrayKey Devices", "GrayKey iPhone unlocking devices", true),

@@ -767,7 +767,7 @@ internal fun ScanningService.startUltrasonicDetection() {
                             val raised = UltrasonicRecurrencePolicy.escalated(existing, applyPrivacySettings(det))
                             anomaly.analysis?.let { enrichedDataCache.putUltrasonic(raised.id, it) }
                             if (useEphemeralStorage) {
-                                ephemeralRepository.updateDetection(raised)
+                                ephemeralRepository.updateDetection(withQuickAnalysisIfNone(raised))
                                 broadcastEphemeralDetections()
                             } else {
                                 repository.updateDetection(raised)
