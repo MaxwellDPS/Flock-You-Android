@@ -24,10 +24,20 @@ data class FlockStationMatch(
  *    QCA9377 radio blobs (firmware_derived_signatures.md).
  *  - [COMMUNITY]: field research by @NitekryDPaul (nite-oui-collection, my_tested_flock.md,
  *    2026-07-16) plus one prefix from DeFlockJoplin. The bundled IEEE list assigns nearly all
- *    of them to Liteon, the rest to Silicon Laboratories, Espressif, USI and Samsung: module
+ *    of them to Liteon, the rest to Silicon Laboratories and USI: module
  *    makers whose radios are also in laptops and IoT devices. B8:35:32 is not in the bundled
- *    list; 82:6B:F2 is a locally administered address. On their own these are a weak
- *    indicator, so they are reported LOW; the registered prefix is reported HIGH.
+ *    list. On their own these are a weak indicator, so they are reported LOW; the registered
+ *    prefix is reported HIGH.
+ *
+ * Removed on 2026-12-24: 48:27:EA (Samsung Electronics) and A4:CF:12, 3C:71:BF (Espressif).
+ * They match TVs and every ESP32 gadget in those blocks, the first and second were marked low
+ * confidence by the list's own author, and none of the three is among the 803 "Flock-XXXXXX"
+ * networks of the published drive data. The other prefixes still catch cameras.
+ *
+ * Kept: 82:6B:F2. It is a locally administered address, so no registry can confirm it and one
+ * maintainer once removed it as a possible error. But DeFlockJoplin's field test found it on one
+ * of twelve cameras, the only one the rest of the list missed, and a random phone address falls
+ * in it about once in four million. It stays LOW like the rest.
  *
  * Like [ProbeRequestMatcher], nothing about a station is kept: the result is a count and a
  * signal level, never an address, and it is reported at most once per repeat period.
@@ -44,8 +54,8 @@ class FlockStationDetector(private val repeatMs: Long = DetectionConstants.Wifi.
             "14:5A:FC", "74:4C:A1", "08:3A:88", "9C:2F:9D", "C0:35:32",
             "94:08:53", "E4:AA:EA", "F4:6A:DD", "E0:0A:F6", "24:B2:B9",
             "00:F4:8D", "D0:39:57", "E8:D0:FC", "E0:4F:43", "B8:1E:A4",
-            "70:08:94", "58:8E:81", "EC:1B:BD", "3C:71:BF", "58:00:E3",
-            "90:35:EA", "5C:93:A2", "64:6E:69", "48:27:EA", "A4:CF:12",
+            "70:08:94", "58:8E:81", "EC:1B:BD", "58:00:E3",
+            "90:35:EA", "5C:93:A2", "64:6E:69",
             "14:B5:CD", "82:6B:F2"
         )
 
