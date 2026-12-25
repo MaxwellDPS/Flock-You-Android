@@ -8,7 +8,9 @@ data class FlockStationMatch(
     /** Stations with a matching prefix in this window. Their addresses are not kept. */
     val devices: Int,
     val signalDbm: Int?,
-    val frequencyMhz: Int?
+    val frequencyMhz: Int?,
+    /** One of them has been probing without pause for two minutes or more ([ProbeRuns]). */
+    val probesNonStop: Boolean = false
 )
 
 /**
@@ -35,8 +37,13 @@ data class FlockStationMatch(
  * on one source, and anyone can send one like it. The prefix alone stays LOW, since some
  * cameras send other probe requests.
  *
- * Like [ProbeRequestMatcher], nothing about a station is kept: the result is a count and a
- * signal level, never an address, and it is reported at most once per repeat period.
+ * A matching station that probes without pause ([ProbeRuns]) is rated a little higher within
+ * its level. That never makes a finding by itself, and its absence never takes one away.
+ *
+ * Like [ProbeRequestMatcher], the result is a count and a signal level, never an address. The
+ * addresses of matching stations are held in memory while [ProbeRuns] follows them and nowhere
+ * else. A strength is reported at most once per repeat period, and once more within it when
+ * the probing turns out to be non-stop.
  */
 class FlockStationDetector(private val repeatMs: Long = DetectionConstants.Wifi.PROBE_MATCH_REPEAT_MS) {
 
@@ -72,17 +79,22 @@ class FlockStationDetector(private val repeatMs: Long = DetectionConstants.Wifi.
         }
     }
 
-    private val lastReported = HashMap<Strength, Long>()
+    private class Report(val atMs: Long, val nonStop: Boolean)
+
+    private val lastReported = HashMap<Strength, Report>()
+    private val probeRuns = ProbeRuns()
 
     /** One match per strength present in the window, strongest first, paced by [repeatMs]. */
     fun onWindow(stations: List<MonitorStation>, nowMs: Long): List<FlockStationMatch> {
         if (stations.isEmpty()) return emptyList()
-        class Tally { var devices = 0; var signal: Int? = null; var frequency: Int? = null }
+        val steady = probeRuns.onWindow(stations.filter { strengthOf(it) != null }, nowMs)
+        class Tally { var nonStop = false; var devices = 0; var signal: Int? = null; var frequency: Int? = null }
         val tallies = HashMap<Strength, Tally>()
         for (station in stations) {
             val strength = strengthOf(station) ?: continue
             val tally = tallies.getOrPut(strength) { Tally() }
             tally.devices++
+            if (station.mac in steady) tally.nonStop = true
             val signal = station.signalDbm
             val best = tally.signal
             if (signal != null && (best == null || signal > best)) {
@@ -96,12 +108,16 @@ class FlockStationDetector(private val repeatMs: Long = DetectionConstants.Wifi.
             val tally = tallies[strength] ?: continue
             val last = lastReported[strength]
             // A clock that went backwards does not hold the report forever
-            if (last != null && nowMs >= last && nowMs - last < repeatMs) continue
-            lastReported[strength] = nowMs
-            out.add(FlockStationMatch(strength, tally.devices, tally.signal, tally.frequency))
+            val paced = last != null && nowMs >= last.atMs && nowMs - last.atMs < repeatMs
+            if (paced && (last!!.nonStop || !tally.nonStop)) continue
+            lastReported[strength] = Report(nowMs, tally.nonStop)
+            out.add(FlockStationMatch(strength, tally.devices, tally.signal, tally.frequency, tally.nonStop))
         }
         return out
     }
 
-    fun clear() = lastReported.clear()
+    fun clear() {
+        lastReported.clear()
+        probeRuns.clear()
+    }
 }
