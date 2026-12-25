@@ -104,7 +104,9 @@ data class BleDetectionResult(
      * claims it) and recorded, but gets no row yet: a tracker sighting held back by
      * [TrackerRows]. handleDetection returns null for it.
      */
-    val held: Boolean = false
+    val held: Boolean = false,
+    /** What was measured, for the detail screen and the analysis (BleReadings.kt). */
+    val readings: com.flockyou.ai.BleAnalysisData? = null
 )
 
 // ==================== TRACKER ANALYSIS DATA CLASSES ====================

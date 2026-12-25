@@ -225,6 +225,20 @@ class DatabaseMigrationCoverageTest {
     }
 
     @Test
+    fun `18 to 19 only creates the detector readings table`() {
+        val statements = mutableListOf<String>()
+        val db = io.mockk.mockk<SupportSQLiteDatabase>(relaxed = true)
+        io.mockk.every { db.execSQL(capture(statements)) } returns Unit
+        registered.single { it.startVersion == 18 && it.endVersion == 19 }.migrate(db)
+
+        assertEquals(1, statements.size)
+        assertTrue(statements[0].startsWith("CREATE TABLE IF NOT EXISTS detector_readings (detectionId TEXT NOT NULL PRIMARY KEY,"))
+        assertEquals(19, FlockYouDatabase.SCHEMA_VERSION)
+        // No position column
+        assertFalse(statements[0].contains("latitude", ignoreCase = true))
+    }
+
+    @Test
     fun `17 to 18 only adds nullable detection columns, the deviceKey index and back-fills`() {
         val statements = mutableListOf<String>()
         val db = io.mockk.mockk<SupportSQLiteDatabase>(relaxed = true)
@@ -243,7 +257,6 @@ class DatabaseMigrationCoverageTest {
         assertTrue(statements.contains("ALTER TABLE wifi_place_sightings ADD COLUMN accuracyM REAL DEFAULT NULL"))
         // Nothing is dropped or deleted
         assertFalse(statements.any { it.contains("DROP", ignoreCase = true) || it.startsWith("DELETE") })
-        assertEquals(18, FlockYouDatabase.SCHEMA_VERSION)
     }
 
     @Test

@@ -1353,6 +1353,13 @@ class RfSignalAnalyzer(
      */
     fun exportDebugInfo(): String = synchronized(stateLock) { exportDebugInfoLocked() }
 
+    /** The latest analysed scan (RfReadings.kt); null before the first one. */
+    internal fun latestScanFacts(): RfScanFacts? = synchronized(stateLock) {
+        signalHistory.lastOrNull()?.let { snapshot ->
+            RfScanFacts(snapshot, signalVarianceOf(scanRssiHistory.lastOrNull()?.values.orEmpty()))
+        }
+    }
+
     /** Convert RF anomaly to Detection for storage ([rfAnomalyToDetection]). */
     fun anomalyToDetection(anomaly: RfAnomaly): Detection = rfAnomalyToDetection(anomaly)
 

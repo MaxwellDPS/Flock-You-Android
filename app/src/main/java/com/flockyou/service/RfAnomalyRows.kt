@@ -34,6 +34,7 @@ internal suspend fun ScanningService.raiseRfAnomalyRow(existing: Detection, inco
             broadcastEphemeralDetections()
         } else {
             repository.updateDetection(raised)
+            persistReadings(raised.id)
         }
         if (rfAnomalyRaiseAlerts(raised)) alertUser(raised)
         ScanningServiceState.lastDetection.value = raised

@@ -1,12 +1,14 @@
 package com.flockyou.ai
 
 import android.util.Log
+import com.flockyou.data.repository.DetectorReadingsStore
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * In-memory cache for enriched detector data associated with detections.
+ * In-memory cache for enriched detector data associated with detections, backed by the
+ * encrypted `detector_readings` table ([DetectorReadingsStore]).
  *
  * When monitors (Cellular, GNSS, WiFi, Ultrasonic, etc.) create detections, they also
  * store the detailed heuristics analysis here. When the LLM analyzes a detection, it
@@ -17,9 +19,14 @@ import javax.inject.Singleton
  * - Time-based expiry (configurable TTL)
  * - Size-limited to prevent memory issues
  * - Automatic cleanup of expired entries
+ *
+ * The memory is per process and filled in `:scanning`. [persist] writes an entry to the table
+ * once its detection is stored; [load] reads it back in any process.
  */
 @Singleton
-class EnrichedDataCache @Inject constructor() {
+class EnrichedDataCache @Inject constructor(
+    private val store: DetectorReadingsStore
+) {
 
     companion object {
         private const val TAG = "EnrichedDataCache"
@@ -41,6 +48,9 @@ class EnrichedDataCache @Inject constructor() {
     }
 
     private val cache = ConcurrentHashMap<String, CacheEntry>()
+
+    /** When the readings of a detection were last written, for [persist]'s interval. */
+    private val persistedAt = ConcurrentHashMap<String, Long>()
 
     /**
      * Store enriched data for a detection.
@@ -82,6 +92,29 @@ class EnrichedDataCache @Inject constructor() {
 
         Log.d(TAG, "Retrieved enriched data for detection: $detectionId (type: ${entry.data.javaClass.simpleName})")
         return entry.data
+    }
+
+    /**
+     * Readings of a detection from this process's memory, else from the encrypted database.
+     * A copy read from the database is not kept in memory: the scanning service goes on
+     * updating the row, and a kept copy would hide that.
+     */
+    suspend fun load(detectionId: String): EnrichedDetectorData? =
+        get(detectionId) ?: store.load(detectionId)
+
+    /**
+     * Write the cached readings of a detection to the encrypted database. The caller makes sure
+     * the detection is stored there and that nothing must stay in memory only (ephemeral mode).
+     *
+     * @param minIntervalMs do nothing when they were written less than this long ago
+     */
+    suspend fun persist(detectionId: String, minIntervalMs: Long = 0L) {
+        val data = get(detectionId) ?: return
+        val now = System.currentTimeMillis()
+        val last = persistedAt[detectionId]
+        if (last != null && now - last in 0 until minIntervalMs) return
+        persistedAt[detectionId] = now
+        store.save(detectionId, data)
     }
 
     /**
@@ -161,6 +194,7 @@ class EnrichedDataCache @Inject constructor() {
      */
     fun remove(detectionId: String) {
         cache.remove(detectionId)
+        persistedAt.remove(detectionId)
     }
 
     /**
@@ -168,6 +202,7 @@ class EnrichedDataCache @Inject constructor() {
      */
     fun clear() {
         cache.clear()
+        persistedAt.clear()
         Log.d(TAG, "Cache cleared")
     }
 
@@ -193,6 +228,8 @@ class EnrichedDataCache @Inject constructor() {
             toRemove.forEach { cache.remove(it) }
             Log.d(TAG, "Removed ${toRemove.size} oldest entries to maintain max size")
         }
+
+        persistedAt.keys.retainAll(cache.keys)
 
         if (expiredCount > 0) {
             Log.d(TAG, "Cleaned up $expiredCount expired entries, current size: ${cache.size}")

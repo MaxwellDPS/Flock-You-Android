@@ -184,7 +184,11 @@ internal suspend fun ScanningService.handleWifiAnomaly(anomaly: WifiAnomaly) {
             candidates, det, anomaly.type in JoinedNetworkReport.ANOMALY_TYPES
         ) ?: WifiAnomalyStorePolicy.signatureCameraRow(candidates, det)
         // Following heuristics for the detail screen and the LLM, under the id of the row shown
-        anomaly.followingAnalysis?.let { enrichedDataCache.putWifiFollowing(existing?.id ?: det.id, it) }
+        anomaly.followingAnalysis?.let {
+            enrichedDataCache.putWifiFollowing(existing?.id ?: det.id, it)
+            // A new row's are written when it is inserted
+            if (existing != null) persistReadings(existing.id, refresh = true)
+        }
 
         if (existing != null && det.deviceType == DeviceType.HIDDEN_CAMERA) {
             // One camera row per access point, whatever found it: add this evidence to it

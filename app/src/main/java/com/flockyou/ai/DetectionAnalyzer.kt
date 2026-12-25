@@ -478,9 +478,9 @@ class DetectionAnalyzer @Inject constructor(
      *
      * @param enrichedData The detector's enriched heuristics for this detection, if the
      *   caller has them. [EnrichedDataCache] is per process and is filled in the `:scanning`
-     *   process, so in this (UI / WorkManager) process it is normally empty: callers that
-     *   fetched the data over IPC pass it here. It is also stored in this process's cache
-     *   so a later analysis of the same detection (e.g. by the background worker) uses it.
+     *   process, so in this (UI / WorkManager) process its memory is normally empty: callers
+     *   that fetched the data over IPC pass it here. Without it the copy the service stored in
+     *   the encrypted database is used, which is how the background worker gets it.
      * @param history The detections to build the context from (same device before, others
      *   nearby) instead of the database. Passed in ephemeral mode, where the database is
      *   empty by design and the list lives in the scanning service's memory: without it a
@@ -495,8 +495,9 @@ class DetectionAnalyzer @Inject constructor(
         Log.i(TAG, "=== analyzeDetection START ===")
         Log.d(TAG, "Detection: ${detection.id} (${detection.deviceType})")
 
-        if (enrichedData != null) enrichedDataCache.put(detection.id, enrichedData)
-        val enriched = enrichedData ?: enrichedDataCache.get(detection.id)
+        // Not kept in this process: the service goes on updating them, and the detail screen
+        // would show the old copy
+        val enriched = enrichedData ?: enrichedDataCache.load(detection.id)
         val hasEnriched = enriched != null
 
         // Lazy initialization: ensure model is loaded before analysis

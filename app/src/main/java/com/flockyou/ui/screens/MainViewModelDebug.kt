@@ -77,11 +77,12 @@ fun MainViewModel.analyzeDetection(detection: Detection) {
         _uiState.update { it.copy(analyzingDetectionId = detection.id, analysisResult = null) }
 
         try {
-            // Detector heuristics fetched from the scanning service, when the user opened them
+            // The detector's readings, from the scanning service or the encrypted database
+            val readings = fetchEnrichedData(detection.id)
             // Ephemeral mode: the history is the list mirrored from the scanning service (the
             // newest rows it sends), not the database, which is empty by design
             val history = if (ephemeralModeActive) serviceConnection.ephemeralDetections.value else null
-            val result = detectionAnalyzer.analyzeDetection(detection, getEnrichedData(detection.id), history)
+            val result = detectionAnalyzer.analyzeDetection(detection, readings, history)
             Log.d("MainViewModel", "AI analysis complete: success=${result.success}, model=${result.modelUsed}, " +
                 "error=${result.error}, analysisLength=${result.analysis?.length ?: 0}")
             _uiState.update { it.copy(analyzingDetectionId = null, analysisResult = result) }

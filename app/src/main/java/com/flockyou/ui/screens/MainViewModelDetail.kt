@@ -66,7 +66,7 @@ internal const val DETAIL_RELATED_MIN_QUERY_LIMIT = 100
  * - detection: the live row from the list; while it is absent, the active store (Room or the
  *   ephemeral list) is asked once ([findDetectionForDeepLink]). A row that was seen live and then
  *   disappears is reported as deleted.
- * - enrichedData: the local cache, else one request to the scanning service.
+ * - enrichedData: the local cache, else the scanning service, else the encrypted database.
  * - related: fetched once per id, from Room, or from the in-memory list in ephemeral mode (or
  *   when Room fails).
  */
@@ -165,8 +165,15 @@ private suspend fun MainViewModel.fetchSightingSeries(id: String): com.flockyou.
         null
     }
 
+/**
+ * The detector's readings of [id]: from the service, else the copy it stored in the encrypted
+ * database (the service was restarted, is not running, or saw the device long ago).
+ */
+internal suspend fun MainViewModel.fetchEnrichedData(id: String): EnrichedDetectorData? =
+    requestReadingsFromService(id) ?: enrichedDataCache.load(id)
+
 /** One request to the service for the enriched data of [id]; null when it has none. */
-private suspend fun MainViewModel.fetchEnrichedData(id: String): EnrichedDetectorData? =
+private suspend fun MainViewModel.requestReadingsFromService(id: String): EnrichedDetectorData? =
     try {
         suspendCancellableCoroutine { cont ->
             // The callback runs exactly once, on a background thread
