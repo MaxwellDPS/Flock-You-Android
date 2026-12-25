@@ -12,7 +12,8 @@ import com.flockyou.monitoring.GnssSatelliteMonitor.ConstellationType
  *
  *  - the **baseline** is the median over [BASELINE_FROM_MS]..[BASELINE_TO_MS] before now;
  *  - the **recent** state is the frames of the last [RECENT_WINDOW_MS];
- *  - when either window holds too few frames (a gap), nothing is concluded.
+ *  - when either window holds too few frames (a gap), nothing is concluded;
+ *  - a total loss needs frames without a gap over the whole recent window ([watchedThroughout]).
  *
  * A change is therefore "sudden" only when it completed within about [BASELINE_TO_MS].
  *
@@ -37,6 +38,9 @@ class GnssSignalTimeline {
         const val MIN_BASELINE_FRAMES = 5
         const val MIN_RECENT_FRAMES = 2
         const val STRONGEST_COUNT = 4
+
+        /** Frames further apart than this are not consecutive: the engine was off in between. */
+        const val MAX_FRAME_GAP_MS = 3_000L
 
         /** Mean C/N0 of the strongest [STRONGEST_COUNT] values; 0 when nothing is tracked. */
         fun strongCn0(cn0Values: List<Double>): Double {
@@ -120,6 +124,24 @@ class GnssSignalTimeline {
     private fun recentFrames(nowMs: Long): List<Frame> =
         frames.filter { nowMs - it.timeMs in 0..RECENT_WINDOW_MS }
 
+    /**
+     * True when frames came without a gap over the whole recent window, up to [nowMs].
+     *
+     * A receiver that was off (scan interval) has nothing tracked in its first frames. Two of
+     * those compared with the sky of half a minute ago used to read as the loss of all signals.
+     * A real loss is still seen: a receiver without signals keeps searching and delivering
+     * empty frames, so it is only told up to [RECENT_WINDOW_MS] after the engine started.
+     */
+    private fun watchedThroughout(nowMs: Long): Boolean {
+        var from = nowMs
+        for (f in frames.asReversed()) {
+            if (from - f.timeMs > MAX_FRAME_GAP_MS) return false
+            from = f.timeMs
+            if (nowMs - from >= RECENT_WINDOW_MS) return true
+        }
+        return false
+    }
+
     fun baseline(nowMs: Long): Baseline? {
         heldBaseline?.let { return it }
         val b = baselineFrames(nowMs)
@@ -139,7 +161,7 @@ class GnssSignalTimeline {
      * @param minSatellites satellites needed for a fix
      * @param minDropDb fall of strong C/N0 that counts as a collapse (user slider)
      * @return [ChangeKind.TOTAL_LOSS] when signals that could give a fix are gone in every
-     *         recent frame; [ChangeKind.PARTIAL_COLLAPSE] when enough satellites are still
+     *         recent frame and the receiver was running all that time; [ChangeKind.PARTIAL_COLLAPSE] when enough satellites are still
      *         tracked and the median recent frame is at least [minDropDb] weaker than the
      *         baseline. Median against median, so the threshold means what the setting says:
      *         comparing with the best recent frame measured a true 10 dB collapse as 9-9.5 dB
@@ -166,7 +188,8 @@ class GnssSignalTimeline {
         val hadSignals = base.tracked >= minSatellites
         val kind = when {
             !hadSignals -> ChangeKind.NONE
-            recentTracked < minSatellites && drop >= minDropDb -> ChangeKind.TOTAL_LOSS
+            recentTracked < minSatellites && drop >= minDropDb ->
+                if (watchedThroughout(nowMs)) ChangeKind.TOTAL_LOSS else ChangeKind.NONE
             recentTracked >= minSatellites && drop >= minDropDb -> ChangeKind.PARTIAL_COLLAPSE
             else -> ChangeKind.NONE
         }
@@ -201,7 +224,7 @@ class GnssSignalTimeline {
      * consecutive (at most [maxGapMs] apart), within the last [windowMs]. Positive steps are
      * spikes, negative ones drops.
      */
-    fun countSteps(nowMs: Long, windowMs: Long, stepDb: Double, maxGapMs: Long = 3_000L): Pair<Int, Int> {
+    fun countSteps(nowMs: Long, windowMs: Long, stepDb: Double, maxGapMs: Long = MAX_FRAME_GAP_MS): Pair<Int, Int> {
         var spikes = 0
         var drops = 0
         var prev: Frame? = null
