@@ -46,6 +46,41 @@ class WifiAnomalyStorePolicyTest {
         assertNull(WifiAnomalyStorePolicy.matchingRow(listOf(signature, following), incoming, false))
     }
 
+    /** A row first stored a week ago and scored as a likely false positive at its old level. */
+    private fun oldRow(method: DetectionMethod, level: ThreatLevel = ThreatLevel.MEDIUM) = row(method, level = level).copy(
+        levelAssessedAt = t0, fpScore = 0.7f, fpCategory = "WEAK_SIGNAL", fpReason = "weak", analyzedAt = t0
+    )
+    private val weekLater = t0 + 7 * 86_400_000L
+
+    @Test
+    fun `a raised row counts as assessed now and loses the analysis of its old level`() {
+        val incoming = row(DetectionMethod.WIFI_EVIL_TWIN, level = ThreatLevel.HIGH, score = 80, at = weekLater)
+        val sound = incoming.copy(detectionMethod = DetectionMethod.ULTRASONIC_CROSS_DEVICE)
+        val camera = incoming.copy(deviceType = DeviceType.HIDDEN_CAMERA)
+        for (raised in listOf(
+            WifiAnomalyStorePolicy.escalated(oldRow(DetectionMethod.WIFI_EVIL_TWIN), incoming),
+            WifiAnomalyStorePolicy.withCameraEvidence(oldRow(DetectionMethod.SSID_PATTERN), camera, listOf("f")),
+            raisedRfAnomalyRow(oldRow(DetectionMethod.RF_JAMMER), incoming),
+            UltrasonicRecurrencePolicy.escalated(oldRow(DetectionMethod.ULTRASONIC_UNKNOWN), sound)
+        )) {
+            assertEquals(ThreatLevel.HIGH, raised.threatLevel)
+            assertEquals("in Needs attention", weekLater, raised.levelAssessedAt)
+            assertNull(raised.fpScore)
+            assertNull(raised.analyzedAt)
+        }
+        // The user's own verdict stays
+        val marked = oldRow(DetectionMethod.WIFI_EVIL_TWIN).copy(fpCategory = "USER_MARKED_FP", fpScore = 0.9f)
+        assertEquals("USER_MARKED_FP", WifiAnomalyStorePolicy.escalated(marked, incoming).fpCategory)
+    }
+
+    @Test
+    fun `the same attack back a week later counts as assessed now, a weaker report does not`() {
+        val stored = oldRow(DetectionMethod.WIFI_EVIL_TWIN, ThreatLevel.HIGH)
+        val again = row(DetectionMethod.WIFI_EVIL_TWIN, level = ThreatLevel.HIGH, at = weekLater)
+        assertEquals(weekLater, WifiAnomalyResighting.merge(stored, again).levelAssessedAt)
+        assertEquals(t0, WifiAnomalyResighting.merge(stored, again.copy(threatLevel = ThreatLevel.MEDIUM)).levelAssessedAt)
+    }
+
     @Test
     fun `BSSID comparison ignores case and the latest matching row wins`() {
         val older = row(DetectionMethod.WIFI_EVIL_TWIN, macAddress = mac.lowercase())

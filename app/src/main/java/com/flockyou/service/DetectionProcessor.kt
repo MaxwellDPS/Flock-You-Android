@@ -387,6 +387,10 @@ internal suspend fun ScanningService.withQuickAnalysisForMemory(detection: Detec
         detection
     }
 
+/** [withQuickAnalysisForMemory] for a raised row whose analysis was reset; any other row, and the user's verdict, stay. */
+internal suspend fun ScanningService.withQuickAnalysisIfNone(row: Detection): Detection =
+    if (row.analyzedAt == null && row.fpCategory == null) withQuickAnalysisForMemory(row) else row
+
 /** The quick check's result as the stored analysis of an in-memory row. Pure. */
 internal fun stampQuickAnalysis(
     detection: Detection,
