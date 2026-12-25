@@ -91,6 +91,22 @@ class DetectionDeduplicatorTest {
         assertFalse(deduplicator.shouldThrottle(wifiDetection))
     }
 
+    @Test
+    fun `two devices with locally administered addresses are not one rapid repeat`() {
+        // One custom rule, one scan, two networks of the same vendor
+        val first = createTestDetection(macAddress = "02:AA:BB:00:00:01", ssid = "Unit-1", protocol = DetectionProtocol.WIFI)
+        val second = createTestDetection(macAddress = "02:AA:BB:00:00:02", ssid = "Unit-2", protocol = DetectionProtocol.WIFI)
+        assertFalse(deduplicator.shouldThrottle(first))
+        assertFalse(deduplicator.shouldThrottle(second))
+        assertTrue(deduplicator.shouldThrottle(second))
+
+        // Bluetooth devices matched by a custom rule: no name, no payload to tell them apart
+        val tag = createTestDetection(macAddress = "C2:00:00:00:00:01", protocol = DetectionProtocol.BLUETOOTH_LE)
+        val other = createTestDetection(macAddress = "C2:00:00:00:00:02", protocol = DetectionProtocol.BLUETOOTH_LE)
+        assertFalse(deduplicator.shouldThrottle(tag))
+        assertFalse(deduplicator.shouldThrottle(other))
+    }
+
     // ==================== SSID Similarity Tests ====================
 
     @Test
