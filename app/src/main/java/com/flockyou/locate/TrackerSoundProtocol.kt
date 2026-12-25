@@ -17,9 +17,12 @@ import java.util.UUID
  *             the same DULT values, plus the Find My accessory (0xFD44) and AirTag services.
  *  [SIG]      Bluetooth SIG assigned numbers, member_uuids.yaml: 0xFD44 = Apple Inc.
  *
- * Not implemented because no unauthenticated mechanism could be verified: Tile, Samsung SmartTag,
- * Chipolo (own network) and Pebblebee. AirGuard has a Pebblebee command, but its 0xFA25 service
- * is not in the SIG member list and there is no second source, so it is left out.
+ * [PEBBLEBEE] rests on AirGuard alone (PebbleBee.kt, Apache-2.0, read 2026-12-24): its 0xFA25
+ * service is not in the SIG member list and there is no second source. It is tried last and only
+ * on a tag that exposes exactly that service and characteristic, so nothing else is written to.
+ *
+ * Not implemented because no unauthenticated mechanism could be verified: Tile, Samsung SmartTag
+ * and Chipolo's own network (newer Chipolo tags may offer the standard service, which is tried).
  */
 enum class TrackerSoundProtocol(val displayName: String) {
     /** Standard non-owner service. Find My Device network tags and updated Find My accessories. */
@@ -29,7 +32,10 @@ enum class TrackerSoundProtocol(val displayName: String) {
     APPLE_FIND_MY_ACCESSORY("Find My accessory service"),
 
     /** Original AirTag sound characteristic. */
-    AIRTAG("AirTag sound service")
+    AIRTAG("AirTag sound service"),
+
+    /** Pebblebee's own sound characteristic; known from AirGuard only. */
+    PEBBLEBEE("Pebblebee sound service")
 }
 
 sealed class DultMessage {
@@ -78,6 +84,10 @@ object TrackerSoundCommands {
     val AIRTAG_SERVICE_UUID: UUID = UUID.fromString("7DFC9000-7D1C-4951-86AA-8D9728F8D66C")
     val AIRTAG_CHARACTERISTIC_UUID: UUID = UUID.fromString("7DFC9001-7D1C-4951-86AA-8D9728F8D66C")
 
+    // [AirGuard] PebbleBee.kt PEBBLEBEE_SOUND_SERVICE / PEBBLEBEE_SOUND_CHARACTERISTIC.
+    val PEBBLEBEE_SERVICE_UUID: UUID = UUID.fromString("0000FA25-0000-1000-8000-00805F9B34FB")
+    val PEBBLEBEE_CHARACTERISTIC_UUID: UUID = UUID.fromString("00002C02-0000-1000-8000-00805F9B34FB")
+
     /** Client Characteristic Configuration descriptor (Bluetooth Core, GATT). */
     val CCCD_UUID: UUID = UUID.fromString("00002902-0000-1000-8000-00805F9B34FB")
 
@@ -97,19 +107,22 @@ object TrackerSoundCommands {
     val PROTOCOL_PRIORITY = listOf(
         TrackerSoundProtocol.DULT,
         TrackerSoundProtocol.APPLE_FIND_MY_ACCESSORY,
-        TrackerSoundProtocol.AIRTAG
+        TrackerSoundProtocol.AIRTAG,
+        TrackerSoundProtocol.PEBBLEBEE
     )
 
     fun serviceUuid(protocol: TrackerSoundProtocol): UUID = when (protocol) {
         TrackerSoundProtocol.DULT -> DULT_SERVICE_UUID
         TrackerSoundProtocol.APPLE_FIND_MY_ACCESSORY -> FIND_MY_ACCESSORY_SERVICE_UUID
         TrackerSoundProtocol.AIRTAG -> AIRTAG_SERVICE_UUID
+        TrackerSoundProtocol.PEBBLEBEE -> PEBBLEBEE_SERVICE_UUID
     }
 
     fun characteristicUuid(protocol: TrackerSoundProtocol): UUID = when (protocol) {
         TrackerSoundProtocol.DULT -> DULT_CHARACTERISTIC_UUID
         TrackerSoundProtocol.APPLE_FIND_MY_ACCESSORY -> FIND_MY_ACCESSORY_CHARACTERISTIC_UUID
         TrackerSoundProtocol.AIRTAG -> AIRTAG_CHARACTERISTIC_UUID
+        TrackerSoundProtocol.PEBBLEBEE -> PEBBLEBEE_CHARACTERISTIC_UUID
     }
 
     /** First supported protocol among the GATT services a connected tag exposes, or null. */
@@ -124,6 +137,8 @@ object TrackerSoundCommands {
         TrackerSoundProtocol.APPLE_FIND_MY_ACCESSORY -> byteArrayOf(0x01, 0x00, 0x03)
         // [AirGuard] single trigger byte 0xAF (175); the AirTag drops the link when the sound ends.
         TrackerSoundProtocol.AIRTAG -> byteArrayOf(0xAF.toByte())
+        // [AirGuard] PEBBLEBEE_START_SOUND_OPCODE = 01.
+        TrackerSoundProtocol.PEBBLEBEE -> byteArrayOf(0x01)
     }
 
     /** Bytes that stop the sound, or null when the protocol has no stop command. */
@@ -133,10 +148,19 @@ object TrackerSoundCommands {
         // [AirGuard] FINDMY_STOP_SOUND_OPCODE = 01 01 03.
         TrackerSoundProtocol.APPLE_FIND_MY_ACCESSORY -> byteArrayOf(0x01, 0x01, 0x03)
         TrackerSoundProtocol.AIRTAG -> null
+        // [AirGuard] PEBBLEBEE_STOP_SOUND_OPCODE = 02.
+        TrackerSoundProtocol.PEBBLEBEE -> byteArrayOf(0x02)
     }
 
-    /** DULT and the Find My accessory service answer with indications; the AirTag service does not. */
-    fun usesIndications(protocol: TrackerSoundProtocol): Boolean = protocol != TrackerSoundProtocol.AIRTAG
+    /** DULT and the Find My accessory service answer with indications; the other two do not. */
+    fun usesIndications(protocol: TrackerSoundProtocol): Boolean =
+        protocol == TrackerSoundProtocol.DULT || protocol == TrackerSoundProtocol.APPLE_FIND_MY_ACCESSORY
+
+    /** [AirGuard] writes the Pebblebee command without asking for a response. */
+    fun writesWithoutResponse(protocol: TrackerSoundProtocol): Boolean = protocol == TrackerSoundProtocol.PEBBLEBEE
+
+    /** Whether the sound has to be stopped by command: no source says a Pebblebee stops by itself. */
+    fun needsStop(protocol: TrackerSoundProtocol): Boolean = protocol == TrackerSoundProtocol.PEBBLEBEE
 
     /**
      * Parse an indication from the DULT non-owner characteristic ([DULT] table 5: bytes 0-1

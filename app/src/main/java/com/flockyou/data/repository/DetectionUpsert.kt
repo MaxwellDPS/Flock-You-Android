@@ -465,7 +465,9 @@ object DetectionUpsertPolicy {
         val fpReset: Boolean,
         /** New (macAddress, previousAddresses, deviceKey), or null when unchanged ([identityUpdate]). */
         val identity: Triple<String?, String?, String?>?,
-        val seenAt: Long
+        val seenAt: Long,
+        /** Newer advert text of a tracker row ([refreshedTagAdvert]), else null: rawData is kept. */
+        val refreshedRawData: String? = null
     )
 
     fun merge(existing: Detection, incoming: Detection, matchedByDeviceKey: Boolean = false): Merge {
@@ -482,6 +484,25 @@ object DetectionUpsertPolicy {
         if (identity != null) {
             row = row.copy(macAddress = identity.first, previousAddresses = identity.second, deviceKey = identity.third)
         }
-        return Merge(row, escalated, refreshed, reassessed, fpReset, identity, seenAt)
+        val rawData = refreshedTagAdvert(existing, incoming)
+        if (rawData != null) row = row.copy(rawData = rawData)
+        return Merge(row, escalated, refreshed, reassessed, fpReset, identity, seenAt, rawData)
+    }
+
+    /**
+     * The advert text (rawData) of [incoming] when it replaces the one of [existing], or null.
+     *
+     * A tag's advert states things that change: its owner is near or gone, the battery, whether
+     * it takes connections. The row kept the text of the first sighting, so its page would have
+     * shown the first state for ever. Only for Bluetooth trackers, only advert text by advert
+     * text, and never by a sighting older than the row's last one.
+     */
+    fun refreshedTagAdvert(existing: Detection, incoming: Detection): String? {
+        val trackers = OwnDeviceMatcher.trackerDeviceTypes
+        if (incoming.deviceType !in trackers || existing.deviceType !in trackers) return null
+        if (sightingTime(incoming) < existing.lastSeenTimestamp) return null
+        val rawData = incoming.rawData?.takeIf { com.flockyou.detection.handler.TagAdvert.isRawData(it) } ?: return null
+        if (existing.rawData != null && !com.flockyou.detection.handler.TagAdvert.isRawData(existing.rawData)) return null
+        return rawData.takeIf { it != existing.rawData }
     }
 }

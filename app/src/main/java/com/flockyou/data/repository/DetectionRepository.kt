@@ -319,6 +319,7 @@ class DetectionRepository @Inject constructor(
 
     /** Assessment time, FP reset and identity of a merge; shared with [recordResighting]. */
     private suspend fun writeMergeExtras(existing: Detection, merge: DetectionUpsertPolicy.Merge) {
+        merge.refreshedRawData?.let { detectionDao.updateRawDataById(existing.id, it) }
         if (merge.reassessed) detectionDao.markLevelAssessed(existing.id, merge.seenAt)
         if (merge.fpReset) detectionDao.resetFpAnalysis(existing.id)
         merge.identity?.let { (mac, previous, key) -> detectionDao.updateIdentity(existing.id, mac, previous, key) }

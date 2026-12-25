@@ -1,5 +1,10 @@
 package com.flockyou.ui.screens
 
+import com.flockyou.locate.TagIdentityState
+import com.flockyou.locate.TagIdentityMemory
+import com.flockyou.detection.handler.TagFacts
+import com.flockyou.data.model.DeviceType
+import androidx.compose.runtime.collectAsState
 import android.content.Intent
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -210,11 +215,25 @@ fun TrackerLocateScreen(
                     )
                     PlaySoundCard(
                         soundState = state.soundState,
-                        canTry = LocateGuidance.canTryPlaySound(state.target?.deviceType),
-                        note = LocateGuidance.playSoundNote(state.target?.deviceType),
+                        canTry = LocateGuidance.canTryPlaySound(state.target?.deviceType, state.tag),
+                        note = LocateGuidance.playSoundNote(
+                            state.target?.deviceType ?: when (state.tag?.kind) {
+                                TagFacts.Kind.SMARTTAG -> DeviceType.SAMSUNG_SMARTTAG
+                                TagFacts.Kind.TILE -> DeviceType.TILE_TRACKER
+                                else -> null
+                            }
+                        ),
                         onPlay = viewModel::playSound,
                         onStop = viewModel::stopSound,
                         onDismiss = viewModel::dismissSoundResult
+                    )
+                    TagCard(
+                        facts = state.tag,
+                        address = state.currentAddress,
+                        identityState = state.identityState,
+                        canAsk = !state.soundState.isActive,
+                        onAsk = viewModel::readIdentity,
+                        onCancel = viewModel::cancelReadIdentity
                     )
                     val showCandidates = hasCandidates &&
                         (state.status == LocateStatus.NOT_HEARD || state.status == LocateStatus.LOST ||
@@ -552,6 +571,8 @@ private fun PlaySoundCard(
                             style = MaterialTheme.typography.bodySmall
                         )
                         Button(onClick = onPlay) { Text("Play sound") }
+                    } else {
+                        Text(LocateGuidance.MOVE_AND_LISTEN, style = MaterialTheme.typography.bodySmall)
                     }
                 }
                 TrackerSoundState.Connecting, TrackerSoundState.Starting -> {
@@ -612,9 +633,69 @@ private fun PlaySoundCard(
                             modifier = Modifier.weight(1f)
                         )
                     }
+                    Text(LocateGuidance.MOVE_AND_LISTEN, style = MaterialTheme.typography.bodySmall)
                     Row(horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)) {
                         Button(onClick = onPlay) { Text("Try again") }
                         TextButton(onClick = onDismiss) { Text("Dismiss") }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** What the tag broadcasts, and the button that asks it for its maker and model. */
+@Composable
+private fun TagCard(
+    facts: TagFacts?,
+    address: String?,
+    identityState: TagIdentityState,
+    canAsk: Boolean,
+    onAsk: () -> Unit,
+    onCancel: () -> Unit
+) {
+    val identities by TagIdentityMemory.identities.collectAsState()
+    val identity = address?.let { identities[it.uppercase()] }
+    Card(modifier = Modifier.fillMaxWidth(), shape = FlockTheme.shapes.md) {
+        Column(
+            modifier = Modifier.padding(FlockTheme.spacing.lg),
+            verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)
+        ) {
+            if (facts != null) {
+                TagFactsSection(
+                    TagFactsModel(tagFactRows(facts, identity, tagRankingNote(facts, null, following = false)), "From its latest broadcast")
+                )
+            }
+            Text(
+                "You can ask the tag who made it. This connects to it for a moment; nothing is sent anywhere else.",
+                style = MaterialTheme.typography.bodySmall
+            )
+            when (identityState) {
+                TagIdentityState.Reading -> {
+                    Text(
+                        "Asking the tag",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+                    )
+                    OutlinedButton(onClick = onCancel) { Text("Cancel") }
+                }
+                else -> {
+                    if (identityState is TagIdentityState.Failed) {
+                        Text(
+                            identityState.message,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+                        )
+                    }
+                    if (facts == null && identity != null) {
+                        Text(
+                            "It says: " + listOfNotNull(identity.manufacturer, identity.model).joinToString(" "),
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                    }
+                    OutlinedButton(onClick = onAsk, enabled = canAsk) {
+                        Text(if (identity == null) "Read maker and model" else "Read again")
                     }
                 }
             }
