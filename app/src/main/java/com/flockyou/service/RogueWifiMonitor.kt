@@ -161,6 +161,13 @@ class RogueWifiMonitor(
             Regex("(?i)^smartlife[-_]?[0-9a-f]+$"),    // Tuya/SmartLife cameras
             Regex("(?i)^tuya[-_]?.*"),
 
+            // Setup hotspots of cheap spy cameras (clocks, chargers, mini cameras). V380: "MV" and
+            // eight digits (koua29 bruce-flock-detector, MIT; RFSentinel, GPL-3.0). LookCam:
+            // "DGK-XXXXXX-XXXXX" (RFSentinel, from the seller's setup notes). Seen only while the
+            // camera is not joined to a network, and not checked against a real camera here.
+            Regex("^MV[0-9]{8}$"),
+            Regex("(?i)^DGK-[A-Z0-9]{6}-[A-Z0-9]{5}$"),
+
             // === Streaming/P2P protocol SSIDs ===
             Regex("(?i)^(tutk|p2p|yoosee)[-_]?[0-9a-f]*$"),
             Regex("(?i)^gk[-_]?[0-9a-f]{8,}$"),       // GK chipset cameras

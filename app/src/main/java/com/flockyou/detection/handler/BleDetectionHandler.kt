@@ -136,6 +136,24 @@ class BleDetectionHandler @Inject constructor(
             return com.flockyou.scanner.esp.EspBleAdData.parse(bytes).serviceData16
         }
 
+        /** The service data of [record] under UUIDs that are not 16- or 32-bit ones ([BleDetectionContext.serviceData128]). */
+        fun serviceData128Hex(record: android.bluetooth.le.ScanRecord?): Map<UUID, String> {
+            val data = record?.serviceData ?: return emptyMap()
+            val out = LinkedHashMap<UUID, String>()
+            for ((parcelUuid, bytes) in data) {
+                val uuid = parcelUuid?.uuid ?: continue
+                if (com.flockyou.scanner.esp.EspBleAdData.isShortUuid(uuid)) continue
+                out[uuid] = bytes?.joinToString("") { "%02X".format(it) } ?: continue
+            }
+            return out
+        }
+
+        /** [BleDetectionContext.serviceData128] from a complete advertising payload in hex; empty when absent. */
+        fun serviceData128FromRawHex(rawHex: String?): Map<UUID, String> {
+            val bytes = hexToBytesOrNull(rawHex ?: return emptyMap()) ?: return emptyMap()
+            return com.flockyou.scanner.esp.EspBleAdData.parse(bytes).serviceData128
+        }
+
         /** [BleDetectionContext.advertiseFlags] from a complete advertising payload in hex, or null. */
         fun advertiseFlagsFromRawHex(rawHex: String?): Int? =
             hexToBytesOrNull(rawHex ?: return null)?.let { com.flockyou.scanner.esp.EspBleAdData.parse(it).flags }
@@ -509,9 +527,11 @@ class BleDetectionHandler @Inject constructor(
             return null
         }
 
-        val result = checkAdvertisingRateSpike(context)      // 2: Axon Signal trigger (confirmed)
+        val result = checkAxonSpoofTool(context)             // 1b: replayed Axon trigger
+            ?: checkAdvertisingRateSpike(context)             // 2: Axon Signal trigger (confirmed)
             ?: checkRavenDevice(context)                      // 3: Raven by service UUIDs
             ?: checkFlockHardware(context)                    // 3b: Flock camera hardware
+            ?: checkAxonSignatures(context)                   // 3c: Axon service / company data
             ?: context.deviceName?.let { checkDeviceNamePattern(context, it) } // 4: names
             ?: checkServiceUuidPatterns(context)              // 5: tracker service UUIDs
             ?: checkMakerTagFrames(context)                   // 5: Chipolo tags, lost Samsung phones
@@ -652,6 +672,11 @@ class BleDetectionHandler @Inject constructor(
                 context.serviceData16.forEach { (uuid, data) ->
                     appendLine("  0x${"%04X".format(uuid)}: $data")
                 }
+            }
+            if (context.serviceData128.isNotEmpty()) {
+                appendLine()
+                appendLine("128-bit Service Data (${context.serviceData128.size}):")
+                context.serviceData128.forEach { (uuid, data) -> appendLine("  $uuid: $data") }
             }
         }
     }
