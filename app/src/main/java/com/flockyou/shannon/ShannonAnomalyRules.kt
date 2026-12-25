@@ -217,7 +217,11 @@ class ShannonAnomalyRules(
 
     private fun securityMode(event: NasSignalingEvent.SecurityModeCommand): Verdict {
         val radioLink = event.layer != SecurityLayer.NAS
-        val where = if (event.layer == SecurityLayer.RRC_HANDOVER) "for the radio link after a handover (RRC)" else "for the radio link (RRC)"
+        val where = when (event.layer) {
+            SecurityLayer.RRC_HANDOVER -> "for the radio link after a handover (RRC)"
+            SecurityLayer.RRC_SECONDARY -> "for the radio link to a second base station (RRC, dual connectivity)"
+            else -> "for the radio link (RRC)"
+        }
         val details = mapOf(
             "cipher" to event.cipherAlgorithm.displayName,
             "integrity" to (event.integrityAlgorithm?.displayName ?: "N/A"),

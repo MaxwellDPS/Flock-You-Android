@@ -327,6 +327,17 @@ class ShannonAnomalyRulesTest {
     }
 
     @Test
+    fun `null cipher for a secondary cell group is critical, a normal one is nothing`() {
+        fun scg(cipher: CipherAlgorithm) = NasSignalingEvent.SecurityModeCommand(
+            0L, 1_000L, cipher, null, AuthType.LTE, true, com.flockyou.shannon.sdm.SecurityLayer.RRC_SECONDARY
+        )
+        val anomaly = one(scg(CipherAlgorithm.EEA0))
+        assertEquals(ShannonSeverity.CRITICAL, anomaly.severity)
+        assertTrue(anomaly.description.contains("second base station"))
+        assertTrue(eval(scg(CipherAlgorithm.EEA2)).isEmpty())
+    }
+
+    @Test
     fun `radio link null cipher is critical and says which layer`() {
         val event = NasSignalingEvent.SecurityModeCommand(
             0L, 1_000L, CipherAlgorithm.EEA0, IntegrityAlgorithm.EIA2, AuthType.LTE, isDownlink = true,

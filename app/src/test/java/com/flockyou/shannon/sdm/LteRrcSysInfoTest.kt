@@ -245,6 +245,35 @@ class LteRrcSysInfoTest {
     }
 
     @Test
+    fun `cipher of the secondary cell group is read from the release 12 extension`() {
+        val found = handoverSecurity("rc_scg_eea0")
+        assertEquals(CipherAlgorithm.EEA0, found.cipherAlgorithm)
+        assertNull(found.integrityAlgorithm)
+        assertEquals(SecurityLayer.RRC_SECONDARY, found.layer)
+        assertEquals(CipherAlgorithm.EEA2, handoverSecurity("rc_scg_eea2").cipherAlgorithm)
+        assertNull(dcch("rc_scg_noalg"))
+    }
+
+    @Test
+    fun `handover security of release 15 is read for all three kinds of handover`() {
+        for (name in listOf("rc_v1530_intra_eea0", "rc_v1530_toepc_eea0", "rc_v1530_to5gc_eea0")) {
+            val found = handoverSecurity(name)
+            assertEquals(name, CipherAlgorithm.EEA0, found.cipherAlgorithm)
+            assertEquals(name, SecurityLayer.RRC_HANDOVER, found.layer)
+        }
+        val normal = handoverSecurity("rc_v1530_intra_eea2")
+        assertEquals(CipherAlgorithm.EEA2, normal.cipherAlgorithm)
+        assertEquals(IntegrityAlgorithm.EIA2, normal.integrityAlgorithm)
+    }
+
+    @Test
+    fun `a null cipher in the extension is not hidden by a normal one for the handover`() {
+        val found = handoverSecurity("rc_ho_eea2_scg_eea0")
+        assertEquals(CipherAlgorithm.EEA0, found.cipherAlgorithm)
+        assertEquals(SecurityLayer.RRC_SECONDARY, found.layer)
+    }
+
+    @Test
     fun `reconfiguration that names no algorithms gives nothing`() {
         assertNull(dcch("rc_intra_noalg")) // handover keeping the current algorithms
         assertNull(dcch("rc_nosec"))       // no handover

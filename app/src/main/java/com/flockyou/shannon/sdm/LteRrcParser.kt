@@ -249,5 +249,7 @@ enum class SecurityLayer(val displayName: String) {
     /** The radio link: RRC signalling and user data (access stratum) */
     RRC("RRC"),
     /** The radio link after a handover: algorithms named in the handover command */
-    RRC_HANDOVER("RRC handover")
+    RRC_HANDOVER("RRC handover"),
+    /** The radio link to the second base station of LTE dual connectivity (secondary cell group) */
+    RRC_SECONDARY("RRC secondary cell group")
 }
