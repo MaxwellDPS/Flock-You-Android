@@ -489,7 +489,8 @@ class BleDetectionHandler @Inject constructor(
      * 2. Advertising rate spike (Axon Signal trigger activation)
      * 3. Raven service UUID matching, then Flock camera hardware signatures
      * 4. BLE device name pattern matching (includes Flipper Zero; named trackers go through
-     *    the tracker following analysis)
+     *    the tracker following analysis). A name that is only an ordinary word
+     *    ([BleNameOnlyRules]) gives way to a stronger match of the steps below
      * 5. Tracker service UUIDs, then the standard tracker frames (unwanted-tracking
      *    advertisement, Find My Device network), then SIG company ID / member UUID vendor
      *    signatures
@@ -538,8 +539,33 @@ class BleDetectionHandler @Inject constructor(
             ?: checkRavenDevice(context)                      // 3: Raven by service UUIDs
             ?: checkFlockHardware(context)                    // 3b: Flock camera hardware
             ?: checkAxonSignatures(context)                   // 3c: Axon service / company data
-            ?: context.deviceName?.let { checkDeviceNamePattern(context, it) } // 4: names
-            ?: checkServiceUuidPatterns(context)              // 5: tracker service UUIDs
+            ?: checkNameThenIdentifiers(context)              // 4 to 9
+            ?: return null
+
+        lastDetectionTime[context.macAddress] = now
+        // A tracker sighting recorded in the ledger but not stored yet (BleTrackerRows.kt)
+        if (result.held) return null
+        return result
+    }
+
+    /**
+     * The name table (step 4), then the identifiers in the advert (steps 5 to 9). A specific name
+     * settles it. A name that is only an ordinary word ([BleNameOnlyRules]) used to settle it as
+     * well; at its lowered score it would hide a stronger later match, such as another maker's
+     * address block or a tracker that follows the user, so the higher score of the two is reported.
+     * A held tracker sighting makes no row of its own, so the name is still reported then.
+     */
+    private fun checkNameThenIdentifiers(context: BleDetectionContext): BleDetectionResult? {
+        val named = context.deviceName?.let { checkDeviceNamePattern(context, it) }
+        if (named != null && !BleNameOnlyRules.isNameOnly(context)) return named
+        val identified = checkIdentifiers(context)
+        if (named == null) return identified
+        return identified?.takeIf { !it.held && it.detection.threatScore > named.detection.threatScore } ?: named
+    }
+
+    /** Steps 5 to 9 of [handleDetection]: everything that does not depend on the name table. */
+    private fun checkIdentifiers(context: BleDetectionContext): BleDetectionResult? =
+        checkServiceUuidPatterns(context)                     // 5: tracker service UUIDs
             ?: checkMakerTagFrames(context)                   // 5: Chipolo tags, lost Samsung phones
             ?: checkStandardTrackerFrames(context)            // 5a: DULT / Find My Device frames
             ?: checkVendorSignatures(context)                 // 5b: SIG company ID / member UUID
@@ -549,13 +575,6 @@ class BleDetectionHandler @Inject constructor(
             // 8: a rate burst from a device nothing above identified
             ?: checkAdvertisingRateSpike(context, AxonSpikeEvidence.Level.UNCONFIRMED)
             ?: checkBeaconFrames(context)                     // 9: iBeacon / Eddystone
-            ?: return null
-
-        lastDetectionTime[context.macAddress] = now
-        // A tracker sighting recorded in the ledger but not stored yet (BleTrackerRows.kt)
-        if (result.held) return null
-        return result
-    }
 
     /**
      * A confirmed Axon burst from an address that is inside its rate limit because it was just
@@ -595,6 +614,10 @@ class BleDetectionHandler @Inject constructor(
             return createNamedTrackerDetection(context, pattern)
         }
 
+        // Names that other products use too keep their score only when the advert agrees
+        val nameOnly = BleNameOnlyRules.verdict(pattern, deviceName, context)
+        val score = nameOnly?.threatScore ?: pattern.threatScore
+
         val detection = Detection(
             protocol = DetectionProtocol.BLUETOOTH_LE,
             detectionMethod = DetectionMethod.BLE_DEVICE_NAME,
@@ -605,11 +628,11 @@ class BleDetectionHandler @Inject constructor(
             signalStrength = rssiToSignalStrength(context.rssi),
             latitude = context.latitude,
             longitude = context.longitude,
-            threatLevel = scoreToThreatLevel(pattern.threatScore),
-            threatScore = pattern.threatScore,
-            manufacturer = pattern.manufacturer,
+            threatLevel = scoreToThreatLevel(score),
+            threatScore = score,
+            manufacturer = if (nameOnly != null) nameOnly.manufacturer else pattern.manufacturer,
             serviceUuids = context.serviceUuids.joinToString(",") { it.toString() },
-            matchedPatterns = buildMatchedPatternsJson(listOf(pattern.description)),
+            matchedPatterns = buildMatchedPatternsJson(listOf(pattern.description) + nameOnly?.factors.orEmpty()),
             rawData = formatRawBleData(context)
         )
 

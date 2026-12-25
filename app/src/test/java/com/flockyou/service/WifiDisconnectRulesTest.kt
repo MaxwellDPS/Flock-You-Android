@@ -1,5 +1,6 @@
 package com.flockyou.service
 
+import com.flockyou.data.model.ThreatLevel
 import com.flockyou.service.RogueWifiMonitor.AnomalyConfidence
 import com.flockyou.service.WifiDisconnectRules.Disconnect
 import org.junit.Assert.assertEquals
@@ -38,6 +39,21 @@ class WifiDisconnectRulesTest {
         assertEquals(AnomalyConfidence.HIGH, verdict.confidence)
         assertEquals(75, verdict.threatScore)
         assertTrue(WifiDisconnectRules.description(verdict).contains("copy of this network"))
+    }
+
+    @Test
+    fun `an evil twin backs a finding only from MEDIUM up, other reports at any level`() {
+        fun report(type: RogueWifiMonitor.WifiAnomalyType, level: ThreatLevel, confidence: AnomalyConfidence) =
+            RogueWifiMonitor.WifiAnomaly(
+                type = type, severity = level, confidence = confidence, description = "d", technicalDetails = "t",
+                ssid = "Hollis742", bssid = null, rssi = null, latitude = null, longitude = null
+            )
+        val twin = RogueWifiMonitor.WifiAnomalyType.EVIL_TWIN
+        assertFalse(WifiDisconnectRules.corroborates(report(twin, ThreatLevel.LOW, AnomalyConfidence.LOW)))
+        assertTrue(WifiDisconnectRules.corroborates(report(twin, ThreatLevel.MEDIUM, AnomalyConfidence.MEDIUM)))
+        assertTrue(WifiDisconnectRules.corroborates(report(twin, ThreatLevel.HIGH, AnomalyConfidence.HIGH)))
+        val frames = RogueWifiMonitor.WifiAnomalyType.DEAUTH_ATTACK
+        assertTrue(WifiDisconnectRules.corroborates(report(frames, ThreatLevel.LOW, AnomalyConfidence.LOW)))
     }
 
     @Test

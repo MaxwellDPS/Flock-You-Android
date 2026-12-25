@@ -632,6 +632,10 @@ All paths below are under `ui/screens/` unless they start with `ui/`.
 | `ai/FpVerdictParser.kt` | ~25 | Reads `FALSE_POSITIVE: YES/NO` from an LLM reply; an echoed "YES or NO" format line is not a verdict |
 | `service/ServiceRunFlags.kt` | ~160 | Service-enabled / start-at-boot flags in a multi-process DataStore (both processes write them); one-time migration from `flockyou_prefs`. `BootReceiver`'s companion delegates here |
 | `monitoring/SatelliteNameMatcher.kt` | 79 | Token-based satellite-operator name matching (avoids "INDOSAT"/"COMCAST" substring false matches) |
+| `detection/handler/WifiNameOnlyRules.kt`, `BleNameOnlyRules.kt` | ~170 / ~150 | Names that are also ordinary words: MEDIUM unless the maker's address or another identifier agrees; keyed by the exact pattern text of the name tables |
+| `detection/handler/BleTrackerSharedRide.kt` | ~140 | Holds Apple devices and near-owner tags at MEDIUM while one shared ride explains the sightings |
+| `ai/correlation/CorrelationMembers.kt` | ~65 | Which rows count in a correlation, and at which level (own devices, outdated HIGH ratings) |
+| `service/CellularDowngradeReports.kt` | ~145 | One row and one alert a day for repeated changes to the same 2G cell |
 | `detection/handler/WifiNameOnlyRules.kt`, `service/WifiStationRules.kt` | ~70 / ~50 | Ordinary-word SSID patterns (falcon, APX, V300) keep their score only on the maker's OUI; vendor-prefix-only monitor-mode stations are LOW |
 | `adsb/detect/LeAircraftRegistry.kt` | 145 | Built-in list of aircraft registered to US law-enforcement agencies (`assets/le_aircraft.csv`, from the FAA registry by `scripts/le_aircraft.py` / `./gradlew updateLeAircraftDatabase`) |
 | `adsb/detect/AircraftSpeedEnforcementAnalyzer.kt` | 294 | ADS-B speed-enforcement pattern: low, slow passes back and forth along a line near the phone |

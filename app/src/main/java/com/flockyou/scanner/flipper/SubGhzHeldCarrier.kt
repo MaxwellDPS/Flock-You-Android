@@ -39,40 +39,73 @@ internal object SubGhzHopTiming {
     const val EPISODE_GAP_MS = 10 * 60_000L
 }
 
-/** One episode of held-carrier reports (firmware jamming verdicts). */
+/** What was counted in one stretch of time: held-carrier reports, their frequencies and span. */
+data class HeldCarrierCount(
+    val reports: Int,
+    /** Hop frequencies a carrier was held on. */
+    val frequencies: Set<Long>,
+    /** From the first to the latest of [reports]. */
+    val spanMs: Long
+)
+
+/**
+ * One episode of held-carrier reports (firmware jamming verdicts). The episode is the stored
+ * row; [reports], [frequencies] and [spanMs] cover only its latest [HeldCarrierLadder.WINDOW_MS].
+ */
 data class HeldCarrierEpisode(
     /** First report of the episode; part of the row address. */
     val startMs: Long,
+    /** Reports within the window, the latest included. */
     val reports: Int,
-    /** Hop frequencies a carrier was held on during the episode. */
+    /** Hop frequencies a carrier was held on within the window. */
     val frequencies: Set<Long>,
-    /** From the first to the latest report. */
-    val spanMs: Long
+    /** From the first to the latest report within the window. */
+    val spanMs: Long,
+    /** The count that first made this episode HIGH; null while it never was. */
+    val raisedBy: HeldCarrierCount? = null
 ) {
     val rowKey: String get() = "${HeldCarrierLadder.ROW_KEY_PREFIX}$startMs"
 }
 
 /**
- * Groups the firmware's held-carrier reports into episodes. Pure (the caller passes the clock);
- * not thread-safe: call from the one coroutine that reads the Flipper's messages.
+ * Groups the firmware's held-carrier reports into episodes and counts the recent ones. Pure (the
+ * caller passes the clock); not thread-safe: call from the one coroutine that reads the
+ * Flipper's messages.
+ *
+ * An episode lasts until a silence of [gapMs], so one jammer keeps one row. The counts that
+ * decide the level cover only the last [windowMs] ([HeldCarrierLadder.WINDOW_MS] says why). A
+ * level reached once stays for the rest of the episode ([HeldCarrierEpisode.raisedBy]).
  */
-internal class HeldCarrierEpisodeTracker(private val gapMs: Long = SubGhzHopTiming.EPISODE_GAP_MS) {
+internal class HeldCarrierEpisodeTracker(
+    private val gapMs: Long = SubGhzHopTiming.EPISODE_GAP_MS,
+    private val windowMs: Long = HeldCarrierLadder.WINDOW_MS
+) {
+    private class Report(val timeMs: Long, val frequency: Long)
+
     private var startMs = 0L
-    private var lastMs = 0L
-    private var reports = 0
-    private val frequencies = LinkedHashSet<Long>()
+    private var raisedBy: HeldCarrierCount? = null
+
+    /** Reports of the episode within the window, oldest first; the latest one is always kept. */
+    private val recent = ArrayDeque<Report>()
 
     fun onReport(frequency: Long, nowMs: Long): HeldCarrierEpisode {
+        val last = recent.lastOrNull()
         // A long silence (or a clock step back) ends the episode
-        if (reports == 0 || nowMs < lastMs || nowMs - lastMs > gapMs) {
+        if (last == null || nowMs < last.timeMs || nowMs - last.timeMs > gapMs) {
             startMs = nowMs
-            reports = 0
-            frequencies.clear()
+            raisedBy = null
+            recent.clear()
         }
-        reports++
-        lastMs = nowMs
-        frequencies += frequency
-        return HeldCarrierEpisode(startMs, reports, frequencies.toSet(), nowMs - startMs)
+        recent.addLast(Report(nowMs, frequency))
+        while (nowMs - recent.first().timeMs > windowMs) recent.removeFirst()
+
+        val count = HeldCarrierCount(
+            reports = recent.size,
+            frequencies = recent.map { it.frequency }.toSet(),
+            spanMs = nowMs - recent.first().timeMs
+        )
+        if (raisedBy == null && HeldCarrierLadder.isHigh(count)) raisedBy = count
+        return HeldCarrierEpisode(startMs, count.reports, count.frequencies, count.spanMs, raisedBy)
     }
 }
 
@@ -95,6 +128,14 @@ internal class HeldCarrierEpisodeTracker(private val gapMs: Long = SubGhzHopTimi
  *    80 s with worst-case rotations). The floor rule makes a raised floor on several
  *    frequencies HIGH after the same 60 s, so it is never rated below a single carrier of the
  *    same duration.
+ *
+ * Both rules count only the last [WINDOW_MS]. Detection-lowering: they used to count the whole
+ * episode, which goes on until ten minutes of silence, so three radio calls minutes apart, or
+ * unrelated carriers on three frequencies over an hour, became a HIGH jammer. It is safe because
+ * a working jammer is reported again on every rotation and so always meets a rule within the
+ * window. The reports stay stored as MEDIUM. Remaining gap: a narrowband jammer switched on only
+ * briefly and more than about a minute and a half apart, or one so weak that most rotations miss
+ * it, stays MEDIUM. Three calls within the window are still HIGH.
  */
 internal object HeldCarrierLadder {
     /** Row address of a held-carrier episode: prefix + the time of its first report. */
@@ -103,18 +144,41 @@ internal object HeldCarrierLadder {
     const val SUSTAINED_MS = 60_000L
     const val MIN_REPORTS_SUSTAINED = 3
 
-    fun level(episode: HeldCarrierEpisode): ThreatLevel = when {
-        episode.frequencies.size >= MULTI_FREQUENCY -> ThreatLevel.HIGH
-        episode.reports >= MIN_REPORTS_SUSTAINED && episode.spanMs >= SUSTAINED_MS -> ThreatLevel.HIGH
-        else -> ThreatLevel.MEDIUM
+    /**
+     * How far back reports count: 104 s. A steady carrier is reported once per rotation, and
+     * two reports are at most one worst-case rotation plus one visit apart (44 s; the report
+     * may come early in one visit and late in the next). So the oldest report still inside this
+     * window is always at least [SUSTAINED_MS] old once the carrier has lasted that long, at any
+     * rotation time, and with gaps of at most 44 s those 60 s hold at least three reports. Two
+     * worst-case rotations (80 s) would not do: with rotations of 29 s the reports kept would
+     * span only 58 s.
+     */
+    const val WINDOW_MS = SUSTAINED_MS + SubGhzHopTiming.WORST_ROTATION_MS + SubGhzHopTiming.WORST_VISIT_MS
+
+    fun isHigh(count: HeldCarrierCount): Boolean =
+        count.frequencies.size >= MULTI_FREQUENCY ||
+            (count.reports >= MIN_REPORTS_SUSTAINED && count.spanMs >= SUSTAINED_MS)
+
+    fun level(episode: HeldCarrierEpisode): ThreatLevel =
+        if (episode.raisedBy != null || isHigh(countOf(episode))) ThreatLevel.HIGH else ThreatLevel.MEDIUM
+
+    fun reasons(episode: HeldCarrierEpisode): List<String> {
+        val now = countOf(episode)
+        return listOfNotNull(
+            "Strong carrier held with no decodable frame",
+            "Counted in the last ${WINDOW_MS / 1000} s: ${describe(now)}",
+            // The row keeps its level when the count drops again: say what it rests on
+            episode.raisedBy?.takeIf { !isHigh(now) }?.let { "Rated high earlier in this episode: ${describe(it)}" },
+            if (level(episode) == ThreatLevel.HIGH) null
+            else "One carrier on one frequency is also what a nearby handheld radio or wireless headset produces"
+        )
     }
 
-    fun reasons(episode: HeldCarrierEpisode): List<String> = listOfNotNull(
-        "Strong carrier held with no decodable frame",
-        "Reported ${episode.reports} time(s) over ${episode.spanMs / 1000} s on ${episode.frequencies.size} " +
-            "frequenc${if (episode.frequencies.size == 1) "y" else "ies"}: " +
-            episode.frequencies.sorted().joinToString(", ") { SubGhzFrequencies.formatFrequency(it) },
-        if (level(episode) == ThreatLevel.HIGH) null
-        else "One carrier on one frequency is also what a nearby handheld radio or wireless headset produces"
-    )
+    private fun countOf(episode: HeldCarrierEpisode) =
+        HeldCarrierCount(episode.reports, episode.frequencies, episode.spanMs)
+
+    private fun describe(count: HeldCarrierCount): String =
+        "${count.reports} report${if (count.reports == 1) "" else "s"} over ${count.spanMs / 1000} s on " +
+            "${count.frequencies.size} frequenc${if (count.frequencies.size == 1) "y" else "ies"} (" +
+            count.frequencies.sorted().joinToString(", ") { SubGhzFrequencies.formatFrequency(it) } + ")"
 }

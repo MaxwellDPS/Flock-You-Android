@@ -129,9 +129,14 @@ internal fun RogueWifiMonitor.analyzeNetwork(
             // needs a fleet-router OUI or movement to keep the old level, otherwise it is
             // recorded at LOW. Reasoning: VehicleWifiRules.
             val verdict = VehicleWifiRules.surveillanceVanVerdict(
-                ssid, bssid, observedSpreadMeters(bssid, history), vanMobility(bssid, history, result.level)
+                ssid, bssid, observedSpreadMeters(bssid, history), vanMobility(bssid, history, result.level),
+                outlastsSharedRoad = VehicleWifiRules.isVehicleSsid(ssid) && vehicleTravelsWithUser(bssid)
             )
-            if (verdict != null) {
+            // Detection-lowering change, justification: a radio this phone has joined is the
+            // user's own (their car's hotspot, a travel router) and moves with the user by
+            // design; the following rule leaves it out for the same reason. What a joined
+            // network does to the connection is watched by JoinedNetworkMonitor.
+            if (verdict != null && !isJoinedBssid(bssid) && !isJoinedRadio(ssid, bssid)) {
                 suspicionReason = "Possible surveillance van: $ssid"
                 threatLevel = when {
                     verdict.supportedBeyondName -> ThreatLevel.HIGH
@@ -158,8 +163,8 @@ internal fun RogueWifiMonitor.analyzeNetwork(
                     },
                     technicalDetails = "SSID '$ssid' matches known fleet/surveillance router naming patterns. " +
                         "Real surveillance uses bland names like this - not obvious 'FBI Van' jokes." +
-                        if (verdict.corroborated) "" else " Nothing else supports it yet (no fleet router " +
-                            "MAC, not seen moving, not seen arriving), so it is recorded at low priority.",
+                        if (verdict.corroborated) "" else " Nothing else shows yet that it is a vehicle that " +
+                            "came with you or to you, so it is recorded at low priority.",
                     ssid = ssid,
                     bssid = bssid,
                     rssi = WifiRssi.measuredOrNull(result.level),
@@ -271,6 +276,27 @@ internal fun RogueWifiMonitor.observedSpreadMeters(bssid: String, @Suppress("UNU
     return VehicleWifiRules.timedSpreadMeters(points)
 }
 
+/**
+ * Whether the access point [bssid] travels with the user for longer than a shared road explains
+ * ([WifiFollowingScorer.vehicleTravelsWithUser]), from the same evidence as the following rule:
+ * the sightings of the last hour and the remembered places from before.
+ */
+internal fun RogueWifiMonitor.vehicleTravelsWithUser(bssid: String): Boolean {
+    val recent = followingNetworks[bssid]?.let { sightings -> synchronized(sightings) { sightings.toList() } }.orEmpty()
+    return WifiFollowingScorer.vehicleTravelsWithUser(followingEvidence(bssid, recent))
+}
+
+/**
+ * The same for the vehicle rules of the WiFi signature handler: false for a radio this phone has
+ * joined, true when it travels with the user, null when this monitor's sightings do not show it
+ * (the handler then asks its own tracker, which also hears raw frames).
+ */
+internal fun RogueWifiMonitor.vehicleRouterTravels(ssid: String, bssid: String): Boolean? {
+    val key = bssid.uppercase()
+    if (isJoinedBssid(key) || isJoinedRadio(ssid, key)) return false
+    return if (vehicleTravelsWithUser(key)) true else null
+}
+
 /** How far apart (metres) the remembered places of [bssid] are, on occasions at least [VehicleWifiRules.MOBILE_MIN_SPAN_MS] apart; 0 with fewer than two. */
 internal fun RogueWifiMonitor.placeSpreadMeters(bssid: String): Double =
     VehicleWifiRules.timedSpreadMeters(
@@ -372,10 +398,11 @@ internal fun RogueWifiMonitor.checkForFollowingNetworks(currentBssids: Set<Strin
                 analysis.followingConfidence >= 55 -> AnomalyConfidence.MEDIUM    // Raised from 40
                 else -> AnomalyConfidence.LOW
             }
-            // A co-traveller on a fast road stays at HIGH (still an alert) until it outlasts
-            // what traffic does; justification at WifiFollowingScorer.fastRoadCapApplies
-            val fastRoadCapped = scored == AnomalyConfidence.CRITICAL && WifiFollowingScorer.fastRoadCapApplies(evidence)
-            val confidence = if (fastRoadCapped) AnomalyConfidence.HIGH else scored
+            // A network heard on one ride only, or a co-traveller on a fast road, stays at HIGH
+            // (still an alert) until it does what the user's own vehicle or traffic does not;
+            // justification at WifiFollowingScorer.oneRideCapApplies and fastRoadCapApplies
+            val capFactor = if (scored == AnomalyConfidence.CRITICAL) WifiFollowingScorer.criticalCapFactor(evidence) else null
+            val confidence = if (capFactor != null) AnomalyConfidence.HIGH else scored
             // The evidence is kept after a report (it used to be cleared, so a network that
             // went on following started from nothing). Re-reported at most every
             // FOLLOWING_REPORT_COOLDOWN_MS, or at once when it is rated higher; the service
@@ -412,8 +439,7 @@ internal fun RogueWifiMonitor.checkForFollowingNetworks(currentBssids: Set<Strin
                 bssid = bssid,
                 rssi = recent.lastOrNull()?.rssi,
                 confidence = confidence,
-                contributingFactors = buildFollowingContributingFactors(analysis) +
-                    if (fastRoadCapped) listOf(WifiFollowingScorer.FAST_ROAD_CAP_FACTOR) else emptyList(),
+                contributingFactors = buildFollowingContributingFactors(analysis) + listOfNotNull(capFactor),
                 followingAnalysis = analysis
             )
         } else if (analysis.falsePositiveLikelihood > 50f) {

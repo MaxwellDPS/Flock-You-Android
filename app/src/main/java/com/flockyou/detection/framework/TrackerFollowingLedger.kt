@@ -84,7 +84,7 @@ class TrackerFollowingLedger(
         val rssi: Int,
         /** Horizontal accuracy of the position fix in metres; null when not known. */
         val accuracyMeters: Float? = null,
-        /** [DeviceMotionMonitor.lastMotionAtOrNull] at the time of the sighting. */
+        /** Last motion known at the time of the sighting, as [MotionStamp] writes it. */
         val lastMotionAt: Long? = null
     )
 

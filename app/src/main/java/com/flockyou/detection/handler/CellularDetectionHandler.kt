@@ -187,7 +187,8 @@ class CellularDetectionHandler @Inject constructor(
             cellSeenCount = anomaly.analysis?.cellSeenCount,
             generationChain = anomaly.analysis?.encryptionDowngradeChain,
             twoGGuidance = anomaly.twoGGuidance,
-            contributingTypes = anomaly.contributingTypes.orEmpty()
+            contributingTypes = anomaly.contributingTypes.orEmpty(),
+            placeDetails = anomaly.placeDetails
         )
 
         return evaluate(context, limiter)

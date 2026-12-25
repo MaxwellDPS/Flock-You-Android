@@ -167,7 +167,13 @@ internal fun CellularMonitor.analyzeForAnomaliesImproved(previous: CellSnapshot,
         }
 
         val scored = analysis.copy(imsiCatcherScore = downgradeScore)
-        reportAnomalyImproved(
+        // The same 2G cell again with nothing new updates the row of its first alert (DowngradeReports)
+        val downgradeKey = DowngradeReports.cellKey(current)
+        val physicalId = DowngradeReports.physicalId(current)
+        val downgradeLevel = CellularScoring.severityForScore(downgradeScore)
+        val signs = DowngradeSign.of(analysis, isStationary, radioWatch, hood)
+        val downgradeDecision = sim.downgradeReports.decide(downgradeKey, physicalId, downgradeLevel, signs, now)
+        val downgradeId = reportAnomalyImproved(
             type = AnomalyType.ENCRYPTION_DOWNGRADE,
             description = "Phone downgraded to 2G (cipher unknown) - IMSI catcher likelihood: $downgradeScore%",
             technicalDetails = buildCellularTechnicalDetails(scored, current, previous),
@@ -175,8 +181,12 @@ internal fun CellularMonitor.analyzeForAnomaliesImproved(previous: CellSnapshot,
             confidence = confidence,
             current = current,
             previous = previous,
-            analysis = scored
+            analysis = scored,
+            resightingOf = (downgradeDecision as? DowngradeReports.Decision.Resight)?.anomalyId
         )
+        if (downgradeId != null && downgradeDecision is DowngradeReports.Decision.Report) {
+            sim.downgradeReports.reported(downgradeKey, physicalId, downgradeId, downgradeLevel, signs, now)
+        }
         return
     }
 
@@ -483,6 +493,16 @@ internal fun CellularMonitor.analyzeForAnomaliesImproved(previous: CellSnapshot,
     val severityNow = CellularScoring.severityForScore(effectiveScore).severity
     val escalated = evidence != null && evidence.count >= 3 && severityNow > evidence.reportedSeverity
 
+    // Nothing but a reused physical identity that was already reported here for this cell ID:
+    // no new row (CellNeighbourhoodWatch.reuseAlreadyReported). It is still an anomaly of the cell.
+    val signNames = (evidence?.facts ?: facts.map { it.fact }).map { it.name }.toSet()
+    val repeatedReuse = hood.onlyIdentityReused && otherFactorCount == 0 && !radioWatch.active && !escalated &&
+        sim.neighbourhood.reuseAlreadyReported(severityNow, signNames, now)
+    if (repeatedReuse) {
+        if (hoodCounts) holdTrustAfterAnomaly(current.cellId)
+        return
+    }
+
     // Only report if the score reaches at least LOW concern level (30+)
     if ((contributingFactors.isNotEmpty() || escalated) && effectiveScore >= 30) {
         // Determine confidence based on factor quality and count
@@ -533,15 +553,20 @@ internal fun CellularMonitor.analyzeForAnomaliesImproved(previous: CellSnapshot,
         val id = reportAnomalyImproved(
             type = primaryType,
             description = specificDescription,
-            technicalDetails = buildCellularTechnicalDetails(analysis, current, previous),
+            technicalDetails = buildCellularTechnicalDetails(analysis, current, previous) +
+                (hood.earlierCellDetails?.let { "\n$it" } ?: ""),
             contributingFactors = reportFactors,
             confidence = confidence,
             current = current,
             previous = previous,
             analysis = scoredAnalysis,
             contributingTypes = ((evidence?.types ?: facts.map { it.type }) + primaryType).distinct(),
-            resightingOf = (switchDecision as? RapidSwitchEpisodes.Decision.Resight)?.anomalyId
+            resightingOf = (switchDecision as? RapidSwitchEpisodes.Decision.Resight)?.anomalyId,
+            placeDetails = hood.earlierCellDetails
         )
+        if (id != null && hoodCounts && hood.identityReused && switchDecision !is RapidSwitchEpisodes.Decision.Resight) {
+            sim.neighbourhood.reuseReported(severityNow, signNames, now)
+        }
         if (id != null && switchDecision is RapidSwitchEpisodes.Decision.Report) {
             sim.rapidSwitchEpisodes.reported(cellKey, id, levelNow, now)
         }
@@ -656,7 +681,8 @@ private fun CellularMonitor.reportAnomalyImproved(
     previous: CellSnapshot,
     analysis: CellularAnomalyAnalysis? = null,
     contributingTypes: List<AnomalyType>? = null,
-    resightingOf: String? = null
+    resightingOf: String? = null,
+    placeDetails: String? = null
 ): String? {
     val now = elapsedClock()
     // Before the rate limit: a suppressed repeat is still an anomaly of this cell
@@ -711,12 +737,17 @@ private fun CellularMonitor.reportAnomalyImproved(
         tac = current.tac,
         twoGGuidance = guidance,
         contributingTypes = contributingTypes,
-        resightingOf = resightingOf
+        resightingOf = resightingOf,
+        placeDetails = placeDetails
     )
 
     addDetectedAnomaly(anomaly)
-    // A re-sighting only refreshes the stored report: no timeline entry, no privileged follow-up
-    if (resightingOf != null) return anomaly.id
+    // A re-sighting only refreshes the stored report: no timeline entry, no privileged follow-up.
+    // Except for a downgrade: the network scan and the 2G lockout must react to every one of them.
+    if (resightingOf != null) {
+        if (type == AnomalyType.ENCRYPTION_DOWNGRADE) oemTelephonyMonitor.onHeuristicAnomaly(anomaly)
+        return anomaly.id
+    }
     // Let the privileged features react (network scan, optional 2G lockout)
     oemTelephonyMonitor.onHeuristicAnomaly(anomaly)
 

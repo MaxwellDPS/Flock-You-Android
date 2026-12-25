@@ -29,7 +29,8 @@ import com.flockyou.data.model.PatternType
  * - the other weak indicator (fleet-router OUI together with a vehicle-style SSID);
  * - the access point moved: it was seen at points at least [MOBILE_MIN_SPREAD_M] apart. The
  *   phone places a network at its own position, and no fixed access point is heard over that
- *   distance, so the router is travelling with the user (a vehicle).
+ *   distance, so the router is travelling with the user (a vehicle). It also has to outlast a
+ *   shared road ([SHARED_ROAD_FACTOR]).
  * - the access point was heard at two or more places at least [MOBILE_MIN_SPREAD_M] apart on
  *   separate occasions ([recurringPlaces]; the places come from the persisted place memory,
  *   `WifiPlaceMemory`, so this also holds across days and restarts). One trip together can be
@@ -82,6 +83,23 @@ object VehicleWifiRules {
      * far apart on separate occasions, or arriving and staying.
      */
     const val MOBILE_MIN_SPAN_MS = 5 * 60_000L
+
+    /**
+     * Factor for an access point heard over [MOBILE_MIN_SPREAD_M] or more that has not outlasted
+     * a shared road.
+     *
+     * Detection-lowering change (HIGH -> the level without movement: MEDIUM for a vehicle-grade
+     * router, LOW for a bland name or a fleet vendor address), justification: two sightings five
+     * minutes and a kilometre apart made every bus, delivery van or car hotspot in the same
+     * traffic a HIGH "travelling with you". Movement now counts when the network also stayed
+     * for 30 minutes, was there again after a stop of the user, or took 3 turns with the user
+     * ([WifiFollowingScorer.vehicleTravelsWithUser]); on foot it counts as before. Police, fire
+     * and EMS names keep their level on the distance alone ([emergencyVehicleVerdict]), and
+     * places on separate occasions and arriving and staying count as before. Remaining gap: a
+     * vehicle that follows on one straight road for less than 30 minutes and is not heard again.
+     */
+    const val SHARED_ROAD_FACTOR = "Heard along a kilometre or more of your route. Traffic on the same " +
+        "road does that too: it counts as travelling with you after 30 minutes or a stop or 3 turns together"
 
     /** Where an access point was heard and when (one sighting, or a remembered place's span). */
     data class TimedPoint(val latitude: Double, val longitude: Double, val firstMs: Long, val lastMs: Long = firstMs)
@@ -270,10 +288,13 @@ object VehicleWifiRules {
 
     /**
      * Surveillance-van verdict for an SSID that matched a vehicle pattern, or null when it did
-     * not match. [spreadMeters] is how far apart the network has been seen ([spreadMeters]).
+     * not match. [spreadMeters] is how far apart the network has been seen ([spreadMeters]);
+     * it counts as movement with the user only with [outlastsSharedRoad]
+     * ([SHARED_ROAD_FACTOR]). Callers that have the sightings must pass it.
      */
     fun surveillanceVanVerdict(
-        ssid: String, bssid: String, spreadMeters: Double, mobility: VanMobility = VanMobility.NONE
+        ssid: String, bssid: String, spreadMeters: Double, mobility: VanMobility = VanMobility.NONE,
+        outlastsSharedRoad: Boolean = true
     ): VanVerdict? {
         // Reported as a police / emergency vehicle instead (emergencyVehicleVerdict)
         if (isVehicleRouterOnVendorMac(ssid, bssid)) return null
@@ -282,10 +303,12 @@ object VehicleWifiRules {
 
         val factors = mutableListOf<String>()
         val fleetOui = isFleetRouterOui(bssid)
-        val mobile = spreadMeters >= MOBILE_MIN_SPREAD_M
+        val farApart = spreadMeters >= MOBILE_MIN_SPREAD_M
+        val mobile = farApart && outlastsSharedRoad
         factors += if (strong) "SSID matches fleet router default name" else "SSID matches generic vehicle naming"
         if (fleetOui) factors += "Fleet router vendor MAC (${DetectionPatterns.matchMacPrefix(bssid)?.manufacturer})"
         if (mobile) factors += "Seen over ${spreadMeters.toInt()} m - travelling with you"
+        if (farApart && !mobile) factors += SHARED_ROAD_FACTOR
         val recurring = mobility.recurringPlaces >= 2
         val arrived = mobility.arrivedAndStayed
         if (recurring) factors += "Heard at ${mobility.recurringPlaces} places far apart on separate occasions"
@@ -303,7 +326,7 @@ object VehicleWifiRules {
         // seen moving with the user, heard at places far apart, or arriving next to a
         // stationary user and staying.
         if (isFixedSiteRouterSsid(ssid) && !mobile && !recurring && !arrived) {
-            factors += "Factory name of a fixed-site router model (shops, kiosks, signage) and not seen moving"
+            factors += "Factory name of a fixed-site router model (shops, kiosks, signage)"
             return VanVerdict(corroborated = false, threatScore = FLEET_OUI_ONLY_SCORE, factors = factors)
         }
         if (strong || fleetOui || mobile || recurring || arrived) {
@@ -450,13 +473,21 @@ object VehicleWifiRules {
      * name, or null when it carries none. Same corroboration rule as the rest of this file:
      * the name plus a fleet-router vendor MAC, or plus movement with the user, is reported in
      * the HIGH band; the name alone is recorded lower with the reason.
+     *
+     * [outlastsSharedRoad] matters only for a vehicle-grade router without an agency name: it is
+     * HIGH when it travels with the user beyond a shared road ([SHARED_ROAD_FACTOR]). An
+     * agency name keeps its level on the distance alone. Callers that have the sightings must
+     * pass it.
      */
-    fun emergencyVehicleVerdict(ssid: String, bssid: String, spreadMeters: Double): EmergencyVehicleVerdict? {
+    fun emergencyVehicleVerdict(
+        ssid: String, bssid: String, spreadMeters: Double, outlastsSharedRoad: Boolean = true
+    ): EmergencyVehicleVerdict? {
         if (!isEmergencyAgencySsid(ssid, bssid)) {
             // No agency name, but a vehicle-grade router on its maker's MAC is a vehicle. Who
             // operates it is not known, and the description says so.
             if (!isVehicleRouterOnVendorMac(ssid, bssid)) return null
-            val travelling = spreadMeters >= MOBILE_MIN_SPREAD_M
+            val farApart = spreadMeters >= MOBILE_MIN_SPREAD_M
+            val travelling = farApart && outlastsSharedRoad
             return EmergencyVehicleVerdict(
                 corroborated = true,
                 threatScore = if (travelling) VEHICLE_ROUTER_TRAVELLING_SCORE else VEHICLE_ROUTER_SCORE,
@@ -464,7 +495,8 @@ object VehicleWifiRules {
                     "Factory SSID of a vehicle-grade fleet router",
                     "Fleet router vendor MAC (${DetectionPatterns.matchMacPrefix(bssid)?.manufacturer})",
                     "Operator unknown: these routers are fitted to police, fire, EMS and transit vehicles",
-                    if (travelling) "Seen over ${spreadMeters.toInt()} m - travelling with you" else null
+                    if (travelling) "Seen over ${spreadMeters.toInt()} m - travelling with you" else null,
+                    if (farApart && !travelling) SHARED_ROAD_FACTOR else null
                 ),
                 agencyNamed = false
             )
@@ -480,7 +512,7 @@ object VehicleWifiRules {
         factors += if (randomized) {
             "Name only, on a randomized MAC - typical of a phone hotspot, not a vehicle router"
         } else {
-            "Name only: no fleet-router vendor MAC and not seen moving (could be a station or a joke name)"
+            "Name only: no fleet-router vendor MAC (could be a station or a joke name)"
         }
         return EmergencyVehicleVerdict(
             corroborated = false,
@@ -495,19 +527,27 @@ object VehicleWifiRules {
     /**
      * Score for a fleet-router OUI match whose identity table score is [tableScore]: the table
      * score when corroborated by a vehicle SSID or by movement, otherwise [FLEET_OUI_ONLY_SCORE].
+     * Movement needs [outlastsSharedRoad] too ([SHARED_ROAD_FACTOR]); callers that have the
+     * sightings must pass it.
+     *
+     * The factors never say "not seen moving": lines of repeat sightings are merged into one
+     * stored row, which then said that next to "travelling with you".
      */
-    fun fleetOuiVerdict(tableScore: Int, ssid: String, spreadMeters: Double): FleetOuiVerdict {
+    fun fleetOuiVerdict(
+        tableScore: Int, ssid: String, spreadMeters: Double, outlastsSharedRoad: Boolean = true
+    ): FleetOuiVerdict {
         val factors = mutableListOf<String>()
         // The fixed-site IBR200 / IBR600 factory names are not vehicle names (surveillanceVanVerdict)
         if (ssid.isNotEmpty() && isVehicleSsid(ssid) && !isFixedSiteRouterSsid(ssid)) factors += "Vehicle router SSID: $ssid"
-        if (spreadMeters >= MOBILE_MIN_SPREAD_M) factors += "Seen over ${spreadMeters.toInt()} m - travelling with you"
+        val farApart = spreadMeters >= MOBILE_MIN_SPREAD_M
+        if (farApart && outlastsSharedRoad) factors += "Seen over ${spreadMeters.toInt()} m - travelling with you"
         if (factors.isNotEmpty()) return FleetOuiVerdict(true, tableScore, factors)
         return FleetOuiVerdict(
             corroborated = false,
             threatScore = minOf(tableScore, FLEET_OUI_ONLY_SCORE),
-            factors = listOf(
-                "Vendor only: these routers also run shops, kiosks, buses and signage " +
-                    "(no vehicle SSID, not seen moving)"
+            factors = listOfNotNull(
+                "Vendor only: these routers also run shops, kiosks, buses and signage (no vehicle SSID)",
+                if (farApart) SHARED_ROAD_FACTOR else null
             )
         )
     }

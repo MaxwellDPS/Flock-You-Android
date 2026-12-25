@@ -256,4 +256,98 @@ class RogueWifiScanPipelineTest {
         monitor.joinedBssidLookup = { _, _ -> throw IllegalStateException("store gone") }
         assertFalse(monitor.isJoinedBssid(other))
     }
+
+    // ==================== Evil twin as support ====================
+
+    private fun reportTwin(confidence: AnomalyConfidence) = monitor.reportAnomaly(
+        type = WifiAnomalyType.EVIL_TWIN, description = "d", technicalDetails = "t", ssid = name, bssid = other,
+        rssi = -60, confidence = confidence, contributingFactors = emptyList()
+    )
+
+    private fun twinSeen() = monitor.anomalySeen(
+        WifiAnomalyType.EVIL_TWIN, name, null, System.currentTimeMillis(), RogueWifiMonitor.DISCONNECT_TWIN_WINDOW_MS
+    )
+
+    @Test
+    fun `LOW evil twin does not raise a reconnection to HIGH, a MEDIUM one does`() {
+        val now = System.currentTimeMillis()
+        known(home, 5 * 60 * 60_000L, now)
+        // Dated after the twin report: only what was reported before the reconnection supports it
+        fun reconnect() = System.currentTimeMillis().let { at ->
+            monitor.checkForcedReconnect(
+                WifiReconnectRules.Drop(at - 10_000, -55, home, name, WifiSecurity.WPA_PSK),
+                WifiReconnectRules.Reconnect(at, other, name, WifiSecurity.WPA_PSK, -40)
+            )
+        }
+
+        reportTwin(AnomalyConfidence.LOW)
+        assertFalse(twinSeen())
+        reconnect()
+        assertEquals(ThreatLevel.MEDIUM, anomalies(WifiAnomalyType.FORCED_RECONNECT).single().severity)
+
+        reportTwin(AnomalyConfidence.MEDIUM)
+        assertTrue(twinSeen())
+        reconnect()
+        assertEquals(ThreatLevel.HIGH, anomalies(WifiAnomalyType.FORCED_RECONNECT).last().severity)
+    }
+
+    // ==================== Rides ====================
+
+    private fun sighting(time: Long, lat: Double, lon: Double) =
+        RogueWifiMonitor.NetworkSighting(time, lat, lon, -65, lat, lon, accuracyM = 5f)
+
+    /** About 43 km/h with a right-angle turn every 15 steps of 15 s. */
+    private fun ride(start: Long, minutes: Int): List<RogueWifiMonitor.NetworkSighting> {
+        var lat = 40.0
+        var lon = -75.0
+        return (0..minutes * 4).map { i ->
+            if (i > 0) { if ((i - 1) / 15 % 2 == 0) lat += 0.0016 else lon += 0.0021 }
+            sighting(start + i * 15_000L, lat, lon)
+        }
+    }
+
+    @Test
+    fun `WiFi of the user's bus is HIGH, and CRITICAL when it is still there on foot`() {
+        val start = System.currentTimeMillis() - 45 * 60_000L
+        val bus = ride(start, 30)
+        monitor.followingNetworks[home] = bus.toMutableList()
+        monitor.checkForFollowingNetworks(setOf(home))
+        val onBus = anomalies(WifiAnomalyType.FOLLOWING_NETWORK).single()
+        assertEquals(ThreatLevel.HIGH, onBus.severity)
+        assertTrue(onBus.contributingFactors.contains(WifiFollowingScorer.ONE_RIDE_CAP_FACTOR))
+
+        val end = bus.last()
+        monitor.followingNetworks[home]!!.addAll(
+            (1..48).map { sighting(end.timestamp + it * 15_000L, end.latitude + it * 0.00018, end.longitude) }
+        )
+        monitor.checkForFollowingNetworks(setOf(home))
+        val onFoot = anomalies(WifiAnomalyType.FOLLOWING_NETWORK).last()
+        assertEquals(ThreatLevel.CRITICAL, onFoot.severity)
+        assertFalse(onFoot.contributingFactors.contains(WifiFollowingScorer.ONE_RIDE_CAP_FACTOR))
+    }
+
+    @Test
+    fun `bland vehicle name in the same traffic is LOW, with the user through turns HIGH, joined not reported`() {
+        val now = System.currentTimeMillis()
+        monitor.followingNetworks[other] = mutableListOf(
+            sighting(now - 6 * 60_000L, 40.0, -75.0), sighting(now - 30_000L, 40.0095, -75.0)
+        )
+        monitor.processScanResults(listOf(scanResult(other, "unit42", -60, wpa2)))
+        val traffic = anomalies(WifiAnomalyType.SURVEILLANCE_VAN).single()
+        assertEquals(ThreatLevel.LOW, traffic.severity)
+        assertTrue(traffic.contributingFactors.contains(VehicleWifiRules.SHARED_ROAD_FACTOR))
+
+        monitor.followingNetworks[home] = ride(now - 17 * 60_000L, 16).toMutableList()
+        monitor.processScanResults(listOf(scanResult(home, "unit43", -60, wpa2)))
+        assertEquals(ThreatLevel.HIGH, anomalies(WifiAnomalyType.SURVEILLANCE_VAN).last().severity)
+
+        val own = "D8:11:22:33:44:50"
+        monitor.joinedBssids.add(own)
+        monitor.followingNetworks[own] = ride(now - 17 * 60_000L, 16).toMutableList()
+        monitor.processScanResults(listOf(scanResult(own, "unit44", -60, wpa2)))
+        assertEquals(2, anomalies(WifiAnomalyType.SURVEILLANCE_VAN).size)
+        assertEquals(false, monitor.vehicleRouterTravels("unit44", own))
+        assertEquals(true, monitor.vehicleRouterTravels("unit43", home))
+        assertNull(monitor.vehicleRouterTravels("unit42", other))
+    }
 }

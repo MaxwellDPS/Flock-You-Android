@@ -406,8 +406,6 @@ class NasMessageParserTest {
         fun up(layout: NasPduLocator.Layout, vararg b: Int) =
             parser.parse(SdmSignalingMessage(layout, isDownlink = false, timestamp = 1L, pdu = b.map { it.toByte() }.toByteArray()))
         assertNull(up(NasPduLocator.Layout.EPS_MM, 0x27, 1, 2, 3, 4, 0, 0x11))        // ciphered, existing context
-        assertNull(up(NasPduLocator.Layout.EPS_MM, 0x17, 1, 2, 3, 4, 0, 0x07, 0x48))  // integrity protected TAU request
-        assertNull(up(NasPduLocator.Layout.EPS_MM, 0x07, 0x41))                       // attach request
         assertNull(up(NasPduLocator.Layout.EPS_MM, 0x07, 0x56))                       // identity response
         assertNull(up(NasPduLocator.Layout.FIVEG_MM, 0x7E, 0x04, 1, 2, 3, 4, 0))      // 5G is not judged this way
         assertNull(up(NasPduLocator.Layout.EPS_MM))
@@ -517,5 +515,24 @@ class NasMessageParserTest {
             NasPduLocator.Layout.GSM_RR -> byteArrayOf(0x06)
         }
         return SdmSignalingMessage(layout, isDownlink = true, timestamp = 100L, pdu = header + body)
+    }
+
+    // ==================== Phone starts a registration ====================
+
+    @Test
+    fun `attach, tracking area update and 5G registration requests of the phone are delivered`() {
+        fun kind(layout: NasPduLocator.Layout, downlink: Boolean, vararg b: Int): String? =
+            (parser.parse(SdmSignalingMessage(layout, downlink, 1L, b.map { it.toByte() }.toByteArray(), radioId = 1))
+                as? NasSignalingEvent.RegistrationStarted)?.also { assertEquals(1, it.radioId) }?.kind
+        val eps = NasPduLocator.Layout.EPS_MM
+        val fiveG = NasPduLocator.Layout.FIVEG_MM
+        assertEquals(NasSignalingEvent.START_ATTACH, kind(eps, false, 0x07, 0x41, 0x71))
+        assertEquals(NasSignalingEvent.START_ATTACH, kind(eps, false, 0x17, 1, 2, 3, 4, 0, 0x07, 0x41, 0x71))
+        assertEquals(NasSignalingEvent.START_TAU, kind(eps, false, 0x17, 1, 2, 3, 4, 0, 0x07, 0x48))
+        assertEquals(NasSignalingEvent.START_5G_REGISTRATION, kind(fiveG, false, 0x7E, 0x00, 0x41, 0x79))
+        assertEquals(NasSignalingEvent.START_5G_REGISTRATION, kind(fiveG, false, 0x7E, 0x01, 1, 2, 3, 4, 0, 0x7E, 0x00, 0x41, 0x79))
+        assertNull(kind(eps, true, 0x07, 0x41, 0x71)) // the network never sends one
+        assertNull(kind(eps, false, 0x07, 0x43))      // attach complete
+        assertNull(kind(fiveG, false, 0x7E, 0x00, 0x43))
     }
 }

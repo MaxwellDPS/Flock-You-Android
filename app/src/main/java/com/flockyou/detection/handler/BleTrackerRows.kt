@@ -124,6 +124,39 @@ internal object TrackerRows {
     fun holdsNearOwner(analysis: TrackerAnalysis, nearOwner: Boolean): Boolean =
         nearOwner && analysis.ownerState != TrackerOwnerState.SEPARATED && !analysis.isFollowingUser
 
+    // ---------------------------------------------------------------- online Apple device
+
+    /** Suffix of the "Present for" line of a device held at LOW by [holdsOnlineAppleDevice]. */
+    const val ONLINE_APPLE_DEVICE_NOTE =
+        " - an online Apple device near this spot - held at low until this phone moves or it turns up at a second place"
+
+    /**
+     * True while an Apple device (Find My class 0: iPhone, iPad, Mac, Watch) that says it is
+     * online stays at LOW after its first 15 minutes (approved by the owner, 2026-12-25).
+     *
+     * What was wrongly raised: a neighbour's or flatmate's laptop near a phone lying on a table.
+     * It was LOW for 15 minutes ([isUnassessed]) and then went back to the MEDIUM base of its
+     * make, although staying in range of a phone that does not move says nothing about the user.
+     *
+     * All of this must hold: one known place, the motion sensor watched and quiet for the whole
+     * presence, an average signal weaker than [possessionRssi], not following, and a short frame
+     * ([online]; the caller leaves it false for a long frame or a separated state from a standard
+     * frame). Anything else, an unknown motion state included, gives the usual rating.
+     *
+     * Why it is safe: a device hidden to track the user comes along when the user moves, and the
+     * first motion or second place ends the hold with the whole presence counted. The row and
+     * every sighting are stored meanwhile, and a stored level is never lowered.
+     *
+     * Remaining gap: an online iPhone hidden in the user's home or parked car is LOW while the
+     * phone lies still and hears it weakly.
+     */
+    fun holdsOnlineAppleDevice(analysis: TrackerAnalysis, online: Boolean, possessionRssi: Int): Boolean =
+        online && analysis.ownerState == TrackerOwnerState.NEAR_OWNER &&
+            analysis.durationMinutes >= UNASSESSED_MAX_MINUTES &&
+            analysis.distinctLocationsCount == 1 && !analysis.isFollowingUser &&
+            analysis.phoneMotion == TrackerMotionEvidence.PhoneMotion.STATIONARY &&
+            !analysis.isPossessionSignal && analysis.averageRssi < possessionRssi
+
     // ---------------------------------------------------------------- at home, then along
 
     /** A still stretch at least this long before the following counts as "sat with the phone". */

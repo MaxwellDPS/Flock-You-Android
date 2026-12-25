@@ -134,6 +134,33 @@ class CellularNeighbourhoodWatchTest {
     }
 
     @Test
+    fun `a reported conflict is remembered for a day, for its cell ID and level only`() {
+        val watch = CellNeighbourhoodWatch()
+        watch.learnHome()
+        val signs = setOf("PLACE_MISMATCH")
+        fun visit(cellId: Long) = repeat(2) { watch.sample(lte(101, cellId = cellId)) }
+        visit(5_550_001L)
+        assertEquals(EarlierCell(listOf(7001L), 101, 1850), watch.current.earlierCell)
+        assertFalse(watch.reuseAlreadyReported(2, signs, now))
+        watch.reuseReported(2, signs, now)
+        val reportedAt = now
+        visit(7001L)
+        assertFalse("the real cell has no conflict", watch.reuseAlreadyReported(2, signs, now))
+        visit(5_550_001L)
+        assertTrue(watch.current.identityReused)
+        assertTrue(watch.reuseAlreadyReported(2, signs, now))
+        assertFalse("another sign is new", watch.reuseAlreadyReported(2, signs + "PROXIMITY", now))
+        assertFalse("a higher level is new", watch.reuseAlreadyReported(3, signs, now))
+        watch.reuseReported(2, signs, now) // does not move the window
+        assertFalse(watch.reuseAlreadyReported(2, signs, reportedAt + r.REUSE_REPORT_INTERVAL_MS))
+        visit(5_550_002L)
+        assertFalse("another cell ID is new", watch.reuseAlreadyReported(2, signs, now))
+        visit(5_550_001L)
+        watch.pruneOlderThan(reportedAt + 1)
+        assertFalse(watch.reuseAlreadyReported(2, signs, now))
+    }
+
+    @Test
     fun `another operator's cell ID on a shared radio cell is not a conflict`() {
         val watch = CellNeighbourhoodWatch()
         watch.learnHome()

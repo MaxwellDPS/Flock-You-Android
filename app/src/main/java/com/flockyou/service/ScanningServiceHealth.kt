@@ -105,7 +105,8 @@ internal fun ScanningService.startCorrelationAnalysisJob() {
 
                     val result = crossDomainAnalyzer.analyzeCorrelations(
                         recentDetections = recentDetections,
-                        timeWindowMs = 10 * 60 * 1000L
+                        timeWindowMs = 10 * 60 * 1000L,
+                        ownKeys = ownDeviceKeysOrEmpty()
                     )
 
                     if (result.correlatedThreats.isNotEmpty()) {
@@ -145,6 +146,21 @@ internal fun ScanningService.startCorrelationAnalysisJob() {
         }
     }
     Log.d(TAG, "Correlation analysis job started (interval: ${CORRELATION_ANALYSIS_INTERVAL_MS}ms)")
+}
+
+/** Keys of the devices the user marked as theirs; empty when they cannot be read, so nothing is left out. */
+private suspend fun ScanningService.ownDeviceKeysOrEmpty(): Set<String> {
+    if (!ScanningServiceState.isDatabaseAvailable.value) return emptySet()
+    return try {
+        com.flockyou.data.repository.OwnDeviceMatcher.keySet(
+            com.flockyou.data.repository.FlockYouDatabase.getDatabase(this).ownDeviceDao().getAll()
+        )
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w(TAG, "Own-device lookup failed, correlating without it: ${e.message}")
+        emptySet()
+    }
 }
 
 internal fun ScanningService.stopCorrelationAnalysisJob() {

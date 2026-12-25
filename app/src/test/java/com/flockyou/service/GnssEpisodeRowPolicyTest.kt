@@ -48,6 +48,8 @@ class GnssEpisodeRowPolicyTest {
         assertEquals(ThreatLevel.HIGH, raised.threatLevel)
         assertEquals(75, raised.threatScore)
         assertEquals(2, raised.seenCount)
+        // Assessed now, so a linked pattern counts it at its new level
+        assertEquals(21_000L, raised.levelAssessedAt)
         assertTrue(GnssEpisodeRowPolicy.alerts(raised.threatLevel))
     }
 

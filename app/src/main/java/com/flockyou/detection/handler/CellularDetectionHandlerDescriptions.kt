@@ -50,6 +50,7 @@ internal fun CellularDetectionHandler.buildRawDataString(context: CellularDetect
         context.generationChain?.let {
             if (it.size > 1) appendLine("Generation Chain: ${it.joinToString(" -> ")}")
         }
+        context.placeDetails?.let { appendLine(it) }
         if (context.contributingFactors.isNotEmpty()) {
             appendLine("Contributing Factors: ${context.contributingFactors.joinToString(", ")}")
         }

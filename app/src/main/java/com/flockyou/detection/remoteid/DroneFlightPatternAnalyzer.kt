@@ -21,6 +21,7 @@ import kotlin.math.roundToInt
  *  - [DroneFlightPattern.INTERCEPT]: a straight-line fit of the last seconds gives the relative
  *    velocity; the drone must be closing, on a course that points at the phone, with a closest
  *    point of approach that is near and soon, and the range must really have been shrinking.
+ *    The drone's own flight must account for a real share of the closing ([dronesOwnApproach]).
  *  - [DroneFlightPattern.CIRCLING]: the bearing from the phone to the drone has turned through
  *    roughly a full circle in one direction while the range stayed in a band, and the drone
  *    itself moved (not the phone walking around a hovering drone).
@@ -34,6 +35,24 @@ object DroneFlightPatternAnalyzer {
 
     /** Metres per degree of latitude (mean Earth radius 6,371 km). */
     private const val M_PER_DEG = 111_194.93
+
+    /**
+     * Smallest share of the closing speed that must be the drone's own flight towards the phone.
+     * 0.2 means the drone flies at least a quarter as fast towards the user as the user moves
+     * towards it: 3.5 m/s for a car at 50 km/h, 7.5 m/s at 108 km/h.
+     */
+    private const val INTERCEPT_MIN_DRONE_SHARE = 0.2
+
+    /**
+     * Smallest speed of the drone itself towards the phone (m/s). A hovering drone's broadcast
+     * position wanders by a few metres, which a fit over 8 s or more turns into well under
+     * 1 m/s. With a walking user (1.5 m/s) this is what the drone must add anyway to reach the
+     * minimum closing speed.
+     */
+    private const val INTERCEPT_MIN_DRONE_SPEED_MPS = 1.5
+
+    /** The drone's own way towards the phone within the window (m), above its position noise. */
+    private const val INTERCEPT_MIN_DRONE_TRAVEL_M = 15.0
 
     /** One track point in the local frame. r = drone relative to phone, d = drone, p = phone. */
     private class Sample(
@@ -148,11 +167,40 @@ object DroneFlightPatternAnalyzer {
         for (i in 1 until n) if (window[i].range < window[i - 1].range) decreasing++
         if (decreasing.toDouble() / (n - 1) < RemoteIdFlight.INTERCEPT_MIN_DECREASING_FRACTION) return null
 
+        // The drone's own ground velocity, fitted the same way, along the line to the phone
+        val droneVx = (0 until n).sumOf { (times[it] - tMean) * window[it].dx } / sTT
+        val droneVy = (0 until n).sumOf { (times[it] - tMean) * window[it].dy } / sTT
+        val droneClosing = -(x0 * droneVx + y0 * droneVy) / range
+        if (!dronesOwnApproach(droneClosing, closing, spanS = -times.first())) return null
+
         return DroneFlightFinding(
             DroneFlightPattern.INTERCEPT,
             "${formatMeters(range)}, closing at ${closing.roundToInt()} m/s"
         )
     }
+
+    /**
+     * True when the drone itself is flying at the phone, not only the phone at the drone.
+     *
+     * Detection-lowering: only the relative motion used to be judged, so driving or cycling
+     * towards a drone that hovers over a field was reported as "Drone approaching your
+     * position" (HIGH). It is safe because a drone flown at the user moves over the ground
+     * towards them: with a still user all of the closing speed is the drone's, with a walking
+     * user half or more, and a drone chasing a moving car is faster than the closing speed. The
+     * drone is still stored and shown, and one within 100 m is still HIGH by its distance.
+     *
+     * Remaining gap: a drone that flies at a fast-moving user at less than a quarter of the
+     * user's own speed, creeps along at under 1.5 m/s, or waits in the user's path, is not
+     * called approaching.
+     *
+     * @param droneClosing the drone's own ground speed towards the phone, m/s
+     * @param closing speed at which the range shrinks, m/s
+     * @param spanS seconds covered by the fitted positions
+     */
+    internal fun dronesOwnApproach(droneClosing: Double, closing: Double, spanS: Double): Boolean =
+        droneClosing >= INTERCEPT_MIN_DRONE_SPEED_MPS &&
+            droneClosing >= INTERCEPT_MIN_DRONE_SHARE * closing &&
+            droneClosing * spanS >= INTERCEPT_MIN_DRONE_TRAVEL_M
 
     // ==================== Circling ====================
 

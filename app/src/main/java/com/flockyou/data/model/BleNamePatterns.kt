@@ -5,6 +5,10 @@ package com.flockyou.data.model
  * Extracted from DetectionPatterns for maintainability.
  */
 internal object BleNamePatterns {
+    // Several patterns match ordinary words too (falcon, signal, fleet, valor ...). Their score here
+    // applies only when something else in the advert agrees; the name alone is MEDIUM.
+    // detection/handler/BleNameOnlyRules.kt finds them by the exact pattern text: change both together.
+
     val entries: List<DetectionPattern> = listOf(
         DetectionPattern(
             type = PatternType.BLE_NAME_REGEX,

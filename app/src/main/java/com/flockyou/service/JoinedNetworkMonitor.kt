@@ -325,6 +325,7 @@ class JoinedNetworkMonitor(
             vpnActive = vpnNetworks.isNotEmpty(),
             evilTwinReportedForSsid = ssid != null && rogueWifiMonitor.anomalies.value.any {
                 it.type == RogueWifiMonitor.WifiAnomalyType.EVIL_TWIN && it.ssid == ssid &&
+                    WifiDisconnectRules.corroborates(it) &&
                     System.currentTimeMillis() - it.timestamp <= EVIL_TWIN_RELEVANCE_MS
             }
         )

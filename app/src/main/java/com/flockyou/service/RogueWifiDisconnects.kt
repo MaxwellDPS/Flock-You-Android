@@ -1,5 +1,6 @@
 package com.flockyou.service
 
+import com.flockyou.data.model.ThreatLevel
 import com.flockyou.service.RogueWifiMonitor.AnomalyConfidence
 
 /**
@@ -17,8 +18,9 @@ import com.flockyou.service.RogueWifiMonitor.AnomalyConfidence
  *   an attack out, it only explains the drops another way.
  * - **Count in [WINDOW_MS].** A band steer or a roam is one drop, a router restart one or
  *   two. Three or more in a minute is not normal operation.
- * - **An evil twin of the same network name** seen in the last minutes: dropping clients is
- *   how they are moved to the twin, so the two together are rated HIGH.
+ * - **An evil twin of the same network name** seen in the last minutes, itself rated MEDIUM or
+ *   higher ([corroborates]): dropping clients is how they are moved to the twin, so the two
+ *   together are rated HIGH.
  *
  * Frames counted by a monitor-mode receiver are reported separately as DEAUTH_ATTACK
  * (WifiMonitorSubsystem.kt); this rule never claims to have seen a frame.
@@ -45,6 +47,23 @@ internal object WifiDisconnectRules {
         val ssid: String?
     )
 
+    /**
+     * Whether an earlier report may back a finding about the phone's own link (drops, a forced
+     * reconnection, a change on the joined network). An evil twin counts from MEDIUM up; every
+     * other type counts at any level, deauthentication frames that were seen included.
+     *
+     * Detection-lowering change, justification: a LOW evil twin is what a router with another
+     * vendor's extender looks like (all access points first heard together, nothing else wrong).
+     * At such a home three ordinary drops of the link became a HIGH alert, because a finding too
+     * weak to alert by itself was taken as proof for the next one. The drops are still reported
+     * at the level they have on their own (MEDIUM at good signal). Remaining gap: a real twin
+     * that is still rated LOW while it drops the phone gives MEDIUM, not HIGH, until the twin
+     * is rated MEDIUM (arrival order, weaker security, copied address).
+     */
+    fun corroborates(report: RogueWifiMonitor.WifiAnomaly): Boolean =
+        report.type != RogueWifiMonitor.WifiAnomalyType.EVIL_TWIN ||
+            report.severity.severity >= ThreatLevel.MEDIUM.severity
+
     data class Verdict(
         val confidence: AnomalyConfidence,
         val threatScore: Int,
@@ -59,7 +78,7 @@ internal object WifiDisconnectRules {
 
     /**
      * @param disconnects drops, any order; only those within [WINDOW_MS] before [now] count
-     * @param evilTwinSeen an evil twin of the connected network's name was reported recently
+     * @param evilTwinSeen an evil twin of the connected network's name was reported recently ([corroborates])
      * @param deauthFramesSeen a deauthentication flood against this network was reported by a
      *   raw-frame receiver (USB sniffer board next to the phone's own WiFi) in the last minutes.
      *   Frames in the air plus this phone's own link dropping is the attack reaching this phone.
