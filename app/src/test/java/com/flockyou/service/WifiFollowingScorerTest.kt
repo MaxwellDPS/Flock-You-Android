@@ -218,6 +218,31 @@ class WifiFollowingScorerTest {
         assertTrue(WifiFollowingScorer.carHotspotPersists(back))
     }
 
+    @Test
+    fun `two short encounters on two days are not a long time together`() {
+        // A car hotspot in the same traffic for 5 minutes on two mornings, on the same road
+        val day = 24 * 3600_000L
+        val morning = followingCar().take(20)
+        val twoDays = morning + morning.map { it.copy(timestamp = it.timestamp + day) }
+        assertFalse(WifiFollowingScorer.carHotspotPersists(twoDays))
+        assertFalse(WifiFollowingScorer.outlastsSharedRoad(twoDays))
+        assertEquals(19 * 15_000L, WifiFollowingScorer.longestStretchMs(twoDays))
+        // Heard again somewhere new the next day: still reported
+        val elsewhere = morning + morning.map {
+            it.copy(timestamp = it.timestamp + day, latitude = it.latitude + 0.2, userLatitude = it.userLatitude!! + 0.2)
+        }
+        assertTrue(WifiFollowingScorer.carHotspotPersists(elsewhere))
+    }
+
+    @Test
+    fun `a stay kept as its first and last sighting is one stretch`() {
+        val start = 1_700_000_000_000L
+        val hours = 2 * 3600_000L
+        val stay = listOf(sighting(40.0, start), sighting(40.0, start + hours))
+        assertEquals(hours, WifiFollowingScorer.longestStretchMs(stay.map { it.copy(supportCount = 400) }))
+        assertEquals(0L, WifiFollowingScorer.longestStretchMs(stay.map { it.copy(supportCount = 2) }))
+    }
+
     // ==================== Reappearance, separation, path ====================
 
     private fun sighting(lat: Double, time: Long) = NetworkSighting(
