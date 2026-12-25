@@ -114,7 +114,7 @@ if (BuildConfig.IS_OEM_BUILD) {
 
 ## OEM-only components
 
-`AndroidManifest.xml` in this directory is merged over `app/src/main/AndroidManifest.xml` for the `oem` flavor only. It requests `REQUEST_INSTALL_PACKAGES` and `UPDATE_PACKAGES_WITHOUT_USER_ACTION` for the self-updater (neither is privileged). It sets:
+`AndroidManifest.xml` in this directory is merged over `app/src/main/AndroidManifest.xml` for the `oem` flavor only. It requests `REQUEST_INSTALL_PACKAGES` and `UPDATE_PACKAGES_WITHOUT_USER_ACTION` for the self-updater (neither is privileged; `app/src/sideload/AndroidManifest.xml` does the same for sideload builds). It sets:
 
 - `android:persistent` on the application from `-POEM_PERSISTENT_PROCESS` (default `false`).
 - `com.flockyou.directboot.DirectBootReceiver`, enabled by `-POEM_FEATURE_DIRECT_BOOT_SCAN_ENABLED` (default `false`). A skeleton: enabling it crashes the `:directboot` process on every boot until the application class is safe to create before first unlock.

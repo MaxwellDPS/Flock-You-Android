@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!--
+    Sideload-flavor manifest overlay: self-update from GitHub releases (com.flockyou.update,
+    docs/SELF_UPDATE.md). System builds never see anything in this file; the oem flavor has the
+    same three entries in its own overlay.
+
+    REQUEST_INSTALL_PACKAGES only lets the app ask: the user still has to allow "Install unknown
+    apps" for it. UPDATE_PACKAGES_WITHOUT_USER_ACTION lets Android 12+ skip the prompt when its
+    own rules allow that.
+    -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
+
+    <application>
+        <!--
+        Install results, and the restart after an update. Not exported: the results come through
+        this app's own PendingIntent and MY_PACKAGE_REPLACED from the system.
+        -->
+        <receiver
+            android:name="com.flockyou.update.AppUpdateReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+    </application>
+
+</manifest>

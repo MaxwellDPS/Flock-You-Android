@@ -1013,6 +1013,12 @@ jobs:
           # Signing info for the release job (release body / summary); not published as an asset
           printf 'apk=FlockYou-sideload-v%s.apk\nmode=%s\ncert_sha256=%s\n' "$VERSION" "$SIGNING_MODE" "$CERT_SHA256" \
             > app/build/outputs/apk/release-renamed/signing-sideload.txt
+          # What installed sideload apps read to update themselves (docs/SELF_UPDATE.md). Says
+          # whether the permanent key was used; the app ignores a one-off release.
+          scripts/ci-update-feed.sh \
+            "app/build/outputs/apk/release-renamed/FlockYou-sideload-v${VERSION}.apk" \
+            "$SIGNING_MODE" "$CERT_SHA256" "v${VERSION}" \
+            app/build/outputs/apk/release-renamed/update-sideload.json
 
       - name: Upload Release APK (sideload)
         uses: actions/upload-artifact@v4
@@ -1021,6 +1027,7 @@ jobs:
           path: |
             app/build/outputs/apk/release-renamed/*.apk
             app/build/outputs/apk/release-renamed/signing-sideload.txt
+            app/build/outputs/apk/release-renamed/update-sideload.json
           retention-days: 90
 
       - name: Attest Release APK (sideload)
@@ -1475,6 +1482,7 @@ jobs:
           prerelease: ${{ inputs.pre_release }}
           files: |
             release-apk/*.apk
+            release-apk/update-sideload.json
           generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

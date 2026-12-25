@@ -144,8 +144,8 @@ object OemFeatureFlags {
         get() = BuildConfig.FEATURE_ADSB_ENABLED
 
     /**
-     * Self-update from the ChaOS host (`com.flockyou.update`). OEM builds only: sideload and
-     * system builds do not declare the install permissions or the receiver.
+     * Self-update (`com.flockyou.update`): OEM builds from the ChaOS host, sideload builds from
+     * GitHub releases. System builds do not declare the install permissions or the receiver.
      */
     val SELF_UPDATE_ENABLED: Boolean
         get() = BuildConfig.FEATURE_SELF_UPDATE_ENABLED

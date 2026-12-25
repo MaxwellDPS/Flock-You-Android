@@ -456,7 +456,7 @@ Vector: Malicious code in app, or compromised network library
 Impact: Location history, cell history, nearby device information leaked
 ```
 **Mitigations**:
-- The app requests `INTERNET` (map tiles, AI model and OUI database downloads, Tor check). The endpoints are the `URL_*` build fields in `app/build.gradle.kts`
+- The app requests `INTERNET` (map tiles, AI model and OUI database downloads, Tor check, app updates). The endpoints are the `URL_*` build fields in `app/build.gradle.kts`
 - Use network monitoring to detect unexpected connections
 - Review source code for data collection patterns
 

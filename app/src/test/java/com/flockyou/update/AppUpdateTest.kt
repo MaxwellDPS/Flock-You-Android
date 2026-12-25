@@ -53,7 +53,8 @@ class AppUpdateTest {
             "", "<html>", "{}", "[]",
             feed(pkg = "com.other"), feed(device = "shiba"), feed(code = 0),
             feed(url = "http://example.com/a.apk"), feed(size = 0), feed(size = Long.MAX_VALUE),
-            feed(sha = "abc"), feed(sha = "A".repeat(64))
+            feed(sha = "abc"), feed(sha = "A".repeat(64)),
+            feed().replace("idsig", "other"), feed().replace("\"device\":\"komodo\",", "")
         ).forEach { assertTrue(it, parse(it) is AppUpdateParseResult.Invalid) }
     }
 

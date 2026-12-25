@@ -110,7 +110,7 @@ class FlockYouApplication : Application(), Configuration.Provider {
             initializeOuiUpdates()
         }
 
-        // Daily self-update check (OEM builds, opt-in): scheduled while on, cancelled otherwise
+        // Daily self-update check (OEM and sideload builds, opt-in): scheduled while on, cancelled otherwise
         applicationScope.launch {
             AppUpdateWorker.applySetting(this@FlockYouApplication, appUpdateSettingsRepository.settings.first())
         }

@@ -25,7 +25,8 @@ object NetworkConfig {
     // ================================================================
 
     /**
-     * GitHub repository URL for source code link.
+     * GitHub repository URL: source code link, and where sideload builds look for updates
+     * (`com.flockyou.update.GitHubReleases`; only a https://github.com/<owner>/<repo> address works).
      */
     val GITHUB_REPO_URL: String
         get() = BuildConfig.URL_GITHUB_REPO
@@ -125,7 +126,7 @@ object NetworkConfig {
         get() = BuildConfig.URL_OUI_DATABASE
 
     /**
-     * Base address of the app update feed (`com.flockyou.update`, OEM builds only). The app
+     * Base address of the app update feed (`com.flockyou.update`) of OEM builds. The app
      * reads `<base>/<package>/<device>.json`.
      */
     val APP_UPDATES_URL: String

@@ -36,6 +36,7 @@ Checked against main `f21d7eb`: `targetSdk 34`, one shared manifest
 | 10 | No privacy policy, no data-safety answers | Required for any app requesting sensitive permissions [7] | Must be written |
 | 11 | Releases signed with a one-off key | Play needs a stable upload key and Play App Signing | Needs repository secrets only Max can create |
 | 12 | `SYSTEM_ALERT_WINDOW` and a full-screen alert described in the app as a "CMAS/WEA-style alert ... like government emergency broadcasts" | Full-screen intent and overlay use is reviewed [3]; imitation of official alerts is a deceptive-behaviour risk *(judgement)* | Restyle, or remove from this build |
+| 13 | Self-update from GitHub releases (`REQUEST_INSTALL_PACKAGES`, `app/src/sideload/AndroidManifest.xml`) | Play apps may not update themselves outside Play | Leave it out of the `play` flavor: flag off, no manifest entries |
 
 Not confirmed from Google's own text and therefore open: how a `specialUse` foreground service
 must be justified, and how non-SDK (hidden API) reflection in code paths that never run in a
