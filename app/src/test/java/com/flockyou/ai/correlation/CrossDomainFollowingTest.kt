@@ -187,6 +187,29 @@ class CrossDomainFollowingTest {
         assertEquals(ThreatLevel.HIGH, byType[CorrelationType.FOLLOWING_PATTERN])
     }
 
+    @Test
+    fun `one tracker under two addresses and the user's own tags are not several trackers`() = runTest {
+        val now = System.currentTimeMillis()
+        suspend fun network(vararg rows: Detection) = analyzer.analyzeCorrelations(rows.toList(), timeWindowMs = 10 * min)
+            .correlatedThreats.filter { it.correlationType == CorrelationType.TRACKER_NETWORK }
+        fun apple(id: String, mac: String) = row(id, mac, DeviceType.AIRTAG)
+            .copy(manufacturer = "Apple", timestamp = now - 5 * min, lastSeenTimestamp = now - 60_000)
+        val a = "C1:00:00:00:00:01"
+        val b = "D2:00:00:00:00:02"
+        ledger.record(a, "AIRTAG", "f", -60, 10.01, 20.0, now - 9 * min)
+        ledger.record(b, "AIRTAG", "f", -61, 10.01, 20.0, now - 9 * min + 30_000)
+        ledger.record(b, "AIRTAG", "f", -60, 10.01, 20.0, now - 1 * min)
+        assertEquals(ledger.deviceKeyFor(a), ledger.deviceKeyFor(b))
+        assertTrue(network(apple("a", a), apple("b", b)).isEmpty())
+
+        val stranger = apple("s", "E4:00:00:00:00:01")
+        assertEquals(2, network(apple("a", a), apple("b", b), stranger).single().detections.size)
+
+        val mine = apple("mine", "E4:00:00:00:00:02")
+        analyzer.recordSighting(mine, mine.copy(latitude = 10.0, longitude = 20.0, timestamp = now - 60_000), isOwnDevice = true)
+        assertTrue(network(mine, stranger).isEmpty())
+    }
+
     // ---- Quiet trackers: what releases a held-back alert (QuietTrackerPolicy) ----
 
     @Test

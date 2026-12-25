@@ -587,8 +587,15 @@ class CrossDomainAnalyzer @Inject constructor(
     ): List<CorrelatedThreat> {
         val correlations = mutableListOf<CorrelatedThreat>()
 
-        // Filter to tracker types
-        val trackers = bleDetections.filter { isTracker(it) }
+        // One row per device: a tracker that changed its address can have a row per address, and
+        // one tag was then "several trackers". Not the user's own ones, which are nearby all day.
+        val ownRows = sightingHistory.snapshot().filter { it.ownDevice }.mapTo(HashSet()) { it.deviceKey }
+        val trackers = bleDetections
+            .filter { isTracker(it) && it.id !in ownRows }
+            .sortedByDescending { CorrelationTiming.lastSeenAt(it) }
+            .distinctBy { row ->
+                row.macAddress?.let { trackerLedger.summary(it)?.deviceKey } ?: row.deviceKey ?: row.id
+            }
 
         if (trackers.size < config.trackerNetworkMinTrackers) {
             return emptyList()
