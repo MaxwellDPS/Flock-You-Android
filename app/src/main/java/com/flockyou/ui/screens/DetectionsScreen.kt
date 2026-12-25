@@ -14,6 +14,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FilterList
+import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.FilterAltOff
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.MoreVert
@@ -83,6 +84,7 @@ private fun markActionMessage(action: DetectionsMarkAction): String = when (acti
 fun DetectionsScreen(
     viewModel: MainViewModel,
     onOpenDetection: (String) -> Unit,
+    onOpenPattern: (String) -> Unit,
     onNavigate: (Route) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -137,8 +139,8 @@ fun DetectionsScreen(
             lastMarked = detection to DetectionsMarkAction.FALSE_POSITIVE
         }
     }
-    val onDismissCorrelation = remember<(String) -> Unit>(viewModel) { { id -> viewModel.dismissCorrelation(id) } }
-    val onViewIncidents = remember<() -> Unit>(viewModel) { { viewModel.setViewMode(DetectionViewMode.INCIDENTS) } }
+    val onDismissCorrelation = rememberDismissPattern(viewModel, snackbarHostState)
+    val onOpenAllPatterns: () -> Unit = remember(onNavigate) { { onNavigate(Route.LinkedPatterns) } }
     val onClearFilters: () -> Unit = {
         // As the History tab did: when only the FP filter hides everything, lift it too.
         val onlyFpFilter = !viewModel.hasActiveFilters()
@@ -180,6 +182,7 @@ fun DetectionsScreen(
                             activeFilterCount = filters.activeFilterCount,
                             onAllFilters = { showFilterSheet = true },
                             onClearFilters = onClearFilters,
+                            onLinkedPatterns = onOpenAllPatterns,
                             onRouteSweep = { onNavigate(Route.RouteSweep) }
                         )
                     }
@@ -271,7 +274,8 @@ fun DetectionsScreen(
                     onMarkReviewed = onMarkReviewed,
                     onMarkFalsePositive = onMarkFalsePositive,
                     onDismissCorrelation = onDismissCorrelation,
-                    onViewIncidents = onViewIncidents,
+                    onOpenPattern = onOpenPattern,
+                    onOpenAllPatterns = onOpenAllPatterns,
                     onClearFilters = onClearFilters,
                     noDetectionsContent = { DetectionsNoDetectionsState(viewModel) }
                 )
@@ -292,7 +296,7 @@ fun DetectionsScreen(
     }
 }
 
-/** "Sort and group": every [SortOrder], then the Timeline / Incidents toggle when correlations exist. */
+/** "Sort and group": every [SortOrder], then the Timeline / By linked pattern choice when there are patterns. */
 @Composable
 private fun SortAndGroupMenu(
     sortOrder: SortOrder,
@@ -392,12 +396,13 @@ private fun CheckedMenuItem(label: String, checked: Boolean, onClick: () -> Unit
     )
 }
 
-/** Overflow: "All filters" (the full sheet), "Clear filters", "Route sweep report". Badged with the filter count. */
+/** Overflow: "All filters" (the full sheet), "Clear filters", "Linked patterns", "Route sweep report". Badged with the filter count. */
 @Composable
 private fun DetectionsOverflowMenu(
     activeFilterCount: Int,
     onAllFilters: () -> Unit,
     onClearFilters: () -> Unit,
+    onLinkedPatterns: () -> Unit,
     onRouteSweep: () -> Unit
 ) {
     var expanded by remember { mutableStateOf(false) }
@@ -437,6 +442,15 @@ private fun DetectionsOverflowMenu(
                     leadingIcon = { Icon(Icons.Filled.FilterAltOff, contentDescription = null) }
                 )
             }
+            // Always here: dismissed and quieted patterns are only reachable through that screen
+            DropdownMenuItem(
+                text = { Text("Linked patterns") },
+                onClick = {
+                    expanded = false
+                    onLinkedPatterns()
+                },
+                leadingIcon = { Icon(Icons.Filled.Hub, contentDescription = null) }
+            )
             DropdownMenuItem(
                 text = { Text("Route sweep report") },
                 onClick = {

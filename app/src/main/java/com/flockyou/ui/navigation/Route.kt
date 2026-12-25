@@ -151,6 +151,16 @@ sealed interface Route {
     @Serializable
     data class DetectionDetail(val id: String) : Route
 
+    /** Every linked pattern: active, dismissed, and how many are hidden by the quiet-tracker switches. */
+    @Serializable data object LinkedPatterns : Route
+
+    /**
+     * One linked pattern. [id] is the correlation id (a type prefix and a hash of the member ids, no
+     * address or name); it must pass [DeepLink.isValidId].
+     */
+    @Serializable
+    data class LinkedPattern(val id: String) : Route
+
     /** One locally stored active-probe run, indexed only by its random local UUID. */
     @Serializable
     data class ActiveProbeRunDetail(val id: String) : Route
@@ -171,6 +181,12 @@ sealed interface Route {
 
         /** Query key of the detection id in the [DETECTION_DETAIL_NAME] string route. */
         internal const val DETECTION_DETAIL_ARG_ID = "id"
+
+        /** Prefix of the string route of [LinkedPattern] (followed by `?id=`). */
+        const val LINKED_PATTERN_NAME = "linked_pattern"
+
+        /** Query key of the pattern id in the [LINKED_PATTERN_NAME] string route. */
+        internal const val LINKED_PATTERN_ARG_ID = "id"
 
         /** Prefix of the old-style string route of [CellTower] (followed by `?id=`). */
         const val CELL_TOWER_NAME = "cell_tower"
@@ -218,7 +234,7 @@ sealed interface Route {
             Home, Detections, Cellular, Flipper,
             Bluetooth, Gnss, CellInfo, CellTimeline, ActiveProbeHistory,
             Protection, Automation, BackgroundScanning, Developer, EspSniffer, AdsbReceiver,
-            AlertCustomization, Drones, AdsbWatchList, AdsbHistory, AppUpdates
+            AlertCustomization, Drones, AdsbWatchList, AdsbHistory, AppUpdates, LinkedPatterns
         )
 
         private val byLegacyName: kotlin.collections.Map<String, Route> by lazy {
@@ -235,7 +251,7 @@ sealed interface Route {
             val path = trimmed.substringBefore('?')
             if (path != TRACKER_LOCATE_NAME && path != DETECTION_DETAIL_NAME &&
                 path != CELL_TOWER_NAME && path != PROTECTION_SENSOR_NAME &&
-                path != ACTIVE_PROBE_RUN_DETAIL_NAME
+                path != ACTIVE_PROBE_RUN_DETAIL_NAME && path != LINKED_PATTERN_NAME
             ) return null
             val query = trimmed.substringAfter('?', missingDelimiterValue = "")
             val params = query.split('&')
@@ -248,6 +264,10 @@ sealed interface Route {
             if (path == DETECTION_DETAIL_NAME) {
                 val id = params[DETECTION_DETAIL_ARG_ID]
                 return if (DeepLink.isValidId(id)) DetectionDetail(id!!) else null
+            }
+            if (path == LINKED_PATTERN_NAME) {
+                val id = params[LINKED_PATTERN_ARG_ID]
+                return if (DeepLink.isValidId(id)) LinkedPattern(id!!) else null
             }
             if (path == ACTIVE_PROBE_RUN_DETAIL_NAME) {
                 val id = params[ACTIVE_PROBE_RUN_ARG_ID]
@@ -333,6 +353,9 @@ val Route.legacyName: String
         Route.AlertCustomization -> "alert_customization"
         Route.Drones -> "drones"
         Route.AppUpdates -> "app_updates"
+        Route.LinkedPatterns -> "linked_patterns"
+        is Route.LinkedPattern ->
+            "${Route.LINKED_PATTERN_NAME}?${Route.LINKED_PATTERN_ARG_ID}=${Route.encode(id)}"
         is Route.ProtectionSensor ->
             "${Route.PROTECTION_SENSOR_NAME}?${Route.PROTECTION_SENSOR_ARG}=${Route.encode(sensor)}"
         is Route.CellTower ->
@@ -382,6 +405,9 @@ val Route.isTabDestination: Boolean
 /** The full-screen detail of the detection with this [id]. */
 fun Route.Companion.detectionDetail(id: String): Route.DetectionDetail =
     Route.DetectionDetail(id)
+
+/** The page of the linked pattern with this [id]. */
+fun Route.Companion.linkedPattern(id: String): Route.LinkedPattern = Route.LinkedPattern(id)
 
 /** The locally identified active-probe run with this UUID. */
 fun Route.Companion.activeProbeRunDetail(id: String): Route.ActiveProbeRunDetail =

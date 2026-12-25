@@ -195,7 +195,7 @@ Update its preview card in the same change, then run `python3 scripts/design_tok
 | `EmptyStateView`, `ErrorState`, `LoadingState` | `component-feedback-states.html` |
 | `ConfirmDialog` | `component-dialogs.html` |
 | `ThreatHeader` | `component-threat-header.html` |
-| `PatternAlertBanner`, `FalsePositiveBanner` | `component-banners.html` |
+| `LinkedPatternCard`, `FalsePositiveBanner` | `component-banners.html` |
 | `SliderRow` | `component-sliders-toggles.html` |
 
 ## 8. Before you finish

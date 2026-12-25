@@ -40,7 +40,7 @@ import javax.inject.Inject
  */
 enum class DetectionViewMode(val label: String) {
     TIMELINE("Timeline"),
-    INCIDENTS("Incidents")
+    INCIDENTS("By linked pattern")
 }
 
 /**
