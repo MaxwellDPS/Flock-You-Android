@@ -607,7 +607,8 @@ class RogueWifiMonitor(
     // Data classes
     data class NetworkHistory(
         val bssid: String,
-        val ssid: String,
+        /** First name heard; empty until a hidden network's name was. */
+        @Volatile var ssid: String,
         var firstSeen: Long = System.currentTimeMillis(),
         var lastSeen: Long = System.currentTimeMillis(),
         var seenCount: Int = 0,
@@ -967,6 +968,8 @@ class RogueWifiMonitor(
                     ieProfiles[bssid] = if (fresh.wps == null) fresh.copy(wps = ieProfiles[bssid]?.wps) else fresh
                 }
             }
+            // First heard without a name (its beacons hide it), named now
+            if (history.ssid.isEmpty()) history.ssid = ssid
             history.lastSeen = now
             history.seenCount++
             history.isOpen = isOpen

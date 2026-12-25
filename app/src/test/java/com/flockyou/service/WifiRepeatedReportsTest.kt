@@ -157,4 +157,14 @@ class WifiRepeatedReportsTest {
         monitor.processScanResults(listOf(ap("00:30:44:01:02:03", "Cradlepoint-3c4")))
         assertEquals(2, anomalies(WifiAnomalyType.SURVEILLANCE_VAN).size)
     }
+
+    // ==================== Names ====================
+
+    @Test
+    fun `network first heard without its name gets it when it is heard`() {
+        monitor.processScanResults(listOf(ap("C4:55:66:77:88:10", "")))
+        monitor.processScanResults(listOf(ap("C4:55:66:77:88:10", "myGMC 4821")))
+        monitor.processScanResults(listOf(ap("C4:55:66:77:88:10", "")))
+        assertEquals("myGMC 4821", monitor.networkHistory["C4:55:66:77:88:10"]!!.ssid)
+    }
 }
