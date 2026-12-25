@@ -54,23 +54,11 @@ object TrackerDatabase {
             trackerLikelihood = 0.95f,
             notes = "Compatible with Find My and standalone network"
         ),
-        ManufacturerIds.PEBBLEBEE to TrackerManufacturerInfo(
-            name = "Pebblebee",
-            products = listOf("Pebblebee Clip", "Pebblebee Card", "Pebblebee Tag"),
-            trackerLikelihood = 0.95f,
-            notes = "Find My compatible trackers"
-        ),
         ManufacturerIds.EUFY to TrackerManufacturerInfo(
             name = "Eufy (Anker)",
             products = listOf("Eufy SmartTrack Link", "Eufy SmartTrack Card"),
-            trackerLikelihood = 0.95f,
-            notes = "Find My compatible trackers"
-        ),
-        ManufacturerIds.ORBIT to TrackerManufacturerInfo(
-            name = "Orbit",
-            products = listOf("Orbit Keys", "Orbit Card", "Orbit Stick-On"),
-            trackerLikelihood = 0.95f,
-            notes = "Standalone Bluetooth trackers"
+            trackerLikelihood = 0.3f,
+            notes = "Company ID of all Anker products (earbuds, power banks), not only trackers"
         ),
 
         // Retail beacon manufacturers
@@ -98,12 +86,6 @@ object TrackerDatabase {
             trackerLikelihood = 0.6f,
             notes = "iBeacon and Eddystone compatible"
         ),
-        ManufacturerIds.BLUVISION to TrackerManufacturerInfo(
-            name = "BluVision (HID Global)",
-            products = listOf("BEEKs", "BluFi"),
-            trackerLikelihood = 0.6f,
-            notes = "Enterprise asset tracking"
-        ),
 
         // IoT/Smart Home
         // Amazon and Ring share company ID 0x0171: one entry (a second map entry with the
@@ -130,24 +112,6 @@ object TrackerDatabase {
             products = listOf("InReach", "DriveSmart", "Dash Cam"),
             trackerLikelihood = 0.3f,
             notes = "GPS tracking devices"
-        ),
-        ManufacturerIds.SPYTEC to TrackerManufacturerInfo(
-            name = "SpyTec",
-            products = listOf("GL300", "STI GL300", "M2"),
-            trackerLikelihood = 0.95f,
-            notes = "Dedicated GPS trackers - often used covertly"
-        ),
-        ManufacturerIds.BOUNCIE to TrackerManufacturerInfo(
-            name = "Bouncie",
-            products = listOf("GPS Car Tracker"),
-            trackerLikelihood = 0.9f,
-            notes = "OBD-II vehicle trackers"
-        ),
-        ManufacturerIds.VYNCS to TrackerManufacturerInfo(
-            name = "Vyncs",
-            products = listOf("GPS Tracker"),
-            trackerLikelihood = 0.9f,
-            notes = "Connected car tracking"
         ),
 
         // Security/Surveillance
@@ -246,14 +210,6 @@ object TrackerDatabase {
             category = TrackerCategory.PERSONAL_TRACKER,
             threatLevel = ThreatLevel.HIGH,
             description = "Chipolo Bluetooth tracker detected"
-        ),
-
-        // Amazon Sidewalk
-        "0000FE52-0000-1000-8000-00805F9B34FB" to ServiceUuidInfo(
-            name = "Amazon Sidewalk",
-            category = TrackerCategory.PROXIMITY_BEACON,
-            threatLevel = ThreatLevel.MEDIUM,
-            description = "Amazon Sidewalk mesh network device"
         ),
 
         // Google Fast Pair
@@ -375,7 +331,6 @@ object TrackerDatabase {
             category = TrackerCategory.PERSONAL_TRACKER,
             threatLevel = ThreatLevel.HIGH,
             description = "Pebblebee Bluetooth tracker with Find My support",
-            manufacturerIds = setOf(ManufacturerIds.PEBBLEBEE),
             serviceUuids = setOf("7DFC9000-7D1C-4951-86AA-8D9728F8D66C"),
             namePatterns = listOf(
                 Regex("^Pebblebee.*", RegexOption.IGNORE_CASE),
@@ -471,17 +426,9 @@ object TrackerDatabase {
             )
         ),
 
-        // Amazon Sidewalk
-        BleTrackerSignature(
-            id = "amazon_sidewalk",
-            name = "Amazon Sidewalk Device",
-            manufacturer = "Amazon",
-            category = TrackerCategory.PROXIMITY_BEACON,
-            threatLevel = ThreatLevel.MEDIUM,
-            description = "Amazon Sidewalk mesh network participant",
-            manufacturerIds = setOf(ManufacturerIds.AMAZON),
-            serviceUuids = setOf("0000FE52-0000-1000-8000-00805F9B34FB")
-        )
+        // No Amazon Sidewalk entry: it was matched on 0xFE52, which the Bluetooth SIG list
+        // assigns to SetPoint Medical, so it named that company's products. Sidewalk frames are
+        // matched in the phone's own scan (data/model/VendorBleSignatures.SIDEWALK).
     )
 
     // ============================================================================
@@ -712,7 +659,14 @@ object TrackerDatabase {
 }
 
 /**
- * Common BLE manufacturer IDs
+ * Common BLE manufacturer IDs: Bluetooth SIG assigned numbers (bitbucket.org/bluetooth-SIG/public,
+ * assigned_numbers/company_identifiers/company_identifiers.yaml, read 2026-12-24).
+ *
+ * Twelve values here named the wrong company: "Chipolo" was Logitech (0x01DA), "Eufy" Xiaomi
+ * (0x038F), "Pebblebee" Adafruit (0x0822), "Orbit" Verifone (0x0200), "Bouncie" Fender (0x0410)
+ * and so on, so a Logitech mouse or a Xiaomi band heard by the Flipper was stored as a tracker.
+ * Corrected where the list has the maker; Pebblebee, Orbit, BluVision, SpyTec, Bouncie and Vyncs
+ * have no entry in it and are gone. Pebblebee tags are matched by their Find My frame or name.
  */
 object ManufacturerIds {
     // Major tech companies
@@ -724,26 +678,20 @@ object ManufacturerIds {
 
     // Tracker manufacturers
     const val TILE = 0x067C
-    const val CHIPOLO = 0x01DA
-    const val PEBBLEBEE = 0x0822
-    const val EUFY = 0x038F
-    const val ORBIT = 0x0200
+    const val CHIPOLO = 0x08C3
+    const val EUFY = 0x0CC2 // Anker Innovations
 
     // Beacon/IoT manufacturers
-    const val KONTAKT_IO = 0x004D
+    const val KONTAKT_IO = 0x01FD
     const val ESTIMOTE = 0x015D
-    const val GIMBAL = 0x0086
+    const val GIMBAL = 0x008C
     const val RADIUS_NETWORKS = 0x0118
-    const val BLUVISION = 0x0105
 
     // Security/Surveillance
-    const val WYZE = 0x0A3F
-    const val ARLO = 0x02D0
+    const val WYZE = 0x0870
+    const val ARLO = 0x0C19
     const val RING_AMAZON = 0x0171  // Same as Amazon
 
     // Vehicle tracking
     const val GARMIN = 0x0087
-    const val SPYTEC = 0x0350
-    const val BOUNCIE = 0x0410
-    const val VYNCS = 0x0420
 }

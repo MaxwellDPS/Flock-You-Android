@@ -158,4 +158,21 @@ class TpmsFollowingScorerTest {
         assertEquals(230.0, r.lastPressureKpa!!, 0.01)
         assertEquals(-55, r.lastRssi)
     }
+
+    @Test
+    fun `one afternoon is one day where the UTC day changes in it`() {
+        val zone = java.util.TimeZone.getDefault()
+        try {
+            java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("America/Los_Angeles"))
+            // 2023-11-14 15:55 and 16:05 in Los Angeles, either side of midnight UTC
+            val midnightUtc = 1_700_006_400_000L
+            val r = record(
+                sighting("A", 0, 0).copy(timestamp = midnightUtc - 5 * min),
+                sighting("A", 0, 0).copy(timestamp = midnightUtc + 5 * min)
+            )
+            assertEquals(1, r.days.size)
+        } finally {
+            java.util.TimeZone.setDefault(zone)
+        }
+    }
 }

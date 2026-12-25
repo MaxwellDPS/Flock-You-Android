@@ -183,6 +183,8 @@ class BleDetectionHandler @Inject constructor(
             UUID.fromString("0000FD84-0000-1000-8000-00805F9B34FB")
         )
 
+        internal val TILE_SERVICE_UUIDS_16: Set<Int> = TILE_SERVICE_UUIDS.mapNotNullTo(HashSet()) { shortUuid16OrNull(it) }
+
         /** Samsung SmartTag service UUID */
         val UUID_SAMSUNG_SMARTTAG: UUID = UUID.fromString("0000FD5A-0000-1000-8000-00805F9B34FB")
 
@@ -491,8 +493,11 @@ class BleDetectionHandler @Inject constructor(
      * 5. Tracker service UUIDs, then the standard tracker frames (unwanted-tracking
      *    advertisement, Find My Device network), then SIG company ID / member UUID vendor
      *    signatures
-     * 6. MAC prefix matching
-     * 7. Consumer tracker manufacturer data (Find My, Tile, SmartTag)
+     * 6. Consumer tracker manufacturer data (Find My, Tile, SmartTag). Before the address
+     *    blocks: a tag's address is random and can fall into one by chance. It was then stored
+     *    as that maker's equipment (an AirTag as a body camera), and its sightings were not
+     *    recorded for the following analysis
+     * 7. MAC prefix matching
      * 8. Advertising rate spike of a device not identified as Axon (reported as unconfirmed)
      * 9. iBeacon / Eddystone proximity beacon frames
      *
@@ -521,10 +526,11 @@ class BleDetectionHandler @Inject constructor(
             return result
         }
 
-        // Rate limiting check
+        // Rate limiting check. A clock that was set back counts as due: a last time in the future
+        // used to silence every address already heard until the clock had caught up with it.
         val lastTime = lastDetectionTime[context.macAddress]
-        if (lastTime != null && now - lastTime < config.rateLimitMs) {
-            return null
+        if (lastTime != null && now - lastTime in 0 until config.rateLimitMs) {
+            return rateLimitedAxonBurst(context, now)
         }
 
         val result = checkAxonSpoofTool(context)             // 1b: replayed Axon trigger
@@ -537,9 +543,9 @@ class BleDetectionHandler @Inject constructor(
             ?: checkMakerTagFrames(context)                   // 5: Chipolo tags, lost Samsung phones
             ?: checkStandardTrackerFrames(context)            // 5a: DULT / Find My Device frames
             ?: checkVendorSignatures(context)                 // 5b: SIG company ID / member UUID
-            ?: checkMacPrefix(context)                        // 6: MAC prefix
-            ?: checkWeakFlockHardware(context)                // 6b: weak Flock forms
-            ?: checkConsumerTrackers(context)                 // 7: tracker manufacturer data
+            ?: checkConsumerTrackers(context)                 // 6: tracker manufacturer data
+            ?: checkMacPrefix(context)                        // 7: MAC prefix
+            ?: checkWeakFlockHardware(context)                // 7b: weak Flock forms
             // 8: a rate burst from a device nothing above identified
             ?: checkAdvertisingRateSpike(context, AxonSpikeEvidence.Level.UNCONFIRMED)
             ?: checkBeaconFrames(context)                     // 9: iBeacon / Eddystone
@@ -548,6 +554,23 @@ class BleDetectionHandler @Inject constructor(
         lastDetectionTime[context.macAddress] = now
         // A tracker sighting recorded in the ledger but not stored yet (BleTrackerRows.kt)
         if (result.held) return null
+        return result
+    }
+
+    /**
+     * A confirmed Axon burst from an address that is inside its rate limit because it was just
+     * reported as something weaker (its name, address block or service data). The rate limit used
+     * to drop it: a body camera listed at one advert a second that was triggered a few seconds
+     * later, and stopped bursting within the 30 s, was never reported as activated. One burst
+     * row per rate limit period, as before.
+     */
+    private fun rateLimitedAxonBurst(context: BleDetectionContext, now: Long): BleDetectionResult? {
+        if (context.advertisingRate < config.advertisingRateSpikeThreshold) return null
+        val lastBurst = axonActivations[context.macAddress]?.maxOfOrNull { it.timestamp }
+        if (lastBurst != null && now - lastBurst in 0 until config.rateLimitMs) return null
+        if (checkAxonSpoofTool(context) != null) return null
+        val result = checkAdvertisingRateSpike(context) ?: return null
+        lastDetectionTime[context.macAddress] = now
         return result
     }
 
@@ -611,15 +634,24 @@ class BleDetectionHandler @Inject constructor(
             )
         }
 
-        // Check for a Tile service (any of Tile's three member UUIDs, TILE_SERVICE_UUIDS)
-        if (context.serviceUuids.any { it in TILE_SERVICE_UUIDS }) {
+        // Check for a Tile service (any of Tile's three member UUIDs, TILE_SERVICE_UUIDS),
+        // listed or as service data: TagFacts takes both, and an advert with only the latter
+        // was not reported here
+        if (context.serviceUuids.any { it in TILE_SERVICE_UUIDS } ||
+            context.serviceData16.keys.any { it in TILE_SERVICE_UUIDS_16 }
+        ) {
+            // A standard tracker frame in the same advert: its owner state goes onto the row, as
+            // for a Tile known by its company ID (checkConsumerTrackers)
+            val standard = StandardFrameEvidence.of(context)
             return createTrackerDetection(
                 context = context,
                 deviceType = DeviceType.TILE_TRACKER,
                 detectionMethod = DetectionMethod.TILE_DETECTED,
                 manufacturer = "Tile",
                 description = "Tile Bluetooth tracker detected",
-                threatScore = 55
+                threatScore = 55 + separatedBonus(standard.ownerState),
+                ownerState = standard.ownerState,
+                extraPatterns = standard.patterns
             )
         }
 

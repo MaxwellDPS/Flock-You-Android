@@ -326,9 +326,17 @@ internal fun BleDetectionHandler.checkAdvertisingRateSpike(
     return BleDetectionResult(detection)
 }
 
+/** Silence that ends one advertising burst; longer than the 30 s per-address rate limit. */
+internal const val AXON_BURST_GAP_MS = 60_000L
+
 /**
  * History of one device's activations: how many in the last 24 hours, whether one happened at
  * this place before, and the score of a confirmed activation.
+ *
+ * An unit that keeps bursting is recorded about every 30 s. Recordings less than
+ * [AXON_BURST_GAP_MS] apart are one activation. Each used to count, so one siren run of three
+ * minutes read "7 activations in past 24h" and was lowered from CRITICAL to HIGH as "equipment
+ * testing", and after five minutes as "recurring at a previously seen location".
  */
 internal fun BleDetectionHandler.analyzeAxonActivations(
     context: BleDetectionContext,
@@ -337,12 +345,16 @@ internal fun BleDetectionHandler.analyzeAxonActivations(
 ): AxonActivationAnalysis {
     // Count previous activations today
     val oneDayAgo = now - (24 * 60 * 60 * 1000L)
-    val previousActivationsToday = activations.count { it.timestamp < now - 5000 && it.timestamp > oneDayAgo }
+    val times = (activations.map { it.timestamp }.filter { it > oneDayAgo } + now).sorted()
+    val burstStarts = times.filterIndexed { i, t -> i == 0 || t - times[i - 1] >= AXON_BURST_GAP_MS }
+    val previousActivationsToday = burstStarts.size - 1
+    val currentBurstStart = burstStarts.last()
 
     // Check if this is a recurring location
     val isRecurringLocation = if (context.latitude != null && context.longitude != null) {
         activations.any { activation ->
             activation.latitude != null && activation.longitude != null &&
+                    activation.timestamp < currentBurstStart && // An earlier burst, not this one
                     activation.timestamp < now - (5 * 60 * 1000) && // At least 5 minutes ago
                     calculateDistance(
                         context.latitude, context.longitude,

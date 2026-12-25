@@ -391,4 +391,77 @@ class BleHandlerPipelineTest {
         assertEquals(ThreatLevel.MEDIUM, alone.threatLevel)
         assertNull(alone.manufacturer)
     }
+
+    @Test
+    fun `a burst right after the unit was listed is not lost to the rate limit`() {
+        val mac = "D8:00:00:00:03:01"
+        val listed = handler.handleDetection(advert(mac, name = "Axon Body 3"))!!.detection
+        assertEquals(DetectionMethod.BLE_DEVICE_NAME, listed.detectionMethod)
+        now += 5_000L
+        val burst = handler.handleDetection(advert(mac, name = "Axon Body 3", rate = 40f))?.detection
+        assertEquals(DetectionMethod.AXON_SIGNAL_ACTIVATION, burst?.detectionMethod)
+        // The same burst again within the period stays rate limited
+        now += 1_000L
+        assertNull(handler.handleDetection(advert(mac, name = "Axon Body 3", rate = 40f)))
+        // An ordinary device's fast adverts are still rate limited
+        handler.handleDetection(advert("D8:00:00:00:03:02", uuids = listOf(tileUuid)))
+        now += 1_000L
+        assertNull(handler.handleDetection(advert("D8:00:00:00:03:02", uuids = listOf(tileUuid), rate = 40f)))
+    }
+
+    @Test
+    fun `one long burst is one activation`() {
+        val mac = "00:25:DF:00:00:03"
+        var last = handler.handleDetection(advert(mac, manufacturerData = nordic, rate = 25f))!!.detection
+        repeat(14) {
+            now += 30_000L
+            last = handler.handleDetection(advert(mac, manufacturerData = nordic, rate = 25f))!!.detection
+        }
+        assertEquals(ThreatLevel.CRITICAL, last.threatLevel)
+        assertFalse(last.matchedPatterns!!.contains("activations in past 24h"))
+        assertFalse(last.matchedPatterns!!.contains("RECURRING"))
+        // A second burst at the same place later is the second activation, and recurring
+        now += 10 * min
+        val later = handler.handleDetection(advert(mac, manufacturerData = nordic, rate = 25f))!!.detection
+        assertTrue(later.matchedPatterns!!.contains("2 activations in past 24h"))
+        assertTrue(later.matchedPatterns!!.contains("RECURRING"))
+    }
+
+    @Test
+    fun `a clock set back does not silence known addresses`() {
+        val mac = "D8:00:00:00:03:03"
+        assertNotNull(handler.handleDetection(advert(mac, uuids = listOf(tileUuid))))
+        now -= 60 * min
+        assertNotNull(handler.handleDetection(advert(mac, uuids = listOf(tileUuid))))
+    }
+
+    @Test
+    fun `an AirTag whose random address falls into an address block is still an AirTag`() {
+        // D8:1F:65 is a body camera block, D4:11:D6 a gunshot detector one
+        for (mac in listOf("D8:1F:65:00:00:01", "D4:11:D6:00:00:01")) {
+            val frame = mapOf(DetectionConstants.Ble.MANUFACTURER_ID_APPLE to "121910" + "5A".repeat(24))
+            val row = handler.handleDetection(advert(mac, manufacturerData = frame))!!.detection
+            assertEquals(mac, DeviceType.AIRTAG, row.deviceType)
+            assertNotNull(mac, handler.trackerLedger.summary(mac))
+        }
+        // Without a tracker frame the block still counts
+        assertEquals(DeviceType.BODY_CAMERA,
+            handler.handleDetection(advert("D8:1F:65:00:00:02"))!!.detection.deviceType)
+    }
+
+    @Test
+    fun `a spam row carries nothing of the advert that happened to trigger it`() {
+        val uuid = UUID.fromString("12345678-1234-1234-1234-123456789abc")
+        val trigger = advert("D8:00:00:00:03:04").copy(
+            serviceData128 = mapOf(uuid to "42574344"), isConnectable = true, advertiseFlags = 6
+        )
+        val analysis = BleSpamAnalysis(true, "Apple/iOS Popup", 50, 20, 5f, listOf("x"), 75)
+        val raw = handler.createBleSpamDetection(
+            trigger, BleSpamType.APPLE_POPUP, analysis,
+            BleSpamAttribution.Attribution(null, null, -60, 20)
+        ).detection.rawData!!
+        assertFalse(raw.contains(uuid.toString()))
+        assertFalse(raw.contains(TagAdvert.RAW_FLAGS))
+        assertFalse(raw.contains(TagAdvert.RAW_CONNECTABLE))
+    }
 }
