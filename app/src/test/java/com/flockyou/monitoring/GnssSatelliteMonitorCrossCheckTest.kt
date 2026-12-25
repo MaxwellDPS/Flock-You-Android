@@ -277,11 +277,25 @@ class GnssSatelliteMonitorCrossCheckTest {
         outdoorSky(frame, l1Hz) + outdoorSky(frame, l5Hz).map { it.copy(cn0DbHz = it.cn0DbHz - 4f) }
 
     @Test
-    fun `second frequency disappearing while L1 stays strong is a LOW finding`() {
+    fun `second frequency disappearing alone is evidence but not a stored finding`() {
         repeat(40) { step(dualBandSky(frameNo)) }
         assertTrue(reports(GnssAnomalyType.DUAL_BAND_MISMATCH).isEmpty())
 
         repeat(20) { step(outdoorSky(frameNo, l1Hz)) }
+
+        assertTrue(monitor.anomalies.value.isEmpty())
+        assertEquals("SECOND_BAND_MISSING", monitor.gnssStatus.value!!.detectorState!!.dualBand["Verdict"])
+    }
+
+    @Test
+    fun `second frequency disappearing with a Doppler common mode is a LOW finding`() {
+        var t = 0
+        fun both(sky: List<SatelliteInfo>) {
+            step(sky)
+            monitor.processRawEpoch(commonModeEpoch(t++))
+        }
+        repeat(40) { both(dualBandSky(frameNo)) }
+        repeat(20) { both(outdoorSky(frameNo, l1Hz)) }
 
         val findings = reports(GnssAnomalyType.DUAL_BAND_MISMATCH)
         assertEquals(1, findings.size)
@@ -302,11 +316,21 @@ class GnssSatelliteMonitorCrossCheckTest {
     // ---------- barometer ----------
 
     @Test
-    fun `GNSS altitude stepping under a flat barometer is a LOW finding`() {
+    fun `GNSS altitude stepping under a flat barometer is stored only with a second check`() {
         repeat(100) { t ->
             step()
             monitor.processPressure(now, 1000.0)
             monitor.processAltitude(now, if (t < 60) 100.0 else 190.0, 5f, 1f)
+        }
+        assertTrue(monitor.anomalies.value.isEmpty())
+        assertEquals("MISMATCH", monitor.gnssStatus.value!!.detectorState!!.barometer["Verdict"])
+
+        monitor.clearHistory()
+        repeat(100) { t ->
+            step()
+            monitor.processPressure(now, 1000.0)
+            monitor.processAltitude(now, if (t < 60) 100.0 else 190.0, 5f, 1f)
+            monitor.processRawEpoch(commonModeEpoch(t))
         }
 
         val findings = reports(GnssAnomalyType.ALTITUDE_MISMATCH)

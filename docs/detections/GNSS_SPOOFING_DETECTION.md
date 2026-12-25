@@ -127,9 +127,9 @@ The monitor reports these anomalies. Jamming-type anomalies (`JAMMING_DETECTED`,
 | `CONSTELLATION_DROPOUT` | Constellation Cross-Check | One constellation disappears while another carries on (see 2.4) | MEDIUM; HIGH if receiver gain fell |
 | `POSITION_JUMP` | Position Jump | Teleport, impossible speed step, or moving while the accelerometer says still (see 2.9) | HIGH (teleport) or MEDIUM |
 | `POSITION_MISMATCH` | Network Position Cross-Check | GNSS keeps disagreeing with the network-derived position (see 2.10) | HIGH if they agreed within the last 10 minutes at this place, else MEDIUM |
-| `MEASUREMENT_INCONSISTENCY` | Raw Measurement Consistency | Doppler common mode or code/carrier mismatch (see 2.11) | LOW; MEDIUM when both |
-| `DUAL_BAND_MISMATCH` | Dual-Frequency Check | Second band missing or band gap shift (see 2.12) | LOW |
-| `ALTITUDE_MISMATCH` | Barometer Altitude Check | GNSS altitude moved and the barometer did not (see 2.13) | LOW |
+| `MEASUREMENT_INCONSISTENCY` | Raw Measurement Consistency | Doppler common mode or code/carrier mismatch (see 2.11) | LOW with another cross-check agreeing; MEDIUM when both; not reported alone |
+| `DUAL_BAND_MISMATCH` | Dual-Frequency Check | Second band missing or band gap shift (see 2.12) | LOW, only with another cross-check agreeing |
+| `ALTITUDE_MISMATCH` | Barometer Altitude Check | GNSS altitude moved and the barometer did not (see 2.13) | LOW, only with another cross-check agreeing |
 | `MULTIPATH_SEVERE` | Multipath (off by default) | See 2.7 | LOW or MEDIUM |
 
 The cross-check anomalies (position mismatch, measurement inconsistency, dual band, altitude) are only reported on their own when no spoofing report goes out in the same frame; otherwise they appear as indicators in the spoofing report.
@@ -306,7 +306,7 @@ True jamming prevents satellite acquisition entirely.
 |----------|-----------|------------------|
 | Receiver gain (AGC) fell >= 5 dB below its baseline in some band (`AGC_JAMMING_DROP_DB`) | `JAMMING_DETECTED` CRITICAL | `JAMMING_DETECTED` HIGH |
 | AGC fell >= 5 dB and C/N0 fell >= 5 dB (`AGC_CORROBORATED_MIN_DROP_DB`) but less than the collapse threshold | - | `JAMMING_DETECTED` MEDIUM (the two agree that in-band power rose) |
-| Responsive AGC fell < 2 dB or rose (`AGC_COUNTER_MAX_DROP_DB`): obstruction | `SUDDEN_SIGNAL_LOSS` LOW | `SUDDEN_SIGNAL_LOSS` LOW |
+| Responsive AGC fell < 2 dB or rose (`AGC_COUNTER_MAX_DROP_DB`): obstruction | `SUDDEN_SIGNAL_LOSS` LOW; device moving: timeline event only | same |
 | Device stationary at onset, loss lasted >= 20 s (`STATIONARY_CONFIRM_MS`) | `JAMMING_DETECTED` HIGH | `JAMMING_DETECTED` MEDIUM (no duration needed) |
 | Device stationary at onset, shorter | `JAMMING_DETECTED` MEDIUM | (as above) |
 | None of the above | `SUDDEN_SIGNAL_LOSS` MEDIUM, worded as possibly environmental | `SUDDEN_SIGNAL_LOSS` LOW |
@@ -491,10 +491,10 @@ Sustained disagreement is reported as `POSITION_MISMATCH`: HIGH when the two pos
 
 `GnssRawConsistency` runs two checks on raw GNSS measurements (chipset dependent):
 
-- **Code against carrier**: over a 10 s window the change of the code-derived pseudorange must equal the integrated carrier pseudorange rate. A residual of at least 3 m/s and 5 sigma on at least 3 of at least 4 satellites is a mismatch (+20). A coherent simulator does not break this, so a clean result says nothing.
+- **Code against carrier**: over a 10 s window the change of the code-derived pseudorange must equal the integrated carrier pseudorange rate. A residual of at least 3 m/s and 5 sigma on at least 3 of at least 4 satellites is a mismatch (+20). An offset common to every satellite is the receiver's own oscillator and does not count: at least 3 satellites and a third of them must differ from the median of all. A coherent simulator does not break this, so a clean result says nothing.
 - **Doppler common mode**: the second difference of each satellite's pseudorange rate is fitted to a motion part (direction-dependent) and a part common to all satellites. Signals from one transmitter share one direction, so motion lands in the common part. Reported when, over 30 s with at least 15 epochs and 6 satellites, the median common term is at least 0.5 m/s² and the motion part at most half of it (+25). It only sees a single transmitter while the phone or the transmitter is moving.
 
-Reported alone as `MEASUREMENT_INCONSISTENCY`, LOW (MEDIUM when both fire).
+Reported as `MEASUREMENT_INCONSISTENCY`: MEDIUM when both fire, LOW when another cross-check agrees with one of them. One alone only adds to the spoofing score.
 
 ### 2.12 Dual-Frequency Check
 
@@ -503,11 +503,11 @@ Reported alone as `MEASUREMENT_INCONSISTENCY`, LOW (MEDIUM when both fire).
 - **SECOND_BAND_MISSING** (+20): at least 4 satellites known to transmit a second band are strong on L1 (>= 35 dB-Hz) and none is tracked on L5/E5a or another lower band. Galileo and QZSS satellites count once the receiver is known to track that constellation's lower band; GPS and BeiDou satellites only once seen on both bands this session.
 - **BAND_GAP_SHIFT** (+10): the median L1 minus second-band C/N0 over at least 3 dual-band satellites has risen 10 dB above this session's baseline (formed over 30 frames).
 
-Reported alone as `DUAL_BAND_MISMATCH`, LOW: receivers switch the second band off to save power, and a hand can shade one antenna.
+Reported as `DUAL_BAND_MISMATCH`, LOW, only when another cross-check agrees; alone it only adds to the spoofing score: receivers switch the second band off to save power, and a hand can shade one antenna.
 
 ### 2.13 Barometric Altitude Check
 
-`GnssBaroAltitudeCheck` compares the change of GNSS altitude with the change of barometric altitude (`GnssPressureSensor` in `GnssAuxSources.kt`) between now (last 10 s) and 30-90 s ago. A mismatch needs the difference to exceed 2 sigma of both vertical accuracies plus 30 m, and the GNSS change to exceed the barometric one by 30 m: only "GNSS moved, the barometer did not" is reported. Skipped above 60 m/s (pressurised cabins). Adds +15; reported alone as `ALTITUDE_MISMATCH`, LOW.
+`GnssBaroAltitudeCheck` compares the change of GNSS altitude with the change of barometric altitude (`GnssPressureSensor` in `GnssAuxSources.kt`) between now (last 10 s) and 30-90 s ago. A mismatch needs the difference to exceed 2 sigma of both vertical accuracies plus 30 m, and the GNSS change to exceed the barometric one by 30 m: only "GNSS moved, the barometer did not" is reported. Skipped above 60 m/s (pressurised cabins). Adds +15; reported as `ALTITUDE_MISMATCH`, LOW, only when another cross-check agrees.
 
 ### Signal Analysis State Machine
 
@@ -990,7 +990,7 @@ flowchart TB
 
 1. **Check the grading evidence in the details:**
    - Receiver gain fell = interference (CRITICAL/HIGH)
-   - Receiver gain did not fall = obstruction (reported as signal loss, LOW); no gain data and no stillness = signal loss, MEDIUM
+   - Receiver gain did not fall = obstruction (signal loss, LOW; on a moving device only an event in the timeline); no gain data and no stillness = signal loss, MEDIUM
    - Gain not available = the app cannot tell blocking from jamming by gain
 
 2. **Confirm environment is suitable for GNSS:**
