@@ -202,6 +202,18 @@ class DetectionPipelineFixesTest {
         coVerify { dao.markInactiveById("d1") }
     }
 
+    @Test
+    fun `db - mark reviewed on an alert stores a verdict, dismissing a Flipper alert does not`() = runTest {
+        val dao = mockk<DetectionDao>(relaxed = true)
+        val repo = DetectionRepository(dao, noThrottle())
+        repo.markReviewed("d1")
+        coVerify { dao.markReviewedById("d1", any(), any()) }
+        repo.dismiss("d2")
+        coVerify { dao.markInactiveById("d2") }
+        coVerify(exactly = 0) { dao.markReviewedById("d2", any(), any()) }
+        coVerify(exactly = 0) { dao.updateConfirmedThreat(any(), any()) }
+    }
+
     // ---------------- Analysis text ----------------
 
     @Test

@@ -356,11 +356,19 @@ class DetectionAlertActionReceiver : BroadcastReceiver() {
                     isActive = false
                 )
             )
-            ephemeral != null -> ephemeralRepository.updateDetection(ephemeral.copy(isActive = false))
+            ephemeral != null -> ephemeralRepository.updateDetection(
+                // Same fields DetectionRepository.markReviewed writes
+                ephemeral.copy(
+                    fpCategory = "USER_REVIEWED",
+                    fpReason = DetectionRepository.REVIEWED_REASON,
+                    analyzedAt = System.currentTimeMillis(),
+                    isActive = false
+                )
+            )
             !ScanningServiceState.isDatabaseAvailable.value ->
                 Log.w(TAG, "Database unavailable; alert action dropped")
             falsePositive -> detectionRepository.markAsFalsePositive(detectionId)
-            else -> detectionRepository.markAsReviewed(detectionId)
+            else -> detectionRepository.markReviewed(detectionId)
         }
     }
 

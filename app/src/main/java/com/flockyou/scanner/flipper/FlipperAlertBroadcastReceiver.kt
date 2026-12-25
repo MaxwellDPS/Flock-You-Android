@@ -82,7 +82,7 @@ class FlipperAlertBroadcastReceiver : BroadcastReceiver() {
         if (ephemeral != null) {
             ephemeralRepository.updateDetection(ephemeral.copy(isActive = false))
         } else {
-            detectionRepository.markAsReviewed(detectionId)
+            detectionRepository.dismiss(detectionId)
         }
         Log.i(TAG, "Detection dismissed: $detectionId")
     }
