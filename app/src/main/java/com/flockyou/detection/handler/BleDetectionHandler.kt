@@ -183,6 +183,8 @@ class BleDetectionHandler @Inject constructor(
             UUID.fromString("0000FD84-0000-1000-8000-00805F9B34FB")
         )
 
+        internal val TILE_SERVICE_UUIDS_16: Set<Int> = TILE_SERVICE_UUIDS.mapNotNullTo(HashSet()) { shortUuid16OrNull(it) }
+
         /** Samsung SmartTag service UUID */
         val UUID_SAMSUNG_SMARTTAG: UUID = UUID.fromString("0000FD5A-0000-1000-8000-00805F9B34FB")
 
@@ -632,15 +634,24 @@ class BleDetectionHandler @Inject constructor(
             )
         }
 
-        // Check for a Tile service (any of Tile's three member UUIDs, TILE_SERVICE_UUIDS)
-        if (context.serviceUuids.any { it in TILE_SERVICE_UUIDS }) {
+        // Check for a Tile service (any of Tile's three member UUIDs, TILE_SERVICE_UUIDS),
+        // listed or as service data: TagFacts takes both, and an advert with only the latter
+        // was not reported here
+        if (context.serviceUuids.any { it in TILE_SERVICE_UUIDS } ||
+            context.serviceData16.keys.any { it in TILE_SERVICE_UUIDS_16 }
+        ) {
+            // A standard tracker frame in the same advert: its owner state goes onto the row, as
+            // for a Tile known by its company ID (checkConsumerTrackers)
+            val standard = StandardFrameEvidence.of(context)
             return createTrackerDetection(
                 context = context,
                 deviceType = DeviceType.TILE_TRACKER,
                 detectionMethod = DetectionMethod.TILE_DETECTED,
                 manufacturer = "Tile",
                 description = "Tile Bluetooth tracker detected",
-                threatScore = 55
+                threatScore = 55 + separatedBonus(standard.ownerState),
+                ownerState = standard.ownerState,
+                extraPatterns = standard.patterns
             )
         }
 

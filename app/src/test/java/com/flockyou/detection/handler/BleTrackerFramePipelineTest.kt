@@ -367,4 +367,23 @@ class BleTrackerFramePipelineTest {
         }
         assertEquals(1, handler.trackerLedger.summary(chipolo)!!.addresses.size)
     }
+
+    @Test
+    fun `a Tile by service data alone is a Tile`() {
+        val row = handler.handleDetection(advert("D8:00:00:00:12:03", serviceData = mapOf(0xFEED to "0200")))?.detection
+        assertEquals(DeviceType.TILE_TRACKER, row?.deviceType)
+    }
+
+    @Test
+    fun `a separated state is kept for a tag matched by its Tile service or its name`() {
+        val separated = mapOf(0xFCB2 to "0200")
+        val tileUuid = java.util.UUID.fromString("0000FEED-0000-1000-8000-00805F9B34FB")
+        val byService = advert("D8:00:00:00:12:04", serviceData = separated).copy(serviceUuids = listOf(tileUuid))
+        val byName = advert("D8:00:00:00:12:05", serviceData = separated).copy(deviceName = "Pebblebee Clip")
+        val findMy = advert("D8:00:00:00:12:06", apple = "121920$key").copy(deviceName = "Chipolo ONE Spot")
+        for (context in listOf(byService, byName, findMy)) {
+            val row = handler.handleDetection(context)!!.detection
+            assertTrue(row.matchedPatterns!!, row.matchedPatterns!!.contains("Owner state: Separated from its owner"))
+        }
+    }
 }

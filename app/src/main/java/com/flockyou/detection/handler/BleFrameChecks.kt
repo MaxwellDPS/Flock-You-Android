@@ -72,10 +72,7 @@ internal class MakerTagEvidence(
         private fun of(
             context: BleDetectionContext, state: TrackerOwnerState?, shortlyAway: Boolean, own: List<String>
         ): MakerTagEvidence {
-            val standard = StandardFrameEvidence.of(
-                DultFrame.parse(context.serviceData16[DultFrame.SERVICE_UUID_16]),
-                FmdnFrame.parse(context.serviceData16[FmdnFrame.SERVICE_UUID_16])
-            )
+            val standard = StandardFrameEvidence.of(context)
             val merged = mergeOwnerState(state, standard.ownerState)
             val line = when {
                 merged != TrackerOwnerState.UNKNOWN -> null
@@ -96,13 +93,27 @@ internal class MakerTagEvidence(
             return of(context, frame?.ownerState, frame?.shortlyAway == true, emptyList())
         }
 
-        /** Evidence for a tag matched by its name, when the advert also carries that maker's frame. */
+        /**
+         * A Find My frame or a standard tracker frame next to the name of a tag; null when there
+         * is neither. The name match used to hide them: a tag named "Tile" or "Chipolo" whose
+         * frame said "separated from its owner" was stored without that state. An Apple device
+         * (class 0) states no owner.
+         */
+        private fun ofOtherFrames(context: BleDetectionContext): MakerTagEvidence? {
+            val findMy = FindMyFrame.parse(context.manufacturerData[MANUFACTURER_ID_APPLE])
+                ?.takeUnless { it.deviceClass == FindMyFrame.DeviceClass.APPLE_DEVICE }
+            if (findMy == null && StandardFrameEvidence.of(context).patterns.isEmpty()) return null
+            return of(context, findMy?.ownerState, false,
+                listOfNotNull(findMy?.battery?.let { "Battery: ${it.label}" }))
+        }
+
+        /** Evidence for a tag matched by its name, from the tracker frames in the same advert. */
         fun forNamed(context: BleDetectionContext, deviceType: DeviceType): MakerTagEvidence? = when {
             deviceType == DeviceType.SAMSUNG_SMARTTAG &&
                 SmartTagFrame.SERVICE_UUID_16 in context.serviceData16 -> smartTag(context)
             deviceType == DeviceType.GENERIC_BLE_TRACKER &&
                 ChipoloFrame.SERVICE_UUID_16 in context.serviceData16 -> chipolo(context)
-            else -> null
+            else -> ofOtherFrames(context)
         }
     }
 }
@@ -247,6 +258,11 @@ internal fun BleDetectionHandler.checkStandardTrackerFrames(context: BleDetectio
  */
 internal class StandardFrameEvidence(val ownerState: TrackerOwnerState, val patterns: List<String>) {
     companion object {
+        fun of(context: BleDetectionContext): StandardFrameEvidence = of(
+            DultFrame.parse(context.serviceData16[DultFrame.SERVICE_UUID_16]),
+            FmdnFrame.parse(context.serviceData16[FmdnFrame.SERVICE_UUID_16])
+        )
+
         fun of(dult: DultFrame?, fmdn: FmdnFrame?): StandardFrameEvidence = StandardFrameEvidence(
             ownerState = mergeOwnerState(dult?.ownerState, fmdn?.ownerState),
             patterns = listOfNotNull(
