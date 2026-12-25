@@ -253,7 +253,7 @@ internal fun BleDetectionHandler.createTrackerDetection(
     // that repeated them are gone (the method TRACKER_FOLLOWING says "following").
     val patterns = mutableListOf(description)
     patterns.addAll(extraPatterns)
-    patterns.addAll(analysis.suspicionReasons.map { line ->
+    val reasons = analysis.suspicionReasons.map { line ->
         when {
             unassessedHeld && line.startsWith(PRESENT_FOR_PREFIX) -> line + TrackerRows.UNASSESSED_NOTE
             onlineAppleHeld && line.startsWith(PRESENT_FOR_PREFIX) -> line + TrackerRows.ONLINE_APPLE_DEVICE_NOTE
@@ -261,7 +261,8 @@ internal fun BleDetectionHandler.createTrackerDetection(
             nearOwnerHeld && line.startsWith(OWNER_STATE_PREFIX) -> line + TrackerRows.NEAR_OWNER_NOTE
             else -> line
         }
-    })
+    }
+    patterns.addAll(reasons)
 
     // Row identity: one row per device across address rotations (TrackerDeviceKey), and
     // whether this sighting is stored yet (TrackerRows). Null while the trackers history is off.
@@ -289,7 +290,12 @@ internal fun BleDetectionHandler.createTrackerDetection(
         deviceKey = identity?.deviceKey
     )
 
-    return BleDetectionResult(detection, held = held)
+    val readings = bleReadings(
+        context, detection, tracker = analysis,
+        sightingCount = trackerLedger.summary(context.macAddress)?.sightings?.size ?: 0,
+        reasons = reasons
+    )
+    return BleDetectionResult(detection, held = held, readings = readings)
 }
 
 /** Start of the owner line of [analyzeTracker]. */

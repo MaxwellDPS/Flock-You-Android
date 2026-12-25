@@ -246,7 +246,10 @@ internal suspend fun ScanningService.processBleScanResult(result: ScanResult) {
     val handlerResult = processBleWithHandler(result, advertisingRate)
     if (handlerResult != null) {
         // Handler found a detection - process it
-        handleDetection(handlerResult.detection)
+        handleDetection(
+            handlerResult.detection,
+            handlerResult.readings?.let { com.flockyou.ai.EnrichedDetectorData.Ble(it) }
+        )
         return
     }
 

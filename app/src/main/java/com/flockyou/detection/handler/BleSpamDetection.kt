@@ -560,7 +560,7 @@ internal fun BleDetectionHandler.createBleSpamDetection(
         rawData = formatRawBleData(context)
     )
 
-    return BleDetectionResult(detection)
+    return BleDetectionResult(detection, readings = bleReadings(context, detection, spam = analysis))
 }
 
 /**

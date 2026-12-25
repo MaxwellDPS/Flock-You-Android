@@ -92,12 +92,15 @@ internal suspend fun ScanningService.storedDetectionCount(): Int {
 }
 
 /**
+ * @param readings the detector's readings for this sighting, kept under the id of the row it is
+ *   stored in (DetectorReadingsHooks.kt)
  * @param onStored called with the row as actually stored (its id may be an existing row's,
  *   not [detection]'s) and the outcome, for every sighting that was not throttled; used to key
  *   per-row data such as enrichment by the stored row
  */
 internal suspend fun ScanningService.handleDetection(
     detection: Detection,
+    readings: com.flockyou.ai.EnrichedDetectorData? = null,
     onStored: (suspend (stored: Detection, outcome: UpsertResult.Outcome) -> Unit)? = null
 ) {
     // Pattern toggles and built-in rule categories (DetectionSettingsGate)
@@ -151,6 +154,10 @@ internal suspend fun ScanningService.handleDetection(
         // tracker now following the user). `stored` keeps the existing row's id on escalation.
         val stored = upsert.detection
         if (onStored != null && upsert.outcome != UpsertResult.Outcome.THROTTLED) onStored(stored, upsert.outcome)
+        // Before the analysis below is queued: it runs in the other process and reads them there
+        if (upsert.outcome != UpsertResult.Outcome.THROTTLED) {
+            keepReadings(detectionWithFp.id, stored, upsert.outcome, readings)
+        }
         // Replayed captures (and any other test-mode data) are stored and shown like real
         // detections but must not alert, trigger automations or feed the following/correlation
         // history, which would mix recorded devices into the live picture.
@@ -265,14 +272,14 @@ internal suspend fun ScanningService.handleDetection(
         Log.e(TAG, "SQLite error handling detection: ${e.message}", e)
         handleDatabaseError(e)
         // Do not lose this detection: retry once against the in-memory store
-        if (!storeInMemory) handleDetection(detection, onStored)
+        if (!storeInMemory) handleDetection(detection, readings, onStored)
     } catch (e: Exception) {
         // Check for wrapped database errors
         if (isDatabaseError(e)) {
             Log.e(TAG, "Database error handling detection: ${e.message}", e)
             handleDatabaseError(e)
             // Do not lose this detection: retry once against the in-memory store
-            if (!storeInMemory) handleDetection(detection, onStored)
+            if (!storeInMemory) handleDetection(detection, readings, onStored)
         } else {
             Log.e(TAG, "Error handling detection: ${e.message}", e)
             logError("Detection", 1001, "Failed to save detection: ${e.message}")
@@ -349,6 +356,8 @@ internal suspend fun ScanningService.insertDetectionWithAnalysis(detection: Dete
 
     try {
         repository.insertDetection(privacyAware)
+        // Before the analysis below is queued: it runs in the other process and reads them there
+        persistReadings(privacyAware.id)
     } catch (e: kotlinx.coroutines.CancellationException) {
         throw e
     } catch (e: Exception) {

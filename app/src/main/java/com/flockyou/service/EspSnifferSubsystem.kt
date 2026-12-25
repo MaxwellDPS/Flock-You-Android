@@ -250,7 +250,8 @@ private suspend fun ScanningService.processEspBleAdvert(advert: EspBleAdvert, ra
                 matchedPatterns = MatchedPatterns.merge(
                     result.detection.matchedPatterns, MatchedPatterns.toJson(listOf(ESP_BLE_PATTERN))
                 )
-            )
+            ),
+            result.readings?.let { com.flockyou.ai.EnrichedDetectorData.Ble(it) }
         )
         return
     }

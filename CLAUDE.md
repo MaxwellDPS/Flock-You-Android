@@ -211,7 +211,8 @@ All paths relative to `app/src/main/java/com/flockyou/`.
 | `data/DetectionSettings.kt` | 1,241 | User-facing detection settings: per-protocol pattern enums, threshold configs, DataStore persistence |
 | `data/QuietTrackerPolicy.kt` | 227 | "Quiet trackers" rule: which tracker rows and pattern cards are quieted (see Key Constraints) |
 | `data/NukeSettings.kt` | 745 | Nuke trigger settings (USB, failed auth, dead man's switch, network isolation, SIM removal, rapid reboot, geofence, duress PIN) |
-| `data/repository/Database.kt` | 1,270 | Room database with SQLCipher encryption, DAOs, migrations (schema version 16) |
+| `data/repository/Database.kt` | 1,270 | Room database with SQLCipher encryption, DAOs, migrations (schema version 19) |
+| `data/repository/DetectorReadings.kt` | ~215 | Stored detector readings (`detector_readings`, schema 19): entity, DAO, `DetectorReadingsStore`, JSON codec, migration. One row per detection, no coordinates; written by the service (`service/DetectorReadingsHooks.kt`; nothing in ephemeral mode, at most once a minute for a re-sighting), read by the detail screen and the analysis worker; deleted with its detection. Readings written with another class layout (fingerprint) are ignored, not half-read |
 | `data/repository/TrackerSighting.kt` | 234 | Stored BLE tracker sightings (`tracker_sightings`, schema 15): entity, DAO, `MIGRATION_14_15`, repository, writer. At most 24 h and 60,000 rows; replayed into `TrackerFollowingLedger` at scan start so following survives a process restart; written by `service/BleTrackerPersistence.kt` |
 | `data/repository/WifiPlaceSighting.kt` | 151 | Stored WiFi place sightings (`wifi_place_sightings`, schema 16): one row per access point and place (the user's position), at most 30,000 rows and 30 days; read by `service/WifiPlaceMemory.kt` for following and van mobility |
 | `data/repository/DroneFlight.kt` | 170 | Recorded drone flights (`drone_flights`, schema 12): entity, DAO and `DroneFlightRepository`; the service writes, the Drones map reads. Drone positions only, never the phone's; deleted with the detection history (`DetectionRepository.deleteAllDetections` / `deleteOldDetections`) |
@@ -895,7 +896,7 @@ Sightings before a cell tower is trusted (`trustedCellThreshold`) are floored at
 5. Contextual insights gathered by `AnalysisHelpers`
 6. Emit LLM result when complete
 
-**Enriched heuristics**: Handlers provide structured data to LLM prompts via `EnrichedDetectorData` (e.g., IMSI catcher score, encryption downgrade chain, C/N0 uniformity analysis, tracker sighting history). Cached with detection ID in `EnrichedDataCache`.
+**Enriched heuristics**: Handlers provide structured data to LLM prompts via `EnrichedDetectorData` (e.g., IMSI catcher score, encryption downgrade chain, C/N0 uniformity analysis, tracker sighting history). Cached with detection ID in `EnrichedDataCache` (per process) and stored in the encrypted `detector_readings` table, because they are measured in `:scanning` and used in the UI process. Pass them as `readings` to `handleDetection(...)`, or put them in the cache before `insertDetectionWithAnalysis(...)`; readers in the UI process use `enrichedDataCache.load(id)`. A new `EnrichedDetectorData` subclass needs an entry in `DetectorReadingsCodec.KINDS`. BLE readings are built in `detection/handler/BleReadings.kt`, RF readings in `service/RfReadings.kt`; both keep the false-positive estimate the detection has without them.
 
 **False positive analysis** (`FalsePositiveAnalyzer`): Multi-layer FP detection using location patterns (home/work/safe areas), time-of-day context, and LLM-enhanced compact prompts. Batch-processed via `BackgroundAnalysisWorker` (periodic, every 45 minutes; default batch 15 detections, 5-25).
 

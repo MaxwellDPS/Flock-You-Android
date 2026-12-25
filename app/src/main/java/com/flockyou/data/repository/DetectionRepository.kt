@@ -24,7 +24,9 @@ class DetectionRepository @Inject constructor(
     /** Places WiFi networks were heard at (following detection): deleted with the history. */
     private val wifiPlaceSightingDao: WifiPlaceSightingDao? = null,
     /** Aircraft heard by the receiver (the history list): deleted with the detections. */
-    private val aircraftSightingDao: AircraftSightingDao? = null
+    private val aircraftSightingDao: AircraftSightingDao? = null,
+    /** Detector readings kept with a detection: deleted with it. */
+    private val detectorReadingsDao: DetectorReadingsDao? = null
 ) {
     companion object {
         private const val TAG = "DetectionRepository"
@@ -134,6 +136,7 @@ class DetectionRepository @Inject constructor(
 
     suspend fun deleteDetection(detection: Detection) {
         detectionDao.deleteDetection(detection)
+        detectorReadingsDao?.deleteOrphans()
     }
     
     suspend fun deleteAllDetections() {
@@ -144,6 +147,7 @@ class DetectionRepository @Inject constructor(
         trackerSightingDao?.deleteAll()
         wifiPlaceSightingDao?.deleteAll()
         aircraftSightingDao?.deleteAll()
+        detectorReadingsDao?.deleteAll()
     }
     
     suspend fun deleteOldDetections(beforeMillis: Long) {
@@ -153,6 +157,7 @@ class DetectionRepository @Inject constructor(
         trackerSightingDao?.deleteOlderThan(beforeMillis)
         wifiPlaceSightingDao?.deleteOlderThan(beforeMillis)
         aircraftSightingDao?.deleteOlderThan(beforeMillis)
+        detectorReadingsDao?.deleteOrphans()
     }
     
     suspend fun markInactive(macAddress: String) {

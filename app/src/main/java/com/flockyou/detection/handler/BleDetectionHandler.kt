@@ -531,7 +531,7 @@ class BleDetectionHandler @Inject constructor(
         // used to silence every address already heard until the clock had caught up with it.
         val lastTime = lastDetectionTime[context.macAddress]
         if (lastTime != null && now - lastTime in 0 until config.rateLimitMs) {
-            return rateLimitedAxonBurst(context, now)
+            return rateLimitedAxonBurst(context, now)?.withReadings(context)
         }
 
         val result = checkAxonSpoofTool(context)             // 1b: replayed Axon trigger
@@ -545,7 +545,7 @@ class BleDetectionHandler @Inject constructor(
         lastDetectionTime[context.macAddress] = now
         // A tracker sighting recorded in the ledger but not stored yet (BleTrackerRows.kt)
         if (result.held) return null
-        return result
+        return result.withReadings(context)
     }
 
     /**

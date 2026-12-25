@@ -222,6 +222,8 @@ class TpmsMonitor @Inject constructor(
     /** Make the enriched data available under the id the detection was stored with. */
     fun attachAnalysis(storedDetectionId: String, analysis: TpmsFollowingAnalysis) {
         enrichedDataCache.put(storedDetectionId, EnrichedDetectorData.TpmsFollowing(analysis))
+        // Unknown counts as ephemeral: nothing is written until the setting has been read
+        if (ephemeral == false) scope.launch { enrichedDataCache.persist(storedDetectionId) }
     }
 
     fun markMine(sensorId: String) {

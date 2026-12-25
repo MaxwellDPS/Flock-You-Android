@@ -92,6 +92,20 @@ class TrackerAndWifiPlaceMigrationTest {
         }
     }
 
+    @Test
+    fun schema18To19AddsDetectorReadingsAndKeepsDetections() {
+        helper.createDatabase(TEST_DATABASE, 18).use { database -> insertDetection(database) }
+        helper.runMigrationsAndValidate(
+            TEST_DATABASE, 19, true, DetectorReadingsMigration.MIGRATION
+        ).use { database ->
+            assertDetectionSurvived(database)
+            database.query("SELECT COUNT(*) FROM detector_readings").use { cursor ->
+                assertTrue(cursor.moveToFirst())
+                assertEquals(0, cursor.getInt(0))
+            }
+        }
+    }
+
     private fun insertDetection(database: SupportSQLiteDatabase) {
         database.execSQL(
             """INSERT INTO detections(

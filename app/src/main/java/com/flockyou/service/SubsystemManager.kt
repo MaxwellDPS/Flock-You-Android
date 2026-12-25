@@ -376,7 +376,7 @@ internal fun ScanningService.startSatelliteMonitoring() {
                 val enriched = satelliteDetectionHandler.buildEnrichedData(anomaly, connectionState)
                 handleDetection(detection) { stored, outcome ->
                     if (outcome != com.flockyou.data.repository.UpsertResult.Outcome.SEEN_AGAIN ||
-                        enrichedDataCache.get(stored.id) == null
+                        enrichedDataCache.load(stored.id) == null
                     ) {
                         enrichedDataCache.putSatellite(
                             detectionId = stored.id,
@@ -595,6 +595,13 @@ internal fun ScanningService.startRfSignalAnalysis() {
                     if (existing == null || existing.threatLevel.severity < det.threatLevel.severity) {
                         sendRfAnomalyBroadcast(anomaly)
                     }
+                    // Kept under the row the anomaly ends up in
+                    if (existing == null || existing.threatLevel.severity < det.threatLevel.severity) {
+                        enrichedDataCache.putRfEnvironment(
+                            existing?.id ?: det.id,
+                            rfReadings(anomaly, det, rfSignalAnalyzer?.latestScanFacts(), rfSignalAnalyzer?.rfStatus?.value)
+                        )
+                    }
                     if (existing == null) {
                         try {
                             insertDetectionWithAnalysis(det)
@@ -773,6 +780,7 @@ internal fun ScanningService.startUltrasonicDetection() {
                             } else {
                                 repository.updateDetection(raised)
                             }
+                            persistReadings(raised.id)
                             if (UltrasonicRecurrencePolicy.alerts(raised.threatLevel)) alertUser(raised)
                             ScanningServiceState.lastDetection.value = raised
                             broadcastLastDetection()
@@ -786,6 +794,7 @@ internal fun ScanningService.startUltrasonicDetection() {
                     } else {
                         // Same carrier heard again: refresh last seen / count / analysis
                         anomaly.analysis?.let { enrichedDataCache.putUltrasonic(existing.id, it) }
+                        persistReadings(existing.id, refresh = true)
                         recordSubsystemResighting(existing, det)
                         // Back after a long silence: tell the user again, at the stored level
                         if (recurrence == UltrasonicRecurrencePolicy.Action.RESIGHT_AND_ALERT &&
@@ -925,6 +934,7 @@ internal fun ScanningService.startGnssMonitoring() {
                             } else {
                                 repository.updateDetection(raised)
                             }
+                            persistReadings(raised.id)
                             if (GnssEpisodeRowPolicy.alerts(raised.threatLevel)) alertUser(raised)
                             ScanningServiceState.lastDetection.value = raised
                             broadcastLastDetection()
@@ -1180,6 +1190,8 @@ internal fun ScanningService.startShannonDiagMonitoring() {
                 )
                 detection?.let { det ->
                     try {
+                        // The modem's own observation is the evidence for this row
+                        enrichedDataCache.put(det.id, com.flockyou.ai.EnrichedDetectorData.Shannon(anomaly))
                         insertDetectionWithAnalysis(det)
 
                         // Alert for CRITICAL/HIGH severity
