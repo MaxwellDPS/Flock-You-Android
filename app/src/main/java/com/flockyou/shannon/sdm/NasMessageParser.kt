@@ -662,7 +662,12 @@ sealed class NasSignalingEvent {
         val authType: AuthType,
         override val isDownlink: Boolean,
         /** Sent with a NAS security header, i.e. after authentication. Always false on GSM. */
-        val securityProtected: Boolean = false
+        val securityProtected: Boolean = false,
+        /**
+         * LTE: whether the tower that asked belongs to a SIM's home network; null when not
+         * known. Set by the monitor ([com.flockyou.shannon.HomeNetworkSource]).
+         */
+        val homeNetwork: Boolean? = null
     ) : NasSignalingEvent()
 
     /**

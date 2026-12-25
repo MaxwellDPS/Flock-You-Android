@@ -82,6 +82,9 @@ class LteRrcParser {
      */
     fun forgetCells() = sysInfoByRadio.clear()
 
+    /** Networks broadcast by the LTE cell this radio last read system information from; empty when unknown. */
+    fun towerPlmns(radioId: Int): Set<String> = sysInfoByRadio[radioId]?.towerPlmns ?: emptySet()
+
     /** [LteRrcSysInfo.flush] of every radio. */
     fun flush(nowMs: Long): List<NasSignalingEvent> = sysInfoByRadio.flatMap { (radio, info) ->
         info.flush(nowMs).onEach { it.radioId = radio }

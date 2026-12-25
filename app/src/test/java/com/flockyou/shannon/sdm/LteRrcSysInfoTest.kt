@@ -203,6 +203,25 @@ class LteRrcSysInfoTest {
         assertEquals(1, bcch("si_sib7_p7").size)
     }
 
+    // ---- networks of the cell
+
+    @Test
+    fun `networks are read from SIB1, an entry without MCC takes the one before it`() {
+        assertTrue(info.towerPlmns.isEmpty())
+        bcch("sib1_shared")
+        assertEquals(setOf("90170", "90101", "00101"), info.towerPlmns)
+        bcch("sib1_home")
+        assertEquals(setOf("00101"), info.towerPlmns)
+        // the same cell identity with another network code, then a list that cannot be read
+        bcch("sib1_home_id_other_plmn")
+        assertEquals(setOf("90170"), info.towerPlmns)
+        bcch("sib1_no_mcc")
+        assertTrue(info.towerPlmns.isEmpty())
+        bcch("sib1_home")
+        info.reset()
+        assertTrue(info.towerPlmns.isEmpty())
+    }
+
     // ---- SIB1 schedule
 
     @Test

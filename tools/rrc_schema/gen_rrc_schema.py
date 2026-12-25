@@ -438,6 +438,8 @@ def named_cases(rng):
         'rc_ho_eea2_scg_eea0': reconf_ext(v1250=scg('eea0'), sec=('intraLTE', {'securityAlgorithmConfig': {'cipheringAlgorithm': 'eea2', 'integrityProtAlgorithm': 'eia2'}, 'keyChangeIndicator': False, 'nextHopChainingCount': 1})),
         'sib1_home': sib1_plmns(0x1111111, ('001', '01')),
         'sib1_shared': sib1_plmns(0x2222222, ('901', '70'), (None, '01'), ('001', '01')),
+        'sib1_home_id_other_plmn': sib1_plmns(0x1111111, ('901', '70')),
+        'sib1_no_mcc': sib1_plmns(0x3333333, (None, '01')),
     }
 
 

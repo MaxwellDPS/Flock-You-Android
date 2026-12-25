@@ -64,6 +64,9 @@ class LteRrcSysInfo(private val decoder: UperDecoder? = UperDecoder.lteRrc) {
         private set
 
     private var cellIdentity: String? = null
+    /** Networks the current cell says it belongs to (SIB1), MCC and MNC digits; empty before a SIB1. */
+    @Volatile var towerPlmns: Set<String> = emptySet()
+        private set
     private var servingPriority: Int? = null
     private val legacyPriority = HashMap<String, Int>()
     /** Highest priority SIB5 gives another LTE frequency; null when it gives none */
@@ -87,6 +90,7 @@ class LteRrcSysInfo(private val decoder: UperDecoder? = UperDecoder.lteRrc) {
 
     private fun newCell(identity: String?) {
         cellIdentity = identity
+        towerPlmns = emptySet()
         servingPriority = null
         legacyPriority.clear()
         otherLtePriority = null
@@ -171,11 +175,27 @@ class LteRrcSysInfo(private val decoder: UperDecoder? = UperDecoder.lteRrc) {
             newCell(identity)
             awaitingSib5 = "sibType5" in scheduledSibs(sib1)
         }
+        // Read every time: a transmitter can copy a cell identity and name another network
+        towerPlmns = plmns(sib1)
         if (sib1.uperPath("schedulingInfoList") !is List<*>) return
         val scheduled = scheduledSibs(sib1)
         if ("sibType3" !in scheduled && firstReport(KEY_NO_SIB3)) {
             events += NasSignalingEvent.NoReselectionInfo(timestamp, System.currentTimeMillis(), isDownlink = true)
         }
+    }
+
+    /**
+     * An entry without an MCC has the MCC of the entry before it (TS 36.331, `PLMN-Identity`).
+     * Empty (not known) when any entry cannot be read: it could be the home network's.
+     */
+    private fun plmns(sib1: Any): Set<String> {
+        fun digits(value: Any?) = (value as? List<*>)?.joinToString("") { it.toString() }
+        var mcc: String? = null
+        return (sib1.uperPath("cellAccessRelatedInfo", "plmn-IdentityList") as? List<*>).orEmpty().map { entry ->
+            mcc = digits(entry.uperPath("plmn-Identity", "mcc")) ?: mcc
+            val mnc = digits(entry.uperPath("plmn-Identity", "mnc"))
+            if (mcc != null && mnc != null) mcc + mnc else return emptySet()
+        }.toSet()
     }
 
     private fun scheduledSibs(sib1: Any): List<Any?> =
