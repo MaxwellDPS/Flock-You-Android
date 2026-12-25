@@ -408,4 +408,22 @@ class BleHandlerPipelineTest {
         now += 1_000L
         assertNull(handler.handleDetection(advert("D8:00:00:00:03:02", uuids = listOf(tileUuid), rate = 40f)))
     }
+
+    @Test
+    fun `one long burst is one activation`() {
+        val mac = "00:25:DF:00:00:03"
+        var last = handler.handleDetection(advert(mac, manufacturerData = nordic, rate = 25f))!!.detection
+        repeat(14) {
+            now += 30_000L
+            last = handler.handleDetection(advert(mac, manufacturerData = nordic, rate = 25f))!!.detection
+        }
+        assertEquals(ThreatLevel.CRITICAL, last.threatLevel)
+        assertFalse(last.matchedPatterns!!.contains("activations in past 24h"))
+        assertFalse(last.matchedPatterns!!.contains("RECURRING"))
+        // A second burst at the same place later is the second activation, and recurring
+        now += 10 * min
+        val later = handler.handleDetection(advert(mac, manufacturerData = nordic, rate = 25f))!!.detection
+        assertTrue(later.matchedPatterns!!.contains("2 activations in past 24h"))
+        assertTrue(later.matchedPatterns!!.contains("RECURRING"))
+    }
 }
