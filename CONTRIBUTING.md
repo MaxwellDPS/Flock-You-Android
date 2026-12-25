@@ -71,7 +71,11 @@ This automatically triggers a release build of the sideload flavor. The version 
 
 ## Setting Up Release Signing
 
-For signed release builds, you need to configure these repository secrets:
+One permanent key signs every sideload and system release. Android installs an update only over a copy signed with the same key, so in-app updates of the sideload build (`docs/SELF_UPDATE.md`) work only between releases signed with it.
+
+> **Back the key up before the first release.** Keep the keystore file and its passwords in at least two safe places outside GitHub: secrets cannot be read back. If the key is lost, nobody can ever be updated again; every user would have to uninstall, which erases their data. If it leaks, someone else can sign updates that Android accepts. Never commit it.
+
+Configure these repository secrets:
 
 ### Required Secrets
 
@@ -87,7 +91,7 @@ For signed release builds, you need to configure these repository secrets:
 ```bash
 # Generate a new keystore
 keytool -genkey -v -keystore release-keystore.jks \
-  -keyalg RSA -keysize 2048 -validity 10000 \
+  -keyalg RSA -keysize 4096 -validity 10000 \
   -alias flockyou
 
 # Convert to base64 for GitHub secrets

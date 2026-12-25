@@ -178,6 +178,19 @@ jobs:
         run: |
           mv app/build/outputs/apk/sideload/release/app-sideload-release.apk \
             "app/build/outputs/apk/sideload/release/FlockYou-${TAG}.apk"
+
+      # What installed sideload apps read to update themselves (docs/SELF_UPDATE.md), as in
+      # android-ci.yml. Says whether the permanent key was used; the app ignores a one-off release.
+      - name: 📝 Write the update file
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+          SIGNING_MODE: ${{ steps.signing.outputs.mode }}
+          CERT_SHA256: ${{ steps.sign.outputs.cert_sha256 }}
+        run: |
+          scripts/ci-update-feed.sh \
+            "app/build/outputs/apk/sideload/release/FlockYou-${TAG}.apk" \
+            "$SIGNING_MODE" "$CERT_SHA256" "$TAG" \
+            app/build/outputs/apk/sideload/release/update-sideload.json
       
       - name: 🚀 Create Release
         uses: softprops/action-gh-release@de2c0eb89ae2a093876385947365aca7b0e5f844 # v1
@@ -189,6 +202,7 @@ jobs:
           generate_release_notes: true
           files: |
             app/build/outputs/apk/sideload/release/*.apk
+            app/build/outputs/apk/sideload/release/update-sideload.json
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       

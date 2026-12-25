@@ -62,7 +62,7 @@ Per-protocol details: [docs/detections](docs/detections/README.md).
 
 ## Privacy and security
 
-- **On-device only**: no cloud, no telemetry, no analytics. Detection works offline. The only network requests are downloads you trigger: IEEE OUI list updates (off by default; a list is bundled), OpenStreetMap tiles when the map is open, the AI model, and a Tor check when Tor routing is on. Downloads can go through Tor (Orbot).
+- **On-device only**: no cloud, no telemetry, no analytics. Detection works offline. The only network requests are downloads you trigger: IEEE OUI list updates (off by default; a list is bundled), OpenStreetMap tiles when the map is open, the AI model, a Tor check when Tor routing is on, and app updates in sideload and OEM builds (when you press "Check for updates", or daily if you turn on automatic updates, which are off by default). For an update, GitHub sees your IP address, the time and which files you fetch; an OEM build asks the ChaOS server, which also sees the phone model. Downloads can go through Tor (Orbot).
 - **Encrypted storage**: SQLCipher (AES-256) database; its key is wrapped by an AES-256-GCM key in the Android Keystore.
 - **Retention**: 4 hours, 1, 3 (default), 7 or 30 days.
 - **Ephemeral mode**: detections, cell/network history and other observations stay in RAM and are never written to storage.
@@ -90,7 +90,9 @@ Several of these are newer than the core app; each release's notes list what has
 
 Requires Android 8.0+. Location permission is needed for BLE/WiFi scanning; microphone only for ultrasonic detection.
 
-**From a release:** download `FlockYou-sideload-v<version>.apk` from [Releases](https://github.com/MaxwellDPS/Flock-You-Android/releases) and install it. The `system` and `oem` APKs are for ROM builders. If a release was signed with a one-off key (the release notes say so), uninstall the previous version first.
+**From a release:** download `FlockYou-sideload-v<version>.apk` from [Releases](https://github.com/MaxwellDPS/Flock-You-Android/releases) and install it. The `system` and `oem` APKs are for ROM builders. If a release was signed with a one-off key (the release notes say so), uninstall the previous version first; this erases the app's data.
+
+**Updates:** the sideload build can update itself from these releases under Settings > App updates. It offers only releases signed with the permanent release key, and only if your copy has the same key; a copy from a one-off release must be replaced by hand once. See [Self-update](docs/SELF_UPDATE.md).
 
 Verify a download:
 

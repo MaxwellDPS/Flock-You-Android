@@ -160,7 +160,8 @@ android {
         // Pre-unlock (direct boot) capture exists only in the oem flavor; off everywhere else.
         buildConfigField("boolean", "FEATURE_DIRECT_BOOT_SCAN_ENABLED", "false")
 
-        // Self-update exists only in the oem flavor (its manifest has the permissions and receiver).
+        // Self-update: off here and in the system flavor. The sideload and oem flavors switch it on
+        // (their manifests have the permissions and the receiver).
         buildConfigField("boolean", "FEATURE_SELF_UPDATE_ENABLED", "false")
 
         // Manifest placeholders for android:enabled on feature-specific components
@@ -246,6 +247,8 @@ android {
             buildConfigField("boolean", "FEATURE_WIFI_MONITOR_ENABLED", "false")
             buildConfigField("boolean", "FEATURE_ESP32_SNIFFER_ENABLED", "true")
             buildConfigField("boolean", "FEATURE_ADSB_ENABLED", "true")
+            // Updates from the GitHub releases of URL_GITHUB_REPO (docs/SELF_UPDATE.md)
+            buildConfigField("boolean", "FEATURE_SELF_UPDATE_ENABLED", "true")
 
             // Standard manifest - no special OEM configurations
             manifestPlaceholders["appLabel"] = "@string/app_name"
