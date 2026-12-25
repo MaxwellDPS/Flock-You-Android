@@ -114,4 +114,38 @@ class WifiRepeatedReportsTest {
             assertTrue("$type HIGH after MEDIUM", report(type, AnomalyConfidence.HIGH))
         }
     }
+
+    // ==================== Following ====================
+
+    /** The access point was heard along a 40-minute drive (38 km/h) that ends now. */
+    private fun droveWith(bssid: String, name: String) {
+        val now = System.currentTimeMillis()
+        monitor.networkHistory[bssid] = RogueWifiMonitor.NetworkHistory(bssid = bssid, ssid = name, firstSeen = now - 40 * 60_000L)
+        monitor.followingNetworks[bssid] = (0..160).mapTo(mutableListOf()) { i ->
+            val lat = 40.0 + i * 0.0016
+            RogueWifiMonitor.NetworkSighting(now - (160 - i) * 15_000L, lat, -75.0, -60, lat, -75.0)
+        }
+    }
+
+    @Test
+    fun `both bands of a following access point are one report`() {
+        val bands = setOf("C4:55:66:77:88:10", "C4:55:66:77:88:14")
+        bands.forEach { droveWith(it, "Zq7Network") }
+        monitor.checkForFollowingNetworks(bands)
+        assertEquals(1, anomalies(WifiAnomalyType.FOLLOWING_NETWORK).size)
+    }
+
+    @Test
+    fun `other band of the user's own travel router does not follow the user`() {
+        droveWith("C4:55:66:77:88:10", "Zq7Network")
+        droveWith("C4:55:66:77:88:14", "Zq7Network")
+        monitor.joinedBssids.add("C4:55:66:77:88:10")
+        monitor.checkForFollowingNetworks(setOf("C4:55:66:77:88:10", "C4:55:66:77:88:14"))
+        assertTrue(anomalies(WifiAnomalyType.FOLLOWING_NETWORK).isEmpty())
+
+        // A stranger's network is still reported
+        droveWith("A0:11:22:33:44:80", "Zq8Network")
+        monitor.checkForFollowingNetworks(setOf("A0:11:22:33:44:80"))
+        assertEquals(1, anomalies(WifiAnomalyType.FOLLOWING_NETWORK).size)
+    }
 }

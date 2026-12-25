@@ -342,6 +342,9 @@ internal fun RogueWifiMonitor.checkForFollowingNetworks(currentBssids: Set<Strin
         // access points are now also remembered across restarts (hashed, JoinedNetworkStore);
         // same justification, same networks.
         if (isJoinedBssid(bssid)) continue
+        // The other band of the same radio is the same device of the user's: a dual-band car or
+        // travel router was joined on one band and reported on the other.
+        if (isJoinedRadio(networkHistory[bssid]?.ssid.orEmpty(), bssid)) continue
 
         val sightings = followingNetworks[bssid] ?: continue
         // Take a defensive copy of sightings for analysis
@@ -421,6 +424,15 @@ internal fun RogueWifiMonitor.checkForFollowingNetworks(currentBssids: Set<Strin
         }
     }
 }
+
+/**
+ * [bssid] is another BSSID of an access point this phone has joined: derived from a joined
+ * address, or (across restarts, where only hashes are kept) the joined network's name on the
+ * same maker's hardware. Names that unrelated access points share by design do not count.
+ */
+private fun RogueWifiMonitor.isJoinedRadio(ssid: String, bssid: String): Boolean =
+    joinedBssids.any { BssidSiblings.looksLikeSameRadio(it, bssid) && networkHistory[it]?.ssid.orEmpty() == ssid } ||
+        (ssid.isNotEmpty() && !isSharedByDesignSsid(ssid) && joinedVendorBefore(ssid, bssid, Long.MAX_VALUE))
 
 internal fun RogueWifiMonitor.getManufacturerFromOui(oui: String): String {
     return when (oui.uppercase()) {
