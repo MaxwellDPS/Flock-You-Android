@@ -383,7 +383,7 @@ class WifiDetectionHandler @Inject constructor(
         val useEmergency = emergency != null && (emergency.corroborated || tablePattern == null)
         val pattern = (if (useEmergency) emergency!!.toPattern() else tablePattern) ?: return null
         // Names that other devices use too keep their score only on the maker's address (WifiNameOnlyRules)
-        val nameOnly = if (useEmergency) null else WifiNameOnlyRules.verdict(pattern, context.bssid)
+        val nameOnly = if (useEmergency) null else WifiNameOnlyRules.verdict(pattern, context.ssid, context.bssid)
         val score = nameOnly?.threatScore ?: pattern.threatScore
         val manufacturer = if (nameOnly != null) nameOnly.manufacturer else pattern.manufacturer
 

@@ -50,11 +50,11 @@ class WifiDriveAuditRulesTest {
     fun `falcon on a randomized MAC is LOW without a manufacturer, on Flock's OUI it keeps its score`() {
         val pattern = DetectionPatterns.matchSsidPattern("falcon")!!
         assertEquals(DeviceType.FLOCK_SAFETY_CAMERA, pattern.deviceType)
-        val phone = WifiNameOnlyRules.verdict(pattern, randomizedMac)!!
+        val phone = WifiNameOnlyRules.verdict(pattern, "falcon", randomizedMac)!!
         assertEquals(WifiNameOnlyRules.NAME_ONLY_RANDOMIZED_SCORE, phone.threatScore)
         assertNull(phone.manufacturer)
-        val flock = WifiNameOnlyRules.verdict(pattern, "B4:1E:52:00:11:22")!!
-        assertEquals(pattern.threatScore, flock.threatScore)
+        val flock = WifiNameOnlyRules.verdict(pattern, "falcon", "B4:1E:52:00:11:22")!!
+        assertEquals(WifiNameOnlyRules.FLOCK_ADDRESS_SCORE, flock.threatScore)
         assertEquals("Flock Safety", flock.manufacturer)
     }
 
@@ -62,10 +62,10 @@ class WifiDriveAuditRulesTest {
     fun `V300 and APX names on other makers are MEDIUM, on Motorola they keep their score`() {
         for (name in listOf("V300_1a2b", "apxradio")) {
             val pattern = DetectionPatterns.matchSsidPattern(name)!!
-            val other = WifiNameOnlyRules.verdict(pattern, globalMac)!!
+            val other = WifiNameOnlyRules.verdict(pattern, name, globalMac)!!
             assertEquals(name, WifiNameOnlyRules.NAME_ONLY_SCORE, other.threatScore)
             assertNull(other.manufacturer)
-            val moto = WifiNameOnlyRules.verdict(pattern, "00:04:7D:00:11:22")!!
+            val moto = WifiNameOnlyRules.verdict(pattern, name, "00:04:7D:00:11:22")!!
             assertEquals(name, pattern.threatScore, moto.threatScore)
         }
     }
@@ -73,9 +73,9 @@ class WifiDriveAuditRulesTest {
     @Test
     fun `patterns that are not name-only are left alone`() {
         val axon = DetectionPatterns.ssidPatterns.firstOrNull { it.deviceType == DeviceType.BODY_CAMERA && it.pattern.contains("axon", ignoreCase = true) }
-        if (axon != null) assertNull(WifiNameOnlyRules.verdict(axon, globalMac))
+        if (axon != null) assertNull(WifiNameOnlyRules.verdict(axon, "axon", globalMac))
         val watchguard = DetectionPatterns.matchSsidPattern("watchguard_1")!!
-        assertNull(WifiNameOnlyRules.verdict(watchguard, globalMac))
+        assertNull(WifiNameOnlyRules.verdict(watchguard, "watchguard_1", globalMac))
     }
 
     // ==================== Monitor-mode stations ====================
