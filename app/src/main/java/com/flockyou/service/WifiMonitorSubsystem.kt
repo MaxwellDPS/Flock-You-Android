@@ -43,7 +43,8 @@ import kotlinx.coroutines.launch
 
 /** Read by `WifiScanController`: monitor-mode capture has the WiFi radio. */
 internal object WifiMonitorGate {
-    @Volatile var ownsRadio: Boolean = false
+    val handover = MonitorRadioHandover()
+    var ownsRadio: Boolean by handover::ownsRadio
 
     /**
      * Capture stays stopped until this wall-clock time: the daemon serves one client and
@@ -120,6 +121,7 @@ internal fun ScanningService.updateWifiMonitorCapture(
             scanner.state.collect { state ->
                 val capturing = state is WifiMonitorState.Capturing
                 WifiMonitorGate.ownsRadio = capturing
+                WifiMonitorGate.handover.connecting = state is WifiMonitorState.Connecting
                 ScanningServiceState.wifiMonitorStatus.value = when (state) {
                     WifiMonitorState.Idle, WifiMonitorState.Connecting -> SubsystemStatus.Idle
                     is WifiMonitorState.Capturing -> SubsystemStatus.Active
@@ -165,6 +167,7 @@ internal fun ScanningService.stopWifiMonitorCapture(): Unit = synchronized(WifiM
     wifiMonitorScanner = null
     val wasCapturing = WifiMonitorGate.ownsRadio
     WifiMonitorGate.ownsRadio = false
+    WifiMonitorGate.handover.connecting = false
     ScanningServiceState.wifiMonitorStatus.value = SubsystemStatus.Idle
     broadcastServiceFlagsThrottled()
     // The state collector was cancelled above, so the notices are taken down here
