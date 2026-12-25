@@ -31,6 +31,12 @@ object UiTestTags {
     /** The Detections tab's LazyColumn. */
     const val DETECTIONS_LIST = "fy_detections_list"
 
+    /** The list of the Linked patterns screen. */
+    const val LINKED_PATTERNS_LIST = "fy_linked_patterns_list"
+
+    /** The scrolling content of one linked pattern. */
+    const val LINKED_PATTERN_DETAIL = "fy_linked_pattern_detail"
+
     /** The osmdroid map container on the Map tab. */
     const val MAP_VIEW = "fy_map_view"
 

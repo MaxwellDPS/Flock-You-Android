@@ -283,6 +283,10 @@ internal class MainFeatureFlows(
         )
         val correlatedIds = visibleCorrelations.flatMapTo(HashSet()) { threat -> threat.detections.map { it.id } }
         val uncorrelated = items.filter { it.id !in correlatedIds }
+        val quietedMemberIds = effective.quietedMemberIds(visibleCorrelations)
+        // The stored rows of the members: a pattern carries the rows as they were when it was found
+        val memberRows = if (correlatedIds.isEmpty()) emptyMap()
+            else inputs.detections.filter { it.id in correlatedIds }.associateBy { it.id }
         return DetectionListUiState(
             isLoading = inputs.isLoading,
             hasAnyDetections = inputs.detections.isNotEmpty(),
@@ -292,6 +296,8 @@ internal class MainFeatureFlows(
             falsePositiveCount = countFalsePositives(inputs.detections, filters.fpFilterThreshold),
             baselineCount = countBaseline(inputs.detections, inputs.placeTags),
             visibleCorrelations = visibleCorrelations,
+            linkedPatterns = visibleCorrelations.sortedWith(linkedPatternOrder)
+                .map { threat -> linkedPatternModel(threat, clock, quietedMemberIds) { memberRows[it] } },
             uncorrelatedItems = uncorrelated,
             uncorrelatedRows = uncorrelated.map { rowOf(it) },
             uncorrelatedEntries = entriesOf(uncorrelated, "uncorrelated"),
@@ -300,7 +306,7 @@ internal class MainFeatureFlows(
             relatedDetectionCounts = inputs.relatedDetectionCounts,
             quietedTrackerCount = effective.quietedTrackerCount(),
             showQuietedTrackers = effective.showQuietedTrackers,
-            quietedMemberIds = effective.quietedMemberIds(visibleCorrelations),
+            quietedMemberIds = quietedMemberIds,
             deviceTypeOptions = deviceTypeFilterOptions(inputs.detections, filters.filterDeviceTypes)
         )
     }

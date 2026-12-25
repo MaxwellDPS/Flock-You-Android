@@ -138,6 +138,8 @@ data class DetectionListUiState(
     val baselineCount: Int = 0,
     /** Correlations not dismissed, distinct by id. */
     val visibleCorrelations: List<CorrelatedThreat> = emptyList(),
+    /** What the list draws for [visibleCorrelations], in [linkedPatternOrder]. */
+    val linkedPatterns: List<LinkedPatternModel> = emptyList(),
     /** [items] that are in none of [visibleCorrelations]. */
     val uncorrelatedItems: List<Detection> = emptyList(),
     /** Row models of [uncorrelatedItems], aligned 1:1. */
@@ -151,7 +153,7 @@ data class DetectionListUiState(
     // Quiet trackers: how many the brand switches hide right now, and whether they are shown
     val quietedTrackerCount: Int = 0,
     val showQuietedTrackers: Boolean = false,
-    /** Quieted trackers that are members of [visibleCorrelations]; the cards do not list them. */
+    /** Quieted trackers that are members of [visibleCorrelations]; the pattern pages do not list them. */
     val quietedMemberIds: Set<String> = emptySet(),
     /** Device types offered by the "Type" filter chip ([deviceTypeFilterOptions]). */
     val deviceTypeOptions: List<com.flockyou.data.model.DeviceType> = emptyList()

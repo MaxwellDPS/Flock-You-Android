@@ -122,7 +122,8 @@ class DetectionsScreenTest {
                         onMarkReviewed = { calls.reviewed += it.id },
                         onMarkFalsePositive = { calls.falsePositives += it.id },
                         onDismissCorrelation = {},
-                        onViewIncidents = {},
+                        onOpenPattern = {},
+                        onOpenAllPatterns = {},
                         onClearFilters = { calls.clearFilters++ },
                         noDetectionsContent = { Text(NO_DETECTIONS_SLOT) }
                     )

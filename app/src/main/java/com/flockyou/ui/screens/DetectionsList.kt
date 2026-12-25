@@ -35,15 +35,16 @@ import com.flockyou.ui.components.DetectionRowModel
 import com.flockyou.ui.components.DetectionStackModel
 import com.flockyou.ui.components.DetectionStackRow
 import com.flockyou.ui.components.FilteredEmptyState
-import com.flockyou.ui.components.IncidentCard
-import com.flockyou.ui.components.PatternAlertBanner
+import com.flockyou.ui.components.LinkedPatternCard
+import com.flockyou.ui.components.LinkedPatternsHeader
+import com.flockyou.ui.components.LinkedPatternsSummary
 import com.flockyou.ui.components.SwipeableDetectionRow
 import com.flockyou.ui.components.UiTestTags
 import com.flockyou.ui.theme.FlockTheme
 import java.util.Locale
 
-// The Detections list: linked banner, then day-grouped rows (Timeline) or incident cards plus
-// "Other detections" (Incidents). Everything arrives filtered, sorted and grouped from the ViewModel
+// The Detections list: linked patterns, then day-grouped rows (Timeline), or every pattern as a card
+// plus "Other detections" (By linked pattern). Everything arrives filtered, sorted and grouped from the ViewModel
 // (DetectionListUiState); nothing is filtered or sorted here.
 
 /** Opacity of rows the user has already judged ("Safe" rows in the design). */
@@ -74,19 +75,31 @@ internal fun DetectionsList(
     onMarkReviewed: (Detection) -> Unit,
     onMarkFalsePositive: (Detection) -> Unit,
     onDismissCorrelation: (String) -> Unit,
-    onViewIncidents: () -> Unit,
+    onOpenPattern: (String) -> Unit,
+    onOpenAllPatterns: () -> Unit,
     onClearFilters: () -> Unit,
     noDetectionsContent: @Composable () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val spacing = FlockTheme.spacing
     val incidentsMode = filters.viewMode == DetectionViewMode.INCIDENTS &&
-        listState.visibleCorrelations.isNotEmpty()
+        listState.linkedPatterns.isNotEmpty()
     val uncorrelatedHighestThreat = remember(listState.uncorrelatedItems) {
         listState.uncorrelatedItems.maxOfOrNull { it.threatScore } ?: 0
     }
-    val onIncidentDetectionClick = remember<(Detection) -> Unit>(onOpenDetection) {
-        { detection -> onOpenDetection(detection.id) }
+    val patternPadding = Modifier.padding(horizontal = spacing.lg, vertical = spacing.xs)
+    val summary: LazyListScope.() -> Unit = {
+        if (listState.linkedPatterns.isNotEmpty()) {
+            item(key = "linked_patterns", contentType = "linked_patterns") {
+                LinkedPatternsSummary(
+                    patterns = listState.linkedPatterns,
+                    onOpen = onOpenPattern,
+                    onDismiss = onDismissCorrelation,
+                    onOpenAll = onOpenAllPatterns,
+                    modifier = patternPadding
+                )
+            }
+        }
     }
 
     // Ids of the open stacks; closed by default, kept when the user opens a detection and comes back
@@ -107,38 +120,37 @@ internal fun DetectionsList(
             listState.isLoading -> item(key = "loading_state", contentType = "loading") {
                 DetectionsLoadingState()
             }
-            listState.items.isEmpty() -> item(key = "empty_state", contentType = "empty") {
-                if (listState.hasAnyDetections) {
-                    // Filters (including "hide false positives") are hiding every result.
-                    FilteredEmptyState(onClearFilters = onClearFilters)
-                } else {
-                    noDetectionsContent()
+            listState.items.isEmpty() -> {
+                // A filter hides detections, never a pattern
+                if (listState.hasAnyDetections) summary()
+                item(key = "empty_state", contentType = "empty") {
+                    if (listState.hasAnyDetections) {
+                        // Filters (including "hide false positives") are hiding every result.
+                        FilteredEmptyState(onClearFilters = onClearFilters)
+                    } else {
+                        noDetectionsContent()
+                    }
                 }
             }
             else -> {
-                if (listState.visibleCorrelations.isNotEmpty()) {
-                    item(key = "pattern_alerts", contentType = "pattern_alerts") {
-                        PatternAlertBanner(
-                            correlatedThreats = listState.visibleCorrelations,
-                            onDismiss = onDismissCorrelation,
-                            modifier = Modifier.padding(horizontal = spacing.lg, vertical = spacing.xs),
-                            compact = true,
-                            // In Incidents mode the cards are already below; the banner keeps its dismiss.
-                            onView = if (incidentsMode) null else { _: String -> onViewIncidents() }
+                if (incidentsMode) {
+                    item(key = "linked_patterns_header", contentType = "linked_patterns_header") {
+                        LinkedPatternsHeader(
+                            count = listState.linkedPatterns.size,
+                            onOpenAll = onOpenAllPatterns,
+                            modifier = patternPadding
                         )
                     }
-                }
-                if (incidentsMode) {
                     items(
-                        items = listState.visibleCorrelations,
-                        key = { "incident_${it.id}" },
-                        contentType = { "incident" }
-                    ) { threat ->
-                        IncidentCard(
-                            correlatedThreat = threat,
-                            onDetectionClick = onIncidentDetectionClick,
-                            hiddenMemberIds = listState.quietedMemberIds,
-                            modifier = Modifier.padding(horizontal = spacing.lg, vertical = spacing.xs)
+                        items = listState.linkedPatterns,
+                        key = { "pattern_${it.id}" },
+                        contentType = { "linked_pattern" }
+                    ) { pattern ->
+                        LinkedPatternCard(
+                            model = pattern,
+                            onOpen = { onOpenPattern(pattern.id) },
+                            onDismiss = { onDismissCorrelation(pattern.id) },
+                            modifier = patternPadding
                         )
                     }
                     if (listState.uncorrelatedRows.isNotEmpty()) {
@@ -162,6 +174,7 @@ internal fun DetectionsList(
                         )
                     }
                 } else {
+                    summary()
                     listState.groups.forEach { group ->
                         stickyHeader(key = group.key, contentType = "header") {
                             GroupHeader(
