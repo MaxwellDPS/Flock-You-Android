@@ -139,7 +139,17 @@ internal fun RogueWifiMonitor.analyzeNetwork(
                     else -> ThreatLevel.LOW
                 }
 
-                reportAnomaly(
+                // HIGH (stored HIGH and notified) needs more than a name: a fleet-router
+                // vendor MAC or movement with the user, the same evidence that makes the
+                // fleet-router OUI match in WifiDetectionHandler HIGH. A vendor default
+                // SSID alone stays MEDIUM, stored without a notification: those routers
+                // are also fitted in shops, buses and kiosks.
+                val confidence = when {
+                    verdict.supportedBeyondName -> AnomalyConfidence.HIGH
+                    verdict.corroborated -> AnomalyConfidence.MEDIUM
+                    else -> AnomalyConfidence.LOW
+                }
+                if (vanReports.tryReport(ssid, bssid, confidence.ordinal, System.currentTimeMillis())) reportAnomaly(
                     type = WifiAnomalyType.SURVEILLANCE_VAN,
                     description = if (verdict.corroborated) {
                         "Network matches surveillance vehicle pattern"
@@ -153,16 +163,7 @@ internal fun RogueWifiMonitor.analyzeNetwork(
                     ssid = ssid,
                     bssid = bssid,
                     rssi = WifiRssi.measuredOrNull(result.level),
-                    // HIGH (stored HIGH and notified) needs more than a name: a fleet-router
-                    // vendor MAC or movement with the user, the same evidence that makes the
-                    // fleet-router OUI match in WifiDetectionHandler HIGH. A vendor default
-                    // SSID alone stays MEDIUM, stored without a notification: those routers
-                    // are also fitted in shops, buses and kiosks.
-                    confidence = when {
-                        verdict.supportedBeyondName -> AnomalyConfidence.HIGH
-                        verdict.corroborated -> AnomalyConfidence.MEDIUM
-                        else -> AnomalyConfidence.LOW
-                    },
+                    confidence = confidence,
                     contributingFactors = verdict.factors + listOf(
                         "Manufacturer: ${getManufacturerFromOui(oui)}",
                         "Note: Joke SSIDs like 'FBI Van' are filtered out"

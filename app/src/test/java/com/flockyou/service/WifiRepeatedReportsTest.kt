@@ -148,4 +148,13 @@ class WifiRepeatedReportsTest {
         monitor.checkForFollowingNetworks(setOf("A0:11:22:33:44:80"))
         assertEquals(1, anomalies(WifiAnomalyType.FOLLOWING_NETWORK).size)
     }
+
+    @Test
+    fun `both bands of a vehicle router are one report`() {
+        monitor.processScanResults(listOf(ap("00:30:44:77:88:10", "Cradlepoint-1a2"), ap("00:30:44:77:88:11", "Cradlepoint-1a2", 5180)))
+        assertEquals(1, anomalies(WifiAnomalyType.SURVEILLANCE_VAN).size)
+        // Another vehicle's router is a report of its own
+        monitor.processScanResults(listOf(ap("00:30:44:01:02:03", "Cradlepoint-3c4")))
+        assertEquals(2, anomalies(WifiAnomalyType.SURVEILLANCE_VAN).size)
+    }
 }

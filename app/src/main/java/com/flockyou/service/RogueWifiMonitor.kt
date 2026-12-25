@@ -479,6 +479,8 @@ class RogueWifiMonitor(
     /** Per device: a camera access point that stays in range is not re-reported every 2 minutes, nor once per band. */
     internal val hiddenCameraReports =
         WifiDeviceReports(HiddenCameraWifiRules.REPORT_COOLDOWN_MS, sameDevice = WifiSameDevice::sameNetworkAndMaker)
+    /** Per radio: a vehicle router's two bands are one vehicle. */
+    internal val vanReports = WifiDeviceReports(ANOMALY_COOLDOWN_MS, sameDevice = WifiSameDevice::sameRadio)
     /** Anomaly ids the service has processed; only these may be trimmed from the list. */
     private val handledAnomalyIds: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
@@ -1392,6 +1394,7 @@ class RogueWifiMonitor(
         anomalyCooldown.clear()
         hiddenCameraReports.clear()
         followingReports.clear()
+        vanReports.clear()
         openNetworkCooldown.clear()
     }
 
