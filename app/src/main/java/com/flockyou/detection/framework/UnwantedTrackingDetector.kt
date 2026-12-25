@@ -182,7 +182,13 @@ class UnwantedTrackingDetector {
     }
 
     /**
-     * Generate stable device identifier
+     * Generate stable device identifier.
+     *
+     * Company ID, service UUIDs and name are the same for every unit of a model. Without
+     * payload octets of its own the address is part of the identifier: every SmartTag heard was
+     * one "device", and so was every Find My tag near its owner (a four-octet payload), so
+     * strangers' tags added up to hours of presence and an unwanted-tracking verdict. A
+     * device that changes its address starts anew here; one address that stays is still counted.
      */
     private fun generateDeviceId(
         macAddress: String,
@@ -196,10 +202,10 @@ class UnwantedTrackingDetector {
         manufacturerId?.let { components.add("m$it") }
 
         // For Find My devices, use portion of public key as ID
-        manufacturerData?.let { data ->
-            if (data.size >= 8) {
-                components.add("d${data.sliceArray(0..7).toHexString()}")
-            }
+        if (manufacturerData != null && manufacturerData.size >= 8) {
+            components.add("d${manufacturerData.sliceArray(0..7).toHexString()}")
+        } else {
+            components.add("mac_$macAddress")
         }
 
         if (serviceUuids.isNotEmpty()) {
@@ -210,13 +216,7 @@ class UnwantedTrackingDetector {
             components.add("n${it.hashCode()}")
         }
 
-        return if (components.isNotEmpty()) {
-            components.joinToString("_")
-        } else {
-            // No stable identifier: key on the MAC. A time-based key created a new tracked
-            // entry for every advertisement.
-            "mac_$macAddress"
-        }
+        return components.joinToString("_")
     }
 
     /**

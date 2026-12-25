@@ -109,4 +109,23 @@ class FlipperTrackerHistoryTest {
         }
         assertEquals(DeviceType.APPLE_FIND_MY_DEVICE, adapter.bleDeviceToDetection(prefixed, t0, null, null)!!.deviceType)
     }
+
+    @Test
+    fun `two tags of one model are two devices`() {
+        val adapter = FlipperDetectionAdapter()
+        adapter.setTrackerHistoryEnabled(true)
+        fun smartTag(mac: String) = findMy(mac, 0).copy(
+            manufacturerId = 0, manufacturerData = ByteArray(0),
+            serviceUuids = listOf("0000FD5A-0000-1000-8000-00805F9B34FB")
+        )
+        val now = System.currentTimeMillis()
+        adapter.bleDeviceToDetection(smartTag("C0:00:00:00:01:01"), now, null, null)
+        adapter.bleDeviceToDetection(smartTag("C0:00:00:00:01:02"), now, null, null)
+        assertEquals(2, adapter.rememberedDeviceCount)
+        // Find My tags near their owners: a four-octet payload
+        val near = byteArrayOf(0x12, 0x02, 0x10, 0x00)
+        adapter.bleDeviceToDetection(findMy("C0:00:00:00:01:03", 0).copy(manufacturerData = near), now, null, null)
+        adapter.bleDeviceToDetection(findMy("C0:00:00:00:01:04", 0).copy(manufacturerData = near), now, null, null)
+        assertEquals(4, adapter.rememberedDeviceCount)
+    }
 }
