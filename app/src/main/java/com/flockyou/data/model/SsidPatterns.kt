@@ -5,6 +5,10 @@ package com.flockyou.data.model
  * Extracted from DetectionPatterns for maintainability.
  */
 internal object SsidPatterns {
+    // Several patterns match ordinary words too (stingray, axon, harris5 ...). Their score here
+    // applies only when the address or an exact factory name agrees; the name alone is MEDIUM.
+    // detection/handler/WifiNameOnlyRules.kt finds them by the exact pattern text: change both together.
+
     /** The network name Flock Safety cameras build from the last three bytes of their Wi-Fi address. */
     const val FLOCK_HEX_SSID = "(?i)^flock-[0-9a-f]{6}$"
 

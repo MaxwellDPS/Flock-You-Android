@@ -76,4 +76,50 @@ class TrackerMotionEvidenceTest {
         val two = listOf(Reading(t0, -45, t0 - 1), Reading(t0 + 5 * min, -45, t0 + 5 * min - 1))
         assertFalse(TrackerMotionEvidence.staysCloseAcrossMotion(two, -55))
     }
+
+    // ---- After a restart: what the stored sightings prove ----
+
+    private fun afterRestart(watchedAgain: Long, history: List<Reading>) = TrackerMotionEvidence.phoneMotion(
+        presenceStart = t0, lastMotionAt = 0L, monitoredSince = watchedAgain, now = t0 + 40 * min, history = history
+    )
+
+    /** Heard every 5 minutes for 20 minutes, the last motion ten minutes before the first sighting. */
+    private val before = (0..4).map { Reading(t0 + it * 5 * min, -70, t0 - 10 * min) }
+
+    @Test
+    fun `a short restart leaves the stillness proven but for the gap`() {
+        assertEquals(PhoneMotion.STATIONARY_BUT_FOR_GAP, afterRestart(t0 + 21 * min, before))
+        // The sensor had not fired since it was first watched, before the tracker appeared
+        val never = before.map { it.copy(lastMotionAt = -(t0 - 60 * min)) }
+        assertEquals(PhoneMotion.STATIONARY_BUT_FOR_GAP, afterRestart(t0 + 21 * min, never))
+        // Never called fully still: the gap was not watched
+        assertEquals(PhoneMotion.STATIONARY, afterRestart(t0 + 20 * min, before))
+    }
+
+    @Test
+    fun `a longer gap, an unknown start of watching or no history stay unknown`() {
+        assertEquals(PhoneMotion.UNKNOWN, afterRestart(t0 + 24 * min, before))
+        assertEquals(PhoneMotion.UNKNOWN, afterRestart(t0 + 21 * min, before.map { it.copy(lastMotionAt = 0L) }))
+        assertEquals(PhoneMotion.UNKNOWN, afterRestart(t0 + 21 * min, before.map { it.copy(lastMotionAt = null) }))
+        assertEquals(PhoneMotion.UNKNOWN, afterRestart(t0 + 21 * min, emptyList()))
+    }
+
+    @Test
+    fun `motion before the restart is still motion`() {
+        val moved = before + Reading(t0 + 20 * min + 1, -70, t0 + 18 * min)
+        assertEquals(PhoneMotion.MOVED, afterRestart(t0 + 21 * min, moved))
+    }
+
+    @Test
+    fun `a stored sighting says since when motion was watched`() {
+        val stamp = com.flockyou.detection.framework.MotionStamp
+        assertEquals(null, stamp.of(null, t0))
+        assertEquals(-t0, stamp.of(0L, t0))
+        assertEquals(0L, stamp.of(0L, null))
+        assertEquals(t0 + min, stamp.of(t0 + min, t0))
+        // Re-armed after a failure: may have moved until then
+        assertEquals(t0 + min, stamp.of(t0, t0 + min))
+        assertEquals(null, stamp.quietSince(0L))
+        assertEquals(t0, stamp.quietSince(-t0))
+    }
 }

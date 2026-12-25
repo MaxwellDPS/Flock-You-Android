@@ -130,6 +130,26 @@ class WifiDetectionHandler @Inject constructor(
     @Volatile
     var placeSpreadProvider: ((String) -> Double)? = null
 
+    /**
+     * Whether a router travels with the user for longer than a shared road explains, asked of the
+     * rogue-WiFi monitor (network name, address): false for a radio this phone has joined, true
+     * when it does, null when the monitor cannot say. Null until the service has set it.
+     */
+    @Volatile
+    var vehicleTravelProvider: ((String, String) -> Boolean?)? = null
+
+    /** See [VehicleWifiRules.SHARED_ROAD_FACTOR]; the handler's own sightings decide when the monitor cannot say. */
+    private fun vehicleOutlastsSharedRoad(context: WifiDetectionContext): Boolean {
+        // Only fleet-router addresses are rated by it: spare the lookups for every other network
+        if (!VehicleWifiRules.isFleetRouterOui(context.bssid)) return true
+        val known = try {
+            vehicleTravelProvider?.invoke(context.ssid, context.bssid)
+        } catch (e: Exception) {
+            null
+        }
+        return known ?: fleetMobility.travelsWithUser(context.bssid, context.timestamp)
+    }
+
     /** Movement evidence for the vehicle rules: the larger of the recent and the remembered spread. */
     private fun vehicleSpreadMeters(bssid: String, nowMs: Long): Double {
         val remembered = try {
@@ -377,7 +397,8 @@ class WifiDetectionHandler @Inject constructor(
         // Police / fire / EMS vehicle router names (VehicleWifiRules). A corroborated match
         // wins over the pattern table; a name-only one is used when no table pattern matches.
         val emergency = VehicleWifiRules.emergencyVehicleVerdict(
-            context.ssid, context.bssid, vehicleSpreadMeters(context.bssid, context.timestamp)
+            context.ssid, context.bssid, vehicleSpreadMeters(context.bssid, context.timestamp),
+            outlastsSharedRoad = vehicleOutlastsSharedRoad(context)
         )
         val tablePattern = DetectionPatterns.matchSsidPattern(context.ssid)
         val useEmergency = emergency != null && (emergency.corroborated || tablePattern == null)
@@ -386,6 +407,10 @@ class WifiDetectionHandler @Inject constructor(
         val nameOnly = if (useEmergency) null else WifiNameOnlyRules.verdict(pattern, context.ssid, context.bssid)
         val score = nameOnly?.threatScore ?: pattern.threatScore
         val manufacturer = if (nameOnly != null) nameOnly.manufacturer else pattern.manufacturer
+        // An ordinary word in the name must not hide equipment its address identifies better
+        if (nameOnly?.nameOnly == true) {
+            checkMacPrefix(context, nearbyApCount)?.takeIf { it.detection.threatScore > score }?.let { return it }
+        }
 
         Log.d(TAG, "SSID pattern match -> ${pattern.deviceType}")
 
@@ -442,7 +467,8 @@ class WifiDetectionHandler @Inject constructor(
             VehicleWifiRules.fleetOuiVerdict(
                 tableScore = macPrefix.threatScore,
                 ssid = context.ssid,
-                spreadMeters = vehicleSpreadMeters(context.bssid, context.timestamp)
+                spreadMeters = vehicleSpreadMeters(context.bssid, context.timestamp),
+                outlastsSharedRoad = vehicleOutlastsSharedRoad(context)
             )
         } else {
             null

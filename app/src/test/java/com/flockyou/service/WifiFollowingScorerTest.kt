@@ -4,6 +4,7 @@ import com.flockyou.service.RogueWifiMonitor.NetworkSighting
 import com.flockyou.service.RogueWifiMonitor.TimePattern
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -152,7 +153,7 @@ class WifiFollowingScorerTest {
         val car = followingCar()
         val leapfrog = car.take(10) + car.drop(34)
         assertTrue(leapfrog[10].timestamp - leapfrog[9].timestamp > WifiFollowingScorer.EPISODE_GAP_MS)
-        assertTrue("moved far enough to count as elsewhere", WifiFollowingScorer.reappearedElsewhere(leapfrog))
+        assertFalse("met again in the same traffic", WifiFollowingScorer.reappearedElsewhere(leapfrog))
         assertFalse(WifiFollowingScorer.cameBackAfterParting(leapfrog))
         assertFalse(WifiFollowingScorer.carHotspotPersists(leapfrog))
         assertFalse(WifiFollowingScorer.outlastsSharedRoad(leapfrog))
@@ -432,6 +433,124 @@ class WifiFollowingScorerTest {
     fun `slow roads are never capped`() {
         // followingCar is about 38 km/h
         assertFalse(WifiFollowingScorer.fastRoadCapApplies(followingCar()))
+    }
+
+    // ==================== Time with the user ====================
+
+    /** Straight on at 60 km/h, one sighting every 30 s in each of the [heard] minute ranges. */
+    private fun heardDuring(vararg heard: IntRange): List<NetworkSighting> = heard.flatMap { range ->
+        (range.first * 2..range.last * 2).map { half -> at(t0 + half * 30_000L, 40.0 + half * 0.0045, accuracy = 5f) }
+    }
+
+    @Test
+    fun `car hotspot heard for a moment at 0, 25 and 34 minutes was not with the user for 34 minutes`() {
+        val sightings = heardDuring(0..1, 25..26, 34..35)
+        assertEquals(minute, WifiFollowingScorer.longestStretchMs(sightings))
+        assertFalse(WifiFollowingScorer.carHotspotPersists(sightings))
+        assertFalse(WifiFollowingScorer.outlastsSharedRoad(sightings))
+    }
+
+    @Test
+    fun `hotspot in the user's own car survives scan outages`() {
+        // Silent for 7 and for 8 of 40 minutes
+        val sightings = heardDuring(0..8, 15..22, 30..40)
+        assertEquals(40 * minute, WifiFollowingScorer.longestStretchMs(sightings))
+        assertTrue(WifiFollowingScorer.carHotspotPersists(sightings))
+    }
+
+    @Test
+    fun `a phone that stands still records nothing, which is not the network leaving`() {
+        // 10 minutes of driving, parked for 20 without a new position, first heard again 400 m on
+        val before = heardDuring(0..10)
+        val after = (0..10).map { at(t0 + 30 * minute + it * 30_000L, before.last().latitude + 0.0036 + it * 0.0045, accuracy = 5f) }
+        assertEquals(35 * minute, WifiFollowingScorer.longestStretchMs(before + after))
+        assertTrue(WifiFollowingScorer.carHotspotPersists(before + after))
+    }
+
+    @Test
+    fun `an hour of being heard now and then does not lift the fast road cap`() {
+        val nowAndThen = freeway(t0, 61).filter { (it.timestamp - t0) / minute % 20 < 5 }
+        assertTrue(WifiFollowingScorer.fastRoadCapApplies(nowAndThen))
+    }
+
+    @Test
+    fun `another city hours later is elsewhere whatever the average speed`() {
+        // About 155 km in 7 hours: 22 km/h on average, but not one drive
+        val sightings = listOf(at(t0, 40.0, accuracy = 5f), at(t0 + 7 * 60 * minute, 41.4, accuracy = 5f))
+        assertTrue(WifiFollowingScorer.reappearedElsewhere(sightings))
+    }
+
+    // ==================== One unbroken ride ====================
+
+    /** About 43 km/h, one sighting every 15 s, a right-angle turn every 15 steps. */
+    private fun rideWithTurns(start: Long, minutes: Int, fromLat: Double = 40.0): List<NetworkSighting> {
+        var lat = fromLat
+        var lon = -75.0
+        return (0..minutes * 4).map { i ->
+            if (i > 0) { if ((i - 1) / 15 % 2 == 0) lat += 0.0016 else lon += 0.0021 }
+            at(start + i * 15_000L, lat, lon, accuracy = 5f)
+        }
+    }
+
+    /** 12 minutes on foot (4.8 km/h) from where [ride] ended. */
+    private fun walkAfter(ride: List<NetworkSighting>): List<NetworkSighting> = (1..48).map { i ->
+        at(ride.last().timestamp + i * 15_000L, ride.last().latitude + i * 0.00018, ride.last().longitude, accuracy = 5f)
+    }
+
+    @Test
+    fun `WiFi of the bus the user rides is held at HIGH in spite of its turns`() {
+        val bus = rideWithTurns(t0, 40)
+        assertTrue(WifiFollowingScorer.turnsWhileInRange(bus) >= WifiFollowingScorer.SHARED_ROAD_MIN_TURNS)
+        assertTrue("still reported", WifiFollowingScorer.outlastsSharedRoad(bus))
+        assertEquals(WifiFollowingScorer.ONE_RIDE_CAP_FACTOR, WifiFollowingScorer.criticalCapFactor(bus))
+        // Waiting at the first stop for 12 minutes is part of the same ride
+        val waited = listOf(at(t0 - 12 * minute, 40.0, accuracy = 5f)) + bus
+        assertTrue(WifiFollowingScorer.oneRideCapApplies(waited))
+    }
+
+    @Test
+    fun `network still there after the user got out may be CRITICAL`() {
+        val ride = rideWithTurns(t0, 30)
+        val end = ride.last()
+        val walked = ride + walkAfter(ride)
+        assertTrue(WifiFollowingScorer.atVehicleSpeed(walked))
+        assertTrue(WifiFollowingScorer.heardOnFoot(walked))
+        assertNull(WifiFollowingScorer.criticalCapFactor(walked))
+
+        // Stopped for 15 minutes, then a further place
+        val stopped = ride + at(end.timestamp + 15 * minute, end.latitude, end.longitude, accuracy = 5f) +
+            rideWithTurns(end.timestamp + 16 * minute, 5, fromLat = end.latitude + 0.01)
+        assertNull(WifiFollowingScorer.criticalCapFactor(stopped))
+
+        // Lost for 20 minutes and there again 1.1 km on
+        val metAgain = ride + at(end.timestamp + 20 * minute, end.latitude + 0.01, end.longitude, accuracy = 5f)
+        assertTrue(WifiFollowingScorer.heardOnSeparateTrips(metAgain))
+        assertNull(WifiFollowingScorer.criticalCapFactor(metAgain))
+
+        // On the next day's ride as well
+        assertNull(WifiFollowingScorer.criticalCapFactor(ride + rideWithTurns(t0 + day, 30)))
+    }
+
+    // ==================== Vehicle routers ====================
+
+    @Test
+    fun `vehicle router in the same traffic does not travel with the user`() {
+        assertFalse(WifiFollowingScorer.vehicleTravelsWithUser(listOf(at(t0, 40.0))))
+        // 1 km in 5 minutes, and a little slower
+        assertFalse(WifiFollowingScorer.vehicleTravelsWithUser(listOf(at(t0, 40.0), at(t0 + 5 * minute, 40.009))))
+        assertFalse(WifiFollowingScorer.vehicleTravelsWithUser(listOf(at(t0, 40.0), at(t0 + 6 * minute, 40.0095))))
+        assertFalse(WifiFollowingScorer.vehicleTravelsWithUser(followingCar()))
+    }
+
+    @Test
+    fun `vehicle router that turns, stays or waits with the user travels with the user`() {
+        assertTrue("turns", WifiFollowingScorer.vehicleTravelsWithUser(rideWithTurns(t0, 16)))
+        assertTrue("30 minutes", WifiFollowingScorer.vehicleTravelsWithUser(heardDuring(0..31)))
+        val before = heardDuring(0..5)
+        val stop = (1..24).map { at(before.last().timestamp + it * 30_000L, before.last().latitude, accuracy = 5f) }
+        val after = (1..6).map { at(stop.last().timestamp + it * 30_000L, before.last().latitude + it * 0.0045, accuracy = 5f) }
+        assertTrue("a stop", WifiFollowingScorer.vehicleTravelsWithUser(before + stop + after))
+        assertTrue("on foot", WifiFollowingScorer.vehicleTravelsWithUser(walkAfter(before)))
     }
 }
 

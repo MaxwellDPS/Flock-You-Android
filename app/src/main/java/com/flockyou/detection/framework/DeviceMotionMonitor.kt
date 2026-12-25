@@ -111,6 +111,39 @@ object DeviceMotionMonitor {
 }
 
 /**
+ * What a stored tracker sighting says about the motion sensor, in one number
+ * ([TrackerFollowingLedger.Sighting.lastMotionAt]). Pure.
+ *
+ *  - above 0: the sensor last fired then, and was watched from then to the sighting;
+ *  - below 0: it had not fired since watching began at the time -value;
+ *  - 0: it had not fired since watching began, start not known (sightings of older versions);
+ *  - null: no sensor.
+ *
+ * The start of watching is kept because a restarted process knows nothing of the time before:
+ * without it "has not fired" could not be told from "was not watched". Every reader that only
+ * compares the value with a time, or asks whether it is above 0, treats below 0 as it treated 0.
+ */
+object MotionStamp {
+    /**
+     * @param lastMotionAt [DeviceMotionMonitor.lastMotionAtOrNull]
+     * @param monitoredSince [DeviceMotionMonitor.monitoringSinceOrNull]
+     */
+    fun of(lastMotionAt: Long?, monitoredSince: Long?): Long? = when {
+        lastMotionAt == null || monitoredSince == null -> lastMotionAt
+        lastMotionAt <= 0L -> -monitoredSince
+        // The sensor was re-armed after a failure: the phone may have moved until then
+        monitoredSince > lastMotionAt -> monitoredSince
+        else -> lastMotionAt
+    }
+
+    /** Since when the sensor is known to have been watched without firing, up to the sighting; null when not known. */
+    fun quietSince(stamp: Long?): Long? = when {
+        stamp == null || stamp == 0L -> null
+        else -> kotlin.math.abs(stamp)
+    }
+}
+
+/**
  * Re-arming the one-shot significant-motion trigger. Pure, for tests.
  */
 internal object MotionSensorRearm {

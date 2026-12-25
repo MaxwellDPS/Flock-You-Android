@@ -1,5 +1,7 @@
 package com.flockyou.scanner.flipper
 
+import com.flockyou.detection.handler.BleDetectionContext
+import com.flockyou.detection.handler.BleNameOnlyRules
 import com.flockyou.detection.handler.WifiNameOnlyRules
 import com.flockyou.data.model.Detection
 import com.flockyou.data.model.DetectionMethod
@@ -7,11 +9,13 @@ import com.flockyou.data.model.DetectionProtocol
 import com.flockyou.data.model.DetectionSource
 import com.flockyou.data.model.DeviceType
 import com.flockyou.data.model.SignalStrength
+import com.flockyou.data.model.DetectionPattern
 import com.flockyou.data.model.DetectionPatterns
 import com.flockyou.data.model.SurveillancePattern
 import com.flockyou.data.model.ThreatLevel
 import com.flockyou.data.model.rssiToSignalStrength
 import com.flockyou.data.model.scoreToThreatLevel
+import com.flockyou.detection.ThreatScoring
 import com.flockyou.detection.framework.*
 import java.util.UUID
 
@@ -38,6 +42,8 @@ class FlipperDetectionAdapter {
          */
         const val MAX_TRACKER_HISTORY_MS = 4 * 60 * 60 * 1000L
         const val APPLE_COMPANY_ID = com.flockyou.detection.config.DetectionConstants.Ble.MANUFACTURER_ID_APPLE
+        /** Score of a bare beacon frame: the one the phone's own scan gives it (checkBeaconFrames). */
+        const val BARE_BEACON_SCORE = ThreatScoring.BaseLikelihoods.BLUETOOTH_BEACON_RETAIL
         val BEACON_PROTOCOLS = setOf(
             BeaconProtocolType.IBEACON,
             BeaconProtocolType.EDDYSTONE_UID,
@@ -141,11 +147,37 @@ class FlipperDetectionAdapter {
         val manufacturer: String?
     )
 
+    /** Score of a Bluetooth name match: an ordinary word alone is MEDIUM, as on the phone's own scan. */
+    private fun nameScore(pattern: DetectionPattern, device: FlipperBleDevice): Int = BleNameOnlyRules.verdict(
+        pattern, device.name,
+        BleDetectionContext(
+            macAddress = device.macAddress,
+            deviceName = device.name,
+            rssi = device.rssi,
+            serviceUuids = device.serviceUuids.mapNotNull(::parseServiceUuid),
+            manufacturerData = if (device.manufacturerId != 0) mapOf(device.manufacturerId to "") else emptyMap(),
+            advertisingRate = 0f
+        )
+    )?.threatScore ?: pattern.threatScore
+
+    /** "FE6B", "0xFE6B" or a full UUID; null when it is neither. */
+    private fun parseServiceUuid(text: String): UUID? {
+        val short = text.trim().removePrefix("0x").removePrefix("0X")
+        val full = if (short.length == 4) "0000$short-0000-1000-8000-00805F9B34FB" else short
+        return runCatching { UUID.fromString(full) }.getOrNull()
+    }
+
     /** User/imported patterns first, then the built-in SSID and OUI databases. */
     private fun matchWifiNetwork(network: FlipperWifiNetwork, patterns: List<SurveillancePattern>): WifiPatternMatch? {
+        val tableName = network.ssid.takeIf { it.isNotEmpty() }?.let { DetectionPatterns.matchSsidPattern(it) }
+        val nameVerdict = tableName?.let { WifiNameOnlyRules.verdict(it, network.ssid, network.bssid) }
         for (pattern in patterns) {
             if (!pattern.enabled) continue
-            val bySsid = network.ssid.isNotEmpty() && pattern.matchesSsid(network.ssid)
+            // A built-in entry carries the highest level of all its names, so an ordinary word
+            // ("Stingray Marina") came out CRITICAL here while the phone's own scan says MEDIUM.
+            // Such a name is judged by the table below; the entry's address blocks still count.
+            val bySsid = network.ssid.isNotEmpty() && pattern.matchesSsid(network.ssid) &&
+                !(pattern.isBuiltIn && nameVerdict?.nameOnly == true)
             // The built-in entry carries one level for all Flock names; the table below also
             // looks at the address (WifiNameOnlyRules)
             if (bySsid && pattern.isBuiltIn && pattern.deviceType == DeviceType.FLOCK_SAFETY_CAMERA) continue
@@ -159,14 +191,16 @@ class FlipperDetectionAdapter {
                 )
             }
         }
-        if (network.ssid.isNotEmpty()) {
-            DetectionPatterns.matchSsidPattern(network.ssid)?.let { p ->
-                val verdict = WifiNameOnlyRules.verdict(p, network.ssid, network.bssid)
-                return WifiPatternMatch(p.deviceType, scoreToThreatLevel(verdict?.threatScore ?: p.threatScore),
-                    DetectionMethod.SSID_PATTERN, p.description, if (verdict != null) verdict.manufacturer else p.manufacturer)
+        val address = DetectionPatterns.matchMacPrefix(network.bssid)
+        if (tableName != null) {
+            val score = nameVerdict?.threatScore ?: tableName.threatScore
+            // An ordinary word must not hide equipment its address identifies better
+            if (nameVerdict?.nameOnly != true || address == null || address.threatScore <= score) {
+                return WifiPatternMatch(tableName.deviceType, scoreToThreatLevel(score), DetectionMethod.SSID_PATTERN,
+                    tableName.description, if (nameVerdict != null) nameVerdict.manufacturer else tableName.manufacturer)
             }
         }
-        DetectionPatterns.matchMacPrefix(network.bssid)?.let { m ->
+        address?.let { m ->
             return WifiPatternMatch(m.deviceType, scoreToThreatLevel(m.threatScore),
                 DetectionMethod.MAC_PREFIX, m.description.ifEmpty { m.manufacturer }, m.manufacturer)
         }
@@ -305,7 +339,7 @@ class FlipperDetectionAdapter {
         val threatLevel = listOfNotNull(
             assessEnhancedBleThreat(device, trackingAnalysis, unwantedResult, beaconType),
             unwantedResult.threatLevel.takeIf { unwantedResult.trackerType != UnwantedTrackerType.NONE },
-            namePattern?.let { scoreToThreatLevel(it.threatScore) }
+            namePattern?.let { scoreToThreatLevel(nameScore(it, device)) }
         ).maxBy { it.severity }
 
         // Build enhanced metadata
@@ -396,6 +430,10 @@ class FlipperDetectionAdapter {
             latitude = latitude,
             longitude = longitude,
             threatLevel = threatLevel,
+            // Other rows leave the score to the store, which puts it into the level's band
+            threatScore = if (beaconType in BEACON_PROTOCOLS && threatLevel == scoreToThreatLevel(BARE_BEACON_SCORE)) {
+                BARE_BEACON_SCORE
+            } else 0,
             detectionSource = DetectionSource.FLIPPER_BLE,
             serviceUuids = device.serviceUuids.joinToString(",").takeIf { it.isNotEmpty() },
             rawData = metadata.entries.joinToString(",") { "${it.key}:${it.value}" },
@@ -500,9 +538,17 @@ class FlipperDetectionAdapter {
             return ThreatLevel.MEDIUM
         }
 
-        // Medium: Retail/advertising beacon
+        // A beacon frame: medium only when the unwanted-tracking detector says it stays with the user.
+        //
+        // Detection-lowering for a bare frame: it was MEDIUM here and INFO on the phone's own
+        // scan, so every shop beacon the Flipper heard was an alert. A beacon marks a place,
+        // receives nothing and follows nobody. It is safe because everything that says more
+        // about the advert keeps its level: the following, rotating-address and tracker checks
+        // above, the unwanted-tracking detector and the name patterns (bleDeviceToDetection
+        // takes the highest). Remaining gap: a tracker disguised as a plain beacon is INFO
+        // until one of those checks sees it stay with the user.
         if (beaconType in BEACON_PROTOCOLS) {
-            return ThreatLevel.MEDIUM
+            return if (unwantedResult.isUnwantedTracking) ThreatLevel.MEDIUM else scoreToThreatLevel(BARE_BEACON_SCORE)
         }
 
         // Low: Rotating address (privacy feature but suspicious)

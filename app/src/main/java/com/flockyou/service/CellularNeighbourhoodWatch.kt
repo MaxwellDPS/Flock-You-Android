@@ -54,6 +54,9 @@ data class NeighbourhoodSample(
     val neighbours: List<CellSight>?
 )
 
+/** The cell IDs a physical identity (PCI / PSC / BSIC on a channel) belonged to at this place before. */
+data class EarlierCell(val cellIds: List<Long>, val pci: Int?, val arfcn: Int?)
+
 enum class NeighbourhoodRule { SERVING_NEVER_SEEN, IDENTITY_REUSED, ONLY_2G }
 
 data class NeighbourhoodVerdict(
@@ -65,7 +68,9 @@ data class NeighbourhoodVerdict(
     /** Share of earlier observations at this place that listed a 4G/5G cell (for the text). */
     val modernSharePercent: Int = 0,
     /** Identified cells this phone had listed here on the serving cell's channel (for the text). */
-    val knownCellsOnChannel: Int = 0
+    val knownCellsOnChannel: Int = 0,
+    /** While [identityReused]: what carried this physical identity here before (for the details). */
+    val earlierCell: EarlierCell? = null
 ) {
     val any: Boolean get() = servingNeverSeen || identityReused || only2g
 }
@@ -140,6 +145,11 @@ object NeighbourhoodRules {
     const val MAX_CELLS_PER_PLACE = 300
     const val MAX_IDS_PER_CELL = 4
 
+    /** A physical identity with one and the same new cell ID is reported once per this time at a place. */
+    const val REUSE_REPORT_INTERVAL_MS = 24 * 60 * 60_000L
+    /** Reported conflicts remembered; the oldest is dropped first (it is then reported again). */
+    const val MAX_REUSE_REPORTS = 200
+
     fun placeKey(latitude: Double?, longitude: Double?): String? {
         if (latitude == null || longitude == null || latitude.isNaN() || longitude.isNaN()) return null
         if (latitude == 0.0 && longitude == 0.0) return null
@@ -186,6 +196,9 @@ class CellNeighbourhoodWatch {
     private var visitSamples = 0
     private var visitNeverSeen = false
     private var visitReused = false
+    private var visitEarlierCell: EarlierCell? = null
+    /** Place, physical identity, operator and new cell ID of a visit with a reused identity. */
+    private var visitReuseKey: String? = null
     private var visitKnownOnChannel = 0
     private var reportedNeverSeen = false
     private var reportedReused = false
@@ -196,11 +209,54 @@ class CellNeighbourhoodWatch {
     private var only2gReported = false
     private var only2gShare = 0
 
+    private class ReuseReport(val severity: Int, val signs: Set<String>, val atMs: Long)
+
+    private val reuseReports = LinkedHashMap<String, ReuseReport>(16, 0.75f, true)
+
     private var verdict = NeighbourhoodVerdict()
 
     /** The verdict of the last fresh sample, without the one-shot part. */
     val current: NeighbourhoodVerdict
         @Synchronized get() = verdict.copy(fired = emptySet())
+
+    /**
+     * True when the current visit's reused identity was already reported here with this cell ID,
+     * at [severity] (ThreatLevel.severity) or higher and with all of [signs] (names of the facts
+     * known about the cell, CellFact), in the last [NeighbourhoodRules.REUSE_REPORT_INTERVAL_MS].
+     *
+     * Detection-lowering change, justification: a new cell ID on a known physical identity
+     * becomes an owner only after 24 h, so until then every return to the cell was a new
+     * report. A phone lying still on one ordinary 5G cell stored four rows in 23 minutes on a
+     * 2026-12 drive recording. The first report, its score and its level are unchanged, another
+     * cell ID, place or operator is reported at once, and so is a visit rated higher or with a
+     * sign that was not in an earlier report. The
+     * indicator itself still holds on every visit and counts together with any other finding.
+     * Remaining gap: a copied cell that comes back to the same place with the same cell ID
+     * within 24 h, and shows nothing else, is in the list once and not once per visit.
+     */
+    @Synchronized
+    fun reuseAlreadyReported(severity: Int, signs: Set<String>, nowMs: Long): Boolean {
+        val report = liveReuseReport(nowMs) ?: return false
+        return severity <= report.severity && report.signs.containsAll(signs)
+    }
+
+    private fun liveReuseReport(nowMs: Long): ReuseReport? =
+        visitReuseKey?.let { reuseReports[it] }
+            ?.takeIf { nowMs - it.atMs in 0 until r.REUSE_REPORT_INTERVAL_MS }
+
+    /** A report of [severity] that names the current visit's reused identity went out. */
+    @Synchronized
+    fun reuseReported(severity: Int, signs: Set<String>, nowMs: Long) {
+        val key = visitReuseKey ?: return
+        // A further report adds to what is known but does not move the 24 h window
+        val live = liveReuseReport(nowMs)
+        reuseReports[key] = if (live == null) ReuseReport(severity, signs, nowMs)
+        else ReuseReport(maxOf(severity, live.severity), live.signs + signs, live.atMs)
+        while (reuseReports.size > r.MAX_REUSE_REPORTS) {
+            val eldest = reuseReports.keys.firstOrNull() ?: break
+            reuseReports.remove(eldest)
+        }
+    }
 
     /** Forget the running visit and streak (no registered cell, service lost). Places are kept. */
     @Synchronized
@@ -209,6 +265,8 @@ class CellNeighbourhoodWatch {
         visitSamples = 0
         visitNeverSeen = false
         visitReused = false
+        visitEarlierCell = null
+        visitReuseKey = null
         reportedNeverSeen = false
         reportedReused = false
         endOnly2g()
@@ -219,12 +277,14 @@ class CellNeighbourhoodWatch {
     @Synchronized
     fun pruneOlderThan(cutoffMs: Long) {
         places.values.removeAll { it.lastMs < cutoffMs }
+        reuseReports.values.removeAll { it.atMs < cutoffMs }
     }
 
     /** Forget everything, including the learned places (clear data, ephemeral mode, lock). */
     @Synchronized
     fun clear() {
         places.clear()
+        reuseReports.clear()
         lastInfoTimeMs = Long.MIN_VALUE
         resetStreaks()
     }
@@ -249,7 +309,11 @@ class CellNeighbourhoodWatch {
             reportedNeverSeen = false
             reportedReused = false
             visitNeverSeen = place != null && isNeverSeen(place, s)
-            visitReused = place != null && isIdentityReused(place, s)
+            visitEarlierCell = place?.let { earlierCell(it, s) }
+            visitReused = visitEarlierCell != null
+            visitReuseKey = if (visitReused) {
+                "${s.placeKey}|${s.serving.physicalKey}|${s.serving.plmn}|${s.serving.cellId}"
+            } else null
             visitKnownOnChannel = if (place == null) 0 else knownCellsOnChannel(place, s.serving)
         }
         visitSamples++
@@ -295,7 +359,8 @@ class CellNeighbourhoodWatch {
             only2g = only2g,
             fired = fired,
             modernSharePercent = if (only2g) only2gShare else 0,
-            knownCellsOnChannel = if (neverSeen) visitKnownOnChannel else 0
+            knownCellsOnChannel = if (neverSeen) visitKnownOnChannel else 0,
+            earlierCell = if (reused) visitEarlierCell else null
         )
         return verdict
     }
@@ -330,14 +395,16 @@ class CellNeighbourhoodWatch {
             s.timeMs - seen.firstServedMs >= r.FLAGGED_KNOWN_MIN_AGE_MS)
     }
 
-    private fun isIdentityReused(place: Place, s: NeighbourhoodSample): Boolean {
-        val physical = s.serving.physicalKey ?: return false
-        val cellId = s.serving.cellId ?: return false
-        val seen = place.cells[physical] ?: return false
-        if (isOwner(seen.ownerIds[cellId], s.timeMs)) return false
-        return seen.ownerIds.any { (id, owner) ->
+    /** The owner(s) of the serving cell's physical identity here when it now carries another cell ID; else null. */
+    private fun earlierCell(place: Place, s: NeighbourhoodSample): EarlierCell? {
+        val physical = s.serving.physicalKey ?: return null
+        val cellId = s.serving.cellId ?: return null
+        val seen = place.cells[physical] ?: return null
+        if (isOwner(seen.ownerIds[cellId], s.timeMs)) return null
+        val earlier = seen.ownerIds.filter { (id, owner) ->
             id != cellId && isOwner(owner, s.timeMs) && samePlmn(seen.ownerPlmn[id], s.serving.plmn)
-        }
+        }.keys.sorted()
+        return if (earlier.isEmpty()) null else EarlierCell(earlier, s.serving.pci, s.serving.arfcn)
     }
 
     /** Networks sharing one radio cell may announce their own cell ID each; only one operator's IDs are compared. */

@@ -1,5 +1,6 @@
 package com.flockyou.shannon
 
+import com.flockyou.shannon.sdm.LteServingCell
 import com.flockyou.shannon.sdm.NasSignalingEvent
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -19,10 +20,17 @@ internal class ShannonHistory(private val rules: ShannonRuleSet = ShannonRuleSet
     /** Decoded signalling messages with what the rules made of them, newest first */
     private val notes = ArrayDeque<ShannonSignallingNote>()
 
-    /** Judge one message and store the result. [stored] gets the note and the new anomalies. */
+    /**
+     * Judge one message and store the result. [arrivedMs]: when it arrived, on the clock of
+     * [flushOverdue] and [streamData]. [stored] gets the note and the new anomalies.
+     */
     @Synchronized
-    fun record(event: NasSignalingEvent, stored: (ShannonSignallingNote, List<ShannonAnomaly>) -> Unit = { _, _ -> }) {
-        val verdict = rules.evaluate(event)
+    fun record(
+        event: NasSignalingEvent,
+        arrivedMs: Long = event.wallClockMs,
+        stored: (ShannonSignallingNote, List<ShannonAnomaly>) -> Unit = { _, _ -> }
+    ) {
+        val verdict = rules.evaluate(event, arrivedMs)
         val outcome = if (verdict.anomalies.isEmpty()) {
             "Not an anomaly: ${verdict.reason}"
         } else {
@@ -35,9 +43,18 @@ internal class ShannonHistory(private val rules: ShannonRuleSet = ShannonRuleSet
         stored(note, verdict.anomalies)
     }
 
-    /** Store the held IMSI requests whose outcome is overdue. Returns them. */
+    /** Bytes arrived from the modem. Call before the messages in them are recorded. */
     @Synchronized
-    fun flushOverdue(nowMs: Long): List<ShannonAnomaly> = rules.flush(nowMs).onEach { addHeld(it, nowMs) }
+    fun streamData(nowMs: Long) = rules.streamData(nowMs)
+
+    /** The LTE cell a radio is on, as far as its system information said ([ShannonRuleSet.servingCell]). */
+    @Synchronized
+    fun servingCell(radioId: Int, cell: LteServingCell) = rules.servingCell(radioId, cell)
+
+    /** Store the held IMSI requests whose outcome is overdue. Returns them. [wallClockMs] dates the note. */
+    @Synchronized
+    fun flushOverdue(nowMs: Long, wallClockMs: Long = nowMs): List<ShannonAnomaly> =
+        rules.flush(nowMs).onEach { addHeld(it, wallClockMs) }
 
     /** The session ended: forget the rule state; held IMSI requests are stored and returned. */
     @Synchronized

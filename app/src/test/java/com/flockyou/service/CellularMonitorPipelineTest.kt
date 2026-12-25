@@ -232,6 +232,58 @@ class CellularMonitorPipelineTest {
         assertTrue(factors.toString(), factors.none { it.startsWith("Signal spiked") || it.startsWith("Very strong signal") })
     }
 
+    // ==================== the same 2G cell again ====================
+
+    private fun newDowngradeRows() = anomaliesOf(AnomalyType.ENCRYPTION_DOWNGRADE).count { it.resightingOf == null }
+
+    private fun fallBackTo(cellId: Long, lac: Int? = 4100, fromMnc: String = "56") {
+        step { cell(7_001_001L, lte, mnc = fromMnc) }
+        step { cell(cellId, gsm, tac = null, lac = lac) }
+    }
+
+    @Test
+    fun `falling back to the same 2G cell again alerts once`() {
+        repeat(5) { fallBackTo(7_002_001L) }
+        val raised = anomaliesOf(AnomalyType.ENCRYPTION_DOWNGRADE)
+        // The first one after a start lacks the generation history and is MEDIUM (no alert). The
+        // next is rated higher, so it is a report of its own; the rest update that row.
+        assertEquals(
+            listOf(ThreatLevel.MEDIUM) + List(4) { ThreatLevel.HIGH }, raised.map { it.severity }
+        )
+        assertEquals(listOf(null, null) + List(3) { raised[1].id }, raised.map { it.resightingOf })
+        // What SubsystemManager does with them: an alert for a new HIGH row
+        val rows = HashSet<String>()
+        assertEquals(1, raised.count {
+            com.flockyou.detection.handler.cellularDetectionAlerts(
+                rows.add(com.flockyou.detection.handler.cellularStoreKey(it)), it.severity
+            )
+        })
+    }
+
+    @Test
+    fun `another 2G cell, a new sign or a day later is a new row`() {
+        fallBackTo(7_002_001L)
+        fallBackTo(7_002_002L)
+        assertEquals("another cell ID", 2, newDowngradeRows())
+        fallBackTo(7_002_001L, lac = 4101)
+        assertEquals("another area", 3, newDowngradeRows())
+        fallBackTo(7_002_001L, fromMnc = "57")
+        assertEquals("the network changed as well", 4, newDowngradeRows())
+        fallBackTo(7_002_001L)
+        assertEquals(4, newDowngradeRows())
+        clock += DowngradeReports.REALERT_MS
+        fallBackTo(7_002_001L)
+        assertEquals("a day later", 5, newDowngradeRows())
+    }
+
+    @Test
+    fun `2G cells without a full identity are never merged`() {
+        repeat(3) { fallBackTo(7_002_001L, lac = null) }
+        assertEquals(3, newDowngradeRows())
+        repeat(3) { fallBackTo(7_002_001L, lac = 0xFFFF) }
+        assertEquals(6, newDowngradeRows())
+    }
+
     @Test
     fun `purge forgets the positions and cell history but still sees the next downgrade`() {
         step { cell(7_001_001L).copy(latitude = 50.0, longitude = 13.0) }

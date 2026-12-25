@@ -44,6 +44,9 @@ class NasMessageParser {
         private const val LTE_SECURITY_MODE_COMPLETE: Byte = 0x5E
         private const val LTE_DOWNLINK_NAS_TRANSPORT: Byte = 0x62
         private const val LTE_EXTENDED_SERVICE_REQUEST: Byte = 0x4C
+        // Sent by the phone to start a registration (TS 24.301 table 9.8.1). Never ciphered (4.4.5).
+        private const val LTE_ATTACH_REQUEST: Byte = 0x41
+        private const val LTE_TAU_REQUEST: Byte = 0x48
         /** Service types that ask for CS fallback (TS 24.301 9.9.3.27): own call, incoming call, emergency call */
         private val CS_FALLBACK_SERVICE_TYPES = 0..2
         private const val SERVICE_TYPE_INCOMING_CALL = 1
@@ -64,6 +67,8 @@ class NasMessageParser {
         private const val NR_AUTH_REQUEST: Byte = 0x56
         private const val NR_SECURITY_MODE_COMMAND: Byte = 0x5D
         private const val NR_REGISTRATION_REJECT: Byte = 0x44
+        /** Sent by the phone */
+        private const val NR_REGISTRATION_REQUEST: Byte = 0x41
         /** Deregistration request, UE terminated (0x45 is the UE originating one) */
         private const val NR_DEREGISTRATION_REQUEST_MT: Byte = 0x47
         private const val NR_SERVICE_REJECT: Byte = 0x4D
@@ -87,6 +92,8 @@ class NasMessageParser {
             LTE_SERVICE_REJECT, LTE_DETACH_REQUEST
         )
         private val LTE_UPLINK_HANDLED = setOf(LTE_EXTENDED_SERVICE_REQUEST)
+        private val LTE_REGISTRATION_START = setOf(LTE_ATTACH_REQUEST, LTE_TAU_REQUEST)
+        private val NR_REGISTRATION_START = setOf(NR_REGISTRATION_REQUEST)
         private val NR_HANDLED = setOf(
             NR_IDENTITY_REQUEST, NR_SECURITY_MODE_COMMAND, NR_AUTH_REQUEST, NR_REGISTRATION_REJECT,
             NR_SERVICE_REJECT, NR_DEREGISTRATION_REQUEST_MT
@@ -124,8 +131,9 @@ class NasMessageParser {
 
     /**
      * Parse one signalling message. Every message type handled here is sent by the network,
-     * with two exceptions: the phone's LTE Security Mode Complete and its Extended Service
-     * Request for a voice call ([parseUplink]).
+     * with these exceptions ([parseUplink]): the phone's LTE Security Mode Complete, its Extended
+     * Service Request for a voice call, and the start of a registration (LTE Attach Request and
+     * Tracking Area Update Request, 5G Registration Request).
      */
     fun parse(message: SdmSignalingMessage): NasSignalingEvent? =
         decode(message)?.also { it.radioId = message.radioId }
@@ -151,6 +159,10 @@ class NasMessageParser {
      * message type 0x5E.
      */
     private fun parseUplink(message: SdmSignalingMessage): NasSignalingEvent? {
+        if (message.layout == NasPduLocator.Layout.FIVEG_MM) {
+            NasPduLocator.locate(message.pdu, message.layout, NR_REGISTRATION_START) ?: return null
+            return registrationStarted(message, NasSignalingEvent.START_5G_REGISTRATION)
+        }
         if (message.layout != NasPduLocator.Layout.EPS_MM) return null
         val p = message.pdu
         if (p.isEmpty() || (p[0].toInt() and 0x0F) != EPS_PROTOCOL_DISCRIMINATOR) return null
@@ -159,7 +171,13 @@ class NasMessageParser {
             0 -> p.size >= 2 && p[1] == LTE_SECURITY_MODE_COMPLETE
             else -> false
         }
-        if (!complete) return parseCsFallbackRequest(message)
+        if (!complete) {
+            return when (NasPduLocator.locate(p, message.layout, LTE_REGISTRATION_START)?.get(0)) {
+                LTE_ATTACH_REQUEST -> registrationStarted(message, NasSignalingEvent.START_ATTACH)
+                LTE_TAU_REQUEST -> registrationStarted(message, NasSignalingEvent.START_TAU)
+                else -> parseCsFallbackRequest(message)
+            }
+        }
         return NasSignalingEvent.SecurityEstablished(
             timestamp = message.timestamp,
             wallClockMs = System.currentTimeMillis(),
@@ -167,6 +185,13 @@ class NasMessageParser {
             isDownlink = false
         )
     }
+
+    private fun registrationStarted(message: SdmSignalingMessage, kind: String) = NasSignalingEvent.RegistrationStarted(
+        timestamp = message.timestamp,
+        wallClockMs = System.currentTimeMillis(),
+        kind = kind,
+        isDownlink = false
+    )
 
     /**
      * The phone's LTE EXTENDED SERVICE REQUEST for CS fallback (TS 24.301 8.2.15): message
@@ -698,6 +723,18 @@ sealed class NasSignalingEvent {
     ) : NasSignalingEvent()
 
     /**
+     * The phone started a registration: LTE Attach Request or Tracking Area Update Request, 5G
+     * Registration Request. Never an anomaly; it says that whatever ran before it is over.
+     * [kind] is [START_ATTACH], [START_TAU] or [START_5G_REGISTRATION].
+     */
+    data class RegistrationStarted(
+        override val timestamp: Long,
+        override val wallClockMs: Long,
+        val kind: String,
+        override val isDownlink: Boolean
+    ) : NasSignalingEvent()
+
+    /**
      * Silent SMS (Type 0): Received without user notification.
      * Used by law enforcement to confirm device location.
      */
@@ -787,6 +824,9 @@ sealed class NasSignalingEvent {
     ) : NasSignalingEvent()
 
     companion object {
+        const val START_ATTACH = "attach request"
+        const val START_TAU = "tracking area update request"
+        const val START_5G_REGISTRATION = "5G registration request"
         const val REJECT_ATTACH = "ATTACH_REJECT"
         const val REJECT_SERVICE = "SERVICE_REJECT"
         const val NETWORK_DETACH = "DETACH_REQUEST"

@@ -161,7 +161,15 @@ internal suspend fun ScanningService.handleDetection(
         val ownTracked = isOwnTrackedDevice(stored, incoming = detectionWithFp)
         // Every real sighting feeds the per-device history used for following detection
         if (upsert.outcome != UpsertResult.Outcome.THROTTLED && !isTestData) {
-            crossDomainAnalyzer.recordSighting(stored, detectionWithFp, isOwnDevice = ownTracked)
+            // The accuracy only when the held fix is the one this sighting was placed at
+            val fix = currentLocation?.takeIf {
+                it.hasAccuracy() && it.latitude == detectionWithFp.latitude && it.longitude == detectionWithFp.longitude
+            }
+            crossDomainAnalyzer.recordSighting(
+                stored, detectionWithFp, isOwnDevice = ownTracked,
+                accuracyMeters = fix?.accuracy,
+                lastMotionAt = com.flockyou.detection.framework.DeviceMotionMonitor.lastMotionAtOrNull()
+            )
         }
         // The series of sightings of the row, for the detail screen (memory only)
         if (upsert.outcome != UpsertResult.Outcome.THROTTLED) {

@@ -88,6 +88,15 @@ class WifiHandlerPrecisionTest {
     }
 
     @Test
+    fun `fleet router heard twice in the same traffic stays LOW`() {
+        val bssid = "00:30:44:5A:6B:7E"
+        val t = System.currentTimeMillis() - 6 * 60_000L
+        handler.handlePatternMatching(context("", bssid, lat = 32.7000, timestamp = t))
+        val detection = handler.handlePatternMatching(context("", bssid, lat = 32.7095, timestamp = t + 5 * 60_000L + 30_000L))!!.detection
+        assertEquals(40, detection.threatScore)
+    }
+
+    @Test
     fun `fleet router passed in freeway traffic within a minute stays LOW`() {
         // 1.3 km in 40 s: every car in range does that at motorway speed
         val bssid = "00:30:44:5A:6B:7D"

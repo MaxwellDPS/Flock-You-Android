@@ -514,6 +514,7 @@ class ShannonDiagMonitor(
                     continue
                 }
                 lastDataAt = SystemClock.elapsedRealtime()
+                history.streamData(lastDataAt)
                 unansweredRefreshes = 0
 
                 if (bytesTotal == 0L) {
@@ -541,7 +542,9 @@ class ShannonDiagMonitor(
                     val found = if (frame.command == SdmFrameParser.LTE_RRC_OTA_PACKET &&
                         frame.group == SdmFrameParser.GROUP_LTE
                     ) {
-                        rrcParser.parseAll(frame)
+                        rrcParser.parseAll(frame).also {
+                            rrcParser.servingCell(frame.radioId)?.let { cell -> history.servingCell(frame.radioId, cell) }
+                        }
                     } else if (frame.command == SdmFrameParser.COMMON_NR_RRC_SIGNALING_INFO &&
                         frame.group == SdmFrameParser.GROUP_COMMON
                     ) {
@@ -555,7 +558,7 @@ class ShannonDiagMonitor(
                         eventsParsed++
                         gotEvent = true
                         _events.tryEmit(event)
-                        processEvent(event)
+                        processEvent(event, lastDataAt)
                     }
                 }
                 // After the messages just read: the outcome may be among them
@@ -640,19 +643,23 @@ class ShannonDiagMonitor(
             .also { it.radioId = event.radioId } // not part of what copy() copies
     }
 
-    private fun processEvent(event: NasSignalingEvent) {
-        history.record(event) { note, found ->
+    /** [arrivedAtMs]: elapsedRealtime of the read that delivered it; a correction of the clock does not move it. */
+    private fun processEvent(event: NasSignalingEvent, arrivedAtMs: Long) {
+        history.record(event, arrivedAtMs) { note, found ->
             // Log.i is stripped from release builds (proguard-rules.pro), so this is a warning like the statistics line
             Log.w(TAG, "SDM signalling: ${note.message} -> ${note.outcome}")
             found.forEach(::logAnomaly)
         }
     }
 
-    /** A held IMSI request whose outcome is overdue is reported at its full rating. */
+    /**
+     * A held IMSI request whose outcome is overdue is reported at its full rating. Its wait is
+     * measured on elapsedRealtime; the wait for system information still uses the wall clock.
+     */
     private fun flushOverdue() {
-        val now = System.currentTimeMillis()
-        flushSystemInformation(now)
-        released(history.flushOverdue(now))
+        val wallClock = System.currentTimeMillis()
+        flushSystemInformation(wallClock)
+        released(history.flushOverdue(SystemClock.elapsedRealtime(), wallClock))
     }
 
     /** A cell's system information whose scheduled SIB5 did not come by [until] is judged without it. */
@@ -661,7 +668,7 @@ class ShannonDiagMonitor(
         for (event in events) {
             eventsParsed++
             _events.tryEmit(event)
-            processEvent(event)
+            processEvent(event, SystemClock.elapsedRealtime())
         }
         if (events.isNotEmpty()) updateStatistics()
     }

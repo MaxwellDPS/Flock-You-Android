@@ -4,6 +4,7 @@ import com.flockyou.shannon.sdm.AuthType
 import com.flockyou.shannon.sdm.CipherAlgorithm
 import com.flockyou.shannon.sdm.IdentityType
 import com.flockyou.shannon.sdm.IntegrityAlgorithm
+import com.flockyou.shannon.sdm.LteServingCell
 import com.flockyou.shannon.sdm.NasSignalingEvent
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -420,5 +421,168 @@ class ShannonAnomalyRulesTest {
                 NasSignalingEvent.AuthenticationRequest(0L, 1L, AuthType.LTE, isRandValid = true, isAutnValid = true, isDownlink = true)
             ).isEmpty()
         )
+    }
+
+    // ---- the secured connection has to belong to the request
+
+    private fun started(kind: String, at: Long) = NasSignalingEvent.RegistrationStarted(0L, at, kind, isDownlink = false)
+    private val cellA = LteServingCell("cell-a", setOf("73456"))
+    private val cellB = LteServingCell("cell-b", setOf("73456"))
+
+    @Test
+    fun `an ordinary re-identification stays low - the attach request comes before the identity request`() {
+        rules.servingCell(cellA)
+        assertTrue(eval(started(NasSignalingEvent.START_ATTACH, 9_800L)).isEmpty())
+        eval(identity(IdentityType.IMSI, at = 10_000L))
+        rules.servingCell(cellA) // system information of the same cell again
+        eval(smc(CipherAlgorithm.EEA2, IntegrityAlgorithm.EIA2))
+        assertEquals(ShannonSeverity.LOW, one(established(12_000L)).severity)
+    }
+
+    @Test
+    fun `a new registration between the request and the secured connection keeps the full rating`() {
+        for (kind in listOf(
+            NasSignalingEvent.START_ATTACH, NasSignalingEvent.START_TAU, NasSignalingEvent.START_5G_REGISTRATION
+        )) {
+            eval(identity(IdentityType.IMSI, at = 10_000L))
+            assertTrue(eval(started(kind, 11_000L)).isEmpty())
+            val anomaly = one(established(12_000L))
+            assertEquals(kind, ShannonSeverity.CRITICAL, anomaly.severity)
+            assertEquals(0.85f, anomaly.confidence, 0.0001f)
+            assertTrue(anomaly.details["outcome"]!!.contains(kind))
+            assertNull(rules.flush(10_000L + hold + 1))
+        }
+    }
+
+    @Test
+    fun `another cell or a handover before the secured connection keeps the full rating`() {
+        rules.servingCell(cellA)
+        eval(identity(IdentityType.IMSI, at = 10_000L))
+        rules.servingCell(cellB)
+        rules.servingCell(cellA) // back again: it was still left
+        assertEquals(ShannonSeverity.CRITICAL, one(established(12_000L)).severity)
+
+        eval(identity(IdentityType.IMSI, at = 20_000L))
+        eval(
+            NasSignalingEvent.SecurityModeCommand(
+                0L, 21_000L, CipherAlgorithm.EEA2, IntegrityAlgorithm.EIA2, AuthType.LTE, true,
+                com.flockyou.shannon.sdm.SecurityLayer.RRC_HANDOVER
+            )
+        )
+        assertEquals(ShannonSeverity.CRITICAL, one(established(22_000L)).severity)
+    }
+
+    @Test
+    fun `the first system information read after the request is no cell change, the next cell is`() {
+        eval(identity(IdentityType.IMSI, at = 10_000L))
+        rules.servingCell(cellA)
+        assertEquals(ShannonSeverity.LOW, one(established(11_000L)).severity)
+        rules.reset()
+        eval(identity(IdentityType.IMSI, at = 20_000L))
+        rules.servingCell(cellA)
+        rules.servingCell(cellB)
+        assertEquals(ShannonSeverity.CRITICAL, one(established(21_000L)).severity)
+    }
+
+    @Test
+    fun `a second request after a new registration still reports both in full`() {
+        eval(identity(IdentityType.IMSI, at = 10_000L))
+        eval(started(NasSignalingEvent.START_ATTACH, 11_000L))
+        val both = eval(identity(IdentityType.IMSI, at = 11_500L))
+        assertEquals(listOf(ShannonSeverity.CRITICAL, ShannonSeverity.CRITICAL), both.map { it.severity })
+    }
+
+    @Test
+    fun `a registration of the other SIM says nothing about this one`() {
+        val set = ShannonRuleSet(newId = { "id" })
+        set.evaluate(identity(IdentityType.IMSI, at = 10_000L))
+        set.evaluate(started(NasSignalingEvent.START_ATTACH, 10_500L).apply { radioId = 1 })
+        set.servingCell(1, cellB)
+        assertEquals(ShannonSeverity.LOW, set.evaluate(established(11_000L)).anomalies.single().severity)
+    }
+
+    // ---- gaps in the modem's stream
+
+    private fun establishedLate(at: Long, modemSeconds: Long) =
+        NasSignalingEvent.SecurityEstablished(modemSeconds * 1_000_000L, at, AuthType.LTE, isDownlink = false)
+
+    /** The request arrives at 10 s and nothing after it. */
+    private fun silentAfterRequest() = ShannonRuleSet(newId = { "id" }).also {
+        it.streamData(10_000L)
+        it.evaluate(identity(IdentityType.IMSI, at = 10_000L))
+    }
+
+    @Test
+    fun `silence decides nothing, and the secured connection after it still explains the request`() {
+        val set = silentAfterRequest()
+        assertTrue(set.flush(10_000L + hold + 10_000L).isEmpty())
+        set.streamData(40_000L)
+        assertTrue(set.flush(40_000L).isEmpty())
+        val anomaly = set.evaluate(establishedLate(41_000L, modemSeconds = 3)).anomalies.single()
+        assertEquals(ShannonSeverity.LOW, anomaly.severity)
+        assertEquals("3", anomaly.details["secondsToSecuredConnection"])
+        assertTrue(set.flush(60_000L).isEmpty())
+    }
+
+    @Test
+    fun `data without a secured connection after a gap releases the request in full`() {
+        val set = silentAfterRequest()
+        set.streamData(40_000L)
+        assertTrue(set.flush(40_000L + ShannonAnomalyRules.RESUME_SETTLE_MS).isEmpty())
+        val released = set.flush(40_001L + ShannonAnomalyRules.RESUME_SETTLE_MS).single()
+        assertEquals(ShannonSeverity.CRITICAL, released.severity)
+        assertTrue(set.evaluate(establishedLate(43_000L, modemSeconds = 3)).anomalies.isEmpty())
+    }
+
+    @Test
+    fun `after a gap the modem's time stamps must put the two messages close together`() {
+        val set = silentAfterRequest()
+        set.streamData(40_000L)
+        assertEquals(
+            ShannonSeverity.CRITICAL, set.evaluate(establishedLate(40_000L, modemSeconds = 25)).anomalies.single().severity
+        )
+        // Over the wrap of the modem's 32-bit counter
+        assertEquals(2_000L, ShannonAnomalyRules.modemAgeMs(0xFFFF_FFFFL - 999_999L, 1_000_000L))
+    }
+
+    @Test
+    fun `a new registration after a gap keeps the full rating`() {
+        val set = silentAfterRequest()
+        set.streamData(40_000L)
+        set.evaluate(started(NasSignalingEvent.START_TAU, 40_000L))
+        assertEquals(
+            ShannonSeverity.CRITICAL, set.evaluate(establishedLate(40_000L, modemSeconds = 5)).anomalies.single().severity
+        )
+    }
+
+    @Test
+    fun `endless silence has an upper limit and a session end releases at once`() {
+        val limit = 10_000L + ShannonAnomalyRules.MAX_HOLD_MS
+        val set = silentAfterRequest()
+        assertTrue(set.flush(limit).isEmpty())
+        assertEquals(ShannonSeverity.CRITICAL, set.flush(limit + 1).single().severity)
+        assertEquals(ShannonSeverity.CRITICAL, silentAfterRequest().reset().single().severity)
+        // Data after the limit explains nothing any more
+        val late = silentAfterRequest()
+        late.streamData(limit + 1)
+        assertEquals(ShannonSeverity.CRITICAL, late.evaluate(establishedLate(limit + 1, 3)).anomalies.single().severity)
+    }
+
+    @Test
+    fun `the wait is not longer while the stream flows, or when it only trickles`() {
+        val end = 10_000L + hold
+        val flowing = silentAfterRequest()
+        for (t in 10_500L..end step 500L) flowing.streamData(t)
+        assertEquals(ShannonSeverity.CRITICAL, flowing.flush(end + 1).single().severity)
+
+        val lateAnswer = silentAfterRequest()
+        for (t in 10_500L..(end + 500L) step 500L) lateAnswer.streamData(t)
+        assertEquals(
+            ShannonSeverity.CRITICAL, lateAnswer.evaluate(establishedLate(end + 500L, 3)).anomalies.single().severity
+        )
+
+        val trickle = silentAfterRequest()
+        for (t in 13_000L..28_000L step 3_000L) trickle.streamData(t)
+        assertEquals(ShannonSeverity.CRITICAL, trickle.flush(28_000L).single().severity)
     }
 }

@@ -101,6 +101,61 @@ class DroneFlightPatternAnalyzerTest {
         assertEquals("100 m, closing at 12 m/s", finding!!.detail)
     }
 
+    @Test
+    fun `driving towards a hovering drone is not the drone approaching`() {
+        // The same relative motion flown by the drone at a still phone is an approach
+        val flown = F.track(durationS = 38) { t -> 0.0 to (600.0 - 14.0 * t) }
+        assertNotNull(assessFinal(flown).finding(DroneFlightPattern.INTERCEPT))
+
+        // Car at 14 m/s, then a bicycle at 5 m/s; the drone hovers with position noise
+        for ((speed, durationS) in listOf(14.0 to 38, 5.0 to 60)) {
+            val random = Random(11)
+            val start = -(speed * durationS + 70.0)
+            val points = F.track(durationS = durationS, phone = { t -> 0.0 to (start + speed * t) }) {
+                ((random.nextDouble() - 0.5) * 6.0) to ((random.nextDouble() - 0.5) * 6.0)
+            }
+            assertNeverFinds(points, DroneFlightPattern.INTERCEPT)
+        }
+    }
+
+    @Test
+    fun `catching up with a drone that flies away is not the drone approaching`() {
+        val points = F.track(durationS = 30, phone = { t -> 0.0 to (20.0 * t) }) { t -> 0.0 to (450.0 + 8.0 * t) }
+        assertNeverFinds(points, DroneFlightPattern.INTERCEPT)
+    }
+
+    @Test
+    fun `drone flying at a walking user is an intercept`() {
+        // The user walks towards the drone at 1.5 m/s; a slow and a normal approach
+        for (droneSpeed in listOf(2.0, 8.0)) {
+            val closing = droneSpeed + 1.5
+            val from = 40.0 + 30.0 * closing
+            val points = F.track(durationS = 30, phone = { t -> 0.0 to (1.5 * t) }) { t -> 0.0 to (from - droneSpeed * t) }
+            assertNotNull("$droneSpeed m/s", assessFinal(points).finding(DroneFlightPattern.INTERCEPT))
+        }
+    }
+
+    @Test
+    fun `drone flying at an oncoming car is an intercept`() {
+        // Car at 20 m/s, drone at 10 m/s, head on
+        val points = F.track(durationS = 20, phone = { t -> 0.0 to (20.0 * t) }) { t -> 0.0 to (800.5 - 10.0 * t) }
+        val finding = assessFinal(points).finding(DroneFlightPattern.INTERCEPT)
+        assertNotNull(finding)
+        assertEquals("200 m, closing at 30 m/s", finding!!.detail)
+    }
+
+    @Test
+    fun `the drone's own share of the closing speed decides`() {
+        // Still user: all of it is the drone's
+        assertTrue(DroneFlightPatternAnalyzer.dronesOwnApproach(3.0, 3.0, spanS = 10.0))
+        // Fast road: a quarter of the user's speed is enough, less is not
+        assertTrue(DroneFlightPatternAnalyzer.dronesOwnApproach(8.0, 38.0, spanS = 10.0))
+        assertFalse(DroneFlightPatternAnalyzer.dronesOwnApproach(5.0, 35.0, spanS = 10.0))
+        // Position noise of a hovering drone
+        assertFalse(DroneFlightPatternAnalyzer.dronesOwnApproach(1.0, 4.0, spanS = 30.0))
+        assertFalse(DroneFlightPatternAnalyzer.dronesOwnApproach(1.6, 6.0, spanS = 8.0))
+    }
+
     // ==================== Hover / jitter ====================
 
     @Test

@@ -500,10 +500,10 @@ class RogueWifiMonitor(
     @Volatile private var pendingDrop: WifiReconnectRules.Drop? = null
     private val anomalyReportLock = Any()
 
-    /** A report of [type] for this network name or access point within [windowMs] before [now]. */
+    /** A report of [type] for this network name or access point within [windowMs] before [now] ([WifiDisconnectRules.corroborates]). */
     internal fun anomalySeen(type: WifiAnomalyType, ssid: String?, bssid: String?, now: Long, windowMs: Long): Boolean =
         detectedAnomalies.any {
-            it.type == type && now - it.timestamp in 0..windowMs &&
+            it.type == type && WifiDisconnectRules.corroborates(it) && now - it.timestamp in 0..windowMs &&
                 ((ssid != null && it.ssid == ssid) || (bssid != null && it.bssid.equals(bssid, ignoreCase = true)))
         }
 
@@ -1137,10 +1137,7 @@ class RogueWifiMonitor(
         if (recent.size < WifiDisconnectRules.MIN_DISCONNECTS) return
 
         val network = recent.last()
-        val twinSeen = network.ssid != null && detectedAnomalies.any {
-            it.type == WifiAnomalyType.EVIL_TWIN && it.ssid == network.ssid &&
-                now - it.timestamp in 0..DISCONNECT_TWIN_WINDOW_MS
-        }
+        val twinSeen = anomalySeen(WifiAnomalyType.EVIL_TWIN, network.ssid, null, now, DISCONNECT_TWIN_WINDOW_MS)
         // Frames counted by a raw-frame receiver (a USB sniffer board runs next to the phone's
         // own WiFi) for the network the phone keeps being dropped from
         val framesSeen = anomalySeen(WifiAnomalyType.DEAUTH_ATTACK, network.ssid, network.bssid, now, DISCONNECT_TWIN_WINDOW_MS)

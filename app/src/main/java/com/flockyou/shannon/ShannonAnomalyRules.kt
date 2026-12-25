@@ -4,6 +4,7 @@ import com.flockyou.shannon.sdm.AuthType
 import com.flockyou.shannon.sdm.IdentityType
 import com.flockyou.shannon.sdm.IntegrityAlgorithm
 import com.flockyou.shannon.sdm.LteRrcSysInfo
+import com.flockyou.shannon.sdm.LteServingCell
 import com.flockyou.shannon.sdm.NasSignalingEvent
 import com.flockyou.shannon.sdm.SecurityLayer
 import java.util.UUID
@@ -52,13 +53,45 @@ import java.util.UUID
  * to ignore the alert that matters.
  *
  * Why this does not hide a catcher: the lower rating needs the phone's own SECURITY MODE
- * COMPLETE within [OUTCOME_HOLD_MS] of the request. The phone sends that only after checking
- * the network's integrity code with the key derived from its SIM, which a fake base station
- * does not have. Nothing the network sends can lower the rating, so a catcher cannot talk
- * the detector down. Everything else keeps the old rating: no outcome seen in time (a
- * catcher that takes the IMSI and drops the radio link looks like this, since the app does
- * not see RRC), a reject or detach, a second request, a null cipher or null integrity, the
- * session ending. Not lowered on GSM, where the network never proves anything.
+ * COMPLETE within [OUTCOME_HOLD_MS] of the request, on the connection that asked. The phone
+ * sends that only after checking the network's integrity code with the key derived from its
+ * SIM, which a fake base station does not have. Nothing the network sends can lower the rating, so a catcher cannot talk
+ * the detector down. Everything else keeps the old rating: no outcome seen in time, a new
+ * registration or another cell before the secured connection (next section), a reject or
+ * detach, a second request, a null cipher or null integrity, the session ending. Not lowered on GSM, where the network never proves anything.
+ *
+ * ## The secured connection must belong to the request
+ *
+ * A catcher takes the IMSI and drops the phone; the phone then registers with the real network
+ * and sets up security there, often within the same seconds. That connection explains nothing.
+ * The rating is therefore kept when, between the request and the phone's SECURITY MODE COMPLETE,
+ *  - the phone started a registration: LTE attach or tracking area update request, 5G
+ *    registration request. In an ordinary re-identification this message comes BEFORE the
+ *    identity request (TS 24.301 5.5.1.2: attach request, identity request, authentication,
+ *    security mode, accept), and nothing in the procedure repeats it, or
+ *  - the LTE cell changed: SIB1 with another cell identity or other networks, or a handover.
+ * A secured connection on the other radio (SIM) never counted: [ShannonRuleSet].
+ *
+ * Not seen: a move with no new registration message, to a cell whose SIB1 the modem did not
+ * deliver or could not be read, or that copies identity and networks of the first; and a cell
+ * change when no SIB1 had been read before the first one after the request.
+ *
+ * ## A gap in the modem's stream
+ *
+ * The modem delivers in bursts and can be silent for longer than the wait. Silence says nothing
+ * about the outcome, so a wait that ends in silence is decided when bytes arrive again: the
+ * messages in the next [RESUME_SETTLE_MS] may still explain the request, after that, or
+ * [MAX_HOLD_MS] after the request at the latest, it is reported at its full rating. While
+ * bytes keep coming the wait is [OUTCOME_HOLD_MS] and not longer.
+ *
+ * Detection-lowering change, justification: a request on a real network whose secured
+ * connection was delivered late was reported CRITICAL. After a gap the arrival times say
+ * nothing about the time between the two messages, so the modem's own time stamps must ALSO
+ * put them at most [OUTCOME_HOLD_MS] apart. They only ever add a condition. Their unit
+ * (microseconds) has not been checked on a device: with a finer one the request keeps its full
+ * rating, with a coarser one a secured connection up to [MAX_HOLD_MS] later, delivered right
+ * after a gap, still explains it. Remaining gap: the alert for a real catcher comes later when the modem falls
+ * silent right after the request, up to [MAX_HOLD_MS].
  *
  * What stays possible and is reported LOW, not hidden: a relay that passes the phone's
  * authentication through to the real network. No NAS-only observer can tell that case apart
@@ -78,8 +111,12 @@ import java.util.UUID
  * catcher that broadcasts a foreign network code gets the lower follow-up, next to the
  * unchanged alert for the request.
  *
- * Cost of the first case: the alert for a plain LTE IMSI request is held until its outcome is known, at most
- * [OUTCOME_HOLD_MS].
+ * Cost of the first case: the alert for a plain LTE IMSI request is held until its outcome is known,
+ * [OUTCOME_HOLD_MS], or up to [MAX_HOLD_MS] while the modem sends nothing.
+ *
+ * Times: [evaluate], [flush] and [streamResumed] take arrival times on one clock. The monitor
+ * passes elapsedRealtime, which a clock correction does not move. Findings are dated with the
+ * message's wall clock time.
  *
  * Pure Kotlin, unit tested in `ShannonAnomalyRulesTest`. Not thread safe: used from the
  * reader coroutine only.
@@ -96,8 +133,17 @@ class ShannonAnomalyRules(
     /** [NasSignalingEvent.IdentityRequest.homeNetwork] of that request */
     private var lastImsiRequestHome: Boolean? = null
 
+    private class Held(val request: NasSignalingEvent.IdentityRequest, val arrivedMs: Long, var cell: LteServingCell?) {
+        /** Set when the stream resumed after a gap: until then the outcome may still arrive. */
+        var decideByMs: Long? = null
+        /** Why a secured connection from now on belongs to something else; null while it does not. */
+        var movedOn: String? = null
+    }
+
     /** Plain LTE IMSI request whose outcome is not known yet. */
-    private var held: NasSignalingEvent.IdentityRequest? = null
+    private var held: Held? = null
+
+    private var servingCell: LteServingCell? = null
 
     /** When the phone last asked for voice-call fallback; used up by the move to 2G it explains. */
     private var csFallbackRequestMs: Long? = null
@@ -111,22 +157,62 @@ class ShannonAnomalyRules(
         lastImsiRequestMs = null
         lastImsiRequestRat = null
         csFallbackRequestMs = null
+        servingCell = null
         return pending
     }
 
-    /** Call regularly. Returns the held IMSI request, at its full rating, once its outcome is overdue. */
-    fun flush(nowMs: Long): ShannonAnomaly? {
+    /**
+     * Call regularly. Returns the held IMSI request, at its full rating, once its outcome is
+     * overdue. [lastDataMs]: when the modem last sent anything; null when that is not tracked,
+     * and the stream then counts as flowing.
+     */
+    fun flush(nowMs: Long, lastDataMs: Long? = null): ShannonAnomaly? {
         val pending = held ?: return null
-        val age = nowMs - pending.wallClockMs
+        val age = nowMs - pending.arrivedMs
         if (age in 0..OUTCOME_HOLD_MS) return null
-        return releaseHeld("no secured connection followed within ${OUTCOME_HOLD_MS / 1000} s")
+        if (age in 0..MAX_HOLD_MS) {
+            val decideBy = pending.decideByMs
+            if (decideBy != null) {
+                if (nowMs <= decideBy) return null
+            } else if (lastDataMs != null && lastDataMs - pending.arrivedMs < OUTCOME_HOLD_MS) {
+                return null // nothing arrived since the wait ended: decided when data flows again
+            }
+        }
+        return releaseHeld(NOT_FOLLOWED)
     }
 
-    fun evaluate(event: NasSignalingEvent): Verdict = when (event) {
+    /** Bytes arrived after a gap ([ShannonRuleSet.STREAM_GAP_MS]). Call before the messages in them. */
+    fun streamResumed(nowMs: Long) {
+        val pending = held ?: return
+        val age = nowMs - pending.arrivedMs
+        // Once per request, so that a stream that trickles cannot move the decision again and again
+        if (pending.decideByMs == null && age > OUTCOME_HOLD_MS - RESUME_SETTLE_MS && age <= MAX_HOLD_MS) {
+            pending.decideByMs = minOf(nowMs + RESUME_SETTLE_MS, pending.arrivedMs + MAX_HOLD_MS)
+        }
+    }
+
+    /** The LTE cell the phone read system information from last. Repeats are fine. */
+    fun servingCell(cell: LteServingCell) {
+        servingCell = cell
+        val pending = held ?: return
+        val before = pending.cell
+        if (before == null) pending.cell = cell else if (cell.differsFrom(before)) movedOn("the phone moved to another cell")
+    }
+
+    private fun movedOn(what: String) {
+        val pending = held ?: return
+        if (pending.movedOn == null) pending.movedOn = what
+    }
+
+    fun evaluate(event: NasSignalingEvent, nowMs: Long = event.wallClockMs): Verdict = when (event) {
         is NasSignalingEvent.SecurityModeCommand -> securityMode(event)
-        is NasSignalingEvent.IdentityRequest -> identityRequest(event)
-        is NasSignalingEvent.RegistrationReject -> connectionRefused(event)
-        is NasSignalingEvent.SecurityEstablished -> securityEstablished(event)
+        is NasSignalingEvent.IdentityRequest -> identityRequest(event, nowMs)
+        is NasSignalingEvent.RegistrationReject -> connectionRefused(event, nowMs)
+        is NasSignalingEvent.SecurityEstablished -> securityEstablished(event, nowMs)
+        is NasSignalingEvent.RegistrationStarted -> {
+            movedOn("the phone started a new registration (${event.kind})")
+            none("the phone starts a registration: routine")
+        }
         is NasSignalingEvent.SilentSms -> one(
             anomaly(
                 event, ShannonAnomalyType.SILENT_SMS, ShannonSeverity.HIGH, 0.85f,
@@ -135,9 +221,9 @@ class ShannonAnomalyRules(
             ),
             "Type 0 SMS is always reported"
         )
-        is NasSignalingEvent.Forced2gRedirect -> redirectTo2g(event)
+        is NasSignalingEvent.Forced2gRedirect -> redirectTo2g(event, nowMs)
         is NasSignalingEvent.CsFallbackRequested -> {
-            csFallbackRequestMs = event.wallClockMs
+            csFallbackRequestMs = nowMs
             none("the phone asked to leave 4G for a voice call")
         }
         is NasSignalingEvent.LegacyReselectionPriority -> legacyPriority(event)
@@ -196,12 +282,12 @@ class ShannonAnomalyRules(
         )
     }
 
-    private fun redirectTo2g(event: NasSignalingEvent.Forced2gRedirect): Verdict {
+    private fun redirectTo2g(event: NasSignalingEvent.Forced2gRedirect, nowMs: Long): Verdict {
         // Being sent to 2G is no proof of a real network: a held IMSI request keeps its rating
         val pending = releaseHeld("the network then redirected the phone to 2G")
         val requestedAt = csFallbackRequestMs
         csFallbackRequestMs = null
-        val phoneAsked = requestedAt != null && event.wallClockMs - requestedAt in 0..CS_FALLBACK_WINDOW_MS
+        val phoneAsked = requestedAt != null && nowMs - requestedAt in 0..CS_FALLBACK_WINDOW_MS
         val callFallback = phoneAsked || event.csFallbackIndicated
         val details = mapOf(
             "sourceRat" to event.sourceRat,
@@ -269,16 +355,19 @@ class ShannonAnomalyRules(
                     "connection can be forged.",
                 details
             )
-            else -> return none("cipher and integrity protection are both on")
+            else -> {
+                if (event.layer == SecurityLayer.RRC_HANDOVER) movedOn("a handover")
+                return none("cipher and integrity protection are both on")
+            }
         }
         // A connection without protection is no proof of a real network: the held request keeps its rating
         val pending = releaseHeld("the network then switched protection off")
         return Verdict(listOfNotNull(pending, finding), "protection switched off by the network")
     }
 
-    private fun identityRequest(event: NasSignalingEvent.IdentityRequest): Verdict {
+    private fun identityRequest(event: NasSignalingEvent.IdentityRequest, nowMs: Long): Verdict {
         return when (event.identityType) {
-            IdentityType.IMSI -> imsiRequest(event)
+            IdentityType.IMSI -> imsiRequest(event, nowMs)
             IdentityType.IMEI, IdentityType.IMEISV -> when {
                 event.authType == AuthType.GSM -> none("on 2G/3G the device identity is routinely asked before ciphering")
                 event.securityProtected -> none("asked after security was set up, as real networks do")
@@ -297,9 +386,9 @@ class ShannonAnomalyRules(
         }
     }
 
-    private fun imsiRequest(event: NasSignalingEvent.IdentityRequest): Verdict {
+    private fun imsiRequest(event: NasSignalingEvent.IdentityRequest, nowMs: Long): Verdict {
         val earlier = held
-        lastImsiRequestMs = event.wallClockMs
+        lastImsiRequestMs = nowMs
         lastImsiRequestRat = event.authType
         lastImsiRequestHome = event.homeNetwork
         if (event.securityProtected) {
@@ -314,7 +403,7 @@ class ShannonAnomalyRules(
             return Verdict(listOfNotNull(pending, finding), "IMSI asked after authentication")
         }
         if (event.authType == AuthType.LTE && earlier == null) {
-            held = event
+            held = Held(event, nowMs, servingCell)
             return none("held up to ${OUTCOME_HOLD_MS / 1000} s to see whether a secured connection follows")
         }
         // 2G/3G (the network never proves itself), or a repeat while the first is still open
@@ -326,13 +415,26 @@ class ShannonAnomalyRules(
         )
     }
 
-    private fun securityEstablished(event: NasSignalingEvent.SecurityEstablished): Verdict {
-        val pending = held ?: return none("the phone accepted the network's security mode command")
-        val age = event.wallClockMs - pending.wallClockMs
-        if (age !in 0..OUTCOME_HOLD_MS) {
+    private fun securityEstablished(event: NasSignalingEvent.SecurityEstablished, nowMs: Long): Verdict {
+        val waiting = held ?: return none("the phone accepted the network's security mode command")
+        val pending = waiting.request
+        val arrivalAge = nowMs - waiting.arrivedMs
+        val age = if (arrivalAge in 0..OUTCOME_HOLD_MS) arrivalAge else {
+            // Late in arrival time: only a gap in the stream excuses that, and then the modem's
+            // own time stamps have to put the two messages close together
+            val afterGap = waiting.decideByMs?.let { nowMs <= it } ?: false
+            modemAgeMs(pending.timestamp, event.timestamp).takeIf { afterGap && it <= OUTCOME_HOLD_MS }
+        }
+        if (age == null) {
             return Verdict(
-                listOfNotNull(releaseHeld("no secured connection followed within ${OUTCOME_HOLD_MS / 1000} s")),
+                listOfNotNull(releaseHeld(NOT_FOLLOWED)),
                 "secured connection came too late to explain the IMSI request"
+            )
+        }
+        waiting.movedOn?.let { moved ->
+            return Verdict(
+                listOfNotNull(releaseHeld("a secured connection followed, but only after this: $moved")),
+                "secured connection does not explain the IMSI request: $moved in between"
             )
         }
         held = null
@@ -353,14 +455,14 @@ class ShannonAnomalyRules(
         return one(finding, "IMSI request explained: the phone verified the network and security was set up")
     }
 
-    private fun connectionRefused(event: NasSignalingEvent.RegistrationReject): Verdict {
+    private fun connectionRefused(event: NasSignalingEvent.RegistrationReject, nowMs: Long): Verdict {
         val what = event.rejectType.replace('_', ' ').lowercase()
         val cause = if (event.causeCode != 0) " (cause #${event.causeCode})" else ""
         val requestedAt = lastImsiRequestMs ?: return none("no IMSI request before it; rejects are rated from the platform's report")
         val rat = lastImsiRequestRat
-        val elapsed = event.wallClockMs - requestedAt
+        val elapsed = nowMs - requestedAt
         if (elapsed !in 0..IDENTITY_THEN_DROP_WINDOW_MS) {
-            val pending = releaseHeld("no secured connection followed within ${OUTCOME_HOLD_MS / 1000} s")
+            val pending = releaseHeld(NOT_FOLLOWED)
             lastImsiRequestMs = null
             lastImsiRequestRat = null
             return Verdict(listOfNotNull(pending), "the IMSI request before it is too old to be tied to it")
@@ -408,7 +510,7 @@ class ShannonAnomalyRules(
     private fun releaseHeld(outcome: String): ShannonAnomaly? {
         val pending = held ?: return null
         held = null
-        return plainImsiAnomaly(pending, outcome)
+        return plainImsiAnomaly(pending.request, outcome)
     }
 
     private fun plainImsiAnomaly(event: NasSignalingEvent.IdentityRequest, outcome: String?) = anomaly(
@@ -456,9 +558,27 @@ class ShannonAnomalyRules(
          *
          * Measured in arrival time, not with the modem's own time stamps: nobody has checked on
          * a device that those count microseconds without a break, and a wrong unit would lower
-         * the rating of a request whose secured connection came much later.
+         * the rating of a request whose secured connection came much later. Only after a gap in
+         * the stream are the time stamps read as well, as one more condition ([modemAgeMs]).
          */
         const val OUTCOME_HOLD_MS = 15_000L
+
+        /**
+         * Longest wait when the modem sends nothing. Below the 70 s after which a silent session
+         * is restarted ([ShannonStreamRefresh]), and long enough for several of its refreshes.
+         */
+        const val MAX_HOLD_MS = 60_000L
+
+        /** After a gap: how long the messages that piled up may take to be read. */
+        const val RESUME_SETTLE_MS = 2_000L
+
+        private const val NOT_FOLLOWED = "no secured connection followed within ${OUTCOME_HOLD_MS / 1000} s"
+
+        /** The modem's time stamp counts microseconds and wraps at 2^32, i.e. after 71 minutes. */
+        private const val MODEM_CLOCK_MASK = 0xFFFF_FFFFL
+
+        /** Milliseconds from one modem time stamp to a later one, over one wrap. */
+        internal fun modemAgeMs(earlier: Long, later: Long): Long = ((later - earlier) and MODEM_CLOCK_MASK) / 1000
 
         /**
          * Longest gap between the phone's request for voice-call fallback and the move to 2G it
@@ -489,6 +609,7 @@ class ShannonAnomalyRules(
                 event.rejectType.replace('_', ' ').lowercase().replaceFirstChar { it.uppercase() } +
                     (if (event.causeCode != 0) " #${event.causeCode}" else "") +
                     ", ${if (event.securityProtected) "protected" else "plain"}"
+            is NasSignalingEvent.RegistrationStarted -> "Registration started (phone): ${event.kind}"
             is NasSignalingEvent.SilentSms -> "Type 0 (silent) SMS"
             is NasSignalingEvent.CsFallbackRequested -> "Extended service request for a voice call (phone)"
             is NasSignalingEvent.Forced2gRedirect ->
@@ -513,12 +634,35 @@ class ShannonAnomalyRules(
 class ShannonRuleSet(private val newId: () -> String = { UUID.randomUUID().toString() }) {
     private val byRadio = LinkedHashMap<Int, ShannonAnomalyRules>()
 
-    fun evaluate(event: NasSignalingEvent): ShannonAnomalyRules.Verdict =
-        byRadio.getOrPut(event.radioId) { ShannonAnomalyRules(newId) }.evaluate(event)
+    /** When the modem last sent anything; one stream carries all radios. Null before the first. */
+    private var lastDataMs: Long? = null
+
+    private fun rules(radioId: Int) = byRadio.getOrPut(radioId) { ShannonAnomalyRules(newId) }
+
+    fun evaluate(event: NasSignalingEvent, nowMs: Long = event.wallClockMs): ShannonAnomalyRules.Verdict =
+        rules(event.radioId).evaluate(event, nowMs)
+
+    /** Bytes arrived. Call before the messages in them are evaluated. */
+    fun streamData(nowMs: Long) {
+        val last = lastDataMs
+        lastDataMs = nowMs
+        if (last != null && nowMs - last > STREAM_GAP_MS) byRadio.values.forEach { it.streamResumed(nowMs) }
+    }
+
+    /** [ShannonAnomalyRules.servingCell] of one radio. */
+    fun servingCell(radioId: Int, cell: LteServingCell) = rules(radioId).servingCell(cell)
 
     /** [ShannonAnomalyRules.flush] of every radio. */
-    fun flush(nowMs: Long): List<ShannonAnomaly> = byRadio.values.mapNotNull { it.flush(nowMs) }
+    fun flush(nowMs: Long): List<ShannonAnomaly> = byRadio.values.mapNotNull { it.flush(nowMs, lastDataMs) }
 
     /** [ShannonAnomalyRules.reset] of every radio. */
-    fun reset(): List<ShannonAnomaly> = byRadio.values.mapNotNull { it.reset() }
+    fun reset(): List<ShannonAnomaly> {
+        lastDataMs = null
+        return byRadio.values.mapNotNull { it.reset() }
+    }
+
+    companion object {
+        /** Silence longer than this is a gap: two rounds of the reader's one-second poll. */
+        const val STREAM_GAP_MS = 2_000L
+    }
 }

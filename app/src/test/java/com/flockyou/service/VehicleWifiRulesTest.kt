@@ -405,6 +405,57 @@ class VehicleWifiRulesTest {
         }
     }
 
+    // ==================== Shared road ====================
+
+    @Test
+    fun `movement that a shared road explains does not raise a vehicle name or router`() {
+        val bland = VehicleWifiRules.surveillanceVanVerdict("Car-8812", randomizedMac, 1500.0, outlastsSharedRoad = false)!!
+        assertFalse(bland.corroborated)
+        assertEquals(VehicleWifiRules.GENERIC_VEHICLE_SSID_RANDOMIZED_MAC_SCORE, bland.threatScore)
+        val factoryName = VehicleWifiRules.surveillanceVanVerdict("MP70_1A2B3C", randomizedMac, 1500.0, outlastsSharedRoad = false)!!
+        assertTrue(factoryName.corroborated)
+        assertFalse(factoryName.supportedBeyondName)
+        val router = VehicleWifiRules.emergencyVehicleVerdict("IBR900-0f3", cradlepointMac, 1500.0, outlastsSharedRoad = false)!!
+        assertEquals(VehicleWifiRules.VEHICLE_ROUTER_SCORE, router.threatScore)
+        val vendor = VehicleWifiRules.fleetOuiVerdict(tableScore = 85, ssid = "", spreadMeters = 1500.0, outlastsSharedRoad = false)
+        assertEquals(VehicleWifiRules.FLEET_OUI_ONLY_SCORE, vendor.threatScore)
+        for (factors in listOf(bland.factors, factoryName.factors, router.factors, vendor.factors)) {
+            assertTrue(factors.contains(VehicleWifiRules.SHARED_ROAD_FACTOR))
+            assertFalse(factors.any { it.endsWith("- travelling with you") })
+        }
+    }
+
+    @Test
+    fun `movement beyond a shared road keeps HIGH`() {
+        assertTrue(VehicleWifiRules.surveillanceVanVerdict("Car-8812", randomizedMac, 1500.0, outlastsSharedRoad = true)!!.supportedBeyondName)
+        assertEquals(
+            VehicleWifiRules.VEHICLE_ROUTER_TRAVELLING_SCORE,
+            VehicleWifiRules.emergencyVehicleVerdict("IBR900-0f3", cradlepointMac, 1500.0, outlastsSharedRoad = true)!!.threatScore
+        )
+        assertEquals(85, VehicleWifiRules.fleetOuiVerdict(85, "", 1500.0, outlastsSharedRoad = true).threatScore)
+        // Places on separate occasions do not depend on it
+        assertTrue(
+            VehicleWifiRules.surveillanceVanVerdict(
+                "Car-8812", randomizedMac, 1500.0, VehicleWifiRules.VanMobility(recurringPlaces = 2), outlastsSharedRoad = false
+            )!!.supportedBeyondName
+        )
+    }
+
+    @Test
+    fun `agency name keeps its level on the distance alone`() {
+        val verdict = VehicleWifiRules.emergencyVehicleVerdict("MEDIC12", globalMac, 1500.0, outlastsSharedRoad = false)!!
+        assertTrue(verdict.corroborated)
+        assertEquals(VehicleWifiRules.EMERGENCY_VEHICLE_CORROBORATED_SCORE, verdict.threatScore)
+    }
+
+    @Test
+    fun `no reason says not seen moving, it would stay on the row next to travelling with you`() {
+        val factors = VehicleWifiRules.fleetOuiVerdict(85, "", 0.0).factors +
+            VehicleWifiRules.emergencyVehicleVerdict("CITYFD_EMS", globalMac, 0.0)!!.factors +
+            VehicleWifiRules.surveillanceVanVerdict("IBR600C-a79", cradlepointMac, 0.0)!!.factors
+        assertFalse(factors.any { it.contains("not seen moving") })
+    }
+
     @Test
     fun `an agency name on a fixed-site model is still an agency`() {
         assertTrue(VehicleWifiRules.emergencyVehicleVerdict("IBR600-Police 12", cradlepointMac, 0.0)!!.corroborated)

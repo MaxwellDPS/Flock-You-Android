@@ -1,6 +1,16 @@
 package com.flockyou.shannon.sdm
 
 /**
+ * The LTE cell a radio last read SIB1 from: its cell identity and the networks it names (empty
+ * when they could not be read).
+ */
+data class LteServingCell(val identity: String, val plmns: Set<String>) {
+    /** A cell can copy an identity and name another network: that is another cell too. */
+    fun differsFrom(other: LteServingCell): Boolean =
+        identity != other.identity || (plmns.isNotEmpty() && other.plmns.isNotEmpty() && plmns != other.plmns)
+}
+
+/**
  * What the LTE RRC messages that need the full ASN.1 schema ([UperDecoder]) say about a
  * downgrade. [LteRrcParser] hands it the messages; the two it reads by hand (release, security
  * mode command) do not come here.
@@ -67,6 +77,8 @@ class LteRrcSysInfo(private val decoder: UperDecoder? = UperDecoder.lteRrc) {
     /** Networks the current cell says it belongs to (SIB1), MCC and MNC digits; empty before a SIB1. */
     @Volatile var towerPlmns: Set<String> = emptySet()
         private set
+    /** The current cell; null before a SIB1 and after one that could not be read. */
+    val servingCell: LteServingCell? get() = cellIdentity?.let { LteServingCell(it, towerPlmns) }
     private var servingPriority: Int? = null
     private val legacyPriority = HashMap<String, Int>()
     /** Highest priority SIB5 gives another LTE frequency; null when it gives none */

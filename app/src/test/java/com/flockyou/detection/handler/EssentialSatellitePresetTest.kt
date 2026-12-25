@@ -337,6 +337,34 @@ class EssentialSatellitePresetTest {
     }
 
     @Test
+    fun `the phone's own satellite session is not scored as an unidentified provider`() {
+        val unexpected = raised(SatelliteAnomalyType.UNEXPECTED_SATELLITE_CONNECTION)
+        for (evidence in listOf(
+            setOf(SatelliteEvidence.SESSION_ENABLED),
+            setOf(SatelliteEvidence.MODEM_STATE),
+            setOf(SatelliteEvidence.MODEM_STATE, SatelliteEvidence.SESSION_ENABLED)
+        )) {
+            val own = session.copy(networkName = "", evidence = evidence)
+            // MEDIUM 55 + strong terrestrial signal 10
+            assertEquals("$evidence", 65, handler.calculateThreatScore(unexpected, own))
+            assertEquals("$evidence", ThreatLevel.MEDIUM, handler.calculateThreatLevel(unexpected, own))
+        }
+        // A satellite data network, or a satellite name beside the session, is a claimed network
+        for (evidence in listOf(
+            setOf(SatelliteEvidence.SESSION_ENABLED, SatelliteEvidence.NETWORK_TRANSPORT),
+            setOf(SatelliteEvidence.SESSION_ENABLED, SatelliteEvidence.NETWORK_NAME)
+        )) {
+            val claimed = session.copy(evidence = evidence)
+            assertEquals("$evidence", 75, handler.calculateThreatScore(unexpected, claimed))
+            assertEquals("$evidence", ThreatLevel.HIGH, handler.calculateThreatLevel(unexpected, claimed))
+        }
+        // An unknown-network finding keeps its points whatever the session says by now
+        val unknown = raised(SatelliteAnomalyType.UNKNOWN_SATELLITE_NETWORK)
+        val sessionNow = session.copy(evidence = setOf(SatelliteEvidence.SESSION_ENABLED))
+        assertEquals(handler.calculateThreatScore(unknown, session), handler.calculateThreatScore(unknown, sessionNow))
+    }
+
+    @Test
     fun `raw data is valid JSON and enrichment states only what was observed`() {
         val odd = raised(SatelliteAnomalyType.UNKNOWN_SATELLITE_NETWORK).let {
             it.copy(technicalDetails = it.technicalDetails + ("networkName" to "Evil \"SAT\" \\ net\n"))

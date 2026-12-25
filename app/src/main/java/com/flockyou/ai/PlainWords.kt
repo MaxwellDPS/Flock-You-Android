@@ -54,7 +54,10 @@ internal object PlainWords {
 
     /** Plain title of [detection]: what happened when the method says so, else what the device is. */
     fun title(detection: Detection): String =
-        methodTitle(detection.detectionMethod, detection.threatLevel) ?: when (detection.deviceType) {
+        methodTitle(detection.detectionMethod, detection.threatLevel) ?: when {
+            isNamedLikeCellEquipment(detection) -> "Wi-Fi network named like police equipment"
+            else -> null
+        } ?: when (detection.deviceType) {
             // Below HIGH these are readings, not a tower or an attacker that was found
             DeviceType.STINGRAY_IMSI ->
                 if (isSevere(detection.threatLevel)) "Possible fake cell tower" else CELL_ODD_TITLE
@@ -63,7 +66,14 @@ internal object PlainWords {
 
     /** One or two sentences: what it is and what it means for the user. */
     fun meaning(detection: Detection): String =
-        methodMeaning(detection.detectionMethod) ?: typeMeaning(detection.deviceType)
+        methodMeaning(detection.detectionMethod) ?: if (isNamedLikeCellEquipment(detection)) {
+            "The name of this Wi-Fi network is also the name of a fake cell tower product. Nothing else points to one, and ordinary networks use such names too."
+        } else typeMeaning(detection.deviceType)
+
+    /** A network name only: nothing was measured about the cell connection. */
+    private fun isNamedLikeCellEquipment(detection: Detection) =
+        detection.deviceType == DeviceType.STINGRAY_IMSI &&
+            detection.detectionMethod == DetectionMethod.SSID_PATTERN && !isSevere(detection.threatLevel)
 
     private fun isSevere(level: ThreatLevel) = level.severity >= ThreatLevel.HIGH.severity
 

@@ -386,4 +386,80 @@ class BleTrackerFramePipelineTest {
             assertTrue(row.matchedPatterns!!, row.matchedPatterns!!.contains("Owner state: Separated from its owner"))
         }
     }
+
+    @Test
+    fun `after a restart the presence term stays capped only for a short unwatched gap`() {
+        val start = now
+        fun analysisAfterRestart(mac: String, watchedAgainMin: Int): TrackerAnalysis {
+            now = start
+            var last: BleDetectionContext? = null
+            for (i in 0..7) {
+                now = start + i * 5 * min
+                last = if (i < 4) {
+                    advert(mac, apple = "12021000", lastMotionAtMs = start - 10 * min, motionMonitoredSinceMs = start - 60 * min)
+                } else {
+                    advert(mac, apple = "12021000", lastMotionAtMs = 0L, motionMonitoredSinceMs = start + watchedAgainMin * min)
+                }
+                handler.handleDetection(last)
+            }
+            return handler.analyzeTracker(last!!, DeviceType.AIRTAG)
+        }
+        val short = analysisAfterRestart("D8:00:00:00:13:06", watchedAgainMin = 16)
+        assertEquals(TrackerMotionEvidence.PhoneMotion.STATIONARY_BUT_FOR_GAP, short.phoneMotion)
+        assertEquals(10, short.suspicionScore)
+        assertTrue(short.suspicionReasons.any { it.contains("not watched") })
+
+        handler = BleDetectionHandler(mockk<Context>(relaxed = true)).also { it.trackerClock = { now } }
+        val long = analysisAfterRestart("D8:00:00:00:13:07", watchedAgainMin = 19)
+        assertEquals(TrackerMotionEvidence.PhoneMotion.UNKNOWN, long.phoneMotion)
+        assertEquals(25, long.suspicionScore)
+    }
+
+    // ---- Online Apple device near a phone that lies still ----
+
+    /** Heard every 5 minutes for 35 minutes; the row of the last sighting. */
+    private fun present(
+        mac: String,
+        apple: String = "12020000",
+        rssi: Int = -65,
+        motionAt: (start: Long, i: Int) -> Long? = { start, _ -> start - 10 * min },
+        place: (Int) -> Int = { 0 },
+        serviceData: Map<Int, String> = emptyMap()
+    ): com.flockyou.data.model.Detection {
+        val start = now
+        var last: BleDetectionResult? = null
+        repeat(8) { i ->
+            now = start + i * 5 * min
+            last = handler.handleDetection(advert(
+                mac, rssi = rssi, apple = apple, serviceData = serviceData, place = place(i),
+                lastMotionAtMs = motionAt(start, i), motionMonitoredSinceMs = start - 60 * min
+            ))
+        }
+        now += 60 * min
+        return last!!.detection
+    }
+
+    @Test
+    fun `an online Apple device near a still phone stays low after fifteen minutes`() {
+        val row = present("D8:00:00:00:15:01")
+        assertEquals(TrackerRows.UNASSESSED_SCORE, row.threatScore)
+        assertEquals(ThreatLevel.LOW, row.threatLevel)
+        assertTrue(row.matchedPatterns!!.contains(TrackerRows.ONLINE_APPLE_DEVICE_NOTE))
+    }
+
+    @Test
+    fun `motion, a second place, a strong signal, an offline frame or unknown motion rate it as before`() {
+        val rows = mapOf(
+            "moved" to present("D8:00:00:00:15:02", motionAt = { start, i -> if (i >= 4) start + 20 * min else start - 10 * min }),
+            "second place" to present("D8:00:00:00:15:03", place = { if (it < 4) 0 else 1 }),
+            "strong" to present("D8:00:00:00:15:04", rssi = -50),
+            "offline" to present("D8:00:00:00:15:05", apple = "121900$key"),
+            "unknown motion" to present("D8:00:00:00:15:06", motionAt = { _, _ -> null }),
+            "separated by the standard frame" to present("D8:00:00:00:15:07", serviceData = mapOf(0xFCB2 to "0200"))
+        )
+        for ((what, row) in rows) {
+            assertTrue("$what: ${row.threatScore}", row.threatLevel.severity >= ThreatLevel.MEDIUM.severity)
+            assertFalse(what, row.matchedPatterns!!.contains(TrackerRows.ONLINE_APPLE_DEVICE_NOTE))
+        }
+    }
 }
