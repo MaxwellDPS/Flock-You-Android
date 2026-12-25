@@ -150,9 +150,12 @@ private val vendorOuiGroups = listOf(
     ),
     // "Motorola Solutions Inc." / "MOTOROLA SOLUTIONS MALAYSIA SDN. BHD." - radios, body/in-car
     // video and Vigilant ALPR hardware. (Motorola Mobility phones are a separate registry entry.)
+    // Lowered 65 -> 45: the block names the maker. In one project's captures all 27 indoor hits
+    // were building equipment; only its 6 roadside hits were at police scenes (soyboitech
+    // all-cameras-are-beacons). Police gear is still caught by its Wi-Fi and Bluetooth names.
     OuiGroup(
-        "Motorola Solutions", DeviceType.MOTOROLA_POLICE_TECH, 65,
-        "Motorola Solutions hardware - radios, body/in-car video, Vigilant ALPR (IEEE OUI)",
+        "Motorola Solutions", DeviceType.MOTOROLA_POLICE_TECH, 45,
+        "Motorola Solutions hardware (IEEE OUI) - names the maker, not a police user: radios, video or building equipment",
         listOf("00:04:7D", "00:18:85", "00:1F:92", "4C:CC:34", "10:74:6F", "9C:86:2B", "B8:E2:8C")
     ),
 

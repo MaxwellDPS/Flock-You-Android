@@ -105,12 +105,31 @@ object VendorBleSignatures {
             serviceUuids16 = setOf(UUID16_META_TECHNOLOGIES),
             requireBoth = true
         ),
+        // Few captures stand behind the Meta entries. One 70-minute capture of three worn
+        // Ray-Ban / Oakley Meta glasses (soyboitech all-cameras-are-beacons, 2026-07-31) had
+        // 0x01AB twice and neither 0x0D53 nor 0x058E; two captures of real Ray-Ban Meta glasses
+        // (SquachWatch) had 0x01AB together with 0xFD5F. So that pair is the best sign of
+        // glasses, but it is not proven that no other Meta product sends it.
+        VendorBleSignature(
+            id = META_GLASSES_ID,
+            deviceType = DeviceType.SMART_GLASSES,
+            manufacturer = "Meta Platforms (Ray-Ban / Oakley Meta)",
+            threatScore = 70,
+            description = "Meta company ID 0x01AB with Meta service 0xFD5F - as captured from Ray-Ban Meta " +
+                "camera glasses (few captures)",
+            companyIds = setOf(COMPANY_META_PLATFORMS),
+            serviceUuids16 = setOf(UUID16_META_TECHNOLOGIES),
+            requireBoth = true
+        ),
+        // Lowered 80 -> 45: the ID names the maker of the frames, and the capture above of three
+        // worn glasses never had it. Glasses are still caught by the two pairs above, the
+        // Ray-Ban / Oakley names and the Luxottica address blocks.
         VendorBleSignature(
             id = "luxottica",
             deviceType = DeviceType.SMART_GLASSES,
             manufacturer = "EssilorLuxottica (Ray-Ban / Oakley Meta)",
-            threatScore = 80,
-            description = "Luxottica smart glasses (company ID 0x0D53) - Ray-Ban / Oakley Meta camera glasses",
+            threatScore = 45,
+            description = "Luxottica device (company ID 0x0D53) - may be Ray-Ban / Oakley Meta camera glasses",
             companyIds = setOf(COMPANY_LUXOTTICA)
         ),
         VendorBleSignature(
@@ -135,10 +154,21 @@ object VendorBleSignatures {
             deviceType = DeviceType.SMART_GLASSES,
             manufacturer = "Meta Platforms",
             threatScore = 45,
-            description = "Meta device (company ID 0x01AB / 0x058E or service 0xFD5F) - Ray-Ban/Oakley Meta " +
-                "camera glasses, or a Quest headset/controller",
-            companyIds = setOf(COMPANY_META_PLATFORMS, COMPANY_META_TECHNOLOGIES),
+            description = "Meta device (company ID 0x01AB or service 0xFD5F) - Ray-Ban/Oakley Meta " +
+                "camera glasses, or another Meta product",
+            companyIds = setOf(COMPANY_META_PLATFORMS),
             serviceUuids16 = setOf(UUID16_META_TECHNOLOGIES)
+        ),
+        // Split off from meta_device, 45 -> 25: 0x058E is what Quest headsets send (field drive:
+        // adverts named "Quest 3" / "Quest 3S"), and the glasses capture above never had it.
+        // Glasses that sent 0x058E together with 0xFD5F would still match meta_device.
+        VendorBleSignature(
+            id = META_QUEST_ID,
+            deviceType = DeviceType.SMART_GLASSES,
+            manufacturer = "Meta Platforms Technologies",
+            threatScore = 25,
+            description = "Meta company ID 0x058E - most likely a Quest VR headset or controller, not camera glasses",
+            companyIds = setOf(COMPANY_META_TECHNOLOGIES)
         ),
 
         // ---- Amazon Sidewalk ----
@@ -150,8 +180,20 @@ object VendorBleSignatures {
             deviceType = DeviceType.CCTV_CAMERA,
             manufacturer = "Verkada",
             threatScore = 50,
-            description = "Verkada device (member UUID 0xFD3A/0xFD3B/0xFC2C) - cloud camera, access reader or sensor",
-            serviceUuids16 = setOf(UUID16_VERKADA_A, UUID16_VERKADA_B, UUID16_VERKADA_C)
+            description = "Verkada device (member UUID 0xFD3B/0xFC2C) - cloud camera, access reader or sensor",
+            serviceUuids16 = setOf(UUID16_VERKADA_B, UUID16_VERKADA_C)
+        ),
+        // Lowered 50 -> 35: phones running the Verkada Pass app are reported to send 0xFD3A
+        // (KaraZajac OVERWATCH, SOURCES.md; no capture is published, and it was not checked
+        // here). Verkada hardware is still caught by the other two UUIDs and address block E0:A7:00.
+        VendorBleSignature(
+            id = "verkada_pass",
+            deviceType = DeviceType.CCTV_CAMERA,
+            manufacturer = "Verkada",
+            threatScore = 35,
+            description = "Verkada service 0xFD3A - reported from phones with the Verkada Pass door app, " +
+                "so not proof of a camera",
+            serviceUuids16 = setOf(UUID16_VERKADA_A)
         ),
         VendorBleSignature(
             id = "hikvision",
@@ -170,22 +212,46 @@ object VendorBleSignatures {
             companyIds = setOf(COMPANY_AXIS)
         ),
 
-        // ---- Police technology (radios, body/in-car video, Vigilant ALPR) ----
+        // ---- Motorola Solutions ----
+        // Lowered 60 -> 45 and worded as a maker: the company also sells radios to shops, schools
+        // and hotels, so its ID says nothing about police. Two surveyed projects list 0x04EC and
+        // 0xFD8E without ever having captured either. Police gear is still caught by its names
+        // (APX, WatchGuard, V300, Vigilant ...).
         VendorBleSignature(
             id = "motorola_solutions",
             deviceType = DeviceType.MOTOROLA_POLICE_TECH,
             manufacturer = "Motorola Solutions",
-            threatScore = 60,
-            description = "Motorola Solutions device (company ID 0x04EC or service 0xFE04/0xFD8E) - " +
-                "radio, body/in-car video or accessory",
+            threatScore = 45,
+            description = "Motorola Solutions device (company ID 0x04EC or service 0xFD8E) - names the maker, " +
+                "not a police user: also business radios and building equipment",
             companyIds = setOf(COMPANY_MOTOROLA_SOLUTIONS),
-            serviceUuids16 = setOf(UUID16_MOTOROLA_SOLUTIONS_A, UUID16_MOTOROLA_SOLUTIONS_B)
+            serviceUuids16 = setOf(UUID16_MOTOROLA_SOLUTIONS_B)
+        ),
+        // Lowered 60 -> 35 and typed like Avigilon Alta: all seven devices one project captured
+        // with 0xFE04 were Openpath door readers (a Motorola brand; soyboitech
+        // all-cameras-are-beacons). Listed after the entry above, which wins on the maker's other IDs.
+        VendorBleSignature(
+            id = "motorola_access_control",
+            deviceType = DeviceType.CCTV_CAMERA,
+            manufacturer = "Motorola Solutions",
+            threatScore = 35,
+            description = "Motorola Solutions service 0xFE04 - seen on Openpath / Avigilon Alta door readers " +
+                "(access control)",
+            serviceUuids16 = setOf(UUID16_MOTOROLA_SOLUTIONS_A)
         )
     )
 
-    /** First signature carried by the advertisement, or null. */
-    /** Id of the generic Meta signature (glasses, or a Quest headset / controller). */
+    /** Id of the generic Meta signature (glasses, or another Meta product). */
     const val META_DEVICE_ID = "meta_device"
+
+    /** Id of the Meta company ID + Meta service pair seen on camera glasses. */
+    const val META_GLASSES_ID = "meta_glasses"
+
+    /** Id of the Meta company ID that Quest headsets send. */
+    const val META_QUEST_ID = "meta_quest"
+
+    /** Signatures that a device naming itself a Quest does not match. */
+    val META_IDS = setOf(META_DEVICE_ID, META_GLASSES_ID, META_QUEST_ID)
 
     /** Meta Quest headsets advertise their model as the name ("Quest 3", "Quest 3S", "Meta Quest Pro"). */
     private val META_QUEST_NAME = Regex("(?i)^(meta |oculus )?quest( .*)?$")
@@ -194,6 +260,7 @@ object VendorBleSignatures {
     fun isMetaQuestName(deviceName: String?): Boolean =
         deviceName != null && META_QUEST_NAME.matches(deviceName.trim())
 
+    /** First signature carried by the advertisement, or null. */
     fun match(serviceUuids: List<UUID>, manufacturerData: Map<Int, String>): VendorBleSignature? {
         if (serviceUuids.isEmpty() && manufacturerData.isEmpty()) return null
         return entries.firstOrNull { it.matches(serviceUuids, manufacturerData) }
