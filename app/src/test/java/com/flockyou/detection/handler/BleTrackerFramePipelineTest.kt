@@ -355,4 +355,16 @@ class BleTrackerFramePipelineTest {
         assertNotNull(handler.trackerLedger.summary("D8:00:00:00:14:02"))
         assertEquals(1, handed.size)
     }
+
+    @Test
+    fun `a Chipolo tag does not take over the history of a lost Samsung phone`() {
+        val phone = "D8:00:00:00:12:01"
+        val chipolo = "D8:00:00:00:12:02"
+        handler.handleDetection(advert(phone, serviceData = mapOf(0xFD69 to "11".repeat(13))))
+        repeat(5) {
+            now += 31_000L
+            handler.handleDetection(advert(chipolo, serviceData = mapOf(0xFE33 to "0001")))
+        }
+        assertEquals(1, handler.trackerLedger.summary(chipolo)!!.addresses.size)
+    }
 }

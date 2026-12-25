@@ -419,7 +419,8 @@ internal fun trackerAdvertFamily(context: BleDetectionContext, deviceType: Devic
     val appleHead = apple?.take(4)?.uppercase().orEmpty()
     val base = "${deviceType.name}|$companies|$uuids|$appleHead"
     // Fixed fields of the tracker frames (BleTrackerFrames.kt). Service-data frames list no
-    // service UUID, so without this every DULT / Find My Device tracker was one family.
+    // service UUID, so without this every DULT / Find My Device tracker was one family, and a
+    // Chipolo tag and a lost Samsung phone another: one could take over the other's history.
     val frames = buildString {
         FindMyFrame.parse(apple)?.deviceClass?.let { append("fm").append(it.ordinal) }
         DultFrame.parse(context.serviceData16[DultFrame.SERVICE_UUID_16])?.let {
@@ -428,6 +429,8 @@ internal fun trackerAdvertFamily(context: BleDetectionContext, deviceType: Devic
         FmdnFrame.parse(context.serviceData16[FmdnFrame.SERVICE_UUID_16])?.let {
             append("fmdn").append(it.keyBits).append('.').append(if (it.unwantedTrackingProtection) 1 else 0)
         }
+        if (ChipoloFrame.SERVICE_UUID_16 in context.serviceData16) append("chipolo")
+        if (SamsungLostPhoneFrame.matches(context.serviceData16[SamsungLostPhoneFrame.SERVICE_UUID_16])) append("slost")
     }
     return if (frames.isEmpty()) base else "$base|$frames"
 }
