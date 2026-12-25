@@ -82,6 +82,11 @@ class LteRrcParser {
      */
     fun forgetCells() = sysInfoByRadio.clear()
 
+    /** [LteRrcSysInfo.flush] of every radio. */
+    fun flush(nowMs: Long): List<NasSignalingEvent> = sysInfoByRadio.flatMap { (radio, info) ->
+        info.flush(nowMs).onEach { it.radioId = radio }
+    }
+
     private val channelTally = java.util.concurrent.ConcurrentSkipListMap<String, Long>()
     private val channelSample = java.util.concurrent.ConcurrentSkipListMap<String, String>()
 

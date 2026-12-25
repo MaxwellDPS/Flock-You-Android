@@ -161,7 +161,8 @@ class ShannonAnomalyRules(
                 if (to2g) ShannonSeverity.HIGH else ShannonSeverity.MEDIUM,
                 if (to2g) 0.85f else 0.8f,
                 "The 4G cell tells idle phones to prefer ${event.targetRat} over itself: reselection priority " +
-                    "${event.legacyPriority} for ${event.targetRat}, ${event.servingPriority} for its own frequency " +
+                    "${event.legacyPriority} for ${event.targetRat}, ${event.servingPriority} for its own frequency" +
+                    (event.otherLtePriority?.let { ", at most $it for other 4G frequencies" } ?: "") + " " +
                     "(higher wins). Real networks rank 4G above older technologies. " +
                     if (to2g) {
                         "This moves phones to 2G, which has weak or no encryption, without any message addressed to them."
@@ -172,7 +173,7 @@ class ShannonAnomalyRules(
                     "targetRat" to event.targetRat,
                     "legacyPriority" to event.legacyPriority.toString(),
                     "servingPriority" to event.servingPriority.toString()
-                )
+                ) + (event.otherLtePriority?.let { mapOf("otherLtePriority" to it.toString()) } ?: emptyMap())
             ),
             "${event.targetRat} priority ${event.legacyPriority} is not below the cell's own ${event.servingPriority}"
         )

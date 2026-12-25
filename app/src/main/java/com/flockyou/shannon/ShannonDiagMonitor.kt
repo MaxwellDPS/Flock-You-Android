@@ -633,9 +633,27 @@ class ShannonDiagMonitor(
     }
 
     /** A held IMSI request whose outcome is overdue is reported at its full rating. */
-    private fun flushOverdue() = released(history.flushOverdue(System.currentTimeMillis()))
+    private fun flushOverdue() {
+        val now = System.currentTimeMillis()
+        flushSystemInformation(now)
+        released(history.flushOverdue(now))
+    }
 
-    private fun endHistorySession() = released(history.endSession(System.currentTimeMillis()))
+    /** A cell's system information whose scheduled SIB5 did not come by [until] is judged without it. */
+    private fun flushSystemInformation(until: Long) {
+        val events = rrcParser.flush(until)
+        for (event in events) {
+            eventsParsed++
+            _events.tryEmit(event)
+            processEvent(event)
+        }
+        if (events.isNotEmpty()) updateStatistics()
+    }
+
+    private fun endHistorySession() {
+        flushSystemInformation(Long.MAX_VALUE)
+        released(history.endSession(System.currentTimeMillis()))
+    }
 
     private fun released(anomalies: List<ShannonAnomaly>) {
         if (anomalies.isEmpty()) return

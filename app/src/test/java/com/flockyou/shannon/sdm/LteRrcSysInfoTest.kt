@@ -21,6 +21,7 @@ class LteRrcSysInfoTest {
     fun `2G ranked above the cell's own frequency is reported once SIB3 is known`() {
         assertTrue(bcch("sib1_a_3_7").isEmpty())
         assertTrue(bcch("si_sib7_p7").isEmpty()) // nothing to compare with yet
+        assertTrue(bcch("si_sib5_p2").isEmpty())
         val event = bcch("si_sib3_p6").single() as LegacyReselectionPriority
         assertEquals(LteRrcSysInfo.RAT_2G, event.targetRat)
         assertEquals(7, event.legacyPriority) // highest of the two listed frequency groups
@@ -77,6 +78,7 @@ class LteRrcSysInfoTest {
     @Test
     fun `each cell and technology is reported once`() {
         bcch("sib1_a_3_7")
+        bcch("si_sib5_p2") // scheduled by SIB1 A
         bcch("si_sib3_p3")
         assertEquals(1, bcch("si_sib7_p6").size)
         assertTrue(bcch("si_sib7_p7").isEmpty()) // 2G already reported for this cell
@@ -95,6 +97,7 @@ class LteRrcSysInfoTest {
     @Test
     fun `another cell starts over`() {
         bcch("sib1_a_3_7")
+        bcch("si_sib5_p2") // scheduled by SIB1 A
         bcch("si_sib3_p3")
         assertEquals(1, bcch("si_sib7_p6").size)
         bcch("sib1_b_3")
@@ -106,6 +109,7 @@ class LteRrcSysInfoTest {
     @Test
     fun `the same cell seen again does not start over`() {
         bcch("sib1_a_3_7")
+        bcch("si_sib5_p2") // scheduled by SIB1 A
         bcch("si_sib3_p3")
         assertEquals(1, bcch("si_sib7_p6").size)
         info.onBcchDlSch(RrcVectors.named("sib1_a_3_7") + byteArrayOf(0), 0L) // same SIB1, not byte-identical
@@ -124,11 +128,13 @@ class LteRrcSysInfoTest {
     @Test
     fun `coming back to a cell is a cell change, and each cell is reported once`() {
         bcch("sib1_a_3_7")
+        bcch("si_sib5_p2") // scheduled by SIB1 A
         bcch("si_sib3_p3")
         assertEquals(1, bcch("si_sib7_p6").size)
         bcch("sib1_b_3")
         assertTrue(bcch("si_sib3_p6").isEmpty())
         bcch("sib1_a_3_7") // A again, byte-identical
+        bcch("si_sib5_p2")
         // B's SIB3 (priority 6) must not be compared with A's list
         assertTrue(bcch("si_sib6_p4").isEmpty())
         val threeG = bcch("si_sib3_p3").single() as LegacyReselectionPriority
@@ -143,6 +149,58 @@ class LteRrcSysInfoTest {
         val before = info.decoded
         assertTrue(bcch("sib1_a_3_7").isEmpty())
         assertEquals(before, info.decoded)
+    }
+
+    // ---- other LTE frequencies (SIB5)
+
+    @Test
+    fun `2G below another LTE frequency is not reported although it is above the cell's own`() {
+        bcch("sib1_a_3_7")
+        bcch("si_sib3_p3")
+        assertTrue(bcch("si_sib7_p6").isEmpty()) // SIB5 is scheduled and still to come
+        assertTrue(bcch("si_sib5_p7").isEmpty()) // phones go to the LTE layer with priority 7
+        assertTrue(info.flush(Long.MAX_VALUE).isEmpty())
+    }
+
+    @Test
+    fun `2G equal to the highest LTE frequency is reported when SIB5 completes the set`() {
+        bcch("sib1_a_3_7")
+        bcch("si_sib3_p3")
+        assertTrue(bcch("si_sib7_p7").isEmpty())
+        val event = bcch("si_sib5_p7").single() as LegacyReselectionPriority
+        assertEquals(7, event.legacyPriority)
+        assertEquals(3, event.servingPriority)
+        assertEquals(7, event.otherLtePriority)
+    }
+
+    @Test
+    fun `SIB5 without priorities leaves the cell's own frequency to compare with`() {
+        bcch("sib1_a_3_7")
+        bcch("si_sib3_p3")
+        bcch("si_sib7_p6")
+        assertNull((bcch("si_sib5_none").single() as LegacyReselectionPriority).otherLtePriority)
+    }
+
+    @Test
+    fun `a scheduled SIB5 that never comes does not silence the finding`() {
+        fun at(name: String, now: Long) = info.onBcchDlSch(RrcVectors.named(name), 5L, now)
+        at("sib1_a_3_7", 1_000L)
+        at("si_sib3_p3", 1_000L)
+        assertTrue(at("si_sib7_p6", 2_000L).isEmpty())
+        assertTrue(info.flush(2_000L + LteRrcSysInfo.SIB5_WAIT_MS).isEmpty())
+        assertEquals(6, (info.flush(2_001L + LteRrcSysInfo.SIB5_WAIT_MS).single() as LegacyReselectionPriority).legacyPriority)
+        assertTrue(info.flush(Long.MAX_VALUE).isEmpty())
+    }
+
+    @Test
+    fun `leaving the cell before its SIB5 came decides on what was received`() {
+        bcch("sib1_a_3_7")
+        bcch("si_sib3_p3")
+        assertTrue(bcch("si_sib7_p6").isEmpty())
+        assertEquals(3, (bcch("sib1_b_3").single() as LegacyReselectionPriority).servingPriority)
+        // B is judged on its own
+        assertTrue(bcch("si_sib3_p6").isEmpty())
+        assertEquals(1, bcch("si_sib7_p7").size)
     }
 
     // ---- SIB1 schedule

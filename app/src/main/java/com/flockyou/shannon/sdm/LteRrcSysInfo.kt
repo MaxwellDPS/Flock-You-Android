@@ -14,8 +14,22 @@ package com.flockyou.shannon.sdm
  * Priorities may not be equal across technologies (TS 36.304 5.2.4.1), so "equal" is
  * already wrong.
  *
- *  - Reported: 2G or 3G priority >= the serving frequency's priority, once per cell and
- *    technology. Both SIBs are needed: the legacy SIB waits for SIB3 of the same cell.
+ *  - Reported: 2G or 3G priority >= the highest priority the cell gives any LTE frequency
+ *    (its own in SIB3, others in SIB5), once per cell and technology. The legacy SIB waits for
+ *    SIB3 of the same cell, and for SIB5 when SIB1 schedules one.
+ *  - Not reported (lowered 2026-12-24): 2G or 3G at or above the cell's own frequency but
+ *    below another LTE frequency. An operator that wants phones off one LTE layer ranks that
+ *    layer low and another LTE layer high; an idle phone then goes to the LTE layer, not to
+ *    3G. EFF Rayhunter (GPL-3.0, `priority_2g_downgrade.rs`) compares the same way. It asks
+ *    for strictly higher; equal stays reported here, for the reason above. What this can
+ *    hide: a cell that also lists an LTE frequency at a high priority on which nothing is
+ *    received. A phone that then lands on 2G is still seen by
+ *    [com.flockyou.service.CellularMonitor], and a redirect, handover, identity request or
+ *    null cipher keeps its own rating.
+ *  - SIB5 scheduled but not received within [SIB5_WAIT_MS], or before the phone changes cell:
+ *    decided on SIB3 alone, so announcing a SIB5 and never sending it silences nothing. With
+ *    no SIB1 seen the schedule is unknown and nothing is waited for. LTE frequencies in the
+ *    release 12 extension list of SIB5 are not read; missing one can only add a report.
  *  - Not reported: a 2G / 3G priority below the serving one (ordinary fallback layers), and
  *    frequencies listed without a priority.
  *  - Reported: SIB1 that schedules no SIB3. A cell always broadcasts its reselection
@@ -46,6 +60,12 @@ class LteRrcSysInfo(private val decoder: UperDecoder? = UperDecoder.lteRrc) {
     private var cellIdentity: String? = null
     private var servingPriority: Int? = null
     private val legacyPriority = HashMap<String, Int>()
+    /** Highest priority SIB5 gives another LTE frequency; null when it gives none */
+    private var otherLtePriority: Int? = null
+    /** SIB1 schedules a SIB5 that has not arrived */
+    private var awaitingSib5 = false
+    /** When a finding began to wait for SIB5: (modem time stamp, arrival time) */
+    private var heldSince: Pair<Long, Long>? = null
     /** (cell identity, finding) already reported; kept over cell changes, oldest dropped first */
     private val reported = LinkedHashSet<Pair<String?, String>>()
     /** Messages of the current cell already looked at */
@@ -63,6 +83,9 @@ class LteRrcSysInfo(private val decoder: UperDecoder? = UperDecoder.lteRrc) {
         cellIdentity = identity
         servingPriority = null
         legacyPriority.clear()
+        otherLtePriority = null
+        awaitingSib5 = false
+        heldSince = null
         // Neighbouring cells often send byte-identical SIBs: this cell's must be looked at again
         recent.clear()
     }
@@ -75,7 +98,7 @@ class LteRrcSysInfo(private val decoder: UperDecoder? = UperDecoder.lteRrc) {
     }
 
     /** One BCCH-DL-SCH-Message: SIB1 or a system information message carrying other SIBs. */
-    fun onBcchDlSch(pdu: ByteArray, timestamp: Long): List<NasSignalingEvent> {
+    fun onBcchDlSch(pdu: ByteArray, timestamp: Long, nowMs: Long = System.currentTimeMillis()): List<NasSignalingEvent> {
         // Cells repeat their system information; the modem may deliver it again and again
         val hash = pdu.contentHashCode()
         // SIB1 says which cell this is, so it is only compared with the last one: a cell that
@@ -92,11 +115,16 @@ class LteRrcSysInfo(private val decoder: UperDecoder? = UperDecoder.lteRrc) {
 
         val message = decode(ROOT_BCCH, pdu)?.uperPath("message", "c1") ?: return emptyList()
         val events = ArrayList<NasSignalingEvent>()
-        message.uperPath("systemInformationBlockType1")?.let { sib1(it, timestamp, events) }
+        message.uperPath("systemInformationBlockType1")?.let { sib1(it, timestamp, nowMs, events) }
         val blocks = message.uperPath("systemInformation", "criticalExtensions", "systemInformation-r8", "sib-TypeAndInfo")
         for (block in blocks as? List<*> ?: emptyList<Any?>()) {
             when ((block as? UperChoice)?.name) {
                 "sib3" -> servingPriority = block.value.uperPath("cellReselectionServingFreqInfo", "cellReselectionPriority").int()
+                "sib5" -> {
+                    val list = block.value.uperPath("interFreqCarrierFreqList") as? List<*> ?: emptyList<Any?>()
+                    otherLtePriority = list.mapNotNull { it.uperPath("cellReselectionPriority").int() }.maxOrNull()
+                    awaitingSib5 = false
+                }
                 "sib6" -> {
                     val fdd = block.value.uperPath("carrierFreqListUTRA-FDD") as? List<*> ?: emptyList<Any?>()
                     val tdd = block.value.uperPath("carrierFreqListUTRA-TDD") as? List<*> ?: emptyList<Any?>()
@@ -108,8 +136,20 @@ class LteRrcSysInfo(private val decoder: UperDecoder? = UperDecoder.lteRrc) {
                 }
             }
         }
-        compare(timestamp, events)
+        compare(timestamp, nowMs, events)
         return events
+    }
+
+    /** Call regularly: decides on what was received once SIB5 is overdue. */
+    fun flush(nowMs: Long): List<NasSignalingEvent> {
+        val (timestamp, since) = heldSince ?: return emptyList()
+        if (nowMs - since in 0..SIB5_WAIT_MS) return emptyList()
+        return ArrayList<NasSignalingEvent>().also { decideWithoutSib5(timestamp, nowMs, it) }
+    }
+
+    private fun decideWithoutSib5(timestamp: Long, nowMs: Long, events: MutableList<NasSignalingEvent>) {
+        awaitingSib5 = false
+        compare(timestamp, nowMs, events)
     }
 
     private fun note(rat: String, priorities: List<Int>) {
@@ -117,23 +157,44 @@ class LteRrcSysInfo(private val decoder: UperDecoder? = UperDecoder.lteRrc) {
         legacyPriority[rat] = maxOf(highest, legacyPriority[rat] ?: -1)
     }
 
-    private fun sib1(sib1: Any, timestamp: Long, events: MutableList<NasSignalingEvent>) {
+    private fun sib1(sib1: Any, timestamp: Long, nowMs: Long, events: MutableList<NasSignalingEvent>) {
         val identity = (sib1.uperPath("cellAccessRelatedInfo", "cellIdentity") as? UperBits)?.bits ?: return
-        if (identity != cellIdentity) newCell(identity)
-        val schedule = sib1.uperPath("schedulingInfoList") as? List<*> ?: return
-        val scheduled = schedule.flatMap { it.uperPath("sib-MappingInfo") as? List<*> ?: emptyList<Any?>() }
+        if (identity != cellIdentity) {
+            // The phone left before the old cell's SIB5 came: decide on what there is
+            heldSince?.let { decideWithoutSib5(it.first, nowMs, events) }
+            newCell(identity)
+            awaitingSib5 = "sibType5" in scheduledSibs(sib1)
+        }
+        if (sib1.uperPath("schedulingInfoList") !is List<*>) return
+        val scheduled = scheduledSibs(sib1)
         if ("sibType3" !in scheduled && firstReport(KEY_NO_SIB3)) {
             events += NasSignalingEvent.NoReselectionInfo(timestamp, System.currentTimeMillis(), isDownlink = true)
         }
     }
 
-    private fun compare(timestamp: Long, events: MutableList<NasSignalingEvent>) {
+    private fun scheduledSibs(sib1: Any): List<Any?> =
+        (sib1.uperPath("schedulingInfoList") as? List<*>).orEmpty()
+            .flatMap { it.uperPath("sib-MappingInfo") as? List<*> ?: emptyList<Any?>() }
+
+    private fun compare(timestamp: Long, nowMs: Long, events: MutableList<NasSignalingEvent>) {
         val serving = servingPriority ?: return
-        for ((rat, priority) in legacyPriority) {
-            if (priority >= serving && firstReport(rat)) {
+        val highestLte = maxOf(serving, otherLtePriority ?: serving)
+        val found = legacyPriority.filter { (rat, priority) -> priority >= highestLte && (cellIdentity to rat) !in reported }
+        if (found.isEmpty()) {
+            heldSince = null
+            return
+        }
+        if (awaitingSib5) {
+            if (heldSince == null) heldSince = timestamp to nowMs
+            return
+        }
+        heldSince = null
+        for ((rat, priority) in found) {
+            if (firstReport(rat)) {
                 events += NasSignalingEvent.LegacyReselectionPriority(
                     timestamp, System.currentTimeMillis(), isDownlink = true,
-                    targetRat = rat, legacyPriority = priority, servingPriority = serving
+                    targetRat = rat, legacyPriority = priority, servingPriority = serving,
+                    otherLtePriority = otherLtePriority
                 )
             }
         }
@@ -200,6 +261,12 @@ class LteRrcSysInfo(private val decoder: UperDecoder? = UperDecoder.lteRrc) {
         private const val ROOT_BCCH = "BCCH-DL-SCH-Message"
         private const val ROOT_DCCH = "DL-DCCH-Message"
         private const val KEY_NO_SIB3 = "no-sib3"
+        /**
+         * How long a finding waits for a scheduled SIB5. System information repeats at least
+         * every 5.12 s (rf512, TS 36.331 `si-Periodicity`), and the modem hands messages over
+         * in bursts up to 10 s apart. In arrival time.
+         */
+        const val SIB5_WAIT_MS = 20_000L
         private const val RECENT_PDUS = 32
         private const val MAX_REPORTED = 64
         /** First two bits of a BCCH-DL-SCH-Message that is a SIB1: c1 (0), second alternative (1) */

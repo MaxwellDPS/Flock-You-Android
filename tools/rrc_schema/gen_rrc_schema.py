@@ -46,7 +46,15 @@ REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 SCHEMA_OUT = os.path.join(REPO, "app/src/main/resources/com/flockyou/shannon/sdm/lte_rrc_schema.json")
 VECTORS_OUT = os.path.join(REPO, "app/src/test/resources/com/flockyou/shannon/sdm/lte_rrc_vectors.json")
 
-ROOTS = {"BCCH-DL-SCH-Message": D.BCCH_DL_SCH_Message, "DL-DCCH-Message": D.DL_DCCH_Message}
+# A second way through DL-DCCH-Message: the reconfiguration with its later-release extensions
+# (secondary cell group of release 12, handover security of release 15). A root of its own, so
+# that an extension that does not decode cannot cost the release 8 fields read through the first.
+DCCH_EXT = "DL-DCCH-Message-extended"
+ROOTS = {
+    "BCCH-DL-SCH-Message": D.BCCH_DL_SCH_Message,
+    "DL-DCCH-Message": D.DL_DCCH_Message,
+    DCCH_EXT: D.DL_DCCH_Message,
+}
 
 # Paths (from a root, by component name; "*" is the element of a SEQUENCE OF) where decoding
 # stops. Everything the app reads comes before these.
@@ -68,7 +76,11 @@ STOPS = {
 for _alt in D.DL_DCCH_MessageType._cont["c1"]._root:
     if _alt not in ("rrcConnectionReconfiguration", "mobilityFromEUTRACommand"):
         STOPS.add(DCCH + "/" + _alt)
-
+    if _alt != "rrcConnectionReconfiguration":
+        STOPS.add(DCCH_EXT + "/message/c1/" + _alt)
+# r8 -> v890 -> v920 -> v1020 -> v1130 -> v1250 -> v1310 -> v1430 -> v1510 -> v1530; stop after it
+RECONF_EXT = DCCH_EXT + "/message/c1/rrcConnectionReconfiguration/criticalExtensions/c1/rrcConnectionReconfiguration-r8"
+STOPS.add(RECONF_EXT + "/nonCriticalExtension" * 10)
 
 PREFERRED = {
     "c1", "systemInformation", "systemInformationBlockType1", "systemInformation-r8",
@@ -281,7 +293,7 @@ def make_cases(rng):
         cases.append(case)
         return True
 
-    plans = [("BCCH-DL-SCH-Message", 260), ("DL-DCCH-Message", 160)]
+    plans = [("BCCH-DL-SCH-Message", 260), ("DL-DCCH-Message", 160), (DCCH_EXT, 120)]
     for root_name, count in plans:
         made = attempts = 0
         while made < count and attempts < count * 40:
@@ -341,6 +353,46 @@ def named_cases(rng):
             v['radioResourceConfigDedicated'] = rv(D.RadioResourceConfigDedicated, 'x')
         if sec is not None: v['securityConfigHO'] = {'handoverType': sec}
         return enc("DL-DCCH-Message", {'message': ('c1', ('rrcConnectionReconfiguration', {'rrc-TransactionIdentifier': 1, 'criticalExtensions': ('c1', ('rrcConnectionReconfiguration-r8', v))}))})
+    def reconf_ext(v1250=None, v1530=None, sec=None):
+        """A reconfiguration whose extension chain reaches the given release's fields."""
+        chain = dict(v1530 or {})
+        if v1530 is not None:
+            for _ in range(4): chain = {'nonCriticalExtension': chain}  # v1510, v1430, v1310, v1250
+        chain.update(v1250 or {})
+        for _ in range(5): chain = {'nonCriticalExtension': chain}      # v1130, v1020, v920, v890, r8
+        if sec is not None: chain['securityConfigHO'] = {'handoverType': sec}
+        return enc("DL-DCCH-Message", {'message': ('c1', ('rrcConnectionReconfiguration', {'rrc-TransactionIdentifier': 1, 'criticalExtensions': ('c1', ('rrcConnectionReconfiguration-r8', chain))}))})
+    def scg(alg):
+        mci = {'t307-r12': 'ms500'}
+        if alg is not None: mci['cipheringAlgorithmSCG-r12'] = alg
+        return {'scg-Configuration-r12': ('setup', {'scg-ConfigPartSCG-r12': {'mobilityControlInfoSCG-r12': mci}})}
+    def alg15(c, i): return {'cipheringAlgorithm': c, 'integrityProtAlgorithm': i}
+    def ho15(kind, c, i):
+        v = {'securityAlgorithmConfig-r15': alg15(c, i), 'nextHopChainingCount-r15': 2}
+        if kind == 'intra5GC': v['keyChangeIndicator-r15'] = False
+        if kind == 'epc-To5GC': v = {'securityAlgorithmConfig-r15': alg15(c, i), 'nas-Container-r15': b'\x01\x02'}
+        return {'securityConfigHO-v1530': {'handoverType-v1530': (kind, v)}}
+    def sib5(*prios):
+        v = {'interFreqCarrierFreqList': []}
+        for p in prios:
+            e = rv(D.InterFreqCarrierFreqInfo, 'x')
+            if p is None: e.pop('cellReselectionPriority', None)
+            else: e['cellReselectionPriority'] = p
+            v['interFreqCarrierFreqList'].append(e)
+        return ('sib5', v)
+    def sib1_plmns(cell, *plmns):
+        """plmns: (mcc or None, mnc), as digit strings."""
+        def digits(t): return [int(d) for d in t]
+        l = []
+        for mcc, mnc in plmns:
+            identity = {'mnc': digits(mnc)}
+            if mcc is not None: identity['mcc'] = digits(mcc)
+            l.append({'plmn-Identity': identity, 'cellReservedForOperatorUse': 'notReserved'})
+        v = rv(D.SystemInformationBlockType1, 'BCCH-DL-SCH-Message/message/c1/systemInformationBlockType1')
+        v['cellAccessRelatedInfo']['plmn-IdentityList'] = l
+        v['cellAccessRelatedInfo']['cellIdentity'] = (cell, 28)
+        v['schedulingInfoList'] = [{'si-Periodicity': 'rf16', 'sib-MappingInfo': ['sibType3']}]
+        return enc("BCCH-DL-SCH-Message", {'message': ('c1', ('systemInformationBlockType1', v))})
     def mob(ver, csfb, purpose):
         return enc("DL-DCCH-Message", {'message': ('c1', ('mobilityFromEUTRACommand', {'rrc-TransactionIdentifier': 2, 'criticalExtensions': ('c1', (ver, {'cs-FallbackIndicator': csfb, 'purpose': purpose}))}))})
     def ho(rat): return ('handover', {'targetRAT-Type': rat, 'targetRAT-MessageContainer': b'\x01\x02\x03\x04'})
@@ -372,6 +424,20 @@ def named_cases(rng):
         'mob_r8_ho_utra': mob('mobilityFromEUTRACommand-r8', False, ho('utra')),
         'mob_r9_ho_geran': mob('mobilityFromEUTRACommand-r9', False, ho('geran')),
         'mob_r8_cco': mob('mobilityFromEUTRACommand-r8', False, cco),
+        # New messages go at the end: the random parts of those above then stay as they were
+        'si_sib5_p7': si(sib5(None, 3, 7)),
+        'si_sib5_p2': si(sib5(2, None)),
+        'si_sib5_none': si(sib5(None)),
+        'rc_scg_eea0': reconf_ext(v1250=scg('eea0')),
+        'rc_scg_eea2': reconf_ext(v1250=scg('eea2')),
+        'rc_scg_noalg': reconf_ext(v1250=scg(None)),
+        'rc_v1530_intra_eea0': reconf_ext(v1530=ho15('intra5GC', 'eea0', 'eia2')),
+        'rc_v1530_toepc_eea0': reconf_ext(v1530=ho15('fivegc-ToEPC', 'eea0', 'eia1')),
+        'rc_v1530_to5gc_eea0': reconf_ext(v1530=ho15('epc-To5GC', 'eea0', 'eia2')),
+        'rc_v1530_intra_eea2': reconf_ext(v1530=ho15('intra5GC', 'eea2', 'eia2')),
+        'rc_ho_eea2_scg_eea0': reconf_ext(v1250=scg('eea0'), sec=('intraLTE', {'securityAlgorithmConfig': {'cipheringAlgorithm': 'eea2', 'integrityProtAlgorithm': 'eia2'}, 'keyChangeIndicator': False, 'nextHopChainingCount': 1})),
+        'sib1_home': sib1_plmns(0x1111111, ('001', '01')),
+        'sib1_shared': sib1_plmns(0x2222222, ('901', '70'), (None, '01'), ('001', '01')),
     }
 
 
