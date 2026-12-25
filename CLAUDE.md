@@ -524,9 +524,9 @@ All paths below are under `ui/screens/` unless they start with `ui/`.
 | `ui/components/MarkdownLite.kt` | 266 | `MarkdownLiteText`: the markdown subset of analysis text (radio strings as literals) |
 | `ui/components/ThreatScoreBreakdown.kt` | 235 | Score widget of the detail's Technical details (stored score, impact factor, estimated components) |
 | `ui/components/EnrichedDataWidgets.kt` + `EnrichedDataAdvanced.kt` | 749 + 406 | Enriched detector data: curated widgets per subtype; in advanced mode every key of every `EnrichedDetectorData` subtype |
-| `ui/components/LinkedPatternCard.kt` | 350 | Linked pattern card, header and the summary block above the Detections list (HIGH, CRITICAL and following patterns one by one, others rolled up) |
-| `ui/screens/LinkedPatternsScreen.kt` + `LinkedPatternDetailScreen.kt` | 270 + 640 | Linked patterns overview (active, quieted note, dismissed) and the page of one pattern (evidence, limits, timeline, places, members, actions) |
-| `ui/screens/LinkedPatternModel.kt` + `LinkedPatternPlaces.kt` + `LinkedPatternState.kt` | 440 + 120 + 390 | Pure wording and evidence strength, places, and the flows / resolver / mark-safe actions. Display only: no rule reads them |
+| `ui/components/LinkedPatternCard.kt` | 301 | Linked pattern card, header and the summary block above the Detections list (HIGH, CRITICAL and following patterns one by one, others rolled up) |
+| `ui/screens/LinkedPatternsScreen.kt` + `LinkedPatternDetailScreen.kt` | 241 + 648 | Linked patterns overview (active, quieted note, dismissed) and the page of one pattern (evidence, limits, timeline, places, members, actions) |
+| `ui/screens/LinkedPatternModel.kt` + `LinkedPatternPlaces.kt` + `LinkedPatternState.kt` | 397 + 98 + 328 | Pure wording and evidence strength, places, and the flows / resolver / mark-safe actions. Display only: no rule reads them |
 | `ui/components/KeyValueRow.kt` | 219 | Label/value row (mono, copyable, em dash when missing; "label: value" for TalkBack); the building block of Technical details |
 | `ui/components/ExpandableSection.kt` + `TechnicalDetailsSection.kt` | 235 + 120 | Hoisted or self-managed expand/collapse section (`Role.Button`, heading, Expanded / Collapsed state); "Technical details" section: hidden or collapsed in simple mode, collapsed by default in advanced mode too (opens on tap; `initiallyExpanded = true` to override) |
 | `ui/components/CollapsibleSection.kt` | 454 | `CollapsibleSection` / `CollapsibleCard` with persisted state |
