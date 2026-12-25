@@ -524,7 +524,7 @@ class BleDetectionHandler @Inject constructor(
         // Rate limiting check
         val lastTime = lastDetectionTime[context.macAddress]
         if (lastTime != null && now - lastTime < config.rateLimitMs) {
-            return null
+            return rateLimitedAxonBurst(context, now)
         }
 
         val result = checkAxonSpoofTool(context)             // 1b: replayed Axon trigger
@@ -548,6 +548,23 @@ class BleDetectionHandler @Inject constructor(
         lastDetectionTime[context.macAddress] = now
         // A tracker sighting recorded in the ledger but not stored yet (BleTrackerRows.kt)
         if (result.held) return null
+        return result
+    }
+
+    /**
+     * A confirmed Axon burst from an address that is inside its rate limit because it was just
+     * reported as something weaker (its name, address block or service data). The rate limit used
+     * to drop it: a body camera listed at one advert a second that was triggered a few seconds
+     * later, and stopped bursting within the 30 s, was never reported as activated. One burst
+     * row per rate limit period, as before.
+     */
+    private fun rateLimitedAxonBurst(context: BleDetectionContext, now: Long): BleDetectionResult? {
+        if (context.advertisingRate < config.advertisingRateSpikeThreshold) return null
+        val lastBurst = axonActivations[context.macAddress]?.maxOfOrNull { it.timestamp }
+        if (lastBurst != null && now - lastBurst < config.rateLimitMs) return null
+        if (checkAxonSpoofTool(context) != null) return null
+        val result = checkAdvertisingRateSpike(context) ?: return null
+        lastDetectionTime[context.macAddress] = now
         return result
     }
 

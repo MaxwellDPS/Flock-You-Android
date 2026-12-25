@@ -391,4 +391,21 @@ class BleHandlerPipelineTest {
         assertEquals(ThreatLevel.MEDIUM, alone.threatLevel)
         assertNull(alone.manufacturer)
     }
+
+    @Test
+    fun `a burst right after the unit was listed is not lost to the rate limit`() {
+        val mac = "D8:00:00:00:03:01"
+        val listed = handler.handleDetection(advert(mac, name = "Axon Body 3"))!!.detection
+        assertEquals(DetectionMethod.BLE_DEVICE_NAME, listed.detectionMethod)
+        now += 5_000L
+        val burst = handler.handleDetection(advert(mac, name = "Axon Body 3", rate = 40f))?.detection
+        assertEquals(DetectionMethod.AXON_SIGNAL_ACTIVATION, burst?.detectionMethod)
+        // The same burst again within the period stays rate limited
+        now += 1_000L
+        assertNull(handler.handleDetection(advert(mac, name = "Axon Body 3", rate = 40f)))
+        // An ordinary device's fast adverts are still rate limited
+        handler.handleDetection(advert("D8:00:00:00:03:02", uuids = listOf(tileUuid)))
+        now += 1_000L
+        assertNull(handler.handleDetection(advert("D8:00:00:00:03:02", uuids = listOf(tileUuid), rate = 40f)))
+    }
 }
