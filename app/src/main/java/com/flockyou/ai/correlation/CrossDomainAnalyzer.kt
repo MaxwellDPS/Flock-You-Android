@@ -478,6 +478,13 @@ class CrossDomainAnalyzer @Inject constructor(
 
     /**
      * Detect Coordinated Surveillance - multiple device types working together.
+     *
+     * CRITICAL needs a cellular and a WiFi or Bluetooth finding, one of them HIGH by itself. Any
+     * such pair used to be CRITICAL: a passer-by's AirTag (MEDIUM on first sight) and one MEDIUM
+     * cellular event alerted with "assume all communications are being monitored".
+     * Detection-lowering change, decided by the user (2026-12-24). What still catches the real
+     * case: a serious finding is HIGH by its own row and lifts the pattern as before. Remaining
+     * gap: several MEDIUM findings of one operation are shown as a pattern, without an alert.
      */
     private fun detectCoordinatedSurveillance(
         allDetections: List<Detection>
@@ -529,12 +536,13 @@ class CrossDomainAnalyzer @Inject constructor(
 
                     if (correlationScore >= config.minCorrelationScore) {
                         val combinedThreatLevel = when {
+                            maxThreat.severity < ThreatLevel.HIGH.severity -> ThreatLevel.MEDIUM
                             protocols.contains(DetectionProtocol.CELLULAR) &&
                                     (protocols.contains(DetectionProtocol.WIFI) ||
                                             protocols.contains(DetectionProtocol.BLUETOOTH_LE)) -> ThreatLevel.CRITICAL
-                            maxThreat.severity >= ThreatLevel.HIGH.severity -> ThreatLevel.HIGH
-                            else -> ThreatLevel.MEDIUM
+                            else -> ThreatLevel.HIGH
                         }
+                        val weak = combinedThreatLevel == ThreatLevel.MEDIUM
 
                         val metadata = CorrelationMetadata(
                             domainCount = protocols.size,
@@ -554,9 +562,12 @@ class CrossDomainAnalyzer @Inject constructor(
                                 correlationScore = correlationScore,
                                 timeWindow = timeSpan,
                                 spatialProximity = config.coordinatedSurveillanceRadiusMeters,
-                                analysis = buildCoordinatedAnalysis(detections, protocols, metadata),
+                                analysis = buildCoordinatedAnalysis(detections, protocols, weak),
                                 combinedThreatLevel = combinedThreatLevel,
-                                recommendations = listOf(
+                                recommendations = if (weak) listOf(
+                                    "No action needed: none of these findings is serious by itself",
+                                    "Look at each finding if they are still with you somewhere else"
+                                ) else listOf(
                                     "This area has multiple active surveillance systems",
                                     "Assume all communications are being monitored",
                                     "Use encrypted apps and VPN if you must communicate",
@@ -1008,12 +1019,15 @@ class CrossDomainAnalyzer @Inject constructor(
     private fun buildCoordinatedAnalysis(
         detections: List<Detection>,
         protocols: Set<DetectionProtocol>,
-        metadata: CorrelationMetadata
+        weak: Boolean
     ): String {
         return buildString {
-            appendLine("## Multi-Vector Surveillance Detected")
+            appendLine(if (weak) "## Different Findings Close Together" else "## Multi-Vector Surveillance Detected")
             appendLine()
-            appendLine("${protocols.size} different surveillance technologies are operating in coordination:")
+            appendLine(
+                if (weak) "Findings from ${protocols.size} different radios were recorded in one area:"
+                else "${protocols.size} different surveillance technologies are operating in coordination:"
+            )
             appendLine()
             for (protocol in protocols) {
                 val count = detections.count { it.protocol == protocol }
@@ -1021,6 +1035,10 @@ class CrossDomainAnalyzer @Inject constructor(
             }
             appendLine()
             appendLine("### Assessment")
+            if (weak) {
+                appendLine("None of them is serious by itself, and being close together does not show that they are connected.")
+                return@buildString
+            }
             appendLine("This pattern of multiple surveillance vectors suggests either:")
             appendLine("- An organized surveillance operation")
             appendLine("- A high-security zone with overlapping monitoring systems")

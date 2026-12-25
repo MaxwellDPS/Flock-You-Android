@@ -895,8 +895,8 @@ Sightings before a cell tower is trusted (`trustedCellThreshold`) are floored at
 **Cross-domain correlation** (`CrossDomainAnalyzer`; each rule sets `combinedThreatLevel` itself, there is no per-type severity multiplier):
 - IMSI Catcher Combo (CRITICAL): Cell anomaly + GNSS spoofing within 5 min
 - Following Pattern (HIGH): Same device at 3+ locations
-- Coordinated Surveillance (CRITICAL/HIGH): Multiple protocols within 100m and 10 min
-- Tracker Network (HIGH): Multiple trackers from same manufacturer
+- Coordinated Surveillance (CRITICAL/HIGH when a member is HIGH by itself, else MEDIUM): Multiple protocols within 100m and 10 min
+- Tracker Network (MEDIUM): Multiple trackers from same manufacturer
 - Timing Correlation (HIGH when a member is HIGH, else MEDIUM)
 - Spatial Clustering (HIGH): 3+ devices within 200m
 - Broadband Jamming (MEDIUM/HIGH, never above HIGH; `BroadbandJammingRule.kt`): jamming in two of sub-GHz / WiFi / GNSS, or one plus supporting evidence, within 5 min. A GNSS loss without interference evidence (`GNSS_SIGNAL_LOSS`), a 2G downgrade and a neighbour collapse are supporting only, never a band. A Flipper held carrier is a band only once HIGH (a single MEDIUM carrier is a handheld radio as often as a jammer); the noise-floor row from MEDIUM

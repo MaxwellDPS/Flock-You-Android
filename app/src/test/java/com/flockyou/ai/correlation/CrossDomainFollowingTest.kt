@@ -211,12 +211,32 @@ class CrossDomainFollowingTest {
     }
 
     @Test
+    fun `a pattern of MEDIUM findings is MEDIUM, one HIGH member makes it CRITICAL`() = runTest {
+        val now = System.currentTimeMillis()
+        val (cell, wifi) = coordinatedPair()
+        val tag = row("tag", "E4:00:00:00:00:04", DeviceType.AIRTAG)
+            .copy(latitude = 10.0, longitude = 20.0, timestamp = now - 30_000, lastSeenTimestamp = now - 30_000)
+        suspend fun coordinated(vararg rows: Detection) = analyzer.analyzeCorrelations(rows.toList(), timeWindowMs = 10 * min)
+            .correlatedThreats.single { it.correlationType == CorrelationType.COORDINATED_SURVEILLANCE }
+        fun Detection.medium() = copy(threatLevel = ThreatLevel.MEDIUM)
+
+        for (other in listOf(tag, wifi.medium())) {
+            val weak = coordinated(cell.medium(), other)
+            assertEquals(ThreatLevel.MEDIUM, weak.combinedThreatLevel)
+            assertTrue(weak.recommendations.none { "monitored" in it || "leaving" in it })
+            assertTrue("surveillance" !in weak.analysis.lowercase())
+        }
+        assertEquals(ThreatLevel.CRITICAL, coordinated(cell, tag).combinedThreatLevel)
+        assertEquals(ThreatLevel.CRITICAL, coordinated(cell.medium(), wifi).combinedThreatLevel)
+    }
+
+    @Test
     fun `the user's own tag is no part of any pattern, located or not`() = runTest {
         val now = System.currentTimeMillis()
         val cell = coordinatedPair().first().copy(threatLevel = ThreatLevel.MEDIUM)
         val tag = row("tag", "E4:00:00:00:00:03", DeviceType.AIRTAG)
             .copy(latitude = 10.0, longitude = 20.0, timestamp = now - 30_000, lastSeenTimestamp = now - 30_000)
-        assertTrue("a stranger's tag", ThreatLevel.CRITICAL in levels(listOf(cell, tag)))
+        assertTrue("a stranger's tag", levels(listOf(cell, tag)).isNotEmpty())
 
         // Marked as theirs; this sighting had no position
         analyzer.recordSighting(tag, tag.copy(latitude = null, longitude = null), isOwnDevice = true)
