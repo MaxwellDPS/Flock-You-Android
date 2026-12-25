@@ -1,5 +1,6 @@
 package com.flockyou.service.telephony
 
+import com.flockyou.data.model.ThreatLevel
 import com.flockyou.service.telephony.TwoGLockoutPolicy.MASK_2G
 import com.flockyou.service.telephony.TwoGLockoutPolicy.Plan
 import com.flockyou.service.telephony.TwoGLockoutPolicy.Revert
@@ -170,5 +171,24 @@ class TelephonyPoliciesTest {
         assertEquals(1, counter.record("x"))
         now = 400_050L
         assertEquals(2, counter.record("x"))
+    }
+
+    // ---- report cooldown keys ----
+
+    @Test
+    fun `a timeline entry does not use up the cooldown of a stronger finding`() {
+        val limiter = KeyedRateLimiter(intervalMs = 300_000, clock = { 0L })
+        val update = ModemSecurityEvents.AlgorithmUpdate("NAS_SIGNALLING_LTE", "EEA0", "EIA2", false)
+        assertTrue(limiter.tryAcquire(OemReportKeys.cipher(update, 7L, ThreatLevel.LOW)))
+        assertTrue(limiter.tryAcquire(OemReportKeys.cipher(update, 7L, ThreatLevel.HIGH)))
+        assertFalse(limiter.tryAcquire(OemReportKeys.cipher(update, 7L, ThreatLevel.HIGH)))
+
+        assertTrue(limiter.tryAcquire(OemReportKeys.disclosure("IMSI", "ATTACH_REQUEST", 3, ThreatLevel.LOW)))
+        assertTrue(limiter.tryAcquire(OemReportKeys.disclosure("IMSI", "ATTACH_REQUEST", 4, ThreatLevel.HIGH)))
+        assertFalse(limiter.tryAcquire(OemReportKeys.disclosure("IMSI", "ATTACH_REQUEST", 5, ThreatLevel.HIGH)))
+
+        assertTrue(limiter.tryAcquire(OemReportKeys.barring(7L, null)))
+        assertTrue(limiter.tryAcquire(OemReportKeys.barring(7L, ThreatLevel.MEDIUM)))
+        assertFalse(limiter.tryAcquire(OemReportKeys.barring(7L, ThreatLevel.MEDIUM)))
     }
 }

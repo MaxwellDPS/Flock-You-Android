@@ -402,7 +402,13 @@ class OemTelephonyMonitor(
         // flatly bars signalling, or both data and voice, is worth a note.
         if (!(signalling || (data && voice))) return
         val cell = host.servingCell()
-        if (!barringLimiter.tryAcquire("barring|${cell?.cellId}")) return
+        val corroborated = corroboration.isCorroborated(AnomalyType.CELL_BARRING_ANOMALY)
+        val severity = when {
+            corroborated -> ThreatLevel.MEDIUM
+            cell?.isTrusted == false -> ThreatLevel.LOW
+            else -> null
+        }
+        if (!barringLimiter.tryAcquire(OemReportKeys.barring(cell?.cellId, severity))) return
 
         val barred = buildList {
             if (signalling) add("signalling")
@@ -410,9 +416,8 @@ class OemTelephonyMonitor(
             if (voice) add("voice")
             if (emergency) add("emergency calls")
         }
-        val corroborated = corroboration.isCorroborated(AnomalyType.CELL_BARRING_ANOMALY)
         val summary = "Serving cell unconditionally bars: ${barred.joinToString(", ")}"
-        if (!corroborated && cell?.isTrusted != false) {
+        if (severity == null) {
             // Known cell, nothing else going on: maintenance or overload. Timeline only.
             host.addTimelineNote("🚧 Cell barring", summary)
             return
@@ -423,7 +428,7 @@ class OemTelephonyMonitor(
         emit(
             host.buildOemAnomaly(
                 type = AnomalyType.CELL_BARRING_ANOMALY,
-                severity = if (corroborated) ThreatLevel.MEDIUM else ThreatLevel.LOW,
+                severity = severity,
                 description = "$summary. Usually congestion control or maintenance; noted because it " +
                     "coincides with other unusual network behaviour.",
                 technicalDetails = "Unconditional barring: ${barred.joinToString(", ")}",
@@ -587,7 +592,7 @@ class OemTelephonyMonitor(
         )
         val severity = assessment.severity ?: return
         val cell = host.servingCell()
-        if (!cipherLimiter.tryAcquire("${update.encryption}|${update.connectionEvent}|${cell?.cellId}")) return
+        if (!cipherLimiter.tryAcquire(OemReportKeys.cipher(update, cell?.cellId, severity))) return
 
         emit(
             host.buildOemAnomaly(
@@ -624,8 +629,7 @@ class OemTelephonyMonitor(
             )
         )
         val severity = assessment.severity ?: return
-        // Key includes the repeat count bucket so an escalation is not swallowed by the cooldown.
-        if (!disclosureLimiter.tryAcquire("$id|${disclosure.nasMessage}|${minOf(repeats, 3)}")) return
+        if (!disclosureLimiter.tryAcquire(OemReportKeys.disclosure(id, disclosure.nasMessage, repeats, severity))) return
 
         emit(
             host.buildOemAnomaly(
