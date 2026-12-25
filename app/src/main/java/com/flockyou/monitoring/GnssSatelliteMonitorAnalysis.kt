@@ -296,6 +296,15 @@ private fun GnssSatelliteMonitor.updateInterferenceEpisode(
         }
     }
 
+    // How long the signals have been gone. A single weak frame in between does not restart it;
+    // signals back (weak) for longer than the recent window do.
+    if (current.kind == GnssSignalLossClassifier.Kind.TOTAL_LOSS) {
+        if (current.lostSinceMs == null) current.lostSinceMs = nowMs
+        current.lastLostMs = nowMs
+    } else if (nowMs - current.lastLostMs > GnssSignalTimeline.RECENT_WINDOW_MS) {
+        current.lostSinceMs = null
+    }
+
     // Receiver gain. A fall seen at any time in the episode is kept. "Gain did not fall" is
     // only accepted once every fresh sample must have been taken after the signals went:
     // before API 33 AGC comes with tracked signals only, so the last sample before a total
@@ -329,7 +338,9 @@ private fun GnssSatelliteMonitor.updateInterferenceEpisode(
     val assessment = GnssSignalLossClassifier.assess(
         GnssSignalLossClassifier.Evidence(
             kind = current.kind,
-            durationMs = nowMs - current.onsetMs,
+            // "Signals lost for": not the age of an episode that began as weak signals. Counted
+            // from there, a loss of a few seconds was graded HIGH as one of over twenty.
+            durationMs = nowMs - (current.lostSinceMs ?: current.onsetMs),
             signalDropDb = current.signalDropDb,
             agcDropDb = agcDropForGrading,
             agcResponsive = current.agcResponsive,
