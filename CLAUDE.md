@@ -1083,6 +1083,13 @@ Common: `(?i)^device[_-]?name.*` (prefix match), `(?i)^(variant1|variant2)[_-]?.
 **Changing what Quiet trackers hides?** -> `data/QuietTrackerPolicy.kt` (rule), `service/QuietTrackerGate.kt` (alert gate)
 **Adding device info for LLM context?** -> `data/model/DeviceTypeInfoEntries.kt`
 
+## Shipping Changes
+
+- **Always ship requested work**: when Max asks for a change in this repo, commit, push, open the PR, merge it once CI passes, and release. Do not stop to ask at any of these steps; say what is being done.
+- Never merge with a failing check. Re-run a job that failed on a download error.
+- Replace the workflow's default release text with real notes: what changed, what was checked on a device and what was not.
+- Still ask first before force pushes, deleting releases or branches, changing repo settings, merging other people's PRs, or lowering a detection threshold.
+
 ## Key Constraints
 
 - **File size invariant**: No file should exceed ~1,500 lines. Most should be under 800. When a file grows beyond this, split it along responsibility boundaries using extension functions to maintain access to parent class state. See the Architecture section for split file conventions.
