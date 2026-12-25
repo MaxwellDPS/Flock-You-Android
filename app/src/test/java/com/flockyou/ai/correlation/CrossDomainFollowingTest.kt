@@ -210,6 +210,19 @@ class CrossDomainFollowingTest {
         assertTrue(network(mine, stranger).isEmpty())
     }
 
+    @Test
+    fun `the user's own tag is no part of any pattern, located or not`() = runTest {
+        val now = System.currentTimeMillis()
+        val cell = coordinatedPair().first().copy(threatLevel = ThreatLevel.MEDIUM)
+        val tag = row("tag", "E4:00:00:00:00:03", DeviceType.AIRTAG)
+            .copy(latitude = 10.0, longitude = 20.0, timestamp = now - 30_000, lastSeenTimestamp = now - 30_000)
+        assertTrue("a stranger's tag", ThreatLevel.CRITICAL in levels(listOf(cell, tag)))
+
+        // Marked as theirs; this sighting had no position
+        analyzer.recordSighting(tag, tag.copy(latitude = null, longitude = null), isOwnDevice = true)
+        assertTrue(levels(listOf(cell, tag)).isEmpty())
+    }
+
     // ---- Quiet trackers: what releases a held-back alert (QuietTrackerPolicy) ----
 
     @Test

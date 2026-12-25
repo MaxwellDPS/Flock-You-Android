@@ -170,8 +170,12 @@ class CrossDomainAnalyzer @Inject constructor(
             // a false positive went on raising patterns, alerts included. A marked row that
             // gets worse still alerts by itself, and a following device is judged from the
             // sighting history below, not from this list.
+            // Nor a tracker the user marked as theirs: it is with them all day, so their own
+            // tag and one MEDIUM cellular event were "coordinated surveillance", CRITICAL.
+            val ownTrackerRows = sightingHistory.ownDeviceKeys()
             val windowedDetections = recentDetections.filter {
-                now - CorrelationTiming.lastSeenAt(it) <= timeWindowMs && isEvidence(it)
+                now - CorrelationTiming.lastSeenAt(it) <= timeWindowMs && isEvidence(it) &&
+                    it.id !in ownTrackerRows
             }
 
             // Following is judged from the sighting history, which outlives the window
@@ -588,10 +592,9 @@ class CrossDomainAnalyzer @Inject constructor(
         val correlations = mutableListOf<CorrelatedThreat>()
 
         // One row per device: a tracker that changed its address can have a row per address, and
-        // one tag was then "several trackers". Not the user's own ones, which are nearby all day.
-        val ownRows = sightingHistory.snapshot().filter { it.ownDevice }.mapTo(HashSet()) { it.deviceKey }
+        // one tag was then "several trackers".
         val trackers = bleDetections
-            .filter { isTracker(it) && it.id !in ownRows }
+            .filter { isTracker(it) }
             .sortedByDescending { CorrelationTiming.lastSeenAt(it) }
             .distinctBy { row ->
                 row.macAddress?.let { trackerLedger.summary(it)?.deviceKey } ?: row.deviceKey ?: row.id
