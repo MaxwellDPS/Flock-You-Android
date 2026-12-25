@@ -32,7 +32,6 @@ import com.flockyou.data.model.ThreatLevel
 import com.flockyou.detection.ThreatScoring
 import com.flockyou.service.CellularMonitor
 import com.flockyou.ui.components.matchedPatternsDisplay
-import com.flockyou.ui.components.measuredDbm
 import com.flockyou.ui.components.toColor
 import com.flockyou.ui.theme.FlockTheme
 import com.flockyou.ui.theme.FlockYouTheme
@@ -57,22 +56,6 @@ data class FlagReason(
 
 /** Highest impact factor in [ThreatScoring]; the impact bar is drawn relative to it. */
 private const val MAX_IMPACT_FACTOR = 2.0
-
-/**
- * Evidence strength of a detection, estimated from persistence and measured signal (0.5..0.9). Used only for the
- * header's confidence word. It is not part of the stored threat score, which is not computed from it.
- */
-internal fun estimatedScoreConfidence(detection: Detection): Double {
-    val dbm = detection.measuredDbm()
-    return when {
-        detection.seenCount >= 10 -> 0.9
-        detection.seenCount >= 5 -> 0.8
-        detection.seenCount >= 2 -> 0.7
-        dbm != null && dbm > -50 -> 0.75
-        dbm != null && dbm > -70 -> 0.6
-        else -> 0.5
-    }
-}
 
 /** Plain description of an impact factor; same bands as `ThreatScoreBreakdown`. */
 internal fun impactFactorDescription(impactFactor: Double): String = when {

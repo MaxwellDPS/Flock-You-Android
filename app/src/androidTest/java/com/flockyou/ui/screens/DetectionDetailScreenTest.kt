@@ -44,7 +44,7 @@ import org.junit.runner.RunWith
  * - Simple mode: "Technical details" stays collapsed and the id is not rendered until the user
  *   expands it (nothing becomes unreachable).
  * - "Location, timeline and raw data" is collapsed by default in both modes.
- * - Top bar (Back, Share, More actions), Safe / Threat bottom bar, advanced-only AI actions.
+ * - Top bar (Back, Share, More actions), verdict bottom bar, advanced-only AI actions.
  */
 @RunWith(AndroidJUnit4::class)
 class DetectionDetailScreenTest {
@@ -236,11 +236,31 @@ class DetectionDetailScreenTest {
         composeTestRule.onNodeWithText("Analyze with AI").assertDoesNotExist()
     }
 
+    @Test
+    fun simpleMode_showsPlainCardsWithoutScoreFactors() {
+        setDetail(advanced = false)
+
+        composeTestRule.onNodeWithText("Body camera nearby").assertExists()
+        composeTestRule.onNodeWithText("Serious").assertExists()
+        scrollTo(hasText("What to do"))
+        scrollTo(hasText("Why we think so"))
+        scrollTo(hasText("What your phone picked up"))
+        composeTestRule.onNode(hasText("Stored score", substring = true)).assertDoesNotExist()
+    }
+
+    @Test
+    fun advancedMode_keepsFlagReasonsAndEvidence() {
+        setDetail(advanced = true)
+
+        scrollTo(hasText("Why it was flagged"))
+        scrollTo(hasText("Evidence"))
+    }
+
     // ==================== Shared chrome and actions ====================
 
     @Test
-    fun topBar_showsProtocolTitle() {
-        setDetail(advanced = false)
+    fun topBar_showsProtocolTitleInAdvancedMode() {
+        setDetail(advanced = true)
 
         composeTestRule.onNodeWithText("Bluetooth LE detection").assertExists()
     }
@@ -280,8 +300,8 @@ class DetectionDetailScreenTest {
     fun bottomBar_safeAndThreatCallActions() {
         val recorder = setDetail(advanced = false)
 
-        composeTestRule.onNode(button("Safe")).assertIsEnabled().performClick()
-        composeTestRule.onNode(button("Threat")).assertIsEnabled().performClick()
+        composeTestRule.onNode(button("It's fine")).assertIsEnabled().performClick()
+        composeTestRule.onNode(button("Concerning")).assertIsEnabled().performClick()
         composeTestRule.waitForIdle()
 
         assertEquals(listOf("safe", "threat"), recorder.calls)
@@ -291,8 +311,8 @@ class DetectionDetailScreenTest {
     fun bottomBar_confirmedThreatDisablesThreatButton() {
         setDetail(advanced = false, detection = testDetection.copy(confirmedThreat = true))
 
-        composeTestRule.onNode(button("Threat")).assertIsNotEnabled()
-        composeTestRule.onNode(button("Safe")).assertIsEnabled()
+        composeTestRule.onNode(button("Concerning")).assertIsNotEnabled()
+        composeTestRule.onNode(button("It's fine")).assertIsEnabled()
     }
 
     @Test

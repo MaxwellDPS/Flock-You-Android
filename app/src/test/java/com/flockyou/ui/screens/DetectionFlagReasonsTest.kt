@@ -131,11 +131,4 @@ class DetectionFlagReasonsTest {
         val reasons = detectionFlagReasons(minimal, null)
         assertTrue(reasons.size >= 3)
     }
-
-    @Test
-    fun `confidence word follows the estimate and the false positive score`() {
-        assertEquals(ConfidenceWord.MEDIUM, detectionConfidenceWord(cellularDetection(seenCount = 3)))
-        assertEquals(ConfidenceWord.HIGH, detectionConfidenceWord(cellularDetection(seenCount = 12)))
-        assertEquals(ConfidenceWord.LOW, detectionConfidenceWord(cellularDetection(seenCount = 12, fpScore = 0.9f)))
-    }
 }

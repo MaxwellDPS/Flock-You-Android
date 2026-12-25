@@ -47,8 +47,13 @@ class DetectionInsightsTest {
         assertEquals("Active Surveillance", insight.headline)
         assertEquals(InsightTone.CRITICAL, insight.tone)
         assertEquals("Cell site simulator detected - can intercept calls and track phones.", insight.summary)
-        assertEquals(4, insight.actions.size)
-        assertEquals("Leave the area if possible", insight.actions.first())
+        assertEquals(
+            com.flockyou.ai.ThreatAdvice.plainSteps(
+                DeviceType.STINGRAY_IMSI, DetectionMethod.BLE_DEVICE_NAME, ThreatLevel.CRITICAL
+            ),
+            insight.actions
+        )
+        assertTrue(insight.actions.first().contains("airplane mode"))
         assertEquals("Threat: 95/100 • Signal: -48 dBm (Excellent)", insight.technicalDetails)
     }
 

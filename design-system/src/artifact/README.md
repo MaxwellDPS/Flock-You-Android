@@ -14,7 +14,7 @@ Flock You is an Android app that detects nearby surveillance equipment, trackers
   - Don't: "DANGER!!! You are being tracked by the government!"
 - Address the reader as "you" and "your phone".
 - Severity words are upper case and fixed: CRITICAL, HIGH, MEDIUM, LOW, INFO. Do not invent others.
-- Buttons and titles are sentence case. Detection action labels are short: "Safe", "Threat", "Share".
+- Buttons and titles are sentence case. Detection action labels are short: "It's fine", "Concerning", "Share".
 - Units stay attached to their value: `-67 dBm`, `5G`, `2G`.
 
 ## Colour

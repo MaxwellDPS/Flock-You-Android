@@ -158,7 +158,7 @@ use the same tags, so do not rename them.
 | `ui.StateUpdateIntegrationTest` (`ui/StateUpdateIntegrationTest.kt`) | 33 | Hilt, no compose rule | `MainViewModel` state flows, IPC, detection and Flipper flows |
 | `ui.screens.MainScreenTest` | 22 | `MainActivity` | App shell: tabs, Detections -> detail, filter sheet, search, Service health under Settings > System |
 | `ui.screens.DetectionsScreenTest` | 16 | `createComposeRule` | `DetectionsList`: first tap opens the detail, advanced row fields, swipe actions as accessibility actions |
-| `ui.screens.DetectionDetailScreenTest` | 17 | `createComposeRule` | `DetectionDetailScreen`: Technical details in simple and advanced mode, menus, Safe / Threat bar |
+| `ui.screens.DetectionDetailScreenTest` | 19 | `createComposeRule` | `DetectionDetailScreen`: Technical details in simple and advanced mode, menus, "It's fine" / "Concerning" bar |
 | `ui.screens.NearbyDevicesScreenTest` (`NearbyDevicesScreenTest.kt`) | 11 | `MainActivity` | Nearby segments, Hold list, clear confirmation |
 | `ui.screens.NearbyDeviceRowTest` (`NearbyDevicesScreenTest.kt`) | 9 | `createComposeRule` | `NearbyDeviceRow` raw fields |
 | `ui.screens.MapScreenTest` (`MapScreenTest.kt`) | 15 | `MainActivity` | Map chrome, filter sheet, empty states, Legend chip |

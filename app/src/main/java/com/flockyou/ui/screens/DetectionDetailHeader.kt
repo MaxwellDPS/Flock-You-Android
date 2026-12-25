@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
@@ -36,7 +35,6 @@ import com.flockyou.data.model.DeviceType
 import com.flockyou.data.model.SignalStrength
 import com.flockyou.data.model.ThreatLevel
 import com.flockyou.service.CellularMonitor
-import com.flockyou.ui.components.LIKELY_SAFE_FP_SCORE
 import com.flockyou.ui.components.LocalAdvancedMode
 import com.flockyou.ui.components.LocalPlaceBaseline
 import com.flockyou.ui.components.PlaceBaselineLine
@@ -55,28 +53,6 @@ import com.flockyou.ui.theme.FlockTheme
 import com.flockyou.ui.theme.FlockYouTheme
 import com.flockyou.ui.theme.tintedContainer
 import java.util.Calendar
-
-/** Confidence word of the header; see [detectionConfidenceWord]. */
-internal enum class ConfidenceWord(val label: String) { LOW("Low"), MEDIUM("Medium"), HIGH("High") }
-
-/**
- * How sure the app is that this is what it says, in one word.
- *
- * - The false-positive analysis wins when it says "likely safe" (fpScore at or above
- *   [LIKELY_SAFE_FP_SCORE]): LOW.
- * - Otherwise the confidence estimate of the score breakdown ([estimatedScoreConfidence], from
- *   persistence and measured signal): 0.8 and above HIGH, 0.6 and above MEDIUM, else LOW.
- */
-internal fun detectionConfidenceWord(detection: Detection): ConfidenceWord {
-    val fp = detection.fpScore
-    if (fp != null && fp >= LIKELY_SAFE_FP_SCORE) return ConfidenceWord.LOW
-    val estimate = estimatedScoreConfidence(detection)
-    return when {
-        estimate >= 0.8 -> ConfidenceWord.HIGH
-        estimate >= 0.6 -> ConfidenceWord.MEDIUM
-        else -> ConfidenceWord.LOW
-    }
-}
 
 /**
  * Severity plus device class, e.g. "High severity - cell interception device detected".
@@ -161,15 +137,14 @@ internal fun headerTimeLabel(epochMillis: Long, now: Long): String {
     return UiTimeFormat.format(epochMillis, if (sameDay) "HH:mm" else "d MMM HH:mm")
 }
 
-/** The chip row under the title: first / last seen, sighting count, confidence. */
+/** The chip row under the title: first / last seen and sighting count. */
 internal fun detectionHeaderChips(detection: Detection, now: Long): List<String> {
     val last = detection.lastSeenAt()
     val first = minOf(detection.timestamp, last)
     return listOf(
         "First ${headerTimeLabel(first, now)}",
         "Last ${headerTimeLabel(last, now)}",
-        "Seen ${detection.seenCount}×",
-        "${detectionConfidenceWord(detection).label} confidence"
+        "Seen ${detection.seenCount}×"
     )
 }
 
@@ -223,7 +198,8 @@ internal data class DetectionHeaderModel(
     val explanation: String,
     val chips: List<String>,
     val rawTypeName: String,
-    val identifierLine: String
+    val identifierLine: String,
+    val lastSeen: String
 )
 
 internal fun buildDetectionHeaderModel(
@@ -236,20 +212,23 @@ internal fun buildDetectionHeaderModel(
     explanation = detectionHeaderExplanation(detection, enriched),
     chips = detectionHeaderChips(detection, now),
     rawTypeName = detection.deviceType.name,
-    identifierLine = detectionIdentifierLine(detection)
+    identifierLine = detectionIdentifierLine(detection),
+    lastSeen = headerTimeLabel(detection.lastSeenAt(), now)
 )
 
 /**
- * Hero header of the detection detail screen (Detail.dc.html): severity badge and score, the
- * plain-language name, one or two sentences on what was seen, the time / count / confidence chips,
- * the state words (ACTIVE, CONFIRMED), the place baseline line with its explanation, and the user's note.
- * Advanced mode adds the raw device type, the identifier line in mono and every place baseline field.
+ * Hero header of the detection detail screen: what it is in everyday words, how serious, when it was
+ * last seen and what it means, then the place baseline line and the user's note.
+ * Advanced mode adds the stored score, the row title, device class, raw device type, identifier line,
+ * what the detector measured, the time and count chips, the state words (ACTIVE,
+ * CONFIRMED) and every place baseline field.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun DetectionDetailHeader(
     detection: Detection,
     enrichedData: EnrichedDetectorData?,
+    plain: PlainExplanation,
     modifier: Modifier = Modifier
 ) {
     val advanced = LocalAdvancedMode.current
@@ -263,13 +242,43 @@ internal fun DetectionDetailHeader(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)
     ) {
-        Row(
-            // Badge and score read as one node
-            modifier = Modifier.semantics(mergeDescendants = true) {},
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)
+        Text(
+            text = plain.title,
+            style = MaterialTheme.typography.headlineSmall,
+            color = MaterialTheme.colorScheme.onSurface,
+            // The hero title is the screen's first heading and speaks the threat level with the name
+            modifier = Modifier.semantics {
+                heading()
+                contentDescription = detectionHeroSpokenTitle(plain.title, detection.threatLevel)
+            }
+        )
+
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md),
+            verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xs)
         ) {
-            ThreatBadge(detection.threatLevel)
+            ThreatBadge(detection.threatLevel, modifier = Modifier.align(Alignment.CenterVertically))
+            Text(
+                text = plain.severityWord,
+                style = MaterialTheme.typography.titleSmall,
+                color = detection.threatLevel.toTextColor(),
+                modifier = Modifier.align(Alignment.CenterVertically)
+            )
+            Text(
+                text = "Last seen ${model.lastSeen}",
+                style = MaterialTheme.typography.bodyMedium,
+                color = variant,
+                modifier = Modifier.align(Alignment.CenterVertically)
+            )
+        }
+
+        Text(
+            text = plain.meaning,
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+
+        if (advanced) {
             Text(
                 text = buildAnnotatedString {
                     append("Threat score ")
@@ -286,27 +295,16 @@ internal fun DetectionDetailHeader(
                 color = variant,
                 modifier = Modifier.semantics { contentDescription = detectionScoreSpokenText(detection.threatScore) }
             )
-        }
-
-        Text(
-            text = model.title,
-            style = MaterialTheme.typography.headlineSmall,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 2,
-            // The hero title is the screen's first heading and speaks the threat level with the name
-            modifier = Modifier.semantics {
-                heading()
-                contentDescription = detectionHeroSpokenTitle(model.title, detection.threatLevel)
-            }
-        )
-
-        Text(
-            text = model.threatContext,
-            style = MaterialTheme.typography.labelLarge,
-            color = detection.threatLevel.toTextColor()
-        )
-
-        if (advanced) {
+            Text(
+                text = model.title,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = model.threatContext,
+                style = MaterialTheme.typography.labelLarge,
+                color = detection.threatLevel.toTextColor()
+            )
             Column(verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xxs)) {
                 Text(text = model.rawTypeName, style = FlockTheme.typography.dataSmall, color = variant)
                 Text(
@@ -315,34 +313,34 @@ internal fun DetectionDetailHeader(
                     color = MaterialTheme.colorScheme.onSurface
                 )
             }
-        }
 
-        Text(text = model.explanation, style = MaterialTheme.typography.bodyMedium, color = variant)
+            Text(text = model.explanation, style = MaterialTheme.typography.bodyMedium, color = variant)
 
-        FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.lg),
-            verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xs)
-        ) {
-            model.chips.forEach { chip ->
-                Text(
-                    text = chip,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = variant,
-                    modifier = Modifier.semantics { contentDescription = detectionHeaderChipSpoken(chip) }
-                )
-            }
-        }
-
-        val states = buildList<Pair<String, Color>> {
-            if (detection.isActive) add("ACTIVE" to MaterialTheme.colorScheme.primary)
-            if (detection.confirmedThreat) add("CONFIRMED" to detection.threatLevel.toTextColor())
-        }
-        if (states.isNotEmpty()) {
             FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm),
+                horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.lg),
                 verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xs)
             ) {
-                states.forEach { (label, color) -> HeaderStateTag(label, color) }
+                model.chips.forEach { chip ->
+                    Text(
+                        text = chip,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = variant,
+                        modifier = Modifier.semantics { contentDescription = detectionHeaderChipSpoken(chip) }
+                    )
+                }
+            }
+
+            val states = buildList<Pair<String, Color>> {
+                if (detection.isActive) add("ACTIVE" to MaterialTheme.colorScheme.primary)
+                if (detection.confirmedThreat) add("CONFIRMED" to detection.threatLevel.toTextColor())
+            }
+            if (states.isNotEmpty()) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm),
+                    verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xs)
+                ) {
+                    states.forEach { (label, color) -> HeaderStateTag(label, color) }
+                }
             }
         }
 
@@ -419,7 +417,13 @@ private fun HeaderPreviewContent(advanced: Boolean) {
                     .background(MaterialTheme.colorScheme.background)
                     .padding(FlockTheme.spacing.lg)
             ) {
-                DetectionDetailHeader(detection = previewHeaderDetection(), enrichedData = null)
+                previewHeaderDetection().let {
+                    DetectionDetailHeader(
+                        detection = it,
+                        enrichedData = null,
+                        plain = buildPlainExplanation(it, null, null, System.currentTimeMillis())
+                    )
+                }
             }
         }
     }
