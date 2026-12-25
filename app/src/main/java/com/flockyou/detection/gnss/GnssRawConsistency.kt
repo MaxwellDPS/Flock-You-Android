@@ -183,7 +183,13 @@ class GnssRawConsistency {
         val rawMedianResidualMps: Double = medianResidualMps,
         /** Median `c * drift` over the windows, m/s; null when the receiver states no drift. */
         val clockTermMps: Double? = null,
-        val convention: RateConvention = RateConvention.UNCORRECTED
+        val convention: RateConvention = RateConvention.UNCORRECTED,
+        /**
+         * Median distance of the residuals from their own median, m/s. Near zero with a large
+         * median: every satellite is off alike, which the receiver's own clock also does.
+         * Shown only, not part of the verdict.
+         */
+        val spreadMps: Double = 0.0
     )
 
     enum class CommonMode { NOT_ASSESSABLE, NORMAL, COMMON_ONLY }
@@ -377,15 +383,17 @@ class GnssRawConsistency {
             mismatched >= CODE_RATE_MIN_MISMATCHED && mismatched * 2 >= fresh.size -> CodeRate.MISMATCH
             else -> CodeRate.CONSISTENT
         }
+        val medianResidual = median(fresh.map { adjusted(it, convention) })
         val codeRate = CodeRateResult(
             verdict = codeVerdict,
             assessed = fresh.size,
             mismatched = mismatched,
-            medianResidualMps = median(fresh.map { adjusted(it, convention) }),
+            medianResidualMps = medianResidual,
             maxResidualMps = fresh.maxOfOrNull { abs(adjusted(it, convention)) } ?: 0.0,
             rawMedianResidualMps = median(fresh.map { it.residualMps }),
             clockTermMps = if (driftKnown) median(fresh.map { it.clockRateMps }) else null,
-            convention = convention
+            convention = convention,
+            spreadMps = median(fresh.map { abs(adjusted(it, convention) - medianResidual) })
         )
 
         val window = commonSamples.filter { nowMs - it.timeMs in 0..COMMON_MODE_WINDOW_MS }

@@ -139,6 +139,10 @@ Every anomaly passes two gates before it is reported (`GnssReportGate`, called f
 1. **Confirmation**: repeated observations inside a window, counted at most once per 800 ms - spoofing, jamming, impossible geometry, CN0 spike, measurement inconsistency and altitude mismatch 6 in 2 minutes; signal uniformity, elevation anomaly, constellation dropout and dual band 8 in 5 minutes; clock anomaly 10 in 5 minutes; multipath 10 in 10 minutes; sudden signal loss 4 in 1 minute; position jump and position mismatch 1 (they are already validated by their own detectors). At CRITICAL confidence 3 observations are enough. Clock steps skip this stage (each step is a discrete, validated event).
 2. **Cooldown**: one report per anomaly type per 5 minutes (`DEFAULT_COOLDOWN_MS`, a fixed constant), except that a report more severe than the previous one of its type is let through. An interference episode (one continuous loss) is reported once, plus once per escalation, however long it lasts; while it lasts it is republished to the UI every 60 s (`EPISODE_KEEPALIVE_MS`) without creating new detections.
 
+A condition of any other type that goes on (its next report comes within 10 minutes, `CONTINUATION_MS`) keeps the row of its first report: last seen and the count carry on, and a stronger report raises the row and alerts. Position jumps are events and always have their own row.
+
+`adb shell dumpsys activity service com.flockyou/.service.ScanningService` has a "GNSS checks" section with what every check currently measures (clock rate and steps, raw-measurement residuals, gain, bands, barometer), without coordinates.
+
 The diagrams below are conceptual. In particular the reported threat level is taken from the anomaly's confidence (CRITICAL/HIGH/MEDIUM/LOW), and the state machine's timings stand in for the confirmation and cooldown rules above.
 
 ### Detection Pipeline Overview
@@ -343,7 +347,9 @@ const val TIME_STEP_THRESHOLD_NS = 250_000_000L      // 250 ms
 const val MAX_SAMPLE_GAP_MS = 10_000L
 
 // A. Bias step: fullBiasNanos + biasNanos is predicted from the recent drift rate;
-//    off by more than jumpThresholdNs + 500 ns per elapsed second = a step.
+//    off by more than jumpThresholdNs + 500 ns per elapsed second, and then back at the
+//    old rate = a step. Three such samples in a row that agree on another rate are a new
+//    rate: it is learnt and nothing is reported.
 //    Gaps over 10 s or a changed hardware discontinuity count restart the estimate.
 // B. GNSS time step: GNSS time minus elapsedRealtime changing by more than 250 ms
 //    between two samples taken while a fix is held. Uses the receiver's own timestamp
@@ -351,7 +357,7 @@ const val MAX_SAMPLE_GAP_MS = 10_000L
 //    callback's arrival time can be delayed by more than 250 ms.
 ```
 
-Reporting (`processClockSample` in `GnssSatelliteMonitorMeasurements.kt`): a GNSS time step is HIGH; three bias steps within a minute are HIGH; a single bias step of at least `maxClockDriftNs` (1 ms by default) is MEDIUM. A smaller single step is not reported by itself but counts as spoofing evidence for a minute (+20, or +40 for a GNSS time step). Neither check can see a spoofer synchronised to true GNSS time well under these thresholds.
+Reporting (`processClockSample` in `GnssSatelliteMonitorMeasurements.kt`): a GNSS time step is HIGH; three bias steps within a minute are HIGH; a single bias step of at least `maxClockDriftNs` (1 ms by default) is MEDIUM. A step is known one sample after it happened. A smaller single step is not reported by itself but counts as spoofing evidence for a minute (+20, or +40 for a GNSS time step). Neither check can see a spoofer synchronised to true GNSS time well under these thresholds.
 
 ### 2.6 Geometry Anomaly Detection
 

@@ -7,7 +7,7 @@ import com.flockyou.data.repository.DetectionUpsertPolicy
 
 /**
  * What a GNSS report does to the stored row it belongs to. Every report of one interference
- * episode carries the address of the episode's first report
+ * episode, or of another condition that goes on (GnssReportGate.rowKey), carries the address of the episode's first report
  * (GnssSatelliteMonitor.GnssAnomaly.rowKey), so a later, stronger report of the same episode
  * finds that row. Pure; used by the GNSS collector in SubsystemManager.kt.
  *
