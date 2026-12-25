@@ -237,7 +237,10 @@ private suspend fun ScanningService.processEspBleAdvert(advert: EspBleAdvert, ra
                 lastMotionAtOrNull()
             },
             motionMonitoredSinceMs = com.flockyou.detection.framework.DeviceMotionMonitor.monitoringSinceOrNull(),
-            serviceData16 = ad.serviceData16
+            serviceData16 = ad.serviceData16,
+            // A scan response says nothing about connections or flags of the advert it answers
+            isConnectable = advert.connectable.takeUnless { advert.scanResponse },
+            advertiseFlags = ad.flags
         )
     )
     if (result != null) {
@@ -252,7 +255,9 @@ private suspend fun ScanningService.processEspBleAdvert(advert: EspBleAdvert, ra
     }
 
     if (ScanningServiceState.currentSettings.value.trackSeenDevices) {
-        trackSeenBleDevice(advert.address, ad.name, advert.rssiDbm, ad.serviceUuids, ad.manufacturerData, rate, source = SEEN_BY_ESP)
+        trackSeenBleDevice(advert.address, ad.name, advert.rssiDbm, ad.serviceUuids, ad.manufacturerData, rate,
+            isConnectable = advert.connectable.takeUnless { advert.scanResponse }, source = SEEN_BY_ESP,
+            serviceData16 = ad.serviceData16, advertiseFlags = ad.flags)
     }
     if (checkUserRulesBle(advert.address, ad.name, advert.rssiDbm, ad.serviceUuids, ad.manufacturerData.keys)) return
     if (learnedSignatureHandler.hasSignatures()) {

@@ -136,6 +136,10 @@ class BleDetectionHandler @Inject constructor(
             return com.flockyou.scanner.esp.EspBleAdData.parse(bytes).serviceData16
         }
 
+        /** [BleDetectionContext.advertiseFlags] from a complete advertising payload in hex, or null. */
+        fun advertiseFlagsFromRawHex(rawHex: String?): Int? =
+            hexToBytesOrNull(rawHex ?: return null)?.let { com.flockyou.scanner.esp.EspBleAdData.parse(it).flags }
+
         // ==================== SERVICE UUIDS ====================
 
         /**
@@ -510,6 +514,7 @@ class BleDetectionHandler @Inject constructor(
             ?: checkFlockHardware(context)                    // 3b: Flock camera hardware
             ?: context.deviceName?.let { checkDeviceNamePattern(context, it) } // 4: names
             ?: checkServiceUuidPatterns(context)              // 5: tracker service UUIDs
+            ?: checkMakerTagFrames(context)                   // 5: Chipolo tags, lost Samsung phones
             ?: checkStandardTrackerFrames(context)            // 5a: DULT / Find My Device frames
             ?: checkVendorSignatures(context)                 // 5b: SIG company ID / member UUID
             ?: checkMacPrefix(context)                        // 6: MAC prefix
@@ -598,15 +603,10 @@ class BleDetectionHandler @Inject constructor(
         }
 
         // Check for Samsung SmartTag
-        if (context.serviceUuids.any { it == UUID_SAMSUNG_SMARTTAG }) {
-            return createTrackerDetection(
-                context = context,
-                deviceType = DeviceType.SAMSUNG_SMARTTAG,
-                detectionMethod = DetectionMethod.SMARTTAG_DETECTED,
-                manufacturer = "Samsung",
-                description = "Samsung SmartTag tracker detected",
-                threatScore = 55
-            )
+        if (context.serviceUuids.any { it == UUID_SAMSUNG_SMARTTAG } ||
+            SmartTagFrame.SERVICE_UUID_16 in context.serviceData16
+        ) {
+            return createSmartTagDetection(context)
         }
 
         return null
@@ -628,9 +628,13 @@ class BleDetectionHandler @Inject constructor(
         return buildString {
             appendLine("=== BLE Raw Data ===")
             appendLine("MAC: ${context.macAddress}")
-            appendLine("Name: ${context.deviceName ?: "(none)"}")
+            // One line whatever the device calls itself: TagAdvert.fromRawData reads this text back
+            appendLine("Name: ${context.deviceName?.replace(Regex("\\p{Cntrl}"), " ") ?: "(none)"}")
             appendLine("RSSI: ${context.rssi} dBm")
             appendLine("Advertising Rate: ${String.format("%.1f", context.advertisingRate)} pps")
+            context.isConnectable?.let { appendLine(TagAdvert.RAW_CONNECTABLE + it) }
+            context.advertiseFlags?.let { appendLine(TagAdvert.RAW_FLAGS + "%02X".format(it)) }
+            appendLine(TagAdvert.RAW_HEARD_AT + context.timestamp)
             appendLine()
             appendLine("Service UUIDs (${context.serviceUuids.size}):")
             context.serviceUuids.forEach { uuid ->

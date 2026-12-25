@@ -1,5 +1,7 @@
 package com.flockyou.ui.screens
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -217,6 +219,14 @@ private fun NearbyDeviceExpanded(
         KeyValueRow(label = "Seen", value = "${device.seenCount}×")
         KeyValueRow(label = "Signal", value = "${device.rssi} dBm (${rssiToDescription(device.rssi)})", mono = false)
         KeyValueRow(label = "Manufacturer", value = device.manufacturer, mono = false)
+
+        // What a tag's live advert says, also for devices without a detection (TagFactsSection.kt)
+        val tagIdentities by com.flockyou.locate.TagIdentityMemory.identities.collectAsState()
+        val tagModel = remember(device, tagIdentities) { tagFactsModel(device, tagIdentities, ::nearbyTime) }
+        if (tagModel != null) {
+            Spacer(modifier = Modifier.height(FlockTheme.spacing.sm))
+            TagFactsSection(tagModel)
+        }
 
         val target = row.locateTarget
         if (target != null) {

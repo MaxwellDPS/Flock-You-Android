@@ -97,6 +97,33 @@ internal object TrackerRows {
     const val UNASSESSED_NOTE =
         " at one place with nothing else known yet - held at low until it stays 15 minutes or turns up at a second place"
 
+    // ---------------------------------------------------------------- owner nearby
+
+    /** Suffix of the "Owner state" line of a tag held at LOW by [holdsNearOwner]. */
+    const val NEAR_OWNER_NOTE = " - this sighting is held at low unless the tag follows you"
+
+    /**
+     * True while a tag whose own frame says its owner's device is nearby is held at LOW, with no
+     * alert (asked for by the user, 2026-12-24).
+     *
+     * A tag next to its owner is a flatmate's keys, a colleague's bag or somebody in the same
+     * traffic: it stays for hours, is strong, and can be heard at two places, and none of that
+     * shows it is with the user. So presence, signal and a second place do not raise it.
+     *
+     * What still catches a planted tracker:
+     *  - the owner may be the person following. As soon as [TrackerFollowingRule] says the tag
+     *    follows the user, it scores exactly as any other tracker;
+     *  - a tag that is left behind changes its frame to "separated", and is then no longer
+     *    held. The sightings made while the owner was near are in the ledger and count;
+     *  - the row and every sighting are stored meanwhile; a stored level is never lowered.
+     *
+     * Only for a tag that states it ([nearOwner]): never for an unknown state, "lost its owner a
+     * short time ago" (SmartTag, Chipolo) or an Apple device (class 0), whose short frame means
+     * "online". Name-matched trackers are not held (see [createNamedTrackerDetection]).
+     */
+    fun holdsNearOwner(analysis: TrackerAnalysis, nearOwner: Boolean): Boolean =
+        nearOwner && analysis.ownerState != TrackerOwnerState.SEPARATED && !analysis.isFollowingUser
+
     // ---------------------------------------------------------------- at home, then along
 
     /** A still stretch at least this long before the following counts as "sat with the phone". */

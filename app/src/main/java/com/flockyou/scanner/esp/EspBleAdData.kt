@@ -14,11 +14,14 @@ class EspBleAdData(
     val manufacturerData: Map<Int, String>,
     /** Service data by 16-bit service UUID, as upper-case hex. */
     val serviceData16: Map<Int, String>,
-    val txPowerDbm: Int?
+    val txPowerDbm: Int?,
+    /** Flags (AD type 0x01); null when the advert has none. */
+    val flags: Int? = null
 ) {
     companion object {
         // AD types: Bluetooth SIG Assigned Numbers, section 2.3 "Common Data Types". The same
         // values are the public android.bluetooth.le.ScanRecord.DATA_TYPE_* constants.
+        private const val FLAGS = 0x01
         private const val UUIDS_16_PARTIAL = 0x02
         private const val UUIDS_16_COMPLETE = 0x03
         private const val UUIDS_32_PARTIAL = 0x04
@@ -44,6 +47,7 @@ class EspBleAdData(
         fun parse(data: ByteArray): EspBleAdData {
             var name: String? = null
             var txPower: Int? = null
+            var flags: Int? = null
             val uuids = ArrayList<UUID>()
             val manufacturer = LinkedHashMap<Int, String>()
             val serviceData = LinkedHashMap<Int, String>()
@@ -61,6 +65,7 @@ class EspBleAdData(
                     // A complete name wins over a shortened one
                     NAME_COMPLETE -> name = text(data, from, to)
                     NAME_SHORT -> if (name == null) name = text(data, from, to)
+                    FLAGS -> if (to - from >= 1 && flags == null) flags = data[from].toInt() and 0xFF
                     TX_POWER -> if (to - from >= 1) txPower = data[from].toInt()
                     SERVICE_DATA_16 -> if (to - from >= 2 && serviceData.size < MAX_ENTRIES) {
                         serviceData.putIfAbsent(le16(data, from), hex(data, from + 2, to))
@@ -71,7 +76,7 @@ class EspBleAdData(
                 }
                 i = to
             }
-            return EspBleAdData(name, uuids, manufacturer, serviceData, txPower)
+            return EspBleAdData(name, uuids, manufacturer, serviceData, txPower, flags)
         }
 
         private fun le16(d: ByteArray, o: Int) = (d[o].toInt() and 0xFF) or ((d[o + 1].toInt() and 0xFF) shl 8)

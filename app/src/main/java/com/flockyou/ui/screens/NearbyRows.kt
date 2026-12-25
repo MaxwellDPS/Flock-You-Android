@@ -123,7 +123,7 @@ internal object DefaultNearbyDeviceLookup : NearbyDeviceLookup {
     override fun locateTarget(device: SeenDevice): LocateTarget? =
         cached(
             locateCache,
-            "${device.id}|${device.name}|${device.manufacturerData.hashCode()}|${device.serviceUuids.hashCode()}"
+            "${device.id}|${device.name}|${device.manufacturerData.hashCode()}|${device.serviceUuids.hashCode()}|${device.serviceData16.hashCode()}"
         ) { TrackerLocate.targetFor(device) }
 
     override fun patternDeviceType(device: SeenDevice, isBle: Boolean, isRandom: Boolean): DeviceType? =

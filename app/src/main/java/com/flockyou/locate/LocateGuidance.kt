@@ -6,6 +6,7 @@ import com.flockyou.data.model.DetectionPatterns
 import com.flockyou.data.model.DetectionProtocol
 import com.flockyou.data.model.DeviceType
 import com.flockyou.detection.framework.hexToByteArray
+import com.flockyou.detection.handler.TagFacts
 import com.flockyou.service.SeenDevice
 import java.net.URLEncoder
 
@@ -71,7 +72,8 @@ object TrackerLocate {
                 deviceName = device.name,
                 manufacturerId = manufacturer?.key,
                 manufacturerData = data,
-                serviceUuids = device.serviceUuids.map { it.uppercase() }
+                serviceUuids = device.serviceUuids.map { it.uppercase() },
+                serviceDataUuids = device.serviceData16.orEmpty().keys.map { "0000%04X-0000-1000-8000-00805F9B34FB".format(it) }
             )
         ) ?: return null
         return LocateTarget(device.id.uppercase(), device.name ?: label, null)
@@ -139,8 +141,27 @@ object LocateGuidance {
             "usually refuse while their owner's phone is near, and phones, laptops and earbuds that use Find My " +
             "may never accept. Use the signal gauge to find it."
 
+    /** Advice for a tag that cannot be told to ring. The DULT standard: a separated tag beeps when it is moved. */
+    const val MOVE_AND_LISTEN =
+        "Move it and listen: many tags beep by themselves when they are moved after some time away from their " +
+            "owner. Shake out the bag or drive a short way, then keep quiet and listen. Silence doesn't mean there is no tag."
+
     /** False for tags that only ring for their owner, so the button could never work. */
-    fun canTryPlaySound(deviceType: DeviceType?): Boolean = deviceType != DeviceType.TILE_TRACKER
+    fun canTryPlaySound(deviceType: DeviceType?, facts: TagFacts? = null): Boolean =
+        deviceType != DeviceType.TILE_TRACKER && deviceType != DeviceType.SAMSUNG_SMARTTAG &&
+            facts?.kind != TagFacts.Kind.TILE && facts?.kind != TagFacts.Kind.SMARTTAG
+
+    /** "Can be made to ring" for a tag, or null when nothing is known about it. */
+    fun ringSupport(facts: TagFacts): String? = when (facts.kind) {
+        TagFacts.Kind.TILE, TagFacts.Kind.SMARTTAG -> "No, only its owner can ring it"
+        TagFacts.Kind.SAMSUNG_LOST_PHONE, TagFacts.Kind.APPLE_DEVICE, TagFacts.Kind.FMDN_PHONE,
+        TagFacts.Kind.FMDN, TagFacts.Kind.FIND_MY, TagFacts.Kind.AIRPODS -> null
+        else -> when (facts.isConnectable) {
+            false -> "Not right now, it accepts no connections"
+            true -> "You can try from Locate tracker. It may refuse, above all near its owner"
+            null -> null
+        }
+    }
 
     /**
      * Whether "play sound" is worth offering. Known when the device type says so; otherwise the
@@ -153,9 +174,10 @@ object LocateGuidance {
             "Tile tags only ring for their owner, from the Tile app, so Flock-You can't make this one play a " +
                 "sound. If it isn't yours, use the signal gauge to find it."
         DeviceType.SAMSUNG_SMARTTAG ->
-            "SmartTags have no published way for a non-owner to ring them, so this will most likely be refused."
+            "SmartTags have no known way for anyone but the owner to ring them, so Flock-You can't make this one " +
+                "play a sound. If it isn't yours, use the signal gauge to find it."
         else ->
             "Works with trackers that implement the industry unwanted-tracking standard (Find My and " +
-                "Find My Device network tags). Others will refuse."
+                "Find My Device network tags) and with Pebblebee tags. Others will refuse."
     }
 }

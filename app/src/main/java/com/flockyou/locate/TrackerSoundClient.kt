@@ -57,6 +57,7 @@ class TrackerSoundClient(context: Context) {
     private var startWritten = false
     private var target: BluetoothDevice? = null
     private var attempts = 0
+    private var stopSent = false
 
     private val retry = Runnable {
         synchronized(lock) {
@@ -64,10 +65,15 @@ class TrackerSoundClient(context: Context) {
         }
     }
 
-    private val timeout = Runnable {
+    private val timeout: Runnable = Runnable {
         synchronized(lock) {
             when (_state.value) {
-                is TrackerSoundState.Playing -> finish(TrackerSoundState.Completed)
+                is TrackerSoundState.Playing -> {
+                    if (protocol?.let { TrackerSoundCommands.needsStop(it) } == true && !stopSent) {
+                        handler.postDelayed(timeout, SOUND_END_MARGIN_MS) // in case the stop gets no answer
+                        stop()
+                    } else finish(TrackerSoundState.Completed)
+                }
                 TrackerSoundState.Connecting, TrackerSoundState.Starting -> finish(
                     TrackerSoundState.Failed(
                         "Could not reach the tracker. Move closer and try again; it may also have changed its address."
@@ -119,6 +125,7 @@ class TrackerSoundClient(context: Context) {
             val stopCommand = protocol?.let { TrackerSoundCommands.stopCommand(it) }
             if (_state.value is TrackerSoundState.Playing && g != null && ch != null && stopCommand != null) {
                 // The link is closed from onCharacteristicWrite once the tag has the command.
+                stopSent = true
                 if (!write(g, ch, stopCommand)) finish(TrackerSoundState.Completed)
             } else if (_state.value.isActive) {
                 finish(TrackerSoundState.Idle)
@@ -286,12 +293,15 @@ class TrackerSoundClient(context: Context) {
     @Suppress("DEPRECATION")
     private fun write(g: BluetoothGatt, ch: BluetoothGattCharacteristic, value: ByteArray): Boolean {
         lastWritten = value
+        val writeType = if (protocol?.let { TrackerSoundCommands.writesWithoutResponse(it) } == true) {
+            BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+        } else BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
         return try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                g.writeCharacteristic(ch, value, BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT) ==
+                g.writeCharacteristic(ch, value, writeType) ==
                     BluetoothStatusCodes.SUCCESS
             } else {
-                ch.writeType = BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
+                ch.writeType = writeType
                 ch.value = value
                 g.writeCharacteristic(ch)
             }
@@ -347,6 +357,7 @@ class TrackerSoundClient(context: Context) {
         lastWritten = null
         soundStarted = false
         startWritten = false
+        stopSent = false
     }
 
     @SuppressLint("MissingPermission")

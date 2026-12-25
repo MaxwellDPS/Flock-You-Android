@@ -52,7 +52,11 @@ data class BleDetectionContext(
      * Since when [lastMotionAtMs] has been watched (DeviceMotionMonitor.monitoringSinceOrNull);
      * null when not known. "No motion" is only known for the time after it.
      */
-    val motionMonitoredSinceMs: Long? = null
+    val motionMonitoredSinceMs: Long? = null,
+    /** Whether the advert accepts connections; null when not known. */
+    val isConnectable: Boolean? = null,
+    /** The advert's Flags field (AD type 0x01); null when absent or not known. */
+    val advertiseFlags: Int? = null
 ) {
     /**
      * Get a display-safe device name, never returning null.
