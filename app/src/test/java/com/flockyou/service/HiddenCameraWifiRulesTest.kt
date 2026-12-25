@@ -47,6 +47,21 @@ class HiddenCameraWifiRulesTest {
     }
 
     @Test
+    fun `setup hotspots of V380 and LookCam spy cameras are MEDIUM`() {
+        for (name in listOf("MV12345678", "DGK-123456-ABCDE", "dgk-a1b2c3-d4e5f")) {
+            val v = HiddenCameraWifiRules.verdict(name, otherMac)!!
+            assertTrue(name, v.ssidMatch)
+            assertFalse(name, v.genericNameOnly)
+            assertEquals(name, ThreatLevel.MEDIUM, v.threatLevel)
+            assertEquals(name, HiddenCameraWifiRules.SSID_SCORE, v.threatScore)
+        }
+        // Near misses, and home networks with similar names
+        for (name in listOf("MV1234567", "MV123456789", "mv12345678", "MV-Guest", "MVP 2024", "DGK-12345-ABCDE", "DGK-Skateshop", "XDGK-123456-ABCDE")) {
+            assertNull(name, HiddenCameraWifiRules.verdict(name, otherMac))
+        }
+    }
+
+    @Test
     fun `ordinary networks are not cameras`() {
         assertNull(HiddenCameraWifiRules.verdict("Hollis742", otherMac))
         assertNull(HiddenCameraWifiRules.verdict("", otherMac))
