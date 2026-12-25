@@ -163,9 +163,15 @@ class CrossDomainAnalyzer @Inject constructor(
 
             // Filter to time window, by last seen: `timestamp` is first seen, and a device
             // that stays (an IMSI catcher parked for an hour) must not drop out of every
-            // correlation ten minutes after it appeared
+            // correlation ten minutes after it appeared.
+            // Only rows that may count as evidence: a replayed capture or demo aircraft is a
+            // stored row like any other, and together with a real one it raised a CRITICAL
+            // pattern alert about devices that were never there; and a row the user marked as
+            // a false positive went on raising patterns, alerts included. A marked row that
+            // gets worse still alerts by itself, and a following device is judged from the
+            // sighting history below, not from this list.
             val windowedDetections = recentDetections.filter {
-                now - CorrelationTiming.lastSeenAt(it) <= timeWindowMs
+                now - CorrelationTiming.lastSeenAt(it) <= timeWindowMs && isEvidence(it)
             }
 
             // Following is judged from the sighting history, which outlives the window
@@ -880,6 +886,12 @@ class CrossDomainAnalyzer @Inject constructor(
     }
 
     // ==================== Helper Functions ====================
+
+    /** Not test data, and not marked a false positive by the user. */
+    private fun isEvidence(detection: Detection): Boolean =
+        !com.flockyou.data.repository.DetectionUpsertPolicy.isTestMode(detection) &&
+            (detection.confirmedThreat ||
+                detection.fpCategory != com.flockyou.ai.FalsePositiveAnalyzer.USER_MARKED_FP_CATEGORY)
 
     private fun isTracker(detection: Detection): Boolean {
         return detection.deviceType in setOf(

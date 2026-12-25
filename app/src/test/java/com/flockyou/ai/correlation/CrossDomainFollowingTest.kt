@@ -140,6 +140,37 @@ class CrossDomainFollowingTest {
         assertTrue(following().isEmpty())
     }
 
+    // ---- What a pattern may be built from ----
+
+    /** Two rows that make a CRITICAL coordinated pattern: a cellular and a WiFi finding at one place. */
+    private fun coordinatedPair(): List<Detection> {
+        val now = System.currentTimeMillis()
+        fun finding(id: String, protocol: DetectionProtocol, type: DeviceType, method: DetectionMethod) = Detection(
+            id = id, protocol = protocol, detectionMethod = method, deviceType = type, macAddress = "row-$id",
+            rssi = -60, signalStrength = SignalStrength.GOOD, threatLevel = ThreatLevel.HIGH,
+            latitude = 10.0, longitude = 20.0, timestamp = now - 30_000, lastSeenTimestamp = now - 30_000
+        )
+        return listOf(
+            finding("cell", DetectionProtocol.CELLULAR, DeviceType.STINGRAY_IMSI, DetectionMethod.CELL_ENCRYPTION_DOWNGRADE),
+            finding("wifi", DetectionProtocol.WIFI, DeviceType.ROGUE_AP, DetectionMethod.WIFI_EVIL_TWIN)
+        )
+    }
+
+    private suspend fun levels(rows: List<Detection>) =
+        analyzer.analyzeCorrelations(rows, timeWindowMs = 10 * min).correlatedThreats.map { it.combinedThreatLevel }
+
+    @Test
+    fun `replayed test data and false positives marked by the user make no pattern`() = runTest {
+        val (cell, wifi) = coordinatedPair()
+        assertTrue("two real findings", ThreatLevel.CRITICAL in levels(listOf(cell, wifi)))
+
+        assertTrue(levels(listOf(cell, wifi.copy(matchedPatterns = "[TEST_MODE] replay"))).isEmpty())
+        assertTrue(levels(listOf(cell, wifi.copy(fpCategory = "USER_MARKED_FP"))).isEmpty())
+        // An automatic estimate is not a verdict, and a confirmed threat wins over an old mark
+        assertTrue(ThreatLevel.CRITICAL in levels(listOf(cell, wifi.copy(fpCategory = "WEAK_SIGNAL", fpScore = 0.7f))))
+        assertTrue(ThreatLevel.CRITICAL in levels(listOf(cell, wifi.copy(fpCategory = "USER_MARKED_FP", confirmedThreat = true))))
+    }
+
     // ---- Quiet trackers: what releases a held-back alert (QuietTrackerPolicy) ----
 
     @Test
