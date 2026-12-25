@@ -21,7 +21,26 @@ import com.flockyou.service.RogueWifiMonitor.WifiAnomalyType
 
 private const val TAG = "RogueWifiMonitor"
 
-internal fun RogueWifiMonitor.analyzeNetwork(result: ScanResult, history: NetworkHistory): SuspiciousNetwork? {
+/**
+ * Whether the network [ssid] of the access point [bssid] is also on the air on another band from
+ * the same maker's hardware, in this scan or earlier: a router or mesh, not a camera's hotspot.
+ */
+private fun RogueWifiMonitor.heardOnBothBands(ssid: String, bssid: String, frequency: Int, scan: List<ScanResult>): Boolean {
+    if (ssid.isEmpty() || frequency <= 0) return false
+    fun otherBand(otherBssid: String?, otherFrequency: Int) = otherBssid != null && otherFrequency > 0 &&
+        (otherFrequency < 3000) != (frequency < 3000) &&
+        WifiSameDevice.sameNetworkAndMaker(ssid, bssid, ssid, otherBssid)
+    @Suppress("DEPRECATION")
+    return scan.any { it.SSID == ssid && otherBand(it.BSSID, it.frequency) } ||
+        ssidToBssids[ssid].orEmpty().any { otherBand(it, networkHistory[it]?.frequency ?: 0) }
+}
+
+/** @param scan the scan [result] is part of */
+internal fun RogueWifiMonitor.analyzeNetwork(
+    result: ScanResult,
+    history: NetworkHistory,
+    scan: List<ScanResult>
+): SuspiciousNetwork? {
     val bssid = result.BSSID?.uppercase() ?: return null
     @Suppress("DEPRECATION")
     val ssid = result.SSID ?: ""
@@ -31,24 +50,34 @@ internal fun RogueWifiMonitor.analyzeNetwork(result: ScanResult, history: Networ
     var threatLevel = ThreatLevel.INFO
 
     // Hidden camera: camera-maker OUI and / or camera-style SSID (rating: HiddenCameraWifiRules)
-    val camera = HiddenCameraWifiRules.verdict(ssid, bssid)
+    val camera = HiddenCameraWifiRules.verdict(ssid, bssid) {
+        heardOnBothBands(ssid, bssid, result.frequency, scan)
+    }
+    // Android 11+: the access point describes itself as a camera in its information elements
+    // (WifiIeCameraRules). New evidence next to the name and the address, so it is reported
+    // unless the name already made this network a camera finding.
+    val ieCamera = WifiIeCameraRules.evidence(ieProfiles[bssid])?.takeIf { camera?.ssidMatch != true }
     if (camera != null) {
         val manufacturer = getManufacturerFromOui(oui)
         suspicionReason = if (camera.ssidMatch) {
             "Hidden camera SSID pattern: $ssid"
         } else if (camera.genericNameOnly) {
             "Smart device setup-mode name (may be a camera): $ssid"
+        } else if (camera.weakName != null) {
+            "${HiddenCameraWifiRules.description(camera)}: $ssid"
         } else {
             "Known hidden camera manufacturer ($manufacturer)"
         }
         threatLevel = camera.threatLevel
 
         // Networks the signature database matches are reported by WifiDetectionHandler.
-        // The key carries the rating, so a network first seen by maker only is reported
-        // again at once when its name shows it to be a camera.
+        // A device first seen by maker only is reported again at once when its name shows it
+        // to be a camera; its other bands and nodes are not (WifiDeviceReports).
         val cameraKey = "$bssid|${camera.threatScore}"
-        if (!camera.coveredBySignature &&
-            hiddenCameraCooldown.tryAcquire(cameraKey, System.currentTimeMillis())
+        // A weak name or maker is left to the access point's own description when that says
+        // more: one report, not a LOW and a MEDIUM one in the same scan.
+        if (!camera.coveredBySignature && (ieCamera?.threatScore ?: 0) <= camera.threatScore &&
+            hiddenCameraReports.tryReport(ssid, bssid, camera.threatScore, System.currentTimeMillis())
         ) {
             reportAnomaly(
                 type = WifiAnomalyType.HIDDEN_CAMERA,
@@ -66,17 +95,13 @@ internal fun RogueWifiMonitor.analyzeNetwork(result: ScanResult, history: Networ
         }
     }
 
-    // Android 11+: the access point describes itself as a camera in its information elements
-    // (WifiIeCameraRules). New evidence next to the name and the address, so it is reported
-    // unless the name already made this network a camera finding.
-    val ieCamera = WifiIeCameraRules.evidence(ieProfiles[bssid])
-    if (ieCamera != null && camera?.ssidMatch != true) {
+    if (ieCamera != null) {
         if (suspicionReason == null || ieCamera.declared) {
             suspicionReason = if (ieCamera.declared) "Identifies itself as a camera" else "Carries a camera maker's identification"
         }
         if (ieCamera.declared) threatLevel = ThreatLevel.MEDIUM else if (camera == null) threatLevel = ThreatLevel.LOW
         val ieKey = "$bssid|ie${ieCamera.threatScore}"
-        if (hiddenCameraCooldown.tryAcquire(ieKey, System.currentTimeMillis())) {
+        if (hiddenCameraReports.tryReport(ssid, bssid, ieCamera.threatScore, System.currentTimeMillis())) {
             reportAnomaly(
                 type = WifiAnomalyType.HIDDEN_CAMERA,
                 description = WifiIeCameraRules.description(ieCamera),
@@ -87,7 +112,8 @@ internal fun RogueWifiMonitor.analyzeNetwork(result: ScanResult, history: Networ
                 confidence = ieCamera.confidence,
                 contributingFactors = ieCamera.factors,
                 cooldownKey = ieKey,
-                threatScore = ieCamera.threatScore
+                threatScore = ieCamera.threatScore,
+                deviceType = if (camera?.homeCameraBrand == true) HiddenCameraWifiRules.homeCameraType(ssid) else null
             )
         }
     }

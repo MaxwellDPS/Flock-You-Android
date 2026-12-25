@@ -125,21 +125,25 @@ class RogueWifiMonitor(
 
         // Suspicious SSID patterns for hidden cameras/surveillance
         // Based on real-world camera default SSIDs and common naming conventions
+        private const val NOT_ANOTHER_WORD = "(?!p(?!ro)|eron|elot|el|eo|aro|bridge|brian|den|ille|ino)"
         internal val HIDDEN_CAMERA_SSID_PATTERNS = listOf(
             // === Generic camera naming patterns ===
             Regex("(?i)^(hd|ip|wifi)?[-_]?cam(era)?[-_]?[0-9a-f]*$"),
-            Regex("(?i)^(spy|nanny|hidden|covert|mini|pinhole)[-_]?cam.*"),
-            Regex("(?i)^(smart|home|security|indoor|outdoor)[-_]?cam.*"),
-            Regex("(?i)^baby[-_]?(monitor|cam).*"),
-            Regex("(?i)^pet[-_]?(cam|monitor).*"),
+            // "cam" must not be the start of another word ("HomeCampbell", "MiniCampus", "PetCamp")
+            Regex("(?i)^(spy|nanny|hidden|covert|mini|pinhole)[-_]?cam$NOT_ANOTHER_WORD.*"),
+            Regex("(?i)^(smart|home|security|indoor|outdoor)[-_]?cam$NOT_ANOTHER_WORD.*"),
+            Regex("(?i)^(baby|pet)[-_]?(monitor|cam$NOT_ANOTHER_WORD).*"),
 
             // === Brand-specific default SSIDs ===
             // These brands are commonly found in unauthorized surveillance
             // Brand must be a whole token ("Ring-1a2b", "Nest"), not a prefix ("Ringo", "Nestle")
             Regex("(?i)^(yi|wyze|blink|ring|arlo|nest|eufy)([-_ ].*)?$"),
-            Regex("(?i)^(ezviz|hikvision|hik)[-_]?.*"),
-            // "DH"/"IPC" need a separator or digits after them, so "DHCP-net" is not a camera
-            Regex("(?i)^(dahua.*|(dh|ipc)([-_ ].*|[0-9].*)?)$"),
+            // "Hik" alone only as a token: "Hiking", "Hikari" are not Hikvision
+            Regex("(?i)^((ezviz|hikvision).*|hik([-_ ].*|[0-9].*)?)$"),
+            // "IPC" needs a separator or digits after it. "DH" is also a pair of initials ("DH Home"):
+            // it needs a Dahua product word or a serial number (four digits or more)
+            Regex("(?i)^(dahua.*|ipc([-_ ].*|[0-9].*)?)$"),
+            Regex("(?i)^dh[-_ ]?((ipc|nvr|xvr|dvr|hac|sd).*|(?=([a-z]*[0-9]){4})[0-9a-z]{4,})$"),
             Regex("(?i)^(amcrest|foscam|wansview|reolink)[-_]?.*"),
             Regex("(?i)^(vivotek|axis|bosch|honeywell)[-_]?cam.*"),
             Regex("(?i)^(tenvis|sricam|escam|vstarcam)[-_]?.*"),
@@ -472,8 +476,9 @@ class RogueWifiMonitor(
     /** Whether the phone is staying in one place, for the vehicle-arrival evidence (RogueWifiVehicleRules.kt). */
     internal val stationary = WifiStationaryTracker()
     private val anomalyCooldown = KeyedCooldown<Pair<WifiAnomalyType, String?>>(ANOMALY_COOLDOWN_MS)
-    /** Per network and rating: a camera access point that stays in range is not re-reported every 2 minutes. */
-    internal val hiddenCameraCooldown = KeyedCooldown<String>(HiddenCameraWifiRules.REPORT_COOLDOWN_MS)
+    /** Per device: a camera access point that stays in range is not re-reported every 2 minutes, nor once per band. */
+    internal val hiddenCameraReports =
+        WifiDeviceReports(HiddenCameraWifiRules.REPORT_COOLDOWN_MS, sameDevice = WifiSameDevice::sameNetworkAndMaker)
     /** Anomaly ids the service has processed; only these may be trimmed from the list. */
     private val handledAnomalyIds: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
@@ -930,7 +935,8 @@ class RogueWifiMonitor(
             Log.d(TAG, "Filtered ${results.size - validResults.size} WiFi results with invalid RSSI values")
         }
 
-        for (result in validResults) {
+        // Address order, so that of one device's BSSIDs the same one is reported every time
+        for (result in validResults.sortedBy { it.BSSID?.uppercase() }) {
             val bssid = result.BSSID?.uppercase() ?: continue
             @Suppress("DEPRECATION")
             val ssid = result.SSID ?: ""
@@ -1033,7 +1039,7 @@ class RogueWifiMonitor(
             }
 
             // Analyze this network
-            val suspicion = analyzeNetwork(result, history)
+            val suspicion = analyzeNetwork(result, history, validResults)
             if (suspicion != null) {
                 suspiciousFound.add(suspicion)
             }
@@ -1383,7 +1389,7 @@ class RogueWifiMonitor(
             _anomalies.value = emptyList()
         }
         anomalyCooldown.clear()
-        hiddenCameraCooldown.clear()
+        hiddenCameraReports.clear()
         followingCooldown.clear()
         openNetworkCooldown.clear()
     }

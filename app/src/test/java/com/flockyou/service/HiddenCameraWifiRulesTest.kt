@@ -193,4 +193,47 @@ class HiddenCameraWifiRulesTest {
         assertFalse(HiddenCameraWifiRules.verdict("spycam_01", otherMac)!!.homeCameraBrand)
         assertNull(HiddenCameraWifiRules.homeCameraType("spycam_01"))
     }
+
+    // ==================== Ordinary networks with camera-like names (2026-12-24) ====================
+
+    @Test
+    fun `other words, initials and businesses are not cameras`() {
+        for (name in listOf(
+            "Hiking", "Hikari_5G", "HikerHome", "DH", "DH Home", "DH-guest", "HomeCampbell", "MiniCampus",
+            "PetCamp", "SmartCampus", "HomeCameron", "Blink Fitness", "Blink Charging"
+        )) {
+            assertNull(name, HiddenCameraWifiRules.verdict(name, otherMac))
+        }
+    }
+
+    @Test
+    fun `home camera base stations are LOW, on the maker's address MEDIUM`() {
+        for (name in listOf("ARLO_VMB_1234567890", "Blink-1a2b", "wyze_3f2a", "Yi Family")) {
+            val v = HiddenCameraWifiRules.verdict(name, otherMac)!!
+            assertEquals(name, ThreatLevel.LOW, v.threatLevel)
+            assertEquals(name, HiddenCameraWifiRules.OUI_ONLY_SCORE, v.threatScore)
+        }
+        assertEquals(ThreatLevel.MEDIUM, HiddenCameraWifiRules.verdict("wyze_3f2a", "2C:AA:8E:01:02:03")!!.threatLevel)
+    }
+
+    @Test
+    fun `a camera name somebody typed is LOW, a factory name with a serial stays MEDIUM`() {
+        for (name in listOf("Camera", "HomeCams", "SecurityCameras", "BabyMonitor", "PetCam")) {
+            val v = HiddenCameraWifiRules.verdict(name, otherMac)!!
+            assertEquals(name, ThreatLevel.LOW, v.threatLevel)
+            assertFalse(name, HiddenCameraWifiRules.factors(v, "Unknown").any { it.contains("Maker only") })
+        }
+        for (name in listOf(
+            "HomeCam-1a2b", "MiniCamPro_88", "cam-4f2a", "camera_00a1b2", "wificam-12ab", "HIK-12345678", "EZVIZ_123456",
+            "dahua-ipc", "DH-IPC-1234", "DH_4K02B1D", "Reolink_4f2a", "wansview_1a2b", "MV12345678", "gk-1a2b3c4d5e"
+        )) {
+            assertEquals(name, ThreatLevel.MEDIUM, HiddenCameraWifiRules.verdict(name, otherMac)!!.threatLevel)
+        }
+    }
+
+    @Test
+    fun `a camera name on two bands is a router, unless the maker says camera`() {
+        assertEquals(ThreatLevel.LOW, HiddenCameraWifiRules.verdict("HomeCam-1a2b", otherMac) { true }!!.threatLevel)
+        assertEquals(ThreatLevel.MEDIUM, HiddenCameraWifiRules.verdict("Reolink_4f2a", reolinkMac) { true }!!.threatLevel)
+    }
 }
