@@ -434,4 +434,18 @@ class BleHandlerPipelineTest {
         now -= 60 * min
         assertNotNull(handler.handleDetection(advert(mac, uuids = listOf(tileUuid))))
     }
+
+    @Test
+    fun `an AirTag whose random address falls into an address block is still an AirTag`() {
+        // D8:1F:65 is a body camera block, D4:11:D6 a gunshot detector one
+        for (mac in listOf("D8:1F:65:00:00:01", "D4:11:D6:00:00:01")) {
+            val frame = mapOf(DetectionConstants.Ble.MANUFACTURER_ID_APPLE to "121910" + "5A".repeat(24))
+            val row = handler.handleDetection(advert(mac, manufacturerData = frame))!!.detection
+            assertEquals(mac, DeviceType.AIRTAG, row.deviceType)
+            assertNotNull(mac, handler.trackerLedger.summary(mac))
+        }
+        // Without a tracker frame the block still counts
+        assertEquals(DeviceType.BODY_CAMERA,
+            handler.handleDetection(advert("D8:1F:65:00:00:02"))!!.detection.deviceType)
+    }
 }

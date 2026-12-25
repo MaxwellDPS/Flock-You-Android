@@ -491,8 +491,11 @@ class BleDetectionHandler @Inject constructor(
      * 5. Tracker service UUIDs, then the standard tracker frames (unwanted-tracking
      *    advertisement, Find My Device network), then SIG company ID / member UUID vendor
      *    signatures
-     * 6. MAC prefix matching
-     * 7. Consumer tracker manufacturer data (Find My, Tile, SmartTag)
+     * 6. Consumer tracker manufacturer data (Find My, Tile, SmartTag). Before the address
+     *    blocks: a tag's address is random and can fall into one by chance. It was then stored
+     *    as that maker's equipment (an AirTag as a body camera), and its sightings were not
+     *    recorded for the following analysis
+     * 7. MAC prefix matching
      * 8. Advertising rate spike of a device not identified as Axon (reported as unconfirmed)
      * 9. iBeacon / Eddystone proximity beacon frames
      *
@@ -538,9 +541,9 @@ class BleDetectionHandler @Inject constructor(
             ?: checkMakerTagFrames(context)                   // 5: Chipolo tags, lost Samsung phones
             ?: checkStandardTrackerFrames(context)            // 5a: DULT / Find My Device frames
             ?: checkVendorSignatures(context)                 // 5b: SIG company ID / member UUID
-            ?: checkMacPrefix(context)                        // 6: MAC prefix
-            ?: checkWeakFlockHardware(context)                // 6b: weak Flock forms
-            ?: checkConsumerTrackers(context)                 // 7: tracker manufacturer data
+            ?: checkConsumerTrackers(context)                 // 6: tracker manufacturer data
+            ?: checkMacPrefix(context)                        // 7: MAC prefix
+            ?: checkWeakFlockHardware(context)                // 7b: weak Flock forms
             // 8: a rate burst from a device nothing above identified
             ?: checkAdvertisingRateSpike(context, AxonSpikeEvidence.Level.UNCONFIRMED)
             ?: checkBeaconFrames(context)                     // 9: iBeacon / Eddystone
