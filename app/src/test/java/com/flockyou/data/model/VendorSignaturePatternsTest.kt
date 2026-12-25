@@ -144,6 +144,39 @@ class VendorSignaturePatternsTest {
     }
 
     @Test
+    fun `Meta company ID with the Meta service is the stronger glasses sign, a Quest ID is INFO`() {
+        val fd5f = listOf(u16(VendorBleSignatures.UUID16_META_TECHNOLOGIES))
+        val glasses = sig(fd5f, mapOf(VendorBleSignatures.COMPANY_META_PLATFORMS to "80"))!!
+        assertEquals("meta_glasses", glasses.id)
+        assertEquals(70, glasses.threatScore)
+        // Near misses: either half alone
+        assertEquals(45, sig(fd5f)!!.threatScore)
+        assertEquals(45, sig(data = mapOf(VendorBleSignatures.COMPANY_META_PLATFORMS to "80"))!!.threatScore)
+        // False alarm behind the change: a headset typed as camera glasses
+        val quest = sig(data = mapOf(VendorBleSignatures.COMPANY_META_TECHNOLOGIES to "3132"))!!
+        assertEquals("meta_quest", quest.id)
+        assertEquals(ThreatLevel.INFO, scoreToThreatLevel(quest.threatScore))
+        // Luxottica alone names the frame maker only
+        assertEquals(45, sig(data = mapOf(VendorBleSignatures.COMPANY_LUXOTTICA to "01"))!!.threatScore)
+    }
+
+    @Test
+    fun `Verkada Pass phones and Motorola door readers are LOW, other IDs of the makers win`() {
+        assertEquals(35, sig(listOf(u16(VendorBleSignatures.UUID16_VERKADA_A)))!!.threatScore)
+        assertEquals(50, sig(listOf(u16(VendorBleSignatures.UUID16_VERKADA_B)))!!.threatScore)
+        assertEquals(50, sig(listOf(u16(VendorBleSignatures.UUID16_VERKADA_A), u16(VendorBleSignatures.UUID16_VERKADA_C)))!!.threatScore)
+
+        val reader = sig(listOf(u16(VendorBleSignatures.UUID16_MOTOROLA_SOLUTIONS_A)))!!
+        assertEquals("motorola_access_control", reader.id)
+        assertEquals(DeviceType.CCTV_CAMERA, reader.deviceType)
+        assertEquals(35, reader.threatScore)
+        val radio = sig(data = mapOf(VendorBleSignatures.COMPANY_MOTOROLA_SOLUTIONS to "01"))!!
+        assertEquals(DeviceType.MOTOROLA_POLICE_TECH, radio.deviceType)
+        assertEquals(45, radio.threatScore)
+        assertEquals(45, DetectionPatterns.matchMacPrefix("4C:CC:34:01:02:03")!!.threatScore)
+    }
+
+    @Test
     fun `Quest headset names are recognised, glasses names are not`() {
         for (name in listOf("Quest 3", "Quest 3S", "Meta Quest Pro", "Oculus Quest 2", " quest ")) {
             assertTrue(name, VendorBleSignatures.isMetaQuestName(name))

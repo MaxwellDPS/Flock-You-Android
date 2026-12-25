@@ -354,10 +354,10 @@ class BleHandlerPipelineTest {
         val nearbyInfo = mapOf(DetectionConstants.Ble.MANUFACTURER_ID_APPLE to "1007111F2233445566")
         val result = handler.handleDetection(advert("4C:01:02:03:04:05", name = "0102000000", manufacturerData = nearbyInfo))
         assertTrue(result == null || result.detection.deviceType != DeviceType.FLOCK_SAFETY_CAMERA)
-        // Without Apple data the bare serial is still reported (MEDIUM)
+        // Without Apple data the bare serial is still recorded, as INFO
         val bare = handler.handleDetection(advert("4C:01:02:03:04:06", name = "2302200077"))!!.detection
         assertEquals(DeviceType.FLOCK_SAFETY_CAMERA, bare.deviceType)
-        assertEquals(ThreatLevel.MEDIUM, bare.threatLevel)
+        assertEquals(ThreatLevel.INFO, bare.threatLevel)
     }
 
     @Test
@@ -379,5 +379,16 @@ class BleHandlerPipelineTest {
         assertEquals(ThreatLevel.INFO, row.threatLevel)
         assertTrue(row.manufacturer!!.startsWith("Tesla"))
         assertTrue(row.matchedPatterns!!.contains("vehicle phone key"))
+    }
+
+    @Test
+    fun `weak Flock forms do not take the place of a stronger match`() {
+        val xuntong = mapOf(DetectionConstants.Ble.MANUFACTURER_ID_XUNTONG to "0102")
+        // Name pattern (95) and Flock's own address block (90) win over the weak forms (60, 18)
+        assertEquals(95, handler.handleDetection(advert("4C:01:02:03:05:01", name = "Flock-1234", manufacturerData = xuntong))!!.detection.threatScore)
+        assertEquals(90, handler.handleDetection(advert("B4:1E:52:03:05:02", name = "2302200077"))!!.detection.threatScore)
+        val alone = handler.handleDetection(advert("4C:01:02:03:05:03", manufacturerData = xuntong))!!.detection
+        assertEquals(ThreatLevel.MEDIUM, alone.threatLevel)
+        assertNull(alone.manufacturer)
     }
 }

@@ -743,7 +743,7 @@ private fun getComprehensiveDeviceInfoLegacy(deviceType: DeviceType): DeviceInfo
             typicalOperator = "Law enforcement"
         )
         DeviceType.MOTOROLA_POLICE_TECH -> DeviceInfo(
-            description = "Motorola Solutions law enforcement technology detected. May include radios, body cameras, or command systems.",
+            description = "Motorola Solutions equipment detected. The company supplies police, but also businesses and buildings: it may be a radio, a camera or door access equipment.",
             category = "Law Enforcement Tech",
             surveillanceType = "Police Technology"
         )

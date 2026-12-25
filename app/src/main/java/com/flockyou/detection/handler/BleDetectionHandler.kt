@@ -518,6 +518,7 @@ class BleDetectionHandler @Inject constructor(
             ?: checkStandardTrackerFrames(context)            // 5a: DULT / Find My Device frames
             ?: checkVendorSignatures(context)                 // 5b: SIG company ID / member UUID
             ?: checkMacPrefix(context)                        // 6: MAC prefix
+            ?: checkWeakFlockHardware(context)                // 6b: weak Flock forms
             ?: checkConsumerTrackers(context)                 // 7: tracker manufacturer data
             // 8: a rate burst from a device nothing above identified
             ?: checkAdvertisingRateSpike(context, AxonSpikeEvidence.Level.UNCONFIRMED)
