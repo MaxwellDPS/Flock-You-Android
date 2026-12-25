@@ -346,17 +346,6 @@ internal val linkedPatternOrder: Comparator<CorrelatedThreat> =
         .thenByDescending { it.correlationScore }
         .thenBy { it.id }
 
-/** The Detections list block: patterns drawn one by one, and how many are behind "See all". */
-@Immutable
-data class LinkedPatternsSummaryModel(val rows: List<LinkedPatternModel>, val rolledUp: Int)
-
-/** Every prominent pattern gets its own row. Others are rolled up, unless there is just one. */
-internal fun linkedPatternsSummary(patterns: List<LinkedPatternModel>): LinkedPatternsSummaryModel {
-    val (first, others) = patterns.partition { it.prominent }
-    return if (others.size <= 1) LinkedPatternsSummaryModel(first + others, 0)
-    else LinkedPatternsSummaryModel(first, others.size)
-}
-
 // ---- Timeline ----
 
 /** One member on the shared time axis; [start] and [end] are 0..1. */

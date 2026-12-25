@@ -31,6 +31,9 @@ object UiTestTags {
     /** The Detections tab's LazyColumn. */
     const val DETECTIONS_LIST = "fy_detections_list"
 
+    /** Detections top bar: opens the Linked patterns screen. */
+    const val LINKED_PATTERNS_ACTION = "fy_linked_patterns_action"
+
     /** The list of the Linked patterns screen. */
     const val LINKED_PATTERNS_LIST = "fy_linked_patterns_list"
 

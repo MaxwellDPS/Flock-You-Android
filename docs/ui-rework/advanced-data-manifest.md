@@ -134,6 +134,8 @@ The expanded technical grid of the row (`ExpandedTechnicalDetails`, :441-526) an
 
 ### 2c. Linked-incident banner and incident cards
 
+Superseded: these fields are on the Linked patterns page (`Route.LinkedPatterns`) and the page of each pattern. The Detections list has no pattern block and no "Other Detections" group; its top bar button carries the count.
+
 | field | source property | where shown today | simple mode? | advanced mode |
 |---|---|---|---|---|
 | "PATTERN ALERTS" + count | `visibleCorrelations.size` | C/PatternAlertBanner.kt:59-192 [S][cond] | YES | YES |

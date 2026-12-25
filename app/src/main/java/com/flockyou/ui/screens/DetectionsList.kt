@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -35,17 +34,14 @@ import com.flockyou.ui.components.DetectionRowModel
 import com.flockyou.ui.components.DetectionStackModel
 import com.flockyou.ui.components.DetectionStackRow
 import com.flockyou.ui.components.FilteredEmptyState
-import com.flockyou.ui.components.LinkedPatternCard
-import com.flockyou.ui.components.LinkedPatternsHeader
-import com.flockyou.ui.components.LinkedPatternsSummary
 import com.flockyou.ui.components.SwipeableDetectionRow
 import com.flockyou.ui.components.UiTestTags
 import com.flockyou.ui.theme.FlockTheme
 import java.util.Locale
 
-// The Detections list: linked patterns, then day-grouped rows (Timeline), or every pattern as a card
-// plus "Other detections" (By linked pattern). Everything arrives filtered, sorted and grouped from the ViewModel
-// (DetectionListUiState); nothing is filtered or sorted here.
+// The Detections list: day-grouped rows. Everything arrives filtered, sorted and grouped from the ViewModel
+// (DetectionListUiState); nothing is filtered or sorted here. Linked patterns have their own page
+// (LinkedPatternsScreen), opened from the top bar.
 
 /** Opacity of rows the user has already judged ("Safe" rows in the design). */
 internal const val SAFE_ROW_ALPHA = 0.6f
@@ -61,7 +57,6 @@ internal fun detectionGroupHeaderLabel(label: String): String = label.uppercase(
 
 /**
  * @param listState the list slice (filtered, grouped, row models aligned with items)
- * @param filters the filter slice (view mode, FP filter state for "Clear filters")
  * @param ownDeviceIds / placeTags are read from [listState]
  * @param onClearFilters clears the filters (and the FP override when only it hides everything)
  * @param noDetectionsContent shown when there are no detections at all (scanning vs not scanning)
@@ -69,38 +64,15 @@ internal fun detectionGroupHeaderLabel(label: String): String = label.uppercase(
 @Composable
 internal fun DetectionsList(
     listState: DetectionListUiState,
-    filters: DetectionFilterUiState,
     lazyListState: LazyListState,
     onOpenDetection: (String) -> Unit,
     onMarkReviewed: (Detection) -> Unit,
     onMarkFalsePositive: (Detection) -> Unit,
-    onDismissCorrelation: (String) -> Unit,
-    onOpenPattern: (String) -> Unit,
-    onOpenAllPatterns: () -> Unit,
     onClearFilters: () -> Unit,
     noDetectionsContent: @Composable () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val spacing = FlockTheme.spacing
-    val incidentsMode = filters.viewMode == DetectionViewMode.INCIDENTS &&
-        listState.linkedPatterns.isNotEmpty()
-    val uncorrelatedHighestThreat = remember(listState.uncorrelatedItems) {
-        listState.uncorrelatedItems.maxOfOrNull { it.threatScore } ?: 0
-    }
-    val patternPadding = Modifier.padding(horizontal = spacing.lg, vertical = spacing.xs)
-    val summary: LazyListScope.() -> Unit = {
-        if (listState.linkedPatterns.isNotEmpty()) {
-            item(key = "linked_patterns", contentType = "linked_patterns") {
-                LinkedPatternsSummary(
-                    patterns = listState.linkedPatterns,
-                    onOpen = onOpenPattern,
-                    onDismiss = onDismissCorrelation,
-                    onOpenAll = onOpenAllPatterns,
-                    modifier = patternPadding
-                )
-            }
-        }
-    }
 
     // Ids of the open stacks; closed by default, kept when the user opens a detection and comes back
     var openStacks by rememberSaveable { mutableStateOf(emptyList<String>()) }
@@ -121,8 +93,6 @@ internal fun DetectionsList(
                 DetectionsLoadingState()
             }
             listState.items.isEmpty() -> {
-                // A filter hides detections, never a pattern
-                if (listState.hasAnyDetections) summary()
                 item(key = "empty_state", contentType = "empty") {
                     if (listState.hasAnyDetections) {
                         // Filters (including "hide false positives") are hiding every result.
@@ -133,68 +103,25 @@ internal fun DetectionsList(
                 }
             }
             else -> {
-                if (incidentsMode) {
-                    item(key = "linked_patterns_header", contentType = "linked_patterns_header") {
-                        LinkedPatternsHeader(
-                            count = listState.linkedPatterns.size,
-                            onOpenAll = onOpenAllPatterns,
-                            modifier = patternPadding
+                listState.groups.forEach { group ->
+                    stickyHeader(key = group.key, contentType = "header") {
+                        GroupHeader(
+                            label = detectionGroupHeaderLabel(group.label),
+                            count = group.items.size,
+                            highestThreat = group.highestThreatScore
                         )
                     }
-                    items(
-                        items = listState.linkedPatterns,
-                        key = { "pattern_${it.id}" },
-                        contentType = { "linked_pattern" }
-                    ) { pattern ->
-                        LinkedPatternCard(
-                            model = pattern,
-                            onOpen = { onOpenPattern(pattern.id) },
-                            onDismiss = { onDismissCorrelation(pattern.id) },
-                            modifier = patternPadding
-                        )
-                    }
-                    if (listState.uncorrelatedRows.isNotEmpty()) {
-                        stickyHeader(key = "header_uncorrelated", contentType = "header") {
-                            GroupHeader(
-                                label = "Other detections",
-                                count = listState.uncorrelatedRows.size,
-                                highestThreat = uncorrelatedHighestThreat
-                            )
-                        }
-                        detectionRows(
-                            rows = listState.uncorrelatedRows,
-                            detections = listState.uncorrelatedItems,
-                            entries = listState.uncorrelatedEntries,
-                            openStacks = openStacks,
-                            onToggleStack = onToggleStack,
-                            listState = listState,
-                            onOpenDetection = onOpenDetection,
-                            onMarkReviewed = onMarkReviewed,
-                            onMarkFalsePositive = onMarkFalsePositive
-                        )
-                    }
-                } else {
-                    summary()
-                    listState.groups.forEach { group ->
-                        stickyHeader(key = group.key, contentType = "header") {
-                            GroupHeader(
-                                label = detectionGroupHeaderLabel(group.label),
-                                count = group.items.size,
-                                highestThreat = group.highestThreatScore
-                            )
-                        }
-                        detectionRows(
-                            rows = group.rows,
-                            detections = group.items,
-                            entries = group.entries,
-                            openStacks = openStacks,
-                            onToggleStack = onToggleStack,
-                            listState = listState,
-                            onOpenDetection = onOpenDetection,
-                            onMarkReviewed = onMarkReviewed,
-                            onMarkFalsePositive = onMarkFalsePositive
-                        )
-                    }
+                    detectionRows(
+                        rows = group.rows,
+                        detections = group.items,
+                        entries = group.entries,
+                        openStacks = openStacks,
+                        onToggleStack = onToggleStack,
+                        listState = listState,
+                        onOpenDetection = onOpenDetection,
+                        onMarkReviewed = onMarkReviewed,
+                        onMarkFalsePositive = onMarkFalsePositive
+                    )
                 }
             }
         }
