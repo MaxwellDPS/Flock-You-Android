@@ -22,6 +22,30 @@ import com.flockyou.service.RogueWifiMonitor.Companion.HIDDEN_CAMERA_SSID_PATTER
  *   setup mode is named like this. Weak, rated like a maker-only match: LOW, score
  *   [OUI_ONLY_SCORE]. With a camera-maker OUI it counts as a camera name.
  *
+ * - **Name that explains itself otherwise** ([WeakName]): recorded LOW, score [OUI_ONLY_SCORE],
+ *   unless the address is a camera maker's:
+ *   - a consumer home-camera brand ("ARLO_VMB_1234", "Blink-1a2b"): the base station of the
+ *     user's or a neighbour's own camera system, on the air day and night;
+ *   - a descriptive name without any digit ("HomeCams", "Camera", "BabyMonitor"): somebody typed
+ *     it for their own network. Factory names carry a serial number or address digits, or no two
+ *     cameras in a room could be told apart;
+ *   - a name heard on both bands from one maker's hardware: a router or mesh. A camera's setup
+ *     hotspot is one radio on one band.
+ *
+ * ## One report per device
+ * The cooldown was per BSSID and rating, so one router with a camera-like name gave a report for
+ * each band and mesh node in the first scan, and one more when its information elements arrived.
+ * It is now per device, and only stronger evidence is reported again ([WifiDeviceReports]).
+ *
+ * ## Remaining gap
+ * A real hidden camera is rated LOW, not MEDIUM, when its hotspot has a renamed or factory name
+ * without a digit, carries a consumer brand's name on an unlisted address, or shares its name and
+ * maker with an access point on the other band. It is still stored. One whose owner gave it an
+ * ordinary name, or that joined a network as a client, is not seen by this rule at all. Two
+ * cameras of one maker with the same name count as one device for [REPORT_COOLDOWN_MS]. In the
+ * other direction a home camera with a numbered factory name in setup mode is still MEDIUM: it
+ * looks exactly like a hidden one.
+ *
  * Never HIGH: a camera access point nearby is not evidence that someone is being recorded,
  * and the scanning service only notifies for HIGH and CRITICAL WiFi anomalies. The finding is
  * stored and shown in the history.
@@ -88,9 +112,10 @@ internal object HiddenCameraWifiRules {
 
     /**
      * Brand names of things that are not cameras: robot vacuums and other appliances of the
-     * camera brands ("eufy RoboVac", "eufy Clean"). They match the brand pattern of the table.
+     * camera brands ("eufy RoboVac", "eufy Clean"), and businesses that share a brand's word
+     * ("Blink Fitness", "Blink Charging"). They match the brand pattern of the table.
      */
-    private val NOT_A_CAMERA_NAME = Regex("(?i).*(robovac|vacuum|robot|[-_ ]clean).*")
+    private val NOT_A_CAMERA_NAME = Regex("(?i)(.*(robovac|vacuum|robot|[-_ ]clean).*|blink[-_ ]?(fitness|charging).*)")
 
     /**
      * Consumer home-camera system names: the owner's own camera or its base station ("ARLO_VMB_...",
@@ -98,17 +123,31 @@ internal object HiddenCameraWifiRules {
      */
     private val HOME_CAMERA_BRAND = Regex("(?i)^(arlo|blink|wyze|eufy|yi)([-_ ].*)?$")
 
+    /** Row name of a home-camera system; "Hidden Camera WiFi" says more than its name shows. */
+    const val HOME_CAMERA_ROW_NAME = "📹 Home camera WiFi"
+
+    /** Names that describe a camera without naming a product: with no digit, somebody's own choice. */
+    private val DESCRIPTIVE_NAME = Regex(
+        "(?i)^((hd|ip|wifi)?[-_]?cam|(spy|nanny|hidden|covert|mini|pinhole|smart|home|security|indoor|outdoor|baby|pet)[-_]?(cam|monitor)).*"
+    )
+
+    /** Why a camera-style name is not believed to be a camera without a camera maker's address. */
+    enum class WeakName { GENERIC, HOME_BRAND, CHOSEN, BOTH_BANDS }
+
     data class Verdict(
         /** The SSID names a camera; a generic name counts only together with the maker. */
         val ssidMatch: Boolean,
         val ouiMatch: Boolean,
         /** The signature database matches this network: `WifiDetectionHandler` reports it. */
         val coveredBySignature: Boolean,
-        /** Only a generic setup-mode / smart-home name matched ([GENERIC_SSID_PATTERNS]). */
-        val genericNameOnly: Boolean = false,
+        /** The name matched, but something ordinary explains it better; null when it did not or does. */
+        val weakName: WeakName? = null,
         /** The name is a consumer home-camera system's ([HOME_CAMERA_BRAND]): typed as a home camera. */
         val homeCameraBrand: Boolean = false
     ) {
+        /** Only a generic setup-mode / smart-home name matched ([GENERIC_SSID_PATTERNS]). */
+        val genericNameOnly: Boolean get() = weakName == WeakName.GENERIC
+
         val confidence: AnomalyConfidence
             get() = if (ssidMatch) AnomalyConfidence.MEDIUM else AnomalyConfidence.LOW
 
@@ -129,8 +168,12 @@ internal object HiddenCameraWifiRules {
     fun isCameraSsid(ssid: String): Boolean =
         ssid.isNotEmpty() && HIDDEN_CAMERA_SSID_PATTERNS.any { it.matches(ssid) }
 
-    /** Null when neither the OUI nor the SSID is in the hidden-camera tables. */
-    fun verdict(ssid: String, bssid: String): Verdict? {
+    /**
+     * Null when neither the OUI nor the SSID is in the hidden-camera tables.
+     * @param onBothBands whether the same maker's hardware sends this name on another band too;
+     * asked only for a camera name
+     */
+    fun verdict(ssid: String, bssid: String, onBothBands: () -> Boolean = { false }): Verdict? {
         val ouiMatch = isCameraOui(bssid)
         // An appliance of a camera brand is not a camera (justification: NOT_A_CAMERA_NAME).
         // On a camera maker's address it is still reported, as a maker-only match.
@@ -143,14 +186,23 @@ internal object HiddenCameraWifiRules {
         if (generic && !ouiMatch && SETUP_NAME.matches(ssid) &&
             BssidSiblings.vendorKey(bssid) in GATEWAY_SETUP_OUIS
         ) return null
-        // A generic name is believed to be a camera only on a camera maker's address
-        val ssidMatch = anySsidMatch && (!generic || ouiMatch)
+        // Such a name is believed to be a camera only on a camera maker's address
+        val homeBrand = anySsidMatch && HOME_CAMERA_BRAND.matches(ssid)
+        val weakName = when {
+            !anySsidMatch || ouiMatch -> null
+            generic -> WeakName.GENERIC
+            homeBrand -> WeakName.HOME_BRAND
+            ssid.none { it.isDigit() } && DESCRIPTIVE_NAME.matches(ssid) -> WeakName.CHOSEN
+            onBothBands() -> WeakName.BOTH_BANDS
+            else -> null
+        }
+        val ssidMatch = anySsidMatch && weakName == null
         val covered = (ssid.isNotEmpty() && DetectionPatterns.matchSsidPattern(ssid) != null) ||
             DetectionPatterns.matchMacPrefix(bssid) != null
         return Verdict(
             ssidMatch, ouiMatch, covered,
-            genericNameOnly = generic && !ouiMatch,
-            homeCameraBrand = anySsidMatch && HOME_CAMERA_BRAND.matches(ssid)
+            weakName = weakName,
+            homeCameraBrand = homeBrand
         )
     }
 
@@ -168,6 +220,8 @@ internal object HiddenCameraWifiRules {
         verdict.ssidMatch && verdict.ouiMatch -> "Network name and maker match a WiFi camera"
         verdict.ssidMatch -> "Network name matches a WiFi camera"
         verdict.genericNameOnly -> "Network name used by smart devices in setup mode, cameras among them"
+        verdict.weakName == WeakName.CHOSEN -> "Network name mentions a camera, most likely chosen by its owner"
+        verdict.weakName == WeakName.BOTH_BANDS -> "Router or mesh network with a camera-like name"
         else -> "Access point made by a camera maker (maker only)"
     }
 
@@ -181,6 +235,9 @@ internal object HiddenCameraWifiRules {
         if (verdict.genericNameOnly) {
             append("SSID '$ssid' is a setup-mode or smart-home name that plugs, bulbs, doorbells and " +
                 "printers use as well as cameras, so it is recorded at low priority. ")
+        } else if (verdict.weakName != null) {
+            append("SSID '$ssid' looks like a camera's, but ${weakNameReason(verdict.weakName)}, so it is " +
+                "recorded at low priority. ")
         } else if (!verdict.ssidMatch) {
             append("Nothing else supports it: the same maker sells recorders, doorbells and ordinary " +
                 "home cameras, so it is recorded at low priority. ")
@@ -189,11 +246,19 @@ internal object HiddenCameraWifiRules {
             "directly to a phone nearby. This does not show that anyone is being recorded.")
     }
 
+    private fun weakNameReason(weakName: WeakName): String = when (weakName) {
+        WeakName.GENERIC -> "most devices named like this are not cameras"
+        WeakName.HOME_BRAND -> "it is a consumer brand whose base stations are common in homes"
+        WeakName.CHOSEN -> "it has no serial number, as a camera's factory name has"
+        WeakName.BOTH_BANDS -> "the network is on two bands like a router's, and a camera's own hotspot uses one"
+    }
+
     fun factors(verdict: Verdict, manufacturer: String): List<String> = buildList {
         if (verdict.homeCameraBrand) add("Name of a consumer home-camera system: most likely someone's own camera or base station")
         if (verdict.ssidMatch) add("SSID matches camera naming")
         if (verdict.ouiMatch) add("Camera maker MAC ($manufacturer)")
         if (verdict.genericNameOnly) add("Generic setup-mode name: most devices named like this are not cameras")
-        else if (!verdict.ssidMatch) add("Maker only: not every device of this maker is a camera")
+        else if (verdict.weakName != null && !verdict.homeCameraBrand) add("Camera-like name, but ${weakNameReason(verdict.weakName)}")
+        else if (!verdict.ssidMatch && verdict.weakName == null) add("Maker only: not every device of this maker is a camera")
     }
 }

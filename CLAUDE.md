@@ -274,7 +274,8 @@ All paths relative to `app/src/main/java/com/flockyou/`.
 | `service/IpcPayloadLimits.kt` | ~60 | Caps of the IPC JSON lists (item count, payload size) used by the broadcaster |
 | `service/CellularNeighbourWatch.kt` | 324 | Pure rules: neighbour-list collapse and LTE timing advance near zero, plus `RadioWatchScoring` (weak signals, capped at MEDIUM alone) |
 | `service/CellularMonitorRadioWatch.kt` | 283 | CellInfo inputs (neighbour count, timing advance, info age), service-state reset and glue between `CellularMonitor` and the rules |
-| `service/RogueWifiHiddenCamera.kt` | ~140 | Rating of hidden-camera WiFi matches: maker-only or generic setup-mode name LOW, camera name MEDIUM, never HIGH; 30-minute per-network cooldown |
+| `service/RogueWifiHiddenCamera.kt` | ~280 | Rating of hidden-camera WiFi matches: maker-only, generic setup-mode, consumer-brand, typed (no digit) and two-band names LOW, other camera names MEDIUM, never HIGH |
+| `service/WifiDeviceReports.kt` | ~65 | Cooldown per device (bands and mesh nodes are one), passed only by a higher rating |
 | `service/telephony/ListenerSignatureCheck.kt` | ~45 | Reflection check that `OemSecurityCallback` implements the platform's hidden listener interfaces; a mismatch is logged and shown in the status |
 | `service/telephony/OemTelephonyMonitor.kt` | 789 | Cellular features that need system/OEM privileges: modem security events (null/weak cipher, identifier disclosure) and related monitors |
 | `service/UltrasonicDetector.kt` | 1,233 | Ultrasonic detector core: AudioRecord loop, state, `applyThresholds`, anomaly -> `Detection` (beacon logic, wording and per-scan processing in `UltrasonicDetector*.kt`)

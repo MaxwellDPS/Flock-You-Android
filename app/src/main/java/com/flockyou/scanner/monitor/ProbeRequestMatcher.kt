@@ -122,12 +122,14 @@ class ProbeRequestMatcher(
                 if (tally.frequency == null) tally.frequency = station.frequencyMhz
             }
         }
+        // A clock that went backwards does not hold a report back until it has caught up
+        firstReports.removeAll { it > nowMs }
         while (firstReports.isNotEmpty() && nowMs - firstReports.first() >= newRowsWindowMs) firstReports.removeFirst()
         val out = ArrayList<ProbeRequestMatch>()
         for ((kind, tally) in tallies) {
             val last = lastReported[kind]
             if (last != null) {
-                if (nowMs - last < repeatMs) continue
+                if (nowMs >= last && nowMs - last < repeatMs) continue
             } else {
                 if (firstReports.size >= newRowsMax) continue
                 firstReports.addLast(nowMs)
