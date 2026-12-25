@@ -476,15 +476,22 @@ class DetectionRepository @Inject constructor(
     /**
      * Mark a detection as a false positive.
      * Sets fpScore to 1.0 (definitely false positive) and updates FP metadata.
+     *
+     * Used by the alert buttons, and stores the same verdict as "Safe" on the detail screen
+     * (MainViewModel.markAsFalsePositive), including that the row is no longer a confirmed
+     * threat. It used a category of its own that nothing else knew: a HIGH row marked from its
+     * notification stayed in the default list with no verdict shown, did not count towards a
+     * known safe area, and still served as evidence for other findings.
      */
     suspend fun markAsFalsePositive(detectionId: String) {
         updateFpAnalysis(
             detectionId = detectionId,
             fpScore = 1.0f,
             fpReason = "User marked as false positive",
-            fpCategory = "USER_REPORTED",
+            fpCategory = com.flockyou.ai.FalsePositiveAnalyzer.USER_MARKED_FP_CATEGORY,
             llmAnalyzed = false
         )
+        detectionDao.updateConfirmedThreat(detectionId, false)
         // Also mark as inactive since it's been reviewed
         markAsReviewed(detectionId)
         Log.d(TAG, "Detection marked as false positive: $detectionId")

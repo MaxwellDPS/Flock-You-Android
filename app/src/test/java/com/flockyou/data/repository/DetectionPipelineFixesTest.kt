@@ -193,6 +193,15 @@ class DetectionPipelineFixesTest {
         assertNull(repo.getAllDetectionsSnapshot().single().fpScore)
     }
 
+    @Test
+    fun `db - a false positive from the alert button is the same verdict as Safe in the app`() = runTest {
+        val dao = mockk<DetectionDao>(relaxed = true)
+        DetectionRepository(dao, noThrottle()).markAsFalsePositive("d1")
+        coVerify { dao.updateFpAnalysis("d1", 1.0f, any(), "USER_MARKED_FP", any(), false) }
+        coVerify { dao.updateConfirmedThreat("d1", false) }
+        coVerify { dao.markInactiveById("d1") }
+    }
+
     // ---------------- Analysis text ----------------
 
     @Test

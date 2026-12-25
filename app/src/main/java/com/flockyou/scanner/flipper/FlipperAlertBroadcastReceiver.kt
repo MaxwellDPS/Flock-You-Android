@@ -93,9 +93,10 @@ class FlipperAlertBroadcastReceiver : BroadcastReceiver() {
             // Same fields DetectionRepository.markAsFalsePositive writes
             ephemeralRepository.updateDetection(
                 ephemeral.copy(
+                    confirmedThreat = false,
                     fpScore = 1.0f,
                     fpReason = "User marked as false positive",
-                    fpCategory = "USER_REPORTED",
+                    fpCategory = com.flockyou.ai.FalsePositiveAnalyzer.USER_MARKED_FP_CATEGORY,
                     analyzedAt = System.currentTimeMillis(),
                     llmAnalyzed = false,
                     isActive = false
