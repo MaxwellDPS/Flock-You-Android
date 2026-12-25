@@ -358,6 +358,102 @@ class RogueWifiMonitorTest {
         assertTrue(!twin.technicalDetails.contains("signals differ"))
     }
 
+    // ==================== Networks the phone never joined, signals too weak to lure ====================
+
+    private fun neverJoined() { monitor.joinedNameLookup = { false } }
+
+    @Test
+    fun `carrier hotspot at the edge of reception is nothing`() {
+        // Pixel 9 Pro XL, 2026-12-24: stored and alerted as HIGH 85 at -87 dBm
+        neverJoined()
+        for (caps in listOf(open, wpa2)) {
+            history(home, firstSeenAgoMs = 3 * hour, seenCount = 50, name = "Xfinity Mobile")
+            history(otherVendor, firstSeenAgoMs = minute, seenCount = 1, name = "Xfinity Mobile")
+            evaluate("Xfinity Mobile", ap(home, -90), ap(otherVendor, -87, caps))
+        }
+        assertTrue(evilTwins().isEmpty())
+        assertTrue(monitor.isSharedByDesignSsid("Xfinity Mobile"))
+    }
+
+    @Test
+    fun `neighbour's network from two vendors seen together is nothing`() {
+        neverJoined()
+        history(home, firstSeenAgoMs = minute, seenCount = 3)
+        history(otherVendor, firstSeenAgoMs = minute, seenCount = 3)
+        evaluate(ssid, ap(home, -60), ap(otherVendor, -87))
+        evaluate(ssid, ap(home, -80), ap(otherVendor, -45))
+        assertTrue(evilTwins().isEmpty())
+    }
+
+    @Test
+    fun `open copy of a network the phone never joined is shown but does not alert`() {
+        neverJoined()
+        history(home, firstSeenAgoMs = 3 * hour, seenCount = 50)
+        history(otherVendor, firstSeenAgoMs = minute, seenCount = 1)
+        evaluate(ssid, ap(home, -75), ap(otherVendor, -50, open))
+        val twin = evilTwins().single()
+        assertEquals(AnomalyConfidence.MEDIUM, twin.confidence)
+        assertEquals(65, twin.threatScore)
+    }
+
+    @Test
+    fun `late strong access point of a network the phone never joined is LOW`() {
+        neverJoined()
+        history(home, firstSeenAgoMs = 3 * hour, seenCount = 50)
+        history(otherVendor, firstSeenAgoMs = minute, seenCount = 1)
+        evaluate(ssid, ap(home, -80), ap(otherVendor, -40))
+        assertEquals(AnomalyConfidence.LOW, evilTwins().single().confidence)
+    }
+
+    @Test
+    fun `the same twin of a network the phone joined still alerts`() {
+        monitor.joinedNameLookup = { it == ssid }
+        history(home, firstSeenAgoMs = 3 * hour, seenCount = 50)
+        history(otherVendor, firstSeenAgoMs = minute, seenCount = 1)
+        evaluate(ssid, ap(home, -80), ap(otherVendor, -40))
+        assertEquals(AnomalyConfidence.HIGH, evilTwins().single().confidence)
+    }
+
+    @Test
+    fun `not known whether the phone joined it lowers nothing`() {
+        monitor.joinedNameLookup = { null }
+        history(home, firstSeenAgoMs = 3 * hour, seenCount = 50)
+        history(otherVendor, firstSeenAgoMs = minute, seenCount = 1)
+        evaluate(ssid, ap(home, -75), ap(otherVendor, -50, open))
+        assertEquals(AnomalyConfidence.HIGH, evilTwins().single().confidence)
+    }
+
+    @Test
+    fun `open copy of the user's network too weak to lure is MEDIUM, and HIGH once it is close`() {
+        monitor.joinedNameLookup = { it == ssid }
+        history(home, firstSeenAgoMs = 3 * hour, seenCount = 50)
+        history(otherVendor, firstSeenAgoMs = minute, seenCount = 1)
+        evaluate(ssid, ap(home, -60), ap(otherVendor, -87, open))
+        assertEquals(AnomalyConfidence.MEDIUM, evilTwins().single().confidence)
+        evaluate(ssid, ap(home, -60), ap(otherVendor, -62, open))
+        assertEquals(listOf(AnomalyConfidence.MEDIUM, AnomalyConfidence.HIGH), evilTwins().map { it.confidence })
+    }
+
+    @Test
+    fun `an open access point a few dB stronger is not called stronger`() {
+        history(home, firstSeenAgoMs = minute, seenCount = 1)
+        history(otherVendor, firstSeenAgoMs = minute, seenCount = 1)
+        evaluate(ssid, ap(home, -63), ap(otherVendor, -60, open))
+        assertEquals(AnomalyConfidence.MEDIUM, evilTwins().single().confidence)
+    }
+
+    @Test
+    fun `a faint open copy does not hide a closer one`() {
+        monitor.joinedNameLookup = { it == ssid }
+        history(home, firstSeenAgoMs = 3 * hour, seenCount = 50)
+        history(sameVendor, firstSeenAgoMs = minute, seenCount = 1)
+        history(otherVendor, firstSeenAgoMs = 3 * hour, seenCount = 50)
+        evaluate(ssid, ap(home, -65), ap(sameVendor, -88, open), ap(otherVendor, -45, open))
+        val twin = evilTwins().single()
+        assertEquals(otherVendor, twin.bssid)
+        assertEquals(AnomalyConfidence.HIGH, twin.confidence)
+    }
+
     // ==================== Shared names ====================
 
     @Test

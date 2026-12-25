@@ -422,6 +422,20 @@ class RogueWifiMonitor(
      */
     @Volatile internal var joinedVendorLookup: ((String, String, Long) -> Boolean)? = null
 
+    /**
+     * `ssid -> the phone was seen joining a network of this name`, or null when joined networks
+     * are not being remembered (check off, ephemeral mode), so that "never" can be told from
+     * "not known". Set by [JoinedNetworkMonitor]; null until then.
+     */
+    @Volatile internal var joinedNameLookup: ((String) -> Boolean?)? = null
+
+    /** True only when it is known that this phone was never seen joining [ssid]. */
+    internal fun neverJoinedName(ssid: String): Boolean = try {
+        ssid != lastConnectedSsid && joinedNameLookup?.invoke(ssid) == false
+    } catch (e: Exception) {
+        false
+    }
+
     /** See [joinedVendorLookup]; false when nothing is known. */
     internal fun joinedVendorBefore(ssid: String, bssid: String, beforeMs: Long): Boolean = try {
         joinedVendorLookup?.invoke(ssid, bssid, beforeMs) == true
