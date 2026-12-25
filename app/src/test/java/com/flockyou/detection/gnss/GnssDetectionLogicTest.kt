@@ -389,6 +389,20 @@ class GnssDetectionLogicTest {
     }
 
     @Test
+    fun `a receiver that just started again has not lost its signals`() {
+        val timeline = GnssSignalTimeline()
+        for (s in 1..20) timeline.add(healthy(s * 1_000L))
+        // Engine off for 20 s, then the first frames with nothing acquired yet
+        for (s in 40..44) {
+            timeline.add(lost(s * 1_000L))
+            assertEquals("at $s s", ChangeKind.NONE, timeline.assessChange(s * 1_000L, 4, 10.0).kind)
+        }
+        // Still nothing after the whole recent window: now it is a loss
+        timeline.add(lost(45_000L))
+        assertEquals(ChangeKind.TOTAL_LOSS, timeline.assessChange(45_000L, 4, 10.0).kind)
+    }
+
+    @Test
     fun `weaker signals with satellites still tracked are a partial collapse`() {
         val timeline = GnssSignalTimeline()
         for (s in 1..30) timeline.add(healthy(s * 1_000L))

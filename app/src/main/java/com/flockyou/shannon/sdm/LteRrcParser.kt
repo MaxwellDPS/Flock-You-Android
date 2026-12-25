@@ -82,6 +82,9 @@ class LteRrcParser {
      */
     fun forgetCells() = sysInfoByRadio.clear()
 
+    /** [LteRrcSysInfo.endSession] of every radio. */
+    fun endSession() = sysInfoByRadio.values.forEach { it.endSession() }
+
     /** Networks broadcast by the LTE cell this radio last read system information from; empty when unknown. */
     fun towerPlmns(radioId: Int): Set<String> = sysInfoByRadio[radioId]?.towerPlmns ?: emptySet()
 

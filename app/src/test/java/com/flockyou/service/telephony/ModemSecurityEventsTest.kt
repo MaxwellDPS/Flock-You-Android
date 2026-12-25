@@ -166,8 +166,10 @@ class ModemSecurityEventsTest {
     @Test
     fun `real cipher after the settle time does not take the report back`() {
         val settle = ModemSecurityEvents.NullCipherSettle(settleMs = 8_000L)
-        settle.hold(nasNull, 1_000L)
+        val token = settle.hold(nasNull, 1_000L)
         assertNull(settle.supersededBy(nasReal, 20_000L))
+        // The timer paused while the phone slept and fires only now: still to be reported
+        assertTrue(settle.release(token))
     }
 
     @Test

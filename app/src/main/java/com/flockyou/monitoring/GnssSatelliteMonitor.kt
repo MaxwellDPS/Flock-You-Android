@@ -262,6 +262,14 @@ class GnssSatelliteMonitor(
         /** Opened by a receiver-gain fall with a C/N0 fall below the collapse threshold. */
         val agcOpened: Boolean = false
     ) {
+        /**
+         * Since when all signals have been gone, as opposed to weak; null while they are only
+         * weak. An episode can be weak for minutes before (or without) losing everything, so
+         * its age says nothing about how long the total loss has lasted.
+         */
+        var lostSinceMs: Long? = null
+        /** The last frame with all signals gone. */
+        var lastLostMs: Long = onsetMs
         /** The accelerometer showed the device moving after the onset (latched). */
         var movedDuringLoss: Boolean = false
         /**

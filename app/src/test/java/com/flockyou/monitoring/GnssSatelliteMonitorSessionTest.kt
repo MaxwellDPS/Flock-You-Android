@@ -292,6 +292,22 @@ class GnssSatelliteMonitorSessionTest {
     }
 
     @Test
+    fun `a few lost seconds in a long weak spell are not twenty seconds of total loss`() {
+        feedOutdoor(speedMps = 0f)
+        val weak = outdoorSky(0).map { it.copy(cn0DbHz = it.cn0DbHz - 14f) }
+        repeat(60) { frame(weak) }
+        assertEquals(ThreatLevel.MEDIUM, reports(GnssAnomalyType.JAMMING_DETECTED).single().severity)
+
+        feedTotalLoss(8)
+        repeat(3) { frame(weak) }
+        assertEquals(ThreatLevel.MEDIUM, reports(GnssAnomalyType.JAMMING_DETECTED).single().severity)
+
+        // The signals really stay away: HIGH after twenty seconds, as from an open sky
+        feedTotalLoss(40)
+        assertEquals(ThreatLevel.HIGH, reports(GnssAnomalyType.JAMMING_DETECTED).single().severity)
+    }
+
+    @Test
     fun `waiting at a barrier and then driving in is not graded stationary`() {
         feedOutdoor(speedMps = 0f)
         // The last seconds before the loss: rolling in at walking pace

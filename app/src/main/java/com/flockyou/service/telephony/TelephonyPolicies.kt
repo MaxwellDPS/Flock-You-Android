@@ -1,5 +1,6 @@
 package com.flockyou.service.telephony
 
+import com.flockyou.data.model.ThreatLevel
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -150,11 +151,31 @@ class RecentEventCounter(
         val now = clock()
         val deque = events.computeIfAbsent(key) { ArrayDeque() }
         synchronized(deque) {
+            // An entry from later than now was made before the clock was set back: its age is not known
+            deque.removeAll { now - it !in 0..windowMs }
             deque.addLast(now)
-            while (deque.isNotEmpty() && now - deque.first() > windowMs) deque.removeFirst()
             return deque.size
         }
     }
 
     fun reset() = events.clear()
+}
+
+/**
+ * Cooldown keys of the privileged telephony reports ([KeyedRateLimiter]).
+ *
+ * The severity is part of every key. A LOW assessment (explained, or replaced by a real cipher)
+ * is only a timeline entry, so when it shared a key with a HIGH one of the same event it used up
+ * the window and the HIGH finding that followed was never stored.
+ */
+internal object OemReportKeys {
+    fun cipher(update: ModemSecurityEvents.AlgorithmUpdate, cellId: Long?, severity: ThreatLevel): String =
+        "${update.encryption}|${update.connectionEvent}|$cellId|$severity"
+
+    /** Includes the repeat count bucket, so that a growing count is told again. */
+    fun disclosure(identifier: String, nasMessage: String, repeats: Int, severity: ThreatLevel): String =
+        "$identifier|$nasMessage|${minOf(repeats, 3)}|$severity"
+
+    /** [severity] null: a timeline note only. */
+    fun barring(cellId: Long?, severity: ThreatLevel?): String = "barring|$cellId|$severity"
 }

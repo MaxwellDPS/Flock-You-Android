@@ -83,8 +83,20 @@ class LteRrcSysInfo(private val decoder: UperDecoder? = UperDecoder.lteRrc) {
     private var lastSib1: Int? = null
 
     fun reset() {
-        newCell(null)
+        endSession()
         reported.clear()
+    }
+
+    /**
+     * The modem's message stream ended (scanning off, node lost, retry): the next message may
+     * come from another cell, hours and kilometres later. Forget the cell read last, but not
+     * what was reported, so that a cell is not reported again after every retry.
+     *
+     * Without this the networks and priorities of the old cell stood for the new one until its
+     * SIB1 arrived: an identity request could be rated against a tower that was no longer there.
+     */
+    fun endSession() {
+        newCell(null)
         lastSib1 = null
     }
 
@@ -123,9 +135,10 @@ class LteRrcSysInfo(private val decoder: UperDecoder? = UperDecoder.lteRrc) {
             if (recent.size > RECENT_PDUS) recent.removeFirst()
         }
 
-        val message = decode(ROOT_BCCH, pdu)?.uperPath("message", "c1") ?: return emptyList()
+        val message = decode(ROOT_BCCH, pdu)?.uperPath("message", "c1")
         val events = ArrayList<NasSignalingEvent>()
-        message.uperPath("systemInformationBlockType1")?.let { sib1(it, timestamp, nowMs, events) }
+        if (isSib1) sib1(message.uperPath("systemInformationBlockType1"), timestamp, nowMs, events)
+        if (message == null) return events
         val blocks = message.uperPath("systemInformation", "criticalExtensions", "systemInformation-r8", "sib-TypeAndInfo")
         for (block in blocks as? List<*> ?: emptyList<Any?>()) {
             when ((block as? UperChoice)?.name) {
@@ -167,8 +180,17 @@ class LteRrcSysInfo(private val decoder: UperDecoder? = UperDecoder.lteRrc) {
         legacyPriority[rat] = maxOf(highest, legacyPriority[rat] ?: -1)
     }
 
-    private fun sib1(sib1: Any, timestamp: Long, nowMs: Long, events: MutableList<NasSignalingEvent>) {
-        val identity = (sib1.uperPath("cellAccessRelatedInfo", "cellIdentity") as? UperBits)?.bits ?: return
+    /** [sib1] is null when it could not be decoded. */
+    private fun sib1(sib1: Any?, timestamp: Long, nowMs: Long, events: MutableList<NasSignalingEvent>) {
+        val identity = (sib1.uperPath("cellAccessRelatedInfo", "cellIdentity") as? UperBits)?.bits
+        if (identity == null || sib1 == null) {
+            // Not the SIB1 read last, and which cell it belongs to is not known: the networks and
+            // priorities held may be another cell's. Not known is the honest state, and rates an
+            // identity request at its full level (ShannonAnomalyRules).
+            heldSince?.let { decideWithoutSib5(it.first, nowMs, events) }
+            newCell(null)
+            return
+        }
         if (identity != cellIdentity) {
             // The phone left before the old cell's SIB5 came: decide on what there is
             heldSince?.let { decideWithoutSib5(it.first, nowMs, events) }
