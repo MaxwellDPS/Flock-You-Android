@@ -126,8 +126,12 @@ internal class ServingCellEvidence(
         while (iter.hasNext()) {
             val cell = iter.next()
             cell.facts.values.removeAll { held -> nowMs - held.lastMs >= lifetimeMs }
-            // Nothing left: the cell starts over, including what was reported for it
-            if (cell.facts.isEmpty() && nowMs - cell.lastMs >= lifetimeMs) iter.remove()
+            if (cell.facts.isNotEmpty()) continue
+            // Nothing left: the cell starts over, including what was reported for it, also while
+            // the phone stays on it. (The level used to stay for as long as the phone was camped
+            // there, so new signs at the same level hours later did not count as an escalation.)
+            cell.reportedSeverity = -1
+            if (nowMs - cell.lastMs >= lifetimeMs) iter.remove()
         }
     }
 
