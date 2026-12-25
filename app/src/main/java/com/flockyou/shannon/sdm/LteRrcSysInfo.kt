@@ -83,8 +83,20 @@ class LteRrcSysInfo(private val decoder: UperDecoder? = UperDecoder.lteRrc) {
     private var lastSib1: Int? = null
 
     fun reset() {
-        newCell(null)
+        endSession()
         reported.clear()
+    }
+
+    /**
+     * The modem's message stream ended (scanning off, node lost, retry): the next message may
+     * come from another cell, hours and kilometres later. Forget the cell read last, but not
+     * what was reported, so that a cell is not reported again after every retry.
+     *
+     * Without this the networks and priorities of the old cell stood for the new one until its
+     * SIB1 arrived: an identity request could be rated against a tower that was no longer there.
+     */
+    fun endSession() {
+        newCell(null)
         lastSib1 = null
     }
 

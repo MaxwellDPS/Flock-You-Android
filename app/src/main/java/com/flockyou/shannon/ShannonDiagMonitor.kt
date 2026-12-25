@@ -669,6 +669,8 @@ class ShannonDiagMonitor(
     private fun endHistorySession() {
         flushSystemInformation(Long.MAX_VALUE)
         released(history.endSession(System.currentTimeMillis()))
+        // The next session may start on another cell
+        rrcParser.endSession()
     }
 
     private fun released(anomalies: List<ShannonAnomaly>) {

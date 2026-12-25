@@ -247,6 +247,19 @@ class LteRrcSysInfoTest {
         assertEquals(3, (info.onBcchDlSch(byteArrayOf(0x40), 5L).single() as LegacyReselectionPriority).servingPriority)
     }
 
+    @Test
+    fun `the end of a session forgets the cell but not what was reported for it`() {
+        bcch("sib1_shared")
+        bcch("si_sib3_p3")
+        info.endSession()
+        assertTrue(info.towerPlmns.isEmpty())
+        assertTrue(bcch("si_sib7_p6").isEmpty()) // nothing to compare with any more
+
+        assertTrue(bcch("sib1_c_none").single() is NoReselectionInfo)
+        info.endSession()
+        assertTrue(bcch("sib1_c_none").isEmpty()) // read again, not reported again
+    }
+
     // ---- SIB1 schedule
 
     @Test
