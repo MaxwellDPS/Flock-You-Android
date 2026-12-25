@@ -238,6 +238,7 @@ private suspend fun ScanningService.processEspBleAdvert(advert: EspBleAdvert, ra
             },
             motionMonitoredSinceMs = com.flockyou.detection.framework.DeviceMotionMonitor.monitoringSinceOrNull(),
             serviceData16 = ad.serviceData16,
+            serviceData128 = ad.serviceData128,
             // A scan response says nothing about connections or flags of the advert it answers
             isConnectable = advert.connectable.takeUnless { advert.scanResponse },
             advertiseFlags = ad.flags

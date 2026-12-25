@@ -202,6 +202,12 @@ internal val detectionPatternsMacPrefixes = listOf(
     // list (assets/oui.csv). The vendor's own block, so a public address in it is Axon equipment.
     MacPrefix("00:25:DF", DeviceType.AXON_POLICE_TECH, "Axon Enterprise", 85,
         "Axon Enterprise address block - body camera, in-car camera or Signal unit"),
+    // The registry lists D8-1F-65 only as "Private", so the link to Axon is a field observation:
+    // nine addresses that also sent an Axon identifier, five seen to be body cameras (soyboitech
+    // all-cameras-are-beacons). Below Axon's registered block, and typed BODY_CAMERA so that a
+    // burst from it is not "confirmed Axon" on this address alone (AxonSpikeEvidence).
+    MacPrefix("D8:1F:65", DeviceType.BODY_CAMERA, "Axon (field observation)", 65,
+        "Address block seen on Axon body cameras - registered as \"Private\", so the maker is not confirmed"),
     // Nordic Semiconductor ASA: IEEE MA-L F4-CE-36 (assets/oui.csv). A BLE chip maker, not a
     // police vendor: the block is on any product that ships with a Nordic-assigned address.
     // It was listed as AXON_POLICE_TECH at 75, so every such gadget became "Axon Police Tech,

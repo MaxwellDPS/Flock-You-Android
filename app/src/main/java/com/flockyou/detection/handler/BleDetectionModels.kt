@@ -56,7 +56,12 @@ data class BleDetectionContext(
     /** Whether the advert accepts connections; null when not known. */
     val isConnectable: Boolean? = null,
     /** The advert's Flags field (AD type 0x01); null when absent or not known. */
-    val advertiseFlags: Int? = null
+    val advertiseFlags: Int? = null,
+    /**
+     * Service data under a 128-bit UUID (AD type 0x21), as upper-case hex without the UUID.
+     * Read for the Axon body camera tag ([AxonBleSignatures]).
+     */
+    val serviceData128: Map<UUID, String> = emptyMap()
 ) {
     /**
      * Get a display-safe device name, never returning null.

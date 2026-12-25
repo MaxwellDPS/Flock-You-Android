@@ -128,6 +128,20 @@ attribution to IPinfo. The app shows "IP address data powered by IPinfo" next to
 control when a database is installed. Anyone who distributes a build with such a file inside
 takes on those terms.
 
+## Detection identifiers from other projects
+
+Some Bluetooth and Wi-Fi identifiers (company IDs, service UUIDs, address blocks, serial prefixes,
+network names) were taken as facts from the projects below. No source code was copied; the KDoc
+of each rule names its source.
+
+- **All Cameras Are Beacons** (soyboitech), Copyright 2026 soyboi, Apache License 2.0: Axon and
+  Utility identifiers, capture results for Motorola and Meta devices.
+- **OVERWATCH** (https://github.com/KaraZajac/OVERWATCH), Copyright (c) 2026, Kara Zajac,
+  BSD 3-Clause License: police equipment makers, drone serial prefixes, Flipper Zero services,
+  default addresses of fake-network tools.
+- **bruce-flock-detector**, Copyright (c) 2026 koua29, MIT License, and **RFSentinel** (CIS-C0),
+  GNU General Public License version 3: setup network names of spy cameras.
+
 ## Firmware built from this repository
 
 For the ESP32 boards the repository and its releases contain *sources* only
