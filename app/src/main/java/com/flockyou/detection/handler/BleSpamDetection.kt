@@ -512,6 +512,9 @@ internal fun BleDetectionHandler.createBleSpamDetection(
         serviceUuids = emptyList(),
         manufacturerData = emptyMap(),
         serviceData16 = emptyMap(),
+        serviceData128 = emptyMap(),
+        isConnectable = null,
+        advertiseFlags = null,
         fastPairServiceData = null,
         advertisingRate = analysis.eventsPerSecond
     )

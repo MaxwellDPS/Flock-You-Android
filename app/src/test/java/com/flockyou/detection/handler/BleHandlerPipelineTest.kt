@@ -448,4 +448,20 @@ class BleHandlerPipelineTest {
         assertEquals(DeviceType.BODY_CAMERA,
             handler.handleDetection(advert("D8:1F:65:00:00:02"))!!.detection.deviceType)
     }
+
+    @Test
+    fun `a spam row carries nothing of the advert that happened to trigger it`() {
+        val uuid = UUID.fromString("12345678-1234-1234-1234-123456789abc")
+        val trigger = advert("D8:00:00:00:03:04").copy(
+            serviceData128 = mapOf(uuid to "42574344"), isConnectable = true, advertiseFlags = 6
+        )
+        val analysis = BleSpamAnalysis(true, "Apple/iOS Popup", 50, 20, 5f, listOf("x"), 75)
+        val raw = handler.createBleSpamDetection(
+            trigger, BleSpamType.APPLE_POPUP, analysis,
+            BleSpamAttribution.Attribution(null, null, -60, 20)
+        ).detection.rawData!!
+        assertFalse(raw.contains(uuid.toString()))
+        assertFalse(raw.contains(TagAdvert.RAW_FLAGS))
+        assertFalse(raw.contains(TagAdvert.RAW_CONNECTABLE))
+    }
 }
