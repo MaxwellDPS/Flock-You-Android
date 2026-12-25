@@ -130,6 +130,23 @@ class DetectionStacksTest {
         assertNull(stackKey(wifi("1", null).copy(detectionMethod = DetectionMethod.DRONE_REMOTE_ID)))
     }
 
+    /** 0xFCB2 service data: octet 0 network, bit 0 of octet 1 = near its owner. */
+    private fun dultTag(id: String, nearOwner: Boolean) = tracker(id).copy(
+        deviceType = DeviceType.GENERIC_BLE_TRACKER,
+        deviceName = "Location tracker",
+        rawData = "=== BLE Raw Data ===\nMAC: C0:00:00:00:00:0$id\n\nService Data (1):\n  0xFCB2: " +
+            if (nearOwner) "0101" else "0100"
+    )
+
+    @Test
+    fun `a tag away from its owner is never hidden in a stack`() {
+        val away = (1..4).map { dultTag("$it", nearOwner = false) }
+        assertTrue(stacks(entries(away)).isEmpty())
+        // Tags with their owner nearby still stack, without the one that is away
+        val mixed = (1..3).map { dultTag("$it", nearOwner = true) } + dultTag("9", nearOwner = false)
+        assertEquals(listOf(0, 1, 2), stacks(entries(mixed)).single().indices)
+    }
+
     @Test
     fun `different names, types and findings do not stack together`() {
         assertNotEquals(stackKey(tracker("1")), stackKey(tracker("2").copy(deviceName = "AirPods (Find My)")))

@@ -8,6 +8,8 @@ import com.flockyou.data.model.Detection
 import com.flockyou.data.model.DetectionProtocol
 import com.flockyou.data.model.ThreatLevel
 import com.flockyou.data.repository.OwnDeviceMatcher
+import com.flockyou.detection.handler.TagAdvert
+import com.flockyou.detection.handler.TagFacts
 import com.flockyou.detection.remoteid.DroneFlightPattern
 import com.flockyou.ui.components.DetectionStackModel
 import com.flockyou.ui.components.detectionRowName
@@ -31,6 +33,7 @@ import com.flockyou.ui.components.lastSeenRowLabel
 //  - rows the user confirmed as a threat, wrote a note on, or marked as their own device
 //  - rows new at a learned place, or marked "not normal" there
 //  - drones with Remote ID and aircraft: each one is identified
+//  - a tag that says it is away from its owner: the state a planted tag is in
 // The threat level is part of the key, so a row whose level rises leaves its stack.
 
 /** Rows that read the same needed for a stack. Two stay two rows: a second tracker is seen as one. */
@@ -65,6 +68,7 @@ internal fun stackKey(
         placeTag?.status == BaselineStatus.NEW_AT_PLACE || placeTag?.status == BaselineStatus.EXCLUDED -> null
         DroneFlightPattern.isRemoteIdMethod(detection.detectionMethod) -> null
         com.flockyou.adsb.detect.AircraftDetectionText.isAircraft(detection) -> null
+        isTagAwayFromOwner(detection) -> null
         // Every finding without a device (cellular, GNSS, ...) counts as behavioural there, so
         // this test is for the two protocols where it tells an attack from a device
         radioDevice && OwnDeviceMatcher.isBehavioural(detection) -> null
@@ -81,6 +85,13 @@ internal fun stackKey(
             detection.ssid.orEmpty().takeUnless { radioDevice }
         ).joinToString("\u0000")
     }
+}
+
+/** The newest stored advert says so ([TagFacts]); a lost phone or an Apple device is not a tag. Pure. */
+private fun isTagAwayFromOwner(detection: Detection): Boolean {
+    if (detection.deviceType !in OwnDeviceMatcher.trackerDeviceTypes) return false
+    val facts = TagAdvert.fromRawData(detection.rawData)?.let { TagFacts.of(it) } ?: return false
+    return facts.owner == TagFacts.Owner.AWAY && facts.kind.isTag != false
 }
 
 /**
