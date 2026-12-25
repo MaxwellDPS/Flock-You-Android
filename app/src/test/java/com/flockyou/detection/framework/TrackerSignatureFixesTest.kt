@@ -122,4 +122,16 @@ class TrackerSignatureFixesTest {
         // 868.35 MHz (a firmware hop frequency) matches band-wide entries only
         assertTrue(TrackerDatabase.findRfByFrequency(868_350_000L).all { it.bandWide })
     }
+
+    @Test
+    fun `company IDs of other makers are not trackers`() {
+        // Bluetooth SIG: Logitech, Xiaomi, Adafruit, Verifone, Bitstrata, Fender, TecBakery, Equinux
+        for (id in listOf(0x01DA, 0x038F, 0x0822, 0x0200, 0x0350, 0x0410, 0x0420, 0x0086)) {
+            assertFalse("%04X".format(id), TrackerDatabase.isTrackerAdvertisement(id, null, emptyList()))
+        }
+        // Chipolo's own ID is
+        assertTrue(TrackerDatabase.isTrackerAdvertisement(0x08C3, null, emptyList()))
+        // 0xFE52 belongs to SetPoint Medical, not to Amazon Sidewalk
+        assertTrue(TrackerDatabase.findByServiceUuid("FE52").isEmpty())
+    }
 }
