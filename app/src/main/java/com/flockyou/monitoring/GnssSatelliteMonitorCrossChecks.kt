@@ -481,6 +481,7 @@ internal fun GnssSatelliteMonitor.buildDetectorState(
         rawRows["Code against carrier"] = raw.codeRate.verdict.name
         rawRows["Satellites assessed / mismatched"] = "${raw.codeRate.assessed} / ${raw.codeRate.mismatched}"
         rawRows["Median residual"] = fmt("%.2f m/s", raw.codeRate.medianResidualMps)
+        rawRows["Spread of the residuals"] = fmt("%.2f m/s", raw.codeRate.spreadMps)
         rawRows["Median residual before the clock term"] = fmt("%.2f m/s", raw.codeRate.rawMedianResidualMps)
         rawRows["Receiver clock term"] = raw.codeRate.clockTermMps?.let { fmt("%.2f m/s", it) } ?: "drift not stated"
         rawRows["Rate convention"] = raw.codeRate.convention.name

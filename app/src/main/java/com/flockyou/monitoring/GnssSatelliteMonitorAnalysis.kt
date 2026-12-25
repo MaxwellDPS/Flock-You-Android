@@ -36,6 +36,7 @@ import com.flockyou.monitoring.GnssSatelliteMonitor.GnssEventType
 import com.flockyou.monitoring.GnssSatelliteMonitor.InterferenceEpisode
 import com.flockyou.monitoring.GnssSatelliteMonitor.SatelliteInfo
 import java.util.Locale
+import java.util.UUID
 
 // Frame and fix analysis of GnssSatelliteMonitor: interference episodes, spoofing evidence and anomaly reporting.
 
@@ -805,9 +806,12 @@ internal fun GnssSatelliteMonitor.reportAnomaly(
     // Every report of one interference episode belongs to the row of its first report
     val current = episode
     val inEpisode = episodeId != null && current != null && current.id == episodeId
-    val rowKey = if (inEpisode) current?.reportedAnomalyId else null
+    // and reports of any other condition that goes on belong to the row of the first one
+    val id = UUID.randomUUID().toString()
+    val rowKey = if (inEpisode) current?.reportedAnomalyId else reportGate.rowKey(type, id, nowMs).takeIf { it != id }
 
     val anomaly = GnssAnomaly(
+        id = id,
         rowKey = rowKey,
         type = type,
         severity = severity,
@@ -826,7 +830,7 @@ internal fun GnssSatelliteMonitor.reportAnomaly(
         current.reportedType = type
     }
 
-    // An escalation replaces the episode's earlier report in the list (one entry, one row)
+    // A later report replaces the earlier one of its row in the list (one entry, one row)
     if (rowKey != null) detectedAnomalies.removeAll { it.storedRowKey == rowKey }
     detectedAnomalies.add(0, anomaly)
     if (detectedAnomalies.size > HISTORY_SIZE) {

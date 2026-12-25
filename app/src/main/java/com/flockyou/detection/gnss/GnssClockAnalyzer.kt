@@ -16,7 +16,24 @@ import kotlin.math.abs
  * receiver's idea of GNSS time moved without its oscillator moving, which is what locking on
  * to a counterfeit signal with a different time base does. The old code compared raw bias
  * differences between consecutive callbacks without dividing by the time between them, so a
- * normal oscillator drift across a gap counted as a "jump". Samples more than
+ * normal oscillator drift across a gap counted as a "jump".
+ *
+ * An off-prediction sample is held until the samples after it show what it was:
+ *  - the clock runs at its old rate again: it was a step (one sample later than the step);
+ *  - [MIN_RATE_INTERVALS] in a row agree with each other on another rate: the rate estimate was
+ *    wrong or the receiver changed its time base. The new rate is learnt and nothing is reported;
+ *  - neither for [RATE_HISTORY] samples, or the samples stop: steps when the rate was well
+ *    established (a full history), otherwise the estimate starts again.
+ *
+ * Detection-lowering change, justification: off-prediction samples used to be steps at once and
+ * were left out of the rate history, so a rate that was wrong once stayed wrong and every later
+ * sample was a "step". A Pixel 9 Pro XL reported "stepped 61 times within a minute (latest:
+ * 1.6 ms)" as HIGH every five minutes that way, and the permanent steps added to its spoofing
+ * score. What is no longer reported is a lasting change of rate. It cannot be a counterfeit
+ * signal dragging a locked receiver: 100 us per second is a range rate of 30 km/s, far outside
+ * what a receiver can track. A jump on to a counterfeit time base is one step and is still found.
+ *
+ * Samples more than
  * [MAX_SAMPLE_GAP_MS] apart, or with a changed hardware clock discontinuity count, restart
  * the estimate instead of being compared.
  *
@@ -59,9 +76,18 @@ class GnssClockAnalyzer {
     var jumpThresholdNs: Long = 100_000L
 
     private var lastTimeNanos: Long? = null
-    private var lastBiasNs: Double? = null
+    private var lastFullBiasNanos: Long? = null
+    private var lastSubBiasNanos = 0.0
     private var lastDiscontinuity: Int? = null
     private val rates = ArrayDeque<Double>()       // ns of bias per second of receiver time
+
+    /** Consecutive off-prediction samples whose meaning is still open. */
+    private class Pending(val step: Step, val residualNs: Long, val rate: Double)
+    private val pending = ArrayList<Pending>()
+
+    /** How often a lasting change of rate was learnt since the last [reset] (diagnostics). */
+    var rateChanges: Int = 0
+        private set
 
     private var lastOffsetNs: Long? = null          // GNSS time minus monotonic time
     private var lastOffsetElapsedNs: Long? = null
@@ -82,7 +108,8 @@ class GnssClockAnalyzer {
      *        (for example after the processor wakes), which read as a GNSS time step.
      * @param hasFix whether a position fix is held (gates check B)
      * @param nowMs monotonic milliseconds, for the step history
-     * @return steps found in this sample (empty in the normal case)
+     * @return steps this sample settled (empty in the normal case); a bias step carries the time of
+     *         the sample it happened in
      */
     fun addSample(
         timeNanos: Long,
@@ -94,38 +121,28 @@ class GnssClockAnalyzer {
         nowMs: Long
     ): List<Step> {
         val found = ArrayList<Step>(2)
-        val bias = fullBiasNanos.toDouble() + biasNanos
 
         // ---- A: bias step ----
         val discontinuity = discontinuityCount != null && lastDiscontinuity != null &&
             discontinuityCount != lastDiscontinuity
         val prevTime = lastTimeNanos
-        val prevBias = lastBiasNs
-        if (discontinuity || prevTime == null || prevBias == null) {
+        val prevFullBias = lastFullBiasNanos
+        if (discontinuity || prevTime == null || prevFullBias == null) {
             rates.clear()
+            pending.clear()       // the receiver announced a reset: not a step
         } else {
             val dtS = (timeNanos - prevTime) / 1e9
             if (dtS <= 0.0 || dtS * 1000 > MAX_SAMPLE_GAP_MS) {
-                rates.clear()
+                found += closeUnresolved()
             } else {
-                val delta = bias - prevBias
-                if (rates.size >= MIN_RATE_INTERVALS) {
-                    val expected = median(rates) * dtS
-                    val residual = delta - expected
-                    val tolerance = jumpThresholdNs + RATE_TOLERANCE_NS_PER_S * dtS
-                    if (abs(residual) > tolerance) {
-                        found.add(Step(StepKind.BIAS_STEP, nowMs, abs(residual).toLong(), dtS))
-                        cumulativeResidualNs += residual.toLong()
-                    } else {
-                        pushRate(delta / dtS)
-                    }
-                } else {
-                    pushRate(delta / dtS)
-                }
+                // Whole nanoseconds first: the bias itself is too large for a Double to hold exactly
+                val delta = (fullBiasNanos - prevFullBias) + (biasNanos - lastSubBiasNanos)
+                found += addInterval(delta, dtS, nowMs)
             }
         }
         lastTimeNanos = timeNanos
-        lastBiasNs = bias
+        lastFullBiasNanos = fullBiasNanos
+        lastSubBiasNanos = biasNanos
         if (discontinuityCount != null) lastDiscontinuity = discontinuityCount
 
         // ---- B: GNSS time against the monotonic clock ----
@@ -152,6 +169,50 @@ class GnssClockAnalyzer {
         steps.addAll(found)
         while (steps.isNotEmpty() && nowMs - steps.first().timeMs > STEP_RETENTION_MS) steps.removeFirst()
         return found
+    }
+
+    /** One interval of check A: [deltaNs] of bias over [dtS] seconds. Returns the steps it settles. */
+    private fun addInterval(deltaNs: Double, dtS: Double, nowMs: Long): List<Step> {
+        val rate = deltaNs / dtS
+        if (rates.size < MIN_RATE_INTERVALS) {
+            pushRate(rate)
+            return emptyList()
+        }
+        val tolerance = jumpThresholdNs + RATE_TOLERANCE_NS_PER_S * dtS
+        val residual = deltaNs - median(rates) * dtS
+        if (abs(residual) <= tolerance) {
+            val steps = takePending()      // back at the known rate: the samples before were steps
+            pushRate(rate)
+            return steps
+        }
+        pending.add(Pending(Step(StepKind.BIAS_STEP, nowMs, abs(residual).toLong(), dtS), residual.toLong(), rate))
+        val latest = pending.takeLast(MIN_RATE_INTERVALS)
+        if (latest.size == MIN_RATE_INTERVALS) {
+            val newRate = median(latest.map { it.rate })
+            if (latest.all { abs(it.rate - newRate) * it.step.intervalS <= tolerance }) {
+                rates.clear()
+                latest.forEach { pushRate(it.rate) }
+                pending.clear()
+                rateChanges++
+                return emptyList()
+            }
+        }
+        return if (pending.size >= RATE_HISTORY) closeUnresolved() else emptyList()
+    }
+
+    /** No verdict is coming: steps if the rate they left was well established. Restarts the estimate. */
+    private fun closeUnresolved(): List<Step> {
+        val steps = if (rates.size >= RATE_HISTORY) takePending() else emptyList()
+        pending.clear()
+        rates.clear()
+        return steps
+    }
+
+    private fun takePending(): List<Step> {
+        val steps = pending.map { it.step }
+        pending.forEach { cumulativeResidualNs += it.residualNs }
+        pending.clear()
+        return steps
     }
 
     private fun pushRate(rate: Double) {
@@ -185,9 +246,12 @@ class GnssClockAnalyzer {
 
     fun reset() {
         lastTimeNanos = null
-        lastBiasNs = null
+        lastFullBiasNanos = null
+        lastSubBiasNanos = 0.0
         lastDiscontinuity = null
         rates.clear()
+        pending.clear()
+        rateChanges = 0
         lastOffsetNs = null
         lastOffsetElapsedNs = null
         steps.clear()
