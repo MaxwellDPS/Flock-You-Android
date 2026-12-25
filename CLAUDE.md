@@ -348,7 +348,7 @@ All paths below are under `ui/screens/` unless they start with `ui/`.
 | `HomeStatusHero.kt` | 476 | Status hero: headline, severity chips, last pass, system items (scan error, mic, DB, battery, Shannon, high activity), scan control |
 | `HomeSensorGrid.kt` | 493 | `homeSensorTiles()` (design order, OEM flags drop tiles, Paused kept) + grid; each tile pushes its sensor route |
 | `HomeTechnicalDetails.kt` | 251 | Advanced Home: scan status, every subsystem status + raw fields, recent errors, battery, `ServiceFlags`, raw `HomeUiState` fallback |
-| `DetectionsScreen.kt` | 522 | Detections tab: top bar search, sort/group and overflow menus ("All filters", Route sweep), swipe marks with undo snackbar, empty states |
+| `DetectionsScreen.kt` | 522 | Detections tab: top bar search, Linked patterns button, sort and overflow menus ("All filters", Route sweep), swipe marks with undo snackbar, empty states |
 | `DetectionsFilterBar.kt` | 270 | Chip row: needs review, min threat, sensor, time range, FP / baseline hiding, device types, match all/any |
 | `DetectionsList.kt` | 254 | Date-grouped `SwipeableDetectionRow` list (stable keys + contentType, `UiTestTags.DETECTIONS_LIST` and per-row tags), safe rows dimmed |
 | `MainScreenHistoryList.kt` | 161 | `TimeGroupHeader` (sticky day header) and `ListOrderPill` ("list order kept" pill) of the Detections list |
@@ -529,9 +529,9 @@ All paths below are under `ui/screens/` unless they start with `ui/`.
 | `ui/components/MarkdownLite.kt` | 266 | `MarkdownLiteText`: the markdown subset of analysis text (radio strings as literals) |
 | `ui/components/ThreatScoreBreakdown.kt` | 235 | Score widget of the detail's Technical details (stored score, impact factor, estimated components) |
 | `ui/components/EnrichedDataWidgets.kt` + `EnrichedDataAdvanced.kt` | 749 + 406 | Enriched detector data: curated widgets per subtype; in advanced mode every key of every `EnrichedDetectorData` subtype |
-| `ui/components/LinkedPatternCard.kt` | 301 | Linked pattern card, header and the summary block above the Detections list (HIGH, CRITICAL and following patterns one by one, others rolled up) |
-| `ui/screens/LinkedPatternsScreen.kt` + `LinkedPatternDetailScreen.kt` | 241 + 648 | Linked patterns overview (active, quieted note, dismissed) and the page of one pattern (evidence, limits, timeline, places, members, actions) |
-| `ui/screens/LinkedPatternModel.kt` + `LinkedPatternPlaces.kt` + `LinkedPatternState.kt` | 397 + 98 + 328 | Pure wording and evidence strength, places, and the flows / resolver / mark-safe actions. Display only: no rule reads them |
+| `ui/components/LinkedPatternCard.kt` | 213 | Linked pattern card, used by the Linked patterns page (nothing is drawn above the Detections list) |
+| `ui/screens/LinkedPatternsScreen.kt` + `LinkedPatternDetailScreen.kt` | 241 + 648 | Linked patterns page, opened from the Detections top bar button with its count badge (`LinkedPatternsAction`; red when a pattern is HIGH, CRITICAL or following): overview (active, quieted note, dismissed) and the page of one pattern (evidence, limits, timeline, places, members, actions) |
+| `ui/screens/LinkedPatternModel.kt` + `LinkedPatternPlaces.kt` + `LinkedPatternState.kt` | 386 + 98 + 328 | Pure wording and evidence strength, places, and the flows / resolver / mark-safe actions. Display only: no rule reads them |
 | `ui/components/KeyValueRow.kt` | 219 | Label/value row (mono, copyable, em dash when missing; "label: value" for TalkBack); the building block of Technical details |
 | `ui/components/ExpandableSection.kt` + `TechnicalDetailsSection.kt` | 235 + 120 | Hoisted or self-managed expand/collapse section (`Role.Button`, heading, Expanded / Collapsed state); "Technical details" section: hidden or collapsed in simple mode, collapsed by default in advanced mode too (opens on tap; `initiallyExpanded = true` to override) |
 | `ui/components/CollapsibleSection.kt` | 454 | `CollapsibleSection` / `CollapsibleCard` with persisted state |
@@ -859,7 +859,7 @@ Sightings before a cell tower is trusted (`trustedCellThreshold`) are floored at
 | Surface | Files | Content |
 |---|---|---|
 | Home | `HomeScreen.kt`, `HomeStatusHero.kt`, `HomeSensorGrid.kt`, `HomeTechnicalDetails.kt`, state `HomeFeatureState.kt` / `HomeFeatureFlows.kt` | Status hero (the only scan control, severity chips, system items such as mic refused / DB unavailable / Shannon), "Needs attention" (24 h, cap 5), sensor tiles (`SensorTile`, Paused shown), "More" (Flipper, Bug sweep, Route sweep); advanced: Technical details with every subsystem status, recent errors, battery, `ServiceFlags`, raw `HomeUiState` fallback. Collects only `MainViewModel.homeState` |
-| Detections | `DetectionsScreen.kt`, `DetectionsFilterBar.kt`, `DetectionsList.kt` | Search, chip filters (`ToggleFilterChip` / `DropdownFilterChip`: needs review, min threat, sensor, time range, FP / baseline hiding, device types), sort/group menu, overflow "All filters" (`FilterBottomSheet.kt`), date-grouped `SwipeableDetectionRow` list (swipe right = reviewed, left = safe, snackbar undo); list order stays stable (`StableListOrder.kt`) |
+| Detections | `DetectionsScreen.kt`, `DetectionsFilterBar.kt`, `DetectionsList.kt` | Search, chip filters (`ToggleFilterChip` / `DropdownFilterChip`: needs review, min threat, sensor, time range, FP / baseline hiding, device types), Linked patterns button with badge, sort menu, overflow "All filters" (`FilterBottomSheet.kt`), date-grouped `SwipeableDetectionRow` list (swipe right = reviewed, left = safe, snackbar undo); list order stays stable (`StableListOrder.kt`) |
 | Detection detail | `DetectionDetailRoute.kt` (state, dialogs, share/export intents) + `DetectionDetailScreen.kt` (stateless) + section files | Header (plain title, badge, severity word, meaning), key facts, "What to do" (`ThreatAdvice.plainSteps`, with Find it / This is mine / network settings), "Why we think so", map or places, "What your phone picked up", AI analysis, Remote ID / reliability; advanced mode adds "Why it was flagged" (`DetectionFlagReasons.kt`), "Evidence", the rule-based insight and UWB (simple mode has UWB in the expander), "Location, timeline and raw data" (collapsed by default in both modes), Technical details (every `Detection` column, raw hex, heuristics, score breakdown, enriched data with every key via `EnrichedDataAdvanced.kt`, all related detections up to `DETAIL_RELATED_LIMIT`), sticky "It's fine" / "Concerning" bar. Per-id state: `MainViewModel.detectionDetailState(id)` (`MainViewModelDetail.kt`) |
 | Nearby | `NearbyDevicesScreen.kt`, `NearbyRows.kt`, `NearbyDeviceRow.kt` | `CountSegmentedRow` Bluetooth / Wi-Fi / Cell in first-seen order with "Hold list"; advanced adds per-row raw fields (UUIDs, manufacturer data hex, tx power, connectable, address type, Wi-Fi frequency / width / capabilities). GNSS / Audio / Sat content lives on the sensor screens |
 | Map | `MapScreen.kt`, `MapSheets.kt`, `MapMarkerLayer.kt` | Clustered markers by threat level (OSMDroid); marker sheet opens the detail; advanced adds raw enum names to titles and every detection field in the sheet |
@@ -1083,6 +1083,13 @@ Common: `(?i)^device[_-]?name.*` (prefix match), `(?i)^(variant1|variant2)[_-]?.
 **Shannon on/off?** -> user switch `DetectionSettings.enableShannonDiagnostics` (default on, in no preset; Protection > Cellular, shown only when `ShannonSwitchPolicy.switchVisible`). `startShannonDiagMonitoring` asks `ShannonSwitchPolicy.decide` every time; switched off reads `ShannonStatusReport.State.USER_OFF` / `SubsystemStatus.Disabled`. The service does not open the node before the switch has been read from DataStore.
 **Changing what Quiet trackers hides?** -> `data/QuietTrackerPolicy.kt` (rule), `service/QuietTrackerGate.kt` (alert gate)
 **Adding device info for LLM context?** -> `data/model/DeviceTypeInfoEntries.kt`
+
+## Shipping Changes
+
+- **Always ship requested work**: when Max asks for a change in this repo, commit, push, open the PR, merge it once CI passes, and release. Do not stop to ask at any of these steps; say what is being done.
+- Never merge with a failing check. Re-run a job that failed on a download error.
+- Replace the workflow's default release text with real notes: what changed, what was checked on a device and what was not.
+- Still ask first before force pushes, deleting releases or branches, changing repo settings, merging other people's PRs, or lowering a detection threshold.
 
 ## Key Constraints
 

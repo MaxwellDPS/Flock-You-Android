@@ -39,7 +39,7 @@ import org.junit.runner.RunWith
  * Tests of the Detections tab list ([DetectionsList], the stateless body of [DetectionsScreen]),
  * which replaced the History page of the old pager and its expand-on-first-tap card.
  *
- * The list is driven with fake [DetectionListUiState] / [DetectionFilterUiState] slices exactly as
+ * The list is driven with fake [DetectionListUiState] slices exactly as
  * the ViewModel builds them (rows from [buildDetectionRowModel], grouped), so no Hilt graph is needed.
  *
  * Covered:
@@ -107,8 +107,7 @@ class DetectionsScreenTest {
 
     private fun setList(
         listState: DetectionListUiState,
-        advanced: Boolean,
-        filters: DetectionFilterUiState = DetectionFilterUiState()
+        advanced: Boolean
     ): Calls {
         val calls = Calls()
         composeTestRule.setContent {
@@ -116,14 +115,10 @@ class DetectionsScreenTest {
                 ProvideAdvancedMode(advancedMode = advanced) {
                     DetectionsList(
                         listState = listState,
-                        filters = filters,
                         lazyListState = rememberLazyListState(),
                         onOpenDetection = { calls.opened += it },
                         onMarkReviewed = { calls.reviewed += it.id },
                         onMarkFalsePositive = { calls.falsePositives += it.id },
-                        onDismissCorrelation = {},
-                        onOpenPattern = {},
-                        onOpenAllPatterns = {},
                         onClearFilters = { calls.clearFilters++ },
                         noDetectionsContent = { Text(NO_DETECTIONS_SLOT) }
                     )
@@ -137,6 +132,27 @@ class DetectionsScreenTest {
     /** The clickable row node; its single contentDescription carries the title (see detectionRowSpokenSummary). */
     private fun row(title: String): SemanticsMatcher =
         hasContentDescription(title, substring = true) and hasClickAction()
+
+    // ==================== Linked patterns ====================
+
+    @Test
+    fun linkedPatternsAction_saysTheCount_andOpensThePage() {
+        var opened = 0
+        composeTestRule.setContent {
+            FlockYouTheme { LinkedPatternsAction(count = 3, prominentCount = 1, onClick = { opened++ }) }
+        }
+        composeTestRule.onNode(hasContentDescription("Linked patterns, 3, 1 to look at first") and hasClickAction())
+            .performClick()
+        assertEquals(1, opened)
+    }
+
+    @Test
+    fun linkedPatternsAction_isThereWithoutPatterns() {
+        composeTestRule.setContent {
+            FlockYouTheme { LinkedPatternsAction(count = 0, prominentCount = 0, onClick = {}) }
+        }
+        composeTestRule.onNodeWithTag(UiTestTags.LINKED_PATTERNS_ACTION).assertExists()
+    }
 
     // ==================== Stacks ====================
 
