@@ -28,7 +28,9 @@ data class MonitorStation(
     val frames: Int,
     /** Locally administered address: a private (rotating) address, not a vendor's. */
     val randomized: Boolean,
-    val frequencyMhz: Int?
+    val frequencyMhz: Int?,
+    /** It sent the exact probe request known from Flock cameras ([FlockProbeSignature]). */
+    val flockProbe: Boolean = false
 )
 
 /** Deauthentication / disassociation frames for one network in one window. */
@@ -85,7 +87,7 @@ class MonitorFrameAggregator(private val startMs: Long = 0L) {
 
     private class StationEntry(
         var signal: Int?, var bssid: String?, val probed: LinkedHashSet<String>,
-        var frames: Int, var frequency: Int?
+        var frames: Int, var frequency: Int?, var flockProbe: Boolean = false
     )
 
     private class DeauthEntry(
@@ -160,6 +162,7 @@ class MonitorFrameAggregator(private val startMs: Long = 0L) {
             Dot11Frame.Kind.PROBE_REQUEST -> {
                 val station = station(frame.transmitter, signalDbm, frequencyMhz) ?: return
                 val ssid = frame.ssid
+                if (!station.flockProbe && frame.body?.let(FlockProbeSignature::matches) == true) station.flockProbe = true
                 if (!ssid.isNullOrEmpty() && station.probed.size < MAX_PROBED_SSIDS) station.probed.add(ssid)
             }
             Dot11Frame.Kind.DATA -> {
@@ -221,7 +224,7 @@ class MonitorFrameAggregator(private val startMs: Long = 0L) {
             stations = stations.map { (mac, e) ->
                 MonitorStation(
                     mac, e.signal, e.bssid, e.probed.toSet(), e.frames,
-                    Dot11Frame.isLocallyAdministered(mac), e.frequency
+                    Dot11Frame.isLocallyAdministered(mac), e.frequency, e.flockProbe
                 )
             },
             deauthBursts = deauths.map { (bssid, e) ->

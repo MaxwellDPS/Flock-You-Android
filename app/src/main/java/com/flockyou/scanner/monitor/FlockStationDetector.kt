@@ -29,12 +29,19 @@ data class FlockStationMatch(
  *    list; 82:6B:F2 is a locally administered address. On their own these are a weak
  *    indicator, so they are reported LOW; the registered prefix is reported HIGH.
  *
+ * A community or firmware prefix together with the exact camera probe request
+ * ([FlockProbeSignature]) is [Strength.CAMERA_PROBE], reported MEDIUM (65): two signs that do
+ * not depend on each other instead of one shared by laptops. Not HIGH: the probe request rests
+ * on one source, and anyone can send one like it. The prefix alone stays LOW, since some
+ * cameras send other probe requests.
+ *
  * Like [ProbeRequestMatcher], nothing about a station is kept: the result is a count and a
  * signal level, never an address, and it is reported at most once per repeat period.
  */
 class FlockStationDetector(private val repeatMs: Long = DetectionConstants.Wifi.PROBE_MATCH_REPEAT_MS) {
 
-    enum class Strength { REGISTERED_OUI, FIRMWARE_DEFAULT_MAC, COMMUNITY_OUI }
+    /** Strongest first. */
+    enum class Strength { REGISTERED_OUI, CAMERA_PROBE, FIRMWARE_DEFAULT_MAC, COMMUNITY_OUI }
 
     companion object {
         val FLOCK_REGISTERED: Set<String> = setOf("B4:1E:52")
@@ -48,6 +55,11 @@ class FlockStationDetector(private val repeatMs: Long = DetectionConstants.Wifi.
             "90:35:EA", "5C:93:A2", "64:6E:69", "48:27:EA", "A4:CF:12",
             "14:B5:CD", "82:6B:F2"
         )
+
+        /** The prefix, raised by the camera's own probe request; never that request alone. */
+        fun strengthOf(station: MonitorStation): Strength? = strengthOf(station.mac)?.let {
+            if (station.flockProbe && it != Strength.REGISTERED_OUI) Strength.CAMERA_PROBE else it
+        }
 
         fun strengthOf(mac: String): Strength? {
             val prefix = mac.trim().uppercase().replace('-', ':').take(8)
@@ -68,7 +80,7 @@ class FlockStationDetector(private val repeatMs: Long = DetectionConstants.Wifi.
         class Tally { var devices = 0; var signal: Int? = null; var frequency: Int? = null }
         val tallies = HashMap<Strength, Tally>()
         for (station in stations) {
-            val strength = strengthOf(station.mac) ?: continue
+            val strength = strengthOf(station) ?: continue
             val tally = tallies.getOrPut(strength) { Tally() }
             tally.devices++
             val signal = station.signalDbm

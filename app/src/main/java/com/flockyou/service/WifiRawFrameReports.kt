@@ -215,6 +215,8 @@ internal object WifiRawFrameReports {
         val (score, reason) = when (strength) {
             com.flockyou.scanner.monitor.FlockStationDetector.Strength.REGISTERED_OUI ->
                 85 to "The transmitter's address is in Flock Safety's own registered range (B4:1E:52)"
+            com.flockyou.scanner.monitor.FlockStationDetector.Strength.CAMERA_PROBE ->
+                65 to "The transmitter's address prefix is one seen on Flock cameras, and its probe request has the exact layout recorded from them. One project recorded that layout; a probe request can be imitated"
             com.flockyou.scanner.monitor.FlockStationDetector.Strength.FIRMWARE_DEFAULT_MAC ->
                 55 to "The transmitter uses the default address range of the radio in Flock camera firmware (00:03:7F, Qualcomm Atheros). Other devices with unprogrammed Atheros radios use it too"
             com.flockyou.scanner.monitor.FlockStationDetector.Strength.COMMUNITY_OUI ->
