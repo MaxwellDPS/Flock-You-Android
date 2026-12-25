@@ -222,6 +222,31 @@ class LteRrcSysInfoTest {
         assertTrue(info.towerPlmns.isEmpty())
     }
 
+    @Test
+    fun `a SIB1 that cannot be read does not leave the last cell's networks standing`() {
+        bcch("sib1_shared")
+        assertTrue(info.towerPlmns.isNotEmpty())
+        info.onBcchDlSch(byteArrayOf(0x40), 5L) // another cell's SIB1, cut short
+        assertTrue(info.towerPlmns.isEmpty())
+    }
+
+    @Test
+    fun `priorities of the last cell are not compared after a SIB1 that cannot be read`() {
+        bcch("sib1_b_3")
+        bcch("si_sib3_p3")
+        info.onBcchDlSch(byteArrayOf(0x40), 5L)
+        assertTrue(bcch("si_sib7_p6").isEmpty())
+        assertEquals(6, (bcch("si_sib3_p6").single() as LegacyReselectionPriority).servingPriority)
+    }
+
+    @Test
+    fun `a finding waiting for SIB5 is decided when the next SIB1 cannot be read`() {
+        bcch("sib1_a_3_7")
+        bcch("si_sib3_p3")
+        assertTrue(bcch("si_sib7_p6").isEmpty())
+        assertEquals(3, (info.onBcchDlSch(byteArrayOf(0x40), 5L).single() as LegacyReselectionPriority).servingPriority)
+    }
+
     // ---- SIB1 schedule
 
     @Test
