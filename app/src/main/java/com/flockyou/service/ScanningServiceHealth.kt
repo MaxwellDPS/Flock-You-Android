@@ -49,23 +49,6 @@ internal fun ScanningService.stopHealthCheckJob() {
     Log.d(TAG, "Health check job stopped")
 }
 
-internal fun ScanningService.startThrottleCleanup() {
-    throttleCleanupJob?.cancel()
-    throttleCleanupJob = serviceScope.launch {
-        while (isActive) {
-            delay(30_000)
-            deduplicator.cleanup()
-        }
-    }
-    Log.d(TAG, "Throttle cleanup job started")
-}
-
-internal fun ScanningService.stopThrottleCleanup() {
-    throttleCleanupJob?.cancel()
-    throttleCleanupJob = null
-    Log.d(TAG, "Throttle cleanup job stopped")
-}
-
 internal fun ScanningService.startIpcRefreshJob() {
     ipcRefreshJob?.cancel()
     ipcRefreshJob = serviceScope.launch {
@@ -268,11 +251,6 @@ internal fun ScanningService.checkAndRestartCriticalJobs() {
     if (ipcRefreshJob == null || ipcRefreshJob?.isActive != true) {
         Log.w(TAG, "WATCHDOG: IPC refresh job stopped, restarting...")
         startIpcRefreshJob()
-    }
-
-    if (throttleCleanupJob == null || throttleCleanupJob?.isActive != true) {
-        Log.w(TAG, "WATCHDOG: Throttle cleanup job stopped, restarting...")
-        startThrottleCleanup()
     }
 }
 

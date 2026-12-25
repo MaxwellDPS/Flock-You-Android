@@ -18,8 +18,7 @@ private val Context.testModeDataStore by multiProcessPreferencesDataStore(name =
 /**
  * Repository for persisting and managing test mode configuration.
  *
- * Uses DataStore Preferences for persistence, following the same pattern as
- * DetectionConfigRepository and other settings repositories in the app.
+ * Uses DataStore Preferences for persistence, like the other settings repositories.
  *
  * This repository provides:
  * - Reactive configuration updates via Flow

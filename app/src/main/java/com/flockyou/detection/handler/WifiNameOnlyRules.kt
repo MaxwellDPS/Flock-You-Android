@@ -62,8 +62,7 @@ internal object WifiNameOnlyRules {
     /** Exactly "Flock" on an Espressif address (INFO band). */
     const val FLOCK_DECOY_SCORE = 20
 
-    // Flock Safety: IEEE MA-L B4:1E:52; 50:29:4D is the field-observed prefix already used
-    // by the Flock equipment profile (DetectionPatternsEquipmentProfiles).
+    // Flock Safety: IEEE MA-L B4:1E:52; 50:29:4D is a field-observed prefix.
     private val FLOCK_OUIS = setOf("B4:1E:52", "50:29:4D")
 
     // Motorola Solutions and WatchGuard (Motorola's body camera line), IEEE assets/oui.csv

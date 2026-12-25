@@ -100,12 +100,6 @@
     private *** bleScanCallback;
     private *** wifiScanReceiver;
 }
--keepclassmembers class com.flockyou.scanner.standard.StandardBluetoothScanner {
-    private *** scanCallbackImpl;
-}
--keepclassmembers class com.flockyou.scanner.system.SystemBluetoothScanner {
-    private *** scanCallbackImpl;
-}
 -keepclassmembers class com.flockyou.scanner.flipper.FlipperBluetoothClient {
     private *** scanCallback;
     private *** gattCallback;
@@ -188,14 +182,8 @@
 # SCANNER PACKAGE - All scanner implementations
 # ============================================================
 # Scanner interfaces and base classes
--keep class com.flockyou.scanner.ScannerInterfaces { *; }
--keep class com.flockyou.scanner.ScannerInterfaces$* { *; }
--keep class com.flockyou.scanner.ScannerFactory { *; }
--keep class com.flockyou.scanner.ScannerFactory$* { *; }
 -keep class com.flockyou.scanner.ScannerModeHelper { *; }
 
-# Standard API scanners
--keep class com.flockyou.scanner.standard.** { *; }
 
 # System-level scanners (privileged)
 -keep class com.flockyou.scanner.system.** { *; }
@@ -290,8 +278,6 @@
 # Detection Handler inner classes and callbacks
 -keep class com.flockyou.detection.handler.*$* { *; }
 -keep class com.flockyou.detection.framework.*$* { *; }
--keep class com.flockyou.detection.config.DetectionConfig { *; }
--keep class com.flockyou.detection.config.DetectionConfig$* { *; }
 
 # Detection enums
 -keepclassmembers enum com.flockyou.detection.** {
@@ -312,14 +298,11 @@
 # AI Correlation Analysis subpackage
 -keep class com.flockyou.ai.correlation.** { *; }
 -keepclassmembers class com.flockyou.ai.correlation.** { *; }
--keep class com.flockyou.ai.correlation.CorrelatedThreatAnalysis$* { *; }
 -keep class com.flockyou.ai.correlation.CrossDomainAnalyzer$* { *; }
 
 # AI sealed classes and their subclasses
 -keep class com.flockyou.ai.ProgressiveAnalysisResult { *; }
 -keep class com.flockyou.ai.ProgressiveAnalysisResult$* { *; }
--keep class com.flockyou.ai.AiAnalysisResult { *; }
--keep class com.flockyou.ai.AiAnalysisResult$* { *; }
 -keep class com.flockyou.ai.LlmEngineManager$* { *; }
 -keep class com.flockyou.ai.MediaPipeLlmClient$* { *; }
 -keep class com.flockyou.ai.GeminiNanoClient$* { *; }
@@ -382,11 +365,6 @@
 # CONFIG CLASSES
 # ============================================================
 -keep class com.flockyou.config.** { *; }
-
-# ============================================================
-# DOMAIN/USE CASES
-# ============================================================
--keep class com.flockyou.domain.** { *; }
 
 # ============================================================
 # UTILITY CLASSES

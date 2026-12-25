@@ -5,7 +5,7 @@ import com.flockyou.data.model.DetectionProtocol
 import com.flockyou.data.model.DeviceType
 import com.flockyou.data.model.ThreatLevel
 import com.flockyou.data.repository.DetectionUpsertPolicy
-import com.flockyou.detection.DetectionDeduplicator
+import com.flockyou.data.repository.DetectionDeduplicator
 import com.flockyou.detection.ImpactFactors
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -260,12 +260,12 @@ class TpmsEngineTest {
     @Test
     fun `rows of different sensors are never merged by the repository fallback keys`() {
         val dedup = DetectionDeduplicator()
-        // Same first hex digits: the composite key must still differ
+        // Same first hex digits: the row keys must still differ
         val a = followingEvent("F0000001").let { TpmsDetectionFactory.following(it.record, it.assessment, null, null) }
         val b = followingEvent("F0000002").let { TpmsDetectionFactory.following(it.record, it.assessment, null, null) }
         val passing = TpmsDetectionFactory.passing(followingEvent("F0000001").record)
         val learned = TpmsDetectionFactory.learned("F0000001", t0)
-        val keys = listOf(a, b, passing, learned).map { dedup.generateDedupeKey(it).compositeKey }
+        val keys = listOf(a, b, passing, learned).map { it.macAddress }
         assertEquals(4, keys.toSet().size)
         assertNull(dedup.findMatch(b, listOf(a, passing, learned)))
         assertNull(dedup.findMatch(passing, listOf(a, b, learned)))

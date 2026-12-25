@@ -235,9 +235,6 @@ class ScanningService : Service() {
     lateinit var aiSettingsRepository: com.flockyou.data.AiSettingsRepository
 
     @Inject
-    lateinit var deduplicator: com.flockyou.detection.DetectionDeduplicator
-
-    @Inject
     lateinit var crossDomainAnalyzer: com.flockyou.ai.correlation.CrossDomainAnalyzer
 
     @Inject
@@ -402,9 +399,6 @@ class ScanningService : Service() {
 
     // Health check job for monitoring detector health
     internal var healthCheckJob: Job? = null
-
-    // Throttle cleanup job for periodic deduplicator cache cleanup
-    internal var throttleCleanupJob: Job? = null
 
     // Cross-domain correlation analysis job
     internal var correlationAnalysisJob: Job? = null
@@ -1021,9 +1015,6 @@ class ScanningService : Service() {
         // subsystem registered as running)
         startHealthCheckJob()
 
-        // Start periodic throttle cache cleanup for deduplicator
-        startThrottleCleanup()
-
         // Start periodic IPC refresh to keep UI updated
         startIpcRefreshJob()
 
@@ -1086,9 +1077,6 @@ class ScanningService : Service() {
 
         // Stop health check job
         stopHealthCheckJob()
-
-        // Stop throttle cleanup job
-        stopThrottleCleanup()
 
         // Stop IPC refresh job
         stopIpcRefreshJob()
