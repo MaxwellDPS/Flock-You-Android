@@ -339,6 +339,8 @@ internal class WifiScanController(
             // a failure and not a pause: nothing is counted and no status is written.
             requestPending.set(false)
             pendingIsPrivileged = false
+            // Networks arrive again, so an earlier scan failure is over (as in onScanSucceeded)
+            resolveLoggedFailures()
             return IDLE_POLL_MS
         }
 
@@ -469,6 +471,12 @@ internal class WifiScanController(
             }
             WifiIdleScanPolicy.FailureKind.REAL -> {}
         }
+        if (WifiMonitorGate.handover.explainsScanFailure()) {
+            // Monitor mode is taking the chip or giving it back (MonitorRadioHandover): not an
+            // error and no backoff. The next scan follows at the normal interval.
+            Log.w(TAG, "WiFi scan lost to a monitor-mode change ($source)")
+            return
+        }
         pacer.recordFailure()
 
         val state = throttleEnabled
@@ -583,10 +591,7 @@ internal class WifiScanController(
         // refused while it was busy) stayed in the error log, and on Home as "1 issue", until
         // the user cleared it. A scanner that keeps failing never gets here and keeps its
         // entry. Re-arm the log limiter so a new failure streak is reported at once.
-        if (lastFailureLogTime != 0L) {
-            lastFailureLogTime = 0L
-            service.resolveErrors("WiFi", SCAN_FAILURE_CODES)
-        }
+        resolveLoggedFailures()
 
         ScanningServiceState.wifiStatus.value = SubsystemStatus.Active
         service.serviceScope.launch { onResultsAvailable() }
@@ -596,6 +601,12 @@ internal class WifiScanController(
         }
         service.broadcastScanStats()
         service.detectorCallbackImpl.onScanSuccess(DetectorHealthStatus.DETECTOR_WIFI)
+    }
+
+    private fun resolveLoggedFailures() {
+        if (lastFailureLogTime == 0L) return
+        lastFailureLogTime = 0L
+        service.resolveErrors("WiFi", SCAN_FAILURE_CODES)
     }
 
     private fun publishThrottleState(state: Boolean?, intervalMs: Long) {
