@@ -35,7 +35,6 @@ data class ActiveProbeSettings(
     // Safety limits
     val maxLfDurationMs: Int = 5000,        // Max TPMS wake duration
     val maxIrStrobeDurationMs: Int = 5000,  // Max Opticom strobe duration (firmware limit 5000)
-    val maxReplayCount: Int = 10,           // Max sub-GHz replay iterations
 
     // Audit logging
     val logActiveProbeUsage: Boolean = true,
@@ -130,7 +129,6 @@ class ActiveProbeSettingsRepository @Inject constructor(
         val DIGITAL_ENABLED = booleanPreferencesKey("digital_probes_enabled")
         val MAX_LF_DURATION_MS = intPreferencesKey("max_lf_duration_ms")
         val MAX_IR_STROBE_DURATION_MS = intPreferencesKey("max_ir_strobe_duration_ms")
-        val MAX_REPLAY_COUNT = intPreferencesKey("max_replay_count")
         val LOG_ACTIVE_PROBE_USAGE = booleanPreferencesKey("log_active_probe_usage")
         val AUTHORIZATION_NOTE = stringPreferencesKey("authorization_note")
         val AUTHORIZATION_TIMESTAMP = longPreferencesKey("authorization_timestamp")
@@ -156,7 +154,6 @@ class ActiveProbeSettingsRepository @Inject constructor(
             maxLfDurationMs = preferences[PreferencesKeys.MAX_LF_DURATION_MS] ?: 5000,
             // Values up to 10000 were stored by older builds; the firmware rejects more than 5000
             maxIrStrobeDurationMs = (preferences[PreferencesKeys.MAX_IR_STROBE_DURATION_MS] ?: 5000).coerceIn(100, 5000),
-            maxReplayCount = (preferences[PreferencesKeys.MAX_REPLAY_COUNT] ?: 10).coerceIn(1, 10),
             logActiveProbeUsage = preferences[PreferencesKeys.LOG_ACTIVE_PROBE_USAGE] ?: true,
             authorizationNote = preferences[PreferencesKeys.AUTHORIZATION_NOTE] ?: "",
             authorizationTimestamp = preferences[PreferencesKeys.AUTHORIZATION_TIMESTAMP] ?: 0,
@@ -384,8 +381,7 @@ class ActiveProbeSettingsRepository @Inject constructor(
      */
     suspend fun setSafetyLimits(
         maxLfDurationMs: Int? = null,
-        maxIrStrobeDurationMs: Int? = null,
-        maxReplayCount: Int? = null
+        maxIrStrobeDurationMs: Int? = null
     ) {
         context.activeProbeDataStore.edit { preferences ->
             maxLfDurationMs?.let {
@@ -393,9 +389,6 @@ class ActiveProbeSettingsRepository @Inject constructor(
             }
             maxIrStrobeDurationMs?.let {
                 preferences[PreferencesKeys.MAX_IR_STROBE_DURATION_MS] = it.coerceIn(100, 5000)
-            }
-            maxReplayCount?.let {
-                preferences[PreferencesKeys.MAX_REPLAY_COUNT] = it.coerceIn(1, 10)
             }
         }
     }

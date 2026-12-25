@@ -120,7 +120,16 @@ class SettingsViewModel @Inject constructor(
     val isScanning: StateFlow<Boolean> = serviceConnection.isScanning
     val scanStats: StateFlow<ScanStatistics> = serviceConnection.scanStats
     val liveScanConfig: StateFlow<com.flockyou.service.ScanConfig?> = serviceConnection.liveScanConfig
-    val learningModeEnabled: StateFlow<Boolean?> = serviceConnection.learningModeEnabled
+
+    /**
+     * Remove one learned signature. The scanning service owns the list, so it is asked to, and the
+     * saved list is read back: true only once the signature is gone from it.
+     */
+    suspend fun removeLearnedSignature(signatureId: String): Boolean {
+        if (!serviceConnection.removeLearnedSignature(signatureId)) return false
+        val store = com.flockyou.detection.handler.LearnedSignatureStore(application)
+        return awaitSignatures({ store.load() }) { saved -> saved.none { it.id == signatureId } }
+    }
 
     init {
         // Orbot status, refreshed every 5 s like MainViewModel did. Polls only while a screen
@@ -358,6 +367,10 @@ class SettingsViewModel @Inject constructor(
 
     fun setBroadcastOnRf(enabled: Boolean) {
         viewModelScope.launch { broadcastSettingsRepository.setBroadcastOnRf(enabled) }
+    }
+
+    fun setBroadcastOnGnss(enabled: Boolean) {
+        viewModelScope.launch { broadcastSettingsRepository.setBroadcastOnGnss(enabled) }
     }
 
     fun setBroadcastOnUltrasonic(enabled: Boolean) {

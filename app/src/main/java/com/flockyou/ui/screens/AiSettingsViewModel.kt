@@ -28,8 +28,6 @@ import com.flockyou.data.AiModelStatus
 import com.flockyou.data.AiSettings
 import com.flockyou.data.ModelFormat
 import com.flockyou.data.AiSettingsRepository
-import com.flockyou.data.AnalysisFeedback
-import com.flockyou.data.FeedbackType
 import com.flockyou.data.model.Detection
 import com.flockyou.data.model.DetectionMethod
 import com.flockyou.data.model.DetectionProtocol
@@ -224,18 +222,6 @@ class AiSettingsViewModel @Inject constructor(
         }
     }
 
-    fun setGenerateThreatAssessments(enabled: Boolean) {
-        viewModelScope.launch {
-            aiSettingsRepository.setGenerateThreatAssessments(enabled)
-        }
-    }
-
-    fun setIdentifyUnknownDevices(enabled: Boolean) {
-        viewModelScope.launch {
-            aiSettingsRepository.setIdentifyUnknownDevices(enabled)
-        }
-    }
-
     fun setAutoAnalyzeLevel(level: com.flockyou.data.AutoAnalyzeLevel) {
         viewModelScope.launch {
             aiSettingsRepository.setAutoAnalyzeLevel(level)
@@ -245,16 +231,6 @@ class AiSettingsViewModel @Inject constructor(
     fun setUseGpuAcceleration(enabled: Boolean) {
         viewModelScope.launch {
             aiSettingsRepository.setUseGpuAcceleration(enabled)
-            // Reinitialize model to apply new acceleration settings
-            if (aiSettings.value.enabled) {
-                detectionAnalyzer.initializeModel()
-            }
-        }
-    }
-
-    fun setUseNpuAcceleration(enabled: Boolean) {
-        viewModelScope.launch {
-            aiSettingsRepository.setUseNpuAcceleration(enabled)
             // Reinitialize model to apply new acceleration settings
             if (aiSettings.value.enabled) {
                 detectionAnalyzer.initializeModel()
@@ -278,12 +254,6 @@ class AiSettingsViewModel @Inject constructor(
     fun setContextualAnalysis(enabled: Boolean) {
         viewModelScope.launch {
             aiSettingsRepository.setContextualAnalysis(enabled)
-        }
-    }
-
-    fun setBatchAnalysis(enabled: Boolean) {
-        viewModelScope.launch {
-            aiSettingsRepository.setBatchAnalysis(enabled)
         }
     }
 
@@ -521,23 +491,6 @@ class AiSettingsViewModel @Inject constructor(
                     ).show()
                 }
             }
-        }
-    }
-
-    fun submitFeedback(detectionId: String, feedbackType: FeedbackType, wasHelpful: Boolean) {
-        viewModelScope.launch {
-            val feedback = AnalysisFeedback(
-                detectionId = detectionId,
-                analysisTimestamp = System.currentTimeMillis(),
-                wasHelpful = wasHelpful,
-                feedbackType = feedbackType
-            )
-            detectionAnalyzer.recordFeedback(feedback)
-            Toast.makeText(
-                application,
-                "Feedback recorded - thank you!",
-                Toast.LENGTH_SHORT
-            ).show()
         }
     }
 

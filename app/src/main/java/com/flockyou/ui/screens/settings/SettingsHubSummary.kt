@@ -35,6 +35,7 @@ data class SettingsHubInputs(
     val appLockEnabled: Boolean = false,
     val lockMethod: LockMethod = LockMethod.NONE,
     val nukeEnabled: Boolean = false,
+    /** Triggers that would fire while armed ([com.flockyou.ui.screens.NukeArmingPolicy.enabledTriggerLabels]). */
     val nukeTriggersOn: Int = 0,
     val duressPinSet: Boolean = false,
     val retention: RetentionPeriod = RetentionPeriod.THREE_DAYS,
@@ -165,7 +166,7 @@ fun buildSettingsHubState(
             "privacy", "Privacy and security",
             listOfNotNull(
                 row(SettingsHubRows.APP_LOCK, "App lock", appLockSummary(inputs), Route.Security),
-                row(SettingsHubRows.EMERGENCY_WIPE, "Emergency wipe", "Duress PIN, dead-man switch",
+                row(SettingsHubRows.EMERGENCY_WIPE, "Emergency wipe", emergencyWipeSummary(inputs),
                     Route.NukeSettings, flag = if (inputs.nukeEnabled) SETTINGS_HUB_ARMED_FLAG else null),
                 row(SettingsHubRows.DATA_RETENTION, "Data and retention", dataRetentionSummary(inputs), Route.Privacy),
                 row(SettingsHubRows.DEVICE_INTEGRITY, "Device integrity",
@@ -253,6 +254,17 @@ internal fun alertCustomizationSummary(n: NotificationSettings): String {
     val customised = n.deviceTypeAlertModes.size
     return if (customised == 0) "Same alerts for every device type"
     else "$customised device type${plural(customised)} customised"
+}
+
+/** Emergency wipe row: whether it is armed is also the row's flag, so an armed row says what is ready to fire. */
+internal fun emergencyWipeSummary(inputs: SettingsHubInputs): String {
+    val n = inputs.nukeTriggersOn
+    return when {
+        inputs.nukeEnabled && n == 0 -> "Armed, but no trigger can fire"
+        inputs.nukeEnabled -> "$n trigger${plural(n)} ready"
+        n == 0 -> "Not armed · duress PIN, dead-man switch"
+        else -> "Not armed · $n trigger${plural(n)} set up"
+    }
 }
 
 internal fun appLockSummary(inputs: SettingsHubInputs): String {

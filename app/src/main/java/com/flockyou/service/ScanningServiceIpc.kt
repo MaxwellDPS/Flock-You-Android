@@ -1,26 +1,9 @@
 package com.flockyou.service
 
-import android.content.ComponentName
-import android.content.Context
-import android.content.Intent
-import android.content.ServiceConnection
 import android.os.*
 import android.util.Log
 import com.google.gson.Gson
-import com.google.gson.reflect.TypeToken
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharedFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asSharedFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.launch
 
 /**
  * IPC constants for communication between main process and scanning service process.
@@ -43,7 +26,6 @@ object ScanningServiceIpc {
     const val MSG_CLEAR_SATELLITE_HISTORY = 9
     const val MSG_CLEAR_ERRORS = 10
     const val MSG_CLEAR_LEARNED_SIGNATURES = 11
-    const val MSG_REQUEST_THREADING_DATA = 12
 
     // Message types from service to client
     const val MSG_STATE_UPDATE = 100
@@ -140,11 +122,7 @@ object ScanningServiceIpc {
     const val KEY_SCAN_STATS_JSON = "scan_stats_json"
     /** The service's live ScanConfig (ScanningServiceState.currentSettings), sent with MSG_SCAN_STATS. */
     const val KEY_SCAN_CONFIG_JSON = "scan_config_json"
-    /** ScanningServiceState.learningModeEnabled, sent with MSG_SCAN_STATS. */
-    const val KEY_LEARNING_MODE_ENABLED = "learning_mode_enabled"
     const val KEY_THREADING_SYSTEM_STATE_JSON = "threading_system_state_json"
-    const val KEY_THREADING_SCANNER_STATES_JSON = "threading_scanner_states_json"
-    const val KEY_THREADING_ALERTS_JSON = "threading_alerts_json"
     const val KEY_ACTIVE_DETECTIONS_JSON = "active_detections_json"
     const val KEY_BOOST_MODE_ACTIVE = "boost_mode_active"
 
@@ -160,6 +138,8 @@ object ScanningServiceIpc {
     const val MSG_DELETE_EPHEMERAL_DETECTION = 19
     // Client -> service: learn the signature of a stored detection (KEY_DETECTION_ID)
     const val MSG_LEARN_DEVICE_SIGNATURE = 20
+    // Client -> service: forget one learned signature (KEY_SIGNATURE_ID)
+    const val MSG_REMOVE_LEARNED_SIGNATURE = 22
     // Client -> service: add a detection made in the UI process (Flipper Zero, TPMS) to the
     // service's in-memory list, the one the app shows in ephemeral mode (KEY_DETECTION_JSON).
     // Ignored unless the service is storing in memory.
@@ -226,6 +206,7 @@ object ScanningServiceIpc {
     const val KEY_SEEN_DEVICE_TIMEOUT = "seen_device_timeout"    // minutes
 
     const val KEY_DETECTION_ID = "detection_id"
+    const val KEY_SIGNATURE_ID = "signature_id"
     const val KEY_CORRELATED_THREATS_JSON = "correlated_threats_json"
     const val KEY_ENRICHED_DATA_JSON = "enriched_data_json"
     const val KEY_ENRICHED_DATA_CLASS = "enriched_data_class"
@@ -388,17 +369,9 @@ object ScanningServiceIpc {
                         val json = msg.data?.getString(KEY_SCAN_STATS_JSON)
                         connection.updateScanStats(json)
                         connection.updateLiveScanConfig(msg.data?.getString(KEY_SCAN_CONFIG_JSON))
-                        msg.data?.takeIf { it.containsKey(KEY_LEARNING_MODE_ENABLED) }?.let {
-                            connection.updateLearningModeEnabled(it.getBoolean(KEY_LEARNING_MODE_ENABLED))
-                        }
                     }
                     MSG_THREADING_DATA -> {
-                        val bundle = msg.data
-                        connection.updateThreadingData(
-                            systemStateJson = bundle?.getString(KEY_THREADING_SYSTEM_STATE_JSON),
-                            scannerStatesJson = bundle?.getString(KEY_THREADING_SCANNER_STATES_JSON),
-                            alertsJson = bundle?.getString(KEY_THREADING_ALERTS_JSON)
-                        )
+                        connection.updateThreadingData(msg.data?.getString(KEY_THREADING_SYSTEM_STATE_JSON))
                     }
                     MSG_ACTIVE_DETECTIONS -> {
                         val json = msg.data?.getString(KEY_ACTIVE_DETECTIONS_JSON)

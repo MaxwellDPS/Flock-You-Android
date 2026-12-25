@@ -6,7 +6,6 @@ import android.util.Log
 import com.flockyou.data.AiAnalysisResult
 import com.flockyou.data.AiModel
 import com.flockyou.data.InferenceConfig
-import com.flockyou.data.ModelFormat
 import com.flockyou.data.model.Detection
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
@@ -244,8 +243,7 @@ class MediaPipeLlmClient @Inject constructor(
     suspend fun initialize(modelFile: File, config: InferenceConfig = InferenceConfig(
         maxTokens = MAX_TOKENS,
         temperature = 0.7f,
-        useGpuAcceleration = true,
-        useNpuAcceleration = false
+        useGpuAcceleration = true
     )): Boolean = initMutex.withLock {
         // Check for a crash in a previous run - once per process, not on every re-init
         if (crashCheckDone.compareAndSet(false, true)) {
@@ -569,8 +567,7 @@ class MediaPipeLlmClient @Inject constructor(
             val recreateConfig = config ?: InferenceConfig(
                 maxTokens = MAX_TOKENS,
                 temperature = 0.7f,
-                useGpuAcceleration = false,
-                useNpuAcceleration = false
+                useGpuAcceleration = false
             )
             val newInference = LocalLlmRuntimes.open(context, File(modelPath), safeBackend, recreateConfig)
             // Only update state after successful creation to avoid race conditions

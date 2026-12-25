@@ -839,7 +839,7 @@ class FlipperSettingsScreenTest {
     }
 
     @Test
-    fun statusDisplay_fapInstallButtonDisabledWhenDisconnected() = runTest {
+    fun statusDisplay_fapInstallHelpShownWithoutFlipper() = runTest {
         setScreenContent {
             FlipperSettingsScreen(
                 onNavigateBack = {},
@@ -849,10 +849,9 @@ class FlipperSettingsScreenTest {
 
         composeTestRule.waitForIdle()
 
-        // Install button should be disabled when not connected
-        composeTestRule.onNodeWithText("Install to Flipper").assertIsNotEnabled()
-        composeTestRule.onNodeWithText("Connect your Flipper Zero to install the app")
-            .assertIsDisplayed()
+        // The steps need no connection, and there is no install over the link
+        composeTestRule.onNodeWithText("apps/Tools", substring = true).assertExists()
+        composeTestRule.onNodeWithText("Install to Flipper").assertDoesNotExist()
     }
 
     @Test

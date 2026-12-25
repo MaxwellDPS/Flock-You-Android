@@ -303,7 +303,7 @@ data class UltrasonicUiState(
  * Everything the Bluetooth sensor screen reads. Throttled to 1 Hz.
  *
  * @param bleDetections24h BLUETOOTH_LE detections last seen in the last 24 h, newest first,
- *   at most [BLE_DETECTIONS_24H_CAP]. Not filtered by FP or any list filter.
+ *   every tracker and at most [BLE_DETECTIONS_24H_CAP] others. Not filtered by FP or any list filter.
  * @param trackerCount24h tracker detections among all of the last 24 h (before the cap).
  * @param history24h 24 buckets of those detections, severity = worst threat level in the hour.
  */
@@ -318,20 +318,18 @@ data class BluetoothSensorUiState(
     val history24h: List<SensorHourBucket> = emptyList()
 )
 
-/** Cap of [BluetoothSensorUiState.bleDetections24h]. */
+/** Cap of the rows that are not trackers in [BluetoothSensorUiState.bleDetections24h]. */
 const val BLE_DETECTIONS_24H_CAP = 200
 
 /**
- * Detector health, threading and every subsystem status, for the advanced Technical details of
+ * Detector health, process figures and every subsystem status, for the advanced Technical details of
  * the sensor screens. Throttled to 1 Hz; collect it only inside those sections.
  */
 @Immutable
 data class SensorHealthUiState(
     val isScanning: Boolean = false,
     val detectorHealth: Map<String, DetectorHealthStatus> = emptyMap(),
-    val threadingScannerStates: Map<String, ScannerThreadingMonitor.ScannerThreadState> = emptyMap(),
     val threadingSystemState: ScannerThreadingMonitor.SystemThreadingState? = null,
-    val threadingAlerts: List<ScannerThreadingMonitor.ThreadingAlert> = emptyList(),
     val scanStats: ScanStatistics = ScanStatistics(),
     val recentErrors: List<ScanError> = emptyList(),
     val bleStatus: SubsystemStatus = SubsystemStatus.Idle,
@@ -378,8 +376,6 @@ data class ServiceHealthUiState(
     val detectorHealth: Map<String, DetectorHealthStatus> = emptyMap(),
     val scanStats: ScanStatistics = ScanStatistics(),
     val threadingSystemState: ScannerThreadingMonitor.SystemThreadingState? = null,
-    val threadingScannerStates: Map<String, ScannerThreadingMonitor.ScannerThreadState> = emptyMap(),
-    val threadingAlerts: List<ScannerThreadingMonitor.ThreadingAlert> = emptyList(),
     val seenBleCount: Int = 0,
     val seenWifiCount: Int = 0,
     val seenCellTowerCount: Int = 0,

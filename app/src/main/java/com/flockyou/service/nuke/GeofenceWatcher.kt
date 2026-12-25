@@ -150,44 +150,4 @@ class GeofenceWatcher @Inject constructor(
             Manifest.permission.ACCESS_FINE_LOCATION
         ) == PackageManager.PERMISSION_GRANTED
     }
-
-    /**
-     * Cancel any pending geofence-triggered nuke.
-     * Call this when the user moves out of a danger zone.
-     */
-    fun cancelPendingNuke() {
-        NukeWorker.cancelNuke(context, NukeWorker.WORK_NAME_GEOFENCE)
-        Log.d(TAG, "Cancelled pending geofence nuke")
-    }
-
-    /**
-     * Check if a nuke is currently pending from a geofence trigger.
-     */
-    suspend fun isNukePending(): Boolean {
-        return NukeWorker.isNukePending(context, NukeWorker.WORK_NAME_GEOFENCE)
-    }
-
-    /**
-     * Calculate distance to the nearest danger zone.
-     * Useful for displaying warnings to the user.
-     *
-     * @param location Current location
-     * @return Pair of (DangerZone, distance in meters) or null if no zones configured
-     */
-    suspend fun getNearestDangerZone(location: Location): Pair<DangerZone, Float>? {
-        val settings = nukeSettingsRepository.settings.first()
-        val dangerZones = settings.getDangerZones().filter { it.enabled }
-
-        if (dangerZones.isEmpty()) {
-            return null
-        }
-
-        return dangerZones.map { zone ->
-            val zoneLocation = Location("").apply {
-                latitude = zone.latitude
-                longitude = zone.longitude
-            }
-            Pair(zone, location.distanceTo(zoneLocation))
-        }.minByOrNull { it.second }
-    }
 }

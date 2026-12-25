@@ -325,10 +325,12 @@ Requires external ESP32 module connected via UART.
 - Client count estimation
 
 **Advanced Features:**
-- Probe request monitoring
 - Deauthentication frame detection
 - Channel hopping
 - Configurable dwell time
+
+The Status screen shows `Ext:OLD FW` when the board's firmware is older than Flock Bridge
+expects (`EXT_RADIO_PROTOCOL_VERSION_EXPECTED`): flash the current ESP32 firmware.
 
 ### IR Scanner
 
@@ -690,7 +692,7 @@ What differs from the classic ESP32:
 
 - Network scans cover both bands and take about 10 s. Scans run in the
   background, so pings and commands are answered while one is in progress.
-- The probe/deauth monitor hops 2.4 GHz channels 1-13 and the 5 GHz channels
+- The deauth monitor (it can also report probe requests, which Flock Bridge does not ask for) hops 2.4 GHz channels 1-13 and the 5 GHz channels
   36, 40, 44, 48, 149, 153, 157, 161 and 165. It can be parked on any one 5 GHz
   channel (36-64 and 100-144 in steps of 4, 149-177) with a fixed monitor
   channel. While the monitor is on, the C5 pauses at least 8 s between network

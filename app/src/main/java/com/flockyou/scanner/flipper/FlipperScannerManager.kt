@@ -40,9 +40,8 @@ class FlipperScannerManager @Inject constructor(
         // How long to let an in-progress reconnect (incl. FAP launch) settle
         private const val RECONNECT_SETTLE_TIMEOUT_MS = 45_000L
 
-        // How long after a manual scan request its results are still accepted for a scan
-        // type that is switched off (the Flipper answers within a few seconds)
-        private const val MANUAL_SCAN_RESULT_WINDOW_MS = 60_000L
+        // Keeps the link known-alive on both sides
+        private const val HEARTBEAT_INTERVAL_MS = 5_000L
 
         private const val PROBE_DECODED_FRAME_CAPACITY = 32
         private const val RUN_DECODED_FRAME_CACHE_SIZE = PROBE_DECODED_FRAME_CAPACITY * 2
@@ -169,9 +168,6 @@ class FlipperScannerManager @Inject constructor(
     @Volatile private var currentSettings = FlipperSettings()
     @Volatile private var settingsLoaded = false
 
-    // A manual scan stores its results even when that scan type is switched off in the
-    // settings; this is until when (per type, wall-clock ms).
-    private val manualScanResultsUntil = java.util.concurrent.ConcurrentHashMap<FlipperScanType, Long>()
     private var surveillancePatterns = emptyList<SurveillancePattern>()
 
     // Auto-reconnect job
@@ -186,40 +182,13 @@ class FlipperScannerManager @Inject constructor(
     private val noLatitude: Double? = null
     private val noLongitude: Double? = null
 
-    // Scan jobs
-    private var wifiScanJob: Job? = null
-    private var subGhzScanJob: Job? = null
-    private var bleScanJob: Job? = null
     private var heartbeatJob: Job? = null
-    private var nfcScanJob: Job? = null
-    private var irScanJob: Job? = null
 
-    // Pause state
+    // Paused: the link stays up and the Flipper keeps scanning, but nothing it reports is kept
     private val _isPaused = MutableStateFlow(false)
 
-    // Last scan times
-    private val _lastWifiScanTime = MutableStateFlow<Long?>(null)
-    private val _lastSubGhzScanTime = MutableStateFlow<Long?>(null)
-    private val _lastBleScanTime = MutableStateFlow<Long?>(null)
-    private val _lastNfcScanTime = MutableStateFlow<Long?>(null)
-    private val _lastIrScanTime = MutableStateFlow<Long?>(null)
-
-    // Currently scanning flags
-    private val _isWifiScanning = MutableStateFlow(false)
-    private val _isSubGhzScanning = MutableStateFlow(false)
-    private val _isBleScanning = MutableStateFlow(false)
-    private val _isNfcScanning = MutableStateFlow(false)
-    private val _isIrScanning = MutableStateFlow(false)
-
-    // Cooldown timestamps
-    private val _wifiScanCooldownUntil = MutableStateFlow(0L)
-    private val _subGhzScanCooldownUntil = MutableStateFlow(0L)
-    private val _bleScanCooldownUntil = MutableStateFlow(0L)
-    private val _nfcScanCooldownUntil = MutableStateFlow(0L)
-    private val _irScanCooldownUntil = MutableStateFlow(0L)
-
-    // Cooldown duration in milliseconds (3 seconds)
-    private val SCAN_COOLDOWN_MS = 3000L
+    // When results of each type last arrived (Sub-GHz: the last scan status, sent at every hop)
+    private val lastResultTimes = java.util.concurrent.ConcurrentHashMap<FlipperScanType, Long>()
 
     init {
         // Tracker sightings of the Flipper path follow the trackers toggle (FlipperDetectionAdapter
@@ -252,9 +221,7 @@ class FlipperScannerManager @Inject constructor(
                 settingsLoaded = true
                 // Plugging a Flipper in only connects when the settings say so
                 flipperClient?.setUsbAutoConnectOnAttach(settings.allowsUsbAutoConnect())
-                if (_isRunning.value) {
-                    restartScanLoops()
-                }
+                updateScanSchedulerStatus()
             }
         }
 
@@ -312,14 +279,9 @@ class FlipperScannerManager @Inject constructor(
                         // The live scanner status belongs to the link that just ended
                         _subGhzScanStatus.update { null }
 
-                        // Start auto-reconnect if enabled and we have a previous connection
+                        // Reconnect if there was a previous connection
                         if (lastConnectedAddress != null || lastConnectionType == FlipperClient.ConnectionType.USB) {
-                            scope.launch {
-                                val autoReconnectEnabled = settingsRepository.autoReconnectEnabled.first()
-                                if (autoReconnectEnabled) {
-                                    startAutoReconnect()
-                                }
-                            }
+                            startAutoReconnect()
                         }
                     }
                     FlipperConnectionState.ERROR -> {
@@ -547,32 +509,6 @@ class FlipperScannerManager @Inject constructor(
     }
 
     /**
-     * Upload a file to the connected Flipper Zero.
-     *
-     * NOT SUPPORTED: the Flock Bridge FAP does not implement the storage-write
-     * message types (0x30-0x33). Sending them made the Flipper reject each frame and
-     * byte-resync through the raw file contents, which could be misparsed as other
-     * commands (including active-probe TX), while this method reported success.
-     * Until the FAP implements storage writes with per-chunk ACKs, fail fast and
-     * send nothing.
-     *
-     * @return always false
-     */
-    @Suppress("UNUSED_PARAMETER")
-    suspend fun uploadFile(
-        localFile: java.io.File,
-        remotePath: String,
-        onProgress: (Float) -> Unit = {}
-    ): Boolean {
-        Log.e(TAG, "File upload to Flipper is not supported by the Flock Bridge FAP: $remotePath")
-        _lastError.update {
-            "Upload over the Flock Bridge link is not supported. " +
-                "Install the FAP with qFlipper or copy it to the SD card."
-        }
-        return false
-    }
-
-    /**
      * Check if connected
      */
     fun isConnected(): Boolean = flipperClient?.isConnected() ?: false
@@ -599,7 +535,8 @@ class FlipperScannerManager @Inject constructor(
         _detectionCount.update { 0 }
         _wipsAlertCount.update { 0 }
 
-        startScanLoops()
+        startHeartbeat()
+        updateScanSchedulerStatus()
         tpmsMonitor.setScanning(true)
         Log.i(TAG, "Flipper scanning started")
     }
@@ -611,10 +548,11 @@ class FlipperScannerManager @Inject constructor(
         if (!_isRunning.value) return
 
         _isRunning.update { false }
-        // A stop ends any pause: otherwise the next start would run no scan loops
-        // (they all exit while _isPaused is set) and resume would refuse to run.
+        // A stop ends any pause: otherwise the next start would drop every result.
         _isPaused.value = false
-        cancelScanLoops()
+        heartbeatJob?.cancel()
+        heartbeatJob = null
+        updateScanSchedulerStatus()
         tpmsMonitor.setScanning(false)
         Log.i(TAG, "Flipper scanning stopped")
     }
@@ -633,107 +571,18 @@ class FlipperScannerManager @Inject constructor(
         flipperClient?.requestStatus()
     }
 
-    private fun startScanLoops() {
-        // WiFi scan loop
-        if (currentSettings.enableWifiScanning) {
-            wifiScanJob = scope.launch {
-                while (_isRunning.value && !_isPaused.value) {
-                    _isWifiScanning.value = true
-                    updateScanSchedulerStatus()
-                    flipperClient?.requestWifiScan()
-                    _lastWifiScanTime.value = System.currentTimeMillis()
-                    delay(500) // Brief scanning animation
-                    _isWifiScanning.value = false
-                    updateScanSchedulerStatus()
-                    delay(((currentSettings.wifiScanIntervalSeconds * 1000L) - 500).coerceAtLeast(500L))
-                }
-            }
-        }
-
-        // No Sub-GHz loop: the firmware hops over its frequency list continuously while its
-        // Sub-GHz scanner is on and does nothing with a scan request, so a periodic request
-        // only made the screen claim scans that did not happen. The last-activity time comes
-        // from the scan status the Flipper sends at each hop (handleFlipperMessage).
-
-        // BLE scan loop
-        if (currentSettings.enableBleScanning) {
-            bleScanJob = scope.launch {
-                while (_isRunning.value && !_isPaused.value) {
-                    _isBleScanning.value = true
-                    updateScanSchedulerStatus()
-                    flipperClient?.requestBleScan()
-                    _lastBleScanTime.value = System.currentTimeMillis()
-                    delay(500) // Brief scanning animation
-                    _isBleScanning.value = false
-                    updateScanSchedulerStatus()
-                    delay(((currentSettings.bleScanIntervalSeconds * 1000L) - 500).coerceAtLeast(500L))
-                }
-            }
-        }
-
-        // IR scan (one-shot if enabled, but can be retriggered). Not while paused: a settings
-        // change restarts the loops, and a one-shot must not fire during a pause.
-        if (currentSettings.enableIrScanning && !_isPaused.value) {
-            irScanJob = scope.launch {
-                _isIrScanning.value = true
-                updateScanSchedulerStatus()
-                flipperClient?.requestIrScan()
-                _lastIrScanTime.value = System.currentTimeMillis()
-                delay(500)
-                _isIrScanning.value = false
-                updateScanSchedulerStatus()
-            }
-        }
-
-        // NFC scan (one-shot if enabled, but can be retriggered); not while paused
-        if (currentSettings.enableNfcScanning && !_isPaused.value) {
-            nfcScanJob = scope.launch {
-                _isNfcScanning.value = true
-                updateScanSchedulerStatus()
-                flipperClient?.requestNfcScan()
-                _lastNfcScanTime.value = System.currentTimeMillis()
-                delay(500)
-                _isNfcScanning.value = false
-                updateScanSchedulerStatus()
-            }
-        }
-
-        // Heartbeat loop. Cancel any previous one first: pauseScanning() leaves the
-        // heartbeat running, so resume/restart must not stack a second sender.
+    /**
+     * The only periodic message. There are no scan loops: the firmware runs its scanners by itself
+     * and does nothing with a WiFi, Sub-GHz, BLE, IR or NFC scan request
+     * (flock_bridge/handlers/msg_handler.c answers each with a heartbeat).
+     */
+    private fun startHeartbeat() {
         heartbeatJob?.cancel()
         heartbeatJob = scope.launch {
             while (isActive && _isRunning.value) {
                 flipperClient?.sendHeartbeat()
-                delay((currentSettings.heartbeatIntervalSeconds * 1000L).coerceAtLeast(1000L))
+                delay(HEARTBEAT_INTERVAL_MS)
             }
-        }
-
-        // Update scheduler status after starting loops
-        updateScanSchedulerStatus()
-    }
-
-    private fun cancelScanLoops() {
-        wifiScanJob?.cancel()
-        subGhzScanJob?.cancel()
-        bleScanJob?.cancel()
-        heartbeatJob?.cancel()
-        nfcScanJob?.cancel()
-        irScanJob?.cancel()
-        wifiScanJob = null
-        subGhzScanJob = null
-        bleScanJob = null
-        heartbeatJob = null
-        nfcScanJob = null
-        irScanJob = null
-
-        // Update scheduler status after canceling loops
-        updateScanSchedulerStatus()
-    }
-
-    private fun restartScanLoops() {
-        cancelScanLoops()
-        if (_isRunning.value) {
-            startScanLoops()
         }
     }
 
@@ -745,6 +594,7 @@ class FlipperScannerManager @Inject constructor(
 
         when (message) {
             is FlipperMessage.WifiScanResult -> {
+                noteResults(FlipperScanType.WIFI, timestamp)
                 if (!acceptsResults(FlipperScanType.WIFI)) return
                 message.result.networks.forEach { network ->
                     val detection = detectionAdapter.wifiNetworkToDetection(
@@ -773,7 +623,7 @@ class FlipperScannerManager @Inject constructor(
                 // Update live Sub-GHz scan status (frequency, RSSI, hop count, etc.)
                 _subGhzScanStatus.update { message.status }
                 // Sent at every hop: the time the Flipper's continuous scan was last seen working
-                _lastSubGhzScanTime.value = timestamp
+                noteResults(FlipperScanType.SUB_GHZ, timestamp)
                 // Noise floor of the visit that just ended: jamming when it is raised on
                 // several frequencies for a sustained time (SubGhzFloorJamming.kt)
                 val floor = message.status.floor
@@ -793,6 +643,7 @@ class FlipperScannerManager @Inject constructor(
             }
 
             is FlipperMessage.BleScanResult -> {
+                noteResults(FlipperScanType.BLE, timestamp)
                 if (!acceptsResults(FlipperScanType.BLE)) return
                 message.result.devices.forEach { bleDevice ->
                     val detection = detectionAdapter.bleDeviceToDetection(
@@ -803,6 +654,7 @@ class FlipperScannerManager @Inject constructor(
             }
 
             is FlipperMessage.IrScanResult -> {
+                noteResults(FlipperScanType.IR, timestamp)
                 if (!acceptsResults(FlipperScanType.IR)) return
                 message.result.detections.forEach { irDetection ->
                     val detection = detectionAdapter.irDetectionToDetection(
@@ -813,6 +665,8 @@ class FlipperScannerManager @Inject constructor(
             }
 
             is FlipperMessage.NfcScanResult -> {
+                noteResults(FlipperScanType.NFC, timestamp)
+                if (!acceptsResults(FlipperScanType.NFC)) return
                 message.result.detections.forEach { nfcDetection ->
                     val detection = detectionAdapter.nfcDetectionToDetection(
                         nfcDetection, timestamp, noLatitude, noLongitude
@@ -927,28 +781,20 @@ class FlipperScannerManager @Inject constructor(
     }
 
     /**
-     * Whether results of [type] are stored: the scan type is switched on in the settings, or
-     * the user just asked for that scan by hand. The Flipper also reports on its own, so
-     * without this a scan type the user switched off kept producing detections.
+     * Whether results of [type] are stored now ([flipperScanResultsAccepted]). The Flipper reports
+     * on its own, so switches and the pause are applied to what arrives.
      */
     private fun acceptsResults(type: FlipperScanType): Boolean =
-        flipperScanResultsAccepted(
-            type, currentSettings, manualScanResultsUntil[type] ?: 0L, System.currentTimeMillis()
-        )
+        flipperScanResultsAccepted(type, currentSettings, paused = _isPaused.value)
+
+    /** Remember that the Flipper reported on [type], for the "last result" times of the screen. */
+    private fun noteResults(type: FlipperScanType, atMs: Long) {
+        lastResultTimes[type] = atMs
+        updateScanSchedulerStatus()
+    }
 
     private suspend fun handleWipsEvent(event: FlipperWipsEvent) {
-        if (!currentSettings.wipsEnabled) return
-
-        // Check if specific detection is enabled
-        val shouldProcess = when (event.type) {
-            FlipperWipsEventType.EVIL_TWIN_DETECTED -> currentSettings.wipsEvilTwinDetection
-            FlipperWipsEventType.DEAUTH_DETECTED -> currentSettings.wipsDeauthDetection
-            FlipperWipsEventType.KARMA_DETECTED -> currentSettings.wipsKarmaDetection
-            FlipperWipsEventType.ROGUE_AP -> currentSettings.wipsRogueApDetection
-            else -> true
-        }
-
-        if (!shouldProcess) return
+        if (!flipperWipsEventAccepted(event.type, currentSettings, paused = _isPaused.value)) return
 
         _wipsAlertCount.update { it + 1 }
 
@@ -988,71 +834,45 @@ class FlipperScannerManager @Inject constructor(
     private fun updateScanSchedulerStatus() {
         _scanSchedulerStatus.update {
             ScanSchedulerStatus(
-                wifiScanActive = wifiScanJob?.isActive == true && !_isPaused.value,
-                wifiScanIntervalSeconds = currentSettings.wifiScanIntervalSeconds,
-                // Continuous on the Flipper while its scanner is on and results are taken
+                wifiScanActive = _isRunning.value && currentSettings.enableWifiScanning && !_isPaused.value,
                 subGhzScanActive = _isRunning.value && currentSettings.enableSubGhzScanning && !_isPaused.value,
-                bleScanActive = bleScanJob?.isActive == true && !_isPaused.value,
-                bleScanIntervalSeconds = currentSettings.bleScanIntervalSeconds,
+                bleScanActive = _isRunning.value && currentSettings.enableBleScanning && !_isPaused.value,
                 heartbeatActive = heartbeatJob?.isActive == true,
-                heartbeatIntervalSeconds = currentSettings.heartbeatIntervalSeconds,
                 irScanEnabled = currentSettings.enableIrScanning,
                 nfcScanEnabled = currentSettings.enableNfcScanning,
                 wipsEnabled = currentSettings.wipsEnabled,
                 isPaused = _isPaused.value,
-                lastWifiScanTime = _lastWifiScanTime.value,
-                lastSubGhzScanTime = _lastSubGhzScanTime.value,
-                lastBleScanTime = _lastBleScanTime.value,
-                lastNfcScanTime = _lastNfcScanTime.value,
-                lastIrScanTime = _lastIrScanTime.value,
-                isWifiScanning = _isWifiScanning.value,
-                isSubGhzScanning = _isSubGhzScanning.value,
-                isBleScanning = _isBleScanning.value,
-                isNfcScanning = _isNfcScanning.value,
-                isIrScanning = _isIrScanning.value,
-                wifiScanCooldownUntil = _wifiScanCooldownUntil.value,
-                subGhzScanCooldownUntil = _subGhzScanCooldownUntil.value,
-                bleScanCooldownUntil = _bleScanCooldownUntil.value,
-                nfcScanCooldownUntil = _nfcScanCooldownUntil.value,
-                irScanCooldownUntil = _irScanCooldownUntil.value
+                lastWifiScanTime = lastResultTimes[FlipperScanType.WIFI],
+                lastSubGhzScanTime = lastResultTimes[FlipperScanType.SUB_GHZ],
+                lastBleScanTime = lastResultTimes[FlipperScanType.BLE],
+                lastNfcScanTime = lastResultTimes[FlipperScanType.NFC],
+                lastIrScanTime = lastResultTimes[FlipperScanType.IR]
             )
         }
     }
 
     /**
-     * Pause all scanning loops (keeps connection alive)
+     * Stop keeping results. The Flipper has no pause command: it goes on scanning by itself, and
+     * what it reports until [resumeScanning] is dropped here, WIPS alerts included. The link and
+     * its heartbeat stay up. Evidence of an active-probe run is not affected.
      */
     fun pauseScanning() {
         if (_isPaused.value || !_isRunning.value) return
 
-        Log.i(TAG, "Pausing Flipper scanning")
+        Log.i(TAG, "Pausing: Flipper results are ignored")
         _isPaused.value = true
-
-        // Cancel scan loops but keep heartbeat running
-        wifiScanJob?.cancel()
-        subGhzScanJob?.cancel()
-        bleScanJob?.cancel()
-        nfcScanJob?.cancel()
-        irScanJob?.cancel()
-        wifiScanJob = null
-        subGhzScanJob = null
-        bleScanJob = null
-        nfcScanJob = null
-        irScanJob = null
-
         updateScanSchedulerStatus()
     }
 
     /**
-     * Resume scanning after pause
+     * Keep results again after a pause
      */
     fun resumeScanning() {
         if (!_isPaused.value || !_isRunning.value) return
 
-        Log.i(TAG, "Resuming Flipper scanning")
+        Log.i(TAG, "Resuming: Flipper results are kept")
         _isPaused.value = false
-
-        startScanLoops()
+        updateScanSchedulerStatus()
     }
 
     /**
@@ -1066,136 +886,13 @@ class FlipperScannerManager @Inject constructor(
         }
     }
 
-    /**
-     * Trigger a manual scan for a specific scan type.
-     * Returns true if scan was triggered, false if on cooldown or not connected.
-     */
-    fun triggerManualScan(scanType: FlipperScanType): Boolean {
-        if (!isConnected()) {
-            Log.w(TAG, "Cannot trigger manual scan: not connected")
-            return false
-        }
-
-        val now = System.currentTimeMillis()
-
-        // Check cooldown
-        val cooldownUntil = when (scanType) {
-            FlipperScanType.WIFI -> _wifiScanCooldownUntil.value
-            FlipperScanType.SUB_GHZ -> _subGhzScanCooldownUntil.value
-            FlipperScanType.BLE -> _bleScanCooldownUntil.value
-            FlipperScanType.NFC -> _nfcScanCooldownUntil.value
-            FlipperScanType.IR -> _irScanCooldownUntil.value
-        }
-
-        if (now < cooldownUntil) {
-            Log.d(TAG, "Manual scan on cooldown for $scanType")
-            return false
-        }
-
-        manualScanResultsUntil[scanType] = now + MANUAL_SCAN_RESULT_WINDOW_MS
-
-        // Set scanning flag and cooldown
-        when (scanType) {
-            FlipperScanType.WIFI -> {
-                _isWifiScanning.value = true
-                _wifiScanCooldownUntil.value = now + SCAN_COOLDOWN_MS
-            }
-            FlipperScanType.SUB_GHZ -> {
-                _isSubGhzScanning.value = true
-                _subGhzScanCooldownUntil.value = now + SCAN_COOLDOWN_MS
-            }
-            FlipperScanType.BLE -> {
-                _isBleScanning.value = true
-                _bleScanCooldownUntil.value = now + SCAN_COOLDOWN_MS
-            }
-            FlipperScanType.NFC -> {
-                _isNfcScanning.value = true
-                _nfcScanCooldownUntil.value = now + SCAN_COOLDOWN_MS
-            }
-            FlipperScanType.IR -> {
-                _isIrScanning.value = true
-                _irScanCooldownUntil.value = now + SCAN_COOLDOWN_MS
-            }
-        }
-
-        updateScanSchedulerStatus()
-
-        scope.launch {
-            try {
-                when (scanType) {
-                    FlipperScanType.WIFI -> {
-                        flipperClient?.requestWifiScan()
-                        _lastWifiScanTime.value = System.currentTimeMillis()
-                    }
-                    FlipperScanType.SUB_GHZ -> {
-                        flipperClient?.requestSubGhzScan()
-                        _lastSubGhzScanTime.value = System.currentTimeMillis()
-                    }
-                    FlipperScanType.BLE -> {
-                        flipperClient?.requestBleScan()
-                        _lastBleScanTime.value = System.currentTimeMillis()
-                    }
-                    FlipperScanType.NFC -> {
-                        flipperClient?.requestNfcScan()
-                        _lastNfcScanTime.value = System.currentTimeMillis()
-                    }
-                    FlipperScanType.IR -> {
-                        flipperClient?.requestIrScan()
-                        _lastIrScanTime.value = System.currentTimeMillis()
-                    }
-                }
-
-                // Reset scanning flag after a brief delay to allow animation
-                delay(1500)
-
-                when (scanType) {
-                    FlipperScanType.WIFI -> _isWifiScanning.value = false
-                    FlipperScanType.SUB_GHZ -> _isSubGhzScanning.value = false
-                    FlipperScanType.BLE -> _isBleScanning.value = false
-                    FlipperScanType.NFC -> _isNfcScanning.value = false
-                    FlipperScanType.IR -> _isIrScanning.value = false
-                }
-
-                updateScanSchedulerStatus()
-            } catch (e: Exception) {
-                Log.e(TAG, "Error during manual scan", e)
-                // Reset scanning flag on error
-                when (scanType) {
-                    FlipperScanType.WIFI -> _isWifiScanning.value = false
-                    FlipperScanType.SUB_GHZ -> _isSubGhzScanning.value = false
-                    FlipperScanType.BLE -> _isBleScanning.value = false
-                    FlipperScanType.NFC -> _isNfcScanning.value = false
-                    FlipperScanType.IR -> _isIrScanning.value = false
-                }
-                updateScanSchedulerStatus()
-            }
-        }
-
-        Log.i(TAG, "Triggered manual scan: $scanType")
-        return true
-    }
-
-    /**
-     * Check if a scan type is currently on cooldown
-     */
-    fun isScanOnCooldown(scanType: FlipperScanType): Boolean {
-        val now = System.currentTimeMillis()
-        return when (scanType) {
-            FlipperScanType.WIFI -> now < _wifiScanCooldownUntil.value
-            FlipperScanType.SUB_GHZ -> now < _subGhzScanCooldownUntil.value
-            FlipperScanType.BLE -> now < _bleScanCooldownUntil.value
-            FlipperScanType.NFC -> now < _nfcScanCooldownUntil.value
-            FlipperScanType.IR -> now < _irScanCooldownUntil.value
-        }
-    }
-
     // ========== Auto-Reconnect ==========
 
     private fun startAutoReconnect() {
         if (autoReconnectJob?.isActive == true) return
 
         autoReconnectJob = scope.launch {
-            val maxAttempts = settingsRepository.autoReconnectMaxAttempts.first()
+            val maxAttempts = AutoReconnectState.MAX_ATTEMPTS
             var attemptNumber = 0
             val baseDelayMs = 2000L
             val maxDelayMs = 30000L
@@ -1398,9 +1095,7 @@ class FlipperScannerManager @Inject constructor(
     }
 }
 
-/**
- * Scan type enum for triggering manual scans and tracking last scan times
- */
+/** The kinds of scan results the Flipper reports. */
 enum class FlipperScanType {
     WIFI,
     SUB_GHZ,
@@ -1410,61 +1105,60 @@ enum class FlipperScanType {
 }
 
 /**
- * Whether scan results of [type] are stored: its scan is enabled in [settings], or a manual
- * scan of that type is still waiting for its results ([manualUntil] > [now]). WiFi, Sub-GHz
- * and BLE follow the phone's switches (all on by default); IR and NFC are always stored.
+ * Whether scan results of [type] are stored: its switch is on in [settings] and the user has not
+ * paused the Flipper. The switches are never sent to the firmware.
+ *
+ * Detection-lowering, justification: both conditions are the user's own, explicit choice, and the
+ * screen says results are ignored while they hold. Infrared and NFC used to be stored whatever the
+ * switch said; their switches now default to on, so an install that never touched them keeps
+ * every result it kept before.
  */
 internal fun flipperScanResultsAccepted(
     type: FlipperScanType,
     settings: FlipperSettings,
-    manualUntil: Long,
-    now: Long
-): Boolean {
-    val enabled = when (type) {
-        FlipperScanType.WIFI -> settings.enableWifiScanning
-        FlipperScanType.SUB_GHZ -> settings.enableSubGhzScanning
-        FlipperScanType.BLE -> settings.enableBleScanning
-        // IR and NFC are off by default on the phone AND on the Flipper, and the phone's
-        // switch is never pushed to the firmware. A result of these types therefore means
-        // the user switched the scanner on at the Flipper itself; dropping it because the
-        // phone's default is "off" would discard detections they asked for.
-        FlipperScanType.IR, FlipperScanType.NFC -> true
-    }
-    return enabled || now < manualUntil
+    paused: Boolean
+): Boolean = !paused && when (type) {
+    FlipperScanType.WIFI -> settings.enableWifiScanning
+    FlipperScanType.SUB_GHZ -> settings.enableSubGhzScanning
+    FlipperScanType.BLE -> settings.enableBleScanning
+    FlipperScanType.IR -> settings.enableIrScanning
+    FlipperScanType.NFC -> settings.enableNfcScanning
 }
 
 /**
- * Status of the Flipper scan scheduler showing which scan loops are active
+ * Whether a WIPS alert of [type] is stored: WIPS and the switch of its kind are on and the Flipper
+ * is not paused (the same user choice as in [flipperScanResultsAccepted]). Kinds without a switch,
+ * a rogue access point among them, are always kept while WIPS is on.
+ */
+internal fun flipperWipsEventAccepted(
+    type: FlipperWipsEventType,
+    settings: FlipperSettings,
+    paused: Boolean
+): Boolean = !paused && settings.wipsEnabled && when (type) {
+    FlipperWipsEventType.EVIL_TWIN_DETECTED -> settings.wipsEvilTwinDetection
+    FlipperWipsEventType.DEAUTH_DETECTED -> settings.wipsDeauthDetection
+    FlipperWipsEventType.KARMA_DETECTED -> settings.wipsKarmaDetection
+    else -> true
+}
+
+/**
+ * What the phone does with the Flipper's scan results: which kinds are kept, and when each last
+ * arrived.
  */
 data class ScanSchedulerStatus(
+    // Results of this kind are being kept (running, switched on, not paused)
     val wifiScanActive: Boolean = false,
-    val wifiScanIntervalSeconds: Int = FlipperSettings.DEFAULT_WIFI_SCAN_INTERVAL_SECONDS,
     val subGhzScanActive: Boolean = false,
     val bleScanActive: Boolean = false,
-    val bleScanIntervalSeconds: Int = FlipperSettings.DEFAULT_BLE_SCAN_INTERVAL_SECONDS,
     val heartbeatActive: Boolean = false,
-    val heartbeatIntervalSeconds: Int = FlipperSettings.DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
-    val irScanEnabled: Boolean = false,
-    val nfcScanEnabled: Boolean = false,
+    val irScanEnabled: Boolean = true,
+    val nfcScanEnabled: Boolean = true,
     val wipsEnabled: Boolean = true,
-    // Pause/Resume state
     val isPaused: Boolean = false,
-    // Last scan timestamps (null if never scanned)
+    // When the Flipper last reported on each kind (null: not yet)
     val lastWifiScanTime: Long? = null,
     val lastSubGhzScanTime: Long? = null,
     val lastBleScanTime: Long? = null,
     val lastNfcScanTime: Long? = null,
-    val lastIrScanTime: Long? = null,
-    // Currently scanning flags for animation
-    val isWifiScanning: Boolean = false,
-    val isSubGhzScanning: Boolean = false,
-    val isBleScanning: Boolean = false,
-    val isNfcScanning: Boolean = false,
-    val isIrScanning: Boolean = false,
-    // Manual scan cooldown tracking
-    val wifiScanCooldownUntil: Long = 0L,
-    val subGhzScanCooldownUntil: Long = 0L,
-    val bleScanCooldownUntil: Long = 0L,
-    val nfcScanCooldownUntil: Long = 0L,
-    val irScanCooldownUntil: Long = 0L
+    val lastIrScanTime: Long? = null
 )

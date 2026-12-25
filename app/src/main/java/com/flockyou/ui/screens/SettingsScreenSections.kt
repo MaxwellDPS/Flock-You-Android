@@ -372,6 +372,12 @@ fun AutomationBroadcastSection(viewModel: SettingsViewModel) {
                     checked = broadcastSettings.broadcastOnUltrasonic,
                     onCheckedChange = { viewModel.setBroadcastOnUltrasonic(it) }
                 )
+                SwitchRow(
+                    title = "GPS anomalies",
+                    subtitle = "GPS spoofing and jamming",
+                    checked = broadcastSettings.broadcastOnGnssAnomaly,
+                    onCheckedChange = { viewModel.setBroadcastOnGnss(it) }
+                )
                 SettingsDivider()
                 SwitchRow(
                     title = "Include location",
@@ -422,7 +428,7 @@ fun AutomationBroadcastSection(viewModel: SettingsViewModel) {
                         modifier = Modifier.headingSemantics()
                     )
                     Text(
-                        text = BROADCAST_ACTIONS.joinToString("\n"),
+                        text = com.flockyou.ui.screens.settings.AUTOMATION_ACTIONS.joinToString("\n") { it.first },
                         style = FlockTheme.typography.dataSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -431,7 +437,7 @@ fun AutomationBroadcastSection(viewModel: SettingsViewModel) {
         }
 
         if (advanced) {
-            // Every stored broadcast field, including ones without a row above (e.g. GNSS)
+            // Every stored broadcast field, including ones without a row above
             SettingsDivider()
             Column(modifier = Modifier.padding(horizontal = FlockTheme.spacing.lg, vertical = FlockTheme.spacing.sm)) {
                 RawFieldsSection(obj = broadcastSettings, title = "Broadcast settings (all fields)")
@@ -441,15 +447,6 @@ fun AutomationBroadcastSection(viewModel: SettingsViewModel) {
 }
 
 private val BROADCAST_LEVELS = listOf("INFO", "LOW", "MEDIUM", "HIGH", "CRITICAL")
-
-private val BROADCAST_ACTIONS = listOf(
-    "com.flockyou.DETECTION",
-    "com.flockyou.CELLULAR_ANOMALY",
-    "com.flockyou.SATELLITE_ANOMALY",
-    "com.flockyou.WIFI_ANOMALY",
-    "com.flockyou.RF_ANOMALY",
-    "com.flockyou.ULTRASONIC"
-)
 
 /**
  * Data-deleting settings and clear-data actions.

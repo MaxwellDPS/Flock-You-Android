@@ -28,9 +28,9 @@ import javax.inject.Inject
  * - AI analysis enable/disable toggle
  * - Model selection and download UI
  * - Model status indicator (Not Downloaded, Downloading, Ready, Error)
- * - GPU and NPU acceleration toggles
- * - Analysis capability toggles (analyze detections, threat assessments, etc.)
- * - Advanced features (contextual analysis, batch analysis, feedback tracking)
+ * - GPU acceleration toggle
+ * - Analysis capability toggles (analyze detections)
+ * - Advanced features (contextual analysis, feedback tracking)
  * - LLM engine preference selection
  * - HuggingFace token management
  * - Test analysis functionality
@@ -241,7 +241,7 @@ class AiSettingsScreenTest {
             .assertExists()
     }
 
-    // ==================== GPU/NPU Acceleration Tests ====================
+    // ==================== GPU Acceleration Tests ====================
 
     @Test
     fun aiSettings_gpuAccelerationToggleDisplayed() = runTest {
@@ -271,31 +271,6 @@ class AiSettingsScreenTest {
         assertFalse("GPU acceleration should be disabled", settings.useGpuAcceleration)
     }
 
-    @Test
-    fun aiSettings_npuAccelerationOnlyShownWhenSupported() = runTest {
-        navigateToAiSettings()
-        aiSettingsRepository.setEnabled(true)
-        composeTestRule.waitForIdle()
-
-        // NPU toggle should only appear on supported devices (Pixel 8+)
-        // This test documents the expected behavior
-        // On non-Pixel 8+ devices, NPU toggle should not exist
-    }
-
-    @Test
-    fun aiSettings_npuAccelerationTogglePersists() = runTest {
-        navigateToAiSettings()
-        aiSettingsRepository.setEnabled(true)
-        composeTestRule.waitForIdle()
-
-        // Toggle NPU acceleration
-        aiSettingsRepository.setUseNpuAcceleration(false)
-        composeTestRule.waitForIdle()
-
-        val settings = aiSettingsRepository.settings.first()
-        assertFalse("NPU acceleration should be disabled", settings.useNpuAcceleration)
-    }
-
     // ==================== Analysis Capabilities Tests ====================
 
     @Test
@@ -319,52 +294,6 @@ class AiSettingsScreenTest {
 
         val settings = aiSettingsRepository.settings.first()
         assertFalse("Analyze detections should be disabled", settings.analyzeDetections)
-    }
-
-    @Test
-    fun aiSettings_threatAssessmentsToggleDisplayed() = runTest {
-        navigateToAiSettings()
-        aiSettingsRepository.setEnabled(true)
-        composeTestRule.waitForIdle()
-
-        node(hasText("Threat Assessments", substring = true, ignoreCase = true))
-            .assertExists()
-    }
-
-    @Test
-    fun aiSettings_threatAssessmentsTogglePersists() = runTest {
-        navigateToAiSettings()
-        aiSettingsRepository.setEnabled(true)
-        composeTestRule.waitForIdle()
-
-        aiSettingsRepository.setGenerateThreatAssessments(false)
-        composeTestRule.waitForIdle()
-
-        val settings = aiSettingsRepository.settings.first()
-        assertFalse("Threat assessments should be disabled", settings.generateThreatAssessments)
-    }
-
-    @Test
-    fun aiSettings_identifyUnknownToggleDisplayed() = runTest {
-        navigateToAiSettings()
-        aiSettingsRepository.setEnabled(true)
-        composeTestRule.waitForIdle()
-
-        node(hasText("Device Identification", substring = true, ignoreCase = true))
-            .assertExists()
-    }
-
-    @Test
-    fun aiSettings_identifyUnknownTogglePersists() = runTest {
-        navigateToAiSettings()
-        aiSettingsRepository.setEnabled(true)
-        composeTestRule.waitForIdle()
-
-        aiSettingsRepository.setIdentifyUnknownDevices(false)
-        composeTestRule.waitForIdle()
-
-        val settings = aiSettingsRepository.settings.first()
-        assertFalse("Identify unknown devices should be disabled", settings.identifyUnknownDevices)
     }
 
     @Test
@@ -428,19 +357,6 @@ class AiSettingsScreenTest {
 
         val settings = aiSettingsRepository.settings.first()
         assertFalse("Contextual analysis should be disabled", settings.enableContextualAnalysis)
-    }
-
-    @Test
-    fun aiSettings_batchAnalysisTogglePersists() = runTest {
-        navigateToAiSettings()
-        aiSettingsRepository.setEnabled(true)
-        composeTestRule.waitForIdle()
-
-        aiSettingsRepository.setBatchAnalysis(true)
-        composeTestRule.waitForIdle()
-
-        val settings = aiSettingsRepository.settings.first()
-        assertTrue("Batch analysis should be enabled", settings.enableBatchAnalysis)
     }
 
     @Test
@@ -616,13 +532,9 @@ class AiSettingsScreenTest {
         aiSettingsRepository.setEnabled(true)
         aiSettingsRepository.setSelectedModel("gemma3-1b")
         aiSettingsRepository.setUseGpuAcceleration(false)
-        aiSettingsRepository.setUseNpuAcceleration(false)
         aiSettingsRepository.setAnalyzeDetections(true)
-        aiSettingsRepository.setGenerateThreatAssessments(true)
-        aiSettingsRepository.setIdentifyUnknownDevices(false)
         aiSettingsRepository.setAutoAnalyzeNewDetections(true)
         aiSettingsRepository.setContextualAnalysis(true)
-        aiSettingsRepository.setBatchAnalysis(false)
         aiSettingsRepository.setTrackFeedback(true)
         aiSettingsRepository.setFalsePositiveFiltering(false)
         aiSettingsRepository.setPreferredEngine("mediapipe")
@@ -634,13 +546,9 @@ class AiSettingsScreenTest {
         assertTrue("AI should be enabled", settings.enabled)
         assertEquals("Model should be gemma3-1b", "gemma3-1b", settings.selectedModel)
         assertFalse("GPU should be disabled", settings.useGpuAcceleration)
-        assertFalse("NPU should be disabled", settings.useNpuAcceleration)
         assertTrue("Analyze detections should be enabled", settings.analyzeDetections)
-        assertTrue("Threat assessments should be enabled", settings.generateThreatAssessments)
-        assertFalse("Identify unknown should be disabled", settings.identifyUnknownDevices)
         assertTrue("Auto-analyze should be enabled", settings.autoAnalyzeNewDetections)
         assertTrue("Contextual analysis should be enabled", settings.enableContextualAnalysis)
-        assertFalse("Batch analysis should be disabled", settings.enableBatchAnalysis)
         assertTrue("Track feedback should be enabled", settings.trackAnalysisFeedback)
         assertFalse("False positive filtering should be disabled", settings.enableFalsePositiveFiltering)
         assertEquals("Engine should be mediapipe", "mediapipe", settings.preferredEngine)
@@ -693,15 +601,11 @@ class AiSettingsScreenTest {
         // Disable all analysis capabilities
         aiSettingsRepository.setEnabled(true)
         aiSettingsRepository.setAnalyzeDetections(false)
-        aiSettingsRepository.setGenerateThreatAssessments(false)
-        aiSettingsRepository.setIdentifyUnknownDevices(false)
         aiSettingsRepository.setAutoAnalyzeNewDetections(false)
         composeTestRule.waitForIdle()
 
         val settings = aiSettingsRepository.settings.first()
         assertFalse("Analyze detections should be disabled", settings.analyzeDetections)
-        assertFalse("Threat assessments should be disabled", settings.generateThreatAssessments)
-        assertFalse("Identify unknown should be disabled", settings.identifyUnknownDevices)
         assertFalse("Auto-analyze should be disabled", settings.autoAnalyzeNewDetections)
     }
 

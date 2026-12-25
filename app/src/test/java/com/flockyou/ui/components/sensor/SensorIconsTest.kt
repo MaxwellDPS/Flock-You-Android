@@ -160,7 +160,5 @@ class SensorComponentLogicTest {
         assertEquals(null, diagnosticsTime(null))
         assertEquals(null, diagnosticsTime(0))
         assertNotNull(diagnosticsTime(1_700_000_000_000))
-        assertEquals("97.5%", diagnosticsPercent(0.975))
-        assertEquals("12.3 ms", diagnosticsMillis(12.34))
     }
 }

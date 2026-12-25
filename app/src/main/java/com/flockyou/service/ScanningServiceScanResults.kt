@@ -7,7 +7,6 @@ import android.bluetooth.le.ScanResult
 import android.content.*
 import android.os.*
 import android.util.Log
-import com.flockyou.BuildConfig
 import com.flockyou.data.model.*
 import com.flockyou.service.ScanningService.Companion.BLE_HEALTH_UPDATE_THROTTLE_MS
 import com.flockyou.service.ScanningService.Companion.currentSettings
@@ -270,7 +269,6 @@ internal suspend fun ScanningService.processBleScanResult(result: ScanResult) {
     if (checkUserRulesBle(macAddress, deviceName, rssi, serviceUuids, manufacturerData.keys)) return
 
     // ==================== Learned Signature Detection ====================
-    // Match whenever signatures exist; "learning mode" governs capturing, not matching.
     if (learnedSignatureHandler.hasSignatures()) {
         checkLearnedSignaturesViaHandler(macAddress, deviceName, rssi, serviceUuids, manufacturerData)
     }

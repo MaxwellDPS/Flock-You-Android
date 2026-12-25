@@ -16,11 +16,11 @@ target build (`ufbt`, `arduino-cli`) passes and nothing more is known.
 ## Summary
 
 The catalog (`scanner/probes/ProbeConfig.kt`) has 32 probes: 18 passive, 10 Flipper active, 3 physical and
-1 phone-side active probe (the WiFi presence check). Its KDoc still says 35.
+1 phone-side active probe (the WiFi presence check).
 
 | Group | Count | State |
 | --- | ---: | --- |
-| Transmitting probes the app can send | 6 | 4 work in principle; BlueForce Handshake needs an ESP32 BLE build; Zigbee Knocker is always refused (no 802.15.4 radio) |
+| Transmitting probes the app can send | 6 | 4 work in principle; BlueForce Handshake needs an ESP32 BLE build; Zigbee Knocker is shown as unavailable (no 802.15.4 radio) |
 | Transmitting probes with firmware but no input UI | 5 | Not runnable from the app. Master Key is also refused by the firmware |
 | Catalog-only transmitting probes | 2 | Optical Bridge, Wire Tap |
 | Phone-side probe | 1 | WiFi Presence Check, OEM images with the monitor daemon only |
@@ -120,16 +120,16 @@ Own Sub-GHz decoders live in `scanners/subghz/protocols/` and are loaded next to
 | Tire Kicker | `0x0E` | `handlers/probes/lf/probe.c`: 125 kHz carrier, 100–5000 ms | Flipper | Works. Unmodulated carrier; whether it wakes any sensor is unverified |
 | Opticom Verifier | `0x0F` | `ir/strobe.c`: 38 kHz-modulated bursts at 14 Hz | Flipper | Works as built; probably cannot trigger a real detector (unverified) |
 | Ghost Car | `0x13` | `gpio/pulse.c`: square wave on PC3 | Flipper + coil driver | Works. 40 kHz / 500 ms hard-coded |
-| Honey-Potter | `0x10` | `wifi/probe.c` → ESP32 | ESP32 | Works with an ESP32. SSID `NETMOTION` hard-coded; the reply is not captured |
+| Honey-Potter | `0x10` | `wifi/probe.c` → ESP32 | ESP32 | Works with an ESP32. SSID `NETMOTION` hard-coded; the reply is not captured, and the catalog text says so |
 | BlueForce Handshake | `0x11` | `ble/scan.c` → ESP32 | ESP32 with BLE | Refused without the BLE capability |
-| Zigbee Knocker | `0x12` | `zigbee/beacon.c` | 802.15.4 radio | **Always refused**: no shipped radio sets capability bit 11 |
+| Zigbee Knocker | `0x12` | `zigbee/beacon.c` | 802.15.4 radio | **Unavailable** in the app unless a board reports capability bit 11; no shipped radio does, and the firmware refuses it |
 
 ### Not runnable
 
 | Probe | Why |
 | --- | --- |
 | Sleep Denial, Replay Injector, MagSpoof, MouseJacker | Firmware handlers exist; the app has no input UI. MouseJacker targets could now come from Promiscuous Scan (the address is shown in register order too), but nothing connects the two |
-| Master Key | Firmware refuses with `NOT_IMPLEMENTED`; no input UI |
+| Master Key | Firmware refuses with `NOT_IMPLEMENTED`; no input UI. The app shows it as unavailable with that reason |
 | Optical Bridge, Wire Tap | Catalog only |
 | WiFi Presence Check | Runs from a WiFi detection, never from the list. On-air check of the randomized address is still open |
 
@@ -270,8 +270,8 @@ card; the other five retain their established values.
 ### Radio support gaps
 
 - No 802.15.4 radio in either ESP32 sketch (`flock_esp32_common.h`: "(1 << 11) … not used by this
-  firmware"). Zigbee Knocker cannot succeed until one exists (for example an ESP32-C6/H2 build), or the
-  probe should be hidden.
+  firmware"). Zigbee Knocker cannot succeed until one exists (for example an ESP32-C6/H2 build); the
+  probe row says it is unavailable.
 - BlueForce Handshake requires an ESP32 BLE build. A connected radio with a current status tail is checked
   for `EXT_RADIO_CAP_BLE_SCAN`; missing status remains "unknown", not an unsupported-radio assertion.
 
@@ -321,7 +321,6 @@ mean those probes are still catalog-only.
 - PR1 adds an authorized-area editor with private-map and coordinate-only fallback. It creates one
   normalized bounding box, supports antimeridian crossing and fails closed on partial/invalid/freshness
   checks. Re-authorization preserves the current box; `setAuthorizationGeofence()` edits or clears it.
-- The KDoc claims "all 35 probes from the specification"; the catalog has 32.
 
 ### Test and readiness gaps
 

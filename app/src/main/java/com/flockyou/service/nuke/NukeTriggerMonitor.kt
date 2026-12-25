@@ -162,6 +162,9 @@ object NukeTriggerMonitor {
     @Volatile
     private var lastValidated: Boolean? = null
 
+    /** Evaluate network isolation now, after its trigger or the wipe was switched on or off. */
+    fun recheckNetwork(context: Context) = relayNetworkCheck(context.applicationContext)
+
     private fun relayNetworkCheck(context: Context) {
         relay(
             context,

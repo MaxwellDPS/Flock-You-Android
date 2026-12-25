@@ -146,7 +146,6 @@ static void sched_update_wifi(DetectionScheduler* scheduler, const SchedSources*
         WifiScannerConfig wifi_config = {
             .scan_mode = sched_wifi_mode(scheduler),
             .detect_hidden = true,
-            .monitor_probes = scheduler->config.wifi_monitor_probes,
             .detect_deauths = scheduler->config.wifi_detect_deauths,
             .channel = scheduler->config.wifi_channel,
             .dwell_time_ms = 100,

@@ -30,7 +30,6 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.flockyou.monitoring.ScannerThreadingMonitor
 import com.flockyou.service.DetectorHealthStatus
 import com.flockyou.service.UltrasonicDetector
 import com.flockyou.ui.components.KeyValueRow
@@ -214,8 +213,8 @@ internal fun UltrasonicTechnicalSection(
 internal data class UltrasonicRawCounts(val anomalies: Int, val beacons: Int, val events: Int)
 
 /**
- * Advanced-only per-sensor slice of the service health dashboard: the ultrasonic detector's health and its
- * threading metrics. Collects [healthFlow] (MainViewModel.sensorHealthState) only while shown (advanced mode).
+ * Advanced-only per-sensor slice of the service health dashboard: the ultrasonic detector's health.
+ * Collects [healthFlow] (MainViewModel.sensorHealthState) only while shown (advanced mode).
  */
 @Composable
 internal fun UltrasonicDiagnostics(healthFlow: StateFlow<SensorHealthUiState>) {
@@ -223,8 +222,7 @@ internal fun UltrasonicDiagnostics(healthFlow: StateFlow<SensorHealthUiState>) {
     val health by healthFlow.collectAsStateWithLifecycle()
     SensorDiagnosticsSection(
         subsystemStatus = null,
-        detectorHealth = health.detectorHealth[DetectorHealthStatus.DETECTOR_ULTRASONIC],
-        scannerState = health.threadingScannerStates[ScannerThreadingMonitor.DETECTOR_ULTRASONIC]
+        detectorHealth = health.detectorHealth[DetectorHealthStatus.DETECTOR_ULTRASONIC]
     )
 }
 

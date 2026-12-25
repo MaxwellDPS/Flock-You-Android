@@ -9,7 +9,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -52,6 +51,7 @@ fun MapScreen(
     val advancedMode = LocalAdvancedMode.current
     val clusters by viewModel.clusters.collectAsStateWithLifecycle()
     val summary by viewModel.locationSummary.collectAsStateWithLifecycle()
+    val gpsStatus by viewModel.gpsStatus.collectAsStateWithLifecycle()
     val remoteIdDetections by viewModel.remoteIdDetections.collectAsStateWithLifecycle()
     val activeFilterCount by viewModel.activeFilterCount.collectAsStateWithLifecycle()
     val timeRange by viewModel.timeRange.collectAsStateWithLifecycle()
@@ -347,7 +347,7 @@ fun MapScreen(
             ) {
                 MapLegend(showKnownCameras = knownCamerasVisible)
                 GpsStatusIndicator(
-                    status = summary.gpsStatus,
+                    status = gpsStatus,
                     modifier = Modifier.padding(top = FlockTheme.spacing.xs)
                 )
             }

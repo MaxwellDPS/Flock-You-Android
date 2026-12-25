@@ -22,8 +22,7 @@ data class SecuritySettings(
     val appLockEnabled: Boolean = false,
     val lockMethod: LockMethod = LockMethod.NONE,
     val lockOnBackground: Boolean = true,
-    val lockTimeoutSeconds: Int = 0,  // 0 = immediately, -1 = never (only on app restart)
-    val requireAuthForSettings: Boolean = true
+    val lockTimeoutSeconds: Int = 0  // 0 = immediately, -1 = never (only on app restart)
 )
 
 @Singleton
@@ -35,7 +34,6 @@ class SecuritySettingsRepository @Inject constructor(
         val LOCK_METHOD = stringPreferencesKey("lock_method")
         val LOCK_ON_BACKGROUND = booleanPreferencesKey("lock_on_background")
         val LOCK_TIMEOUT_SECONDS = intPreferencesKey("lock_timeout_seconds")
-        val REQUIRE_AUTH_FOR_SETTINGS = booleanPreferencesKey("require_auth_for_settings")
     }
 
     val settings: Flow<SecuritySettings> = context.securityDataStore.data.map { preferences ->
@@ -47,8 +45,7 @@ class SecuritySettingsRepository @Inject constructor(
                 LockMethod.NONE
             },
             lockOnBackground = preferences[PreferencesKeys.LOCK_ON_BACKGROUND] ?: true,
-            lockTimeoutSeconds = preferences[PreferencesKeys.LOCK_TIMEOUT_SECONDS] ?: 0,
-            requireAuthForSettings = preferences[PreferencesKeys.REQUIRE_AUTH_FOR_SETTINGS] ?: true
+            lockTimeoutSeconds = preferences[PreferencesKeys.LOCK_TIMEOUT_SECONDS] ?: 0
         )
     }
 
@@ -76,25 +73,17 @@ class SecuritySettingsRepository @Inject constructor(
         }
     }
 
-    suspend fun setRequireAuthForSettings(required: Boolean) {
-        context.securityDataStore.edit { preferences ->
-            preferences[PreferencesKeys.REQUIRE_AUTH_FOR_SETTINGS] = required
-        }
-    }
-
     suspend fun updateSettings(
         appLockEnabled: Boolean? = null,
         lockMethod: LockMethod? = null,
         lockOnBackground: Boolean? = null,
-        lockTimeoutSeconds: Int? = null,
-        requireAuthForSettings: Boolean? = null
+        lockTimeoutSeconds: Int? = null
     ) {
         context.securityDataStore.edit { preferences ->
             appLockEnabled?.let { preferences[PreferencesKeys.APP_LOCK_ENABLED] = it }
             lockMethod?.let { preferences[PreferencesKeys.LOCK_METHOD] = it.name }
             lockOnBackground?.let { preferences[PreferencesKeys.LOCK_ON_BACKGROUND] = it }
             lockTimeoutSeconds?.let { preferences[PreferencesKeys.LOCK_TIMEOUT_SECONDS] = it.coerceIn(-1, 300) }
-            requireAuthForSettings?.let { preferences[PreferencesKeys.REQUIRE_AUTH_FOR_SETTINGS] = it }
         }
     }
 }

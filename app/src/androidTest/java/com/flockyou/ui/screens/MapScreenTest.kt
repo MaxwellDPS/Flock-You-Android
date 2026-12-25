@@ -488,7 +488,7 @@ class MapSheetTest {
 
         composeTestRule.onAllNodes(hasText("GPS Active", substring = true)).onFirst().assertExists()
         composeTestRule.onAllNodes(hasText("Searching...", substring = true)).onFirst().assertExists()
-        composeTestRule.onAllNodes(hasText("Disabled", substring = true)).onFirst().assertExists()
+        composeTestRule.onAllNodes(hasText("Location off", substring = true)).onFirst().assertExists()
     }
 
     @Test

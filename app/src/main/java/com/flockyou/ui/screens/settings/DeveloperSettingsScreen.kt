@@ -106,6 +106,7 @@ fun DeveloperSettingsScreen(
     val testStatus by testModeViewModel.status.collectAsStateWithLifecycle()
 
     var confirmStop by rememberSaveable { mutableStateOf(false) }
+    var confirmRemoveSignature by remember { mutableStateOf<String?>(null) }
     var confirmForceStop by rememberSaveable { mutableStateOf(false) }
     var exporting by remember { mutableStateOf(false) }
 
@@ -154,6 +155,26 @@ fun DeveloperSettingsScreen(
             onDismiss = { confirmStop = false },
             destructive = true,
             icon = Icons.Default.Stop
+        )
+    }
+    confirmRemoveSignature?.let { id ->
+        ConfirmDialog(
+            title = "Remove this learned signature?",
+            message = "The device is no longer recognised by it. Detections already in your history stay.",
+            confirmLabel = "Remove",
+            onConfirm = {
+                confirmRemoveSignature = null
+                scope.launch {
+                    val removed = settingsViewModel.removeLearnedSignature(id)
+                    signatureReload++
+                    snackbarHostState.showSnackbar(
+                        if (removed) "Learned signature removed"
+                        else "Not removed. Start scanning and try again."
+                    )
+                }
+            },
+            onDismiss = { confirmRemoveSignature = null },
+            destructive = true
         )
     }
     if (confirmForceStop) {
@@ -299,12 +320,9 @@ fun DeveloperSettingsScreen(
 
             if (showSignatures) {
                 item(key = "signatures_header", contentType = CONTENT_TYPE_HEADER) {
-                    // learningModeEnabled is null until the :scanning process reports it over IPC
-                    // (ScanningServiceState.learningModeEnabled -> broadcaster -> ScanningServiceConnection).
                     LearnedSignaturesHeader(
                         count = signatures?.size,
-                        onReload = { signatureReload++ },
-                        learningModeEnabled = settingsViewModel.learningModeEnabled
+                        onReload = { signatureReload++ }
                     )
                 }
                 // Bounded: the store keeps at most LearnedSignatureHandler.MAX_LEARNED_SIGNATURES (100).
@@ -313,7 +331,7 @@ fun DeveloperSettingsScreen(
                     key = { row -> "signature_${row.signature.id}" },
                     contentType = { CONTENT_TYPE_SIGNATURE }
                 ) { row ->
-                    LearnedSignatureCard(row)
+                    LearnedSignatureCard(row, onRemove = { confirmRemoveSignature = row.signature.id })
                 }
             }
         }

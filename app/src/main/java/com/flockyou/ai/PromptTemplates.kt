@@ -769,16 +769,6 @@ ${a.details.entries.joinToString("\n") { "  ${it.key}: ${it.value}" }}"""
     // ==================== CROSS-DOMAIN CORRELATION PROMPT DELEGATES ====================
 
     /**
-     * Build a prompt for cross-domain correlation analysis.
-     * Delegates to [BatchPromptTemplates].
-     */
-    fun buildCorrelationAnalysisPrompt(
-        detections: List<Detection>,
-        correlationType: String,
-        confidenceFactors: List<String>
-    ): String = BatchPromptTemplates.buildCorrelationAnalysisPrompt(detections, correlationType, confidenceFactors)
-
-    /**
      * Build a prompt for IMSI Catcher + GNSS combo analysis.
      * Delegates to [BatchPromptTemplates].
      */

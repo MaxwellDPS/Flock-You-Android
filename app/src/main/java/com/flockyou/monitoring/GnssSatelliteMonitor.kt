@@ -694,6 +694,10 @@ class GnssSatelliteMonitor(
             // by the next session must not reach back into this one (e.g. an outdoor C/N0 history
             // followed by an indoor restart looked like sudden total signal loss).
             resetSessionState()
+            // Live readings of the ended session: not the current sky any more
+            _gnssStatus.value = null
+            _satellites.value = emptyList()
+            _measurements.value = null
 
             addTimelineEvent(
                 type = GnssEventType.MONITORING_STOPPED,

@@ -10,8 +10,6 @@ import com.flockyou.data.model.ThreatLevel
 import com.flockyou.data.repository.DetectionRepository
 import com.flockyou.detection.DetectionRegistry
 import com.flockyou.detection.profile.DeviceTypeProfileRegistry
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 
@@ -94,77 +92,6 @@ private fun analyzeTimePattern(detections: List<Detection>): String? {
         avgHour < 12 -> "Usually active in morning"
         avgHour < 18 -> "Usually active in afternoon"
         else -> "Usually active in evening/night"
-    }
-}
-
-// ==================== FALSE POSITIVE CONTEXT ====================
-
-/**
- * Build context information for false positive analysis.
- * Uses contextual insights and detection location to determine user context.
- */
-internal fun buildFpContextInfo(
-    detection: Detection,
-    contextualInsights: ContextualInsights?
-): FpContextInfo {
-    // Determine time of day
-    val currentHour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
-    val isNightTime = currentHour < 6 || currentHour >= 22
-
-    // Home / work / safe-area must come from locations the user has configured. The app
-    // stores none today, so they stay unset. They must NOT be inferred from
-    // ContextualInsights.isKnownLocation: that only means other detections were logged
-    // nearby, and treating it as "home" (with the detection's own coordinates as the
-    // home position) handed a +0.5 false-positive weight to anything found in a cluster
-    // - the same condition that marks a surveillance hotspot.
-    return FpContextInfo(
-        isAtHome = false,
-        homeLatitude = null,
-        homeLongitude = null,
-        isAtWork = false, // Would need user preference storage
-        isKnownSafeArea = false,
-        isNightTime = isNightTime,
-        recentlyTraveled = false // Would need location history
-    )
-}
-
-// ==================== FEEDBACK ADJUSTMENT ====================
-
-/**
- * Adjust analysis results based on historical user feedback.
- *
- * This method applies confidence adjustments learned from user interactions:
- * - Lowers confidence if users frequently dismiss/mark as FP for this device type
- * - Raises confidence if users frequently investigate/confirm/report for this device type
- * - Adds contextual notes about historical accuracy
- *
- * @param analysis The original analysis result
- * @param detection The detection being analyzed
- * @param feedbackTracker The tracker to get feedback-based adjustments from
- * @return Adjusted analysis result with feedback-based modifications
- */
-internal suspend fun adjustAnalysisWithFeedback(
-    analysis: AiAnalysisResult,
-    detection: Detection,
-    feedbackTracker: AnalysisFeedbackTracker
-): AiAnalysisResult {
-    return try {
-        // Delegate to the feedback tracker for the actual adjustment
-        val adjustedResult = feedbackTracker.adjustAnalysisWithFeedback(
-            analysis = analysis,
-            deviceType = detection.deviceType
-        )
-
-        Log.d(TAG, "Feedback adjustment applied for ${detection.deviceType}: " +
-            "confidence ${analysis.confidence} -> ${adjustedResult.confidence}")
-
-        adjustedResult
-    } catch (e: kotlinx.coroutines.CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        Log.e(TAG, "Error applying feedback adjustment", e)
-        // Return original analysis if adjustment fails
-        analysis
     }
 }
 

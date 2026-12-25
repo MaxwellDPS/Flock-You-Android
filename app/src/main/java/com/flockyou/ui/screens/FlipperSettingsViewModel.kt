@@ -5,10 +5,8 @@ import android.bluetooth.BluetoothAdapter
 import android.bluetooth.BluetoothManager
 import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanResult
-import android.bluetooth.le.ScanFilter
 import android.bluetooth.le.ScanSettings
 import android.content.Context
-import android.os.ParcelUuid
 import android.util.Log
 import android.widget.Toast
 import androidx.lifecycle.ViewModel
@@ -21,8 +19,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.io.File
-import java.io.FileOutputStream
 import javax.inject.Inject
 
 @HiltViewModel
@@ -34,8 +30,6 @@ class FlipperSettingsViewModel @Inject constructor(
 
     companion object {
         private const val TAG = "FlipperSettingsVM"
-        private const val FAP_ASSET_PATH = "flipper/flock_bridge.fap"
-        private const val FAP_DEST_PATH = "/ext/apps/Tools/flock_bridge.fap"
         // Flipper serial service: the same service whether the Flock Bridge FAP or the
         // Flipper's own desktop is running (see FlipperBluetoothClient)
         private val FLIPPER_SERIAL_SERVICE_UUID = FlipperBluetoothClient.SERVICE_UUID.toString()
@@ -160,13 +154,6 @@ class FlipperSettingsViewModel @Inject constructor(
             }
         }
         .stateIn(viewModelScope, SharingStarted.Eagerly, ConnectionState.Disconnected)
-
-    private val _isInstalling = MutableStateFlow(false)
-    val isInstalling: StateFlow<Boolean> = _isInstalling.asStateFlow()
-
-    private val _installProgress = MutableStateFlow<String?>(null)
-    val installProgress: StateFlow<String?> = _installProgress.asStateFlow()
-    private var clearInstallProgressJob: Job? = null
 
     // UI-friendly connection state for the screen
     sealed class ConnectionState {
@@ -419,94 +406,5 @@ class FlipperSettingsViewModel @Inject constructor(
 
     suspend fun setWipsKarmaDetection(enabled: Boolean) {
         settingsRepository.setWipsKarmaDetection(enabled)
-    }
-
-    suspend fun setWipsRogueApDetection(enabled: Boolean) {
-        settingsRepository.setWipsRogueApDetection(enabled)
-    }
-
-    /**
-     * Installs the Flock Bridge FAP to the connected Flipper Zero.
-     */
-    suspend fun installFapToFlipper(context: Context) {
-        if (connectionState.value !is ConnectionState.Connected) {
-            Toast.makeText(context, "Flipper not connected", Toast.LENGTH_SHORT).show()
-            return
-        }
-
-        if (_isInstalling.value) return  // re-entry guard
-        _isInstalling.value = true
-        clearInstallProgressJob?.cancel()  // a previous run's timer must not clear this run's text
-        _installProgress.value = "Preparing FAP file..."
-
-        try {
-            withContext(Dispatchers.IO) {
-                // Step 1: Extract FAP from assets to temp file
-                _installProgress.value = "Extracting FAP from app..."
-                val tempFile = File(context.cacheDir, "flock_bridge.fap")
-
-                try {
-                    context.assets.open(FAP_ASSET_PATH).use { input ->
-                        FileOutputStream(tempFile).use { output ->
-                            input.copyTo(output)
-                        }
-                    }
-                } catch (e: Exception) {
-                    Log.e(TAG, "FAP not found in assets, will need to build it first", e)
-                    withContext(Dispatchers.Main) {
-                        _installProgress.value = "This build does not include the Flipper app. Build it from flipper_app/flock_bridge with ufbt."
-                        Toast.makeText(
-                            context,
-                            "The Flipper app is not included in this build.",
-                            Toast.LENGTH_LONG
-                        ).show()
-                    }
-                    return@withContext
-                }
-
-                // Step 2: Upload to Flipper
-                _installProgress.value = "Uploading to Flipper Zero..."
-                val success = flipperScannerManager.uploadFile(
-                    localFile = tempFile,
-                    remotePath = FAP_DEST_PATH
-                ) { progress ->
-                    _installProgress.value = "Uploading: ${(progress * 100).toInt()}%"
-                }
-
-                // Step 3: Cleanup temp file
-                tempFile.delete()
-
-                withContext(Dispatchers.Main) {
-                    if (success) {
-                        _installProgress.value = "Installation complete!"
-                        Toast.makeText(
-                            context,
-                            "Flock Bridge installed! Find it in Tools on your Flipper.",
-                            Toast.LENGTH_LONG
-                        ).show()
-                    } else {
-                        _installProgress.value = "Installation failed"
-                        Toast.makeText(
-                            context,
-                            "Failed to install FAP to Flipper",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
-                }
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "Error installing FAP", e)
-            withContext(Dispatchers.Main) {
-                _installProgress.value = "Error: ${e.message}"
-                Toast.makeText(context, "Error: ${e.message}", Toast.LENGTH_SHORT).show()
-            }
-        } finally {
-            _isInstalling.value = false
-            // Clear progress after delay (tracked so the next install can cancel it)
-            clearInstallProgressJob = viewModelScope.launch {
-                kotlinx.coroutines.delay(3000)
-                _installProgress.value = null
-            }
-        }
     }
 }

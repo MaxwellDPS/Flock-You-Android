@@ -9,12 +9,10 @@ import android.provider.Settings
 import android.util.Log
 import com.flockyou.data.NukeSettingsRepository
 import com.flockyou.security.NukeManager
-import com.flockyou.security.NukeTriggerSource
 import com.flockyou.worker.NukeWorker
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
@@ -165,12 +163,5 @@ class NetworkIsolationReceiver : BroadcastReceiver() {
             Log.e(TAG, "Failed to check network availability", e)
             false
         }
-    }
-
-    /**
-     * Check current isolation state - call this on app startup to resume monitoring.
-     */
-    suspend fun checkCurrentState(context: Context) {
-        handleNetworkChange(context)
     }
 }

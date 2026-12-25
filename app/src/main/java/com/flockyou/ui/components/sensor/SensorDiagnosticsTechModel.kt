@@ -1,10 +1,8 @@
 package com.flockyou.ui.components.sensor
 
-import com.flockyou.monitoring.ScannerThreadingMonitor
 import com.flockyou.scanner.esp.EspSnifferStatus
 import com.flockyou.service.DetectorHealthStatus
 import com.flockyou.service.SubsystemStatus
-import com.flockyou.ui.components.DiagBands
 import com.flockyou.ui.components.RawField
 import com.flockyou.ui.components.asTechTone
 import com.flockyou.ui.components.presentation
@@ -13,7 +11,6 @@ import com.flockyou.ui.components.viz.TechFlag
 import com.flockyou.ui.components.viz.TechGroup
 import com.flockyou.ui.components.viz.TechStat
 import com.flockyou.ui.components.viz.TechTone
-import java.util.Locale
 
 /*
  * Visual groups of the advanced "Sensor diagnostics" section and of the Hardware card's sniffer summary. Pure, so
@@ -30,11 +27,10 @@ internal fun statusDetailLabel(status: SubsystemStatus): String = when (status) 
     else -> "Detail"
 }
 
-/** Groups of [SensorDiagnosticsSection]: status, detector health, scanner threading and the screen's extra rows. */
+/** Groups of [SensorDiagnosticsSection]: status, detector health and the screen's extra rows. */
 internal fun sensorDiagnosticsTechGroups(
     subsystemStatus: SubsystemStatus?,
     detectorHealth: DetectorHealthStatus?,
-    scannerState: ScannerThreadingMonitor.ScannerThreadState?,
     extra: List<RawField>
 ): List<TechGroup> = buildList {
     if (subsystemStatus != null) {
@@ -52,7 +48,6 @@ internal fun sensorDiagnosticsTechGroups(
         )
     }
     if (detectorHealth != null) add(detectorGroup(detectorHealth))
-    if (scannerState != null) add(scannerGroup(scannerState))
     if (extra.isNotEmpty()) add(TechGroup("More", listOf(TechBlock.Fields(extra.map { it.key to it.value }))))
 }
 
@@ -80,38 +75,6 @@ private fun detectorGroup(h: DetectorHealthStatus): TechGroup = TechGroup(
             )
         ),
         TechBlock.Note("Last error", h.lastError, if (h.lastError.isNullOrBlank()) TechTone.NEUTRAL else TechTone.HIGH)
-    )
-)
-
-/** Is the scanner keeping up: state, success rate on its bands, timings, queue and threads. */
-private fun scannerGroup(s: ScannerThreadingMonitor.ScannerThreadState): TechGroup = TechGroup(
-    "Scanner · ${s.scannerId}",
-    listOf(
-        TechBlock.Gauge(
-            label = "Success rate",
-            value = (s.successRate * 100).toFloat(),
-            min = 0f,
-            max = 100f,
-            valueText = diagnosticsPercent(s.successRate),
-            bands = DiagBands.successRate
-        ),
-        TechBlock.Stats(
-            listOf(
-                TechStat(
-                    "State",
-                    if (s.isStalled) "Stalled for ${s.stalledDurationMs / 1000} s" else "Active",
-                    if (s.isStalled) TechTone.CRITICAL else TechTone.GOOD
-                ),
-                TechStat("Executions", "${s.totalExecutions} (${String.format(Locale.US, "%.1f", s.executionsPerMinute)}/min)"),
-                TechStat("Average time", diagnosticsMillis(s.avgExecutionTimeMs)),
-                TechStat("Min / max time", "${s.minExecutionTimeMs} / ${s.maxExecutionTimeMs} ms"),
-                TechStat("Queue depth", "${s.currentQueueDepth} (max ${s.maxQueueDepth})"),
-                TechStat("Threads / jobs", "${s.activeThreadCount} / ${s.activeJobCount}"),
-                TechStat("Last execution", diagnosticsTime(s.lastExecutionTime) ?: EM_DASH),
-                TechStat("Last error time", diagnosticsTime(s.lastErrorTime) ?: EM_DASH)
-            )
-        ),
-        TechBlock.Note("Last error", s.lastErrorMessage, if (s.lastErrorMessage.isNullOrBlank()) TechTone.NEUTRAL else TechTone.HIGH)
     )
 )
 

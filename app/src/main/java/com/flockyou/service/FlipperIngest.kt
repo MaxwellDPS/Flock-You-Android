@@ -263,11 +263,13 @@ private fun sendFlipperIngestReply(client: Messenger, requestId: String, reply: 
 internal fun ScanningService.sendFlipperRfBroadcast(detection: Detection) {
     val settings = currentBroadcastSettings
     if (!settings.enabled || !settings.broadcastOnRfAnomaly) return
+    if (!meetsMinThreatLevel(detection.threatLevel.name, settings.minThreatLevel)) return
     val intent = Intent(com.flockyou.data.BroadcastSettings.ACTION_RF_ANOMALY).apply {
         putExtra(com.flockyou.data.BroadcastSettings.EXTRA_ANOMALY_TYPE, detection.detectionMethod.name)
         putExtra(com.flockyou.data.BroadcastSettings.EXTRA_ANOMALY_DESCRIPTION, detection.deviceName ?: detection.detectionMethod.displayName)
         putExtra(com.flockyou.data.BroadcastSettings.EXTRA_THREAT_LEVEL, detection.threatLevel.name)
         putExtra(com.flockyou.data.BroadcastSettings.EXTRA_TIMESTAMP, detection.timestamp)
+        if (settings.includeLocation) putPosition(detection.latitude, detection.longitude)
         setPackage(settings.targetPackageOrNull)
     }
     sendBroadcast(intent)

@@ -45,7 +45,11 @@ static void flock_bridge_status_refresh(FlockBridgeApp* app) {
     uint32_t uptime_sec = (furi_get_tick() - app->uptime_start) / 1000;
     uint32_t uptime_min = uptime_sec / 60;
     uint32_t uptime_hr = uptime_min / 60;
-    const char* hw_status = flock_scene_ext_radio_connected(app) ? "Ext:OK" : "Ext:--";
+    const char* hw_status = "Ext:--";
+    if (flock_scene_ext_radio_connected(app)) {
+        // "OLD FW": the board answers but its firmware is older than this app expects
+        hw_status = external_radio_firmware_outdated(app->external_radio) ? "Ext:OLD FW" : "Ext:OK";
+    }
     if (uptime_hr > 0) {
         snprintf(buf, sizeof(buf), "Up:%luh%lum  %s", (unsigned long)uptime_hr, (unsigned long)(uptime_min % 60), hw_status);
     } else if (uptime_min > 0) {

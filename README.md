@@ -67,7 +67,7 @@ Per-protocol details: [docs/detections](docs/detections/README.md).
 - **Retention**: 4 hours, 1, 3 (default), 7 or 30 days.
 - **Ephemeral mode**: detections, cell/network history and other observations stay in RAM and are never written to storage.
 - **App lock**: PIN or biometrics.
-- **Nuke (emergency wipe)**: multi-pass secure wipe, triggered by any you enable: duress PIN, failed unlock attempts, dead man's switch, USB data/ADB connection, SIM removal, network isolation, rapid reboots, leaving a geofence. All off by default.
+- **Nuke (emergency wipe)**: multi-pass secure wipe, triggered by any you enable: duress PIN, failed unlock attempts, dead man's switch, USB data/ADB connection, SIM removal, network isolation, rapid reboots, entering a danger zone. All off by default.
 
 > **The surveillance paradox:** to detect surveillance, the app records your surroundings. If the phone is seized, detection history reveals where you have been. Use short retention or ephemeral mode, and a duress PIN, in high-risk situations.
 

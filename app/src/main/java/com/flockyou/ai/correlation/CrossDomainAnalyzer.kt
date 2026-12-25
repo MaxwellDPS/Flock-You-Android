@@ -2,20 +2,16 @@ package com.flockyou.ai.correlation
 
 import com.flockyou.util.CopyText
 import android.util.Log
-import com.flockyou.ai.LlmEngineManager
-import com.flockyou.ai.PromptTemplates
 import com.flockyou.data.model.Detection
 import com.flockyou.data.model.DetectionMethod
 import com.flockyou.data.model.DetectionProtocol
 import com.flockyou.data.model.DeviceType
 import com.flockyou.data.model.ThreatLevel
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -33,15 +29,13 @@ import kotlin.math.sqrt
  * 3. Coordinated Surveillance: WiFi + BLE + Cell anomalies within 100m and 10 minutes
  * 4. Tracker Network: Multiple AirTags/SmartTags with similar behavior
  *
- * The analyzer uses LLM-enhanced analysis when available to provide detailed
- * explanations and recommendations.
+ * Runs in the scanning process, where no language model is loaded: the explanations and
+ * recommendations are written here, by rule.
  */
 @Singleton
 class CrossDomainAnalyzer @Inject constructor(
-    private val llmEngineManager: LlmEngineManager,
     /** Tracker history written by BleDetectionHandler: the one source of tracker place counts. */
-    private val trackerLedger: com.flockyou.detection.framework.TrackerFollowingLedger =
-        com.flockyou.detection.framework.TrackerFollowingLedger()
+    private val trackerLedger: com.flockyou.detection.framework.TrackerFollowingLedger
 ) {
     companion object {
         private const val TAG = "CrossDomainAnalyzer"
@@ -54,9 +48,7 @@ class CrossDomainAnalyzer @Inject constructor(
         private const val EARTH_RADIUS_METERS = 6371000.0
     }
 
-    // Configuration (written from the settings path, read on the analysis thread)
-    @Volatile
-    private var config = CorrelationConfig()
+    private val config = CorrelationConfig()
 
     // Recent detections storage by domain
     private val recentDetections = ConcurrentHashMap<String, MutableList<Detection>>()
@@ -83,13 +75,6 @@ class CrossDomainAnalyzer @Inject constructor(
         DetectionProtocol.entries.forEach { protocol ->
             recentDetections[protocol.name] = mutableListOf()
         }
-    }
-
-    /**
-     * Update configuration settings
-     */
-    fun updateConfig(newConfig: CorrelationConfig) {
-        config = newConfig
     }
 
     /**
@@ -245,29 +230,19 @@ class CrossDomainAnalyzer @Inject constructor(
                 it.correlationScore >= config.minCorrelationScore
             }.distinctBy { it.id }
 
-            // Enhance with LLM if enabled
-            val enhancedCorrelations = if (config.enableLlmEnhancement) {
-                significantCorrelations.map { enhanceWithLlm(it) }
-            } else {
-                significantCorrelations
-            }
-
             // Update state
-            _correlatedThreats.value = enhancedCorrelations
+            _correlatedThreats.value = significantCorrelations
 
             // Generate summary
-            val summary = generateSummary(enhancedCorrelations, windowedDetections.size)
+            val summary = generateSummary(significantCorrelations, windowedDetections.size)
 
             CorrelationAnalysisResult(
-                correlatedThreats = enhancedCorrelations,
+                correlatedThreats = significantCorrelations,
                 totalDetectionsAnalyzed = windowedDetections.size,
                 timeWindowMs = timeWindowMs,
-                highestThreatLevel = enhancedCorrelations
+                highestThreatLevel = significantCorrelations
                     .maxByOrNull { it.combinedThreatLevel.severity }?.combinedThreatLevel,
-                summary = summary,
-                llmEnhanced = config.enableLlmEnhancement && enhancedCorrelations.any {
-                    it.analysis.length > 100
-                }
+                summary = summary
             )
         } finally {
             _isAnalyzing.value = false
@@ -885,70 +860,6 @@ class CrossDomainAnalyzer @Inject constructor(
             if (!overlaps) kept.add(candidate)
         }
         return kept
-    }
-
-    /**
-     * Enhance correlation analysis with LLM.
-     */
-    private suspend fun enhanceWithLlm(correlation: CorrelatedThreat): CorrelatedThreat {
-        if (!config.enableLlmEnhancement) return correlation
-        // No LLM loaded: do not build a prompt nobody can answer (it ran twice a minute in the
-        // scanning process and logged a bogus generation timeout each time)
-        if (!llmEngineManager.isGenerationAvailable()) return correlation
-
-        return try {
-            withTimeout(config.llmAnalysisTimeoutMs) {
-                val prompt = PromptTemplates.buildCorrelationAnalysisPrompt(
-                    correlation.detections,
-                    correlation.correlationType.displayName,
-                    correlation.metadata?.confidenceFactors ?: emptyList()
-                )
-
-                val llmAnalysis = llmEngineManager.generateResponse(prompt)
-
-                if (llmAnalysis != null && llmAnalysis.length > 50) {
-                    correlation.copy(
-                        analysis = llmAnalysis,
-                        recommendations = parseRecommendations(llmAnalysis) ?: correlation.recommendations
-                    )
-                } else {
-                    correlation
-                }
-            }
-        } catch (e: TimeoutCancellationException) {
-            Log.w(TAG, "LLM analysis timed out for correlation ${correlation.id}")
-            correlation
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.e(TAG, "LLM enhancement failed for correlation ${correlation.id}", e)
-            correlation
-        }
-    }
-
-    /**
-     * Parse recommendations from LLM output.
-     */
-    private fun parseRecommendations(llmOutput: String): List<String>? {
-        // Look for numbered list or bullet points
-        val recommendations = mutableListOf<String>()
-
-        // Try numbered format: 1. xxx, 2. xxx
-        // Line-anchored so digits inside an item ("...for 30 minutes") do not cut it short
-        val numberedPattern = Regex("""^\s*\d+[.)]\s+(.+)$""", RegexOption.MULTILINE)
-        numberedPattern.findAll(llmOutput).forEach {
-            recommendations.add(it.groupValues[1].trim())
-        }
-
-        if (recommendations.isNotEmpty()) return recommendations
-
-        // Try bullet format: - xxx or * xxx
-        val bulletPattern = Regex("""^\s*[-*]\s+(.+)$""", RegexOption.MULTILINE)
-        bulletPattern.findAll(llmOutput).forEach {
-            recommendations.add(it.groupValues[1].trim())
-        }
-
-        return recommendations.takeIf { it.isNotEmpty() }
     }
 
     // ==================== Helper Functions ====================

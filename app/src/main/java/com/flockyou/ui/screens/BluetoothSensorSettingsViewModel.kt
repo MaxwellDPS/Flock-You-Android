@@ -8,11 +8,13 @@ import com.flockyou.data.ScanSettings
 import com.flockyou.data.ScanSettingsRepository
 import com.flockyou.privilege.PrivilegeMode
 import com.flockyou.privilege.PrivilegeModeDetector
+import com.flockyou.service.ScanningServiceConnection
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
@@ -36,6 +38,8 @@ internal const val BLE_SIDELOAD_GAP_SECONDS = 4
  *   builds the longer of the setting and 60 s (as the scan loop does), else the setting
  * @param baseGapSeconds the gap before the next scan: 1 s on privileged builds, else the 4 s default
  * @param privilegeModeName "Sideload", "System(...)" or "OEM(...)"
+ * @param batteryModeName the mode the service scans with now (it follows the battery level and the charger);
+ *   the chosen mode, or blank in automatic mode, while the service has not reported one
  * @param scanSettings every persisted scan setting, for the advanced raw-fields fallback
  */
 @Immutable
@@ -52,7 +56,11 @@ data class BleScanSettingsUi(
 )
 
 /** Pure: the screen's view of [settings] under [mode]. */
-internal fun bleScanSettingsUi(settings: ScanSettings, mode: PrivilegeMode): BleScanSettingsUi {
+internal fun bleScanSettingsUi(
+    settings: ScanSettings,
+    mode: PrivilegeMode,
+    effectiveBatteryMode: String? = null
+): BleScanSettingsUi {
     val continuous = mode.hasContinuousBleScan
     return BleScanSettingsUi(
         bleScanDurationSeconds = settings.bleScanDurationSeconds,
@@ -65,7 +73,8 @@ internal fun bleScanSettingsUi(settings: ScanSettings, mode: PrivilegeMode): Ble
         },
         baseGapSeconds = if (continuous) BLE_CONTINUOUS_GAP_SECONDS else BLE_SIDELOAD_GAP_SECONDS,
         privilegeModeName = mode.toString(),
-        batteryModeName = settings.getBatteryMode().displayName,
+        batteryModeName = effectiveBatteryMode
+            ?: if (settings.autoBatteryAdaptive) "" else settings.getBatteryMode().displayName,
         autoBatteryAdaptive = settings.autoBatteryAdaptive,
         scanSettings = settings
     )
@@ -78,6 +87,7 @@ internal fun bleScanSettingsUi(settings: ScanSettings, mode: PrivilegeMode): Ble
 @HiltViewModel
 class BluetoothSensorSettingsViewModel @Inject constructor(
     scanSettingsRepository: ScanSettingsRepository,
+    serviceConnection: ScanningServiceConnection,
     @ApplicationContext context: Context
 ) : ViewModel() {
 
@@ -87,8 +97,10 @@ class BluetoothSensorSettingsViewModel @Inject constructor(
     private val initial = bleScanSettingsUi(ScanSettings(), privilegeMode)
 
     /** Everything the screen shows about the BLE scan settings. */
-    val bleSettings: StateFlow<BleScanSettingsUi> = scanSettingsRepository.settings
-        .map { bleScanSettingsUi(it, privilegeMode) }
+    val bleSettings: StateFlow<BleScanSettingsUi> = combine(
+        scanSettingsRepository.settings,
+        serviceConnection.batteryState.map { it?.modeName }.distinctUntilChanged()
+    ) { settings, batteryMode -> bleScanSettingsUi(settings, privilegeMode, batteryMode) }
         .catch { emit(initial) }
         .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), initial)

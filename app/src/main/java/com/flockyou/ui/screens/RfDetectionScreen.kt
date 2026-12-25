@@ -15,6 +15,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -217,9 +218,10 @@ private fun LazyListScope.rfFlaggedItems(lists: RfAnalysisLists, isScanning: Boo
             SensorEmptyState(
                 icon = Icons.Filled.VerifiedUser,
                 title = if (isScanning) "Nothing flagged" else "Not scanning",
-                body = "No jammers, drones or unusual RF activity. Your RF environment appears normal."
+                body = rfNothingFlaggedText(lists, isScanning)
             )
         }
+        rfHiddenSignalsItem(lists)
         return
     }
     items(items = lists.anomalies, key = { "rf-anomaly-${it.id}" }, contentType = { "rf-flagged" }) { anomaly ->
@@ -228,13 +230,30 @@ private fun LazyListScope.rfFlaggedItems(lists: RfAnalysisLists, isScanning: Boo
     items(items = lists.drones, key = { "rf-drone-${it.bssid}" }, contentType = { "rf-flagged" }) { drone ->
         RfFlaggedDroneRow(drone)
     }
+    rfHiddenSignalsItem(lists)
+}
+
+/** Simple mode: how many low-confidence signals the list leaves out. */
+private fun LazyListScope.rfHiddenSignalsItem(lists: RfAnalysisLists) {
+    val text = rfHiddenSignalsText(lists) ?: return
+    sensorSection(key = "rf-flagged-hidden", contentType = "rf-hidden") {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
 }
 
 /** "Radio environment": Wi-Fi based risk hero, last 24 hours strip and the RF event timeline. */
 private fun LazyListScope.rfEnvironmentItems(rfState: RfUiState, lists: RfAnalysisLists, advanced: Boolean) {
     sensorSectionHeader(key = "rf-environment-header", title = "Radio environment")
     sensorSection(key = "rf-hero", contentType = "rf-hero") {
-        RfHeroCard(rfStatus = rfState.rfStatus, isScanning = rfState.isScanning)
+        RfHeroCard(
+            rfStatus = rfState.rfStatus,
+            isScanning = rfState.isScanning,
+            signalsHidden = lists.hiddenLowConfidence > 0
+        )
     }
     sensorSection(key = "rf-history", contentType = "rf-history") {
         if (rfState.history24h.isEmpty()) {

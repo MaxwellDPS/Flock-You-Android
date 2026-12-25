@@ -15,6 +15,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Directions
 import androidx.compose.material.icons.filled.FileDownload
@@ -92,6 +93,8 @@ internal class DetectionDetailActions(
     val onNavigate: (() -> Unit)? = null,
     val onToggleOwnDevice: (() -> Unit)? = null,
     val onLocate: (() -> Unit)? = null,
+    /** "Learn this device"; null when the row has no device to recognise. */
+    val onLearnDevice: (() -> Unit)? = null,
     val onAnalyze: (() -> Unit)? = null,
     val onPrioritize: (() -> Unit)? = null,
     /** Opens the map's live drone layer; non-null only for Remote ID drones when the map is built in. */
@@ -199,6 +202,9 @@ private fun DetectionDetailMoreMenu(
                 } else {
                     MenuEntry("This is mine", Icons.Default.PhoneAndroid) { pick(toggle) }
                 }
+            }
+            actions.onLearnDevice?.let { learn ->
+                MenuEntry("Learn this device", Icons.Default.BookmarkAdd) { pick(learn) }
             }
             actions.onLocate?.let { locate -> MenuEntry("Locate tracker", Icons.Default.MyLocation) { pick(locate) } }
             if (advanced) {

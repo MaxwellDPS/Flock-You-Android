@@ -47,6 +47,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.flockyou.data.BatteryAdaptiveMode
 import com.flockyou.data.ScanSettings
 import com.flockyou.privilege.PrivilegeMode
 import com.flockyou.privilege.PrivilegeModeDetector
@@ -66,6 +67,8 @@ import com.flockyou.ui.components.StatusTone
 import com.flockyou.ui.components.SwitchRow
 import com.flockyou.ui.components.TechnicalDetailsSection
 import com.flockyou.ui.components.rawFieldsOf
+import com.flockyou.ui.components.settings.PresetOptionCard
+import com.flockyou.ui.components.settings.PresetOptionGroup
 import com.flockyou.ui.screens.ScanTimingSettingsHolder
 import com.flockyou.ui.screens.SettingsViewModel
 import com.flockyou.ui.screens.WifiThrottleStatusSection
@@ -77,7 +80,7 @@ import com.flockyou.ui.theme.FlockYouTheme
  *
  * Ported from the old Settings screen (where battery optimization sat under Security):
  * battery optimization status + request button, auto-start on boot, the WiFi interval / BLE
- * window sliders, seen-device tracking, and a read-only line on what the privilege mode allows.
+ * window sliders, battery-adaptive scanning, seen-device tracking, and a read-only line on what the privilege mode allows.
  * Advanced mode adds a "Technical details" section with the persisted scan settings, the raw
  * power state and the WiFi throttle / device-idle state ([WifiThrottleStatusSection]).
  */
@@ -134,7 +137,9 @@ fun BackgroundScanningScreen(onNavigateBack: () -> Unit) {
                 scanSettings.bleScanDurationSeconds,
                 enabled
             )
-        }
+        },
+        onAutoBatteryAdaptiveChange = scanTiming::setAutoBatteryAdaptive,
+        onBatteryModeChange = scanTiming::setBatteryAdaptiveMode
     )
 }
 
@@ -188,7 +193,9 @@ private fun BackgroundScanningContent(
     onAutoStartChange: (Boolean) -> Unit,
     onWifiIntervalFinished: (Int) -> Unit,
     onBleDurationFinished: (Int) -> Unit,
-    onTrackSeenDevicesChange: (Boolean) -> Unit
+    onTrackSeenDevicesChange: (Boolean) -> Unit,
+    onAutoBatteryAdaptiveChange: (Boolean) -> Unit,
+    onBatteryModeChange: (BatteryAdaptiveMode) -> Unit
 ) {
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -215,6 +222,13 @@ private fun BackgroundScanningContent(
                     onWifiIntervalFinished = onWifiIntervalFinished,
                     onBleDurationFinished = onBleDurationFinished,
                     onTrackSeenDevicesChange = onTrackSeenDevicesChange
+                )
+            }
+            item(key = "battery", contentType = "group") {
+                BatteryAdaptiveGroup(
+                    scanSettings = scanSettings,
+                    onAutoChange = onAutoBatteryAdaptiveChange,
+                    onModeChange = onBatteryModeChange
                 )
             }
             item(key = "technical", contentType = "technical") {
@@ -333,6 +347,50 @@ private fun ScanTimingGroup(
     }
 }
 
+/** Subtitle of the battery-adaptive switch, from the levels [BatteryAdaptiveMode.forBatteryLevel] uses. */
+internal fun batteryAdaptiveSummary(auto: Boolean): String = if (auto) {
+    "Fastest above ${BatteryAdaptiveMode.BALANCED.batteryThreshold}% battery, slower below " +
+        "${BatteryAdaptiveMode.BATTERY_SAVER.batteryThreshold}% and ${BatteryAdaptiveMode.MINIMAL.batteryThreshold}%"
+} else {
+    "Off: the speed below is used at every battery level"
+}
+
+@Composable
+private fun BatteryAdaptiveGroup(
+    scanSettings: ScanSettings,
+    onAutoChange: (Boolean) -> Unit,
+    onModeChange: (BatteryAdaptiveMode) -> Unit
+) {
+    SettingsGroup(title = "Battery") {
+        SwitchRow(
+            title = "Battery-adaptive scanning",
+            subtitle = batteryAdaptiveSummary(scanSettings.autoBatteryAdaptive),
+            icon = Icons.Filled.BatterySaver,
+            checked = scanSettings.autoBatteryAdaptive,
+            onCheckedChange = onAutoChange
+        )
+        if (!scanSettings.autoBatteryAdaptive) {
+            val selected = scanSettings.getBatteryMode()
+            PresetOptionGroup(modifier = Modifier.padding(horizontal = FlockTheme.spacing.lg)) {
+                BatteryAdaptiveMode.entries.forEach { mode ->
+                    PresetOptionCard(
+                        title = mode.displayName,
+                        description = mode.description,
+                        selected = mode == selected,
+                        onSelect = { onModeChange(mode) }
+                    )
+                }
+            }
+        }
+        Text(
+            text = "Affects Wi-Fi and Bluetooth scanning. While charging, Flock You always scans at the fastest speed.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = FlockTheme.spacing.lg, vertical = FlockTheme.spacing.md)
+        )
+    }
+}
+
 @Composable
 private fun BackgroundScanningTechnicalDetails(
     scanSettings: ScanSettings,
@@ -423,7 +481,7 @@ private fun PreviewContent(advanced: Boolean, unrestricted: Boolean, mode: Privi
             Column {
                 BackgroundScanningContent(
                     onNavigateBack = {},
-                    scanSettings = ScanSettings(),
+                    scanSettings = ScanSettings(autoBatteryAdaptive = !advanced),
                     powerState = BackgroundPowerState(ignoringBatteryOptimizations = unrestricted, autoStartOnBoot = true),
                     privilegeMode = mode,
                     scanStats = if (advanced) ScanStatistics() else null,
@@ -431,7 +489,9 @@ private fun PreviewContent(advanced: Boolean, unrestricted: Boolean, mode: Privi
                     onAutoStartChange = {},
                     onWifiIntervalFinished = {},
                     onBleDurationFinished = {},
-                    onTrackSeenDevicesChange = {}
+                    onTrackSeenDevicesChange = {},
+                    onAutoBatteryAdaptiveChange = {},
+                    onBatteryModeChange = {}
                 )
             }
         }

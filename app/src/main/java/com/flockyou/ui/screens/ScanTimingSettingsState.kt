@@ -2,6 +2,7 @@ package com.flockyou.ui.screens
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.flockyou.data.BatteryAdaptiveMode
 import com.flockyou.data.ScanSettings
 import com.flockyou.data.ScanSettingsRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -46,5 +47,14 @@ class ScanTimingSettingsHolder @Inject constructor(
 
     fun setTrackSeenDevices(enabled: Boolean) {
         viewModelScope.launch { scanSettingsRepository.setTrackSeenDevices(enabled) }
+    }
+
+    /** The service reads the change from the shared store and applies it at once. */
+    fun setAutoBatteryAdaptive(enabled: Boolean) {
+        viewModelScope.launch { scanSettingsRepository.setAutoBatteryAdaptive(enabled) }
+    }
+
+    fun setBatteryAdaptiveMode(mode: BatteryAdaptiveMode) {
+        viewModelScope.launch { scanSettingsRepository.setBatteryAdaptiveMode(mode.id) }
     }
 }

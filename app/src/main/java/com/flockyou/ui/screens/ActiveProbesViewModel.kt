@@ -311,9 +311,8 @@ class ActiveProbesViewModel @Inject constructor(
 
     suspend fun setSafetyLimits(
         maxLfDurationMs: Int? = null,
-        maxIrStrobeDurationMs: Int? = null,
-        maxReplayCount: Int? = null
-    ) = settingsRepository.setSafetyLimits(maxLfDurationMs, maxIrStrobeDurationMs, maxReplayCount)
+        maxIrStrobeDurationMs: Int? = null
+    ) = settingsRepository.setSafetyLimits(maxLfDurationMs, maxIrStrobeDurationMs)
 
     suspend fun setProbeConsent(probeId: String, granted: Boolean) {
         if (granted) settingsRepository.grantProbeConsent(probeId)

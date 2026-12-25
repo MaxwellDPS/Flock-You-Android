@@ -10,14 +10,10 @@ import com.flockyou.data.model.ThreatLevel
  * - Pattern recognition across detection history
  * - Summary prompts for daily/weekly reports
  * - Batch analysis for groups of similar detections
- * - Cross-domain correlation analysis
  * - IMSI catcher combo analysis
  * - Coordination likelihood scoring
  */
 object BatchPromptTemplates {
-
-    /** Most detections listed in a correlation prompt; the rest are summarised as "+N more". */
-    internal const val MAX_CORRELATION_DETECTIONS = 12
 
     /**
      * Build a prompt to analyze patterns across multiple detections.
@@ -298,95 +294,6 @@ Continue for all trackers...
 COMBINED_RISK: <overall tracking risk from all devices>
 PATTERN: <any concerning pattern across devices>
 PRIORITY_ACTION: <most important action to take>"""
-
-        return wrapGemmaPrompt(content)
-    }
-
-    /**
-     * Build a prompt for cross-domain correlation analysis.
-     * Used to analyze patterns across BLE, WiFi, Cellular, and GNSS detections.
-     *
-     * @param detections List of detections involved in the correlation
-     * @param correlationType The type of correlation pattern detected
-     * @param confidenceFactors Factors that support this correlation
-     * @return A prompt for LLM-enhanced correlation analysis
-     */
-    fun buildCorrelationAnalysisPrompt(
-        detections: List<Detection>,
-        correlationType: String,
-        confidenceFactors: List<String>
-    ): String {
-        // A spatial cluster can hold many detections; cap them so the prompt fits the
-        // on-device model's context window.
-        val shown = detections.take(MAX_CORRELATION_DETECTIONS)
-        val omitted = detections.size - shown.size
-        val detectionsSection = shown.mapIndexed { index, d ->
-            """Detection ${index + 1}:
-- Type: ${d.deviceType.displayName}
-- Protocol: ${d.protocol.displayName}
-- Method: ${d.detectionMethod.displayName}
-- Threat Level: ${d.threatLevel.displayName}
-- Signal: ${SignalLabels.value(d)}
-- Time: ${formatTimestampRelative(d.timestamp)}
-${promptAddressLine(d.macAddress, "Identifier")?.let { "- $it" } ?: ""}
-${if (d.latitude != null) "- Location: ${String.format("%.5f", d.latitude)}, ${String.format("%.5f", d.longitude)}" else ""}"""
-        }.joinToString("\n\n") + if (omitted > 0) "\n\n(+$omitted more detections not shown)" else ""
-
-        val factorsSection = if (confidenceFactors.isNotEmpty()) {
-            """
-
-=== CORRELATION EVIDENCE ===
-${confidenceFactors.joinToString("\n") { "- $it" }}"""
-        } else ""
-
-        val content = """You are analyzing a CROSS-DOMAIN CORRELATION of surveillance detections.
-
-=== CORRELATION TYPE ===
-$correlationType
-
-This correlation was detected because multiple surveillance signals from DIFFERENT domains
-(e.g., cellular + GPS, WiFi + Bluetooth, etc.) appear to be related.
-
-=== DETECTIONS INVOLVED ===
-$detectionsSection
-$factorsSection
-
-=== ANALYSIS REQUIRED ===
-Analyze this correlation and provide:
-
-1. **Assessment**: Is this a genuine coordinated surveillance operation, or could these be coincidental?
-
-2. **Threat Analysis**: What is the combined threat from these correlated detections?
-
-3. **Technical Explanation**: Why do these detections suggest coordination?
-   - Explain the technical relationship between the detection types
-   - Note any classic surveillance patterns (e.g., IMSI catcher + GPS jammer)
-
-4. **Recommendations**: Provide 3-5 SPECIFIC actionable recommendations.
-   - Prioritize by urgency
-   - Include both immediate actions and longer-term precautions
-
-5. **False Positive Assessment**: What factors might indicate this is a false correlation?
-
-Format your response as:
-
-## Assessment
-[Your assessment of whether this is genuine coordinated surveillance]
-
-## Threat Level
-[CRITICAL/HIGH/MEDIUM/LOW] - [Brief justification]
-
-## Technical Analysis
-[Explanation of why these detections are correlated]
-
-## Recommendations
-1. [Most urgent action]
-2. [Second priority]
-3. [Third priority]
-[Continue as needed]
-
-## False Positive Indicators
-[Factors that might indicate false positive]"""
 
         return wrapGemmaPrompt(content)
     }

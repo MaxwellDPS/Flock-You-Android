@@ -64,8 +64,6 @@ class FalsePositiveAnalyzer @Inject constructor(
 
         /** Categories backed by something the remote device cannot choose. */
         private val CORROBORATING_CATEGORIES = setOf(
-            FpCategory.HOME_LOCATION,
-            FpCategory.WORK_LOCATION,
             FpCategory.MARKED_SAFE_AREA
         )
 
@@ -506,9 +504,9 @@ class FalsePositiveAnalyzer @Inject constructor(
             fpScore += it.weight
         }
 
-        // Check 5: Location context (home, work, known safe areas)
+        // Check 5: Location context (known safe areas)
         if (contextInfo != null) {
-            checkLocationContext(detection, contextInfo)?.let {
+            checkLocationContext(contextInfo)?.let {
                 reasons.add(it)
                 fpScore += it.weight
             }
@@ -706,9 +704,9 @@ class FalsePositiveAnalyzer @Inject constructor(
             fpScore += infrastructureResult.weight
         }
 
-        // Check 5: Location context (home, work, known safe areas)
+        // Check 5: Location context (known safe areas)
         if (contextInfo != null) {
-            val locationResult = checkLocationContext(detection, contextInfo)
+            val locationResult = checkLocationContext(contextInfo)
             if (locationResult != null) {
                 reasons.add(locationResult)
                 fpScore += locationResult.weight
@@ -878,35 +876,7 @@ class FalsePositiveAnalyzer @Inject constructor(
         return null
     }
 
-    private fun checkLocationContext(detection: Detection, context: FpContextInfo): FpReason? {
-        // If user is at home and detection is within home radius
-        if (context.isAtHome && detection.latitude != null && detection.longitude != null) {
-            if (context.homeLatitude != null && context.homeLongitude != null) {
-                val distance = haversineDistance(
-                    detection.latitude, detection.longitude,
-                    context.homeLatitude, context.homeLongitude
-                )
-                if (distance < 50) { // Within 50m of home
-                    return FpReason(
-                        category = FpCategory.HOME_LOCATION,
-                        description = "Detected at your home location (likely your own or neighbor's device)",
-                        weight = 0.5f,
-                        technicalDetail = "Detection is ${distance.toInt()}m from registered home location"
-                    )
-                }
-            }
-        }
-
-        // If at known work location
-        if (context.isAtWork) {
-            return FpReason(
-                category = FpCategory.WORK_LOCATION,
-                description = "Detected at your workplace (expected business infrastructure)",
-                weight = 0.4f,
-                technicalDetail = "User is at registered work location"
-            )
-        }
-
+    private fun checkLocationContext(context: FpContextInfo): FpReason? {
         // The device is part of the learned normal environment of a place the user saved.
         // Deliberately NOT a corroborating category: sustained presence is something a
         // planted device can achieve, so this alone can never reach the alert-suppression
@@ -1018,8 +988,6 @@ class FalsePositiveAnalyzer @Inject constructor(
         val contextSection = contextInfo?.let {
             """
 === USER CONTEXT ===
-At Home: ${it.isAtHome}
-At Work: ${it.isAtWork}
 Known Safe Area: ${it.isKnownSafeArea}
 Normal at saved place: ${if (it.baselinePlaceName != null) "YES (seen there on several days)" else "NO"}
 Time: ${if (it.isNightTime) "Night" else "Day"}
@@ -1169,12 +1137,6 @@ EXPLANATION: user-friendly explanation
             topReason?.category == FpCategory.PUBLIC_INFRASTRUCTURE ->
                 "This appears to be legitimate public WiFi infrastructure. ${topReason.description}."
 
-            topReason?.category == FpCategory.HOME_LOCATION ->
-                "Detected at your home - this is likely your own device or a neighbor's. Home networks commonly show up in scans."
-
-            topReason?.category == FpCategory.WORK_LOCATION ->
-                "Detected at your workplace - business infrastructure and colleague devices are expected here."
-
             topReason?.category == FpCategory.WEAK_SIGNAL ->
                 "This weak signal is likely from a distant legitimate device or RF interference, not targeted surveillance."
 
@@ -1186,16 +1148,6 @@ EXPLANATION: user-friendly explanation
         }
     }
 
-    private fun haversineDistance(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
-        val r = 6371000.0 // Earth radius in meters
-        val dLat = Math.toRadians(lat2 - lat1)
-        val dLon = Math.toRadians(lon2 - lon1)
-        val a = kotlin.math.sin(dLat / 2) * kotlin.math.sin(dLat / 2) +
-                kotlin.math.cos(Math.toRadians(lat1)) * kotlin.math.cos(Math.toRadians(lat2)) *
-                kotlin.math.sin(dLon / 2) * kotlin.math.sin(dLon / 2)
-        val c = 2 * kotlin.math.atan2(kotlin.math.sqrt(a), kotlin.math.sqrt(1 - a))
-        return r * c
-    }
 }
 
 // ==================== DATA CLASSES ====================
@@ -1254,8 +1206,6 @@ enum class FpCategory(val displayName: String) {
     BENIGN_DEVICE("Known Benign Device"),
     CONSUMER_SMART_HOME("Consumer Smart Home"),
     PUBLIC_INFRASTRUCTURE("Public Infrastructure"),
-    HOME_LOCATION("Home Location"),
-    WORK_LOCATION("Work Location"),
     MARKED_SAFE_AREA("Area You Marked Safe"),
     PLACE_BASELINE("Normal at a Saved Place"),
     WEAK_SIGNAL("Weak Signal"),
@@ -1286,17 +1236,10 @@ enum class FpAnalysisMethod {
  * Context information to help with FP analysis
  */
 data class FpContextInfo(
-    val isAtHome: Boolean = false,
-    val homeLatitude: Double? = null,
-    val homeLongitude: Double? = null,
-    val isAtWork: Boolean = false,
-    val workLatitude: Double? = null,
-    val workLongitude: Double? = null,
     val isKnownSafeArea: Boolean = false,
     /** Name of the saved place whose learned baseline contains this detection's identity. */
     val baselinePlaceName: String? = null,
-    val isNightTime: Boolean = false,
-    val recentlyTraveled: Boolean = false
+    val isNightTime: Boolean = false
 )
 
 /**

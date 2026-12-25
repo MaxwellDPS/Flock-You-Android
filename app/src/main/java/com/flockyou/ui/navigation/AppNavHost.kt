@@ -405,7 +405,8 @@ private fun AppNavGraph(
                 onOpenDetection = onOpenDetection,
                 // The Nearby tab opens on its Bluetooth segment (its default).
                 onOpenNearby = { navController.navigateToTab(Route.Nearby) },
-                onLocateTracker = { target -> navController.navigateSingleTop(Route.trackerLocate(target)) }
+                onLocateTracker = { target -> navController.navigateSingleTop(Route.trackerLocate(target)) },
+                onOpenDetections = { navController.navigateToTab(Route.Detections) }
             )
         }
         composable<Route.WifiSecurity> {

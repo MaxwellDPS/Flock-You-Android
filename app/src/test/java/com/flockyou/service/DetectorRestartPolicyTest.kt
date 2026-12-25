@@ -87,4 +87,28 @@ class DetectorRestartPolicyTest {
         assertFalse(DetectorRestartPolicy.isBleHeartbeatStale(1L, now = 1L + threshold, cycleMs = cycle))
         assertTrue(DetectorRestartPolicy.isBleHeartbeatStale(1L, now = 2L + threshold, cycleMs = cycle))
     }
+
+    // ---------- WiFi restart ----------
+
+    @Test
+    fun `a WiFi restart helps only when scans can be expected`() {
+        fun canHelp(status: SubsystemStatus, idle: Boolean = false, monitor: Boolean = false) =
+            WifiRestartPolicy.canHelp(status, deviceIdle = idle, monitorOwnsRadio = monitor)
+
+        assertTrue(canHelp(SubsystemStatus.Active))
+        assertTrue(canHelp(SubsystemStatus.Error(-3, "scan failed")))
+        assertFalse(canHelp(SubsystemStatus.Active, idle = true))
+        assertFalse(canHelp(SubsystemStatus.Active, monitor = true))
+        assertFalse(canHelp(SubsystemStatus.Paused("device idle")))
+        assertFalse(canHelp(SubsystemStatus.Disabled))
+        assertFalse(canHelp(SubsystemStatus.PermissionDenied("ACCESS_FINE_LOCATION")))
+    }
+
+    @Test
+    fun `a WiFi loop restarted a moment ago is not restarted again`() {
+        val now = 1_000_000L
+        assertFalse(WifiRestartPolicy.settling(null, now))
+        assertTrue(WifiRestartPolicy.settling(now - 30_000L, now))
+        assertFalse(WifiRestartPolicy.settling(now - WifiRestartPolicy.SETTLE_MS, now))
+    }
 }

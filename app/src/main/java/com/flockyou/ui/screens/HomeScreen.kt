@@ -30,6 +30,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flockyou.R
 import com.flockyou.config.OemFeatureFlags
@@ -50,6 +51,7 @@ import com.flockyou.ui.navigation.isEnabled
 import com.flockyou.ui.theme.FlockTheme
 import kotlinx.coroutines.launch
 
+private const val CONTENT_TYPE_TEST_MODE = "home_test_mode"
 private const val CONTENT_TYPE_HERO = "home_hero"
 private const val CONTENT_TYPE_SENSORS = "home_sensors"
 private const val CONTENT_TYPE_MORE = "home_more"
@@ -60,7 +62,7 @@ private const val CONTENT_TYPE_TECHNICAL = "home_technical"
  * the only scan control (its review button opens the Detections "Needs attention" tab), the sensor tiles, a "More" group that keeps
  * Flipper / Bug sweep / Route sweep / Drones / Aircraft history reachable, and the advanced technical details.
  *
- * Collects only [MainViewModel.homeState]. The app scaffold collects `userMessages` and pads
+ * Collects only [MainViewModel.homeState] and whether the test mode banner shows. The app scaffold collects `userMessages` and pads
  * for the bottom bar, so this screen consumes no navigation-bar insets of its own.
  */
 @Composable
@@ -71,6 +73,8 @@ fun HomeScreen(
     modifier: Modifier = Modifier
 ) {
     val state by viewModel.homeState.collectAsStateWithLifecycle()
+    val testModeBanner: TestModeBannerViewModel = hiltViewModel()
+    val showTestModeBanner by testModeBanner.visible.collectAsStateWithLifecycle()
     val advanced = LocalAdvancedMode.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -138,6 +142,7 @@ fun HomeScreen(
         ) {
             HomeContent(
                 state = state,
+                showTestModeBanner = showTestModeBanner,
                 privilegeModeText = privilegeModeText,
                 onReviewAttention = {
                     viewModel.selectDetectionsTab(DetectionsTab.NEEDS_ATTENTION)
@@ -156,6 +161,7 @@ fun HomeScreen(
 @Composable
 private fun HomeContent(
     state: HomeUiState,
+    showTestModeBanner: Boolean,
     privilegeModeText: String,
     onReviewAttention: () -> Unit,
     onNavigate: (Route) -> Unit,
@@ -169,6 +175,10 @@ private fun HomeContent(
         contentPadding = PaddingValues(horizontal = spacing.lg, vertical = spacing.md),
         verticalArrangement = Arrangement.spacedBy(spacing.md)
     ) {
+        if (showTestModeBanner) {
+            item(key = "test_mode_banner", contentType = CONTENT_TYPE_TEST_MODE) { TestModeActiveBanner() }
+        }
+
         item(key = "hero", contentType = CONTENT_TYPE_HERO) {
             HomeStatusHero(
                 state = state,

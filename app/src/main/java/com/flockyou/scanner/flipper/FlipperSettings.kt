@@ -59,8 +59,11 @@ data class FlipperSettings(
     val enableWifiScanning: Boolean = true,
     val enableSubGhzScanning: Boolean = true,
     val enableBleScanning: Boolean = true,
-    val enableIrScanning: Boolean = false,
-    val enableNfcScanning: Boolean = false,
+    // Each of these decides whether the phone keeps what the Flipper reports; none is sent to
+    // the Flipper. Infrared and NFC are switched on at the Flipper itself (off there by
+    // default), so they are on here: a result of these types means the user asked for it.
+    val enableIrScanning: Boolean = true,
+    val enableNfcScanning: Boolean = true,
 
     // No Sub-GHz frequency range: the firmware hops its own frequency table and ignores the
     // range of a scan request, so the stored range changed nothing.
@@ -69,52 +72,15 @@ data class FlipperSettings(
     val wipsEnabled: Boolean = true,
     val wipsEvilTwinDetection: Boolean = true,
     val wipsDeauthDetection: Boolean = true,
-    val wipsKarmaDetection: Boolean = true,
-    val wipsRogueApDetection: Boolean = true,
+    val wipsKarmaDetection: Boolean = true
+    // No rogue-AP switch: the firmware never raises that alert. One that arrives anyway is kept.
 
-    // Timing settings
-    val wifiScanIntervalSeconds: Int = DEFAULT_WIFI_SCAN_INTERVAL_SECONDS,
-    val bleScanIntervalSeconds: Int = DEFAULT_BLE_SCAN_INTERVAL_SECONDS,
-    val heartbeatIntervalSeconds: Int = DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
+    // No WiFi, BLE or Sub-GHz scan intervals: the firmware scans continuously on its own and does
+    // nothing with a scan request, so the stored intervals changed nothing.
 
     // No threat-assessment thresholds: a "strong signal" level and a "tracker frequency
     // tolerance" were stored here, had no screen and were read by nothing.
-
-    // ==================== Alert & Notification Settings ====================
-
-    // Haptic feedback settings
-    val hapticFeedbackEnabled: Boolean = true,
-    val hapticForLowSeverity: Boolean = false,
-    val hapticForMediumSeverity: Boolean = true,
-    val hapticForHighSeverity: Boolean = true,
-    val hapticForCriticalSeverity: Boolean = true,
-
-    // Sound settings
-    val alertSoundsEnabled: Boolean = true,
-    val soundForLowSeverity: FlipperAlertSound = FlipperAlertSound.SILENT,
-    val soundForMediumSeverity: FlipperAlertSound = FlipperAlertSound.SYSTEM_NOTIFICATION,
-    val soundForHighSeverity: FlipperAlertSound = FlipperAlertSound.SYSTEM_DEFAULT,
-    val soundForCriticalSeverity: FlipperAlertSound = FlipperAlertSound.SYSTEM_ALARM,
-    val respectSilentMode: Boolean = true,
-
-    // Notification settings
-    val notificationsEnabled: Boolean = true,
-    val showQuickActions: Boolean = true,
-    val groupNotifications: Boolean = true
-) {
-    companion object {
-        // The one place the scan timing defaults live. These are the values the repository
-        // has always returned when nothing is stored, so nobody's timing changes; the data
-        // class used to carry different numbers (30/15/20) that were only ever visible
-        // before the stored settings had loaded.
-        const val DEFAULT_WIFI_SCAN_INTERVAL_SECONDS = 20
-        // No sub-GHz interval: the firmware hops continuously over its frequency list on its
-        // own (1 s per frequency) and ignores the phone's scan request, so a stored interval
-        // ("flipper_subghz_interval") is no longer read and changes nothing.
-        const val DEFAULT_BLE_SCAN_INTERVAL_SECONDS = 15
-        const val DEFAULT_HEARTBEAT_INTERVAL_SECONDS = 5
-    }
-}
+)
 
 /**
  * Whether the app may open a USB connection on its own (at startup, or when a Flipper is
@@ -174,10 +140,15 @@ data class RecentFlipperDevice(
 data class AutoReconnectState(
     val isReconnecting: Boolean = false,
     val attemptNumber: Int = 0,
-    val maxAttempts: Int = 5,
+    val maxAttempts: Int = MAX_ATTEMPTS,
     val lastAttemptTimestamp: Long = 0,
     val nextAttemptDelayMs: Long = 0
-)
+) {
+    companion object {
+        /** How often a lost link is retried before giving up. */
+        const val MAX_ATTEMPTS = 5
+    }
+}
 
 @Singleton
 class FlipperSettingsRepository @Inject constructor(
@@ -198,10 +169,6 @@ class FlipperSettingsRepository @Inject constructor(
         // Connection history - stored as JSON-like string set
         val RECENT_DEVICES = stringSetPreferencesKey("recent_flipper_devices")
 
-        // Auto-reconnect settings
-        val AUTO_RECONNECT_ENABLED = booleanPreferencesKey("auto_reconnect_enabled")
-        val AUTO_RECONNECT_MAX_ATTEMPTS = intPreferencesKey("auto_reconnect_max_attempts")
-
         // Scan toggles
         val ENABLE_WIFI_SCANNING = booleanPreferencesKey("flipper_enable_wifi")
         val ENABLE_SUBGHZ_SCANNING = booleanPreferencesKey("flipper_enable_subghz")
@@ -209,39 +176,11 @@ class FlipperSettingsRepository @Inject constructor(
         val ENABLE_IR_SCANNING = booleanPreferencesKey("flipper_enable_ir")
         val ENABLE_NFC_SCANNING = booleanPreferencesKey("flipper_enable_nfc")
 
-        // Sub-GHz frequency range
-
         // WIPS settings
         val WIPS_ENABLED = booleanPreferencesKey("wips_enabled")
         val WIPS_EVIL_TWIN = booleanPreferencesKey("wips_evil_twin")
         val WIPS_DEAUTH = booleanPreferencesKey("wips_deauth")
         val WIPS_KARMA = booleanPreferencesKey("wips_karma")
-        val WIPS_ROGUE_AP = booleanPreferencesKey("wips_rogue_ap")
-
-        // Timing
-        val WIFI_SCAN_INTERVAL = intPreferencesKey("flipper_wifi_interval")
-        val BLE_SCAN_INTERVAL = intPreferencesKey("flipper_ble_interval")
-        val HEARTBEAT_INTERVAL = intPreferencesKey("flipper_heartbeat_interval")
-
-        // Thresholds
-
-        // Alert & Notification settings
-        val HAPTIC_FEEDBACK_ENABLED = booleanPreferencesKey("flipper_haptic_enabled")
-        val HAPTIC_FOR_LOW = booleanPreferencesKey("flipper_haptic_low")
-        val HAPTIC_FOR_MEDIUM = booleanPreferencesKey("flipper_haptic_medium")
-        val HAPTIC_FOR_HIGH = booleanPreferencesKey("flipper_haptic_high")
-        val HAPTIC_FOR_CRITICAL = booleanPreferencesKey("flipper_haptic_critical")
-
-        val ALERT_SOUNDS_ENABLED = booleanPreferencesKey("flipper_sounds_enabled")
-        val SOUND_FOR_LOW = stringPreferencesKey("flipper_sound_low")
-        val SOUND_FOR_MEDIUM = stringPreferencesKey("flipper_sound_medium")
-        val SOUND_FOR_HIGH = stringPreferencesKey("flipper_sound_high")
-        val SOUND_FOR_CRITICAL = stringPreferencesKey("flipper_sound_critical")
-        val RESPECT_SILENT_MODE = booleanPreferencesKey("flipper_respect_silent_mode")
-
-        val NOTIFICATIONS_ENABLED = booleanPreferencesKey("flipper_notifications_enabled")
-        val SHOW_QUICK_ACTIONS = booleanPreferencesKey("flipper_show_quick_actions")
-        val GROUP_NOTIFICATIONS = booleanPreferencesKey("flipper_group_notifications")
     }
 
     val settings: Flow<FlipperSettings> = context.flipperDataStore.data.map { preferences ->
@@ -257,48 +196,15 @@ class FlipperSettingsRepository @Inject constructor(
             enableWifiScanning = preferences[PreferencesKeys.ENABLE_WIFI_SCANNING] ?: true,
             enableSubGhzScanning = preferences[PreferencesKeys.ENABLE_SUBGHZ_SCANNING] ?: true,
             enableBleScanning = preferences[PreferencesKeys.ENABLE_BLE_SCANNING] ?: true,
-            enableIrScanning = preferences[PreferencesKeys.ENABLE_IR_SCANNING] ?: false,
-            enableNfcScanning = preferences[PreferencesKeys.ENABLE_NFC_SCANNING] ?: false,
-
+            enableIrScanning = preferences[PreferencesKeys.ENABLE_IR_SCANNING] ?: true,
+            enableNfcScanning = preferences[PreferencesKeys.ENABLE_NFC_SCANNING] ?: true,
 
             wipsEnabled = preferences[PreferencesKeys.WIPS_ENABLED] ?: true,
             wipsEvilTwinDetection = preferences[PreferencesKeys.WIPS_EVIL_TWIN] ?: true,
             wipsDeauthDetection = preferences[PreferencesKeys.WIPS_DEAUTH] ?: true,
-            wipsKarmaDetection = preferences[PreferencesKeys.WIPS_KARMA] ?: true,
-            wipsRogueApDetection = preferences[PreferencesKeys.WIPS_ROGUE_AP] ?: true,
-
-            wifiScanIntervalSeconds = preferences[PreferencesKeys.WIFI_SCAN_INTERVAL] ?: FlipperSettings.DEFAULT_WIFI_SCAN_INTERVAL_SECONDS,
-            bleScanIntervalSeconds = preferences[PreferencesKeys.BLE_SCAN_INTERVAL] ?: FlipperSettings.DEFAULT_BLE_SCAN_INTERVAL_SECONDS,
-            heartbeatIntervalSeconds = preferences[PreferencesKeys.HEARTBEAT_INTERVAL] ?: FlipperSettings.DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
-
-
-            // Alert & notification settings
-            hapticFeedbackEnabled = preferences[PreferencesKeys.HAPTIC_FEEDBACK_ENABLED] ?: true,
-            hapticForLowSeverity = preferences[PreferencesKeys.HAPTIC_FOR_LOW] ?: false,
-            hapticForMediumSeverity = preferences[PreferencesKeys.HAPTIC_FOR_MEDIUM] ?: true,
-            hapticForHighSeverity = preferences[PreferencesKeys.HAPTIC_FOR_HIGH] ?: true,
-            hapticForCriticalSeverity = preferences[PreferencesKeys.HAPTIC_FOR_CRITICAL] ?: true,
-
-            alertSoundsEnabled = preferences[PreferencesKeys.ALERT_SOUNDS_ENABLED] ?: true,
-            soundForLowSeverity = preferences[PreferencesKeys.SOUND_FOR_LOW]?.let {
-                try { FlipperAlertSound.valueOf(it) } catch (_: Exception) { null }
-            } ?: FlipperAlertSound.SILENT,
-            soundForMediumSeverity = preferences[PreferencesKeys.SOUND_FOR_MEDIUM]?.let {
-                try { FlipperAlertSound.valueOf(it) } catch (_: Exception) { null }
-            } ?: FlipperAlertSound.SYSTEM_NOTIFICATION,
-            soundForHighSeverity = preferences[PreferencesKeys.SOUND_FOR_HIGH]?.let {
-                try { FlipperAlertSound.valueOf(it) } catch (_: Exception) { null }
-            } ?: FlipperAlertSound.SYSTEM_DEFAULT,
-            soundForCriticalSeverity = preferences[PreferencesKeys.SOUND_FOR_CRITICAL]?.let {
-                try { FlipperAlertSound.valueOf(it) } catch (_: Exception) { null }
-            } ?: FlipperAlertSound.SYSTEM_ALARM,
-            respectSilentMode = preferences[PreferencesKeys.RESPECT_SILENT_MODE] ?: true,
-
-            notificationsEnabled = preferences[PreferencesKeys.NOTIFICATIONS_ENABLED] ?: true,
-            showQuickActions = preferences[PreferencesKeys.SHOW_QUICK_ACTIONS] ?: true,
-            groupNotifications = preferences[PreferencesKeys.GROUP_NOTIFICATIONS] ?: true
+            wipsKarmaDetection = preferences[PreferencesKeys.WIPS_KARMA] ?: true
         )
-    }.distinctUntilChanged() // any write to the store re-emits; only real changes should restart scan loops
+    }.distinctUntilChanged() // any write to the store re-emits; collectors only need real changes
 
     // Connection settings
     suspend fun setFlipperEnabled(enabled: Boolean) {
@@ -363,29 +269,6 @@ class FlipperSettingsRepository @Inject constructor(
 
     suspend fun setWipsKarmaDetection(enabled: Boolean) {
         context.flipperDataStore.edit { it[PreferencesKeys.WIPS_KARMA] = enabled }
-    }
-
-    suspend fun setWipsRogueApDetection(enabled: Boolean) {
-        context.flipperDataStore.edit { it[PreferencesKeys.WIPS_ROGUE_AP] = enabled }
-    }
-
-    // Timing settings
-    suspend fun setWifiScanInterval(seconds: Int) {
-        context.flipperDataStore.edit {
-            it[PreferencesKeys.WIFI_SCAN_INTERVAL] = seconds.coerceIn(10, 120)
-        }
-    }
-
-    suspend fun setBleScanInterval(seconds: Int) {
-        context.flipperDataStore.edit {
-            it[PreferencesKeys.BLE_SCAN_INTERVAL] = seconds.coerceIn(10, 60)
-        }
-    }
-
-    suspend fun setHeartbeatInterval(seconds: Int) {
-        context.flipperDataStore.edit {
-            it[PreferencesKeys.HEARTBEAT_INTERVAL] = seconds.coerceIn(1, 30)
-        }
     }
 
     // ========== Connection History ==========
@@ -458,121 +341,5 @@ class FlipperSettingsRepository @Inject constructor(
         } catch (e: Exception) {
             null
         }
-    }
-
-    // ========== Auto-Reconnect Settings ==========
-
-    /**
-     * Check if auto-reconnect is enabled.
-     */
-    val autoReconnectEnabled: Flow<Boolean> = context.flipperDataStore.data.map { preferences ->
-        preferences[PreferencesKeys.AUTO_RECONNECT_ENABLED] ?: true
-    }
-
-    /**
-     * Get max auto-reconnect attempts.
-     */
-    val autoReconnectMaxAttempts: Flow<Int> = context.flipperDataStore.data.map { preferences ->
-        preferences[PreferencesKeys.AUTO_RECONNECT_MAX_ATTEMPTS] ?: 5
-    }
-
-    /**
-     * Set auto-reconnect enabled state.
-     */
-    suspend fun setAutoReconnectEnabled(enabled: Boolean) {
-        context.flipperDataStore.edit {
-            it[PreferencesKeys.AUTO_RECONNECT_ENABLED] = enabled
-        }
-    }
-
-    /**
-     * Set max auto-reconnect attempts.
-     */
-    suspend fun setAutoReconnectMaxAttempts(maxAttempts: Int) {
-        context.flipperDataStore.edit {
-            it[PreferencesKeys.AUTO_RECONNECT_MAX_ATTEMPTS] = maxAttempts.coerceIn(1, 10)
-        }
-    }
-
-    // ========== Alert & Notification Settings ==========
-
-    /**
-     * Enable/disable haptic feedback for Flipper detections.
-     */
-    suspend fun setHapticFeedbackEnabled(enabled: Boolean) {
-        context.flipperDataStore.edit { it[PreferencesKeys.HAPTIC_FEEDBACK_ENABLED] = enabled }
-    }
-
-    /**
-     * Enable/disable haptic feedback for specific severity levels.
-     */
-    suspend fun setHapticForLowSeverity(enabled: Boolean) {
-        context.flipperDataStore.edit { it[PreferencesKeys.HAPTIC_FOR_LOW] = enabled }
-    }
-
-    suspend fun setHapticForMediumSeverity(enabled: Boolean) {
-        context.flipperDataStore.edit { it[PreferencesKeys.HAPTIC_FOR_MEDIUM] = enabled }
-    }
-
-    suspend fun setHapticForHighSeverity(enabled: Boolean) {
-        context.flipperDataStore.edit { it[PreferencesKeys.HAPTIC_FOR_HIGH] = enabled }
-    }
-
-    suspend fun setHapticForCriticalSeverity(enabled: Boolean) {
-        context.flipperDataStore.edit { it[PreferencesKeys.HAPTIC_FOR_CRITICAL] = enabled }
-    }
-
-    /**
-     * Enable/disable alert sounds for Flipper detections.
-     */
-    suspend fun setAlertSoundsEnabled(enabled: Boolean) {
-        context.flipperDataStore.edit { it[PreferencesKeys.ALERT_SOUNDS_ENABLED] = enabled }
-    }
-
-    /**
-     * Set alert sound type for specific severity levels.
-     */
-    suspend fun setSoundForLowSeverity(sound: FlipperAlertSound) {
-        context.flipperDataStore.edit { it[PreferencesKeys.SOUND_FOR_LOW] = sound.name }
-    }
-
-    suspend fun setSoundForMediumSeverity(sound: FlipperAlertSound) {
-        context.flipperDataStore.edit { it[PreferencesKeys.SOUND_FOR_MEDIUM] = sound.name }
-    }
-
-    suspend fun setSoundForHighSeverity(sound: FlipperAlertSound) {
-        context.flipperDataStore.edit { it[PreferencesKeys.SOUND_FOR_HIGH] = sound.name }
-    }
-
-    suspend fun setSoundForCriticalSeverity(sound: FlipperAlertSound) {
-        context.flipperDataStore.edit { it[PreferencesKeys.SOUND_FOR_CRITICAL] = sound.name }
-    }
-
-    /**
-     * Set whether to respect system silent mode.
-     */
-    suspend fun setRespectSilentMode(enabled: Boolean) {
-        context.flipperDataStore.edit { it[PreferencesKeys.RESPECT_SILENT_MODE] = enabled }
-    }
-
-    /**
-     * Enable/disable notifications for Flipper detections.
-     */
-    suspend fun setNotificationsEnabled(enabled: Boolean) {
-        context.flipperDataStore.edit { it[PreferencesKeys.NOTIFICATIONS_ENABLED] = enabled }
-    }
-
-    /**
-     * Enable/disable quick action buttons in notifications.
-     */
-    suspend fun setShowQuickActions(enabled: Boolean) {
-        context.flipperDataStore.edit { it[PreferencesKeys.SHOW_QUICK_ACTIONS] = enabled }
-    }
-
-    /**
-     * Enable/disable notification grouping.
-     */
-    suspend fun setGroupNotifications(enabled: Boolean) {
-        context.flipperDataStore.edit { it[PreferencesKeys.GROUP_NOTIFICATIONS] = enabled }
     }
 }

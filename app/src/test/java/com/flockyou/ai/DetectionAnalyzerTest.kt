@@ -1397,45 +1397,6 @@ class DetectionAnalyzerTest {
     }
 
     // ============================================================================
-    // 20. FP Context Building - buildFpContextInfo()
-    // ============================================================================
-
-    @Test
-    fun `buildFpContextInfo returns correct defaults without context`() {
-        val detection = createDetection()
-        val info = buildFpContextInfo(detection, null)
-
-        assertFalse("Should not be at home without context", info.isAtHome)
-        assertFalse("Should not be at work without context", info.isAtWork)
-        assertFalse("Should not be known safe area without context", info.isKnownSafeArea)
-        assertFalse("Should not have recently traveled", info.recentlyTraveled)
-    }
-
-    @Test
-    fun `buildFpContextInfo never infers home from detection density`() {
-        // isKnownLocation only means other detections were logged nearby. It must not be
-        // turned into "you are at home" with the detection's own coordinates as home:
-        // that gave any detection in a cluster a +0.5 false-positive weight.
-        val detection = createDetection(latitude = 40.7128, longitude = -74.006)
-        val context = ContextualInsights(isKnownLocation = true)
-        val info = buildFpContextInfo(detection, context)
-
-        assertFalse("Home must come from user configuration, not inference", info.isAtHome)
-        assertNull("No home position may be fabricated", info.homeLatitude)
-        assertNull("No home position may be fabricated", info.homeLongitude)
-        assertFalse("Safe area must come from user configuration", info.isKnownSafeArea)
-    }
-
-    @Test
-    fun `buildFpContextInfo does not set atHome without coordinates`() {
-        val detection = createDetection(latitude = null, longitude = null)
-        val context = ContextualInsights(isKnownLocation = true)
-        val info = buildFpContextInfo(detection, context)
-
-        assertFalse("Should not be at home without coordinates", info.isAtHome)
-    }
-
-    // ============================================================================
     // 21. Gemma Prompt Wrapper - wrapGemmaPrompt()
     // ============================================================================
 

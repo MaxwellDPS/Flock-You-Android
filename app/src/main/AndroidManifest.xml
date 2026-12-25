@@ -70,6 +70,9 @@
     <!-- Draw over other apps for emergency popup alerts (CMAS/WEA style) -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
+    <!-- The emergency alert's notification opens full screen when the popup above is refused -->
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+
     <!-- ================================================================== -->
     <!-- SYSTEM/OEM PRIVILEGED PERMISSIONS                                 -->
     <!-- These permissions are only granted when app is installed as:      -->
@@ -476,7 +479,6 @@
                      deliberately not a trigger. Device-side USB state is relayed at runtime
                      by NukeTriggerMonitor. -->
                 <action android:name="android.hardware.usb.action.USB_ACCESSORY_ATTACHED" />
-                <action android:name="android.intent.action.POWER_CONNECTED" />
             </intent-filter>
         </receiver>
 

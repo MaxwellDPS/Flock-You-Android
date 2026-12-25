@@ -31,7 +31,7 @@ class ActiveProbeAvailabilityTest {
 
     @Test
     fun `missing status or tail is unknown not unsupported`() {
-        val probe = ProbeCatalog.getById("zigbee_knocker")!!
+        val probe = ProbeCatalog.getById("honey_potter")!!
         val absent = probeAvailability(probe, true, null)
         assertTrue(absent.enabled)
         assertTrue(absent.reason!!.contains("not yet reported"))
@@ -45,7 +45,7 @@ class ActiveProbeAvailabilityTest {
 
     @Test
     fun `known implemented bit and external capability failures disable with different reasons`() {
-        val probe = ProbeCatalog.getById("zigbee_knocker")!!
+        val probe = ProbeCatalog.getById("honey_potter")!!
         val noHandler = probeAvailability(probe, true, status().copy(implementedProbes = 0x20UL))
         assertFalse(noHandler.enabled)
         assertTrue(noHandler.reason!!.contains("Firmware"))
@@ -71,7 +71,7 @@ class ActiveProbeAvailabilityTest {
         // No board attached: the Flipper reports it as not connected, with version and
         // capabilities 0 because no board ever answered
         val noBoard = status().copy(wifiBoardConnected = false, externalProtocolVersion = 0, externalCapabilities = 0u)
-        for (id in listOf("honey_potter", "blueforce_handshake", "zigbee_knocker")) {
+        for (id in listOf("honey_potter", "blueforce_handshake")) {
             val availability = probeAvailability(ProbeCatalog.getById(id)!!, true, noBoard)
             assertFalse(id, availability.enabled)
             assertEquals(id, "Required external radio is not connected", availability.reason)
@@ -83,7 +83,24 @@ class ActiveProbeAvailabilityTest {
         assertTrue(probeAvailability(ProbeCatalog.getById("tire_kicker")!!, true, noBoard).enabled)
         // Old firmware without the status tail stays "unknown", as before
         val old = noBoard.copy(hasProbeStatusTail = false, probeSchemaVersion = 0, implementedProbes = 0u)
-        assertTrue(probeAvailability(ProbeCatalog.getById("zigbee_knocker")!!, true, old).enabled)
+        assertTrue(probeAvailability(ProbeCatalog.getById("honey_potter")!!, true, old).enabled)
+    }
+
+    @Test
+    fun `probes that cannot run on any supported setup say so`() {
+        val zigbee = ProbeCatalog.getById("zigbee_knocker")!!
+        val withoutZigbee = status().copy(externalCapabilities = (1u shl 11).inv())
+        for ((connected, status) in listOf(false to null, true to null, true to withoutZigbee)) {
+            val row = probeRowAvailability(zigbee, connected, status)
+            assertFalse(row.enabled)
+            assertTrue(row.reason!!, row.reason!!.startsWith("Unavailable:") && row.reason!!.contains("802.15.4"))
+        }
+        // A board that reports the radio is believed
+        assertTrue(probeAvailability(zigbee, true, status()).enabled)
+
+        val masterKey = probeAvailability(ProbeCatalog.getById("master_key")!!, true, status())
+        assertFalse(masterKey.enabled)
+        assertTrue(masterKey.reason!!, masterKey.reason!!.startsWith("Unavailable:") && masterKey.reason!!.contains("iButton"))
     }
 
     @Test

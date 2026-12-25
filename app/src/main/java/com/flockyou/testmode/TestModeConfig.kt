@@ -6,7 +6,7 @@ package com.flockyou.testmode
  * Test Mode allows simulating various surveillance detection scenarios
  * without requiring actual devices to be present. This is useful for:
  * - Demonstrating app capabilities
- * - Testing UI and notification behavior
+ * - Testing how detections are shown (test detections never raise an alert)
  * - Training users on threat recognition
  * - Development and QA testing
  */
@@ -26,7 +26,7 @@ data class TestModeConfig(
     /** Simulate realistic signal strength variations */
     val simulateSignalVariation: Boolean = true,
 
-    /** Show a visual indicator when test mode is active */
+    /** Show the "Test mode active" banner on Home while test mode is on */
     val showTestModeBanner: Boolean = true
 ) {
     companion object {

@@ -149,7 +149,8 @@ class ScreenLockReceiver : BroadcastReceiver() {
             ScanningService.clearCellularHistory()
             ScanningService.clearSatelliteHistory()
             ScanningService.clearErrors()
-            ScanningService.clearLearnedSignatures()
+            // The saved signatures hold observed addresses
+            service?.get()?.learnedSignatureHandler?.clearSignatures()
             ScanningService.detectionCount.value = 0
             ScanningService.lastDetection.value = null
             service?.get()?.let { com.flockyou.surface.SurfaceUpdater.onHistoryCleared(it.applicationContext) }

@@ -161,8 +161,7 @@ data class MainUiState(
     val scanStats: com.flockyou.service.ScanStatistics = com.flockyou.service.ScanStatistics(),
     // Threading monitor
     val threadingSystemState: com.flockyou.monitoring.ScannerThreadingMonitor.SystemThreadingState? = null,
-    val threadingScannerStates: Map<String, com.flockyou.monitoring.ScannerThreadingMonitor.ScannerThreadState> = emptyMap(),
-    val threadingAlerts: List<com.flockyou.monitoring.ScannerThreadingMonitor.ThreadingAlert> = emptyList(),
+
     // Cross-detection pattern alerts
     val correlatedThreats: List<com.flockyou.ai.correlation.CorrelatedThreat> = emptyList(),
     val dismissedCorrelationIds: Set<String> = emptySet(),
@@ -345,15 +344,6 @@ class MainViewModel @Inject constructor(
             started = SharingStarted.WhileSubscribed(5000),
             initialValue = FlipperSettings()
         )
-
-    // Flipper FAP installation state
-    internal val _flipperIsInstalling = MutableStateFlow(false)
-    val flipperIsInstalling: StateFlow<Boolean> = _flipperIsInstalling.asStateFlow()
-
-    internal val _flipperInstallProgress = MutableStateFlow<String?>(null)
-    val flipperInstallProgress: StateFlow<String?> = _flipperInstallProgress.asStateFlow()
-    // Tracked install job (incl. its progress-clear timer); see installFapToFlipper()
-    internal var flipperInstallJob: kotlinx.coroutines.Job? = null
 
     // Flipper Sub-GHz scan status from FlipperScannerManager
     val flipperSubGhzScanStatus = flipperScannerManager.subGhzScanStatus
@@ -643,18 +633,6 @@ class MainViewModel @Inject constructor(
             }
         }
 
-        viewModelScope.launch {
-            serviceConnection.threadingScannerStates.collect { states ->
-                _uiState.update { it.copy(threadingScannerStates = states) }
-            }
-        }
-
-        viewModelScope.launch {
-            serviceConnection.threadingAlerts.collect { alerts ->
-                _uiState.update { it.copy(threadingAlerts = alerts) }
-            }
-        }
-
         // Detection list collection - consolidated.
         // Normal mode reads Room; ephemeral mode reads the service's in-memory list over IPC
         // (the Room tables are empty by design in that mode).
@@ -883,11 +861,6 @@ class MainViewModel @Inject constructor(
         val wipsAlertCount: Int,
         val lastError: String?
     )
-
-    companion object {
-        internal const val FAP_ASSET_PATH = "flipper/flock_bridge.fap"
-        internal const val FAP_DEST_PATH = "/ext/apps/Tools/flock_bridge.fap"
-    }
 
     // --- Cross-detection pattern alerts ---
 

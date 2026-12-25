@@ -1,5 +1,6 @@
 package com.flockyou.service
 
+import com.flockyou.detection.handler.LearnedSignatureHandler
 import com.flockyou.data.BlePattern
 import com.flockyou.data.CellularPattern
 import com.flockyou.data.DetectionSettings
@@ -47,6 +48,8 @@ object DetectionSettingsGate {
         rules: RuleSettingsRepository.RuleSettings? = null
     ): Boolean {
         if (detection.matchedPatterns?.contains(CUSTOM_RULE_MARKER) == true) return true
+        // The user asked for this one device by hand; a category switch does not cancel that
+        if (detection.manufacturer == LearnedSignatureHandler.LEARNED_MANUFACTURER) return true
         if (!isPatternEnabled(patternFor(detection), settings)) return false
         if (rules != null && !categoryAllows(detection, rules)) return false
         return true

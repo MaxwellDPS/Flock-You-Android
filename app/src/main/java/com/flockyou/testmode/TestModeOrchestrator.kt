@@ -250,6 +250,8 @@ class TestModeOrchestrator @Inject constructor(
                 )
             }
 
+            refreshLocation()
+
             // Get mock data for this scenario
             val scenarioData = scenarioProvider.getScenarioData(scenario)
 
@@ -310,11 +312,28 @@ class TestModeOrchestrator @Inject constructor(
     }
 
     /**
-     * Update location for test detections.
+     * Update location for test detections; null for none.
      */
-    fun updateLocation(latitude: Double, longitude: Double) {
+    fun updateLocation(latitude: Double?, longitude: Double?) {
         currentLatitude = latitude
         currentLongitude = longitude
+    }
+
+    /**
+     * Place the scenario where the phone was last known to be. Reads the system's cached fix only
+     * and never asks for a position. No position while "Store location with detections" is off or
+     * the setting cannot be read, as for real detections.
+     */
+    private suspend fun refreshLocation() {
+        val store = try {
+            privacySettingsRepository?.settings?.first()?.storeLocationWithDetections == true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            false
+        }
+        val fix = if (store) lastKnownFix(context) else null
+        updateLocation(fix?.latitude, fix?.longitude)
     }
 
     /**
@@ -525,6 +544,9 @@ class TestModeOrchestrator @Inject constructor(
             learned = emptySet(),
             rejected = emptySet()
         )
+        // The engine needs positions along the route; without a fix they start at 0, 0 and the
+        // stored row gets none
+        val hasFix = currentLatitude != null && currentLongitude != null
         val baseLat = currentLatitude ?: 0.0
         val baseLon = currentLongitude ?: 0.0
         val driveStart = System.currentTimeMillis() - (frames.maxOfOrNull { it.minutesIntoDrive } ?: 0) * 60_000L
@@ -546,7 +568,8 @@ class TestModeOrchestrator @Inject constructor(
             )
             val detection = when (val event = engine.onSighting(sighting)) {
                 is TpmsEvent.Following -> TpmsDetectionFactory.following(
-                    event.record, event.assessment, latitude, baseLon, testMode = true
+                    event.record, event.assessment,
+                    latitude.takeIf { hasFix }, baseLon.takeIf { hasFix }, testMode = true
                 ).also {
                     Log.d(TAG, "TPMS test: ${reading.sensorId} following, score ${event.assessment.score}")
                 }

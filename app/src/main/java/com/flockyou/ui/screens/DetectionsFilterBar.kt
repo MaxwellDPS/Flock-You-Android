@@ -27,6 +27,7 @@ import com.flockyou.ui.theme.FlockTheme
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.abs
 
 // Chip row of the Detections screen (docs/ui-rework/designs/Detections.dc.html):
 // "Needs review", "MEDIUM and up", "Sensor ▾", "Level ▾", "Type ▾", "Last 24 h ▾", then the FP and baseline
@@ -127,6 +128,13 @@ internal fun advancedFilterSummary(fpFilterThreshold: Float, matchAll: Boolean):
     String.format(Locale.ROOT, "FP threshold %.2f", fpFilterThreshold) +
         " · " + if (matchAll) "Match ALL" else "Match ANY"
 
+/** FP scores offered as the hiding threshold; the default (0.60) is one of them. */
+internal val FP_THRESHOLD_OPTIONS: List<Float> = listOf(0.4f, 0.5f, 0.6f, 0.7f, 0.8f, 0.9f)
+
+/** Menu label of an FP threshold: "Hide at 0.60 or more". Pure. */
+internal fun fpThresholdOptionLabel(threshold: Float): String =
+    String.format(Locale.ROOT, "Hide at %.2f or more", threshold)
+
 /** Human name of a device type for its removable chip ("FLOCK SAFETY CAMERA" -> as the old chip read). Pure. */
 internal fun deviceTypeChipLabel(type: DeviceType): String = type.name.replace("_", " ")
 
@@ -138,6 +146,7 @@ internal fun deviceTypeChipLabel(type: DeviceType): String = type.name.replace("
  * @param baselineCount detections normal at a saved place (the baseline chip shows when > 0 or active)
  * @param deviceTypeOptions types listed in the "Type" menu ([deviceTypeFilterOptions])
  * @param onOpenAllFilters opens the full filter sheet (custom time range)
+ * @param onFpThresholdChange advanced mode: the FP score from which a detection counts as a false positive
  * @param quietedTrackerCount trackers hidden by the quiet-tracker switches (chip shows when > 0)
  */
 @Composable
@@ -162,7 +171,8 @@ internal fun DetectionsFilterBar(
     modifier: Modifier = Modifier,
     quietedTrackerCount: Int = 0,
     showQuietedTrackers: Boolean = false,
-    onToggleShowQuietedTrackers: () -> Unit = {}
+    onToggleShowQuietedTrackers: () -> Unit = {},
+    onFpThresholdChange: (Float) -> Unit = {}
 ) {
     val advanced = LocalAdvancedMode.current
     val spacing = FlockTheme.spacing
@@ -242,6 +252,16 @@ internal fun DetectionsFilterBar(
                 onToggle = onToggleHideFalsePositives,
                 leadingIcon = if (filters.hideFalsePositives) Icons.Filled.VisibilityOff else Icons.Filled.Visibility
             )
+            if (advanced && filters.hideFalsePositives) {
+                DropdownFilterChip(
+                    label = "FP threshold",
+                    selectedSummary = null,
+                    options = FP_THRESHOLD_OPTIONS,
+                    optionLabel = ::fpThresholdOptionLabel,
+                    isSelected = { abs(it - filters.fpFilterThreshold) < 0.005f },
+                    onOptionClick = onFpThresholdChange
+                )
+            }
             if (baselineCount > 0 || filters.hideBaseline) {
                 ToggleFilterChip(
                     label = baselineChipLabel(filters.hideBaseline, baselineCount),
