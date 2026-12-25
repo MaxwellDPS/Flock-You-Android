@@ -126,9 +126,9 @@ data class RemoteIdSnapshot(
             if (id == uasId) null else RemoteIdIdType.values().firstOrNull { it.name == entry.substring(0, at) } to id
         }
 
-    /** Maker or model the serial number points to ([RemoteIdModels]); a label, not evidence. */
+    /** Maker or model the serial number points to ([RemoteIdModelNames]); a label, not evidence. */
     val modelLabel: String?
-        get() = RemoteIdModels.label(uasId)
+        get() = if (serialNumber != null) RemoteIdModelNames.label(uasId) else null
 
     /** The displayed ID read as a standard serial number; null when it is not one. */
     val serialNumber: RemoteIdSerialNumber?
@@ -199,7 +199,7 @@ data class RemoteIdSnapshot(
         if ((areaCount ?: 0) > 1) add("Operating area: $areaCount aircraft" + (areaRadiusM?.takeIf { it > 0 }?.let { " within $it m" } ?: ""))
         authSummary?.let { add("Authentication message: $it (not verified)") }
         serialNumber?.let { add("Manufacturer code in the serial number: ${clean(it.manufacturerCode)}") }
-        modelLabel?.let { add("Likely model: $it (${RemoteIdModels.CAUTION})") }
+        modelLabel?.let { add("Likely model: $it (${RemoteIdModelNames.CAUTION})") }
         euOperator?.let { add("Operator number is in the EU format, registering state: ${it.countryName ?: it.countryCode}") }
         RemoteIdConsistency.notes(this@RemoteIdSnapshot).forEach { add("Consistency note: $it") }
         if (transports.isNotEmpty()) add("Received via: ${transportEnums.joinToString { it.displayName }}")
