@@ -20,14 +20,15 @@ import java.util.UUID
  * OVERWATCH from wifiphisher interfaces.py, eaphammer hostapd.ini and WiFi Pumpkin 3 config.ini
  * (not read here). eaphammer's and WiFi Pumpkin's are matched as whole addresses: 00:11:22 is a
  * common example prefix and BC:F6:85 is D-Link's block. wifiphisher randomises the last three
- * bytes inside 00:00:00 (Xerox); broken drivers also report addresses there, so it scores
- * lower, and the all-zero "no address" is not matched.
+ * bytes inside 00:00:00 (Xerox); broken drivers also report addresses there, so that block is
+ * only a weak hint: LOW, which raises no alert by default. The all-zero "no address" is not
+ * matched. A fake network that behaves like one is reported by the evil-twin and rogue-AP checks.
  */
 internal object AttackToolSignatures {
 
     const val FLIPPER_SCORE = 35
     const val EXACT_ADDRESS_SCORE = 65
-    const val WIFIPHISHER_SCORE = 50
+    const val WIFIPHISHER_SCORE = 30
 
     private val FLIPPER_SERVICES = 0x3080..0x3083
 
@@ -46,15 +47,18 @@ internal object AttackToolSignatures {
     /** The tool whose default access-point address [bssid] is, or null. */
     fun rogueApDefault(bssid: String): MacPrefix? {
         val mac = bssid.uppercase().replace('-', ':')
-        fun hit(tool: String, score: Int) = MacPrefix(
-            mac.take(8), DeviceType.ROGUE_AP, "", score,
-            "Default access-point address of $tool, a tool for fake Wi-Fi networks"
-        )
+        fun hit(score: Int, text: String) = MacPrefix(mac.take(8), DeviceType.ROGUE_AP, "", score, text)
+        fun exact(tool: String) =
+            hit(EXACT_ADDRESS_SCORE, "Default access-point address of $tool, a tool for fake Wi-Fi networks")
         return when {
-            mac == "00:11:22:33:44:00" -> hit("eaphammer", EXACT_ADDRESS_SCORE)
-            mac == "BC:F6:85:03:36:5B" -> hit("WiFi Pumpkin 3", EXACT_ADDRESS_SCORE)
+            mac == "00:11:22:33:44:00" -> exact("eaphammer")
+            mac == "BC:F6:85:03:36:5B" -> exact("WiFi Pumpkin 3")
             mac.length == 17 && mac.startsWith("00:00:00:") && mac != "00:00:00:00:00:00" ->
-                hit("wifiphisher", WIFIPHISHER_SCORE)
+                hit(
+                    WIFIPHISHER_SCORE,
+                    "Weak hint: address in the 00:00:00 block, which the wifiphisher tool uses by default - " +
+                        "faulty Wi-Fi drivers report such addresses too"
+                )
             else -> null
         }
     }

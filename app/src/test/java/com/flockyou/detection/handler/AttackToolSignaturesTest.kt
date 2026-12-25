@@ -5,12 +5,14 @@ import android.util.Log
 import com.flockyou.data.model.DeviceType
 import com.flockyou.data.model.ThreatLevel
 import com.flockyou.data.model.VendorBleSignatures
+import com.flockyou.data.model.scoreToThreatLevel
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkStatic
 import io.mockk.unmockkStatic
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -65,8 +67,10 @@ class AttackToolSignaturesTest {
         assertEquals(65, AttackToolSignatures.rogueApDefault("bc:f6:85:03:36:5b")!!.threatScore)
         val phisher = AttackToolSignatures.rogueApDefault("00:00:00:4a:5b:6c")!!
         assertEquals(DeviceType.ROGUE_AP, phisher.deviceType)
-        assertEquals(50, phisher.threatScore)
-        assertTrue(phisher.description.contains("wifiphisher"))
+        // A faulty driver's address looks the same: LOW, and LOW does not alert by default
+        assertEquals(ThreatLevel.LOW, scoreToThreatLevel(phisher.threatScore))
+        assertFalse(com.flockyou.data.AlertPolicy.isLevelEnabled(ThreatLevel.LOW, com.flockyou.data.NotificationSettings()))
+        assertTrue(phisher.description.startsWith("Weak hint") && phisher.description.contains("wifiphisher"))
     }
 
     @Test
