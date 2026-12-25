@@ -571,7 +571,16 @@ class CrossDomainAnalyzer @Inject constructor(
     }
 
     /**
-     * Detect Tracker Network - multiple trackers with similar behavior.
+     * Detect Tracker Network - several trackers of one maker in range within minutes.
+     *
+     * Always MEDIUM. It was always HIGH, and told the user to have their vehicle swept, although
+     * all it knows is a shared maker: two passers-by with AirTags are enough, and most trackers
+     * in use come from two or three makers. Detection-lowering change, justification: a shared
+     * maker says nothing about who a tracker is following. What still catches the real case
+     * keeps its rating: a tracker that moves with the user is HIGH by its own row
+     * (TRACKER_FOLLOWING) and as a Following Pattern, whatever its maker. Remaining gap:
+     * several hidden trackers are only MEDIUM together until one of them has been seen at three
+     * of the user's places. MEDIUM, not lower, because each member row is MEDIUM by itself.
      */
     private fun detectTrackerNetwork(
         bleDetections: List<Detection>
@@ -620,13 +629,11 @@ class CrossDomainAnalyzer @Inject constructor(
                             timeWindow = timeSpan,
                             spatialProximity = null,
                             analysis = buildTrackerNetworkAnalysis(manufacturerTrackers, metadata),
-                            combinedThreatLevel = ThreatLevel.HIGH,
+                            combinedThreatLevel = ThreatLevel.MEDIUM,
                             recommendations = listOf(
-                                "Multiple trackers detected - thorough search recommended",
-                                "Check vehicle thoroughly (wheel wells, bumpers, undercarriage)",
-                                "Search all bags, coats, and frequently carried items",
-                                "Consider professional counter-surveillance sweep",
-                                "Document all found devices before removing"
+                                "In a busy place this is normal: trackers from one maker are common",
+                                "Check whether the same trackers are still in range after you move on",
+                                "If one is, search your bags, coat and vehicle for it"
                             ),
                             metadata = metadata
                         )
@@ -1026,7 +1033,7 @@ class CrossDomainAnalyzer @Inject constructor(
             if (metadata.sharedManufacturer != null) {
                 appendLine()
                 appendLine("All trackers appear to be from the same manufacturer: ${metadata.sharedManufacturer}")
-                appendLine("This suggests they may have been placed by the same person.")
+                appendLine("A shared maker alone does not show that they belong together or follow you.")
             }
         }
     }

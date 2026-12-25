@@ -171,6 +171,22 @@ class CrossDomainFollowingTest {
         assertTrue(ThreatLevel.CRITICAL in levels(listOf(cell, wifi.copy(fpCategory = "USER_MARKED_FP", confirmedThreat = true))))
     }
 
+    @Test
+    fun `trackers that only share a maker are MEDIUM, one that follows the user stays HIGH`() = runTest {
+        val now = System.currentTimeMillis()
+        fun tag(i: Int) = row("t$i", "E3:00:00:00:00:0$i", DeviceType.AIRTAG)
+            .copy(manufacturer = "Apple", timestamp = now - 60_000, lastSeenTimestamp = now - 30_000)
+        val follower = tag(1)
+        listOf(13 * min, 7 * min, 1 * min).forEachIndexed { i, ago ->
+            ledger.record(follower.macAddress!!, "AIRTAG", "fam", -62, 10.0 + i * 0.005, 20.0, now - ago)
+            analyzer.recordSighting(follower, follower.copy(latitude = 10.0 + i * 0.005, longitude = 20.0, timestamp = now - ago))
+        }
+        val byType = analyzer.analyzeCorrelations(listOf(follower, tag(2), tag(3)), timeWindowMs = 10 * min)
+            .correlatedThreats.associate { it.correlationType to it.combinedThreatLevel }
+        assertEquals(ThreatLevel.MEDIUM, byType[CorrelationType.TRACKER_NETWORK])
+        assertEquals(ThreatLevel.HIGH, byType[CorrelationType.FOLLOWING_PATTERN])
+    }
+
     // ---- Quiet trackers: what releases a held-back alert (QuietTrackerPolicy) ----
 
     @Test

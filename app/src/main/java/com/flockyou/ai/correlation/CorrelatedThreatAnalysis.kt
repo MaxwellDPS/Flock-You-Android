@@ -125,8 +125,8 @@ enum class CorrelationType(
      */
     TRACKER_NETWORK(
         displayName = "Tracker Network",
-        description = "Multiple Bluetooth trackers detected with similar behavior patterns. " +
-                "This could indicate multiple trackers planted by the same person."
+        description = "Several Bluetooth trackers from one maker were in range within minutes. " +
+                "In a busy place this is normal."
     ),
 
     /**
