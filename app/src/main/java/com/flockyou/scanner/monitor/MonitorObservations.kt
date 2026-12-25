@@ -78,6 +78,7 @@ class MonitorFrameAggregator(private val startMs: Long = 0L) {
          */
         const val MAX_ACCESS_POINTS = 1024
         const val MAX_STATIONS = 2048
+        const val MAX_DEAUTH_NETWORKS = 2048
         const val MAX_PROBED_SSIDS = 8
         /** BSSIDs remembered across windows so an access point is not listed as a station. */
         const val MAX_KNOWN_BSSIDS = 4096
@@ -181,6 +182,7 @@ class MonitorFrameAggregator(private val startMs: Long = 0L) {
                 // A retransmission is the same frame again, not one more deauthentication
                 if (frame.retry) return
                 val bssid = frame.bssid ?: return
+                if (bssid !in deauths && deauths.size >= MAX_DEAUTH_NETWORKS) return
                 val entry = deauths.getOrPut(bssid) {
                     DeauthEntry(0, 0, LinkedHashSet(), LinkedHashSet(), null)
                 }
