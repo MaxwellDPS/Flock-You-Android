@@ -12,6 +12,9 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.SystemClock
 import androidx.core.content.ContextCompat
+import com.flockyou.detection.handler.BleDetectionHandler
+import com.flockyou.detection.handler.TagAdvert
+import com.flockyou.detection.handler.TagFacts
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
@@ -33,9 +36,20 @@ class LocateScanner(context: Context) {
 
     private val appContext = context.applicationContext
     private val devices = ConcurrentHashMap<String, BluetoothDevice>()
+    private val connectable = ConcurrentHashMap<String, Boolean>()
+    private val tagAdverts = ConcurrentHashMap<String, TagAdvert>()
 
     /** The platform device object for an address heard by this scan (needed to open GATT to a random address). */
     fun deviceFor(address: String): BluetoothDevice? = devices[address.uppercase()]
+
+    /**
+     * Whether the latest advertisement from [address] accepts connections; null when it has not
+     * been heard. Tags can change this, e.g. when they are separated from their owner.
+     */
+    fun isConnectable(address: String): Boolean? = connectable[address.uppercase()]
+
+    /** What the latest advertisement from [address] says as a tag's; null when it is no tag or was not heard. */
+    fun tagFacts(address: String): TagFacts? = tagAdverts[address.uppercase()]?.let { TagFacts.of(it) }
 
     fun requiredPermissions(): Array<String> =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -99,9 +113,27 @@ class LocateScanner(context: Context) {
     private fun toAdvert(result: ScanResult): LocateAdvert? {
         val address = result.device?.address?.uppercase() ?: return null
         devices[address] = result.device
-        if (devices.size > MAX_DEVICES) devices.keys.take(devices.size - MAX_DEVICES).forEach { devices.remove(it) }
+        connectable[address] = result.isConnectable
+        if (devices.size > MAX_DEVICES) devices.keys.take(devices.size - MAX_DEVICES).forEach {
+            devices.remove(it)
+            connectable.remove(it)
+            tagAdverts.remove(it)
+        }
         val record = result.scanRecord
         val manufacturer = record?.manufacturerSpecificData
+        tagAdverts[address] = TagAdvert(
+            macAddress = address,
+            manufacturerData = buildMap {
+                if (manufacturer != null) for (i in 0 until manufacturer.size()) {
+                    put(manufacturer.keyAt(i), manufacturer.valueAt(i).joinToString("") { "%02X".format(it) })
+                }
+            },
+            serviceData16 = BleDetectionHandler.serviceData16Hex(record),
+            serviceUuids16 = TagAdvert.shortUuids(record?.serviceUuids.orEmpty().map { it.uuid.toString() }),
+            isConnectable = result.isConnectable,
+            advertiseFlags = record?.advertiseFlags?.takeIf { it >= 0 },
+            heardAtMs = System.currentTimeMillis()
+        )
         val manufacturerId = if (manufacturer != null && manufacturer.size() > 0) manufacturer.keyAt(0) else null
         // Elapsed-realtime clock: monotonic, so gaps are measured correctly if the wall clock is changed.
         val timestampMs = if (result.timestampNanos > 0) result.timestampNanos / 1_000_000 else SystemClock.elapsedRealtime()

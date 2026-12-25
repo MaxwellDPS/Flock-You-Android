@@ -81,7 +81,7 @@ object UltrasonicRecurrencePolicy {
         } else {
             existing.threatLevel
         }
-        return existing.copy(
+        val row = existing.copy(
             detectionMethod = incoming.detectionMethod,
             deviceName = incoming.deviceName,
             threatLevel = level,
@@ -94,6 +94,7 @@ object UltrasonicRecurrencePolicy {
             lastSeenTimestamp = incoming.timestamp,
             seenCount = existing.seenCount + 1
         )
+        return com.flockyou.data.repository.DetectionUpsertPolicy.reassessed(row, incoming.timestamp)
     }
 
     /** Only high and critical findings alert, as on first storage. */

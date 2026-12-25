@@ -66,7 +66,11 @@ data class SeenDevice(
     /** Wi-Fi: channel width in MHz (20/40/80/160/320; 80+80 is reported as 160). */
     val channelWidth: Int? = null,
     /** What heard it, first source first ([SEEN_BY_PHONE] etc.); null in payloads from older builds. */
-    val seenBy: List<String>? = null
+    val seenBy: List<String>? = null,
+    /** BLE service data by 16-bit UUID as hex; null when none was heard (or an older build's payload). */
+    val serviceData16: Map<Int, String>? = null,
+    /** BLE advertise flags (AD type 0x01); null when the advert has none. */
+    val advertiseFlags: Int? = null
 )
 
 /** [SeenDevice.seenBy] values. */

@@ -255,7 +255,10 @@ object ModemSecurityEvents {
 
         /**
          * A later [update] for a connection event. Returns the held null report it replaces when
-         * it names a real cipher and arrived within [settleMs]; null otherwise.
+         * it names a real cipher and arrived within [settleMs]; null otherwise. A null report
+         * older than that stays held for [release]: the timer that reports it pauses while the
+         * phone sleeps, so the real cipher can arrive first, and dropping the report here lost
+         * a null cipher that had lasted longer than the settle time.
          */
         @Synchronized
         fun supersededBy(update: AlgorithmUpdate, nowMs: Long): Held? {
@@ -263,8 +266,9 @@ object ModemSecurityEvents {
             if (strength == CipherStrength.NULL || strength == CipherStrength.UNKNOWN) return null
             val key = normalise(update.connectionEvent)
             val prior = held[key] ?: return null
+            if (nowMs - prior.atMs > settleMs) return null
             held.remove(key)
-            return prior.takeIf { nowMs - it.atMs <= settleMs }
+            return prior
         }
 
         /** The settle time of [token] is over: true when it is still held (report it now). */

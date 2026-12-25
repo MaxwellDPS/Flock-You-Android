@@ -49,7 +49,7 @@ internal object FlipperSubGhzClassifier {
     /** Row address of a held-carrier report without an episode (older stored rows). */
     const val JAMMING_ROW_PREFIX = "subghz_jam_"
 
-    /** An unidentified signal stronger than this, in a short-range-device band, is rated HIGH. */
+    /** An unidentified signal stronger than this, in a short-range-device band, is noted as strong. */
     private const val STRONG_UNIDENTIFIED_RSSI_DBM = -50
 
     fun kindOf(d: FlipperSubGhzDetection): SubGhzKind = when {
@@ -145,12 +145,21 @@ internal object FlipperSubGhzClassifier {
                 )
             }
             SubGhzKind.UNIDENTIFIED -> {
+                // LOW, like the external radio's undecoded carrier: a record with neither a
+                // verdict nor a decoder says that something transmitted, which is less than a
+                // decoded remote (LOW) says. It was MEDIUM, and HIGH above -50 dBm, so the
+                // user's own key fob or doorbell next to the Flipper was a HIGH alert.
+                // Detection-lowering change, justification: strength is distance, not intent,
+                // and every short-range band is full of remotes and sensors. Still caught: a
+                // held carrier or a raised noise floor (RF_JAMMER), a repeated rolling code and
+                // a transmitter met at several places keep their levels. Remaining gap: a strong
+                // unknown transmitter is a stored row, without an alert at the default settings.
                 val strong = d.rssi > STRONG_UNIDENTIFIED_RSSI_DBM && isShortRangeDeviceBand(d.frequency)
                 SubGhzAssessment(
                     kind = SubGhzKind.UNIDENTIFIED,
                     method = DetectionMethod.RF_SUBGHZ_SIGNAL,
                     deviceType = DeviceType.RF_ANOMALY,
-                    threatLevel = if (strong) ThreatLevel.HIGH else ThreatLevel.MEDIUM,
+                    threatLevel = ThreatLevel.LOW,
                     deviceName = "Unidentified signal @ $freq",
                     rowKey = "subghz_${d.frequency}_0",
                     reasons = listOfNotNull(

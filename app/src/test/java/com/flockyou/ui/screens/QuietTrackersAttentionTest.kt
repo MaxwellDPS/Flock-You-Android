@@ -10,8 +10,8 @@ import com.flockyou.data.model.SignalStrength
 import com.flockyou.data.model.ThreatLevel
 import com.flockyou.service.ScanningServiceIpc
 import com.flockyou.service.ServiceFlags
-import com.flockyou.ui.components.incidentHiddenMembersLabel
-import com.flockyou.ui.components.incidentListedMembers
+import com.flockyou.ui.components.quietedMembersNote
+import com.flockyou.ui.components.listedPatternMembers
 import java.time.LocalDateTime
 import java.time.ZoneId
 import org.junit.Assert.assertEquals
@@ -127,7 +127,7 @@ class QuietTrackersAttentionTest {
         )
         val hidden = state.quietedMemberIds(listOf(card))
         assertEquals(setOf("airtag"), hidden)
-        assertEquals(listOf("escalated", "camera"), incidentListedMembers(card.detections, hidden).map { it.id })
+        assertEquals(listOf("escalated", "camera"), listedPatternMembers(card.detections, hidden).map { it.id })
 
         assertTrue(state.copy(showQuietedTrackers = true).quietedMemberIds(listOf(card)).isEmpty())
         assertTrue(state.copy(quietedTrackerTypes = emptySet()).quietedMemberIds(listOf(card)).isEmpty())
@@ -135,10 +135,10 @@ class QuietTrackersAttentionTest {
 
     @Test
     fun `the card says how many members it leaves out`() {
-        assertNull(incidentHiddenMembersLabel(0))
-        assertEquals("1 quieted tracker not listed. Use Show in the filter bar to see it.", incidentHiddenMembersLabel(1))
-        assertEquals("3 quieted trackers not listed. Use Show in the filter bar to see them.", incidentHiddenMembersLabel(3))
+        assertNull(quietedMembersNote(0))
+        assertEquals("1 member is a tracker you quieted, so it is not listed.", quietedMembersNote(1))
+        assertEquals("3 members are trackers you quieted, so they are not listed.", quietedMembersNote(3))
         val members = listOf(d("a"), d("b"))
-        assertEquals(members, incidentListedMembers(members, emptySet()))
+        assertEquals(members, listedPatternMembers(members, emptySet()))
     }
 }

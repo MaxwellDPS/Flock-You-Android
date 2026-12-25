@@ -13,7 +13,20 @@ import com.flockyou.data.model.ThreatLevel
 import com.flockyou.detection.config.DetectionConstants.Adsb
 
 /** The phone's own position fix, with its phone-clock time and altitude in metres (null when the fix has none). */
-data class PhoneFix(val latitude: Double, val longitude: Double, val wallMs: Long, val altitudeM: Double? = null)
+data class PhoneFix(val latitude: Double, val longitude: Double, val wallMs: Long, val altitudeM: Double? = null) {
+    companion object {
+        /**
+         * When a fix was taken, on this phone's own clock, from its time since boot.
+         *
+         * Not Location.getTime(): that is satellite time for a GPS fix. On a phone whose clock
+         * was a little behind, every fresh fix lay in the future, on one more than
+         * [Adsb.ORBIT_MAX_PHONE_FIX_AGE_MS] ahead every fix was too old, and either way no
+         * aircraft was ever judged to be circling the user.
+         */
+        fun wallTimeOfFix(nowWallMs: Long, nowElapsedNanos: Long, fixElapsedNanos: Long): Long =
+            nowWallMs - ((nowElapsedNanos - fixElapsedNanos) / 1_000_000L).coerceAtLeast(0L)
+    }
+}
 
 /**
  * The surveillance-aircraft rules (docs/ADSB_RECEIVER.md, phase 4) run over the receiver's

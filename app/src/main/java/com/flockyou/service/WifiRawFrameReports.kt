@@ -100,7 +100,8 @@ internal object WifiRawFrameReports {
                 add("Names answered for: $listed" + if (more > 0) " and $more more" else "")
                 add(RAW_FRAME_SOURCE_LINE)
             },
-            cooldownKey = responder.bssid
+            // With the rating: three names and then thirty is a stronger finding, not a repeat
+            cooldownKey = "${responder.bssid}|${if (responder.high) "HIGH" else "MEDIUM"}"
         )
     }
 
@@ -207,22 +208,40 @@ internal object WifiRawFrameReports {
         return "_${Math.round(latitude * 100.0)}_${Math.round(longitude * 100.0)}"
     }
 
+    /**
+     * Added for a station that probes without pause. Small on purpose, and capped below the
+     * next level by [flockStationDetection]: 35 to 45 stays LOW, 65 to 69 stays MEDIUM. Phones
+     * and laptops can probe without pause too, so this alone must not decide a level.
+     */
+    private const val NON_STOP_PROBE_BONUS = 10
+    private const val NON_STOP_PROBE_LINE =
+        "It has been looking for a network without pause for two minutes or more, as fixed equipment does. Phones and laptops usually pause"
+
     /** A Flock camera heard as a WiFi station ([com.flockyou.scanner.monitor.FlockStationDetector]). */
     fun flockStationDetection(
         match: com.flockyou.scanner.monitor.FlockStationMatch, latitude: Double?, longitude: Double?, now: Long
     ): Detection {
         val strength = match.strength
-        val (score, reason) = when (strength) {
+        val (base, reason) = when (strength) {
             com.flockyou.scanner.monitor.FlockStationDetector.Strength.REGISTERED_OUI ->
                 85 to "The transmitter's address is in Flock Safety's own registered range (B4:1E:52)"
+            com.flockyou.scanner.monitor.FlockStationDetector.Strength.CAMERA_PROBE ->
+                65 to "The transmitter's address prefix is one seen on Flock cameras, and its probe request has the exact layout recorded from them. One project recorded that layout; a probe request can be imitated"
             com.flockyou.scanner.monitor.FlockStationDetector.Strength.FIRMWARE_DEFAULT_MAC ->
                 55 to "The transmitter uses the default address range of the radio in Flock camera firmware (00:03:7F, Qualcomm Atheros). Other devices with unprogrammed Atheros radios use it too"
             com.flockyou.scanner.monitor.FlockStationDetector.Strength.COMMUNITY_OUI ->
                 35 to "The transmitter's address prefix is on the community list of prefixes seen on Flock cameras. The same radio modules are in laptops and IoT devices, so this alone is a weak sign"
         }
-        val lines = listOf(
+        val boosted = base + NON_STOP_PROBE_BONUS
+        val score = when {
+            !match.probesNonStop || strength == com.flockyou.scanner.monitor.FlockStationDetector.Strength.REGISTERED_OUI -> base
+            com.flockyou.data.model.scoreToThreatLevel(boosted) == com.flockyou.data.model.scoreToThreatLevel(base) -> boosted
+            else -> 69 // top of MEDIUM
+        }
+        val lines = listOfNotNull(
             "A WiFi client with a Flock Safety camera address prefix was heard transmitting nearby. Cameras are clients, not access points",
             reason,
+            NON_STOP_PROBE_LINE.takeIf { match.probesNonStop },
             "Devices heard in the last capture window: ${match.devices}",
             "The address of the device is not stored",
             RAW_FRAME_SOURCE_LINE

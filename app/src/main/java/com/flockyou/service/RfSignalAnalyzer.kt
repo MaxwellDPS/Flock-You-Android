@@ -180,6 +180,12 @@ class RfSignalAnalyzer(
 
     // Monitoring state
     @Volatile internal var isMonitoring = false
+    /** Wall clock of the analysis; replaceable in tests. */
+    internal var clock: () -> Long = { System.currentTimeMillis() }
+    /** Wall-clock time of the last significant motion (RfPhoneMovement); replaceable in tests. */
+    internal var lastMotionAt: () -> Long? = {
+        com.flockyou.detection.framework.DeviceMotionMonitor.lastMotionAtOrNull()
+    }
     @Volatile private var currentLatitude: Double? = null
     @Volatile private var currentLongitude: Double? = null
     private val locationFixTracker = LocationFixTracker(stalenessThresholdMs = 120_000L)
@@ -216,6 +222,22 @@ class RfSignalAnalyzer(
 
     /** BSSID -> RSSI of the last scans, in step with [signalHistory] (EnvironmentChangeRule). */
     private val scanRssiHistory = ArrayDeque<Map<String, Int>>()
+    /** When and where each scan of [scanRssiHistory] was made. */
+    private val scanPlaces = ArrayDeque<ScanPlace>()
+    private class ScanPlace(val atMs: Long, val latitude: Double?, val longitude: Double?)
+    /** Receiver and time of the last analysed scan (RfScanContinuity). */
+    private var lastScanSource: RfScanContinuity.Source? = null
+    private var lastAnalysedAt = 0L
+    private var lastMonitorPlan: MonitorPlan? = null
+    /** Monitor-mode batches added up to a scan. */
+    private val monitorWindow = MonitorScanWindow<ScanResult>()
+    /** Access points (all network names of one device count once) in the normal scans. */
+    private var baselineRadioCount = 0
+    /** Stored rows of the environment-change and camera-cluster findings: one per place. */
+    private val environmentRows = HiddenNetworkRows(prefix = "rf_environment_")
+    private val cameraClusterRows = HiddenNetworkRows(prefix = "rf_camera_cluster_")
+    /** Scans in a row that met the hidden-network condition. */
+    private var consecutiveHiddenReadings = 0
     internal var lastScanNetworkCount = 0
     internal var lastScanTimestamp = 0L
     internal var baselineNetworkCount: Int? = null
@@ -228,12 +250,13 @@ class RfSignalAnalyzer(
     /** Where the phone was at the first reading of the current jamming-like run. */
     private var jammerEpisodeStartLat: Double? = null
     private var jammerEpisodeStartLon: Double? = null
+    private var jammerEpisodeStartedAt = 0L
     // Total low readings in a row (not reset by alerting), to re-baseline a new normal
     private var sustainedLowReadings = 0
     // True from the scan that raised a jammer alert until the environment recovers
     private var jammerAlertActive = false
-    // Row of the current jamming episode: set by its first report, cleared when it ends
-    private var jammerEpisodeRowKey: String? = null
+    /** Row of the current jamming condition; outlives short interruptions (JammerEpisodeRow). */
+    private val jammerEpisodeRow = JammerEpisodeRow()
     internal var consecutiveInterferenceReadings = 0
     internal val pendingDroneSightings = mutableMapOf<String, Int>() // BSSID -> sighting count
     private val pendingDroneLastSeen = mutableMapOf<String, Long>() // BSSID -> last sighting time
@@ -495,13 +518,70 @@ class RfSignalAnalyzer(
     }
 
     /**
-     * Analyze WiFi scan results for RF anomalies
+     * Analyze the results of a scan by the phone (WifiManager) for RF anomalies
      */
-    fun analyzeWifiScan(results: List<ScanResult>) {
+    fun analyzeWifiScan(results: List<ScanResult>) = analyze {
+        beginScan(RfScanContinuity.Source.PLATFORM)
+        analyzeWifiScanInternal(results, newlyHeard = results)
+    }
+
+    /**
+     * Analyze one batch of monitor-mode capture. A batch covers only the channels visited while
+     * it was filled, so the scan-level rules get the access points heard during the last
+     * [MonitorPlan.windowMs] instead ([MonitorScanWindow]), and nothing until that window is full; drones
+     * are looked for in every batch. An empty [batch] is an observation here (capture delivered
+     * frames and none came from an access point) and must be passed on: it used to be dropped,
+     * so with every network jammed the check never ran at all in monitor mode. Remaining gap: a
+     * jammer so strong that not one frame, not even a damaged one, is received for the whole
+     * batch looks like a receiver that stopped working and is not passed on.
+     */
+    internal fun analyzeMonitorBatch(batch: List<ScanResult>, plan: MonitorPlan) = analyze {
+        beginScan(RfScanContinuity.Source.MONITOR)
+        if (lastMonitorPlan != plan) clearScanComparison()
+        lastMonitorPlan = plan
+        lastAnalysedAt = clock()
+        val byBssid = LinkedHashMap<String, ScanResult>()
+        for (result in batch) result.BSSID?.let { byBssid[it.uppercase()] = result }
+        val merged = monitorWindow.merge(byBssid, clock(), plan.windowMs)
+        if (merged != null) analyzeWifiScanInternal(merged, newlyHeard = batch)
+        else checkForDrones(batch.filter { isValidLevel(it.level) })
+    }
+
+    /** Forget what this scan cannot be compared with ([RfScanContinuity.startsAfresh]). */
+    private fun beginScan(source: RfScanContinuity.Source) {
+        val now = clock()
+        if (RfScanContinuity.startsAfresh(lastScanSource, source, lastAnalysedAt, now)) {
+            Log.d(TAG, "RF history started afresh: $source after $lastScanSource, ${now - lastAnalysedAt} ms")
+            clearScanComparison()
+        }
+        lastScanSource = source
+    }
+
+    /** Everything that compares one scan with earlier ones. */
+    private fun clearScanComparison() {
+        strongBssidTracker.clear()
+        lastJammerEvidence = StrongBssidTracker.Evidence(0, 0)
+        signalHistory.clear()
+        scanRssiHistory.clear()
+        scanPlaces.clear()
+        monitorWindow.clear()
+        lastHiddenBssidSet = emptySet()
+        baselineNetworkCount = null
+        baselineSignalStrength = null
+        baselineRadioCount = 0
+        jammerEpisode.reset()
+        consecutiveJammerReadings = 0
+        sustainedLowReadings = 0
+        jammerAlertActive = false
+        consecutiveInterferenceReadings = 0
+        consecutiveHiddenReadings = 0
+    }
+
+    private inline fun analyze(block: () -> Unit) {
         if (!isMonitoring) return
 
         try {
-            synchronized(stateLock) { analyzeWifiScanInternal(results) }
+            synchronized(stateLock) { block() }
             errorCallback?.onScanSuccess(DetectorHealthStatus.DETECTOR_RF_SIGNAL)
         } catch (e: Exception) {
             Log.e(TAG, "Error analyzing RF environment", e)
@@ -515,25 +595,29 @@ class RfSignalAnalyzer(
 
     /**
      * Internal WiFi scan analysis
+     *
+     * @param results the access points on the air now
+     * @param newlyHeard those of them heard since the last call (all of them for a scan by the
+     *   phone): a sighting carried over from an earlier batch is not a second sighting
      */
-    private fun analyzeWifiScanInternal(results: List<ScanResult>) {
-        val now = System.currentTimeMillis()
+    private fun analyzeWifiScanInternal(results: List<ScanResult>, newlyHeard: List<ScanResult>) {
+        val now = clock()
 
         // Filter out invalid results (RSSI of 0 is invalid, valid range is typically -100 to -20 dBm)
-        val validResults = results.filter { result ->
-            val rssi = result.level
-            rssi != 0 && rssi in -120..-10
-        }
+        val validResults = results.filter { isValidLevel(it.level) }
 
         // No results because WiFi scanning or location is switched off is not an observation
         // of the air: it must not look like every network vanishing at once (the jammer
         // check), and must not enter the baseline or the per-network history either.
-        if (validResults.isEmpty() && !scanDataAvailable()) {
+        // Monitor mode does not depend on either switch: it runs with WiFi off.
+        if (validResults.isEmpty() && lastScanSource != RfScanContinuity.Source.MONITOR && !scanDataAvailable()) {
             Log.d(TAG, "Empty scan with WiFi scanning or location off: not analysed")
             lastScanNetworkCount = 0
             lastScanTimestamp = now
             return
         }
+        // Not set by the return above: WiFi switched off for an hour is a pause
+        lastAnalysedAt = now
 
         // Build snapshot
         val snapshot = buildSnapshot(validResults, now)
@@ -550,6 +634,7 @@ class RfSignalAnalyzer(
         }
 
         // Per-network evidence for the jammer check
+        val firstBaseline = baselineNetworkCount != null && baselineRadioCount == 0
         val scanRssi = HashMap<String, Int>(validResults.size)
         for (result in validResults) {
             val bssid = result.BSSID?.uppercase() ?: continue
@@ -558,15 +643,18 @@ class RfSignalAnalyzer(
         lastJammerEvidence = strongBssidTracker.update(scanRssi)
         // Per-network RSSI of the recent scans, for the environment-change comparison
         scanRssiHistory.addLast(scanRssi)
+        scanPlaces.addLast(ScanPlace(now, currentLatitude, currentLongitude))
         while (scanRssiHistory.size > MIN_BASELINE_SAMPLES + MIN_CONSECUTIVE_ANOMALOUS_READINGS) {
             scanRssiHistory.removeFirst()
+            scanPlaces.removeFirst()
         }
+        if (firstBaseline) baselineRadioCount = radiosInRecentScans()
 
         // Check for jammers
         checkForJammer(snapshot)
 
         // Check for drones
-        checkForDrones(validResults)
+        checkForDrones(newlyHeard.filter { isValidLevel(it.level) })
 
         // Check for surveillance area
         checkForSurveillanceArea(validResults, snapshot)
@@ -580,6 +668,12 @@ class RfSignalAnalyzer(
         lastScanNetworkCount = validResults.size
         lastScanTimestamp = now
     }
+
+    private fun isValidLevel(rssi: Int): Boolean = rssi != 0 && rssi in -120..-10
+
+    /** Different access points in the recent scans; all network names of one device count once. */
+    private fun radiosInRecentScans(): Int =
+        scanRssiHistory.flatMapTo(HashSet()) { scan -> scan.keys.map(::hiddenRadioKey) }.size
 
     private fun buildSnapshot(results: List<ScanResult>, timestamp: Long): RfSnapshot {
         val signals = results.mapNotNull { it.level.takeIf { l -> l != 0 } }
@@ -721,7 +815,8 @@ class RfSignalAnalyzer(
             currentNetworks = current,
             currentAverageSignalDbm = snapshot.averageSignalStrength,
             evidence = evidence,
-            signalDropDb = effectiveThresholds.jammerSignalDropDb
+            signalDropDb = effectiveThresholds.jammerSignalDropDb,
+            baselineRadios = baselineRadioCount
         )
 
         if (looksLikeJamming) {
@@ -737,7 +832,6 @@ class RfSignalAnalyzer(
                 consecutiveJammerReadings = 0
                 sustainedLowReadings = 0
                 jammerAlertActive = false
-                jammerEpisodeRowKey = null
                 return
             }
         } else {
@@ -748,7 +842,7 @@ class RfSignalAnalyzer(
             consecutiveJammerReadings = 0
             sustainedLowReadings = 0
             jammerAlertActive = false
-            jammerEpisodeRowKey = null
+            baselineRadioCount = radiosInRecentScans()
 
             // Rolling baseline from normal readings only, so it follows the user from town
             // to suburb instead of staying frozen at the first ten scans.
@@ -767,7 +861,9 @@ class RfSignalAnalyzer(
         // step and a sustained jammer stayed at MEDIUM for good.
         val step = jammerEpisode.onReading(true)
         consecutiveJammerReadings = jammerEpisode.consecutive
+        jammerEpisodeRow.touch(clock())
         if (jammerEpisode.consecutive == 1) {
+            jammerEpisodeStartedAt = clock()
             jammerEpisodeStartLat = currentLatitude
             jammerEpisodeStartLon = currentLongitude
         }
@@ -779,11 +875,13 @@ class RfSignalAnalyzer(
             .average()
             .toInt()
         val confirmed = step == JammerEpisode.Step.CONFIRMED
-        // Networks lost from a moving vehicle were left behind: one step lower (JammerTravel)
+        // Networks lost while the phone went somewhere were left behind: one step lower
+        // (JammerTravel, RfPhoneMovement)
         val travelled = JammerTravel.metres(jammerEpisodeStartLat, jammerEpisodeStartLon, currentLatitude, currentLongitude)
-        val leftBehind = JammerTravel.leftBehind(travelled)
-        // Unique per episode (a timestamp could repeat for two episodes in one millisecond)
-        val episodeRow = jammerEpisodeRowKey ?: (JAMMER_EPISODE_ROW_PREFIX + UUID.randomUUID())
+        val leftBehind = RfPhoneMovement.moved(
+            travelled, locationFixTracker.isFresh(elapsedClockOrZero()), lastMotionAt(), jammerEpisodeStartedAt
+        )
+        val episodeRow = jammerEpisodeRow.rowKey(clock(), currentLatitude, currentLongitude)
         val reported = reportAnomaly(
             type = RfAnomalyType.POSSIBLE_JAMMER,
             description = if (confirmed) "Nearby WiFi networks stayed lost - jamming indicator persists"
@@ -796,8 +894,8 @@ class RfSignalAnalyzer(
                 else -> AnomalyConfidence.LOW
             },
             contributingFactors = listOfNotNull(
-                if (leftBehind) "This phone moved ${travelled!!.toInt()} m while the networks were lost - " +
-                    "they may simply be out of range (rated one level lower)" else null,
+                if (leftBehind) "This phone moved ${travelled?.takeIf { it >= 1.0 }?.let { "${it.toInt()} m " } ?: ""}" +
+                    "while the networks were lost - they may simply be out of range (rated one level lower)" else null,
                 "Network count: $baseline → $current (${((baseline - current) * 100 / baseline)}% drop)",
                 "Strong, stable networks lost abruptly: ${evidence.lostStrong} of ${evidence.strongTotal}",
                 "Signal strength: ${baselineSignal}dBm → ${recentAvgSignal}dBm",
@@ -811,12 +909,14 @@ class RfSignalAnalyzer(
         )
         if (reported) {
             jammerAlertActive = true
-            jammerEpisodeRowKey = episodeRow
         }
     }
 
+    /** [elapsedClock], read only when a fix time exists to compare it with. */
+    private fun elapsedClockOrZero(): Long = if (locationFixTracker.lastFix == null) 0L else elapsedClock()
+
     private fun checkForDrones(results: List<ScanResult>) {
-        val now = System.currentTimeMillis()
+        val now = clock()
 
         // Forget unconfirmed candidates that have not been seen again
         pendingDroneLastSeen.entries.removeIf { (bssid, lastSeen) ->
@@ -930,18 +1030,30 @@ class RfSignalAnalyzer(
                     "$cameraCount camera networks detected",
                     "Manufacturers: Hikvision, Dahua, Axis, etc.",
                     "Consider: This may be a commercial/government facility"
-                )
+                ),
+                // One row per place (HiddenNetworkRows). Without a key every report was a new row,
+                // and from 15 cameras on a new HIGH alert: one every three minutes for as long as
+                // the phone stayed in the building.
+                rowKey = cameraClusterRows.rowKey(currentLatitude, currentLongitude, clock())
             )
         }
 
         // Hidden network detection - requires BOTH high density AND high hidden ratio
         // Only while its pattern toggle is on (off by default: high false positive rate)
-        if (hiddenNetworkCheckEnabled && snapshot.wifiNetworkCount > DENSE_NETWORK_THRESHOLD) {
-            val hiddenRatio = snapshot.hiddenNetworkCount.toFloat() / snapshot.wifiNetworkCount
+        val hiddenShare = if (snapshot.wifiNetworkCount == 0) 0f
+        else snapshot.hiddenNetworkCount.toFloat() / snapshot.wifiNetworkCount
+        // Stricter threshold: 40% hidden AND at least 15 hidden networks
+        val manyHidden = snapshot.wifiNetworkCount > DENSE_NETWORK_THRESHOLD &&
+            hiddenShare > HIDDEN_NETWORK_SUSPICIOUS_RATIO &&
+            snapshot.hiddenNetworkCount >= effectiveThresholds.hiddenNetworkMinCount
+        // Three scans in a row, and not from a vehicle: one scan while passing a building says
+        // nothing about a place, and driving through a town stored a row at every block
+        consecutiveHiddenReadings =
+            if (manyHidden && JammerRule.abruptLossMeaningful(currentSpeedMps())) consecutiveHiddenReadings + 1 else 0
+        if (hiddenNetworkCheckEnabled) {
+            val hiddenRatio = hiddenShare
 
-            // Stricter threshold: 40% hidden AND at least 15 hidden networks
-            if (hiddenRatio > HIDDEN_NETWORK_SUSPICIOUS_RATIO &&
-                snapshot.hiddenNetworkCount >= effectiveThresholds.hiddenNetworkMinCount) {
+            if (consecutiveHiddenReadings >= MIN_CONSECUTIVE_ANOMALOUS_READINGS) {
                 val analysis = snapshot.hiddenNetworkAnalysis
 
                 // Calculate confidence based on multiple indicators
@@ -964,7 +1076,7 @@ class RfSignalAnalyzer(
                     confidence = confidence,
                     contributingFactors = contributingFactors,
                     // One row per place: later reports there update it (HiddenNetworkRows)
-                    rowKey = hiddenNetworkRows.rowKey(currentLatitude, currentLongitude, System.currentTimeMillis())
+                    rowKey = hiddenNetworkRows.rowKey(currentLatitude, currentLongitude, clock())
                 )
             }
         }
@@ -994,8 +1106,13 @@ class RfSignalAnalyzer(
         val olderAvg = olderSnapshots.map { it.averageSignalStrength }.average()
         val signalDelta = kotlin.math.abs(sharedDelta)
 
-        // Check if the change is significant AND sustained
-        val isSignificantChange = signalDelta > SIGNAL_INTERFERENCE_THRESHOLD_DBM
+        // Only a loss, and only on a phone that stayed where it was (EnvironmentChangeRule)
+        val from = scanPlaces.first()
+        val moved = RfPhoneMovement.moved(
+            JammerTravel.metres(from.latitude, from.longitude, currentLatitude, currentLongitude),
+            locationFixTracker.isFresh(elapsedClockOrZero()), lastMotionAt(), from.atMs
+        )
+        val isSignificantChange = EnvironmentChangeRule.looksLikeInterference(sharedDelta, moved)
 
         if (isSignificantChange) {
             consecutiveInterferenceReadings++
@@ -1017,7 +1134,9 @@ class RfSignalAnalyzer(
                         "(all networks: ${olderAvg.toInt()}dBm → ${recentAvg.toInt()}dBm)",
                     "Networks visible: ${snapshot.wifiNetworkCount}",
                     "Sustained for $consecutiveInterferenceReadings readings"
-                )
+                ),
+                // One row per place: every report used to be stored as a row of its own
+                rowKey = environmentRows.rowKey(currentLatitude, currentLongitude, clock())
             )
             consecutiveInterferenceReadings = 0
         }
@@ -1086,10 +1205,11 @@ class RfSignalAnalyzer(
         bypassCooldown: Boolean = false,
         rowKey: String? = null
     ): Boolean {
-        val now = System.currentTimeMillis()
-        val lastTime = lastAnomalyTimes[type] ?: 0
+        val now = clock()
+        val lastTime = lastAnomalyTimes[type]
 
-        if (!bypassCooldown && now - lastTime < ANOMALY_COOLDOWN_MS) {
+        // A clock set back must not extend the cooldown by the size of the step
+        if (!bypassCooldown && lastTime != null && now - lastTime in 0 until ANOMALY_COOLDOWN_MS) {
             return false
         }
         lastAnomalyTimes[type] = now
@@ -1202,31 +1322,24 @@ class RfSignalAnalyzer(
 
     fun clearHistory() {
         synchronized(stateLock) {
-            strongBssidTracker.clear()
-            lastJammerEvidence = StrongBssidTracker.Evidence(0, 0)
-            sustainedLowReadings = 0
-            jammerAlertActive = false
+            clearScanComparison()
+            lastScanSource = null
+            lastAnalysedAt = 0L
+            jammerEpisodeRow.clear()
+            environmentRows.clear()
+            cameraClusterRows.clear()
             currentLatitude = null
             currentLongitude = null
             locationFixTracker.clear()
-            signalHistory.clear()
-            scanRssiHistory.clear()
             hiddenNetworkRows.clear()
             detectedDrones.clear()
             eventHistory.clear()
             pendingDroneSightings.clear()
             pendingDroneLastSeen.clear()
             hiddenBssidHistory.clear()
-            lastHiddenBssidSet = emptySet()
             hiddenNetworkFirstAppearance.clear()
             _rfEvents.value = emptyList()
             _detectedDrones.value = emptyList()
-            baselineNetworkCount = null
-            baselineSignalStrength = null
-            consecutiveJammerReadings = 0
-            jammerEpisode.reset()
-            jammerEpisodeRowKey = null
-            consecutiveInterferenceReadings = 0
         }
     }
 

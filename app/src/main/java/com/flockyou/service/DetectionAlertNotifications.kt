@@ -347,19 +347,28 @@ class DetectionAlertActionReceiver : BroadcastReceiver() {
         when {
             ephemeral != null && falsePositive -> ephemeralRepository.updateDetection(
                 ephemeral.copy(
+                    confirmedThreat = false,
                     fpScore = 1.0f,
                     fpReason = "User marked as false positive",
-                    fpCategory = "USER_REPORTED",
+                    fpCategory = com.flockyou.ai.FalsePositiveAnalyzer.USER_MARKED_FP_CATEGORY,
                     analyzedAt = System.currentTimeMillis(),
                     llmAnalyzed = false,
                     isActive = false
                 )
             )
-            ephemeral != null -> ephemeralRepository.updateDetection(ephemeral.copy(isActive = false))
+            ephemeral != null -> ephemeralRepository.updateDetection(
+                // Same fields DetectionRepository.markReviewed writes
+                ephemeral.copy(
+                    fpCategory = "USER_REVIEWED",
+                    fpReason = DetectionRepository.REVIEWED_REASON,
+                    analyzedAt = System.currentTimeMillis(),
+                    isActive = false
+                )
+            )
             !ScanningServiceState.isDatabaseAvailable.value ->
                 Log.w(TAG, "Database unavailable; alert action dropped")
             falsePositive -> detectionRepository.markAsFalsePositive(detectionId)
-            else -> detectionRepository.markAsReviewed(detectionId)
+            else -> detectionRepository.markReviewed(detectionId)
         }
     }
 

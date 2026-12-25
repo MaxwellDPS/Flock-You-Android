@@ -197,6 +197,18 @@ internal fun RfSignalAnalyzer.countSignalClusters(signals: List<Int>, threshold:
 
 /**
  * Calculate confidence level based on multiple hidden network indicators.
+ *
+ * LOW (a stored row, no alert) unless some of the hidden networks have the address of a camera
+ * maker; MEDIUM at most with them. It used to reach HIGH, with an alert, from indicators that
+ * describe any office, hospital or hotel with managed WiFi: many access points of one maker,
+ * announcing hidden service networks on the same few channels, stronger than the neighbours'
+ * networks, and all "appearing at once" when the user walks in.
+ *
+ * Detection-lowering change, justification: none of these indicators distinguishes surveillance
+ * from managed WiFi, and a hidden name is not a threat by itself. What catches the real cases
+ * is about the device, not the count: signatures by address and name, the hidden-camera, rogue
+ * access point and following checks. Remaining gap: surveillance equipment on hidden networks
+ * whose maker is unknown is only a LOW row here.
  */
 internal fun RfSignalAnalyzer.calculateHiddenNetworkConfidence(
     analysis: HiddenNetworkAnalysis?,
@@ -236,7 +248,7 @@ internal fun RfSignalAnalyzer.calculateHiddenNetworkConfidence(
     if (analysis.persistentHiddenBssids >= 10) suspicionScore += 1
 
     return when {
-        suspicionScore >= 8 -> AnomalyConfidence.HIGH
+        analysis.knownSurveillanceOuiCount == 0 -> AnomalyConfidence.LOW
         suspicionScore >= 5 -> AnomalyConfidence.MEDIUM
         else -> AnomalyConfidence.LOW
     }

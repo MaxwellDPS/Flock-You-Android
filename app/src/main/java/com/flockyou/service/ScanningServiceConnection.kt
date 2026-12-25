@@ -628,6 +628,7 @@ class ScanningServiceConnection(private val context: Context) {
             Log.e(tag, "Failed to send clear seen devices command", e)
         }
         // Also clear local state immediately for responsive UI
+        com.flockyou.locate.TagIdentityMemory.clear()
         _seenBleDevices.update { emptyList() }
         _seenWifiNetworks.update { emptyList() }
     }

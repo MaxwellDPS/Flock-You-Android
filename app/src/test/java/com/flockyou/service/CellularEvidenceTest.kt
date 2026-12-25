@@ -42,6 +42,15 @@ class CellularEvidenceTest {
     }
 
     @Test
+    fun `the reported level is forgotten with the last fact although the phone stays on the cell`() {
+        val evidence = ServingCellEvidence(lifetimeMs = 60_000L)
+        evidence.observe("cell", 0L, listOf(obs(CellFact.NEW_CELL_HERE)))
+        evidence.markReported("cell", 2)
+        for (t in 3_000L..57_000L step 3_000L) assertEquals(2, evidence.observe("cell", t, emptyList()).reportedSeverity)
+        assertEquals(-1, evidence.observe("cell", 60_000L, emptyList()).reportedSeverity)
+    }
+
+    @Test
     fun `a camped test network is reported once, re-sighted at most every minute`() {
         val camps = CampedTestNetworkReports()
         var reports = 0

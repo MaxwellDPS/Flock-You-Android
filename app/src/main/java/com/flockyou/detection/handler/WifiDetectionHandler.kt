@@ -383,7 +383,7 @@ class WifiDetectionHandler @Inject constructor(
         val useEmergency = emergency != null && (emergency.corroborated || tablePattern == null)
         val pattern = (if (useEmergency) emergency!!.toPattern() else tablePattern) ?: return null
         // Names that other devices use too keep their score only on the maker's address (WifiNameOnlyRules)
-        val nameOnly = if (useEmergency) null else WifiNameOnlyRules.verdict(pattern, context.bssid)
+        val nameOnly = if (useEmergency) null else WifiNameOnlyRules.verdict(pattern, context.ssid, context.bssid)
         val score = nameOnly?.threatScore ?: pattern.threatScore
         val manufacturer = if (nameOnly != null) nameOnly.manufacturer else pattern.manufacturer
 
@@ -430,7 +430,8 @@ class WifiDetectionHandler @Inject constructor(
      * Check MAC address prefix (OUI) against known manufacturers.
      */
     private fun checkMacPrefix(context: WifiDetectionContext, nearbyApCount: Int = 0): WifiDetectionResult? {
-        val macPrefix = DetectionPatterns.matchMacPrefix(context.bssid) ?: return null
+        val toolDefault = AttackToolSignatures.rogueApDefault(context.bssid)
+        val macPrefix = toolDefault ?: DetectionPatterns.matchMacPrefix(context.bssid) ?: return null
 
         Log.d(TAG, "MAC prefix match -> ${macPrefix.deviceType}")
 
@@ -461,7 +462,7 @@ class WifiDetectionHandler @Inject constructor(
             longitude = context.longitude,
             threatLevel = scoreToThreatLevel(score),
             threatScore = score,
-            manufacturer = macPrefix.manufacturer,
+            manufacturer = macPrefix.manufacturer.ifEmpty { null },
             firmwareVersion = null,
             serviceUuids = null,
             matchedPatterns = buildMatchedPatternsJson(listOf(

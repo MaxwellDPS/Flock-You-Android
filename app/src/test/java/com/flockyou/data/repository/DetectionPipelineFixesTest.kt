@@ -193,6 +193,27 @@ class DetectionPipelineFixesTest {
         assertNull(repo.getAllDetectionsSnapshot().single().fpScore)
     }
 
+    @Test
+    fun `db - a false positive from the alert button is the same verdict as Safe in the app`() = runTest {
+        val dao = mockk<DetectionDao>(relaxed = true)
+        DetectionRepository(dao, noThrottle()).markAsFalsePositive("d1")
+        coVerify { dao.updateFpAnalysis("d1", 1.0f, any(), "USER_MARKED_FP", any(), false) }
+        coVerify { dao.updateConfirmedThreat("d1", false) }
+        coVerify { dao.markInactiveById("d1") }
+    }
+
+    @Test
+    fun `db - mark reviewed on an alert stores a verdict, dismissing a Flipper alert does not`() = runTest {
+        val dao = mockk<DetectionDao>(relaxed = true)
+        val repo = DetectionRepository(dao, noThrottle())
+        repo.markReviewed("d1")
+        coVerify { dao.markReviewedById("d1", any(), any()) }
+        repo.dismiss("d2")
+        coVerify { dao.markInactiveById("d2") }
+        coVerify(exactly = 0) { dao.markReviewedById("d2", any(), any()) }
+        coVerify(exactly = 0) { dao.updateConfirmedThreat(any(), any()) }
+    }
+
     // ---------------- Analysis text ----------------
 
     @Test

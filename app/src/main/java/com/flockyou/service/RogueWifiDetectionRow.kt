@@ -40,7 +40,12 @@ fun RogueWifiMonitor.anomalyToDetection(anomaly: WifiAnomaly): Detection {
         deviceType = deviceType,
         protocol = DetectionProtocol.WIFI,
         detectionMethod = detectionMethod,
-        deviceName = "${anomaly.type.emoji} ${anomaly.type.displayName}",
+        // A consumer camera brand's base station is typed by brand and not called a hidden camera
+        deviceName = if (anomaly.type == WifiAnomalyType.HIDDEN_CAMERA && anomaly.deviceType != null) {
+            HiddenCameraWifiRules.HOME_CAMERA_ROW_NAME
+        } else {
+            "${anomaly.type.emoji} ${anomaly.type.displayName}"
+        },
         macAddress = anomaly.bssid,
         ssid = anomaly.ssid,
         // No reading is stored as unknown (0 / SignalStrength.UNKNOWN), never as a value:

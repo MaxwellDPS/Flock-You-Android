@@ -387,6 +387,10 @@ internal suspend fun ScanningService.withQuickAnalysisForMemory(detection: Detec
         detection
     }
 
+/** [withQuickAnalysisForMemory] for a raised row whose analysis was reset; any other row, and the user's verdict, stay. */
+internal suspend fun ScanningService.withQuickAnalysisIfNone(row: Detection): Detection =
+    if (row.analyzedAt == null && row.fpCategory == null) withQuickAnalysisForMemory(row) else row
+
 /** The quick check's result as the stored analysis of an in-memory row. Pure. */
 internal fun stampQuickAnalysis(
     detection: Detection,
@@ -924,7 +928,10 @@ internal fun ScanningService.processBleWithHandler(
         },
         motionMonitoredSinceMs = com.flockyou.detection.framework.DeviceMotionMonitor.monitoringSinceOrNull(),
         fastPairServiceData = com.flockyou.detection.handler.BleDetectionHandler.fastPairServiceDataHex(scanResult.scanRecord),
-        serviceData16 = com.flockyou.detection.handler.BleDetectionHandler.serviceData16Hex(scanResult.scanRecord)
+        serviceData16 = com.flockyou.detection.handler.BleDetectionHandler.serviceData16Hex(scanResult.scanRecord),
+        serviceData128 = com.flockyou.detection.handler.BleDetectionHandler.serviceData128Hex(scanResult.scanRecord),
+        isConnectable = scanResult.isConnectable, // API 26+, minSdk is 26
+        advertiseFlags = scanResult.scanRecord?.advertiseFlags?.takeIf { it >= 0 } // -1: no Flags field
     )
 
     // Delegate to the handler
@@ -941,7 +948,11 @@ internal fun ScanningService.processBleWithHandler(
  *
  * @param scanResults The list of WiFi scan results
  */
-internal fun ScanningService.processWifiWithHandler(scanResults: List<android.net.wifi.ScanResult>) {
+internal fun ScanningService.processWifiWithHandler(
+    scanResults: List<android.net.wifi.ScanResult>,
+    // Set for a monitor-mode batch: RfSignalAnalyzer.analyzeMonitorBatch
+    monitorPlan: MonitorPlan? = null
+) {
     // Feed results to Rogue WiFi Monitor for evil twin/rogue AP detection (the signature
     // matching of the same scan is done by WifiDetectionHandler in ScanningServiceScanResults.kt)
     rogueWifiMonitor?.let { monitor ->
@@ -953,7 +964,8 @@ internal fun ScanningService.processWifiWithHandler(scanResults: List<android.ne
 
     // Feed results to RF Signal Analyzer for spectrum analysis (only if RF detection enabled)
     if (currentDetectionSettings?.enableRfDetection == true) {
-        rfSignalAnalyzer?.analyzeWifiScan(scanResults)
+        if (monitorPlan != null) rfSignalAnalyzer?.analyzeMonitorBatch(scanResults, monitorPlan)
+        else rfSignalAnalyzer?.analyzeWifiScan(scanResults)
     }
 }
 

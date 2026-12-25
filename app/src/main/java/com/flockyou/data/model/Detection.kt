@@ -301,7 +301,14 @@ enum class DeviceType(val displayName: String, val emoji: String) {
     PENGUIN_SURVEILLANCE("Penguin Surveillance", "🐧"),
     PIGVISION_SYSTEM("Pigvision System", "🐷"),
     RAVEN_GUNSHOT_DETECTOR("Raven Gunshot Detector", "🦅"),
-    MOTOROLA_POLICE_TECH("Motorola Police Tech", "📻"),
+    /**
+     * Motorola Solutions equipment. The stored name stays; what is shown names the maker only.
+     * It said "Police Tech" and "Law Enforcement Equipment", but an address block or company ID
+     * of the maker is all most of these rows rest on, and it sells the same radios, cameras and
+     * door readers to shops, schools and hotels. Police gear recognised by its own name (APX,
+     * WatchGuard, V300, Vigilant) keeps its rating and says so in its matched pattern.
+     */
+    MOTOROLA_POLICE_TECH("Motorola Solutions Device", "📻"),
     AXON_POLICE_TECH("Axon Police Tech", "⚡"),
     L3HARRIS_SURVEILLANCE("L3Harris Surveillance", "🛰️"),
     CELLEBRITE_FORENSICS("Cellebrite Forensics", "📱"),

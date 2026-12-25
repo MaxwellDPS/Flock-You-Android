@@ -127,11 +127,11 @@ class FlipperSubGhzDetectionTest {
     }
 
     @Test
-    fun `unidentified signal keeps its rating`() {
-        // No verdict, no decoder: strong inside a short-range-device band is HIGH, otherwise MEDIUM
-        assertEquals(ThreatLevel.HIGH, convert(record(rssi = -45)).threatLevel)
-        assertEquals(ThreatLevel.MEDIUM, convert(record(rssi = -60)).threatLevel)
-        assertEquals(ThreatLevel.MEDIUM, convert(record(frequency = 390_000_000L, rssi = -45)).threatLevel)
+    fun `unidentified signal is a LOW record however strong it is`() {
+        // No verdict, no decoder: strength is distance (the user's own key fob), not intent
+        assertEquals(ThreatLevel.LOW, convert(record(rssi = -45)).threatLevel)
+        assertEquals(ThreatLevel.LOW, convert(record(rssi = -60)).threatLevel)
+        assertEquals(ThreatLevel.LOW, convert(record(frequency = 390_000_000L, rssi = -45)).threatLevel)
         assertEquals("subghz_433920000_0", convert(record(rssi = -45)).macAddress)
     }
 

@@ -20,10 +20,17 @@ object TpmsFollowingScorer {
     private const val DAY_MS = 24 * 60 * 60_000L
     private const val LONG_ENCOUNTER_MS = 20 * 60_000L
 
+    /**
+     * Calendar day of [timestamp] in the phone's time zone. It was the UTC day, which changes at
+     * 16:00 in California: one drive across that moment read "Seen on 2 different days" (+10).
+     */
+    private fun dayOf(timestamp: Long): Long =
+        Math.floorDiv(timestamp + java.util.TimeZone.getDefault().getOffset(timestamp), DAY_MS)
+
     /** Add [s] to [existing] (null for a sensor not seen before). */
     fun record(existing: TpmsSensorRecord?, s: TpmsSighting, config: TpmsConfig): TpmsSensorRecord {
         val cutoff = s.timestamp - config.retentionMs
-        val day = s.timestamp / DAY_MS
+        val day = dayOf(s.timestamp)
 
         if (existing == null) {
             return TpmsSensorRecord(
@@ -46,7 +53,7 @@ object TpmsFollowingScorer {
         val episodes = existing.episodeStarts.filter { it >= cutoff }
             .let { if (newEpisode || it.isEmpty()) it + s.timestamp else it }
             .takeLast(MAX_EPISODES)
-        val days = (existing.days.filter { it >= cutoff / DAY_MS } + day).distinct().takeLast(MAX_DAYS)
+        val days = (existing.days.filter { it >= dayOf(cutoff) } + day).distinct().takeLast(MAX_DAYS)
 
         return existing.copy(
             protocol = s.protocol,

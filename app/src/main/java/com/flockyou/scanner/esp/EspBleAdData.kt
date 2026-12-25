@@ -14,11 +14,16 @@ class EspBleAdData(
     val manufacturerData: Map<Int, String>,
     /** Service data by 16-bit service UUID, as upper-case hex. */
     val serviceData16: Map<Int, String>,
-    val txPowerDbm: Int?
+    val txPowerDbm: Int?,
+    /** Flags (AD type 0x01); null when the advert has none. */
+    val flags: Int? = null,
+    /** Service data by 128-bit service UUID, as upper-case hex. */
+    val serviceData128: Map<UUID, String> = emptyMap()
 ) {
     companion object {
         // AD types: Bluetooth SIG Assigned Numbers, section 2.3 "Common Data Types". The same
         // values are the public android.bluetooth.le.ScanRecord.DATA_TYPE_* constants.
+        private const val FLAGS = 0x01
         private const val UUIDS_16_PARTIAL = 0x02
         private const val UUIDS_16_COMPLETE = 0x03
         private const val UUIDS_32_PARTIAL = 0x04
@@ -29,6 +34,7 @@ class EspBleAdData(
         private const val NAME_COMPLETE = 0x09
         private const val TX_POWER = 0x0A
         private const val SERVICE_DATA_16 = 0x16
+        private const val SERVICE_DATA_128 = 0x21
         private const val MANUFACTURER = 0xFF
 
         /** Bluetooth Base UUID (Core Specification, Vol 3 Part B, 2.5.1): 16/32-bit UUIDs sit in its top 32 bits. */
@@ -41,12 +47,18 @@ class EspBleAdData(
 
         fun uuidFromShort(value: Long): UUID = UUID((value shl 32) or BASE_MSB_LOW, BASE_LSB)
 
+        /** True for a 16- or 32-bit UUID written out in its 128-bit form. */
+        fun isShortUuid(uuid: UUID): Boolean =
+            uuid.leastSignificantBits == BASE_LSB && (uuid.mostSignificantBits and 0xFFFF_FFFFL) == BASE_MSB_LOW
+
         fun parse(data: ByteArray): EspBleAdData {
             var name: String? = null
             var txPower: Int? = null
+            var flags: Int? = null
             val uuids = ArrayList<UUID>()
             val manufacturer = LinkedHashMap<Int, String>()
             val serviceData = LinkedHashMap<Int, String>()
+            val serviceData128 = LinkedHashMap<UUID, String>()
             var i = 0
             while (i < data.size) {
                 val length = data[i].toInt() and 0xFF
@@ -61,9 +73,13 @@ class EspBleAdData(
                     // A complete name wins over a shortened one
                     NAME_COMPLETE -> name = text(data, from, to)
                     NAME_SHORT -> if (name == null) name = text(data, from, to)
+                    FLAGS -> if (to - from >= 1 && flags == null) flags = data[from].toInt() and 0xFF
                     TX_POWER -> if (to - from >= 1) txPower = data[from].toInt()
                     SERVICE_DATA_16 -> if (to - from >= 2 && serviceData.size < MAX_ENTRIES) {
                         serviceData.putIfAbsent(le16(data, from), hex(data, from + 2, to))
+                    }
+                    SERVICE_DATA_128 -> if (to - from >= 16 && serviceData128.size < MAX_ENTRIES) {
+                        serviceData128.putIfAbsent(uuid128(data, from), hex(data, from + 16, to))
                     }
                     MANUFACTURER -> if (to - from >= 2 && manufacturer.size < MAX_ENTRIES) {
                         manufacturer.putIfAbsent(le16(data, from), hex(data, from + 2, to))
@@ -71,10 +87,19 @@ class EspBleAdData(
                 }
                 i = to
             }
-            return EspBleAdData(name, uuids, manufacturer, serviceData, txPower)
+            return EspBleAdData(name, uuids, manufacturer, serviceData, txPower, flags, serviceData128)
         }
 
         private fun le16(d: ByteArray, o: Int) = (d[o].toInt() and 0xFF) or ((d[o + 1].toInt() and 0xFF) shl 8)
+
+        /** 128-bit UUIDs are sent least significant byte first. */
+        private fun uuid128(d: ByteArray, o: Int): UUID {
+            var lsb = 0L
+            var msb = 0L
+            for (k in 7 downTo 0) lsb = (lsb shl 8) or (d[o + k].toLong() and 0xFF)
+            for (k in 15 downTo 8) msb = (msb shl 8) or (d[o + k].toLong() and 0xFF)
+            return UUID(msb, lsb)
+        }
 
         private fun readUuids(d: ByteArray, from: Int, to: Int, width: Int, out: MutableList<UUID>) {
             var o = from
@@ -82,14 +107,7 @@ class EspBleAdData(
                 out += when (width) {
                     2 -> uuidFromShort(le16(d, o).toLong())
                     4 -> uuidFromShort(le16(d, o).toLong() or (le16(d, o + 2).toLong() shl 16))
-                    else -> {
-                        // 128-bit UUIDs are sent least significant byte first
-                        var lsb = 0L
-                        var msb = 0L
-                        for (k in 7 downTo 0) lsb = (lsb shl 8) or (d[o + k].toLong() and 0xFF)
-                        for (k in 15 downTo 8) msb = (msb shl 8) or (d[o + k].toLong() and 0xFF)
-                        UUID(msb, lsb)
-                    }
+                    else -> uuid128(d, o)
                 }
                 o += width
             }

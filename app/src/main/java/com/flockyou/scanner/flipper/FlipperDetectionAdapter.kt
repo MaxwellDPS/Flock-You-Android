@@ -1,5 +1,6 @@
 package com.flockyou.scanner.flipper
 
+import com.flockyou.detection.handler.WifiNameOnlyRules
 import com.flockyou.data.model.Detection
 import com.flockyou.data.model.DetectionMethod
 import com.flockyou.data.model.DetectionProtocol
@@ -145,6 +146,9 @@ class FlipperDetectionAdapter {
         for (pattern in patterns) {
             if (!pattern.enabled) continue
             val bySsid = network.ssid.isNotEmpty() && pattern.matchesSsid(network.ssid)
+            // The built-in entry carries one level for all Flock names; the table below also
+            // looks at the address (WifiNameOnlyRules)
+            if (bySsid && pattern.isBuiltIn && pattern.deviceType == DeviceType.FLOCK_SAFETY_CAMERA) continue
             if (bySsid || pattern.matchesBssid(network.bssid)) {
                 return WifiPatternMatch(
                     deviceType = pattern.deviceType,
@@ -157,8 +161,9 @@ class FlipperDetectionAdapter {
         }
         if (network.ssid.isNotEmpty()) {
             DetectionPatterns.matchSsidPattern(network.ssid)?.let { p ->
-                return WifiPatternMatch(p.deviceType, scoreToThreatLevel(p.threatScore),
-                    DetectionMethod.SSID_PATTERN, p.description, p.manufacturer)
+                val verdict = WifiNameOnlyRules.verdict(p, network.ssid, network.bssid)
+                return WifiPatternMatch(p.deviceType, scoreToThreatLevel(verdict?.threatScore ?: p.threatScore),
+                    DetectionMethod.SSID_PATTERN, p.description, if (verdict != null) verdict.manufacturer else p.manufacturer)
             }
         }
         DetectionPatterns.matchMacPrefix(network.bssid)?.let { m ->
@@ -466,8 +471,8 @@ class FlipperDetectionAdapter {
         unwantedResult: UnwantedTrackingResult,
         beaconType: BeaconProtocolType
     ): ThreatLevel {
-        // Critical: Unwanted tracking alert (separated AirTag)
-        if (unwantedResult.hasSeparationAlert) {
+        // Critical: a separated tag that has stayed with the user (UnwantedTrackingDetector)
+        if (unwantedResult.hasSeparationAlert && unwantedResult.isUnwantedTracking) {
             return ThreatLevel.CRITICAL
         }
 

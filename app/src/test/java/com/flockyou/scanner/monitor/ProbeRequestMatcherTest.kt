@@ -154,4 +154,12 @@ class ProbeRequestMatcherTest {
         )
         assertTrue(ProbeRequestMatcher.DEVICE_TYPES.intersect(consumer).isEmpty())
     }
+
+    @Test
+    fun `clock set back does not hold a kind back`() {
+        val matcher = ProbeRequestMatcher()
+        val stations = listOf(station("DA:A1:19:00:00:01", "Cellebrite_UFED"))
+        assertEquals(1, matcher.onWindow(stations, emptyList(), 10_000_000).size)
+        assertEquals(1, matcher.onWindow(stations, emptyList(), 10_000).size)
+    }
 }

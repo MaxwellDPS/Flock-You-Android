@@ -103,4 +103,14 @@ class MonitorFrameAggregatorTest {
         }
         assertEquals(MonitorFrameAggregator.MAX_STATIONS, agg.drain(1).stations.size)
     }
+
+    @Test
+    fun `deauthentication under made-up addresses stays bounded`() {
+        val agg = MonitorFrameAggregator()
+        repeat(MonitorFrameAggregator.MAX_DEAUTH_NETWORKS + 100) { i ->
+            val forged = String.format("10:20:30:40:%02X:%02X", i shr 8, i and 0xFF)
+            agg.onRecord(F.record(F.deauth(forged, sta, forged)))
+        }
+        assertEquals(MonitorFrameAggregator.MAX_DEAUTH_NETWORKS, agg.drain(1).deauthBursts.size)
+    }
 }

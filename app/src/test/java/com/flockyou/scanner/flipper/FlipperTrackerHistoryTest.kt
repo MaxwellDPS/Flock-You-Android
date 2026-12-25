@@ -109,4 +109,48 @@ class FlipperTrackerHistoryTest {
         }
         assertEquals(DeviceType.APPLE_FIND_MY_DEVICE, adapter.bleDeviceToDetection(prefixed, t0, null, null)!!.deviceType)
     }
+
+    @Test
+    fun `two tags of one model are two devices`() {
+        val adapter = FlipperDetectionAdapter()
+        adapter.setTrackerHistoryEnabled(true)
+        fun smartTag(mac: String) = findMy(mac, 0).copy(
+            manufacturerId = 0, manufacturerData = ByteArray(0),
+            serviceUuids = listOf("0000FD5A-0000-1000-8000-00805F9B34FB")
+        )
+        val now = System.currentTimeMillis()
+        adapter.bleDeviceToDetection(smartTag("C0:00:00:00:01:01"), now, null, null)
+        adapter.bleDeviceToDetection(smartTag("C0:00:00:00:01:02"), now, null, null)
+        assertEquals(2, adapter.rememberedDeviceCount)
+        // Find My tags near their owners: a four-octet payload
+        val near = byteArrayOf(0x12, 0x02, 0x10, 0x00)
+        adapter.bleDeviceToDetection(findMy("C0:00:00:00:01:03", 0).copy(manufacturerData = near), now, null, null)
+        adapter.bleDeviceToDetection(findMy("C0:00:00:00:01:04", 0).copy(manufacturerData = near), now, null, null)
+        assertEquals(4, adapter.rememberedDeviceCount)
+    }
+
+    @Test
+    fun `a separated tag heard once is not following and not critical`() {
+        val adapter = FlipperDetectionAdapter()
+        adapter.setTrackerHistoryEnabled(true)
+        val row = adapter.bleDeviceToDetection(findMy("C0:00:00:00:02:01", 0x10), t0, null, null)!!
+        assertEquals(com.flockyou.data.model.DetectionMethod.AIRTAG_DETECTED, row.detectionMethod)
+        assertEquals(com.flockyou.data.model.ThreatLevel.MEDIUM, row.threatLevel)
+    }
+
+    @Test
+    fun `a separated tag that stays is unwanted tracking and an offline Mac is not separated`() {
+        var now = t0
+        val detector = com.flockyou.detection.framework.UnwantedTrackingDetector { now }
+        fun hear(mac: String, status: Int) = findMy(mac, status).let {
+            detector.processAdvertisement(it.macAddress, null, it.manufacturerId, it.manufacturerData,
+                it.serviceUuids, it.rssi, null, null)
+        }
+        assertFalse(hear("C0:00:00:00:02:02", 0x10).isUnwantedTracking)
+        assertFalse(hear("C0:00:00:00:02:03", 0x00).hasSeparationAlert)
+        repeat(4) { now += 4 * 60_000L; hear("C0:00:00:00:02:02", 0x10) }
+        val stayed = hear("C0:00:00:00:02:02", 0x10)
+        assertEquals(true, stayed.isUnwantedTracking)
+        assertEquals(com.flockyou.data.model.ThreatLevel.CRITICAL, stayed.threatLevel)
+    }
 }

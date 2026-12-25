@@ -5,15 +5,28 @@ package com.flockyou.data.model
  * Extracted from DetectionPatterns for maintainability.
  */
 internal object SsidPatterns {
+    /** The network name Flock Safety cameras build from the last three bytes of their Wi-Fi address. */
+    const val FLOCK_HEX_SSID = "(?i)^flock-[0-9a-f]{6}$"
+
     val entries: List<DetectionPattern> = listOf(
-        // Flock Safety - Primary patterns
+        // Flock Safety - Primary patterns. The scores here are for the name alone; the address is
+        // judged in detection/handler/WifiNameOnlyRules.kt, which also explains the values.
+        DetectionPattern(
+            type = PatternType.SSID_REGEX,
+            pattern = FLOCK_HEX_SSID,
+            deviceType = DeviceType.FLOCK_SAFETY_CAMERA,
+            manufacturer = "Flock Safety",
+            threatScore = 75,
+            description = "Flock Safety ALPR camera setup network (\"Flock-\" and six hex digits)",
+            sourceUrl = "https://github.com/colonelpanichacks/flock-you"
+        ),
         DetectionPattern(
             type = PatternType.SSID_REGEX,
             pattern = "(?i)^flock[_-]?.*",
             deviceType = DeviceType.FLOCK_SAFETY_CAMERA,
             manufacturer = "Flock Safety",
-            threatScore = 95,
-            description = "Flock Safety ALPR Camera - captures license plates and vehicle characteristics",
+            threatScore = 40,
+            description = "Network name starting with \"Flock\" - not the form Flock Safety cameras use",
             sourceUrl = "https://www.eff.org/deeplinks/2024/03/how-flock-safety-cameras-can-be-used-track-your-car"
         ),
         DetectionPattern(
@@ -30,8 +43,8 @@ internal object SsidPatterns {
             pattern = "(?i)^falcon[_-]?.*",
             deviceType = DeviceType.FLOCK_SAFETY_CAMERA,
             manufacturer = "Flock Safety",
-            threatScore = 90,
-            description = "Flock Falcon ALPR - standard pole-mounted camera",
+            threatScore = 40,
+            description = "Name of the Flock Falcon ALPR camera - also an ordinary word",
             sourceUrl = "https://www.flocksafety.com/products/falcon"
         ),
         DetectionPattern(
@@ -39,8 +52,8 @@ internal object SsidPatterns {
             pattern = "(?i)^sparrow[_-]?.*",
             deviceType = DeviceType.FLOCK_SAFETY_CAMERA,
             manufacturer = "Flock Safety",
-            threatScore = 90,
-            description = "Flock Sparrow ALPR - compact camera model",
+            threatScore = 40,
+            description = "Name of the Flock Sparrow ALPR camera - also an ordinary word",
             sourceUrl = "https://www.flocksafety.com/products/sparrow"
         ),
         DetectionPattern(
@@ -48,8 +61,8 @@ internal object SsidPatterns {
             pattern = "(?i)^condor[_-]?.*",
             deviceType = DeviceType.FLOCK_SAFETY_CAMERA,
             manufacturer = "Flock Safety",
-            threatScore = 90,
-            description = "Flock Condor ALPR - high-speed multi-lane camera",
+            threatScore = 40,
+            description = "Name of the Flock Condor camera - also an ordinary word",
             sourceUrl = "https://www.flocksafety.com/products/condor"
         ),
         

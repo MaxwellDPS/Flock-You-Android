@@ -1,6 +1,7 @@
 package com.flockyou.ui.screens
 
 import com.flockyou.ai.EnrichmentStatus
+import com.flockyou.data.QuietTrackerPolicy
 import com.flockyou.data.model.Detection
 import com.flockyou.data.model.DetectionProtocol
 import com.flockyou.data.model.ThreatLevel
@@ -255,6 +256,12 @@ internal class MainFeatureFlows(
                 llmEngineActive = engineActive
             )
         }
+        val ownIds = items.mapNotNullTo(HashSet()) { if (isOwnDevice(it, ownKeys)) it.id else null }
+        // Rows that read the same are drawn as one that opens (DetectionStacks.kt); never a
+        // member of a following pattern, dismissed card or not
+        val followingIds = QuietTrackerPolicy.correlatedIds(inputs.correlatedThreats)
+        fun entriesOf(section: List<Detection>, sectionKey: String) =
+            stackEntries(section, sectionKey, clock, ownIds, inputs.placeTags, followingIds)
         val grouped = groupDetectionsByTime(items, clock)
         val keys = timeGroupHeaderKeys(grouped)
         val groups = grouped.mapIndexed { index, (label, rows) ->
@@ -263,7 +270,8 @@ internal class MainFeatureFlows(
                 label = label,
                 items = rows,
                 highestThreatScore = rows.maxOfOrNull { it.threatScore } ?: 0,
-                rows = rows.map { rowOf(it) }
+                rows = rows.map { rowOf(it) },
+                entries = entriesOf(rows, keys[index])
             )
         }
         // Cards made only of quieted trackers are hidden while the "Show" row is on screen
@@ -275,6 +283,10 @@ internal class MainFeatureFlows(
         )
         val correlatedIds = visibleCorrelations.flatMapTo(HashSet()) { threat -> threat.detections.map { it.id } }
         val uncorrelated = items.filter { it.id !in correlatedIds }
+        val quietedMemberIds = effective.quietedMemberIds(visibleCorrelations)
+        // The stored rows of the members: a pattern carries the rows as they were when it was found
+        val memberRows = if (correlatedIds.isEmpty()) emptyMap()
+            else inputs.detections.filter { it.id in correlatedIds }.associateBy { it.id }
         return DetectionListUiState(
             isLoading = inputs.isLoading,
             hasAnyDetections = inputs.detections.isNotEmpty(),
@@ -284,14 +296,17 @@ internal class MainFeatureFlows(
             falsePositiveCount = countFalsePositives(inputs.detections, filters.fpFilterThreshold),
             baselineCount = countBaseline(inputs.detections, inputs.placeTags),
             visibleCorrelations = visibleCorrelations,
+            linkedPatterns = visibleCorrelations.sortedWith(linkedPatternOrder)
+                .map { threat -> linkedPatternModel(threat, clock, quietedMemberIds) { memberRows[it] } },
             uncorrelatedItems = uncorrelated,
             uncorrelatedRows = uncorrelated.map { rowOf(it) },
-            ownDeviceIds = items.mapNotNullTo(HashSet()) { if (isOwnDevice(it, ownKeys)) it.id else null },
+            uncorrelatedEntries = entriesOf(uncorrelated, "uncorrelated"),
+            ownDeviceIds = ownIds,
             placeTags = inputs.placeTags,
             relatedDetectionCounts = inputs.relatedDetectionCounts,
             quietedTrackerCount = effective.quietedTrackerCount(),
             showQuietedTrackers = effective.showQuietedTrackers,
-            quietedMemberIds = effective.quietedMemberIds(visibleCorrelations),
+            quietedMemberIds = quietedMemberIds,
             deviceTypeOptions = deviceTypeFilterOptions(inputs.detections, filters.filterDeviceTypes)
         )
     }

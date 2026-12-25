@@ -222,6 +222,9 @@ class LocateTargetFollower(
         /** DULT location-enabled advertisement: service data under 0xFCB2 (draft-ietf-dult-accessory-protocol, section 3.6). */
         const val DULT_SERVICE_DATA_UUID = "0000FCB2-0000-1000-8000-00805F9B34FB"
 
+        /** Chipolo's own network (ChipoloFrame). */
+        private const val CHIPOLO_SERVICE_UUID = "0000FE33-0000-1000-8000-00805F9B34FB"
+
         /**
          * Human label when [advert] looks like a location tracker, else null. Uses the existing
          * [TrackerDatabase] rules (an Apple or Samsung company id alone is not enough).
@@ -232,6 +235,7 @@ class LocateTargetFollower(
             }
             val uuids = advert.serviceUuids + advert.serviceDataUuids
             if (TrackerDatabase.hasSmartTagService(uuids)) return "Samsung SmartTag"
+            if (uuids.any { it.equals(CHIPOLO_SERVICE_UUID, ignoreCase = true) }) return "Chipolo tag"
             if (advert.serviceDataUuids.any { it.equals(DULT_SERVICE_DATA_UUID, ignoreCase = true) }) {
                 return "Location tracker (DULT)"
             }

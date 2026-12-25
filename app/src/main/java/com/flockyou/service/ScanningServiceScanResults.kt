@@ -56,7 +56,9 @@ internal fun ScanningService.trackSeenBleDevice(
     txPowerLevel: Int? = null,
     isConnectable: Boolean? = null,
     addressType: String? = null,
-    source: String = SEEN_BY_PHONE
+    source: String = SEEN_BY_PHONE,
+    serviceData16: Map<Int, String> = emptyMap(),
+    advertiseFlags: Int? = null
 ) {
     // Synchronize to prevent race conditions when multiple scan results arrive concurrently
     synchronized(ScanningServiceState) {
@@ -76,7 +78,9 @@ internal fun ScanningService.trackSeenBleDevice(
                 txPowerLevel = txPowerLevel ?: existing.txPowerLevel,
                 isConnectable = isConnectable ?: existing.isConnectable,
                 addressType = addressType ?: existing.addressType,
-                seenBy = seenByWith(existing.seenBy, source)
+                seenBy = seenByWith(existing.seenBy, source),
+                serviceData16 = serviceData16.ifEmpty { existing.serviceData16 },
+                advertiseFlags = advertiseFlags ?: existing.advertiseFlags
             )
         } else {
             // Add new
@@ -98,7 +102,9 @@ internal fun ScanningService.trackSeenBleDevice(
                 txPowerLevel = txPowerLevel,
                 isConnectable = isConnectable,
                 addressType = addressType,
-                seenBy = listOf(source)
+                seenBy = listOf(source),
+                serviceData16 = serviceData16.ifEmpty { null },
+                advertiseFlags = advertiseFlags
             ))
 
             // Limit list size
@@ -251,7 +257,9 @@ internal suspend fun ScanningService.processBleScanResult(result: ScanResult) {
             macAddress, deviceName, rssi, serviceUuids, manufacturerData, advertisingRate,
             txPowerLevel = bleTxPowerOrNull(result.scanRecord?.txPowerLevel) ?: bleTxPowerOrNull(result.txPower),
             isConnectable = result.isConnectable, // API 26+, minSdk is 26
-            addressType = bleAddressTypeFor(device, macAddress)
+            addressType = bleAddressTypeFor(device, macAddress),
+            serviceData16 = com.flockyou.detection.handler.BleDetectionHandler.serviceData16Hex(result.scanRecord),
+            advertiseFlags = result.scanRecord?.advertiseFlags?.takeIf { it >= 0 }
         )
     }
 
@@ -327,7 +335,11 @@ internal suspend fun ScanningService.processWifiScanResults() {
  * [processWifiScanResults]; monitor-mode capture (WifiMonitorSubsystem.kt) calls this directly.
  */
 @SuppressLint("MissingPermission")
-internal suspend fun ScanningService.processWifiResults(results: List<android.net.wifi.ScanResult>) {
+internal suspend fun ScanningService.processWifiResults(
+    results: List<android.net.wifi.ScanResult>,
+    // Set for a monitor-mode batch, which is only a part of a scan (RfScanContinuity.kt)
+    monitorPlan: MonitorPlan? = null
+) {
     Log.d(TAG, "Processing ${results.size} WiFi scan results")
     // Scan capture: record the scan when recording; ignore live scans during a replay
     com.flockyou.capture.CaptureTaps.recorder?.let { recorder -> captureWifiScan(recorder, results) }
@@ -341,7 +353,7 @@ internal suspend fun ScanningService.processWifiResults(results: List<android.ne
     broadcastScanStats()
 
     // Feed results to monitors via handler
-    processWifiWithHandler(results)
+    processWifiWithHandler(results, monitorPlan)
 
     // Drone Remote ID vendor element in beacons (API 30+): RemoteIdScanHooks.kt
     processRemoteIdWifi(results)

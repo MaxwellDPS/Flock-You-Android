@@ -25,7 +25,7 @@ import java.util.concurrent.ConcurrentHashMap
  * - Apple's "Unwanted Tracking" specification
  * - Google's "Unknown Tracker Alerts" specification
  */
-class UnwantedTrackingDetector {
+class UnwantedTrackingDetector(private val clock: () -> Long = System::currentTimeMillis) {
 
     companion object {
         private const val TAG = "UnwantedTrackingDetector"
@@ -78,7 +78,7 @@ class UnwantedTrackingDetector {
         latitude: Double?,
         longitude: Double?
     ): UnwantedTrackingResult {
-        val now = System.currentTimeMillis()
+        val now = clock()
 
         // Separation signal: a Find My accessory away from its owner broadcasts Apple
         // manufacturer data of type 0x12 (offline finding) with length 0x19.
@@ -178,11 +178,22 @@ class UnwantedTrackingDetector {
     private fun isFindMySeparatedAdvertisement(manufacturerId: Int?, manufacturerData: ByteArray?): Boolean {
         if (!isFindMyAdvertisement(manufacturerId, manufacturerData) || manufacturerData == null) return false
         val offset = appleDataOffset(manufacturerData)
-        return manufacturerData.size > offset + 1 && manufacturerData[offset + 1] == 0x19.toByte()
+        if (manufacturerData.size <= offset + 1 || manufacturerData[offset + 1] != 0x19.toByte()) return false
+        // Class 0 (status bits 4-5) is an iPhone, iPad, Mac or Watch: its long frame says "no
+        // network connection", not "away from its owner" (handler TrackerRows.appleDeviceFrameLine).
+        // It is still a Find My device here and its presence is still counted.
+        val status = manufacturerData.getOrNull(offset + 2)?.toInt() ?: return true
+        return (status and 0x30) != 0
     }
 
     /**
-     * Generate stable device identifier
+     * Generate stable device identifier.
+     *
+     * Company ID, service UUIDs and name are the same for every unit of a model. Without
+     * payload octets of its own the address is part of the identifier: every SmartTag heard was
+     * one "device", and so was every Find My tag near its owner (a four-octet payload), so
+     * strangers' tags added up to hours of presence and an unwanted-tracking verdict. A
+     * device that changes its address starts anew here; one address that stays is still counted.
      */
     private fun generateDeviceId(
         macAddress: String,
@@ -196,10 +207,10 @@ class UnwantedTrackingDetector {
         manufacturerId?.let { components.add("m$it") }
 
         // For Find My devices, use portion of public key as ID
-        manufacturerData?.let { data ->
-            if (data.size >= 8) {
-                components.add("d${data.sliceArray(0..7).toHexString()}")
-            }
+        if (manufacturerData != null && manufacturerData.size >= 8) {
+            components.add("d${manufacturerData.sliceArray(0..7).toHexString()}")
+        } else {
+            components.add("mac_$macAddress")
         }
 
         if (serviceUuids.isNotEmpty()) {
@@ -210,13 +221,7 @@ class UnwantedTrackingDetector {
             components.add("n${it.hashCode()}")
         }
 
-        return if (components.isNotEmpty()) {
-            components.joinToString("_")
-        } else {
-            // No stable identifier: key on the MAC. A time-based key created a new tracked
-            // entry for every advertisement.
-            "mac_$macAddress"
-        }
+        return components.joinToString("_")
     }
 
     /**
@@ -227,7 +232,7 @@ class UnwantedTrackingDetector {
         trackerType: UnwantedTrackerType,
         hasFd6f: Boolean
     ): UnwantedTrackingResult {
-        val now = System.currentTimeMillis()
+        val now = clock()
 
         val indicators = mutableListOf<String>()
         var threatScore = 0
@@ -270,13 +275,20 @@ class UnwantedTrackingDetector {
             threatScore += 15
         }
 
-        // Determine if this is unwanted tracking
-        val isUnwanted = hasFd6f ||
-                         (threatScore >= 40 && trackerType != UnwantedTrackerType.NONE) ||
-                         (uniqueLocations >= 3 && trackingDuration > SEPARATION_TIME_THRESHOLD_MS)
+        // Determine if this is unwanted tracking. The separated frame says the owner is away,
+        // not that the tag is with the user: every lost or left-behind tag on the way sends it.
+        // The first advert of one used to be CRITICAL and "following". It now has to stay for
+        // SEPARATION_TIME_THRESHOLD_MS or be heard at three places; until then it is MEDIUM, as
+        // on the phone's own scan, and stored at once.
+        val isUnwanted = if (hasFd6f) {
+            trackingDuration > SEPARATION_TIME_THRESHOLD_MS || uniqueLocations >= FOLLOWING_LOCATIONS_THRESHOLD
+        } else {
+            (threatScore >= 40 && trackerType != UnwantedTrackerType.NONE) ||
+                (uniqueLocations >= 3 && trackingDuration > SEPARATION_TIME_THRESHOLD_MS)
+        }
 
         val threatLevel = when {
-            hasFd6f -> ThreatLevel.CRITICAL
+            hasFd6f -> if (isUnwanted) ThreatLevel.CRITICAL else ThreatLevel.MEDIUM
             threatScore >= 60 -> ThreatLevel.HIGH
             threatScore >= 35 -> ThreatLevel.MEDIUM
             threatScore >= 15 -> ThreatLevel.LOW
@@ -310,7 +322,7 @@ class UnwantedTrackingDetector {
         val alert = UnwantedTrackingAlert(
             id = UUID.randomUUID().toString(),
             deviceId = tracker.deviceId,
-            timestamp = System.currentTimeMillis(),
+            timestamp = clock(),
             trackerType = trackerType,
             threatLevel = analysis.threatLevel,
             title = getAlertTitle(trackerType, analysis.hasSeparationAlert),
@@ -329,7 +341,7 @@ class UnwantedTrackingDetector {
         }
 
         _alerts.value = alertHistory.toList()
-        recentAlerts[tracker.deviceId] = System.currentTimeMillis()
+        recentAlerts[tracker.deviceId] = clock()
 
         // Update active threats
         updateActiveThreats()
@@ -420,11 +432,11 @@ class UnwantedTrackingDetector {
 
     private fun isAlertCoolingDown(deviceId: String): Boolean {
         val lastAlert = recentAlerts[deviceId] ?: return false
-        return System.currentTimeMillis() - lastAlert < ALERT_COOLDOWN_MS
+        return clock() - lastAlert < ALERT_COOLDOWN_MS
     }
 
     private fun updateActiveThreats() {
-        val now = System.currentTimeMillis()
+        val now = clock()
         val active = trackedDevices.values
             .filter { it.lastSeen > now - 30 * 60 * 1000L }  // Active in last 30 min
             .filter { it.isSuspiciousPattern() || it.hasReceivedFd6f }
@@ -455,7 +467,7 @@ class UnwantedTrackingDetector {
     }
 
     private fun cleanupOldDevices() {
-        val cutoff = System.currentTimeMillis() - CLEANUP_AGE_MS
+        val cutoff = clock() - CLEANUP_AGE_MS
         val old = trackedDevices.entries.filter { it.value.lastSeen < cutoff }
         old.forEach { trackedDevices.remove(it.key) }
 

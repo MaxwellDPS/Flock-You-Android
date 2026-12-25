@@ -64,6 +64,24 @@ class SubGhzFloorJammingTest {
     }
 
     @Test
+    fun `a Flipper plugged in again at a noisier place is not jamming`() {
+        val f = feed()
+        repeat(16) { f.rotate(quiet = -98) }
+        f.now += 60 * 60_000L // unplugged for an hour, then in the car
+        repeat(40) { f.rotate(quiet = -80) }
+        assertTrue(f.verdicts.isEmpty())
+    }
+
+    @Test
+    fun `a short loss of the link keeps the baselines`() {
+        val f = feed()
+        repeat(16) { f.rotate(quiet = -98) }
+        f.now += 3 * 60_000L
+        repeat(12) { f.rotate(quiet = -80) }
+        assertEquals(SubGhzFloorVerdict.Step.CONFIRMED, f.verdicts.last().step)
+    }
+
+    @Test
     fun `floor raised on several frequencies is suspected then confirmed`() {
         val f = feed()
         repeat(16) { f.rotate() } // every channel (frequency and preset) has a baseline

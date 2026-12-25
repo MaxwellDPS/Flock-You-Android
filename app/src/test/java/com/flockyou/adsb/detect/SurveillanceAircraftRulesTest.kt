@@ -97,6 +97,30 @@ class SurveillanceAircraftRulesTest {
     }
 
     @Test
+    fun `an orbit is judged whatever the difference between the phone clock and satellite time`() {
+        val sec = 1_000_000_000L
+        // A fix taken two seconds ago, on phones whose clock is off by any amount
+        for (offBy in listOf(-3_600_000L, -5_000L, 0L, 5_000L, 3_600_000L)) {
+            val rules = SurveillanceAircraftRules()
+            val out = OrbitTestData.orbit(300.0, 0.0, 1000.0, durationS = 360).flatMap { s ->
+                val now = s.timeMs + offBy
+                val elapsed = s.timeMs * 1_000_000L
+                val fixAt = PhoneFix.wallTimeOfFix(now, elapsed, elapsed - 2 * sec)
+                assertEquals(now - 2_000, fixAt)
+                rules.evaluate(snapshot(now, aircraft(s)), phone.copy(wallMs = fixAt),
+                    AircraftWatchList.EMPTY, SurveillanceAircraftRules.Toggles.ALL, true)
+            }
+            assertEquals("clock off by $offBy ms", DetectionMethod.ADSB_ORBIT, out.first().detection.detectionMethod)
+        }
+        // What the satellite time of the fix did on a phone two seconds behind: nothing judged
+        val behind = SurveillanceAircraftRules()
+        assertTrue(OrbitTestData.orbit(300.0, 0.0, 1000.0, durationS = 360).flatMap { s ->
+            behind.evaluate(snapshot(s.timeMs, aircraft(s)), phone.copy(wallMs = s.timeMs + 2_000),
+                AircraftWatchList.EMPTY, SurveillanceAircraftRules.Toggles.ALL, true)
+        }.isEmpty())
+    }
+
+    @Test
     fun `straight pass on no list gives nothing`() {
         assertTrue(run(SurveillanceAircraftRules(), OrbitTestData.straight(-8000.0, 0.0, 70.0, 0.0, 240)).isEmpty())
     }
