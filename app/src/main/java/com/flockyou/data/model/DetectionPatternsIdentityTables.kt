@@ -202,6 +202,30 @@ internal val detectionPatternsMacPrefixes = listOf(
     // list (assets/oui.csv). The vendor's own block, so a public address in it is Axon equipment.
     MacPrefix("00:25:DF", DeviceType.AXON_POLICE_TECH, "Axon Enterprise", 85,
         "Axon Enterprise address block - body camera, in-car camera or Signal unit"),
+    // The registry lists D8-1F-65 only as "Private", so the link to Axon is a field observation:
+    // nine addresses that also sent an Axon identifier, five seen to be body cameras (soyboitech
+    // all-cameras-are-beacons). Below Axon's registered block, and typed BODY_CAMERA so that a
+    // burst from it is not "confirmed Axon" on this address alone (AxonSpikeEvidence).
+    MacPrefix("D8:1F:65", DeviceType.BODY_CAMERA, "Axon (field observation)", 65,
+        "Address block seen on Axon body cameras - registered as \"Private\", so the maker is not confirmed"),
+    // Makers that sell mainly to police. Registry names in assets/oui.csv: "ShotSpotter, Inc.",
+    // "Digital Ally, Inc.", "Utility, Inc". The selection follows OVERWATCH (KaraZajac,
+    // BSD-3-Clause, SOURCES.md) and, for Utility, ten captured remotes listed by
+    // all-cameras-are-beacons. A block names the maker of the radio, never who is carrying it;
+    // none was checked against a real device here, so all but the sensor maker stay MEDIUM.
+    MacPrefix("D4:11:D6", DeviceType.SHOTSPOTTER, "ShotSpotter (SoundThinking)", 70,
+        "ShotSpotter address block - maker of acoustic gunshot sensors"),
+    MacPrefix("00:23:BD", DeviceType.BODY_CAMERA, "Digital Ally", 65,
+        "Digital Ally address block - maker of body and in-car cameras"),
+    MacPrefix("00:09:BC", DeviceType.BODY_CAMERA, "Utility, Inc.", 65,
+        "Utility, Inc. address block - maker of BodyWorn cameras, their remotes and in-car video"),
+    MacPrefix("00:16:ED", DeviceType.BODY_CAMERA, "Utility, Inc.", 65,
+        "Utility, Inc. address block - maker of BodyWorn cameras, their remotes and in-car video"),
+    // A 28-bit (MA-M) block: the rest of 58:E8:76 belongs to other companies, so all seven hex
+    // digits are matched. The bundled registry has MA-L rows only; this one is taken from the
+    // vendor list of RFSentinel (CIS-C0, GPL-3.0: "58E876C Kustom Signals Inc") and OVERWATCH.
+    MacPrefix("58:E8:76:C", DeviceType.POLICE_VEHICLE, "Kustom Signals", 60,
+        "Kustom Signals address block - maker of traffic radar, lidar and in-car video"),
     // Nordic Semiconductor ASA: IEEE MA-L F4-CE-36 (assets/oui.csv). A BLE chip maker, not a
     // police vendor: the block is on any product that ships with a Nordic-assigned address.
     // It was listed as AXON_POLICE_TECH at 75, so every such gadget became "Axon Police Tech,

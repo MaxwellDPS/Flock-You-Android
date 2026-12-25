@@ -58,7 +58,9 @@ internal data class SubGhzFloorConfig(
      */
     val absorbAfterMs: Long = 30 * 60_000L,
     /** Runs less than this apart are one episode: one stored row ([SubGhzHopTiming.EPISODE_GAP_MS]). */
-    val episodeGapMs: Long = SubGhzHopTiming.EPISODE_GAP_MS
+    val episodeGapMs: Long = SubGhzHopTiming.EPISODE_GAP_MS,
+    /** Without readings for this long, the baselines are another place's and are learnt again. */
+    val baselineGapMs: Long = 30 * 60_000L
 )
 
 /** One frequency whose floor is raised. */
@@ -119,8 +121,9 @@ internal data class SubGhzFloorVerdict(
  * single strong transmitter on one frequency never satisfies it. A narrow jammer on one
  * frequency does not either; that is what the firmware's held-carrier report is for.
  *
- * The baselines follow the surroundings (they span a few minutes of readings), so they are
- * not tied to a place and nothing is stored. Not thread-safe: call from one coroutine.
+ * The baselines follow the surroundings (they span a few minutes of readings) and are dropped
+ * after a gap longer than [SubGhzFloorConfig.baselineGapMs], so they are not tied to a place and
+ * nothing is stored. Not thread-safe: call from one coroutine.
  */
 internal class SubGhzFloorJammingDetector(private val config: SubGhzFloorConfig = SubGhzFloorConfig()) {
 
@@ -149,6 +152,12 @@ internal class SubGhzFloorJammingDetector(private val config: SubGhzFloorConfig 
         if (lastReadingAt != 0L && (nowMs < lastReadingAt || nowMs - lastReadingAt > config.freshMs)) {
             latest.clear()
             endRun()
+            // After a long gap the baselines are another place's: a Flipper unplugged in a quiet
+            // house and plugged in again in the car found every channel "raised" and reported
+            // jamming, HIGH after a minute. They are learnt again; until then the start-up
+            // step covers a place that is jammed already. A shorter loss of the link (which
+            // jamming can cause) keeps them.
+            if (nowMs < lastReadingAt || nowMs - lastReadingAt > config.baselineGapMs) baselines.clear()
         }
         lastReadingAt = nowMs
         if (reading.samples < config.minSamples) return null

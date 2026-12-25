@@ -21,7 +21,11 @@ class FlockStationDetectorTest {
         assertEquals(Strength.COMMUNITY_OUI, FlockStationDetector.strengthOf("70-C9-4E-AA-BB-CC"))
         assertEquals(Strength.COMMUNITY_OUI, FlockStationDetector.strengthOf("82:6B:F2:01:02:03"))
         assertNull(FlockStationDetector.strengthOf("C8:3A:10:F7:22:01"))
-        assertEquals(32, FlockStationDetector.COMMUNITY.size)
+        assertEquals(29, FlockStationDetector.COMMUNITY.size)
+        // Removed: a Samsung TV and two ESP32 gadgets were counted as cameras
+        for (mac in listOf("48:27:EA:01:02:03", "A4:CF:12:01:02:03", "3C:71:BF:01:02:03")) {
+            assertNull(mac, FlockStationDetector.strengthOf(mac))
+        }
     }
 
     @Test

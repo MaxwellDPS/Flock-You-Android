@@ -13,7 +13,6 @@ import io.mockk.mockkStatic
 import io.mockk.unmockkStatic
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -51,7 +50,8 @@ class RfSignalAnalyzerScanTest {
 
     private fun network(i: Int, level: Int): ScanResult {
         val r = mockk<ScanResult>(relaxed = true)
-        r.BSSID = "02:00:00:00:%02x:%02x".format(i / 256, i % 256)
+        // Each network its own access point: addresses differing in the last octet only are one device
+        r.BSSID = "02:00:00:%02x:%02x:01".format(i / 256, i % 256)
         r.SSID = "Home$i"
         r.level = level
         r.capabilities = "[WPA2-PSK-CCMP][ESS]"
@@ -116,7 +116,7 @@ class RfSignalAnalyzerScanTest {
     }
 
     @Test
-    fun `a second episode inside the cooldown is reported only when confirmed, under a new row`() {
+    fun `networks back for one scan do not make a second row of the same jamming`() {
         baseline()
         repeat(5) { analyzer.analyzeWifiScan(emptyList()) }
         assertEquals(2, jammerReports().size)
@@ -130,7 +130,8 @@ class RfSignalAnalyzerScanTest {
         val reports = jammerReports()
         assertEquals(3, reports.size)
         assertEquals(ThreatLevel.HIGH, reports.last().severity)
-        assertNotEquals(reports.first().rowKey, reports.last().rowKey)
+        // Same condition, same row, no higher level: nothing for a second alert
+        assertEquals(reports.first().rowKey, reports.last().rowKey)
     }
 
     @Test

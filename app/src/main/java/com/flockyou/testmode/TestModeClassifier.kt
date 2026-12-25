@@ -4,6 +4,7 @@ import com.flockyou.data.model.DetectionMethod
 import com.flockyou.data.model.DetectionPatterns
 import com.flockyou.data.model.DeviceType
 import com.flockyou.data.model.VendorBleSignatures
+import com.flockyou.detection.handler.WifiNameOnlyRules
 import java.util.UUID
 
 /**
@@ -44,7 +45,11 @@ internal object TestModeClassifier {
     fun classifyWifi(ssid: String?, bssid: String): Match? {
         ssid?.takeIf { it.isNotBlank() }?.let { s ->
             DetectionPatterns.matchSsidPattern(s)?.let {
-                return Match(it.deviceType, it.manufacturer, it.threatScore, DetectionMethod.SSID_PATTERN, it.description)
+                val verdict = WifiNameOnlyRules.verdict(it, s, bssid)
+                return Match(
+                    it.deviceType, if (verdict != null) verdict.manufacturer else it.manufacturer,
+                    verdict?.threatScore ?: it.threatScore, DetectionMethod.SSID_PATTERN, it.description
+                )
             }
         }
         return macMatch(bssid)

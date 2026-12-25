@@ -95,11 +95,12 @@ internal object WifiAnomalyStorePolicy {
     fun withCameraEvidence(existing: Detection, incoming: Detection, factors: List<String>): Detection {
         val raised = incoming.threatLevel.severity > existing.threatLevel.severity
         val entries = (patternEntries(existing.matchedPatterns) + factors).filter { it.isNotBlank() }.distinct()
-        return WifiAnomalyResighting.merge(existing, incoming).copy(
+        val row = WifiAnomalyResighting.merge(existing, incoming).copy(
             matchedPatterns = if (entries.isEmpty()) existing.matchedPatterns else Gson().toJson(entries),
             threatLevel = if (raised) incoming.threatLevel else existing.threatLevel,
             threatScore = maxOf(existing.threatScore, incoming.threatScore)
         )
+        return if (raised) DetectionUpsertPolicy.reassessed(row, DetectionUpsertPolicy.sightingTime(incoming)) else row
     }
 
     /** Entries of a stored matchedPatterns field: a JSON array of strings, else ", "-joined. */
@@ -125,10 +126,13 @@ internal object WifiAnomalyStorePolicy {
 
     /** [existing] raised to the level and score of [incoming]; id and first-seen time are kept. */
     fun escalated(existing: Detection, incoming: Detection): Detection =
-        WifiAnomalyResighting.merge(existing, incoming).copy(
-            threatLevel = incoming.threatLevel,
-            threatScore = maxOf(existing.threatScore, incoming.threatScore),
-            deviceName = incoming.deviceName ?: existing.deviceName
+        DetectionUpsertPolicy.reassessed(
+            WifiAnomalyResighting.merge(existing, incoming).copy(
+                threatLevel = incoming.threatLevel,
+                threatScore = maxOf(existing.threatScore, incoming.threatScore),
+                deviceName = incoming.deviceName ?: existing.deviceName
+            ),
+            DetectionUpsertPolicy.sightingTime(incoming)
         )
 
     /**
@@ -190,7 +194,7 @@ internal suspend fun ScanningService.handleWifiAnomaly(anomaly: WifiAnomaly) {
             )
             recordSightingOf(merged.id, privacyAware)
             if (useEphemeralStorage) {
-                ephemeralRepository.updateDetection(merged)
+                ephemeralRepository.updateDetection(withQuickAnalysisIfNone(merged))
                 broadcastEphemeralDetections()
             } else {
                 repository.updateDetection(merged)
@@ -216,7 +220,7 @@ internal suspend fun ScanningService.handleWifiAnomaly(anomaly: WifiAnomaly) {
                 )
                 recordSightingOf(raised.id, privacyAware)
                 if (useEphemeralStorage) {
-                    ephemeralRepository.updateDetection(raised)
+                    ephemeralRepository.updateDetection(withQuickAnalysisIfNone(raised))
                     broadcastEphemeralDetections()
                 } else {
                     repository.updateDetection(raised)

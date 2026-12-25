@@ -36,6 +36,31 @@ internal sealed class DiagSessionEnd {
     ) : DiagSessionEnd()
 }
 
+/**
+ * How a started session ends when its refreshes go unanswered. One that never delivered a byte
+ * is the stable "no data" state (short fixed delay, reported once), not a fault with a growing
+ * backoff.
+ */
+internal fun silentSessionEnd(access: DiagAccess, sessionStarted: Boolean, bytesRead: Long, cause: String): DiagSessionEnd.Ended =
+    if (bytesRead == 0L) DiagSessionEnd.Ended(access, sessionStarted, 0L, noData = true)
+    else DiagSessionEnd.Ended(access, sessionStarted, bytesRead, error = cause)
+
+/** What an open session is called. "Active" needs a byte from the modem: accepted writes prove nothing. */
+internal object ShannonSessionStatus {
+    /**
+     * @param logging this app's start commands were written; otherwise the node is only listened to
+     * @param current a silent modem stays "no data" over the restarts, instead of alternating
+     */
+    fun onOpen(logging: Boolean, current: ShannonDiagStatus): ShannonDiagStatus = when {
+        !logging -> ShannonDiagStatus.READ_ONLY
+        current == ShannonDiagStatus.NO_DATA -> ShannonDiagStatus.NO_DATA
+        else -> ShannonDiagStatus.STARTING
+    }
+
+    fun onFirstData(logging: Boolean): ShannonDiagStatus =
+        if (logging) ShannonDiagStatus.ACTIVE else ShannonDiagStatus.READ_ONLY
+}
+
 /** Health state between sessions. */
 internal enum class DiagHealth {
     /** Read access only and nobody else has a session running: nothing can be captured. */
@@ -250,6 +275,7 @@ internal object ShannonHeartbeat {
     const val SLOW_INTERVAL_MS = 15 * 60_000L
     const val FAST_LINES = 10
     private const val HEAD_BYTES = 16
+    private const val FRAME_START: Byte = 0x7F
 
     fun intervalMs(linesLogged: Int): Long = if (linesLogged < FAST_LINES) FAST_INTERVAL_MS else SLOW_INTERVAL_MS
 
@@ -265,8 +291,12 @@ internal object ShannonHeartbeat {
     ): String = "SDM session open ${openForMs / 1000}s: access=$access sessionStarted=$sessionStarted " +
         "bytes=$bytes frames=$framesDecoded corrupt=$framesCorrupt emptyReads=$emptyReads refreshes=$refreshes"
 
-    /** The first bytes of a read as hex: a frame's header, never more than [HEAD_BYTES]. */
+    /**
+     * The first bytes of a read as hex: a frame's header, never more than [HEAD_BYTES]. Nothing
+     * when the read does not begin with a frame: those bytes could be message content.
+     */
     fun hexHead(buffer: ByteArray, length: Int): String =
-        buffer.take(length.coerceIn(0, HEAD_BYTES)).joinToString(" ") { "%02x".format(it.toInt() and 0xFF) }
+        if (length > 0 && buffer[0] != FRAME_START) "(not at a frame start)"
+        else buffer.take(length.coerceIn(0, HEAD_BYTES)).joinToString(" ") { "%02x".format(it.toInt() and 0xFF) }
 }
 

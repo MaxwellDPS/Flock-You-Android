@@ -47,13 +47,82 @@ internal fun RogueWifiMonitor.checkForEvilTwins(results: List<ScanResult>) {
     }
 }
 
+/** What an evil-twin finding rests on; [twinRating] rates them differently. */
+internal enum class TwinEvidence { SECURITY_DOWNGRADE, COPIED_ADDRESS, LATE_ARRIVAL, SEEN_TOGETHER }
+
+/**
+ * Below this signal an access point cannot win a client: phones pick the strongest access
+ * point of a name and hardly hold a link there. At the edge of reception an access point also
+ * comes and goes with fading, so "arrived later" says nothing about it.
+ */
+internal const val TWIN_MIN_LURE_RSSI = -75
+
+/** Readings of one access point differ by a few dB from scan to scan; less than this is not "stronger". */
+internal const val TWIN_STRONGER_MARGIN_DB = 6
+
+/** False only for a measured signal below [TWIN_MIN_LURE_RSSI]; an unknown signal excuses nothing. */
+internal fun canLure(rssi: Int?): Boolean = (WifiRssi.measuredOrNull(rssi) ?: 0) >= TWIN_MIN_LURE_RSSI
+
+/**
+ * The app never saw this phone join [ssid], by name or through an access point in range. False
+ * when that is not known (joined networks are not being remembered): nothing is lowered then.
+ */
+internal fun RogueWifiMonitor.isStrangersNetwork(ssid: String, apDetails: List<ApDetails>): Boolean =
+    neverJoinedName(ssid) && apDetails.none { isJoinedBssid(it.bssid) }
+
+/**
+ * The rating an evil-twin finding may have, or null when it must not be reported.
+ *
+ * Detection-lowering change (2026-12-24). Read on a Pixel 9 Pro XL: within 20 s of a start,
+ * "Xfinity Mobile" (a carrier hotspot name) was stored and alerted as HIGH 85 at -87 dBm, and a
+ * neighbour's network as LOW 35 at -87 dBm. An evil twin works by being joined in place of a
+ * network the phone knows. So:
+ * - a network this phone never joined ([isStrangersNetwork]) is never HIGH. An open copy or a
+ *   copied address stays MEDIUM, a late access point is LOW, "two vendors seen together" and
+ *   names shared by design are nothing, and neither is a suspect too weak to lure anyone;
+ * - a network it did join keeps every finding, but one too weak to lure is at most MEDIUM.
+ *
+ * What still alerts: an open, stronger or late copy of a network the user uses, at a usable
+ * signal. A suspect that gets stronger later is rated again at the next scan.
+ */
+internal fun twinRating(
+    evidence: TwinEvidence,
+    rated: AnomalyConfidence,
+    suspectRssi: Int?,
+    strangersNetwork: Boolean,
+    sharedByDesign: Boolean = false
+): AnomalyConfidence? {
+    val lure = canLure(suspectRssi)
+    if (!strangersNetwork) {
+        return if (rated == AnomalyConfidence.HIGH && !lure) AnomalyConfidence.MEDIUM else rated
+    }
+    if (!lure || sharedByDesign) return null
+    return when (evidence) {
+        TwinEvidence.SEEN_TOGETHER -> null
+        TwinEvidence.LATE_ARRIVAL -> AnomalyConfidence.LOW
+        TwinEvidence.SECURITY_DOWNGRADE, TwinEvidence.COPIED_ADDRESS ->
+            if (rated == AnomalyConfidence.LOW) rated else AnomalyConfidence.MEDIUM
+    }
+}
+
+private fun twinScore(confidence: AnomalyConfidence): Int = when (confidence) {
+    AnomalyConfidence.LOW -> 35
+    AnomalyConfidence.MEDIUM -> 65
+    else -> 85
+}
+
+private const val STRANGERS_NETWORK_FACTOR = "This phone was not seen joining this network (rated lower for that)"
+
 /** Lower case, separators (space, '-', '_', '.') folded into one space. */
 private fun normalizedSsidName(name: String): String =
     name.trim().lowercase().replace(Regex("[\\s_.\\-]+"), " ")
 
+/** Hotspot names the cable carriers' mobile customers join, sent by subscribers' routers and street units. */
+private val CARRIER_HOTSPOT_NAMES = listOf("xfinity mobile", "xfinity wifi", "cox mobile")
+
 /** [COMMON_LEGITIMATE_SSIDS] as whole names, plus hotspot names written without separators. */
 private val SHARED_WHOLE_NAMES: Set<String> by lazy {
-    (COMMON_LEGITIMATE_SSIDS + listOf("spectrumwifi", "spectrumwifi plus", "cablewifi", "xfinitywifi", "optimumwifi"))
+    (COMMON_LEGITIMATE_SSIDS + CARRIER_HOTSPOT_NAMES + listOf("spectrumwifi", "spectrumwifi plus", "cablewifi", "xfinitywifi", "optimumwifi"))
         .map(::normalizedSsidName).toSet()
 }
 
@@ -172,18 +241,27 @@ internal fun RogueWifiMonitor.reportSecurityDowngradeTwin(
     }
     fun stronger(ap: ApDetails): Boolean {
         val rssi = WifiRssi.measuredOrNull(ap.rssi)
-        return rssi != null && strongestProtected != null && rssi > strongestProtected
+        return rssi != null && strongestProtected != null && rssi - strongestProtected >= TWIN_STRONGER_MARGIN_DB
     }
 
-    // The most telling weak AP: one that arrived later, else one that is stronger, else the
-    // strongest of them
-    val suspect = weakAps.firstOrNull { arrivedLater(it) }
-        ?: weakAps.firstOrNull { stronger(it) }
-        ?: weakAps.maxByOrNull { WifiRssi.measuredOrNull(it.rssi) ?: Int.MIN_VALUE }
-        ?: return false
+    // The most telling weak AP: one that arrived later, else one that is stronger, else any;
+    // among equals one that could be joined, then the strongest
+    val ranked = weakAps.sortedWith(
+        compareByDescending<ApDetails> { canLure(it.rssi) }
+            .thenByDescending { WifiRssi.measuredOrNull(it.rssi) ?: Int.MIN_VALUE }
+    )
+    val candidates = ranked.filter { canLure(it.rssi) }.ifEmpty { ranked }
+    val suspect = candidates.firstOrNull { arrivedLater(it) }
+        ?: candidates.firstOrNull { stronger(it) }
+        ?: candidates.first()
     val late = arrivedLater(suspect)
     val overpowering = stronger(suspect)
-    val high = !sharedByDesign && (late || overpowering)
+    val stranger = isStrangersNetwork(ssid, apDetails)
+    val rating = twinRating(
+        TwinEvidence.SECURITY_DOWNGRADE,
+        if (!sharedByDesign && (late || overpowering)) AnomalyConfidence.HIGH else AnomalyConfidence.MEDIUM,
+        suspect.rssi, stranger, sharedByDesign
+    ) ?: return false
     val weakName = if (classes[suspect] == BssidSiblings.SecurityClass.WEP) "WEP" else "open"
 
     val factors = mutableListOf(
@@ -193,6 +271,7 @@ internal fun RogueWifiMonitor.reportSecurityDowngradeTwin(
     if (late) factors += "The $weakName access point appeared after the protected one"
     if (overpowering) factors += "The $weakName access point is received stronger than every protected one"
     if (sharedByDesign) factors += "Network name is one that unrelated access points commonly share"
+    if (stranger) factors += STRANGERS_NETWORK_FACTOR
 
     reportAnomaly(
         type = WifiAnomalyType.EVIL_TWIN,
@@ -208,10 +287,10 @@ internal fun RogueWifiMonitor.reportSecurityDowngradeTwin(
         ssid = ssid,
         bssid = suspect.bssid,
         rssi = suspect.rssi,
-        confidence = if (high) AnomalyConfidence.HIGH else AnomalyConfidence.MEDIUM,
+        confidence = rating,
         contributingFactors = factors,
         relatedNetworks = bssids.toList(),
-        threatScore = if (high) 85 else 65
+        threatScore = twinScore(rating)
     )
     return true
 }
@@ -270,7 +349,8 @@ internal fun RogueWifiMonitor.evaluateEvilTwin(
     // The suspect is the newcomer, not necessarily the strongest AP: a rogue twin that is
     // weaker than the real AP must still be reported. Another vendor's newcomer first, then
     // the most recent one.
-    val newestFirst = late.sortedByDescending { firstHeardHere(it.bssid) ?: Long.MAX_VALUE }
+    val stranger = isStrangersNetwork(ssid, apDetails)
+    val newestFirst = late.filter { canLure(it.rssi) }.ifEmpty { late }.sortedByDescending { firstHeardHere(it.bssid) ?: Long.MAX_VALUE }
     val suspect = newestFirst.firstOrNull { BssidSiblings.isNewVendor(it.bssid, established.map { e -> e.bssid }) }
         ?: newestFirst.firstOrNull()
     val suspectRssi = suspect?.let { WifiRssi.measuredOrNull(it.rssi) }
@@ -361,7 +441,8 @@ internal fun RogueWifiMonitor.evaluateEvilTwin(
 
     if (suspect != null) {
         // ==================== LATE ARRIVAL NEXT TO AN ESTABLISHED AP ====================
-        val overpowering = suspectRssi != null && establishedMax != null && suspectRssi > establishedMax
+        val overpowering = suspectRssi != null && establishedMax != null &&
+            suspectRssi - establishedMax >= TWIN_STRONGER_MARGIN_DB
         // The user's "strong signal" slider: default -50 dBm
         val close = suspectRssi != null && suspectRssi >= effectiveThresholds.strongSignalRssi
         // On the very channel of an established AP: competing for the same clients
@@ -382,7 +463,17 @@ internal fun RogueWifiMonitor.evaluateEvilTwin(
         // order of the route. HIGH is not lowered, an unknown position lowers nothing, and
         // the cooldown is per rating, so the MEDIUM report follows once the phone has stayed.
         val passing = !high && stationary.passingThrough(now)
+        val rating = twinRating(
+            TwinEvidence.LATE_ARRIVAL,
+            when {
+                high -> AnomalyConfidence.HIGH
+                passing -> AnomalyConfidence.LOW
+                else -> AnomalyConfidence.MEDIUM
+            },
+            suspect.rssi, stranger
+        ) ?: return
         val factors = baseFactors.toMutableList()
+        if (stranger) factors += STRANGERS_NETWORK_FACTOR
         if (passing) {
             factors += "This phone was moving, so which access point was heard first reflects the route (rated low until the phone stays here)"
         }
@@ -420,14 +511,10 @@ internal fun RogueWifiMonitor.evaluateEvilTwin(
             ssid = ssid,
             bssid = suspect.bssid,
             rssi = suspect.rssi,
-            confidence = when {
-                high -> AnomalyConfidence.HIGH
-                passing -> AnomalyConfidence.LOW
-                else -> AnomalyConfidence.MEDIUM
-            },
+            confidence = rating,
             contributingFactors = factors,
             relatedNetworks = bssids.toList(),
-            threatScore = if (high) 85 else if (passing) 35 else 65
+            threatScore = twinScore(rating)
         )
         return
     }
@@ -452,7 +539,11 @@ internal fun RogueWifiMonitor.evaluateEvilTwin(
     // every AP at that moment. Neither level notifies; the finding is still stored, and it
     // becomes MEDIUM/HIGH as soon as an arrival order, a security difference or a copied
     // address is observed.
-    val confidence = if (addressCopy) AnomalyConfidence.MEDIUM else AnomalyConfidence.LOW
+    val confidence = twinRating(
+        if (addressCopy) TwinEvidence.COPIED_ADDRESS else TwinEvidence.SEEN_TOGETHER,
+        if (addressCopy) AnomalyConfidence.MEDIUM else AnomalyConfidence.LOW,
+        newest.rssi, stranger
+    ) ?: return
     val profiles = hardwareComparison(newest, apDetails.filter { it !== newest })
     reportAnomaly(
         type = WifiAnomalyType.EVIL_TWIN,
@@ -558,6 +649,16 @@ internal fun RogueWifiMonitor.collapseSameRadioSiblings(
                 // (5260 and 5805 MHz, near-identical BSSIDs) stored as MEDIUM 65 while
                 // driving past, one of twelve such rows in four minutes.
                 val passing = !high && stationary.passingThrough(now)
+                val stranger = isStrangersNetwork(ssid, apDetails)
+                val rating = twinRating(
+                    TwinEvidence.COPIED_ADDRESS,
+                    when {
+                        high -> AnomalyConfidence.HIGH
+                        passing -> AnomalyConfidence.LOW
+                        else -> AnomalyConfidence.MEDIUM
+                    },
+                    suspect.rssi, stranger
+                ) ?: continue
                 reportAnomaly(
                     type = WifiAnomalyType.EVIL_TWIN,
                     description = "Access point copying the address of a sibling BSSID of '$ssid'",
@@ -568,18 +669,14 @@ internal fun RogueWifiMonitor.collapseSameRadioSiblings(
                     ssid = ssid,
                     bssid = suspect.bssid,
                     rssi = suspect.rssi,
-                    confidence = when {
-                        high -> AnomalyConfidence.HIGH
-                        passing -> AnomalyConfidence.LOW
-                        else -> AnomalyConfidence.MEDIUM
-                    },
+                    confidence = rating,
                     contributingFactors = listOf(
                         "BSSID ${suspect.bssid} nearly identical to ${original.bssid}"
-                    ) + assessment.indicators + if (passing) listOf(
+                    ) + (if (stranger) listOf(STRANGERS_NETWORK_FACTOR) else emptyList()) + assessment.indicators + if (passing) listOf(
                         "This phone was moving, so which one was heard first reflects the route (rated low until the phone stays here)"
                     ) else emptyList(),
                     relatedNetworks = bssids.toList(),
-                    threatScore = if (high) 85 else if (passing) 35 else 65
+                    threatScore = twinScore(rating)
                 )
                 return null
             }

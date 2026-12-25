@@ -50,7 +50,7 @@ class NrRrcParser {
         private set
 
     /** Parse one SDM common 0x08 record. Null unless it is a downlink SecurityModeCommand. */
-    fun parseRecord(payload: ByteArray, timestamp: Long): NasSignalingEvent.SecurityModeCommand? {
+    fun parseRecord(payload: ByteArray, timestamp: Long, radioId: Int = 0): NasSignalingEvent.SecurityModeCommand? {
         recordsSeen++
         if (payload.size <= HEADER_SIZE) return null
         if ((payload[1].toInt() and 0xFF) != 1) return null // a later segment
@@ -59,7 +59,10 @@ class NrRrcParser {
         val end = minOf(payload.size, HEADER_SIZE + length)
         if (end <= HEADER_SIZE) return null
         dlDcchSeen++
-        return parseDlDcch(payload.copyOfRange(HEADER_SIZE, end), timestamp)?.also { securityModeCommands++ }
+        return parseDlDcch(payload.copyOfRange(HEADER_SIZE, end), timestamp)?.also {
+            it.radioId = radioId
+            securityModeCommands++
+        }
     }
 
     /** Parse one 5G DL-DCCH-Message. Null for any other message, or one that ends early. */

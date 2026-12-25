@@ -49,7 +49,7 @@ class SatelliteForcedEvidenceTest {
     fun `cellular detections and jamming reports are picked out, everything else is not evidence`() {
         val others = listOf(
             detection(DetectionProtocol.GNSS, DetectionMethod.GNSS_SPOOFING, DeviceType.GNSS_SPOOFER),
-            detection(DetectionProtocol.GNSS, DetectionMethod.GNSS_SIGNAL_LOSS, DeviceType.GNSS_SPOOFER),
+            detection(DetectionProtocol.GNSS, DetectionMethod.GNSS_SIGNAL_LOSS, DeviceType.GNSS_ANOMALY),
             detection(DetectionProtocol.SATELLITE, DetectionMethod.SAT_UNEXPECTED_CONNECTION, DeviceType.SATELLITE_NTN),
             detection(DetectionProtocol.WIFI, DetectionMethod.WIFI_EVIL_TWIN, DeviceType.ROGUE_AP)
         )
@@ -61,6 +61,24 @@ class SatelliteForcedEvidenceTest {
         )
         assertEquals("the place is added by the service", null, evidence.trustedCellsNearby)
         assertTrue(ForcedSatelliteEvidenceSource.fromDetections(others).let { it.cellularAnomalies.isEmpty() && it.jamming.isEmpty() })
+    }
+
+    @Test
+    fun `signal loss and multipath are jamming only at HIGH or above`() {
+        for (method in listOf(DetectionMethod.GNSS_SIGNAL_LOSS, DetectionMethod.GNSS_MULTIPATH)) {
+            for (type in listOf(DeviceType.GNSS_ANOMALY, DeviceType.GNSS_JAMMER)) {
+                fun counts(level: ThreatLevel) =
+                    ForcedSatelliteEvidenceSource.isJamming(detection(DetectionProtocol.GNSS, method, type, level = level))
+                assertFalse("a tunnel", counts(ThreatLevel.LOW))
+                assertFalse(counts(ThreatLevel.MEDIUM))
+                assertTrue(counts(ThreatLevel.HIGH))
+                assertTrue(counts(ThreatLevel.CRITICAL))
+            }
+        }
+        assertTrue(
+            "real jamming counts at any level",
+            ForcedSatelliteEvidenceSource.isJamming(gnssJam.copy(threatLevel = ThreatLevel.LOW))
+        )
     }
 
     @Test

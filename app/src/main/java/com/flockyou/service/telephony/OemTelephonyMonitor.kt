@@ -60,8 +60,15 @@ class OemTelephonyMonitor(
 ) {
     private val context = context.applicationContext
     private val settingsRepository = OemCellularSettingsRepository(this.context)
-    private val corroboration = CorroborationTracker()
-    private val registrationState = RegistrationStateTracker()
+
+    /**
+     * Clock of every window below. Not the wall clock: network time (NITZ) can set that back,
+     * and "had service moments ago" was then false for a phone that had just lost it, which
+     * lowers an IMSI disclosure or a reject to "expected without service".
+     */
+    private val elapsedClock: () -> Long = { android.os.SystemClock.elapsedRealtime() }
+    private val corroboration = CorroborationTracker(clock = elapsedClock)
+    private val registrationState = RegistrationStateTracker(clock = elapsedClock)
 
     private val _anomalies = MutableSharedFlow<CellularAnomaly>(
         extraBufferCapacity = 32, onBufferOverflow = BufferOverflow.DROP_OLDEST
@@ -81,14 +88,14 @@ class OemTelephonyMonitor(
     private var alertMonitor: EmergencyAlertMonitor? = null
 
     // Cooldowns: one report per distinct event per window; repeat counters see every event.
-    private val rejectLimiter = KeyedRateLimiter(10 * 60_000L)
-    private val rejectRepeats = RecentEventCounter(15 * 60_000L)
-    private val barringLimiter = KeyedRateLimiter(30 * 60_000L)
-    private val channelLimiter = KeyedRateLimiter(30 * 60_000L)
-    private val cipherLimiter = KeyedRateLimiter(5 * 60_000L)
+    private val rejectLimiter = KeyedRateLimiter(10 * 60_000L, clock = elapsedClock)
+    private val rejectRepeats = RecentEventCounter(15 * 60_000L, elapsedClock)
+    private val barringLimiter = KeyedRateLimiter(30 * 60_000L, clock = elapsedClock)
+    private val channelLimiter = KeyedRateLimiter(30 * 60_000L, clock = elapsedClock)
+    private val cipherLimiter = KeyedRateLimiter(5 * 60_000L, clock = elapsedClock)
     private val nullCipherSettle = ModemSecurityEvents.NullCipherSettle()
-    private val disclosureLimiter = KeyedRateLimiter(2 * 60_000L)
-    private val disclosureRepeats = RecentEventCounter(10 * 60_000L)
+    private val disclosureLimiter = KeyedRateLimiter(2 * 60_000L, clock = elapsedClock)
+    private val disclosureRepeats = RecentEventCounter(10 * 60_000L, elapsedClock)
 
     /** Set when the serving LTE carrier is unusually narrow; attached to other findings as context. */
     @Volatile private var narrowbandNote: String? = null
@@ -395,7 +402,13 @@ class OemTelephonyMonitor(
         // flatly bars signalling, or both data and voice, is worth a note.
         if (!(signalling || (data && voice))) return
         val cell = host.servingCell()
-        if (!barringLimiter.tryAcquire("barring|${cell?.cellId}")) return
+        val corroborated = corroboration.isCorroborated(AnomalyType.CELL_BARRING_ANOMALY)
+        val severity = when {
+            corroborated -> ThreatLevel.MEDIUM
+            cell?.isTrusted == false -> ThreatLevel.LOW
+            else -> null
+        }
+        if (!barringLimiter.tryAcquire(OemReportKeys.barring(cell?.cellId, severity))) return
 
         val barred = buildList {
             if (signalling) add("signalling")
@@ -403,9 +416,8 @@ class OemTelephonyMonitor(
             if (voice) add("voice")
             if (emergency) add("emergency calls")
         }
-        val corroborated = corroboration.isCorroborated(AnomalyType.CELL_BARRING_ANOMALY)
         val summary = "Serving cell unconditionally bars: ${barred.joinToString(", ")}"
-        if (!corroborated && cell?.isTrusted != false) {
+        if (severity == null) {
             // Known cell, nothing else going on: maintenance or overload. Timeline only.
             host.addTimelineNote("🚧 Cell barring", summary)
             return
@@ -416,7 +428,7 @@ class OemTelephonyMonitor(
         emit(
             host.buildOemAnomaly(
                 type = AnomalyType.CELL_BARRING_ANOMALY,
-                severity = if (corroborated) ThreatLevel.MEDIUM else ThreatLevel.LOW,
+                severity = severity,
                 description = "$summary. Usually congestion control or maintenance; noted because it " +
                     "coincides with other unusual network behaviour.",
                 technicalDetails = "Unconditional barring: ${barred.joinToString(", ")}",
@@ -580,7 +592,7 @@ class OemTelephonyMonitor(
         )
         val severity = assessment.severity ?: return
         val cell = host.servingCell()
-        if (!cipherLimiter.tryAcquire("${update.encryption}|${update.connectionEvent}|${cell?.cellId}")) return
+        if (!cipherLimiter.tryAcquire(OemReportKeys.cipher(update, cell?.cellId, severity))) return
 
         emit(
             host.buildOemAnomaly(
@@ -617,8 +629,7 @@ class OemTelephonyMonitor(
             )
         )
         val severity = assessment.severity ?: return
-        // Key includes the repeat count bucket so an escalation is not swallowed by the cooldown.
-        if (!disclosureLimiter.tryAcquire("$id|${disclosure.nasMessage}|${minOf(repeats, 3)}")) return
+        if (!disclosureLimiter.tryAcquire(OemReportKeys.disclosure(id, disclosure.nasMessage, repeats, severity))) return
 
         emit(
             host.buildOemAnomaly(

@@ -118,7 +118,9 @@ data class DetectionTimeGroup(
     val items: List<Detection> = emptyList(),
     val highestThreatScore: Int = 0,
     /** Row models of [items], aligned 1:1 (same order, same size). */
-    val rows: List<DetectionRowModel> = emptyList()
+    val rows: List<DetectionRowModel> = emptyList(),
+    /** The lines to draw ([stackEntries]); null = one line per row. */
+    val entries: List<DetectionListEntry>? = null
 )
 
 /** The history list, filtered, sorted, held in a stable order and grouped, off the main thread. */
@@ -136,10 +138,14 @@ data class DetectionListUiState(
     val baselineCount: Int = 0,
     /** Correlations not dismissed, distinct by id. */
     val visibleCorrelations: List<CorrelatedThreat> = emptyList(),
+    /** What the list draws for [visibleCorrelations], in [linkedPatternOrder]. */
+    val linkedPatterns: List<LinkedPatternModel> = emptyList(),
     /** [items] that are in none of [visibleCorrelations]. */
     val uncorrelatedItems: List<Detection> = emptyList(),
     /** Row models of [uncorrelatedItems], aligned 1:1. */
     val uncorrelatedRows: List<DetectionRowModel> = emptyList(),
+    /** The lines to draw for [uncorrelatedItems] ([stackEntries]); null = one line per row. */
+    val uncorrelatedEntries: List<DetectionListEntry>? = null,
     /** Ids of [items] the user marked as their own device. */
     val ownDeviceIds: Set<String> = emptySet(),
     val placeTags: Map<String, BaselineAssessment> = emptyMap(),
@@ -147,7 +153,7 @@ data class DetectionListUiState(
     // Quiet trackers: how many the brand switches hide right now, and whether they are shown
     val quietedTrackerCount: Int = 0,
     val showQuietedTrackers: Boolean = false,
-    /** Quieted trackers that are members of [visibleCorrelations]; the cards do not list them. */
+    /** Quieted trackers that are members of [visibleCorrelations]; the pattern pages do not list them. */
     val quietedMemberIds: Set<String> = emptySet(),
     /** Device types offered by the "Type" filter chip ([deviceTypeFilterOptions]). */
     val deviceTypeOptions: List<com.flockyou.data.model.DeviceType> = emptyList()

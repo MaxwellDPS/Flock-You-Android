@@ -63,8 +63,8 @@ class ShannonDiagMonitor(
         private const val EMPTY_READ_PAUSE_MS = 100L
         /** Longest a new run waits for the previous run's stop commands (a node write can block) */
         private const val STOP_JOIN_TIMEOUT_MS = 5_000L
-        private const val MAX_ANOMALIES_RETAINED = 200
-        private const val MAX_SIGNALLING_NOTES = 40
+        /** Init stops the vendor log daemon after the property changes; it must be gone before the node is opened */
+        private const val DAEMON_STOP_WAIT_MS = 1_000L
         private const val STATS_LOG_INTERVAL_MS = 15 * 60 * 1000L
         private const val STATS_PUBLISH_INTERVAL_MS = 1_000L
         private const val DETECTOR_NAME = "Shannon Diagnostics"
@@ -90,8 +90,9 @@ class ShannonDiagMonitor(
     )
     val events: SharedFlow<NasSignalingEvent> = _events.asSharedFlow()
 
-    private val _anomalies = MutableStateFlow<List<ShannonAnomaly>>(emptyList())
-    val anomalies: StateFlow<List<ShannonAnomaly>> = _anomalies.asStateFlow()
+    // Rule state, anomalies and signalling log, behind one lock
+    private val history = ShannonHistory()
+    val anomalies: StateFlow<List<ShannonAnomaly>> = history.anomalies
 
     private val _statistics = MutableStateFlow(ShannonDiagStatistics())
     val statistics: StateFlow<ShannonDiagStatistics> = _statistics.asStateFlow()
@@ -108,12 +109,14 @@ class ShannonDiagMonitor(
     private val frameParser = SdmFrameParser()
     private val nasParser = NasMessageParser()
     private val rrcParser = LteRrcParser()
+    private val homeNetworks = HomeNetworkSource(context)
     private val nrRrcSampler = com.flockyou.shannon.sdm.RecordSampler()
     private val nrRrcParser = com.flockyou.shannon.sdm.NrRrcParser()
-    private val anomalyRules = ShannonAnomalyRules()
+    private val modemLogDaemon = ShannonModemLogDaemon.create(context)
 
-    // Decoded signalling messages with what the rules made of them, newest first
-    private val signallingLog = java.util.concurrent.ConcurrentLinkedDeque<ShannonSignallingNote>()
+    // Said with the status while the vendor log daemon may be reading the node too
+    @Volatile
+    private var sharedNote: String? = null
     private val reconnect = ShannonReconnectTracker(DIAG_DEVICE_PATH)
 
     // Open diagnostic stream, kept so stopMonitoring() can close it and unblock read()
@@ -176,9 +179,7 @@ class ShannonDiagMonitor(
         // Also the way to retry at once while waiting (restart of the diag channel)
         _status.value = ShannonDiagStatus.STARTING
         _statusDetail.value = null
-        frameParser.reset()
-        nasParser.reset()
-        publishOverdue(anomalyRules.reset())
+        modemLogDaemon.wanted = true
         registerRadioEventReceiver()
         startReadLoop()
     }
@@ -214,6 +215,31 @@ class ShannonDiagMonitor(
         Log.d(TAG, "Shannon diagnostic monitoring stopped")
     }
 
+    /**
+     * The user turned the feature off: give the node back to the vendor's modem log daemon.
+     * Call after [stopMonitoring]. No-op when this app did not stop the daemon.
+     */
+    fun releaseModemLogDaemon() {
+        modemLogDaemon.wanted = false
+        val reader = previousReadJob
+        val stopping = stopThread
+        scope.launch {
+            // After this app's own stop commands, which would end the daemon's new session
+            reader?.join()
+            stopping?.join(STOP_JOIN_TIMEOUT_MS)
+            if (modemLogDaemon.restore()) Log.w(TAG, "Vendor modem log daemon switched back on")
+        }
+    }
+
+    /**
+     * Forget every anomaly, signalling note, rule state and cell seen. For the purge paths: the service's
+     * copies refill from here.
+     */
+    fun clearHistory() = history.clear {
+        rrcParser.forgetCells()
+        _statistics.value = _statistics.value.copy(anomalyCount = 0, recentSignalling = emptyList())
+    }
+
     fun destroy() {
         stopMonitoring()
         scope.cancel()
@@ -239,8 +265,14 @@ class ShannonDiagMonitor(
                 when (intent?.action) {
                     Intent.ACTION_AIRPLANE_MODE_CHANGED ->
                         if (!intent.getBooleanExtra("state", false)) requestRetry("airplane mode off")
-                    ACTION_SIM_STATE_CHANGED -> requestRetry("SIM state change")
-                    ACTION_SERVICE_STATE -> requestRetry("radio service state change")
+                    ACTION_SIM_STATE_CHANGED -> {
+                        scope.launch { homeNetworks.noteRegistrations() }
+                        requestRetry("SIM state change")
+                    }
+                    ACTION_SERVICE_STATE -> {
+                        scope.launch { homeNetworks.noteRegistrations() }
+                        requestRetry("radio service state change")
+                    }
                 }
             }
         }
@@ -279,6 +311,10 @@ class ShannonDiagMonitor(
             // stop sequence end this run's session.
             previous?.join()
             stopping?.join(STOP_JOIN_TIMEOUT_MS)
+            frameParser.reset()
+            nasParser.reset()
+            endHistorySession()
+            claimNode()
             while (isActive) {
                 lastAttemptElapsedMs = SystemClock.elapsedRealtime()
                 val end = try {
@@ -296,7 +332,7 @@ class ShannonDiagMonitor(
                 publish(decision)
                 frameParser.reset()
                 nasParser.reset()
-                publishOverdue(anomalyRules.reset())
+                endHistorySession()
 
                 // Wait out the delay, or less when a radio event asks for an attempt
                 waitingHealth = decision.health
@@ -305,6 +341,14 @@ class ShannonDiagMonitor(
                 if (wokenBy != null) Log.i(TAG, "Retrying after $wokenBy")
             }
         }
+    }
+
+    /** Stop the vendor's log daemon, the other reader of the node, where the image allows it. */
+    private suspend fun claimNode() {
+        val claim = modemLogDaemon.claim() ?: return
+        sharedNote = if (claim == ShannonModemLogDaemon.Claim.SHARED) ShannonModemLogDaemon.SHARED_NOTE else null
+        Log.w(TAG, "Vendor modem log daemon: $claim")
+        if (claim == ShannonModemLogDaemon.Claim.JUST_STOPPED) delay(DAEMON_STOP_WAIT_MS)
     }
 
     /** One state change = one log line and one health report; repeats stay quiet. */
@@ -338,12 +382,12 @@ class ShannonDiagMonitor(
         var bytesTotal = 0L
         try {
             if (!isActive) return DiagSessionEnd.Ended(access, sessionStarted, 0L)
-            // "Active" means this session asked the modem to log. A node opened for writing
-            // whose start commands could not be written only listens, like a read-only open.
+            // A node opened for writing whose start commands could not be written only listens,
+            // like a read-only open. "Active" comes with the first byte.
             val logging = access == DiagAccess.READ_WRITE && sessionStarted
-            _status.value = if (logging) ShannonDiagStatus.ACTIVE else ShannonDiagStatus.READ_ONLY
+            _status.value = ShannonSessionStatus.onOpen(logging, _status.value)
             if (logging) {
-                _statusDetail.value = null
+                if (_status.value != ShannonDiagStatus.NO_DATA) _statusDetail.value = sharedNote
                 Log.i(TAG, "Connected to Shannon diagnostic interface")
             } else if (access == DiagAccess.READ_WRITE) {
                 _statusDetail.value = "The SDM start commands could not be written; listening only."
@@ -415,10 +459,8 @@ class ShannonDiagMonitor(
                     }
                 } else 0
 
-                // A held IMSI request whose outcome is overdue is reported at its full rating
-                publishOverdue(anomalyRules.flush(System.currentTimeMillis()))
-
                 if (bytesRead <= 0) {
+                    flushOverdue()
                     // Readable but empty (for example another reader took the frame): no spin
                     if (ready > 0) {
                         emptyReads++
@@ -438,11 +480,12 @@ class ShannonDiagMonitor(
                                 unansweredRefreshes++
                                 refreshes++
                             }
-                            ShannonStreamRefresh.Action.RESTART -> return endWithCause(
-                                access, bytesTotal,
-                                "the modem stopped answering item selections ($unansweredRefreshes in a row, " +
+                            ShannonStreamRefresh.Action.RESTART -> {
+                                val cause = "the modem stopped answering item selections ($unansweredRefreshes in a row, " +
                                     "no byte for ${silentFor / 1000}s)"
-                            )
+                                logEndCause(access, bytesTotal, cause)
+                                return silentSessionEnd(access, sessionStarted, bytesTotal, cause)
+                            }
                             ShannonStreamRefresh.Action.NONE -> Unit
                         }
                     }
@@ -478,6 +521,9 @@ class ShannonDiagMonitor(
                     Log.w(TAG, "First modem data on this session: $bytesRead bytes, head=" +
                         ShannonHeartbeat.hexHead(buffer, bytesRead))
                     reconnect.onDataReceived()
+                    // Also back from "no data" when the first byte comes late
+                    _status.value = ShannonSessionStatus.onFirstData(logging)
+                    if (logging) _statusDetail.value = sharedNote
                     if (access == DiagAccess.READ_ONLY) {
                         _statusDetail.value = "Listening read-only to a session started by another client"
                         Log.w(TAG, "Receiving modem diagnostics read-only (another client's session)")
@@ -501,9 +547,9 @@ class ShannonDiagMonitor(
                     ) {
                         // The sampler stays: the record layout was worked out on one modem only
                         nrRrcSampler.note(frame.payload)
-                        listOfNotNull(nrRrcParser.parseRecord(frame.payload, frame.timestamp))
+                        listOfNotNull(nrRrcParser.parseRecord(frame.payload, frame.timestamp, frame.radioId))
                     } else {
-                        listOfNotNull(nasParser.parse(frame))
+                        listOfNotNull(nasParser.parse(frame)?.let(::withHomeNetwork))
                     }
                     for (event in found) {
                         eventsParsed++
@@ -512,6 +558,8 @@ class ShannonDiagMonitor(
                         processEvent(event)
                     }
                 }
+                // After the messages just read: the outcome may be among them
+                flushOverdue()
 
                 // Counters move on every read; publishing them once a second is enough
                 val statsNow = SystemClock.elapsedRealtime()
@@ -562,11 +610,15 @@ class ShannonDiagMonitor(
 
     /** A session ended by an error: one warning line per distinct cause, visible in release builds. */
     private fun endWithCause(access: DiagAccess, bytesTotal: Long, cause: String): DiagSessionEnd {
+        logEndCause(access, bytesTotal, cause)
+        return DiagSessionEnd.Ended(access, sessionStarted, bytesTotal, error = cause)
+    }
+
+    private fun logEndCause(access: DiagAccess, bytesTotal: Long, cause: String) {
         if (cause != lastLoggedEndCause) {
             lastLoggedEndCause = cause
             Log.w(TAG, "SDM session ended: $cause (access=$access, sessionStarted=$sessionStarted, bytes=$bytesTotal)")
         }
-        return DiagSessionEnd.Ended(access, sessionStarted, bytesTotal, error = cause)
     }
 
     private fun errnoText(e: ErrnoException): String = "${OsConstants.errnoName(e.errno) ?: e.errno} (${e.message})"
@@ -579,71 +631,80 @@ class ShannonDiagMonitor(
 
     // ==================== Event Processing ====================
 
-    private fun processEvent(event: NasSignalingEvent) {
-        val verdict = anomalyRules.evaluate(event)
-        val outcome = if (verdict.anomalies.isEmpty()) {
-            "Not an anomaly: ${verdict.reason}"
-        } else {
-            verdict.anomalies.joinToString("; ") { "${it.severity.displayName} anomaly (${it.type.displayName})" } +
-                ": ${verdict.reason}"
-        }
-        val summary = ShannonAnomalyRules.summary(event)
-        signallingLog.addFirst(ShannonSignallingNote(event.wallClockMs, summary, outcome))
-        // Log.i is stripped from release builds (proguard-rules.pro), so this is a warning like the statistics line
-        Log.w(TAG, "SDM signalling: $summary -> $outcome")
-        while (signallingLog.size > MAX_SIGNALLING_NOTES) signallingLog.removeLast()
-        verdict.anomalies.forEach(::publishAnomaly)
+    /** An LTE request for the IMSI is told whose tower it came from; every other event is left as it is. */
+    private fun withHomeNetwork(event: NasSignalingEvent): NasSignalingEvent {
+        if (event !is NasSignalingEvent.IdentityRequest ||
+            event.identityType != IdentityType.IMSI || event.authType != AuthType.LTE
+        ) return event
+        return event.copy(homeNetwork = homeNetworks.isHome(rrcParser.towerPlmns(event.radioId)))
+            .also { it.radioId = event.radioId } // not part of what copy() copies
     }
 
-    /** A held IMSI request whose outcome never came, or whose session ended: reported at its full rating. */
-    private fun publishOverdue(anomaly: ShannonAnomaly?) {
-        anomaly ?: return
-        signallingLog.addFirst(
-            ShannonSignallingNote(
-                System.currentTimeMillis(),
-                "Outcome of the IMSI request",
-                "${anomaly.severity.displayName} anomaly (${anomaly.type.displayName}): ${anomaly.details["outcome"] ?: "no outcome seen"}"
-            )
-        )
-        while (signallingLog.size > MAX_SIGNALLING_NOTES) signallingLog.removeLast()
-        publishAnomaly(anomaly)
+    private fun processEvent(event: NasSignalingEvent) {
+        history.record(event) { note, found ->
+            // Log.i is stripped from release builds (proguard-rules.pro), so this is a warning like the statistics line
+            Log.w(TAG, "SDM signalling: ${note.message} -> ${note.outcome}")
+            found.forEach(::logAnomaly)
+        }
+    }
+
+    /** A held IMSI request whose outcome is overdue is reported at its full rating. */
+    private fun flushOverdue() {
+        val now = System.currentTimeMillis()
+        flushSystemInformation(now)
+        released(history.flushOverdue(now))
+    }
+
+    /** A cell's system information whose scheduled SIB5 did not come by [until] is judged without it. */
+    private fun flushSystemInformation(until: Long) {
+        val events = rrcParser.flush(until)
+        for (event in events) {
+            eventsParsed++
+            _events.tryEmit(event)
+            processEvent(event)
+        }
+        if (events.isNotEmpty()) updateStatistics()
+    }
+
+    private fun endHistorySession() {
+        flushSystemInformation(Long.MAX_VALUE)
+        released(history.endSession(System.currentTimeMillis()))
+        // The next session may start on another cell
+        rrcParser.endSession()
+    }
+
+    private fun released(anomalies: List<ShannonAnomaly>) {
+        if (anomalies.isEmpty()) return
+        anomalies.forEach(::logAnomaly)
         updateStatistics()
     }
 
-    private fun publishAnomaly(anomaly: ShannonAnomaly) {
-        val current = _anomalies.value.toMutableList()
-        current.add(0, anomaly)
-
-        // Trim old anomalies
-        if (current.size > MAX_ANOMALIES_RETAINED) {
-            current.subList(MAX_ANOMALIES_RETAINED, current.size).clear()
-        }
-
-        _anomalies.value = current
+    private fun logAnomaly(anomaly: ShannonAnomaly) {
         Log.w(TAG, "SHANNON ANOMALY: ${anomaly.type.displayName} - ${anomaly.description}")
     }
 
     private fun updateStatistics() {
         val seen = nasParser.pdusSeen
-        val stats = ShannonDiagStatistics(
-            framesDecoded = frameParser.framesDecoded,
-            bytesProcessed = frameParser.bytesProcessed,
-            framesCorrupt = frameParser.framesCorrupt,
-            anomalyCount = _anomalies.value.size,
-            isActive = _status.value == ShannonDiagStatus.ACTIVE || _status.value == ShannonDiagStatus.READ_ONLY,
-            sessionStarted = sessionStarted,
-            lteNasPdus = seen[NasPduLocator.Layout.EPS_MM] ?: 0L,
-            nrNasPdus = seen[NasPduLocator.Layout.FIVEG_MM] ?: 0L,
-            gsmUmtsPdus = (seen[NasPduLocator.Layout.GSM_MM] ?: 0L) + (seen[NasPduLocator.Layout.GSM_RR] ?: 0L),
-            eventsParsed = eventsParsed,
-            lteRrcPdus = rrcParser.pdusSeen,
-            lteRrcDlDcchPdus = rrcParser.dlDcchSeen,
-            lteRrcSysInfoPdus = rrcParser.bcchDlSchSeen,
-            lteRrcChannels = rrcParser.channelSummary(),
-            lastNasPduAtMs = nasParser.lastPduWallClockMs,
-            recentSignalling = signallingLog.toList()
-        )
-        _statistics.value = stats
+        val stats = history.read { anomalyCount, notes ->
+            ShannonDiagStatistics(
+                framesDecoded = frameParser.framesDecoded,
+                bytesProcessed = frameParser.bytesProcessed,
+                framesCorrupt = frameParser.framesCorrupt,
+                anomalyCount = anomalyCount,
+                isActive = _status.value == ShannonDiagStatus.ACTIVE || _status.value == ShannonDiagStatus.READ_ONLY,
+                sessionStarted = sessionStarted,
+                lteNasPdus = seen[NasPduLocator.Layout.EPS_MM] ?: 0L,
+                nrNasPdus = seen[NasPduLocator.Layout.FIVEG_MM] ?: 0L,
+                gsmUmtsPdus = (seen[NasPduLocator.Layout.GSM_MM] ?: 0L) + (seen[NasPduLocator.Layout.GSM_RR] ?: 0L),
+                eventsParsed = eventsParsed,
+                lteRrcPdus = rrcParser.pdusSeen,
+                lteRrcDlDcchPdus = rrcParser.dlDcchSeen,
+                lteRrcSysInfoPdus = rrcParser.bcchDlSchSeen,
+                lteRrcChannels = rrcParser.channelSummary(),
+                lastNasPduAtMs = nasParser.lastPduWallClockMs,
+                recentSignalling = notes
+            ).also { _statistics.value = it }
+        }
         logStatistics(stats)
     }
 
@@ -661,8 +722,8 @@ class ShannonDiagMonitor(
         Log.w(TAG, "SDM stats: bytes=${stats.bytesProcessed} frames=${stats.framesDecoded} " +
                 "rejected=${stats.framesCorrupt} lteNas=${stats.lteNasPdus} nrNas=${stats.nrNasPdus} " +
                 "gsmUmts=${stats.gsmUmtsPdus} lteRrc=${stats.lteRrcPdus} lteRrcDlDcch=${stats.lteRrcDlDcchPdus} lteRrcSysInfo=${stats.lteRrcSysInfoPdus} " +
-                "rrcDecoded=${rrcParser.sysInfo.decoded} rrcUndecodable=${rrcParser.sysInfo.undecodable} " +
-                "rrcSchema=${rrcParser.sysInfo.available} rrcKinds(channel/direction:count)=[${stats.lteRrcChannels}] " +
+                "rrcDecoded=${rrcParser.schemaDecoded} rrcUndecodable=${rrcParser.schemaUndecodable} " +
+                "rrcSchema=${rrcParser.schemaAvailable} rrcKinds(channel/direction:count)=[${stats.lteRrcChannels}] " +
                 "rrcFirst=[${rrcParser.sampleSummary()}] nrRrc=${nrRrcSampler.seen} nrRrcDlDcch=${nrRrcParser.dlDcchSeen} nrRrcSecurityMode=${nrRrcParser.securityModeCommands} " +
                 "nrRrcKinds(first two bytes:count)=[${nrRrcSampler.kinds()}] nrRrcFirst=[${nrRrcSampler.samples()}] events=${stats.eventsParsed} anomalies=${stats.anomalyCount} " +
                 "lastNasAgeS=${stats.lastNasPduAtMs?.let { (now - it) / 1000 } ?: "none"} " +

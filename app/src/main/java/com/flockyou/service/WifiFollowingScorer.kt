@@ -194,14 +194,35 @@ object WifiFollowingScorer {
 
     /**
      * Whether a car hotspot has been with the user for longer than shared traffic explains:
-     * it was seen for at least [CAR_HOTSPOT_MIN_DURATION_MS], or it disappeared for more than
+     * it stayed for at least [CAR_HOTSPOT_MIN_DURATION_MS] ([longestStretchMs]), or it disappeared for more than
      * [EPISODE_GAP_MS] and came back (the two cars separated and met again).
      */
     fun carHotspotPersists(sightings: List<NetworkSighting>): Boolean {
         if (sightings.size < 2) return false
-        val duration = sightings.last().timestamp - sightings.first().timestamp
-        if (duration >= CAR_HOTSPOT_MIN_DURATION_MS) return true
+        if (longestStretchMs(sightings) >= CAR_HOTSPOT_MIN_DURATION_MS) return true
         return cameBackAfterParting(sightings)
+    }
+
+    /**
+     * The longest time the network was with the user without a gap of more than
+     * [CAR_HOTSPOT_MIN_DURATION_MS]. The time from the first to the last sighting is not that:
+     * the sightings include remembered places of earlier days, so two short encounters a day
+     * apart counted as a day together. Two remembered sightings of one place are its first and
+     * last, and count as one stay when the place was heard often enough in between.
+     */
+    fun longestStretchMs(sightings: List<NetworkSighting>): Long {
+        var longest = 0L
+        var start = sightings.firstOrNull()?.timestamp ?: return 0L
+        for (i in 1 until sightings.size) {
+            val a = sightings[i - 1]
+            val b = sightings[i]
+            val gapMs = b.timestamp - a.timestamp
+            val oneStay = a.latitude == b.latitude && a.longitude == b.longitude &&
+                gapMs / b.supportCount.coerceAtLeast(1) <= EPISODE_GAP_MS
+            if (gapMs > CAR_HOTSPOT_MIN_DURATION_MS && !oneStay) start = b.timestamp
+            longest = maxOf(longest, b.timestamp - start)
+        }
+        return longest
     }
 
     /** Speed over a gap in the sightings above which the user simply kept driving through it. */
@@ -394,7 +415,7 @@ object WifiFollowingScorer {
         if (sightings.size < 2) return false
         val moving = speedsKmh(sightings).filter { it > 0 }.sorted()
         if (moving.isEmpty() || moving[moving.size / 2] <= FREEWAY_MIN_MEDIAN_KMH) return false
-        if (sightings.last().timestamp - sightings.first().timestamp >= FREEWAY_CAP_LIFT_MS) return false
+        if (longestStretchMs(sightings) >= FREEWAY_CAP_LIFT_MS) return false
         if (survivedStop(sightings)) return false
         return turnsWhileInRange(sightings) < SHARED_ROAD_MIN_TURNS
     }

@@ -243,8 +243,8 @@ internal fun BleDetectionHandler.checkBleSpamAttack(context: BleDetectionContext
 internal fun BleDetectionHandler.checkBleSpamAttackLocked(context: BleDetectionContext): BleDetectionResult? {
     val now = System.currentTimeMillis()
 
-    // Rate limit spam alerts to prevent alert fatigue
-    if (now - lastSpamAlertTime < spamAlertCooldownMs) {
+    // Rate limit spam alerts to prevent alert fatigue (a clock that was set back counts as due)
+    if (now - lastSpamAlertTime in 0 until spamAlertCooldownMs) {
         return null
     }
 
@@ -512,6 +512,9 @@ internal fun BleDetectionHandler.createBleSpamDetection(
         serviceUuids = emptyList(),
         manufacturerData = emptyMap(),
         serviceData16 = emptyMap(),
+        serviceData128 = emptyMap(),
+        isConnectable = null,
+        advertiseFlags = null,
         fastPairServiceData = null,
         advertisingRate = analysis.eventsPerSecond
     )

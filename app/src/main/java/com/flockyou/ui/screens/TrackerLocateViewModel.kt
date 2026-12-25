@@ -1,6 +1,7 @@
 package com.flockyou.ui.screens
 
 import android.content.Context
+import android.util.Log
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -15,6 +16,11 @@ import com.flockyou.locate.LocateSignalTracker
 import com.flockyou.locate.LocateTarget
 import com.flockyou.locate.LocateTargetFollower
 import com.flockyou.locate.SignalState
+import com.flockyou.locate.LocateGuidance
+import com.flockyou.detection.handler.TagFacts
+import com.flockyou.locate.TagIdentityClient
+import com.flockyou.locate.TagIdentityMemory
+import com.flockyou.locate.TagIdentityState
 import com.flockyou.locate.TrackerLocate
 import com.flockyou.locate.TrackerSoundClient
 import com.flockyou.locate.TrackerSoundState
@@ -61,7 +67,10 @@ data class TrackerLocateUiState(
     val hapticEnabled: Boolean = true,
     val audioEnabled: Boolean = false,
     val hasVibrator: Boolean = true,
-    val soundState: TrackerSoundState = TrackerSoundState.Idle
+    val soundState: TrackerSoundState = TrackerSoundState.Idle,
+    /** What the target's latest broadcast says; null until heard or when it is no known tag. */
+    val tag: TagFacts? = null,
+    val identityState: TagIdentityState = TagIdentityState.Idle
 )
 
 /**
@@ -84,6 +93,8 @@ class TrackerLocateViewModel @Inject constructor(
     private val scanner = LocateScanner(context)
     private val feedback = LocateFeedback(context)
     private val soundClient = TrackerSoundClient(context)
+    private val identityClient = TagIdentityClient(context)
+    @Volatile private var identityAddress: String? = null
 
     // Guarded by [lock]: adverts are processed off the main thread.
     private val lock = Any()
@@ -109,6 +120,13 @@ class TrackerLocateViewModel @Inject constructor(
     init {
         viewModelScope.launch {
             soundClient.state.collect { sound -> _uiState.update { it.copy(soundState = sound) } }
+        }
+        viewModelScope.launch {
+            identityClient.state.collect { identity ->
+                val address = identityAddress
+                if (identity is TagIdentityState.Done && address != null) TagIdentityMemory.put(address, identity.identity)
+                _uiState.update { it.copy(identityState = identity) }
+            }
         }
     }
 
@@ -202,7 +220,7 @@ class TrackerLocateViewModel @Inject constructor(
         // A failed or stopped scan keeps the status it reported.
         if (scanJob?.isActive != true) return
         val now = LocateScanner.nowMs()
-        val soundActive = _uiState.value.soundState.isActive
+        val soundActive = _uiState.value.soundState.isActive || _uiState.value.identityState == TagIdentityState.Reading
         val reading: LocateReading
         val candidates: List<LocateCandidate>
         val address: String?
@@ -228,7 +246,8 @@ class TrackerLocateViewModel @Inject constructor(
                 reading = reading,
                 candidates = candidates,
                 currentAddress = address,
-                rotationCount = rotations
+                rotationCount = rotations,
+                tag = address?.let(scanner::tagFacts)
             )
         }
     }
@@ -239,6 +258,7 @@ class TrackerLocateViewModel @Inject constructor(
             follower.selectTarget(address)
             signal.reset()
         }
+        identityClient.close()
         scanStartedAtMs = LocateScanner.nowMs()
         if (refreshJob?.isActive == true) refresh()
     }
@@ -247,7 +267,29 @@ class TrackerLocateViewModel @Inject constructor(
 
     fun setAudioEnabled(enabled: Boolean) = _uiState.update { it.copy(audioEnabled = enabled) }
 
+    /** Ask the tag who made it. Only ever called by the user's tap. */
+    fun readIdentity() {
+        if (_uiState.value.soundState.isActive) return
+        val address = synchronized(lock) { follower.currentAddress }
+        val device = address?.let { scanner.deviceFor(it) }
+        val problem = when {
+            device == null -> "The tracker has not been heard yet, so there is nothing to connect to. Wait for a signal first."
+            scanner.isConnectable(address) == false ->
+                "This device isn't accepting connections right now, so it can't be asked."
+            else -> null
+        }
+        if (problem != null || device == null) {
+            _uiState.update { it.copy(identityState = TagIdentityState.Failed(problem.orEmpty())) }
+            return
+        }
+        identityAddress = address
+        identityClient.read(device)
+    }
+
+    fun cancelReadIdentity() = identityClient.close()
+
     fun playSound() {
+        if (_uiState.value.identityState == TagIdentityState.Reading) return
         val address = synchronized(lock) { follower.currentAddress }
         val device = address?.let { scanner.deviceFor(it) }
         if (device == null) {
@@ -258,6 +300,12 @@ class TrackerLocateViewModel @Inject constructor(
                     )
                 )
             }
+            return
+        }
+        val connectable = scanner.isConnectable(address)
+        Log.i(TAG, "Play sound: connectable=$connectable")
+        if (connectable == false) {
+            _uiState.update { it.copy(soundState = TrackerSoundState.Failed(LocateGuidance.NOT_CONNECTABLE)) }
             return
         }
         soundClient.play(device)
@@ -273,10 +321,12 @@ class TrackerLocateViewModel @Inject constructor(
     override fun onCleared() {
         stop()
         soundClient.close()
+        identityClient.close()
         feedback.release()
     }
 
     companion object {
+        private const val TAG = "TrackerLocate"
         private const val REFRESH_MS = 250L
         private const val IDLE_TICK_POLL_MS = 200L
         private const val BLUETOOTH_CHECK_MS = 2_000L

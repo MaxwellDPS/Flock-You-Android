@@ -34,7 +34,11 @@ class RouteTest {
         // Aircraft watch lists (ADS-B phase 4)
         "aircraft_watch_list",
         // Aircraft heard before
-        "aircraft_history"
+        "aircraft_history",
+        // Self-update page (OEM builds)
+        "app_updates",
+        // Linked patterns overview
+        "linked_patterns"
     )
 
     /** Routes in scripts/capture_screenshots.sh (SCREENS map), kept in sync below. */
@@ -84,6 +88,15 @@ class RouteTest {
         for (route in Route.objects) {
             assertEquals(route, Route.fromLegacyName(route.legacyName))
         }
+    }
+
+    @Test
+    fun `linked pattern route round-trips and refuses a bad id`() {
+        val route = Route.linkedPattern("following-0b1c2d3e-1111-2222-3333-444455556666")
+        assertEquals(route, Route.fromLegacyName(route.legacyName))
+        assertNull(Route.fromLegacyName("linked_pattern"))
+        assertNull(Route.fromLegacyName("linked_pattern?id="))
+        assertNull(Route.fromLegacyName("linked_pattern?id=..%2F..%2Fx%20y"))
     }
 
     @Test
@@ -138,7 +151,7 @@ class RouteTest {
 
     @Test
     fun `objects lists every argument-less destination with Phase 2 and 3 routes appended`() {
-        assertEquals(46, Route.objects.size)
+        assertEquals(48, Route.objects.size)
         assertEquals(
             listOf(
                 Route.Home, Route.Detections, Route.Cellular, Route.Flipper,
@@ -150,9 +163,9 @@ class RouteTest {
             listOf(
                 Route.Protection, Route.Automation, Route.BackgroundScanning, Route.Developer,
                 Route.EspSniffer, Route.AdsbReceiver, Route.AlertCustomization, Route.Drones,
-                Route.AdsbWatchList, Route.AdsbHistory
+                Route.AdsbWatchList, Route.AdsbHistory, Route.AppUpdates, Route.LinkedPatterns
             ),
-            Route.objects.takeLast(10)
+            Route.objects.takeLast(12)
         )
         assertEquals(Route.Main, Route.objects.first())
         assertEquals(Route.TestMode, Route.objects[26])

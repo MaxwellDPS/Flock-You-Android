@@ -104,6 +104,9 @@ data class Dot11Frame(
 
             return parseTyped(data, offset, end, type, subtype, toDs, fromDs, addr1)
                 ?.let { if (fc1 and 0x08 != 0) it.copy(retry = true) else it }
+                // Protected Frame bit (IEEE 802.11-2020, 9.2.4.1.9): the body is encrypted, so
+                // what stands where the reason code would be is not one
+                ?.let { if (fc1 and 0x40 != 0 && it.reasonCode != null) it.copy(reasonCode = null) else it }
         }
 
         private fun parseTyped(

@@ -103,6 +103,9 @@ internal class DeviceSightingHistory(
         }
     }
 
+    /** Keys of the devices whose latest sighting was of one the user marked as theirs, located or not. */
+    fun ownDeviceKeys(): Set<String> = devices.entries.filter { it.value.ownDevice }.mapTo(HashSet()) { it.key }
+
     /** Drop stops older than the age limit and devices left with nothing. */
     fun prune(now: Long = System.currentTimeMillis()) {
         val cutoff = now - maxAgeMs

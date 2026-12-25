@@ -29,6 +29,7 @@ import androidx.compose.ui.text.style.TextAlign
 import com.flockyou.data.model.DeviceType
 import com.flockyou.detection.remoteid.RemoteIdCodes
 import com.flockyou.detection.remoteid.RemoteIdConsistency
+import com.flockyou.detection.remoteid.RemoteIdModelNames
 import com.flockyou.detection.remoteid.RemoteIdSnapshot
 import com.flockyou.detection.remoteid.RemoteIdUaType
 import com.flockyou.detection.uwb.UwbCapability
@@ -58,6 +59,7 @@ fun RemoteIdDetailSection(snapshot: RemoteIdSnapshot, modifier: Modifier = Modif
             snapshot.serialNumber?.let {
                 RemoteIdRow("Manufacturer code", "${it.manufacturerCode} (no public list of names)", monospace = false)
             }
+            snapshot.modelLabel?.let { RemoteIdRow("Likely model", "$it (${RemoteIdModelNames.CAUTION})", monospace = false) }
             snapshot.uaTypeEnum?.takeIf { it != RemoteIdUaType.NONE }?.let { RemoteIdRow("Type", it.displayName) }
             snapshot.statusEnum?.let { RemoteIdRow("Status", it.displayName) }
             snapshot.otherIds.forEach { (type, id) -> RemoteIdRow(type?.displayName ?: "Other ID", id, monospace = true) }

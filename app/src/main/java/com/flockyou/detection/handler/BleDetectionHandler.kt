@@ -136,6 +136,28 @@ class BleDetectionHandler @Inject constructor(
             return com.flockyou.scanner.esp.EspBleAdData.parse(bytes).serviceData16
         }
 
+        /** The service data of [record] under UUIDs that are not 16- or 32-bit ones ([BleDetectionContext.serviceData128]). */
+        fun serviceData128Hex(record: android.bluetooth.le.ScanRecord?): Map<UUID, String> {
+            val data = record?.serviceData ?: return emptyMap()
+            val out = LinkedHashMap<UUID, String>()
+            for ((parcelUuid, bytes) in data) {
+                val uuid = parcelUuid?.uuid ?: continue
+                if (com.flockyou.scanner.esp.EspBleAdData.isShortUuid(uuid)) continue
+                out[uuid] = bytes?.joinToString("") { "%02X".format(it) } ?: continue
+            }
+            return out
+        }
+
+        /** [BleDetectionContext.serviceData128] from a complete advertising payload in hex; empty when absent. */
+        fun serviceData128FromRawHex(rawHex: String?): Map<UUID, String> {
+            val bytes = hexToBytesOrNull(rawHex ?: return emptyMap()) ?: return emptyMap()
+            return com.flockyou.scanner.esp.EspBleAdData.parse(bytes).serviceData128
+        }
+
+        /** [BleDetectionContext.advertiseFlags] from a complete advertising payload in hex, or null. */
+        fun advertiseFlagsFromRawHex(rawHex: String?): Int? =
+            hexToBytesOrNull(rawHex ?: return null)?.let { com.flockyou.scanner.esp.EspBleAdData.parse(it).flags }
+
         // ==================== SERVICE UUIDS ====================
 
         /**
@@ -160,6 +182,8 @@ class BleDetectionHandler @Inject constructor(
             UUID.fromString("0000FEEC-0000-1000-8000-00805F9B34FB"),
             UUID.fromString("0000FD84-0000-1000-8000-00805F9B34FB")
         )
+
+        internal val TILE_SERVICE_UUIDS_16: Set<Int> = TILE_SERVICE_UUIDS.mapNotNullTo(HashSet()) { shortUuid16OrNull(it) }
 
         /** Samsung SmartTag service UUID */
         val UUID_SAMSUNG_SMARTTAG: UUID = UUID.fromString("0000FD5A-0000-1000-8000-00805F9B34FB")
@@ -469,8 +493,11 @@ class BleDetectionHandler @Inject constructor(
      * 5. Tracker service UUIDs, then the standard tracker frames (unwanted-tracking
      *    advertisement, Find My Device network), then SIG company ID / member UUID vendor
      *    signatures
-     * 6. MAC prefix matching
-     * 7. Consumer tracker manufacturer data (Find My, Tile, SmartTag)
+     * 6. Consumer tracker manufacturer data (Find My, Tile, SmartTag). Before the address
+     *    blocks: a tag's address is random and can fall into one by chance. It was then stored
+     *    as that maker's equipment (an AirTag as a body camera), and its sightings were not
+     *    recorded for the following analysis
+     * 7. MAC prefix matching
      * 8. Advertising rate spike of a device not identified as Axon (reported as unconfirmed)
      * 9. iBeacon / Eddystone proximity beacon frames
      *
@@ -499,21 +526,26 @@ class BleDetectionHandler @Inject constructor(
             return result
         }
 
-        // Rate limiting check
+        // Rate limiting check. A clock that was set back counts as due: a last time in the future
+        // used to silence every address already heard until the clock had caught up with it.
         val lastTime = lastDetectionTime[context.macAddress]
-        if (lastTime != null && now - lastTime < config.rateLimitMs) {
-            return null
+        if (lastTime != null && now - lastTime in 0 until config.rateLimitMs) {
+            return rateLimitedAxonBurst(context, now)
         }
 
-        val result = checkAdvertisingRateSpike(context)      // 2: Axon Signal trigger (confirmed)
+        val result = checkAxonSpoofTool(context)             // 1b: replayed Axon trigger
+            ?: checkAdvertisingRateSpike(context)             // 2: Axon Signal trigger (confirmed)
             ?: checkRavenDevice(context)                      // 3: Raven by service UUIDs
             ?: checkFlockHardware(context)                    // 3b: Flock camera hardware
+            ?: checkAxonSignatures(context)                   // 3c: Axon service / company data
             ?: context.deviceName?.let { checkDeviceNamePattern(context, it) } // 4: names
             ?: checkServiceUuidPatterns(context)              // 5: tracker service UUIDs
+            ?: checkMakerTagFrames(context)                   // 5: Chipolo tags, lost Samsung phones
             ?: checkStandardTrackerFrames(context)            // 5a: DULT / Find My Device frames
             ?: checkVendorSignatures(context)                 // 5b: SIG company ID / member UUID
-            ?: checkMacPrefix(context)                        // 6: MAC prefix
-            ?: checkConsumerTrackers(context)                 // 7: tracker manufacturer data
+            ?: checkConsumerTrackers(context)                 // 6: tracker manufacturer data
+            ?: checkMacPrefix(context)                        // 7: MAC prefix
+            ?: checkWeakFlockHardware(context)                // 7b: weak Flock forms
             // 8: a rate burst from a device nothing above identified
             ?: checkAdvertisingRateSpike(context, AxonSpikeEvidence.Level.UNCONFIRMED)
             ?: checkBeaconFrames(context)                     // 9: iBeacon / Eddystone
@@ -522,6 +554,23 @@ class BleDetectionHandler @Inject constructor(
         lastDetectionTime[context.macAddress] = now
         // A tracker sighting recorded in the ledger but not stored yet (BleTrackerRows.kt)
         if (result.held) return null
+        return result
+    }
+
+    /**
+     * A confirmed Axon burst from an address that is inside its rate limit because it was just
+     * reported as something weaker (its name, address block or service data). The rate limit used
+     * to drop it: a body camera listed at one advert a second that was triggered a few seconds
+     * later, and stopped bursting within the 30 s, was never reported as activated. One burst
+     * row per rate limit period, as before.
+     */
+    private fun rateLimitedAxonBurst(context: BleDetectionContext, now: Long): BleDetectionResult? {
+        if (context.advertisingRate < config.advertisingRateSpikeThreshold) return null
+        val lastBurst = axonActivations[context.macAddress]?.maxOfOrNull { it.timestamp }
+        if (lastBurst != null && now - lastBurst in 0 until config.rateLimitMs) return null
+        if (checkAxonSpoofTool(context) != null) return null
+        val result = checkAdvertisingRateSpike(context) ?: return null
+        lastDetectionTime[context.macAddress] = now
         return result
     }
 
@@ -585,28 +634,32 @@ class BleDetectionHandler @Inject constructor(
             )
         }
 
-        // Check for a Tile service (any of Tile's three member UUIDs, TILE_SERVICE_UUIDS)
-        if (context.serviceUuids.any { it in TILE_SERVICE_UUIDS }) {
+        // Check for a Tile service (any of Tile's three member UUIDs, TILE_SERVICE_UUIDS),
+        // listed or as service data: TagFacts takes both, and an advert with only the latter
+        // was not reported here
+        if (context.serviceUuids.any { it in TILE_SERVICE_UUIDS } ||
+            context.serviceData16.keys.any { it in TILE_SERVICE_UUIDS_16 }
+        ) {
+            // A standard tracker frame in the same advert: its owner state goes onto the row, as
+            // for a Tile known by its company ID (checkConsumerTrackers)
+            val standard = StandardFrameEvidence.of(context)
             return createTrackerDetection(
                 context = context,
                 deviceType = DeviceType.TILE_TRACKER,
                 detectionMethod = DetectionMethod.TILE_DETECTED,
                 manufacturer = "Tile",
                 description = "Tile Bluetooth tracker detected",
-                threatScore = 55
+                threatScore = 55 + separatedBonus(standard.ownerState),
+                ownerState = standard.ownerState,
+                extraPatterns = standard.patterns
             )
         }
 
         // Check for Samsung SmartTag
-        if (context.serviceUuids.any { it == UUID_SAMSUNG_SMARTTAG }) {
-            return createTrackerDetection(
-                context = context,
-                deviceType = DeviceType.SAMSUNG_SMARTTAG,
-                detectionMethod = DetectionMethod.SMARTTAG_DETECTED,
-                manufacturer = "Samsung",
-                description = "Samsung SmartTag tracker detected",
-                threatScore = 55
-            )
+        if (context.serviceUuids.any { it == UUID_SAMSUNG_SMARTTAG } ||
+            SmartTagFrame.SERVICE_UUID_16 in context.serviceData16
+        ) {
+            return createSmartTagDetection(context)
         }
 
         return null
@@ -628,9 +681,13 @@ class BleDetectionHandler @Inject constructor(
         return buildString {
             appendLine("=== BLE Raw Data ===")
             appendLine("MAC: ${context.macAddress}")
-            appendLine("Name: ${context.deviceName ?: "(none)"}")
+            // One line whatever the device calls itself: TagAdvert.fromRawData reads this text back
+            appendLine("Name: ${context.deviceName?.replace(Regex("\\p{Cntrl}"), " ") ?: "(none)"}")
             appendLine("RSSI: ${context.rssi} dBm")
             appendLine("Advertising Rate: ${String.format("%.1f", context.advertisingRate)} pps")
+            context.isConnectable?.let { appendLine(TagAdvert.RAW_CONNECTABLE + it) }
+            context.advertiseFlags?.let { appendLine(TagAdvert.RAW_FLAGS + "%02X".format(it)) }
+            appendLine(TagAdvert.RAW_HEARD_AT + context.timestamp)
             appendLine()
             appendLine("Service UUIDs (${context.serviceUuids.size}):")
             context.serviceUuids.forEach { uuid ->
@@ -647,6 +704,11 @@ class BleDetectionHandler @Inject constructor(
                 context.serviceData16.forEach { (uuid, data) ->
                     appendLine("  0x${"%04X".format(uuid)}: $data")
                 }
+            }
+            if (context.serviceData128.isNotEmpty()) {
+                appendLine()
+                appendLine("128-bit Service Data (${context.serviceData128.size}):")
+                context.serviceData128.forEach { (uuid, data) -> appendLine("  $uuid: $data") }
             }
         }
     }

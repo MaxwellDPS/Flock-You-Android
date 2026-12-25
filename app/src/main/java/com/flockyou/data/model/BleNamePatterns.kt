@@ -158,6 +158,18 @@ internal object BleNamePatterns {
             threatScore = 75,
             description = "Digital Ally Body Camera"
         ),
+
+        // Utility, Inc. BodyWorn: "BodyWorn Remote XXXX", ten units on Utility's own address block
+        // heard by one observer in 2025-08 (nite-oui-collection, MIT, as cited by
+        // all-cameras-are-beacons and OVERWATCH).
+        DetectionPattern(
+            type = PatternType.BLE_NAME_REGEX,
+            pattern = "(?i)^bodyworn remote( .*)?$",
+            deviceType = DeviceType.BODY_CAMERA,
+            manufacturer = "Utility, Inc.",
+            threatScore = 80,
+            description = "Activation remote of a Utility BodyWorn camera system"
+        ),
         
         // L3Harris
         DetectionPattern(

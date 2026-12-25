@@ -164,4 +164,11 @@ class TrackerSoundProtocolTest {
         assertTrue(TrackerSoundCommands.describeDultStatus(0x0003).contains("0x0003"))
         assertTrue(TrackerSoundCommands.describeDultStatus(0x1234).contains("0x1234"))
     }
+
+    @Test
+    fun `a missed connection is tried five times in all`() {
+        assertTrue(TrackerSoundCommands.shouldRetryConnect(1))
+        assertTrue(TrackerSoundCommands.shouldRetryConnect(4))
+        assertFalse(TrackerSoundCommands.shouldRetryConnect(5))
+    }
 }

@@ -63,6 +63,17 @@ class AlertPrecisionPolicyTest {
     }
 
     @Test
+    fun `routine radio signals are quiet with LOW alerts on, serious radio findings are not`() {
+        fun rf(type: DeviceType, level: ThreatLevel, method: DetectionMethod) =
+            AlertPrecisionPolicy.assess(det(type, level, method, DetectionProtocol.RF), null).quiet
+        assertTrue(rf(DeviceType.RF_ANOMALY, ThreatLevel.LOW, DetectionMethod.RF_SUBGHZ_SIGNAL))
+        assertFalse(rf(DeviceType.RF_ANOMALY, ThreatLevel.MEDIUM, DetectionMethod.RF_SUBGHZ_REPLAY))
+        assertFalse(rf(DeviceType.RF_ANOMALY, ThreatLevel.MEDIUM, DetectionMethod.RF_SUBGHZ_FOLLOWING))
+        assertFalse(rf(DeviceType.RF_JAMMER, ThreatLevel.LOW, DetectionMethod.RF_JAMMER))
+        assertFalse(rf(DeviceType.RF_JAMMER, ThreatLevel.MEDIUM, DetectionMethod.RF_JAMMER))
+    }
+
+    @Test
     fun `fleet router OUI match is quiet even at HIGH`() {
         assertTrue(delivered(det(DeviceType.FLEET_VEHICLE, ThreatLevel.HIGH, DetectionMethod.MAC_PREFIX), null).silent)
     }

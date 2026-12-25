@@ -43,6 +43,12 @@ class NasMessageParser {
         private const val LTE_SECURITY_MODE_COMMAND: Byte = 0x5D
         private const val LTE_SECURITY_MODE_COMPLETE: Byte = 0x5E
         private const val LTE_DOWNLINK_NAS_TRANSPORT: Byte = 0x62
+        private const val LTE_EXTENDED_SERVICE_REQUEST: Byte = 0x4C
+        /** Service types that ask for CS fallback (TS 24.301 9.9.3.27): own call, incoming call, emergency call */
+        private val CS_FALLBACK_SERVICE_TYPES = 0..2
+        private const val SERVICE_TYPE_INCOMING_CALL = 1
+        /** CSFB response IE in an Extended service request, high nibble (TS 24.301 8.2.15) */
+        private const val LTE_IEI_CSFB_RESPONSE = 0xB0
         private const val EPS_PROTOCOL_DISCRIMINATOR = 0x07
         private const val SHT_PROTECTED_CIPHERED_NEW_CONTEXT = 4
 
@@ -80,6 +86,7 @@ class NasMessageParser {
             LTE_ATTACH_REJECT, LTE_TAU_REJECT, LTE_DOWNLINK_NAS_TRANSPORT,
             LTE_SERVICE_REJECT, LTE_DETACH_REQUEST
         )
+        private val LTE_UPLINK_HANDLED = setOf(LTE_EXTENDED_SERVICE_REQUEST)
         private val NR_HANDLED = setOf(
             NR_IDENTITY_REQUEST, NR_SECURITY_MODE_COMMAND, NR_AUTH_REQUEST, NR_REGISTRATION_REJECT,
             NR_SERVICE_REJECT, NR_DEREGISTRATION_REQUEST_MT
@@ -117,9 +124,13 @@ class NasMessageParser {
 
     /**
      * Parse one signalling message. Every message type handled here is sent by the network,
-     * with one exception: the phone's LTE Security Mode Complete ([parseUplink]).
+     * with two exceptions: the phone's LTE Security Mode Complete and its Extended Service
+     * Request for a voice call ([parseUplink]).
      */
-    fun parse(message: SdmSignalingMessage): NasSignalingEvent? {
+    fun parse(message: SdmSignalingMessage): NasSignalingEvent? =
+        decode(message)?.also { it.radioId = message.radioId }
+
+    private fun decode(message: SdmSignalingMessage): NasSignalingEvent? {
         if (!message.isDownlink) return parseUplink(message)
         return when (message.layout) {
             NasPduLocator.Layout.EPS_MM -> parseLteEmm(message)
@@ -148,11 +159,34 @@ class NasMessageParser {
             0 -> p.size >= 2 && p[1] == LTE_SECURITY_MODE_COMPLETE
             else -> false
         }
-        if (!complete) return null
+        if (!complete) return parseCsFallbackRequest(message)
         return NasSignalingEvent.SecurityEstablished(
             timestamp = message.timestamp,
             wallClockMs = System.currentTimeMillis(),
             authType = AuthType.LTE,
+            isDownlink = false
+        )
+    }
+
+    /**
+     * The phone's LTE EXTENDED SERVICE REQUEST for CS fallback (TS 24.301 8.2.15): message
+     * type, service type (low nibble) and key set identifier, M-TMSI (LV), then for an incoming
+     * call the CSFB response (TV, value 0 = the user refused the call). Null for the
+     * packet-service uses of the message, and for one logged ciphered.
+     */
+    private fun parseCsFallbackRequest(message: SdmSignalingMessage): NasSignalingEvent? {
+        val body = NasPduLocator.locate(message.pdu, NasPduLocator.Layout.EPS_MM, LTE_UPLINK_HANDLED) ?: return null
+        if (body.size < 2) return null
+        val serviceType = body[1].toInt() and 0x0F
+        if (serviceType !in CS_FALLBACK_SERVICE_TYPES) return null
+        if (serviceType == SERVICE_TYPE_INCOMING_CALL && body.size > 2) {
+            val responseAt = 3 + (body[2].toInt() and 0xFF)
+            val response = body.getOrNull(responseAt)?.toInt()
+            if (response != null && (response and 0xF0) == LTE_IEI_CSFB_RESPONSE && (response and 0x07) == 0) return null
+        }
+        return NasSignalingEvent.CsFallbackRequested(
+            timestamp = message.timestamp,
+            wallClockMs = System.currentTimeMillis(),
             isDownlink = false
         )
     }
@@ -611,6 +645,13 @@ sealed class NasSignalingEvent {
     abstract val isDownlink: Boolean
 
     /**
+     * Radio (SIM) index the message arrived on, set by the parsers. Two SIMs are two phones to
+     * the network: what happens on one says nothing about the other. 0 when the modem gives none.
+     */
+    var radioId: Int = 0
+        internal set
+
+    /**
      * Identity Request: Network asking the device to identify itself.
      * CRITICAL if requesting IMSI -- legitimate networks use TMSI/GUTI.
      */
@@ -621,7 +662,12 @@ sealed class NasSignalingEvent {
         val authType: AuthType,
         override val isDownlink: Boolean,
         /** Sent with a NAS security header, i.e. after authentication. Always false on GSM. */
-        val securityProtected: Boolean = false
+        val securityProtected: Boolean = false,
+        /**
+         * LTE: whether the tower that asked belongs to a SIM's home network; null when not
+         * known. Set by the monitor ([com.flockyou.shannon.HomeNetworkSource]).
+         */
+        val homeNetwork: Boolean? = null
     ) : NasSignalingEvent()
 
     /**
@@ -671,7 +717,19 @@ sealed class NasSignalingEvent {
         val sourceRat: String,
         override val isDownlink: Boolean,
         /** RRC release cause that came with the redirect, e.g. "other"; null when not known */
-        val releaseCause: String? = null
+        val releaseCause: String? = null,
+        /** A handover command to 2G that carries the CS fallback indicator (TS 36.331 5.4.3) */
+        val csFallbackIndicated: Boolean = false
+    ) : NasSignalingEvent()
+
+    /**
+     * The phone itself asked to leave LTE for a voice call (uplink Extended Service Request).
+     * Never an anomaly; it is what explains a move to 2G right after it.
+     */
+    data class CsFallbackRequested(
+        override val timestamp: Long,
+        override val wallClockMs: Long,
+        override val isDownlink: Boolean
     ) : NasSignalingEvent()
 
     /**
@@ -704,7 +762,7 @@ sealed class NasSignalingEvent {
     ) : NasSignalingEvent()
 
     /**
-     * The LTE cell's system information ranks 2G or 3G at or above its own frequency, so
+     * The LTE cell's system information ranks 2G or 3G at or above every LTE frequency, so
      * idle phones move to the old technology on their own. See [LteRrcSysInfo].
      */
     data class LegacyReselectionPriority(
@@ -716,7 +774,9 @@ sealed class NasSignalingEvent {
         /** Highest reselection priority the cell gives that technology, 0 to 7 */
         val legacyPriority: Int,
         /** The cell's priority for its own frequency, 0 to 7 */
-        val servingPriority: Int
+        val servingPriority: Int,
+        /** Highest priority it gives another LTE frequency; null when none was received */
+        val otherLtePriority: Int? = null
     ) : NasSignalingEvent()
 
     /** The LTE cell's SIB1 schedules no SIB3: it broadcasts no reselection settings. */

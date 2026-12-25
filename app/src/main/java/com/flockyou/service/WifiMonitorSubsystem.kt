@@ -43,7 +43,8 @@ import kotlinx.coroutines.launch
 
 /** Read by `WifiScanController`: monitor-mode capture has the WiFi radio. */
 internal object WifiMonitorGate {
-    @Volatile var ownsRadio: Boolean = false
+    val handover = MonitorRadioHandover()
+    var ownsRadio: Boolean by handover::ownsRadio
 
     /**
      * Capture stays stopped until this wall-clock time: the daemon serves one client and
@@ -52,6 +53,9 @@ internal object WifiMonitorGate {
      * even if the holder never lets go.
      */
     @Volatile var heldForActionUntilMs: Long = 0L
+
+    /** The user asked for WiFi: the next stop sends `STOP wifi=on`. Cleared by that stop. */
+    @Volatile var leavingForWifi: Boolean = false
 
     const val ACTION_HOLD_MAX_MS = 30_000L
 
@@ -117,6 +121,7 @@ internal fun ScanningService.updateWifiMonitorCapture(
             scanner.state.collect { state ->
                 val capturing = state is WifiMonitorState.Capturing
                 WifiMonitorGate.ownsRadio = capturing
+                WifiMonitorGate.handover.connecting = state is WifiMonitorState.Connecting
                 ScanningServiceState.wifiMonitorStatus.value = when (state) {
                     WifiMonitorState.Idle, WifiMonitorState.Connecting -> SubsystemStatus.Idle
                     is WifiMonitorState.Capturing -> SubsystemStatus.Active
@@ -157,10 +162,12 @@ internal fun ScanningService.stopWifiMonitorCapture(): Unit = synchronized(WifiM
     wifiMonitorJob?.cancel()
     wifiMonitorJob = null
     val hadScanner = wifiMonitorScanner != null
-    wifiMonitorScanner?.stop()
+    wifiMonitorScanner?.stop(turnWifiOn = WifiMonitorGate.leavingForWifi)
+    WifiMonitorGate.leavingForWifi = false
     wifiMonitorScanner = null
     val wasCapturing = WifiMonitorGate.ownsRadio
     WifiMonitorGate.ownsRadio = false
+    WifiMonitorGate.handover.connecting = false
     ScanningServiceState.wifiMonitorStatus.value = SubsystemStatus.Idle
     broadcastServiceFlagsThrottled()
     // The state collector was cancelled above, so the notices are taken down here
@@ -258,7 +265,14 @@ internal suspend fun ScanningService.processWifiMonitorBatch(
     if (source.replacesPlatformScan) {
         val aps = batch.accessPoints.map { toCaptureAp(it.ssid, it.bssid, it.frequencyMhz, it.signalDbm, it.capabilities, it.hidden) }
         val results = aps.mapNotNull { ReplayWifiScanResults.create(it) }
-        if (results.isNotEmpty()) processWifiResults(results)
+        val settings = currentDetectionSettings
+        val plan = MonitorPlan(settings.wifiMonitorFixedMhz, settings.wifiMonitorDwellMs)
+        if (results.isNotEmpty()) processWifiResults(results, plan)
+        // Frames but no access point: only the RF analysis has a use for that. Without a single
+        // frame it cannot be told from a receiver that stopped delivering, so it says nothing
+        else if (batch.accessPoints.isEmpty() && batch.framesParsed + batch.framesDropped > 0 && settings.enableRfDetection &&
+            !com.flockyou.capture.CaptureTaps.replayActive
+        ) rfSignalAnalyzer?.analyzeMonitorBatch(emptyList(), plan)
     } else if (!com.flockyou.capture.CaptureTaps.replayActive) {
         processSupplementalAccessPoints(
             batch.accessPoints.filterNot { source.skipAccessPoint(it.bssid, now) }, batch.accessPoints.size, source
@@ -337,8 +351,10 @@ private fun toCaptureAp(ssid: String, bssid: String, frequency: Int, signal: Int
 private fun ScanningService.reportDeauthFlood(flood: DeauthFlood, ssid: String?, source: RawFrameSource) {
     val monitor = rogueWifiMonitor ?: return
     val frames = CopyText.count(flood.frames, "deauthentication frame")
+    // The detector adds up two consecutive batches, each of up to WINDOW_MS
+    val seconds = 2 * DeauthFloodDetector.WINDOW_MS / 1000
     val factors = buildList {
-        add("$frames in ${DeauthFloodDetector.WINDOW_MS / 1000} seconds, retransmissions not counted")
+        add("$frames within $seconds seconds, retransmissions not counted")
         if (flood.broadcastFrames > 0) add("${flood.broadcastFrames} addressed to every device on the network")
         if (flood.targets > 0) add("${CopyText.count(flood.targets, "device")} targeted individually")
         if (flood.reasonCodes.isNotEmpty()) add("Reason codes: ${flood.reasonCodes.sorted().joinToString()}")
@@ -348,7 +364,7 @@ private fun ScanningService.reportDeauthFlood(flood: DeauthFlood, ssid: String?,
         type = RogueWifiMonitor.WifiAnomalyType.DEAUTH_ATTACK,
         description = "Deauthentication flood against ${ssid ?: "a nearby network"}",
         technicalDetails = "$frames for BSSID ${flood.bssid} within " +
-            "${DeauthFloodDetector.WINDOW_MS / 1000} seconds. Devices are being forced off this " +
+            "$seconds seconds. Devices are being forced off this " +
             "network, which is how they get pushed onto a rogue access point or made to repeat " +
             "their handshake.",
         ssid = ssid,

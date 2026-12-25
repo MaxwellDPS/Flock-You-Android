@@ -7,10 +7,15 @@ import androidx.core.content.ContextCompat
 import com.flockyou.monitoring.SatelliteMonitor.Companion.FEATURE_TELEPHONY_SATELLITE
 import com.flockyou.monitoring.SatelliteMonitor.Companion.TAG
 import com.flockyou.monitoring.SatelliteMonitor.SatelliteModemState
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import java.util.concurrent.Executor
 
 // SatelliteManager probing of SatelliteMonitor (reflective; compileSdk has no satellite classes).
+
+/** Waits before each repeat of a failed SatelliteManager registration; given up after the last. */
+private val REGISTRATION_RETRY_DELAYS_MS = longArrayOf(5_000L, 15_000L, 30_000L, 60_000L, 120_000L)
 
 /**
  * Find out whether the device declares satellite support and register for the modem
@@ -43,9 +48,7 @@ internal fun SatelliteMonitor.checkDeviceSatelliteSupport() {
                         publishModemState()
                     }
                 }
-                queryBoolean(manager, managerClass, executor, "requestIsEnabled") { enabled ->
-                    satelliteManagerListener.onEnabledChanged(enabled)
-                }
+                querySatelliteEnabled(manager, managerClass, executor)
                 registerSatelliteManagerListeners(manager, managerClass, executor)
             }
         } catch (e: ClassNotFoundException) {
@@ -56,6 +59,39 @@ internal fun SatelliteMonitor.checkDeviceSatelliteSupport() {
     }
 
     _satelliteState.update { it.copy(satelliteManagerSupported = satelliteManagerSupported) }
+}
+
+/** Ask whether the satellite radio is on; an answer that arrives after a stop is dropped. */
+private fun SatelliteMonitor.querySatelliteEnabled(manager: Any, managerClass: Class<*>, executor: Executor) {
+    val asked = generation
+    queryBoolean(manager, managerClass, executor, "requestIsEnabled") { enabled ->
+        if (asked == generation) satelliteManagerListener.onEnabledChanged(enabled)
+    }
+}
+
+/**
+ * Repeat the registrations that failed for a reason that can pass (the phone process not up yet
+ * at boot, or restarted), with growing waits and a limited number of tries. The bridge registers
+ * only what is missing, so nothing is registered twice.
+ */
+internal fun SatelliteMonitor.scheduleRegistrationRetry() {
+    val bridge = satelliteManagerBridge ?: return
+    if (!bridge.needsRetry) return
+    registrationRetryJob?.cancel()
+    registrationRetryJob = coroutineScope.launch {
+        val executor = ContextCompat.getMainExecutor(context)
+        for (waitMs in REGISTRATION_RETRY_DELAYS_MS) {
+            delay(waitMs)
+            // Stopped or restarted meanwhile: the new start has its own bridge
+            if (satelliteManagerBridge !== bridge) return@launch
+            bridge.registerMissing(executor)
+            if (!bridge.needsRetry) break
+        }
+        Log.i(TAG, "SatelliteManager listeners after retry: ${bridge.activeRegistrations}")
+        // The enabled state was forgotten with the lost callbacks
+        if (satelliteEnabled == null) querySatelliteEnabled(bridge.manager, bridge.managerClass, executor)
+        requestEvaluation()
+    }
 }
 
 /**
@@ -120,6 +156,7 @@ private fun SatelliteMonitor.registerSatelliteManagerListeners(manager: Any, man
         satelliteManagerBridge = bridge
         val count = bridge.registerAll(executor)
         Log.i(TAG, "SatelliteManager listeners registered: $count (${bridge.privilegedRegistrations} privileged)")
+        scheduleRegistrationRetry()
     } catch (e: Exception) {
         Log.w(TAG, "Error registering SatelliteManager listeners: ${e.message}")
     }

@@ -1479,6 +1479,19 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+      # ChaOS signs the OEM APK and publishes it to phones over the air (its app-release.yml).
+      # It also looks for new releases by itself, so this only makes it start at once.
+      - name: Start the over-the-air update
+        env:
+          GH_TOKEN: ${{ secrets.CHAOS_DISPATCH_TOKEN }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::notice::CHAOS_DISPATCH_TOKEN is not set: ChaOS publishes the update on its own schedule."
+          else
+            gh workflow run app-release.yml --repo MaxwellDPS/ChaOS --ref main \
+              || echo "::warning::Could not start ChaOS's App release workflow; it publishes the update on its own schedule."
+          fi
+
       - name: Release Summary
         run: |
           echo "## Release Created!" >> $GITHUB_STEP_SUMMARY

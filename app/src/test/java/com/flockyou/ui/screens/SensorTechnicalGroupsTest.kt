@@ -207,6 +207,16 @@ class SensorTechnicalGroupsTest {
     private val bare = SatelliteMonitor.SatelliteConnectionState(lastUpdate = 1L)
 
     @Test
+    fun `modem callbacks without the modem state are not shown as registered`() {
+        fun row(modem: Boolean, any: Boolean) = satObservationRows(
+            connected.copy(observation = connected.observation.copy(modemCallbacks = any, modemStateCallback = modem))
+        ).single { it.label == "Satellite modem callbacks" }
+        assertEquals("Registered", row(modem = true, any = true).value)
+        assertTrue(row(modem = false, any = true).value.startsWith("Partly registered"))
+        assertEquals("Not available on this install", row(modem = false, any = false).value)
+    }
+
+    @Test
     fun `satellite groups show every connection, raw API, cell and support row`() {
         for (state in listOf(connected, bare)) {
             for (api in listOf(28, 35)) {

@@ -181,7 +181,7 @@ class PhoneDetectionMappingTest {
         val hit = PhoneDetectionMapping.toHit(
             BLUE_CANARY, detection(type = DeviceType.MOTOROLA_POLICE_TECH, name = null)
         )
-        assertEquals("Motorola Police Tech", hit.title)
+        assertEquals("Motorola Solutions Device", hit.title)
         assertTrue(hit.detail.contains("may be a radio"))
         assertTrue(hit.detail.contains("Seen once."))
     }

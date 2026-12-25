@@ -56,13 +56,42 @@ class LteRrcParser {
     var dlDcchSeen = 0L
         private set
 
-    /** Downlink BCCH-DL-SCH messages (system information), given to [sysInfo]. */
+    /** Downlink BCCH-DL-SCH messages (system information), given to [LteRrcSysInfo]. */
     @Volatile
     var bcchDlSchSeen = 0L
         private set
 
-    /** System information and the messages that need the full schema. */
-    val sysInfo = LteRrcSysInfo()
+    /**
+     * System information and the messages that need the full schema, per radio (SIM) index: two
+     * SIMs camp on two cells, whose system information must not be mixed.
+     */
+    private val sysInfoByRadio = java.util.concurrent.ConcurrentHashMap<Int, LteRrcSysInfo>()
+
+    private fun sysInfo(radioId: Int): LteRrcSysInfo = sysInfoByRadio.getOrPut(radioId) { LteRrcSysInfo() }
+
+    /** False when the bundled schema could not be read. */
+    val schemaAvailable: Boolean get() = sysInfo(0).available
+
+    /** Messages given to the schema decoder / of those, not decodable; all radios (diagnostics). */
+    val schemaDecoded: Long get() = sysInfoByRadio.values.sumOf { it.decoded }
+    val schemaUndecodable: Long get() = sysInfoByRadio.values.sumOf { it.undecodable }
+
+    /**
+     * Forget the cells whose system information was judged (their identities are a trace of
+     * places). Safe from any thread: the reader starts over with a new instance.
+     */
+    fun forgetCells() = sysInfoByRadio.clear()
+
+    /** [LteRrcSysInfo.endSession] of every radio. */
+    fun endSession() = sysInfoByRadio.values.forEach { it.endSession() }
+
+    /** Networks broadcast by the LTE cell this radio last read system information from; empty when unknown. */
+    fun towerPlmns(radioId: Int): Set<String> = sysInfoByRadio[radioId]?.towerPlmns ?: emptySet()
+
+    /** [LteRrcSysInfo.flush] of every radio. */
+    fun flush(nowMs: Long): List<NasSignalingEvent> = sysInfoByRadio.flatMap { (radio, info) ->
+        info.flush(nowMs).onEach { it.radioId = radio }
+    }
 
     private val channelTally = java.util.concurrent.ConcurrentSkipListMap<String, Long>()
     private val channelSample = java.util.concurrent.ConcurrentSkipListMap<String, String>()
@@ -82,24 +111,26 @@ class LteRrcParser {
         pdusSeen++
         if (u(1) != DIRECTION_DOWNLINK) return emptyList()
         val pdu = p.copyOfRange(HEADER_SIZE, HEADER_SIZE + length)
-        return when (u(0)) {
+        val events = when (u(0)) {
             CHANNEL_DL_DCCH -> {
                 dlDcchSeen++
-                listOfNotNull(parseDlDcch(pdu, frame.timestamp))
+                listOfNotNull(parseDlDcch(pdu, frame.timestamp, frame.radioId))
             }
             CHANNEL_BCCH_DL_SCH -> {
                 bcchDlSchSeen++
-                sysInfo.onBcchDlSch(pdu, frame.timestamp)
+                sysInfo(frame.radioId).onBcchDlSch(pdu, frame.timestamp)
             }
             else -> emptyList()
         }
+        events.forEach { it.radioId = frame.radioId }
+        return events
     }
 
     /**
      * Counts records by their first two bytes and keeps the start of the first record of
      * each kind: the record header plus one message byte. This is how the assumed layout is
      * checked on a modem nobody has looked at, from the statistics line alone. One message
-     * byte holds the message type and nothing about a subscriber.
+     * byte holds the message type and at most four bits of an identity.
      */
     private fun tally(p: ByteArray, length: Int) {
         val key = "%d/%d".format(p[0].toInt() and 0xFF, p[1].toInt() and 0xFF)
@@ -117,14 +148,14 @@ class LteRrcParser {
     fun sampleSummary(): String = channelSample.entries.joinToString("; ") { "${it.key}=${it.value}" }
 
     /** Parse one DL-DCCH-Message. Null for a message that is not read, or one that ends early. */
-    fun parseDlDcch(pdu: ByteArray, timestamp: Long): NasSignalingEvent? {
+    fun parseDlDcch(pdu: ByteArray, timestamp: Long, radioId: Int = 0): NasSignalingEvent? {
         val bits = BitReader(pdu)
         return try {
             if (bits.bit()) return null // messageClassExtension
             when (bits.bits(4)) {
                 MESSAGE_RRC_CONNECTION_RELEASE -> release(bits, timestamp)
                 MESSAGE_SECURITY_MODE_COMMAND -> securityModeCommand(bits, timestamp)
-                MESSAGE_MOBILITY_FROM_EUTRA, MESSAGE_RRC_CONNECTION_RECONFIGURATION -> sysInfo.onDlDcch(pdu, timestamp)
+                MESSAGE_MOBILITY_FROM_EUTRA, MESSAGE_RRC_CONNECTION_RECONFIGURATION -> sysInfo(radioId).onDlDcch(pdu, timestamp)
                 else -> null
             }
         } catch (_: IndexOutOfBoundsException) {
@@ -207,7 +238,11 @@ class LteRrcParser {
         // RedirectedCarrierInfo alternatives (TS 36.331 6.2.2), counted from 0
         private const val REDIRECT_GERAN = 1
 
-        /** ReleaseCause values in order (TS 36.331 6.2.2) */
+        /**
+         * ReleaseCause values in order (TS 36.331 6.2.2). The CS fallback one is defined for a
+         * redirect to 3G only: on a redirect to 2G it proves nothing, and a voice call that
+         * really falls back to 2G arrives with another cause.
+         */
         const val RELEASE_CAUSE_CS_FALLBACK = "cs-FallbackHighPriority"
         private val RELEASE_CAUSES = listOf("loadBalancingTAUrequired", "other", RELEASE_CAUSE_CS_FALLBACK, "rrc-Suspend")
     }
@@ -220,5 +255,7 @@ enum class SecurityLayer(val displayName: String) {
     /** The radio link: RRC signalling and user data (access stratum) */
     RRC("RRC"),
     /** The radio link after a handover: algorithms named in the handover command */
-    RRC_HANDOVER("RRC handover")
+    RRC_HANDOVER("RRC handover"),
+    /** The radio link to the second base station of LTE dual connectivity (secondary cell group) */
+    RRC_SECONDARY("RRC secondary cell group")
 }

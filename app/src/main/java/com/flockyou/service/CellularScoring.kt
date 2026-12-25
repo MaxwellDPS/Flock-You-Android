@@ -272,9 +272,14 @@ internal object CellularScoring {
         return (lacChanged || tacChanged) && cellSame
     }
 
-    /** Cell ID changes between consecutive snapshots newer than [cutoff] (snapshot clock). */
+    /**
+     * Cell ID changes between consecutive snapshots newer than [cutoff] (snapshot clock). A
+     * snapshot without a cell ID (Android reported it as unavailable) says nothing about a
+     * change and is skipped: counted as a cell of its own, each such gap on one and the same
+     * cell was two changes towards rapid switching.
+     */
     fun countCellChanges(history: List<CellSnapshot>, cutoff: Long): Int {
-        val recent = history.filter { it.timestamp > cutoff }
+        val recent = history.filter { it.timestamp > cutoff && it.cellId != null }
         var changes = 0
         for (i in 1 until recent.size) {
             if (recent[i].cellId != recent[i - 1].cellId) changes++

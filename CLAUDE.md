@@ -114,7 +114,7 @@ Type-safe navigation-compose 2.8. Destinations are the sealed `Route` in `ui/nav
 | Sensor screens (`SensorScreen` template) | `Cellular`, `WifiSecurity`, `Bluetooth`, `SatelliteDetection` + `Gnss` (same screen, opened on its GNSS tab), `UltrasonicDetection` (`ULTRASONIC_DETECTION_ENABLED`), `RfDetection`; `Flipper` (`FLIPPER_ZERO_ENABLED`) opens the RF screen on its Flipper tab | Pushed from the Home sensor tiles. All share `MainViewModel` and collect only their slice |
 | Settings (`ui/screens/settings/`) | Hub `Settings` (search, groups Protection / Alerts / Privacy and security / Devices and AI / System, footer). Pages: `Protection` (legacy `protection`) -> `ProtectionSensor(sensor)` (`protection_sensor?sensor=`, ids in `ProtectionSensors`, checked by `Route.isValidProtectionSensor`), `AllDetections` (Detection rules), `Notifications`, `AlertCustomization` (`alert_customization`), `Automation` (`automation`), `SurfaceSettings`, `Places`, `KnownCameras`, `Security` (App lock), `NukeSettings` (Emergency wipe), `Privacy` (Data and retention), `DeviceIntegrity`, `FlipperSettings`, `EspSniffer` (`esp_sniffer`, `ESP32_SNIFFER_ENABLED`), `ActiveProbes`, `AiSettings`, `BugSweep`, `BackgroundScanning` (`background_scanning`), `ServiceHealth`, `Developer` (`developer`); `SignaturePacks` from Detection rules ("Packs"), `TestMode` from Developer | `DetectionSettings` (`detection_settings`) is an alias: it opens `ProtectionScreen`. Hub rows whose route is compiled out are left out (`Route.isEnabled()`). `Developer` and `EspSniffer` share the `Route.Main` `MainViewModel` |
 | Cell history | `CellInfo` (serving + neighbour cells per SIM, Shannon modem diag), `CellTimeline` (search, filter chips, map synced with a paged day-grouped list), `CellTower(cellId)` (tower detail; `cellId` must pass `Route.isValidCellId`, max 64 chars) | Pushed from the Cellular screen; `CellTimeline` / `CellTower` have their own Hilt ViewModels (`CellHistoryViewModel`, `CellTowerDetailViewModel`), not `MainViewModel` |
-| Deep links | `DeepLink.Detection(id)` -> pop to `Route.Home`, push `Route.DetectionDetail(id)`; `DeepLink.Correlation(id)` -> Detections in Incidents view | Handled in `AppNavHost` once the tab graph's `MainViewModel` exists. `id` must pass `DeepLink.isValidId`; the detail resolves Room or the ephemeral store (`findDetectionForDeepLink`) and shows "no longer available" when gone. Details stack (a related detection opens above); a second tap on the showing detail is ignored |
+| Deep links | `DeepLink.Detection(id)` -> pop to `Route.Home`, push `Route.DetectionDetail(id)`; `DeepLink.Correlation(id)` -> Detections, then `Route.LinkedPattern(id)` above it | Handled in `AppNavHost` once the tab graph's `MainViewModel` exists. `id` must pass `DeepLink.isValidId`; the detail resolves Room or the ephemeral store (`findDetectionForDeepLink`) and shows "no longer available" when gone. Details stack (a related detection opens above); a second tap on the showing detail is ignored |
 
 Every route in `ui/navigation/Route.kt`, with its `legacyName`:
 
@@ -128,7 +128,7 @@ Every route in `ui/navigation/Route.kt`, with its `legacyName`:
 | Settings: Alerts | `Notifications` (`notifications`), `AlertCustomization` (`alert_customization`), `Automation` (`automation`), `SurfaceSettings` (`surface_settings`), `Places` (`places`), `KnownCameras` (`known_cameras`) |
 | Settings: Privacy and security | `Security` (`security`), `NukeSettings` (`nuke_settings`), `Privacy` (`privacy`), `DeviceIntegrity` (`device_integrity`) |
 | Settings: Devices and AI | `FlipperSettings` (`flipper_settings`), `EspSniffer` (`esp_sniffer`), `ActiveProbes` (`active_probes`), `AiSettings` (`ai_settings`), `BugSweep` (also a hub row) |
-| Settings: System | `BackgroundScanning` (`background_scanning`), `ServiceHealth` (`service_health`), `Developer` (`developer`), `TestMode` (`test_mode`, from Developer) |
+| Settings: System | `BackgroundScanning` (`background_scanning`), `ServiceHealth` (`service_health`), `AppUpdates` (`app_updates`, `SELF_UPDATE_ENABLED`), `Developer` (`developer`), `TestMode` (`test_mode`, from Developer) |
 
 `MainViewModel` is scoped to the `Route.Main` back-stack entry (`hiltViewModel(navController.getBackStackEntry<Route.Main>())`): the four tabs and the pushed detail and sensor screens share that one instance. Never `hiltViewModel<MainViewModel>()` in a destination's own entry (it would start a second set of IPC collectors). The detail opens on the **first tap** in every mode; swipes on list rows are shortcuts, never the only path. One app-wide snackbar host (`LocalAppSnackbarHostState`, `ui/components/AppSnackbar.kt`) is provided by the scaffold and survives tab switches.
 
@@ -274,7 +274,8 @@ All paths relative to `app/src/main/java/com/flockyou/`.
 | `service/IpcPayloadLimits.kt` | ~60 | Caps of the IPC JSON lists (item count, payload size) used by the broadcaster |
 | `service/CellularNeighbourWatch.kt` | 324 | Pure rules: neighbour-list collapse and LTE timing advance near zero, plus `RadioWatchScoring` (weak signals, capped at MEDIUM alone) |
 | `service/CellularMonitorRadioWatch.kt` | 283 | CellInfo inputs (neighbour count, timing advance, info age), service-state reset and glue between `CellularMonitor` and the rules |
-| `service/RogueWifiHiddenCamera.kt` | ~140 | Rating of hidden-camera WiFi matches: maker-only or generic setup-mode name LOW, camera name MEDIUM, never HIGH; 30-minute per-network cooldown |
+| `service/RogueWifiHiddenCamera.kt` | ~280 | Rating of hidden-camera WiFi matches: maker-only, generic setup-mode, consumer-brand, typed (no digit) and two-band names LOW, other camera names MEDIUM, never HIGH |
+| `service/WifiDeviceReports.kt` | ~65 | Cooldown per device (bands and mesh nodes are one), passed only by a higher rating |
 | `service/telephony/ListenerSignatureCheck.kt` | ~45 | Reflection check that `OemSecurityCallback` implements the platform's hidden listener interfaces; a mismatch is logged and shown in the status |
 | `service/telephony/OemTelephonyMonitor.kt` | 789 | Cellular features that need system/OEM privileges: modem security events (null/weak cipher, identifier disclosure) and related monitors |
 | `service/UltrasonicDetector.kt` | 1,233 | Ultrasonic detector core: AudioRecord loop, state, `applyThresholds`, anomaly -> `Detection` (beacon logic, wording and per-scan processing in `UltrasonicDetector*.kt`)
@@ -527,7 +528,9 @@ All paths below are under `ui/screens/` unless they start with `ui/`.
 | `ui/components/MarkdownLite.kt` | 266 | `MarkdownLiteText`: the markdown subset of analysis text (radio strings as literals) |
 | `ui/components/ThreatScoreBreakdown.kt` | 235 | Score widget of the detail's Technical details (stored score, impact factor, estimated components) |
 | `ui/components/EnrichedDataWidgets.kt` + `EnrichedDataAdvanced.kt` | 749 + 406 | Enriched detector data: curated widgets per subtype; in advanced mode every key of every `EnrichedDetectorData` subtype |
-| `ui/components/IncidentCard.kt` + `PatternAlertBanner.kt` | 429 + 405 | Incident card (correlated detections); pattern alert banner at the top of the list |
+| `ui/components/LinkedPatternCard.kt` | 301 | Linked pattern card, header and the summary block above the Detections list (HIGH, CRITICAL and following patterns one by one, others rolled up) |
+| `ui/screens/LinkedPatternsScreen.kt` + `LinkedPatternDetailScreen.kt` | 241 + 648 | Linked patterns overview (active, quieted note, dismissed) and the page of one pattern (evidence, limits, timeline, places, members, actions) |
+| `ui/screens/LinkedPatternModel.kt` + `LinkedPatternPlaces.kt` + `LinkedPatternState.kt` | 397 + 98 + 328 | Pure wording and evidence strength, places, and the flows / resolver / mark-safe actions. Display only: no rule reads them |
 | `ui/components/KeyValueRow.kt` | 219 | Label/value row (mono, copyable, em dash when missing; "label: value" for TalkBack); the building block of Technical details |
 | `ui/components/ExpandableSection.kt` + `TechnicalDetailsSection.kt` | 235 + 120 | Hoisted or self-managed expand/collapse section (`Role.Button`, heading, Expanded / Collapsed state); "Technical details" section: hidden or collapsed in simple mode, collapsed by default in advanced mode too (opens on tap; `initiallyExpanded = true` to override) |
 | `ui/components/CollapsibleSection.kt` | 454 | `CollapsibleSection` / `CollapsibleCard` with persisted state |
@@ -602,6 +605,8 @@ All paths below are under `ui/screens/` unless they start with `ui/`.
 | `shannon/sdm/NrRrcParser.kt` | ~120 | 5G RRC SecurityModeCommand reader, fed from SDM common item 0x08. The record layout (documented in the file) was worked out on an Exynos 5400; `RecordSampler.kt` keeps sampling the records |
 | `shannon/sdm/UperDecoder.kt` | ~290 | Schema-driven ASN.1 unaligned PER decoder. Schema `app/src/main/resources/com/flockyou/shannon/sdm/lte_rrc_schema.json` and the test vectors are generated by `tools/rrc_schema/gen_rrc_schema.py` (pycrate); do not edit them by hand |
 | `shannon/ShannonAnomalyRules.kt` | ~210 | Which NAS events from the modem are anomalies, and their severity / confidence (pure, unit tested) |
+| `shannon/ShannonHistory.kt` | ~100 | Rule state, anomalies and signalling log behind one lock; `clear()` is what the purge paths use |
+| `shannon/ShannonModemLogDaemon.kt` | ~125 | Stops the vendor's `dmd` (`persist.chaos.dmd`) while the monitor runs, remembers and restores the earlier value |
 | `shannon/ShannonStatusReport.kt` | ~100 | Shannon monitor state as sent to the UI over IPC (`KEY_SHANNON_STATUS`) and shown on the Service Health screen |
 | `shannon/ShannonSwitchPolicy.kt` | ~85 | Pure decision whether the Shannon monitor runs (build flag x capability x user switch `DetectionSettings.enableShannonDiagnostics` x cellular switch) and whether the settings switch is shown |
 | `service/ShannonServiceSwitch.kt` | ~60 | `:scanning` side of the user's modem diagnostics switch: `applyShannonUserSwitch` (called by the detection settings collector), subsystem status per decision |
@@ -704,6 +709,7 @@ Compile-time flags set in `gradle.properties`; they apply to the `oem` flavor on
 | `OEM_FEATURE_TOR_ENABLED` | Tor network routing |
 | `OEM_FEATURE_MAP_ENABLED` | Map display and geolocation |
 | `OEM_FEATURE_ADSB_ENABLED` | Aircraft receiver pages and subsystem |
+| `OEM_FEATURE_SELF_UPDATE_ENABLED` | App updates page, daily check and installer (`update/`, OEM flavor only; feed from `URL_APP_UPDATES`, see `docs/SELF_UPDATE.md`) |
 | `OEM_FEATURE_SHANNON_DIAG_ENABLED` | Shannon modem diagnostic capture (OEM flavor only; always off in sideload and system builds) |
 | `OEM_FEATURE_WIFI_MONITOR_ENABLED` | WiFi monitor-mode frame capture and the WiFi presence check (OEM flavor only; needs the image's sniffer daemon) |
 | `OEM_FEATURE_ESP32_SNIFFER_ENABLED` | ESP32 USB sniffer boards (always on in sideload and system builds) |
@@ -892,8 +898,8 @@ Sightings before a cell tower is trusted (`trustedCellThreshold`) are floored at
 **Cross-domain correlation** (`CrossDomainAnalyzer`; each rule sets `combinedThreatLevel` itself, there is no per-type severity multiplier):
 - IMSI Catcher Combo (CRITICAL): Cell anomaly + GNSS spoofing within 5 min
 - Following Pattern (HIGH): Same device at 3+ locations
-- Coordinated Surveillance (CRITICAL/HIGH): Multiple protocols within 100m and 10 min
-- Tracker Network (HIGH): Multiple trackers from same manufacturer
+- Coordinated Surveillance (CRITICAL/HIGH when a member is HIGH by itself, else MEDIUM): Multiple protocols within 100m and 10 min
+- Tracker Network (MEDIUM): Multiple trackers from same manufacturer
 - Timing Correlation (HIGH when a member is HIGH, else MEDIUM)
 - Spatial Clustering (HIGH): 3+ devices within 200m
 - Broadband Jamming (MEDIUM/HIGH, never above HIGH; `BroadbandJammingRule.kt`): jamming in two of sub-GHz / WiFi / GNSS, or one plus supporting evidence, within 5 min. A GNSS loss without interference evidence (`GNSS_SIGNAL_LOSS`), a 2G downgrade and a neighbour collapse are supporting only, never a band. A Flipper held carrier is a band only once HIGH (a single MEDIUM carrier is a handheld radio as often as a jammer); the noise-floor row from MEDIUM

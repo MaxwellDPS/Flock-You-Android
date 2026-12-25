@@ -222,8 +222,8 @@ tag `ShannonCapability`: `No read+write access to /dev/umts_dm0 (read=... write=
 
 | Row text | Meaning |
 |----------|---------|
-| Active | Node open read-write; session start commands written |
-| Starting | Opening the node |
+| Active | Node open read-write, session start commands written, and the modem has sent data. With a detail line when the vendor log daemon could not be stopped and may be sharing the data |
+| Starting | Opening the node, or waiting for the first byte of a new session |
 | No data from modem | Session requested, nothing received for 30 s: "Diagnostic session started but the modem sent no data on /dev/umts_dm0. Another client of the node (for example the vendor DM daemon) may be consuming the stream." |
 | Access denied | No read and write access to the node: the detector's check failed, or the monitor's own open was refused ("No access to /dev/umts_dm0 (permission denied)"; re-checked every 30 minutes) |
 | No write access / Listening read-only | Node open read-only; see "Read-only access". Also shown when the node opened read-write but the start commands could not be written (detail: "The SDM start commands could not be written; listening only.") |
@@ -288,7 +288,8 @@ The Shannon diagnostic feature is designed to degrade gracefully:
   session it started has been silent for 10 s (`refreshes=` in the progress line). Six
   refreshes in a row without a single byte end the session ("the modem stopped answering
   item selections") and it is started again with the usual backoff, so a dead session
-  no longer shows as Active. The modem keeps records while it is not asked: with a 120 s
+  no longer shows as Active. A session that never delivered a byte is restarted after 5 s
+  instead, as "No data from modem". The modem keeps records while it is not asked: with a 120 s
   gap and an airplane-mode cycle inside it, the attach messages arrived with the next
   selection, about 100 s late (how much it keeps beyond that was not measured). So a
   message is seen at most one refresh interval late in normal running, but the first
@@ -298,8 +299,9 @@ The Shannon diagnostic feature is designed to degrade gracefully:
   scanning process at about 13% of one core. Not known: whether a dedicated flush
   command exists, and why the continuous stream measured with app v0.1.1 (below, trace
   records included) no longer occurs.
-- **Session open but silent**: reported once after 30 seconds; a session that never
-  delivered a byte is closed and started again after 10 minutes. Silence after data has
+- **Session open but silent**: reported once after 30 seconds. A session this app started
+  that never delivered a byte ends with its sixth unanswered refresh (about 70 s) and is
+  started again; a node that is only listened to is closed after 10 minutes. Silence after data has
   arrived is treated as an idle radio and left alone
 - **Standard cellular detection continues independently** -- Shannon is additive, never replaces
 
@@ -310,7 +312,7 @@ The Shannon diagnostic feature is designed to degrade gracefully:
   every process that has it open. Each frame goes to whichever reader takes it first.
   The app therefore waits with `poll()`, treats an empty read as "no data yet", and
   counts readable-but-empty reads (`emptyReads`).
-- **Vendor DM daemon.** Stop `dmd` while the app monitors, or the two readers split the
+- **Vendor DM daemon.** `dmd` must not run while the app monitors, or the two readers split the
   stream and the app misses frames. Measured on a Pixel 9 Pro XL (Exynos 5400, ChaOS
   userdebug build, app v0.1.1-oem; node `crw-rw-rw- system:system`, SELinux type
   `chaos_shannon_diag_device`):
@@ -325,6 +327,14 @@ The Shannon diagnostic feature is designed to degrade gracefully:
     a half of the frames and can miss NAS messages. NAS decoding was not measured in
     this state.
   - The zero bytes seen with app v0.0.16 came from its start sequence, not from `dmd`.
+
+  What the app does (`ShannonModemLogDaemon.kt`): when the monitor starts it sets
+  `persist.chaos.dmd` to `0`, after storing the earlier value, and puts that value back
+  when the user switches modem diagnostics or cellular monitoring off (`1` when the
+  property was never set). Stopping the scan alone does not bring `dmd` back. Where the
+  property cannot be set, monitoring goes on and the status says the data may be shared.
+  On an image built with `DMD=0` and the property unset, switching the feature off
+  therefore starts `dmd`.
 
   How ChaOS stops it: `vendor/chaos/init/chaos_dmd.rc` (on `/product`) has init triggers
   on the property `persist.chaos.dmd`: `0` stops the DM daemon now and after every boot,

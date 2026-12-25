@@ -277,3 +277,126 @@ sealed class BeaconFrame {
         }
     }
 }
+
+/**
+ * Samsung SmartTag frame: service data under the 16-bit UUID 0xFD5A.
+ *
+ * ```
+ * octet 0        bits 3-7 fixed 0b00010, bits 0-2 state (below)
+ * octets 1..3    aging counter          octets 4..11  rotating identifier - neither read here
+ * octet 12       bits 0-1 battery: 3 full, 2 medium, 1 low, 0 very low (when present)
+ * ```
+ *
+ * State: 1 "premature offline" (lost its owner's phone only a short time ago), 2 "offline",
+ * 3 "overmature offline" (offline for long), 4 to 6 connected. AirGuard reads every value but
+ * 1 to 3 as connected; here 0 and 7 are "not known", because a near-owner reading ranks a tag
+ * lower and must only come from a value whose meaning is known.
+ *
+ * Offline and overmature offline are SEPARATED: the owner's phone is gone. Premature offline is
+ * neither separated nor near ([shortlyAway]): a tag dropped by its owner a minute ago and one
+ * whose owner is in the next room look alike.
+ *
+ * Source: AirGuard (github.com/seemoo-lab/AirGuard, Apache-2.0, read 2026-12-24),
+ * `SamsungTracker.getConnectionState`, `getBatteryState` and its scan filter. Observation by
+ * that project, not a Samsung document.
+ */
+data class SmartTagFrame(
+    val ownerState: TrackerOwnerState,
+    val shortlyAway: Boolean,
+    /** Null when the frame is too short to carry it. */
+    val battery: FindMyFrame.Battery?
+) {
+    companion object {
+        const val SERVICE_UUID_16 = 0xFD5A
+        private const val BATTERY_OCTET = 12
+
+        /** @param serviceData hex of the 0xFD5A service data without the UUID */
+        fun parse(serviceData: String?): SmartTagFrame? {
+            val bytes = hexToBytesOrNull(serviceData ?: return null) ?: return null
+            if (bytes.isEmpty() || (bytes[0].toInt() and 0xF8) != 0x10) return null
+            val state = bytes[0].toInt() and 0x07
+            val ownerState = when (state) {
+                2, 3 -> TrackerOwnerState.SEPARATED
+                4, 5, 6 -> TrackerOwnerState.NEAR_OWNER
+                else -> TrackerOwnerState.UNKNOWN
+            }
+            val battery = bytes.getOrNull(BATTERY_OCTET)?.let {
+                when (it.toInt() and 0x03) {
+                    3 -> FindMyFrame.Battery.FULL
+                    2 -> FindMyFrame.Battery.MEDIUM
+                    1 -> FindMyFrame.Battery.LOW
+                    else -> FindMyFrame.Battery.VERY_LOW
+                }
+            }
+            return SmartTagFrame(ownerState, shortlyAway = state == 1, battery = battery)
+        }
+    }
+}
+
+/**
+ * Chipolo frame (Chipolo's own network): service data under the 16-bit UUID 0xFE33.
+ *
+ * Bit 0 of octet 1 says when the tag last had its owner's phone: 1 = more than 30 minutes ago
+ * (SEPARATED), 0 = within the last 30 minutes ([shortlyAway], which is not "nearby now"). Only
+ * firmware up to D8 has the bit; the first octet of the address carries the firmware version,
+ * and from D9 on the state is not known.
+ *
+ * Source: AirGuard (github.com/seemoo-lab/AirGuard, Apache-2.0, read 2026-12-24),
+ * `Chipolo.getConnectionState`. Observation by that project, not a Chipolo document.
+ */
+data class ChipoloFrame(val ownerState: TrackerOwnerState, val shortlyAway: Boolean) {
+    companion object {
+        const val SERVICE_UUID_16 = 0xFE33
+        private const val LAST_FIRMWARE_WITH_STATE = 0xD8
+
+        /** @param serviceData hex of the 0xFE33 service data without the UUID */
+        fun parse(serviceData: String?, macAddress: String): ChipoloFrame? {
+            val bytes = hexToBytesOrNull(serviceData ?: return null) ?: return null
+            val firmware = macAddress.trim().take(2).toIntOrNull(16)
+            if (bytes.size < 2 || firmware == null || firmware > LAST_FIRMWARE_WITH_STATE) {
+                return ChipoloFrame(TrackerOwnerState.UNKNOWN, shortlyAway = false)
+            }
+            val away = (bytes[1].toInt() and 0x01) == 1
+            return ChipoloFrame(
+                if (away) TrackerOwnerState.SEPARATED else TrackerOwnerState.UNKNOWN,
+                shortlyAway = !away
+            )
+        }
+    }
+}
+
+/**
+ * A Samsung phone (or other Galaxy device) that has lost its connection and asks nearby Galaxy
+ * phones to report where it is: service data under the 16-bit UUID 0xFD69. Octets 1 to 12 are a
+ * rotating identifier and are not read; the frame says nothing else this app uses.
+ *
+ * It is somebody's phone, not a tag put somewhere, so it is never given a "separated" state.
+ *
+ * Source: AirGuard (github.com/seemoo-lab/AirGuard, Apache-2.0, read 2026-12-24),
+ * `SamsungFindMyMobile`.
+ */
+object SamsungLostPhoneFrame {
+    const val SERVICE_UUID_16 = 0xFD69
+    private const val MIN_LENGTH = 13
+
+    fun matches(serviceData: String?): Boolean =
+        (hexToBytesOrNull(serviceData ?: return false)?.size ?: 0) >= MIN_LENGTH
+}
+
+/**
+ * What sends a Find My Device network frame ([FmdnFrame]), from the advert's Flags field (AD
+ * type 0x01). AirGuard (as above, `GoogleFindMyNetwork.getSubType`): 0x02 = phone, 0x06 = tag.
+ * 0x06 adds "no Bluetooth Classic", which a phone cannot say of itself. Observation, not part
+ * of Google's specification, so any other value (or none) is not known.
+ */
+enum class FmdnDeviceKind(val label: String) {
+    PHONE("phone"), TAG("tag"), UNKNOWN("not known");
+
+    companion object {
+        fun of(advertiseFlags: Int?): FmdnDeviceKind = when (advertiseFlags) {
+            0x02 -> PHONE
+            0x06 -> TAG
+            else -> UNKNOWN
+        }
+    }
+}

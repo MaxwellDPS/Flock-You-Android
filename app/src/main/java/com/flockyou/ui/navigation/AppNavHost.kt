@@ -44,9 +44,10 @@ import com.flockyou.ui.screens.BluetoothSensorScreen
 import com.flockyou.ui.screens.CellInfoScreen
 import com.flockyou.ui.screens.CellularSensorScreen
 import com.flockyou.ui.screens.DetectionDetailRoute
-import com.flockyou.ui.screens.DetectionViewMode
 import com.flockyou.ui.screens.DetectionsScreen
 import com.flockyou.ui.screens.HomeScreen
+import com.flockyou.ui.screens.LinkedPatternDetailRoute
+import com.flockyou.ui.screens.LinkedPatternsScreen
 import com.flockyou.ui.screens.MainViewModel
 import com.flockyou.ui.screens.MapScreen
 import com.flockyou.ui.screens.NearbyDevicesScreen
@@ -69,6 +70,7 @@ import com.flockyou.ui.screens.SATELLITE_TAB_CONNECTION
 import com.flockyou.ui.screens.SATELLITE_TAB_GNSS
 import com.flockyou.ui.screens.cellhistory.CellTimelineScreen
 import com.flockyou.ui.screens.cellhistory.CellTowerDetailScreen
+import com.flockyou.ui.screens.settings.AppUpdatesScreen
 import com.flockyou.ui.screens.settings.AutomationSettingsScreen
 import com.flockyou.ui.screens.settings.BackgroundScanningScreen
 import com.flockyou.ui.screens.settings.DeveloperSettingsScreen
@@ -136,6 +138,19 @@ private fun NavController.openDetection(id: String) {
         top.toRoute<Route.DetectionDetail>().id == id
     ) return
     navigate(Route.detectionDetail(id))
+}
+
+/** Open one linked pattern; an invalid id is ignored, and a second tap does not stack a duplicate. */
+private fun NavController.openPattern(id: String) {
+    if (!DeepLink.isValidId(id)) {
+        Log.w(TAG, "Ignoring invalid pattern id")
+        return
+    }
+    val top = currentBackStackEntry
+    if (top != null && top.destination.hasRoute(Route.LinkedPattern::class) &&
+        top.toRoute<Route.LinkedPattern>().id == id
+    ) return
+    navigate(Route.linkedPattern(id))
 }
 
 /**
@@ -243,11 +258,12 @@ fun AppNavHost(
                     }
                     is DeepLink.Correlation -> {
                         viewModel.showCorrelation(link.id)
-                        viewModel.setViewMode(DetectionViewMode.INCIDENTS)
-                        // Land on the Detections list itself, not a screen saved above it.
+                        // The pattern itself, over the Detections list (not over a screen saved
+                        // above it), so Back leads to the list.
                         navController.popBackStack<Route.Home>(inclusive = false)
                         navController.clearBackStack<Route.Detections>()
                         navController.navigate(Route.Detections) { launchSingleTop = true }
+                        navController.openPattern(link.id)
                     }
                 }
             } catch (e: Exception) {
@@ -309,6 +325,7 @@ private fun AppNavGraph(
                 DetectionsScreen(
                     viewModel = navController.mainViewModel(it),
                     onOpenDetection = onOpenDetection,
+                    onOpenPattern = { id -> navController.openPattern(id) },
                     onNavigate = onNavigate
                 )
             }
@@ -335,6 +352,22 @@ private fun AppNavGraph(
                 onNavigateBack = { navController.popBackGuarded() },
                 onOpenDetection = onOpenDetection,
                 onNavigate = onNavigate
+            )
+        }
+        composable<Route.LinkedPatterns> {
+            LinkedPatternsScreen(
+                viewModel = navController.mainViewModel(it),
+                onNavigateBack = { navController.popBackGuarded() },
+                onOpenPattern = { id -> navController.openPattern(id) }
+            )
+        }
+        composable<Route.LinkedPattern> {
+            LinkedPatternDetailRoute(
+                patternId = it.toRoute<Route.LinkedPattern>().id,
+                viewModel = navController.mainViewModel(it),
+                onNavigateBack = { navController.popBackGuarded() },
+                onOpenDetection = onOpenDetection,
+                onOpenAll = { navController.navigateSingleTop(Route.LinkedPatterns) }
             )
         }
         // ---- Sensor screens (sensor template), pushed from the Home sensor tiles ----
@@ -472,6 +505,11 @@ private fun AppNavGraph(
         }
         composable<Route.BackgroundScanning> {
             BackgroundScanningScreen(
+                onNavigateBack = { navController.popBackGuarded() }
+            )
+        }
+        if (OemFeatureFlags.SELF_UPDATE_ENABLED) composable<Route.AppUpdates> {
+            AppUpdatesScreen(
                 onNavigateBack = { navController.popBackGuarded() }
             )
         }

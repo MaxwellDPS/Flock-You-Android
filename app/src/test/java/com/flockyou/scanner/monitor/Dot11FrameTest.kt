@@ -125,4 +125,14 @@ class Dot11FrameTest {
         assertTrue(Dot11Frame.isLocallyAdministered("DA:A1:19:00:00:01"))
         assertFalse(Dot11Frame.isLocallyAdministered("10:20:30:40:50:60"))
     }
+
+    @Test
+    fun `encrypted deauthentication has no readable reason code`() {
+        val frame = F.deauth(ap, sta, ap, reason = 7)
+        assertEquals(7, parse(frame)!!.reasonCode)
+        frame[1] = 0x40
+        val protectedFrame = parse(frame)!!
+        assertEquals(Dot11Frame.Kind.DEAUTH, protectedFrame.kind)
+        assertNull(protectedFrame.reasonCode)
+    }
 }

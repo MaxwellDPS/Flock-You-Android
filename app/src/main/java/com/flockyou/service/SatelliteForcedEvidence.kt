@@ -21,16 +21,20 @@ import kotlinx.coroutines.flow.first
 /** Pure selection of the stored detections that count as evidence. */
 internal object ForcedSatelliteEvidenceSource {
 
-    /** A jamming report of the GNSS or RF detector. Signal loss and spoofing are not jamming. */
+    /**
+     * A jamming report of the GNSS or RF detector. Spoofing is not jamming, and neither is a
+     * signal loss or multipath below HIGH: a tunnel or a building gives those, together with an
+     * abrupt loss of cellular service, so counting them made one tunnel two signs.
+     */
     fun isJamming(d: Detection): Boolean =
-        d.detectionMethod == DetectionMethod.GNSS_JAMMING ||
-            d.detectionMethod == DetectionMethod.RF_JAMMER ||
-            d.deviceType == DeviceType.GNSS_JAMMER ||
-            d.deviceType == DeviceType.RF_JAMMER ||
-            // Rows that were GNSS_JAMMER before the observation type existed still count, so
-            // the correlation is not quieter for the new type (ObservationDeviceTypes)
-            (d.deviceType == DeviceType.GNSS_ANOMALY &&
-                (d.detectionMethod == DetectionMethod.GNSS_SIGNAL_LOSS || d.detectionMethod == DetectionMethod.GNSS_MULTIPATH))
+        when (d.detectionMethod) {
+            DetectionMethod.GNSS_JAMMING, DetectionMethod.RF_JAMMER -> true
+            // Whatever the device type: rows stored before the observation type existed are GNSS_JAMMER
+            DetectionMethod.GNSS_SIGNAL_LOSS, DetectionMethod.GNSS_MULTIPATH ->
+                d.threatLevel.severity >= ThreatLevel.HIGH.severity &&
+                    (d.deviceType == DeviceType.GNSS_JAMMER || d.deviceType == DeviceType.GNSS_ANOMALY)
+            else -> d.deviceType == DeviceType.GNSS_JAMMER || d.deviceType == DeviceType.RF_JAMMER
+        }
 
     /**
      * Cellular findings whose kind means terrestrial service was being interfered with: a

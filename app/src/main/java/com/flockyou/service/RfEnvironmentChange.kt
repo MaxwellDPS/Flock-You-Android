@@ -13,6 +13,13 @@ package com.flockyou.service
  * moving, not interference. Interference that weakens the networks around a phone weakens the
  * ones it keeps hearing, which this still measures; a jammer that removes networks is the
  * jammer check's job (checkForJammer, unchanged).
+ *
+ * Two more ordinary causes are excluded ([looksLikeInterference]). A rise was reported like a
+ * loss, so arriving home, where the same networks get 20 dB stronger, was a "change in the RF
+ * environment"; interference does not make access points louder. And a loss on a phone being
+ * carried away is distance. What still catches the real case: networks getting weaker around a
+ * phone that stays put, and the jammer check. Remaining gap: interference that begins while the
+ * user is walking is reported once the phone has been at rest for the compared scans.
  */
 object EnvironmentChangeRule {
     /** Networks that must be in both the older and the recent scans for a comparison. */
@@ -31,6 +38,10 @@ object EnvironmentChangeRule {
         return shared.map { recentAverage.getValue(it) - olderAverage.getValue(it) }.average()
     }
 
+    /** The networks heard throughout ([sharedSignalDelta]) weakened, and not because the phone [moved]. */
+    fun looksLikeInterference(sharedDeltaDb: Double, moved: Boolean): Boolean =
+        !moved && sharedDeltaDb < -RfSignalAnalyzer.SIGNAL_INTERFERENCE_THRESHOLD_DBM
+
     private fun averagePerNetwork(scans: List<Map<String, Int>>): Map<String, Double> {
         val sums = HashMap<String, Pair<Double, Int>>()
         for (scan in scans) {
@@ -44,7 +55,8 @@ object EnvironmentChangeRule {
 }
 
 /**
- * Row key of the hidden-network finding (RF_UNUSUAL_ACTIVITY): one stored row per place, so a
+ * Row key of the hidden-network finding (RF_UNUSUAL_ACTIVITY), and with another [prefix] of the
+ * environment-change and camera-cluster findings: one stored row per place, so a
  * later report at the same place re-sights that row (seen count, last seen; a higher level
  * raises it, RfAnomalyRows.kt) instead of storing a new one. Without a position, reports
  * within [noPlaceGapMs] of each other share one row.
@@ -60,7 +72,8 @@ object EnvironmentChangeRule {
  */
 internal class HiddenNetworkRows(
     private val noPlaceGapMs: Long = NO_PLACE_GAP_MS,
-    private val maxPlaces: Int = MAX_PLACES
+    private val maxPlaces: Int = MAX_PLACES,
+    private val prefix: String = ROW_PREFIX
 ) {
     private val keysByPlace = LinkedHashMap<String, String>(16, 0.75f, true)
     private var noPlaceKey: String? = null
@@ -91,7 +104,7 @@ internal class HiddenNetworkRows(
         noPlaceLastMs = 0L
     }
 
-    private fun newKey() = ROW_PREFIX + java.util.UUID.randomUUID()
+    private fun newKey() = prefix + java.util.UUID.randomUUID()
 
     companion object {
         const val ROW_PREFIX = "rf_hidden_networks_"

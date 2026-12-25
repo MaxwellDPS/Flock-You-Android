@@ -234,6 +234,16 @@ internal fun ScanningService.startSettingsCollectors(isRestart: Boolean = false)
                 stopGnssMonitoring()
                 startGnssMonitoring() // sets Disabled status itself when off
             }
+            // The stored cellular master switch goes into the scan config before anything below
+            // reads it: the config itself is not stored and is "on" in every new process.
+            val cellularWasEnabled = ScanningServiceState.currentSettings.value.enableCellular
+            val cellularChanged = !cellularSwitchRead ||
+                previous.enableCellularDetection != settings.enableCellularDetection
+            if (cellularChanged) {
+                ScanningServiceState.currentSettings.update {
+                    it.copy(enableCellular = settings.enableCellularDetection)
+                }
+            }
             // Modem diagnostics (Shannon) follows its own switch while cellular stays on. Also
             // applied whenever the service has not seen the switch yet (the monitor is not
             // started on a guess; see ShannonSwitchPolicy). Recorded before the cellular switch is
@@ -242,11 +252,9 @@ internal fun ScanningService.startSettingsCollectors(isRestart: Boolean = false)
                 previous.enableShannonDiagnostics != settings.enableShannonDiagnostics) {
                 applyShannonUserSwitch(settings.enableShannonDiagnostics)
             }
-            // The cellular master switch is persisted here (DetectionSettings); the scan
-            // config's enableCellular is not stored and defaulted to true after every
-            // service restart, restarting cellular monitoring the user had switched off.
-            if (isFirstEmission || previous.enableCellularDetection != settings.enableCellularDetection) {
-                applyPersistedCellularEnabled(settings.enableCellularDetection)
+            // Starts cellular monitoring on the first read; see CellularServiceSwitch.kt
+            if (cellularChanged) {
+                applyPersistedCellularSwitch(cellularWasEnabled, settings.enableCellularDetection)
             }
             isFirstEmission = false
             // Neighbour-collapse / timing-advance rules follow their pattern toggles at the
@@ -304,25 +312,4 @@ internal fun ScanningService.stopSettingsCollectors() {
     detectionSettingsJob = null
     stopRuleSettingsCollector()
     stopPlaceBaseline()
-}
-
-/**
- * Bring the scan config and the running cellular monitor in line with the persisted
- * cellular switch. No-op when they already agree.
- */
-private fun ScanningService.applyPersistedCellularEnabled(enabled: Boolean) {
-    val wasEnabled = ScanningServiceState.currentSettings.value.enableCellular
-    if (wasEnabled == enabled) return
-    ScanningServiceState.currentSettings.update { it.copy(enableCellular = enabled) }
-    if (!ScanningServiceState.isScanning.value) return
-    if (enabled) {
-        startCellularMonitoring()
-        startShannonDiagMonitoring()
-    } else {
-        stopCellularMonitoring()
-        stopShannonDiagMonitoring()
-        ScanningServiceState.cellularStatus.value = SubsystemStatus.Idle
-        broadcastSubsystemStatus()
-    }
-    Log.i(TAG, "Cellular monitoring ${if (enabled) "enabled" else "disabled"} from persisted setting")
 }

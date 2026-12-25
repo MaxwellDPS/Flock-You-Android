@@ -28,12 +28,12 @@ class RecordSamplerTest {
     }
 
     @Test
-    fun `distinct shapes are kept with their count and split into log lines`() {
+    fun `distinct shapes are kept with their count, header and one message byte only`() {
         val sampler = RecordSampler()
         repeat(3) { sampler.note(hex("0101da0100082a000102030405060708090a")) }
         sampler.note(hex("0101da01000828"))
         assertEquals(
-            listOf("0101da01000828 of 7 x1; 0101da0100082a000102030405060708 of 18 x3"),
+            listOf("0101da01000828 of 7 x1; 0101da0100082a00 of 18 x3"),
             sampler.shapeLines()
         )
         assertEquals(2, sampler.shapeLines(maxChars = 30).size)

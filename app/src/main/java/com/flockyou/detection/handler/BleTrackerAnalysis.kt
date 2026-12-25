@@ -93,8 +93,10 @@ internal fun BleDetectionHandler.checkConsumerTrackers(
  *    they raise an AirTag, so one that travels with the user is reported no later.
  *  - a tracker whose frame says it is separated from its owner gets 5 more (and 10 more
  *    suspicion in the analysis): that is the state a planted tracker is in, while a
- *    near-owner frame means the owner's iPhone is in range. A near-owner tracker is not
- *    lowered: the owner may be the person following.
+ *    near-owner frame means the owner's iPhone is in range.
+ *  - a tag that says its owner is near is held at LOW until it is following the user
+ *    ([TrackerRows.holdsNearOwner]; before 2026-12-24 it was not lowered). Not for an Apple
+ *    device (class 0), whose short frame means "online", nor for a frame without a class.
  */
 internal fun BleDetectionHandler.createFindMyDetection(
     context: BleDetectionContext,
@@ -132,7 +134,8 @@ internal fun BleDetectionHandler.createFindMyDetection(
         ownerStateLine = if (appleDevice) TrackerRows.appleDeviceFrameLine(frame.ownerState) else null,
         // A separated state for "store at once" only when a tag (or a standard frame) says so
         separatedTag = ownerState == TrackerOwnerState.SEPARATED &&
-            (!appleDevice || standard?.ownerState == TrackerOwnerState.SEPARATED)
+            (!appleDevice || standard?.ownerState == TrackerOwnerState.SEPARATED),
+        nearOwnerTag = ownerState == TrackerOwnerState.NEAR_OWNER && deviceClass != null && !appleDevice
     )
 }
 
@@ -154,14 +157,20 @@ internal fun BleDetectionHandler.createNamedTrackerDetection(
     context: BleDetectionContext,
     pattern: com.flockyou.data.model.DetectionPattern
 ): BleDetectionResult {
+    // The maker's own frame next to the name: its state and battery go onto the row
+    val evidence = MakerTagEvidence.forNamed(context, pattern.deviceType)
+    val ownerState = evidence?.ownerState ?: TrackerOwnerState.UNKNOWN
     val result = createTrackerDetection(
         context = context,
         deviceType = pattern.deviceType,
         detectionMethod = DetectionMethod.BLE_DEVICE_NAME,
         manufacturer = pattern.manufacturer ?: pattern.deviceType.displayName,
         description = pattern.description,
-        threatScore = pattern.threatScore,
-        lowerWhenPassingBy = false
+        threatScore = pattern.threatScore + separatedBonus(ownerState),
+        lowerWhenPassingBy = false,
+        ownerState = ownerState,
+        extraPatterns = evidence?.patterns.orEmpty(),
+        ownerStateLine = evidence?.ownerStateLine
     )
     return result.copy(detection = result.detection.copy(manufacturer = pattern.manufacturer))
 }
@@ -186,7 +195,9 @@ internal fun BleDetectionHandler.createTrackerDetection(
     /** Replaces the "Owner state: ..." line (Apple device class 0, TrackerRows.appleDeviceFrameLine). */
     ownerStateLine: String? = null,
     /** The frame says this is a tag away from its owner: never held back (TrackerRows). */
-    separatedTag: Boolean = ownerState == TrackerOwnerState.SEPARATED
+    separatedTag: Boolean = ownerState == TrackerOwnerState.SEPARATED,
+    /** The frame says this is a tag with its owner's device nearby ([TrackerRows.holdsNearOwner]). */
+    nearOwnerTag: Boolean = ownerState == TrackerOwnerState.NEAR_OWNER
 ): BleDetectionResult {
     // Record sighting for tracking analysis (every sighting, also one whose row is held back)
     recordTrackerSighting(context, deviceType)
@@ -194,11 +205,15 @@ internal fun BleDetectionHandler.createTrackerDetection(
     // Perform comprehensive tracker analysis
     val analysis = analyzeTracker(context, deviceType, ownerState, ownerStateLine)
 
+    // The owner's device is around and the tag does not follow the user: held at LOW
+    val nearOwnerHeld = lowerWhenPassingBy && TrackerRows.holdsNearOwner(analysis, nearOwnerTag)
+
     // Nothing known yet, held at LOW instead of the make's MEDIUM base (TrackerRows.UNASSESSED_SCORE)
     val unassessed = lowerWhenPassingBy && TrackerRows.isUnassessed(analysis)
 
     // Adjust threat score based on stalking analysis
     val adjustedThreatScore = when {
+        nearOwnerHeld -> minOf(threatScore, if (analysis.isPassingBy) 30 else TrackerRows.UNASSESSED_SCORE)
         analysis.suspicionScore >= 80 -> maxOf(threatScore, 90)  // Critical - likely stalking
         analysis.suspicionScore >= 60 -> maxOf(threatScore, 75)  // High - suspicious
         analysis.suspicionScore >= 40 -> maxOf(threatScore, 60)  // Medium - investigate
@@ -206,7 +221,7 @@ internal fun BleDetectionHandler.createTrackerDetection(
         unassessed -> minOf(threatScore, TrackerRows.UNASSESSED_SCORE)
         else -> threatScore
     }
-    val unassessedHeld = unassessed && adjustedThreatScore < threatScore
+    val unassessedHeld = unassessed && !nearOwnerHeld && adjustedThreatScore < threatScore
 
     // Build display name - NEVER null
     val rowName = context.deviceName?.takeIf { it.isNotBlank() } ?: displayName ?: context.getDisplayName(deviceType)
@@ -221,7 +236,11 @@ internal fun BleDetectionHandler.createTrackerDetection(
     val patterns = mutableListOf(description)
     patterns.addAll(extraPatterns)
     patterns.addAll(analysis.suspicionReasons.map { line ->
-        if (unassessedHeld && line.startsWith(PRESENT_FOR_PREFIX)) line + TrackerRows.UNASSESSED_NOTE else line
+        when {
+            unassessedHeld && line.startsWith(PRESENT_FOR_PREFIX) -> line + TrackerRows.UNASSESSED_NOTE
+            nearOwnerHeld && line.startsWith(OWNER_STATE_PREFIX) -> line + TrackerRows.NEAR_OWNER_NOTE
+            else -> line
+        }
     })
 
     // Row identity: one row per device across address rotations (TrackerDeviceKey), and
@@ -252,6 +271,9 @@ internal fun BleDetectionHandler.createTrackerDetection(
 
     return BleDetectionResult(detection, held = held)
 }
+
+/** Start of the owner line of [analyzeTracker]. */
+internal const val OWNER_STATE_PREFIX = "Owner state: "
 
 /** Start of the presence line of [analyzeTracker]; one per analysis, so a newer one replaces it. */
 internal const val PRESENT_FOR_PREFIX = "Present for "
@@ -397,7 +419,8 @@ internal fun trackerAdvertFamily(context: BleDetectionContext, deviceType: Devic
     val appleHead = apple?.take(4)?.uppercase().orEmpty()
     val base = "${deviceType.name}|$companies|$uuids|$appleHead"
     // Fixed fields of the tracker frames (BleTrackerFrames.kt). Service-data frames list no
-    // service UUID, so without this every DULT / Find My Device tracker was one family.
+    // service UUID, so without this every DULT / Find My Device tracker was one family, and a
+    // Chipolo tag and a lost Samsung phone another: one could take over the other's history.
     val frames = buildString {
         FindMyFrame.parse(apple)?.deviceClass?.let { append("fm").append(it.ordinal) }
         DultFrame.parse(context.serviceData16[DultFrame.SERVICE_UUID_16])?.let {
@@ -406,6 +429,8 @@ internal fun trackerAdvertFamily(context: BleDetectionContext, deviceType: Devic
         FmdnFrame.parse(context.serviceData16[FmdnFrame.SERVICE_UUID_16])?.let {
             append("fmdn").append(it.keyBits).append('.').append(if (it.unwantedTrackingProtection) 1 else 0)
         }
+        if (ChipoloFrame.SERVICE_UUID_16 in context.serviceData16) append("chipolo")
+        if (SamsungLostPhoneFrame.matches(context.serviceData16[SamsungLostPhoneFrame.SERVICE_UUID_16])) append("slost")
     }
     return if (frames.isEmpty()) base else "$base|$frames"
 }
@@ -543,7 +568,8 @@ internal object PassedTwice {
  * start to count. Without the sensor, or when the presence began before this process watched
  * it, the term is +25 as before.
  * createTrackerDetection then raises the stored score to at least 90 / 75 / 60 for a
- * suspicion score of 80 / 60 / 40 and caps a passing tracker at 30. Nothing else (time of
+ * suspicion score of 80 / 60 / 40 and caps a passing tracker at 30, and a tag whose owner is
+ * nearby at 40 while it is not following ([TrackerRows.holdsNearOwner]). Nothing else (time of
  * day, home or work location, who is nearby) enters the rule.
  */
 internal fun BleDetectionHandler.analyzeTracker(
@@ -640,7 +666,7 @@ internal fun BleDetectionHandler.analyzeTracker(
 
     // What the tracker's own frame says about its owner
     if (ownerState == TrackerOwnerState.SEPARATED) suspicionScore += 10
-    (ownerStateLine ?: ownerState.label?.let { "Owner state: $it" })?.let { suspicionReasons.add(it) }
+    (ownerStateLine ?: ownerState.label?.let { OWNER_STATE_PREFIX + it })?.let { suspicionReasons.add(it) }
 
     // Proximity-based scoring
     if (isPossessionSignal) {

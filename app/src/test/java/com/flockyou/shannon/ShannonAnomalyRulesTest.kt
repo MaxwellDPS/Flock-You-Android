@@ -162,6 +162,37 @@ class ShannonAnomalyRulesTest {
         assertNull(rules.flush(10_000L + hold + 1))
     }
 
+    private fun imsiFrom(home: Boolean?, rat: AuthType = AuthType.LTE) =
+        identity(IdentityType.IMSI, rat, at = 10_000L).copy(homeNetwork = home)
+
+    @Test
+    fun `refusal by a foreign network is low, the IMSI request before it keeps its rating`() {
+        eval(imsiFrom(home = false))
+        val found = eval(reject("TAU_REJECT", 11, 12_000L))
+        assertEquals(listOf(ShannonSeverity.CRITICAL, ShannonSeverity.LOW), found.map { it.severity })
+        assertEquals(0.85f, found[0].confidence, 0.0001f)
+        assertEquals("not the home network", found[1].details["towerNetwork"])
+    }
+
+    @Test
+    fun `refusal on the home network, or on one that is not known, stays high`() {
+        for (home in listOf(true, null)) {
+            eval(imsiFrom(home))
+            val found = eval(reject(NasSignalingEvent.REJECT_ATTACH, 7, 12_000L))
+            assertEquals(listOf(ShannonSeverity.CRITICAL, ShannonSeverity.HIGH), found.map { it.severity })
+        }
+    }
+
+    @Test
+    fun `a foreign tower lowers nothing when no refusal follows, on GSM, or for a 5G refusal`() {
+        eval(imsiFrom(home = false))
+        assertEquals(ShannonSeverity.CRITICAL, rules.flush(10_000L + hold + 1)!!.severity)
+        assertEquals(ShannonSeverity.HIGH, eval(reject(NasSignalingEvent.REJECT_5G_SERVICE, 7, 27_000L)).single().severity)
+
+        eval(imsiFrom(home = false, rat = AuthType.GSM))
+        assertEquals(ShannonSeverity.HIGH, one(reject(NasSignalingEvent.REJECT_LOCATION_UPDATING, 11, 12_000L)).severity)
+    }
+
     @Test
     fun `a reject after the hold but inside the window still raises the follow-up`() {
         eval(identity(IdentityType.IMSI, at = 10_000L))
@@ -217,15 +248,68 @@ class ShannonAnomalyRulesTest {
         NasSignalingEvent.Forced2gRedirect(0L, at, "LTE/4G", isDownlink = true, releaseCause = cause)
 
     @Test
-    fun `redirect to 2G is high, medium when marked as call fallback`() {
+    fun `redirect to 2G is high whatever release cause the network gives`() {
         val forced = one(redirect("other"))
         assertEquals(ShannonAnomalyType.FORCED_2G, forced.type)
         assertEquals(ShannonSeverity.HIGH, forced.severity)
         assertEquals("other", forced.details["releaseCause"])
 
-        val fallback = one(redirect(com.flockyou.shannon.sdm.LteRrcParser.RELEASE_CAUSE_CS_FALLBACK))
-        assertEquals(ShannonSeverity.MEDIUM, fallback.severity)
+        // Defined for a redirect to 3G only (TS 36.331), and chosen by the network
+        val marked = one(redirect(com.flockyou.shannon.sdm.LteRrcParser.RELEASE_CAUSE_CS_FALLBACK))
+        assertEquals(ShannonSeverity.HIGH, marked.severity)
         assertEquals(ShannonSeverity.HIGH, one(redirect(null)).severity)
+    }
+
+    private fun callRequested(at: Long) = NasSignalingEvent.CsFallbackRequested(0L, at, isDownlink = false)
+
+    @Test
+    fun `redirect to 2G is medium after the phone itself asked for call fallback`() {
+        val window = ShannonAnomalyRules.CS_FALLBACK_WINDOW_MS
+        assertTrue(eval(callRequested(10_000L)).isEmpty())
+        val fallback = one(redirect("other", at = 10_000L + window))
+        assertEquals(ShannonSeverity.MEDIUM, fallback.severity)
+        assertEquals("true", fallback.details["phoneAskedForCallFallback"])
+        // One request explains one move
+        assertEquals(ShannonSeverity.HIGH, one(redirect("other", at = 10_001L + window)).severity)
+
+        eval(callRequested(100_000L))
+        assertEquals(ShannonSeverity.HIGH, one(redirect("other", at = 100_001L + window)).severity)
+        eval(callRequested(200_000L))
+        rules.reset()
+        assertEquals(ShannonSeverity.HIGH, one(redirect("other", at = 200_100L)).severity)
+    }
+
+    @Test
+    fun `call fallback of one SIM does not explain a redirect on the other`() {
+        val set = ShannonRuleSet(newId = { "id" })
+        set.evaluate(callRequested(10_000L).apply { radioId = 1 })
+        assertEquals(ShannonSeverity.HIGH, set.evaluate(redirect("other", at = 10_100L)).anomalies.single().severity)
+        assertEquals(
+            ShannonSeverity.MEDIUM,
+            set.evaluate(redirect("other", at = 10_200L).apply { radioId = 1 }).anomalies.single().severity
+        )
+    }
+
+    // ---- two SIMs
+
+    @Test
+    fun `secured connection of one SIM does not lower the other SIM's IMSI request`() {
+        val set = ShannonRuleSet(newId = { "id" })
+        set.evaluate(identity(IdentityType.IMSI, at = 10_000L))
+        assertTrue(set.evaluate(established(11_000L).apply { radioId = 1 }).anomalies.isEmpty())
+        assertTrue(set.evaluate(reject(NasSignalingEvent.REJECT_SERVICE, 9, 12_000L).apply { radioId = 1 }).anomalies.isEmpty())
+        assertTrue(set.flush(10_000L + hold).isEmpty())
+        assertEquals(ShannonSeverity.CRITICAL, set.flush(10_001L + hold).single().severity)
+    }
+
+    @Test
+    fun `without a radio index the rule set behaves like one set of rules`() {
+        val set = ShannonRuleSet(newId = { "id" })
+        set.evaluate(identity(IdentityType.IMSI, at = 10_000L))
+        assertEquals(ShannonSeverity.LOW, set.evaluate(established(11_000L)).anomalies.single().severity)
+        set.evaluate(identity(IdentityType.IMSI, at = 20_000L))
+        assertEquals(ShannonSeverity.CRITICAL, set.reset().single().severity)
+        assertTrue(set.reset().isEmpty())
     }
 
     @Test
@@ -261,6 +345,8 @@ class ShannonAnomalyRulesTest {
         val handover = NasSignalingEvent.Forced2gRedirect(0L, 1_000L, "LTE/4G", true, "handover")
         assertEquals(ShannonSeverity.HIGH, one(handover).severity)
         assertTrue(ShannonAnomalyRules.summary(handover).startsWith("Handover to 2G"))
+        // In a handover command the fallback indicator is a real field for 2G targets
+        assertEquals(ShannonSeverity.MEDIUM, one(handover.copy(csFallbackIndicated = true)).severity)
         val nullCipher = one(
             NasSignalingEvent.SecurityModeCommand(
                 0L, 1_000L, CipherAlgorithm.EEA0, IntegrityAlgorithm.EIA2, AuthType.LTE, true,
@@ -269,6 +355,17 @@ class ShannonAnomalyRulesTest {
         )
         assertEquals(ShannonSeverity.CRITICAL, nullCipher.severity)
         assertTrue(nullCipher.description.contains("after a handover"))
+    }
+
+    @Test
+    fun `null cipher for a secondary cell group is critical, a normal one is nothing`() {
+        fun scg(cipher: CipherAlgorithm) = NasSignalingEvent.SecurityModeCommand(
+            0L, 1_000L, cipher, null, AuthType.LTE, true, com.flockyou.shannon.sdm.SecurityLayer.RRC_SECONDARY
+        )
+        val anomaly = one(scg(CipherAlgorithm.EEA0))
+        assertEquals(ShannonSeverity.CRITICAL, anomaly.severity)
+        assertTrue(anomaly.description.contains("second base station"))
+        assertTrue(eval(scg(CipherAlgorithm.EEA2)).isEmpty())
     }
 
     @Test

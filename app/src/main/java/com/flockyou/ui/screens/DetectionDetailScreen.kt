@@ -2,6 +2,7 @@
 
 package com.flockyou.ui.screens
 
+import androidx.compose.runtime.collectAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -328,6 +329,8 @@ private fun DetectionDetailBody(
     val model = remember(detection, state.enrichedData, state.sightings, state.sightingsLoaded, privilegeMode, ouiVendor) {
         buildDetailBodyModel(detection, state, privilegeMode, ouiVendor)
     }
+    val tagIdentities by com.flockyou.locate.TagIdentityMemory.identities.collectAsState()
+    val tagModel = remember(detection, tagIdentities) { tagFactsModel(detection, tagIdentities, ::nearbyDateTime) }
     val hPad = FlockTheme.spacing.lg
 
     LazyColumn(
@@ -345,6 +348,8 @@ private fun DetectionDetailBody(
         detailItem("stats") { PlainStatsSection(model.plain.stats) }
         detailItem("what") { PlainStepsSection(model.plain.steps, stepActions(detection, state, actions)) }
         detailItem("plain_why") { PlainWhySection(model.plain, detection.threatLevel) }
+        // What a tracker tag's own broadcast says (owner near, battery, ...): TagFactsSection.kt
+        tagModel?.let { tag -> detailItem("tag") { TagFactsSection(tag) } }
         // Following detections: the places and times are the evidence, so they show the track
         if (showsFollowingTrack(detection)) {
             detailItem("following_track") {

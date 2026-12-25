@@ -123,4 +123,11 @@ object NetworkConfig {
      */
     val OUI_DATABASE_URL: String
         get() = BuildConfig.URL_OUI_DATABASE
+
+    /**
+     * Base address of the app update feed (`com.flockyou.update`, OEM builds only). The app
+     * reads `<base>/<package>/<device>.json`.
+     */
+    val APP_UPDATES_URL: String
+        get() = BuildConfig.URL_APP_UPDATES
 }

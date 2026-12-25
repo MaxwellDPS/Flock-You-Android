@@ -507,6 +507,8 @@ internal fun ScanningService.startRfSignalAnalysis() {
     }
     Log.d(TAG, "Starting RF signal analysis")
 
+    // Tells networks that were left behind from networks that were lost (RfPhoneMovement)
+    com.flockyou.detection.framework.DeviceMotionMonitor.ensureStarted(this)
     rfSignalAnalyzer?.startMonitoring()
 
     // Collect status updates
@@ -573,13 +575,13 @@ internal fun ScanningService.startRfSignalAnalysis() {
                 rfSignalAnalyzer?.markAnomalyHandled(anomaly.id)
                 if (!anomalyAllowed(DetectionSettingsGate.rfAnomalyPattern(anomaly.type.name))) continue
 
-                // Send broadcast for automation apps
-                sendRfAnomalyBroadcast(anomaly)
-
-                // A drone is stored once, as the network itself (rfDronesJob above, keyed by
-                // its BSSID). Converting its anomaly as well stored every drone a second
+                // A drone is announced by its anomaly and stored once, as the network itself
+                // (rfDronesJob above, keyed by its BSSID). Converting its anomaly as well stored every drone a second
                 // time under the anomaly id, with no address or signal.
-                if (anomaly.type == RfSignalAnalyzer.RfAnomalyType.DRONE_DETECTED) continue
+                if (anomaly.type == RfSignalAnalyzer.RfAnomalyType.DRONE_DETECTED) {
+                    sendRfAnomalyBroadcast(anomaly)
+                    continue
+                }
 
                 // RF detections carry no MAC/SSID, so the old lookup (SSID == device name)
                 // never matched and every emission inserted every anomaly again. Keyed on the
@@ -587,6 +589,11 @@ internal fun ScanningService.startRfSignalAnalysis() {
                 val detection = rfSignalAnalyzer?.anomalyToDetection(anomaly)?.let { rfAnomalyRow(anomaly, it) }
                 detection?.let { det ->
                     val existing = findStoredDetection(det.macAddress, null)
+                    // Automation apps hear of a new finding and of one that got worse, like for the
+                    // Flipper's (FlipperIngest.kt); a lasting one used to be sent every 3 minutes
+                    if (existing == null || existing.threatLevel.severity < det.threatLevel.severity) {
+                        sendRfAnomalyBroadcast(anomaly)
+                    }
                     if (existing == null) {
                         try {
                             insertDetectionWithAnalysis(det)
@@ -760,7 +767,7 @@ internal fun ScanningService.startUltrasonicDetection() {
                             val raised = UltrasonicRecurrencePolicy.escalated(existing, applyPrivacySettings(det))
                             anomaly.analysis?.let { enrichedDataCache.putUltrasonic(raised.id, it) }
                             if (useEphemeralStorage) {
-                                ephemeralRepository.updateDetection(raised)
+                                ephemeralRepository.updateDetection(withQuickAnalysisIfNone(raised))
                                 broadcastEphemeralDetections()
                             } else {
                                 repository.updateDetection(raised)
@@ -1091,6 +1098,11 @@ internal fun ScanningService.startShannonDiagMonitoring() {
         shannonAnomalyJob = null
         shannonSessionWanted = false
         shannonDiagMonitor?.stopMonitoring()
+        if (decision == com.flockyou.shannon.ShannonSwitchPolicy.Decision.USER_OFF ||
+            decision == com.flockyou.shannon.ShannonSwitchPolicy.Decision.CELLULAR_OFF) {
+            // Also when it was switched off while this process was not running
+            shannonDiagMonitor?.releaseModemLogDaemon()
+        }
         ScanningServiceState.shannonDiagStatus.value = shannonSubsystemStatusFor(decision, capability)
         ScanningServiceState.shannonStatusReport.value =
             com.flockyou.shannon.ShannonSwitchPolicy.report(decision, capability)
@@ -1104,7 +1116,8 @@ internal fun ScanningService.startShannonDiagMonitoring() {
 
     shannonSessionWanted = true
     shannonDiagMonitor?.startMonitoring()
-    ScanningServiceState.shannonDiagStatus.value = SubsystemStatus.Active
+    // Not Active yet: that comes with the first byte from the modem
+    ScanningServiceState.shannonDiagStatus.value = SubsystemStatus.Idle
     ScanningServiceState.shannonStatusReport.value =
         com.flockyou.shannon.ShannonStatusReport(com.flockyou.shannon.ShannonStatusReport.State.STARTING)
     broadcastSubsystemStatus()
@@ -1130,7 +1143,7 @@ internal fun ScanningService.startShannonDiagMonitoring() {
             ScanningServiceState.shannonDiagStatus.value = when (status) {
                 com.flockyou.shannon.ShannonDiagStatus.ACTIVE -> SubsystemStatus.Active
                 com.flockyou.shannon.ShannonDiagStatus.READ_ONLY -> SubsystemStatus.Active
-                com.flockyou.shannon.ShannonDiagStatus.STARTING -> SubsystemStatus.Active
+                com.flockyou.shannon.ShannonDiagStatus.STARTING -> SubsystemStatus.Idle
                 com.flockyou.shannon.ShannonDiagStatus.IDLE -> SubsystemStatus.Idle
                 // The monitor keeps retrying in these states; the message says why it is not capturing
                 com.flockyou.shannon.ShannonDiagStatus.RECONNECTING -> SubsystemStatus.Error(-4, detail ?: "Reconnecting")
@@ -1206,6 +1219,10 @@ internal fun ScanningService.stopShannonDiagMonitoring() {
     val featureEnabled = com.flockyou.config.OemFeatureFlags.SHANNON_DIAG_ENABLED
     // null = settings not read yet: not "off"
     val userEnabled = ScanningServiceState.shannonUserEnabled != false
+    // Switched off by the user, not just scanning stopped: the vendor's log daemon gets the node back
+    if (!userEnabled || !ScanningServiceState.currentSettings.value.enableCellular) {
+        shannonDiagMonitor?.releaseModemLogDaemon()
+    }
     // "Off" rather than "Idle" when the user's own switch is what keeps it stopped
     ScanningServiceState.shannonDiagStatus.value =
         if (featureEnabled && !userEnabled) SubsystemStatus.Disabled else SubsystemStatus.Idle

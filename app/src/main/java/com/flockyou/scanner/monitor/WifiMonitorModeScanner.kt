@@ -19,6 +19,8 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
+import kotlin.concurrent.thread
 
 /** State of the monitor-mode capture, as shown to the user. */
 sealed class WifiMonitorState {
@@ -77,6 +79,32 @@ class WifiMonitorModeScanner(
         private const val TAG = "WifiMonitorScanner"
         /** One batch about as often as a privileged platform scan delivers results. */
         const val BATCH_INTERVAL_MS = 10_000L
+        /** Longest time a daemon needs to finish `START` and read the `STOP wifi=on` behind it. */
+        private const val LEAVE_WAIT_MS = 40_000L
+
+        /**
+         * Reads and discards until the other side closes, or [maxMs] have passed. Read
+         * timeouts are waited through.
+         * @return true when the other side closed
+         */
+        internal fun drainUntilClosed(
+            input: InputStream, maxMs: Long, nowMs: () -> Long = { System.nanoTime() / 1_000_000L }
+        ): Boolean {
+            val until = nowMs() + maxMs
+            val scratch = ByteArray(16 * 1024)
+            while (nowMs() < until) {
+                val asked = nowMs()
+                try {
+                    if (input.read(scratch) < 0) return true
+                } catch (e: IOException) {
+                    // LocalSocket reports a read timeout as a plain IOException. One that
+                    // comes at once is a broken connection.
+                    if (nowMs() - asked < 500) return true
+                }
+            }
+            return false
+        }
+
         /** The handshake (`HELLO`, `START`) is answered at once; longer means the daemon is stuck. */
         private const val READ_TIMEOUT_MS = 30_000
         /**
@@ -98,8 +126,12 @@ class WifiMonitorModeScanner(
     private var scope: CoroutineScope? = null
     private var job: Job? = null
     @Volatile private var socket: LocalSocket? = null
-    /** The protocol of the session that is streaming now; commands may be written to it. */
-    @Volatile private var streaming: MonitorDaemonProtocol? = null
+    /**
+     * The protocol of the session that has asked for the chip: set just before `START`, because
+     * the daemon switches WiFi off at once and may need many seconds before frames arrive.
+     * A `STOP wifi=on` written in that time is read when `START` is done.
+     */
+    @Volatile private var started: MonitorDaemonProtocol? = null
 
     val isRunning: Boolean get() = job?.isActive == true
 
@@ -118,19 +150,17 @@ class WifiMonitorModeScanner(
      * Stops capture. Closing the socket makes the daemon hand the chip back to WiFi in the
      * state it had before `START`.
      *
-     * [turnWifiOn]: the user wants WiFi back. `STOP wifi=on` is sent first (only while
-     * streaming, which is when the daemon holds the chip), so the daemon switches WiFi on
-     * even if it was off before. The app never toggles WiFi itself.
+     * [turnWifiOn]: the user wants WiFi back. `STOP wifi=on` is sent first (from `START` on,
+     * which is when the daemon holds the chip), so the daemon switches WiFi on even if it was
+     * off before. The app never toggles WiFi itself.
      */
     @Synchronized
     fun stop(turnWifiOn: Boolean = false) {
-        if (turnWifiOn) {
-            try {
-                streaming?.stop(wifiOn = true)
-            } catch (e: IOException) {
-                // The connection is gone; closing below is a plain STOP
-                Log.w(TAG, "Could not send STOP wifi=on: ${e.message}")
-            }
+        if (turnWifiOn && askForWifi()) {
+            // Closed later: the session's own cleanup finds nothing to close
+            val leaving = socket
+            socket = null
+            if (leaving != null) closeWhenDaemonIsDone(leaving)
         }
         job?.cancel()
         job = null
@@ -138,6 +168,32 @@ class WifiMonitorModeScanner(
         scope?.cancel()
         scope = null
         _state.value = WifiMonitorState.Idle
+    }
+
+    private fun askForWifi(): Boolean = try {
+        started?.let { it.stop(wifiOn = true); true } ?: false
+    } catch (e: IOException) {
+        // The connection is gone; closing it is a plain STOP
+        Log.w(TAG, "Could not send STOP wifi=on: ${e.message}")
+        false
+    }
+
+    /**
+     * The daemon reads commands between channel changes and only after a pending `START`.
+     * Older daemons look for a closed connection before they read, and so miss
+     * the line written just before it, so the connection stays open until the daemon ends it.
+     */
+    private fun closeWhenDaemonIsDone(leaving: LocalSocket) {
+        thread(name = "wifimon-leave", isDaemon = true) {
+            try {
+                leaving.soTimeout = 1_000
+                drainUntilClosed(leaving.inputStream, LEAVE_WAIT_MS)
+            } catch (e: IOException) {
+                Log.w(TAG, "Leaving monitor mode: ${e.message}")
+            } finally {
+                close(leaving)
+            }
+        }
     }
 
     private suspend fun runLoop() {
@@ -196,9 +252,9 @@ class WifiMonitorModeScanner(
             local.soTimeout = READ_TIMEOUT_MS
             val protocol = MonitorDaemonProtocol(local.inputStream, local.outputStream)
             val info = protocol.hello()
+            started = protocol
             val reader = protocol.start(request)
             local.soTimeout = STREAM_READ_TIMEOUT_MS
-            streaming = protocol
             val streamStartNanos = System.nanoTime()
             lastFrameNanos = streamStartNanos
             var sustained = false
@@ -236,7 +292,7 @@ class WifiMonitorModeScanner(
             if (MonitorReconnectTracker.isSilenceTimeout(silentMs)) return MonitorSessionEnd.Silent(frames)
             return MonitorSessionEnd.Ended(frames, e.message ?: e.javaClass.simpleName)
         } finally {
-            streaming = null
+            started = null
             closeSocket()
         }
     }
@@ -244,6 +300,10 @@ class WifiMonitorModeScanner(
     private fun closeSocket() {
         val s = socket ?: return
         socket = null
+        close(s)
+    }
+
+    private fun close(s: LocalSocket) {
         // Shut the streams down first: close() alone does not wake a blocked read
         try { s.shutdownInput() } catch (_: IOException) {}
         try { s.shutdownOutput() } catch (_: IOException) {}

@@ -3,10 +3,10 @@ package com.flockyou.service
 import android.annotation.SuppressLint
 import android.os.Build
 import android.telephony.CellInfo
-import android.telephony.TelephonyManager
 import android.util.Log
 import androidx.annotation.RequiresApi
 import com.flockyou.service.CellularMonitor.Companion.TAG
+import com.flockyou.service.telephony.NullSafeCellInfoCallback
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -58,11 +58,11 @@ private fun CellularMonitor.requestCellInfoOnce() {
             (track.telephony ?: telephonyManager).requestCellInfoUpdate(
                 // The same thread the telephony callback runs on; the analysis is not re-entrant
                 { command -> runOnCallbackThread(command) },
-                object : TelephonyManager.CellInfoCallback() {
-                    override fun onCellInfo(cellInfo: MutableList<CellInfo>) {
+                object : NullSafeCellInfoCallback() {
+                    override fun onCells(cells: List<CellInfo>) {
                         // The SIM may have been removed while the request was out
                         if (track === primarySim || secondarySims[track.subscriptionId] === track) {
-                            processCellInfoChange(cellInfo, track)
+                            processCellInfoChange(cells, track)
                         }
                     }
                 }

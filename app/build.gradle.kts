@@ -39,6 +39,7 @@ val oemFeatureShannonDiagEnabled = getOemFeatureFlag("OEM_FEATURE_SHANNON_DIAG_E
 val oemFeatureWifiMonitorEnabled = getOemFeatureFlag("OEM_FEATURE_WIFI_MONITOR_ENABLED")
 val oemFeatureEsp32SnifferEnabled = getOemFeatureFlag("OEM_FEATURE_ESP32_SNIFFER_ENABLED")
 val oemFeatureAdsbEnabled = getOemFeatureFlag("OEM_FEATURE_ADSB_ENABLED")
+val oemFeatureSelfUpdateEnabled = getOemFeatureFlag("OEM_FEATURE_SELF_UPDATE_ENABLED")
 // Pre-unlock capture skeleton: default OFF. Do not enable before FlockYouApplication is safe
 // to create before first unlock (see app/src/oem/.../directboot/DirectBootReceiver.kt).
 val oemFeatureDirectBootScanEnabled = getOemFeatureFlag("OEM_FEATURE_DIRECT_BOOT_SCAN_ENABLED", false)
@@ -159,6 +160,9 @@ android {
         // Pre-unlock (direct boot) capture exists only in the oem flavor; off everywhere else.
         buildConfigField("boolean", "FEATURE_DIRECT_BOOT_SCAN_ENABLED", "false")
 
+        // Self-update exists only in the oem flavor (its manifest has the permissions and receiver).
+        buildConfigField("boolean", "FEATURE_SELF_UPDATE_ENABLED", "false")
+
         // Manifest placeholders for android:enabled on feature-specific components
         // (nuke receivers, Flipper alert receiver, Car App service). The oem flavor
         // overrides these from the OEM_FEATURE_* properties.
@@ -211,6 +215,9 @@ android {
         // Data Source URLs
         buildConfigField("String", "URL_OUI_DATABASE",
             "\"${project.findProperty("URL_OUI_DATABASE") ?: "https://standards-oui.ieee.org/oui/oui.csv"}\"")
+        // App update feed, written by `./chaos app publish` in the ChaOS repository (oem flavor)
+        buildConfigField("String", "URL_APP_UPDATES",
+            "\"${project.findProperty("URL_APP_UPDATES") ?: "https://os.chaos.com.co/apps/"}\"")
     }
 
     // Product flavors for different installation modes
@@ -306,6 +313,7 @@ android {
             buildConfigField("boolean", "FEATURE_WIFI_MONITOR_ENABLED", "$oemFeatureWifiMonitorEnabled")
             buildConfigField("boolean", "FEATURE_ESP32_SNIFFER_ENABLED", "$oemFeatureEsp32SnifferEnabled")
             buildConfigField("boolean", "FEATURE_ADSB_ENABLED", "$oemFeatureAdsbEnabled")
+            buildConfigField("boolean", "FEATURE_SELF_UPDATE_ENABLED", "$oemFeatureSelfUpdateEnabled")
             buildConfigField("boolean", "FEATURE_DIRECT_BOOT_SCAN_ENABLED", "$oemFeatureDirectBootScanEnabled")
 
             // OEM app label suffix
@@ -319,6 +327,7 @@ android {
             // Used only by app/src/oem/AndroidManifest.xml
             manifestPlaceholders["featureDirectBootScanEnabled"] = "$oemFeatureDirectBootScanEnabled"
             manifestPlaceholders["featureWifiMonitorEnabled"] = "$oemFeatureWifiMonitorEnabled"
+            manifestPlaceholders["featureSelfUpdateEnabled"] = "$oemFeatureSelfUpdateEnabled"
             manifestPlaceholders["oemPersistentProcess"] = "$oemPersistentProcess"
 
             // Optional: restrict bundled native ABIs for OEM images, e.g.

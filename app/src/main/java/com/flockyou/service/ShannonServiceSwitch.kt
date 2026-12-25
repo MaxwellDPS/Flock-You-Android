@@ -33,7 +33,10 @@ internal fun ScanningService.applyShannonUserSwitch(enabled: Boolean) {
     ScanningServiceState.shannonUserEnabled = enabled
     if (!OemFeatureFlags.SHANNON_DIAG_ENABLED || previous == enabled) return
     // Not scanning: startScanning() reads the recorded switch when it starts the monitor
-    if (!ScanningServiceState.isScanning.value) return
+    if (!ScanningServiceState.isScanning.value) {
+        if (!enabled) shannonDiagMonitor?.releaseModemLogDaemon()
+        return
+    }
     Log.i(TAG, "Modem diagnostics (Shannon) switched ${if (enabled) "on" else "off"} in settings")
     if (enabled) startShannonDiagMonitoring() else stopShannonDiagMonitoring()
 }

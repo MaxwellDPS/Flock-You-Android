@@ -259,7 +259,9 @@ object ScanningServiceState {
     /**
      * Forget the live cellular snapshots that are not part of the tower history: the per-SIM
      * cell info report and the Shannon SDM anomalies / counters. Used by every purge path
-     * (quick wipe, screen-lock purge, nuke). They refill from the monitors on the next change.
+     * (quick wipe, screen-lock purge, nuke).
+     * The report refills from the monitor on the next change. The Shannon monitor holds its own
+     * copy, which ScanningService.clearCellularSnapshots clears first.
      */
     fun clearCellularSnapshots() {
         cellInfoReport.value = null

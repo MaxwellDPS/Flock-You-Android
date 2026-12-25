@@ -4,6 +4,7 @@ import com.flockyou.ai.FalsePositiveAnalyzer
 import com.flockyou.data.AlertDecision
 import com.flockyou.data.model.Detection
 import com.flockyou.data.model.DetectionMethod
+import com.flockyou.data.model.DeviceType
 import com.flockyou.data.model.ThreatLevel
 import com.flockyou.data.repository.OwnDeviceMatcher
 import com.flockyou.detection.ImpactFactors
@@ -45,6 +46,12 @@ import com.flockyou.detection.ImpactFactors
  *  - LOW and INFO levels: the app itself rates these as weak; they are listed and posted,
  *    not pushed. (High-impact types and behavioural findings are excluded above, so a LOW
  *    tracker, forensics or cellular finding still alerts as before.)
+ *  - ordinary radio traffic heard by a Flipper ("RF Anomaly" rows at LOW or INFO,
+ *    [isRoutineRadioSignal]): remotes, weather sensors, meters, undecoded carriers, infrared.
+ *    They counted as behavioural because the RF protocol has no device identity, so with LOW
+ *    alerts switched on every neighbour's key fob rang like a tracker. Still loud: the same type
+ *    at MEDIUM or above (a repeated rolling code, a transmitter met at several places), and
+ *    every jamming finding, which has a type of its own.
  *
  * The FP score used is the quick rule-based check made just before the alert; the background
  * worker's later (LLM) score does not exist yet at that moment. Without any FP score only the
@@ -60,6 +67,7 @@ object AlertPrecisionPolicy {
     fun assess(detection: Detection, fpScore: Float?): Verdict {
         val level = detection.threatLevel
         if (level == ThreatLevel.CRITICAL) return Verdict(false, "critical")
+        if (isRoutineRadioSignal(detection)) return Verdict(true, "routine radio signal ${level.name}")
         if (OwnDeviceMatcher.isBehavioural(detection)) return Verdict(false, "behavioural detection")
         val impact = ImpactFactors.get(detection.deviceType)
         if (impact >= HIGH_IMPACT_MIN) return Verdict(false, "high-impact device type")
@@ -84,6 +92,9 @@ object AlertPrecisionPolicy {
         }
         return Verdict(false, "default")
     }
+
+    private fun isRoutineRadioSignal(detection: Detection): Boolean =
+        detection.deviceType == DeviceType.RF_ANOMALY && detection.threatLevel.severity <= ThreatLevel.LOW.severity
 
     /** One SSID or OUI match seen once: no behaviour, no repetition behind it. */
     fun isLoneIdentityMatch(detection: Detection): Boolean =

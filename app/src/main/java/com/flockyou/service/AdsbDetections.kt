@@ -108,7 +108,13 @@ internal fun ScanningService.aircraftToggles(): SurveillanceAircraftRules.Toggle
  */
 internal suspend fun ScanningService.evaluateSurveillanceAircraft(snapshot: AdsbLiveSnapshot): AdsbLiveSnapshot {
     val location = currentLocation
-    val phone = location?.let { PhoneFix(it.latitude, it.longitude, it.time, it.altitude.takeIf { _ -> it.hasAltitude() }) }
+    val phone = location?.let {
+        PhoneFix(
+            it.latitude, it.longitude,
+            PhoneFix.wallTimeOfFix(snapshot.atWallMs, android.os.SystemClock.elapsedRealtimeNanos(), it.elapsedRealtimeNanos),
+            it.altitude.takeIf { _ -> it.hasAltitude() }
+        )
+    }
     val storeLocation = currentPrivacySettings.storeLocationWithDetections
     val leRegistry = AircraftDetectionState.leRegistry(applicationContext)
     val emissions = try {
