@@ -509,11 +509,11 @@ internal fun networkAndCommercialProfiles(): Map<DeviceType, DeviceTypeProfile> 
 
         DeviceType.MOTOROLA_POLICE_TECH to DeviceTypeProfile(
             deviceType = DeviceType.MOTOROLA_POLICE_TECH,
-            description = "Motorola Solutions law enforcement technology detected. May include radios, body cameras, or command systems.",
-            category = "Law Enforcement Tech",
-            surveillanceType = "Police Technology",
-            typicalOperator = "Law enforcement",
-            legalFramework = "Standard law enforcement equipment",
+            description = "Motorola Solutions equipment detected. The company supplies businesses and buildings as well as police: it may be a radio, a camera or door access equipment.",
+            category = "Radio or Camera Equipment",
+            surveillanceType = "Depends on the product",
+            typicalOperator = "Businesses, building operators, police",
+            legalFramework = "Commercially available equipment",
             dataCollected = listOf(
                 "Varies by equipment type",
                 "Communications data",
@@ -521,7 +521,7 @@ internal fun networkAndCommercialProfiles(): Map<DeviceType, DeviceTypeProfile> 
             ),
             privacyImpact = PrivacyImpact.MEDIUM,
             recommendations = listOf(
-                Recommendation(1, "Law enforcement technology in area", RecommendationUrgency.INFORMATIONAL)
+                Recommendation(1, "Motorola Solutions equipment in range; the maker alone does not say who uses it", RecommendationUrgency.INFORMATIONAL)
             ),
             aiPromptTemplate = null,
             threatScoreBase = 35,
