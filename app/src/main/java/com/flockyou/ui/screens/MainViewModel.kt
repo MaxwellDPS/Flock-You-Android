@@ -36,14 +36,6 @@ import kotlinx.coroutines.Job
 import javax.inject.Inject
 
 /**
- * View mode for detection list display
- */
-enum class DetectionViewMode(val label: String) {
-    TIMELINE("Timeline"),
-    INCIDENTS("By linked pattern")
-}
-
-/**
  * Sort order options for detection history list
  */
 enum class SortOrder(val label: String) {
@@ -168,7 +160,6 @@ data class MainUiState(
     // Related detection counts (detectionId -> count of related)
     val relatedDetectionCounts: Map<String, Int> = emptyMap(),
     // View mode
-    val viewMode: DetectionViewMode = DetectionViewMode.TIMELINE,
     // UI settings
     val advancedMode: Boolean = false,
     // AI Analysis
@@ -873,12 +864,6 @@ class MainViewModel @Inject constructor(
     fun getVisibleCorrelatedThreats(): List<com.flockyou.ai.correlation.CorrelatedThreat> {
         val state = _uiState.value
         return state.correlatedThreats.filter { it.id !in state.dismissedCorrelationIds }.distinctBy { it.id }
-    }
-
-    // --- View mode ---
-
-    fun setViewMode(mode: DetectionViewMode) {
-        _uiState.update { it.copy(viewMode = mode) }
     }
 
     // --- Related detection count computation ---

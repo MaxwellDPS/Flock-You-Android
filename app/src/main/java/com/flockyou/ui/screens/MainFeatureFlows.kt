@@ -274,19 +274,12 @@ internal class MainFeatureFlows(
                 entries = entriesOf(rows, keys[index])
             )
         }
-        // Cards made only of quieted trackers are hidden while the "Show" row is on screen
+        // Patterns made only of quieted trackers are left out while the "Show" row is on screen
         val visibleCorrelations = effective.correlationsWithoutQuietedCards(
             inputs.correlatedThreats
                 .filter { it.id !in inputs.dismissedCorrelationIds }
-                // ids key LazyColumn items and must be unique
                 .distinctBy { it.id }
         )
-        val correlatedIds = visibleCorrelations.flatMapTo(HashSet()) { threat -> threat.detections.map { it.id } }
-        val uncorrelated = items.filter { it.id !in correlatedIds }
-        val quietedMemberIds = effective.quietedMemberIds(visibleCorrelations)
-        // The stored rows of the members: a pattern carries the rows as they were when it was found
-        val memberRows = if (correlatedIds.isEmpty()) emptyMap()
-            else inputs.detections.filter { it.id in correlatedIds }.associateBy { it.id }
         return DetectionListUiState(
             isLoading = inputs.isLoading,
             hasAnyDetections = inputs.detections.isNotEmpty(),
@@ -295,18 +288,13 @@ internal class MainFeatureFlows(
             reorderPending = arranged.reorderPending,
             falsePositiveCount = countFalsePositives(inputs.detections, filters.fpFilterThreshold),
             baselineCount = countBaseline(inputs.detections, inputs.placeTags),
-            visibleCorrelations = visibleCorrelations,
-            linkedPatterns = visibleCorrelations.sortedWith(linkedPatternOrder)
-                .map { threat -> linkedPatternModel(threat, clock, quietedMemberIds) { memberRows[it] } },
-            uncorrelatedItems = uncorrelated,
-            uncorrelatedRows = uncorrelated.map { rowOf(it) },
-            uncorrelatedEntries = entriesOf(uncorrelated, "uncorrelated"),
+            linkedPatternCount = visibleCorrelations.size,
+            prominentPatternCount = visibleCorrelations.count { isProminentPattern(it) },
             ownDeviceIds = ownIds,
             placeTags = inputs.placeTags,
             relatedDetectionCounts = inputs.relatedDetectionCounts,
             quietedTrackerCount = effective.quietedTrackerCount(),
             showQuietedTrackers = effective.showQuietedTrackers,
-            quietedMemberIds = quietedMemberIds,
             deviceTypeOptions = deviceTypeFilterOptions(inputs.detections, filters.filterDeviceTypes)
         )
     }
@@ -459,9 +447,7 @@ internal fun DetectionListUiState.withAnalysisActivity(
         val rows = group.rows.overlay()
         if (rows === group.rows) group else group.copy(rows = rows).also { changed = true }
     }
-    val newUncorrelated = uncorrelatedRows.overlay()
-    if (newUncorrelated !== uncorrelatedRows) changed = true
-    return if (!changed) this else copy(groups = newGroups, uncorrelatedRows = newUncorrelated)
+    return if (!changed) this else copy(groups = newGroups)
 }
 
 /** Snackbar text after a pull-to-refresh, from the change in the total detection count. */
@@ -521,7 +507,6 @@ internal fun MainUiState.toDetectionFilterUiState() = DetectionFilterUiState(
     filterMinThreatLevel = filterMinThreatLevel,
     sortOrder = sortOrder,
     searchQuery = searchQuery,
-    viewMode = viewMode,
     activeFilterCount = activeFilterCount(this)
 )
 

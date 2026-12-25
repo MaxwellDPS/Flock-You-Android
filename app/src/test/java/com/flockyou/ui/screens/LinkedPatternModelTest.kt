@@ -12,7 +12,6 @@ import com.flockyou.data.model.ThreatLevel
 import com.flockyou.service.SightingPoint
 import com.flockyou.service.SightingSeriesReply
 import com.flockyou.ui.components.FP_CATEGORY_USER_MARKED_FP
-import com.flockyou.ui.components.rolledUpLabel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -106,25 +105,6 @@ class LinkedPatternModelTest {
         val model = linkedPatternModel(threat, now, hiddenIds = setOf("a"))
         assertEquals("2 detections", model.countLabel)
         assertEquals(DeviceType.TILE_TRACKER.displayName, model.kindsLine)
-    }
-
-    @Test
-    fun `summary rolls up only patterns that are not high, critical or following`() {
-        val threats = listOf(
-            t(CorrelationType.SPATIAL_CLUSTERING, d("a"), id = "m1"),
-            t(CorrelationType.TIMING_CORRELATION, d("a"), id = "m2"),
-            t(CorrelationType.FOLLOWING_PATTERN, d("a"), id = "follow"),
-            t(CorrelationType.TRACKER_NETWORK, d("a"), id = "high", level = ThreatLevel.HIGH),
-            t(CorrelationType.IMSI_CATCHER_COMBO, d("a"), id = "crit", level = ThreatLevel.CRITICAL)
-        )
-        val models = threats.sortedWith(linkedPatternOrder).map { linkedPatternModel(it, now) }
-        val summary = linkedPatternsSummary(models)
-        assertEquals(listOf("crit", "high", "follow"), summary.rows.map { it.id })
-        assertEquals(2, summary.rolledUp)
-        // A single other pattern is shown itself
-        assertEquals(0, linkedPatternsSummary(models.dropLast(1)).rolledUp)
-        assertEquals(4, linkedPatternsSummary(models.dropLast(1)).rows.size)
-        assertEquals("2 more, rated medium or lower", rolledUpLabel(2, true))
     }
 
     @Test

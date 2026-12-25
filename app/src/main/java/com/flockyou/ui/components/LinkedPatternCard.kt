@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -24,10 +23,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -39,7 +36,6 @@ import com.flockyou.ai.correlation.CorrelationType
 import com.flockyou.data.model.ThreatLevel
 import com.flockyou.ui.screens.LinkStrength
 import com.flockyou.ui.screens.LinkedPatternModel
-import com.flockyou.ui.screens.linkedPatternsSummary
 import com.flockyou.ui.theme.FlockTheme
 import com.flockyou.ui.theme.FlockYouTheme
 
@@ -168,86 +164,6 @@ fun LinkedPatternCard(
     }
 }
 
-/** "LINKED PATTERNS · 3" with "See all". */
-@Composable
-fun LinkedPatternsHeader(count: Int, onOpenAll: () -> Unit, modifier: Modifier = Modifier) {
-    Row(modifier = modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(
-            text = "LINKED PATTERNS \u00b7 $count",
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier
-                .weight(1f)
-                .headingSemantics()
-                .semantics { contentDescription = "Linked patterns, $count" }
-        )
-        TextButton(
-            onClick = onOpenAll,
-            modifier = Modifier.semantics { contentDescription = "See all linked patterns" }
-        ) { Text("See all") }
-    }
-}
-
-/**
- * The block above the Detections list. HIGH, CRITICAL and following patterns are listed one by one;
- * several others share one line that opens the full list.
- */
-@Composable
-fun LinkedPatternsSummary(
-    patterns: List<LinkedPatternModel>,
-    onOpen: (String) -> Unit,
-    onDismiss: (String) -> Unit,
-    onOpenAll: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    if (patterns.isEmpty()) return
-    val summary = remember(patterns) { linkedPatternsSummary(patterns) }
-    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.sm)) {
-        LinkedPatternsHeader(count = patterns.size, onOpenAll = onOpenAll)
-        summary.rows.forEach { model ->
-            LinkedPatternCard(
-                model = model,
-                onOpen = { onOpen(model.id) },
-                onDismiss = { onDismiss(model.id) }
-            )
-        }
-        if (summary.rolledUp > 0) RolledUpRow(count = summary.rolledUp, afterOthers = summary.rows.isNotEmpty(), onClick = onOpenAll)
-    }
-}
-
-@Composable
-private fun RolledUpRow(count: Int, afterOthers: Boolean, onClick: () -> Unit) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = FlockTheme.shapes.md,
-        color = MaterialTheme.colorScheme.surface
-    ) {
-        Row(
-            modifier = Modifier
-                .clip(FlockTheme.shapes.md)
-                .accessibleClickable(onClickLabel = "see all linked patterns", onClick = onClick)
-                .heightIn(min = FlockTheme.sizes.touchTarget)
-                .padding(horizontal = FlockTheme.spacing.md, vertical = FlockTheme.spacing.sm),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = rolledUpLabel(count, afterOthers),
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.weight(1f)
-            )
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-    }
-}
-
-/** "3 more, rated medium or lower"; "more" only below other cards. Pure. */
-internal fun rolledUpLabel(count: Int, afterOthers: Boolean): String =
-    if (afterOthers) "$count more, rated medium or lower" else "$count patterns, rated medium or lower"
-
 // ==================== PREVIEWS ====================
 
 internal val previewPatterns: List<LinkedPatternModel> = listOf(
@@ -270,32 +186,28 @@ internal val previewPatterns: List<LinkedPatternModel> = listOf(
 )
 
 @Composable
-private fun PatternSummaryPreviewContent() {
+private fun PatternCardsPreviewContent() {
     Surface(color = MaterialTheme.colorScheme.background) {
         Column(modifier = Modifier.padding(FlockTheme.spacing.lg), verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.lg)) {
-            LinkedPatternsSummary(previewPatterns, onOpen = {}, onDismiss = {}, onOpenAll = {})
-            LinkedPatternsSummary(
-                previewPatterns.take(1) + previewPatterns[2] + previewPatterns[2].copy(id = "d"),
-                onOpen = {}, onDismiss = {}, onOpenAll = {}
-            )
+            previewPatterns.forEach { LinkedPatternCard(it, onOpen = {}, onDismiss = {}) }
         }
     }
 }
 
-@Preview(name = "Linked patterns summary - dark", widthDp = 390)
+@Preview(name = "Linked pattern cards - dark", widthDp = 390)
 @Composable
-private fun PatternSummaryDarkPreview() {
-    FlockYouTheme { PatternSummaryPreviewContent() }
+private fun PatternCardsDarkPreview() {
+    FlockYouTheme { PatternCardsPreviewContent() }
 }
 
-@Preview(name = "Linked patterns summary - light", widthDp = 390)
+@Preview(name = "Linked pattern cards - light", widthDp = 390)
 @Composable
-private fun PatternSummaryLightPreview() {
-    FlockYouTheme(darkTheme = false) { PatternSummaryPreviewContent() }
+private fun PatternCardsLightPreview() {
+    FlockYouTheme(darkTheme = false) { PatternCardsPreviewContent() }
 }
 
-@Preview(name = "Linked patterns summary - 320dp, font scale 2", widthDp = 320, fontScale = 2f)
+@Preview(name = "Linked pattern cards - 320dp, font scale 2", widthDp = 320, fontScale = 2f)
 @Composable
-private fun PatternSummaryLargeFontPreview() {
-    FlockYouTheme { PatternSummaryPreviewContent() }
+private fun PatternCardsLargeFontPreview() {
+    FlockYouTheme { PatternCardsPreviewContent() }
 }

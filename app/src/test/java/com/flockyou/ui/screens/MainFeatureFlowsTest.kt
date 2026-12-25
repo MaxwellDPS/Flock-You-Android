@@ -1,6 +1,8 @@
 package com.flockyou.ui.screens
 
 import app.cash.turbine.test
+import com.flockyou.ai.correlation.CorrelatedThreat
+import com.flockyou.ai.correlation.CorrelationType
 import com.flockyou.data.model.Detection
 import com.flockyou.data.model.DetectionMethod
 import com.flockyou.data.model.DetectionProtocol
@@ -204,6 +206,67 @@ class MainFeatureFlowsTest {
         assertTrue(seen.last().showQuietedTrackers)
     }
 
+    private fun pattern(id: String, type: CorrelationType, level: ThreatLevel, vararg members: Detection) =
+        CorrelatedThreat(
+            id = id,
+            detections = members.toList(),
+            correlationType = type,
+            correlationScore = 0.6f,
+            timeWindow = 60_000L,
+            spatialProximity = null,
+            analysis = "test",
+            combinedThreatLevel = level,
+            recommendations = emptyList()
+        )
+
+    @Test
+    fun `linked pattern counts match the page and leave out dismissed and quieted patterns`() = runTest {
+        val tags = listOf(detection("a", now - 1_000), detection("b", now - 2_000))
+        val camera = detection("cam", now - 3_000).copy(deviceType = DeviceType.FLOCK_SAFETY_CAMERA)
+        val state = MutableStateFlow(
+            MainUiState(
+                isLoading = false,
+                detections = tags + camera,
+                correlatedThreats = listOf(
+                    pattern("follow", CorrelationType.FOLLOWING_PATTERN, ThreatLevel.MEDIUM, camera),
+                    pattern("high", CorrelationType.COORDINATED_SURVEILLANCE, ThreatLevel.HIGH, camera, tags[0]),
+                    pattern("area", CorrelationType.SPATIAL_CLUSTERING, ThreatLevel.MEDIUM, camera, tags[1]),
+                    pattern("tags", CorrelationType.TRACKER_NETWORK, ThreatLevel.MEDIUM, *tags.toTypedArray())
+                )
+            )
+        )
+        val flows = flows(state)
+        val seen = mutableListOf<DetectionListUiState>()
+        backgroundScope.launch { flows.detectionList.collect { seen += it } }
+        fun check(count: Int, prominent: Int) {
+            runCurrent()
+            assertEquals(count, seen.last().linkedPatternCount)
+            assertEquals(prominent, seen.last().prominentPatternCount)
+            val page = state.value.toLinkedPatternsUiState(now)
+            assertEquals(page.first.size + page.other.size, seen.last().linkedPatternCount)
+            assertEquals(page.first.size, seen.last().prominentPatternCount)
+        }
+        check(count = 4, prominent = 2)
+
+        // Members stay in the day groups
+        assertEquals(setOf("a", "b", "cam"), seen.last().groups.flatMap { it.items }.map { it.id }.toSet())
+
+        state.value = state.value.copy(dismissedCorrelationIds = setOf("high"))
+        check(count = 3, prominent = 1)
+
+        state.value = state.value.copy(quietedTrackerTypes = setOf(DeviceType.AIRTAG))
+        check(count = 2, prominent = 1)
+        state.value = state.value.copy(showQuietedTrackers = true)
+        check(count = 3, prominent = 1)
+    }
+
+    @Test
+    fun `the linked patterns button says how many to look at first`() {
+        assertEquals("Linked patterns", linkedPatternsActionLabel(0, 0))
+        assertEquals("Linked patterns, 2", linkedPatternsActionLabel(2, 0))
+        assertEquals("Linked patterns, 3, 1 to look at first", linkedPatternsActionLabel(3, 1))
+    }
+
     @Test
     fun `list state carries groups, own devices, counts and reorder requests`() = runTest {
         val mine = detection("mine", now - 1_000)
@@ -221,10 +284,8 @@ class MainFeatureFlowsTest {
         assertEquals(setOf("mine"), list.ownDeviceIds)
         assertEquals(listOf("Just Now", "Last Hour"), list.groups.map { it.label })
         assertEquals(list.groups.size, list.groups.map { it.key }.toSet().size)
-        assertEquals(list.items, list.uncorrelatedItems)
         // Row models are aligned 1:1 with the detections they draw
         list.groups.forEach { g -> assertEquals(g.items.map { it.id }, g.rows.map { it.id }) }
-        assertEquals(list.uncorrelatedItems.map { it.id }, list.uncorrelatedRows.map { it.id })
 
         // A first-seen time rewritten into another group: held in place, pill offered, reorder applies it
         state.value = state.value.copy(detections = listOf(old, fp, mine.copy(timestamp = now - 2 * 86_400_000L)))
@@ -249,7 +310,6 @@ class MainFeatureFlowsTest {
         assertEquals(3, (entries().single() as DetectionListEntry.Stack).model.count)
         // Nothing is dropped from the list itself
         assertEquals(3, seen.last().groups.single().rows.size)
-        assertEquals(seen.last().uncorrelatedItems.size, seen.last().uncorrelatedRows.size)
 
         // One more of the kind: counted. One of them raised: a row of its own.
         state.value = state.value.copy(detections = crowd + detection("t4", now))
@@ -294,7 +354,6 @@ class MainFeatureFlowsTest {
         state.value = state.value.copy(filterNeedsReview = true)
         runCurrent()
         assertEquals(listOf("crit", "med"), seen.last().items.map { it.id })
-        assertEquals(listOf("crit", "med"), seen.last().uncorrelatedRows.map { it.id })
     }
 
     @Test

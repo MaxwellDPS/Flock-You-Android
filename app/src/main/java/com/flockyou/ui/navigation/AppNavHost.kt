@@ -325,7 +325,6 @@ private fun AppNavGraph(
                 DetectionsScreen(
                     viewModel = navController.mainViewModel(it),
                     onOpenDetection = onOpenDetection,
-                    onOpenPattern = { id -> navController.openPattern(id) },
                     onNavigate = onNavigate
                 )
             }
