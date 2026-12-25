@@ -60,8 +60,15 @@ class OemTelephonyMonitor(
 ) {
     private val context = context.applicationContext
     private val settingsRepository = OemCellularSettingsRepository(this.context)
-    private val corroboration = CorroborationTracker()
-    private val registrationState = RegistrationStateTracker()
+
+    /**
+     * Clock of every window below. Not the wall clock: network time (NITZ) can set that back,
+     * and "had service moments ago" was then false for a phone that had just lost it, which
+     * lowers an IMSI disclosure or a reject to "expected without service".
+     */
+    private val elapsedClock: () -> Long = { android.os.SystemClock.elapsedRealtime() }
+    private val corroboration = CorroborationTracker(clock = elapsedClock)
+    private val registrationState = RegistrationStateTracker(clock = elapsedClock)
 
     private val _anomalies = MutableSharedFlow<CellularAnomaly>(
         extraBufferCapacity = 32, onBufferOverflow = BufferOverflow.DROP_OLDEST
@@ -81,14 +88,14 @@ class OemTelephonyMonitor(
     private var alertMonitor: EmergencyAlertMonitor? = null
 
     // Cooldowns: one report per distinct event per window; repeat counters see every event.
-    private val rejectLimiter = KeyedRateLimiter(10 * 60_000L)
-    private val rejectRepeats = RecentEventCounter(15 * 60_000L)
-    private val barringLimiter = KeyedRateLimiter(30 * 60_000L)
-    private val channelLimiter = KeyedRateLimiter(30 * 60_000L)
-    private val cipherLimiter = KeyedRateLimiter(5 * 60_000L)
+    private val rejectLimiter = KeyedRateLimiter(10 * 60_000L, clock = elapsedClock)
+    private val rejectRepeats = RecentEventCounter(15 * 60_000L, elapsedClock)
+    private val barringLimiter = KeyedRateLimiter(30 * 60_000L, clock = elapsedClock)
+    private val channelLimiter = KeyedRateLimiter(30 * 60_000L, clock = elapsedClock)
+    private val cipherLimiter = KeyedRateLimiter(5 * 60_000L, clock = elapsedClock)
     private val nullCipherSettle = ModemSecurityEvents.NullCipherSettle()
-    private val disclosureLimiter = KeyedRateLimiter(2 * 60_000L)
-    private val disclosureRepeats = RecentEventCounter(10 * 60_000L)
+    private val disclosureLimiter = KeyedRateLimiter(2 * 60_000L, clock = elapsedClock)
+    private val disclosureRepeats = RecentEventCounter(10 * 60_000L, elapsedClock)
 
     /** Set when the serving LTE carrier is unusually narrow; attached to other findings as context. */
     @Volatile private var narrowbandNote: String? = null

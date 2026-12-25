@@ -151,7 +151,8 @@ class RecentEventCounter(
         val deque = events.computeIfAbsent(key) { ArrayDeque() }
         synchronized(deque) {
             deque.addLast(now)
-            while (deque.isNotEmpty() && now - deque.first() > windowMs) deque.removeFirst()
+            // An entry from later than now was made before the clock was set back: its age is not known
+            deque.removeAll { now - it !in 0..windowMs }
             return deque.size
         }
     }

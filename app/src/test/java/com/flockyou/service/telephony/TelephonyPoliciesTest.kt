@@ -159,4 +159,16 @@ class TelephonyPoliciesTest {
         now = 151
         assertEquals("first two have aged out", 1, counter.record("x"))
     }
+
+    @Test
+    fun `counter drops events from before the clock was set back`() {
+        var now = 1_000_000L
+        val counter = RecentEventCounter(windowMs = 100, clock = { now })
+        counter.record("x")
+        counter.record("x")
+        now = 400_000L
+        assertEquals(1, counter.record("x"))
+        now = 400_050L
+        assertEquals(2, counter.record("x"))
+    }
 }
