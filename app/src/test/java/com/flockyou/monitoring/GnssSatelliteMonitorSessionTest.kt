@@ -402,6 +402,17 @@ class GnssSatelliteMonitorSessionTest {
     }
 
     @Test
+    fun `driving under cover is a timeline event, and jamming once the gain falls`() {
+        feedOutdoor(agcDb = { if (it % 2 == 0) 10.0 else 10.6 }, speedMps = 12f)
+        feedTotalLoss(20, agcDb = 12.0)
+        assertTrue(monitor.anomalies.value.isEmpty())
+        assertTrue(monitor.events.value.any { it.title == "GNSS Signals Lost" })
+
+        feedTotalLoss(10, agcDb = 2.0)
+        assertEquals(listOf(ThreatLevel.CRITICAL), reports(GnssAnomalyType.JAMMING_DETECTED).map { it.severity })
+    }
+
+    @Test
     fun `loss with receiver gain falling is CRITICAL jamming`() {
         feedOutdoor(agcDb = { 10.0 })
         feedTotalLoss(10, agcDb = 2.0)

@@ -62,6 +62,17 @@ import kotlin.math.sqrt
  * The drift is derived from the Doppler side, so an offset between a generator's code and
  * carrier is not absorbed by it. Without a stated drift only the first convention is tried.
  *
+ * An offset that every satellite shares is left out of the verdict, whatever the stated drift.
+ * Detection-lowering, approved by the owner on 2026-12-25; justification: in a week of
+ * driving 11 of the 12 recorded medians were between -312 and -526 m/s, on every assessed
+ * satellite and always with the same sign. That is 1.0 to 1.8 ppm of the speed of light, an
+ * ordinary phone oscillator's offset, so the check was measuring the phone. It put two false
+ * spoofing reports (HIGH, CRITICAL) over the threshold. A mismatch now also needs at least
+ * [CODE_RATE_MIN_MISMATCHED] satellites, and a third of them, that differ from the median of
+ * all. Masked: a generator whose code and carrier are apart by one amount on every satellite.
+ * Still found: code and carrier apart by a different amount per satellite, as when the code
+ * rate does not follow each satellite's Doppler or real signals are mixed with counterfeit.
+ *
  * A window is dropped when the hardware clock discontinuity count changes, when two epochs
  * are more than [MAX_EPOCH_GAP_S] apart, when the transmit time runs backwards (week or day
  * rollover) and when the two sides differ by more than [AMBIGUITY_GUARD_M] (a code-phase
@@ -174,6 +185,7 @@ class GnssRawConsistency {
         val verdict: CodeRate,
         /** Signals with a fresh residual. */
         val assessed: Int,
+        /** Signals whose residual differs from the one common to all by more than the tolerance. */
         val mismatched: Int,
         /** Median residual of the assessed signals under [convention], m/s. */
         val medianResidualMps: Double,
@@ -187,7 +199,6 @@ class GnssRawConsistency {
         /**
          * Median distance of the residuals from their own median, m/s. Near zero with a large
          * median: every satellite is off alike, which the receiver's own clock also does.
-         * Shown only, not part of the verdict.
          */
         val spreadMps: Double = 0.0
     )
@@ -377,13 +388,16 @@ class GnssRawConsistency {
         }
         val convention = conventions.minByOrNull { c -> fresh.count { abs(adjusted(it, c)) > it.toleranceMps } }
             ?: RateConvention.UNCORRECTED
-        val mismatched = fresh.count { abs(adjusted(it, convention)) > it.toleranceMps }
+        val medianResidual = median(fresh.map { adjusted(it, convention) })
+        val off = fresh.count { abs(adjusted(it, convention)) > it.toleranceMps }
+        // Not counted: an offset common to every satellite (the receiver's clock, see the class comment)
+        val mismatched = fresh.count { abs(adjusted(it, convention) - medianResidual) > it.toleranceMps }
         val codeVerdict = when {
             fresh.size < CODE_RATE_MIN_SATELLITES -> CodeRate.NOT_ASSESSABLE
-            mismatched >= CODE_RATE_MIN_MISMATCHED && mismatched * 2 >= fresh.size -> CodeRate.MISMATCH
+            off * 2 >= fresh.size && mismatched >= CODE_RATE_MIN_MISMATCHED && mismatched * 3 >= fresh.size ->
+                CodeRate.MISMATCH
             else -> CodeRate.CONSISTENT
         }
-        val medianResidual = median(fresh.map { adjusted(it, convention) })
         val codeRate = CodeRateResult(
             verdict = codeVerdict,
             assessed = fresh.size,

@@ -56,6 +56,13 @@ import com.flockyou.monitoring.GnssSatelliteMonitor.GnssAnomalyType
  *     [AGC_STRONG_DROP_DB] or more, a device that was not moving or whose motion is unknown.
  *     Still CRITICAL: a total loss with a gain fall. The row stays a jamming row and is
  *     stored and shown.
+ *  5. A loss or collapse with a responsive gain that did not fall, on a device that was moving,
+ *     is not reported at all (approved by the owner, 2026-12-25); it stays an event of the GNSS
+ *     timeline. Two measurements agree on going under cover: 33 of the 34 signal-loss rows of a
+ *     week of driving were this. The episode is still followed, and reported as jamming as soon
+ *     as the gain falls. Masked: a jammer on a receiver whose gain reading moves but is wrong.
+ *     Still reported: no gain reading, a gain that never moves, a device that was not moving or
+ *     whose motion is unknown.
  */
 object GnssSignalLossClassifier {
 
@@ -166,6 +173,7 @@ object GnssSignalLossClassifier {
         val agcCounter = !agcEvidence && e.agcDropDb != null && e.agcResponsive &&
             e.agcDropDb < AGC_COUNTER_MAX_DROP_DB
         val stationary = e.stationaryAtOnset == true && !agcCounter
+        val wentUnderCover = agcCounter && e.stationaryAtOnset == false
         val minutes = e.durationMs / 60_000.0
         val dropText = String.format(java.util.Locale.US, "%.0f", e.signalDropDb)
         val agcText = e.agcDropDb?.let { String.format(java.util.Locale.US, "%.1f", it) }
@@ -251,7 +259,9 @@ object GnssSignalLossClassifier {
             }
         }
 
-        val (type, confidence, description) = graded
+        val (gradedType, confidence, description) = graded
+        // Detection-lowering, justification: point 5 of the object comment
+        val type = if (wentUnderCover) null else gradedType
 
         val factors = buildList {
             when {

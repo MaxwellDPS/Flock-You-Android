@@ -231,6 +231,19 @@ class GnssDetectionLogicTest {
     }
 
     @Test
+    fun `gain that did not fall on a moving device is going under cover and not reported`() {
+        for (kind in Kind.values()) {
+            assertNull(kind.name, grade(kind, agcDropDb = 0.5, stationary = false).type)
+            // Any one of the two missing, and it is still reported
+            assertNotNull(kind.name, grade(kind, agcDropDb = 0.5, stationary = null).type)
+            assertNotNull(kind.name, grade(kind, agcDropDb = 0.5, stationary = true).type)
+            assertNotNull(kind.name, grade(kind, agcDropDb = 0.5, agcResponsive = false, stationary = false).type)
+            assertNotNull(kind.name, grade(kind, stationary = false).type)
+            assertEquals(GnssAnomalyType.JAMMING_DETECTED, grade(kind, agcDropDb = 8.0, stationary = false).type)
+        }
+    }
+
+    @Test
     fun `a gain reading that never moves is not counter-evidence`() {
         val stuck = grade(Kind.TOTAL_LOSS, durationMs = 600_000L, agcDropDb = 0.0, agcResponsive = false)
         // Not counter-evidence, not evidence either: a signal loss at MEDIUM, not LOW

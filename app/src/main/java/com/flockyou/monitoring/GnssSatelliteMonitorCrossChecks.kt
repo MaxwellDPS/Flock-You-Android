@@ -158,9 +158,9 @@ internal fun GnssSatelliteMonitor.evaluateCrossChecks(
         if (raw.codeRate.verdict == GnssRawConsistency.CodeRate.MISMATCH) {
             indicators.add(
                 fmt(
-                    "Code-measured range change disagrees with the carrier Doppler on %d of %d satellites " +
-                        "(median %.1f m/s)",
-                    raw.codeRate.mismatched, raw.codeRate.assessed, raw.codeRate.medianResidualMps
+                    "Code-measured range change disagrees with the carrier Doppler on %d of %d satellites, " +
+                        "differently from satellite to satellite (typically by %.1f m/s)",
+                    raw.codeRate.mismatched, raw.codeRate.assessed, raw.codeRate.spreadMps
                 )
             )
         }
@@ -229,8 +229,9 @@ internal fun GnssSatelliteMonitor.evaluateCrossChecks(
  * Severities follow the evidence. The position disagreement is HIGH when the two positions
  * agreed shortly before at this place and MEDIUM when it was there from the first comparison (a
  * relocated access point also does that). Every other cross-check has an everyday innocent
- * cause and is LOW alone; two raw-measurement findings together are MEDIUM. All of them add
- * to the spoofing score, where corroboration escalates them.
+ * cause and is not reported alone, only when another one agrees (LOW); two raw-measurement
+ * findings together are MEDIUM. All of them add to the spoofing score, where corroboration
+ * escalates them.
  */
 internal fun GnssSatelliteMonitor.reportCrossChecks(
     checks: CrossCheckSnapshot,
@@ -350,8 +351,16 @@ internal fun GnssSatelliteMonitor.reportCrossChecks(
         )
     }
 
+    // Detection-lowering change, justification: the two frequency bands or the two altitudes
+    // disagreeing is no longer stored without a second check that agrees (approved by the owner,
+    // 2026-12-25). All 13 such rows of a week of driving stood alone, and both have an everyday
+    // cause: the receiver switching L5 off to save power, and the wander of GNSS height between
+    // buildings. Both still add to the spoofing score. Masked: a transmitter imitating only L1
+    // that moves neither position, time nor altitude and does not flatten the sky.
+    val rawSuspicious = checks.dopplerCommonMode || checks.codeCarrierMismatch
     val dualBand = checks.dualBand
-    if (dualBand != null && dualBand.isSuspicious) {
+    val dualBandAgrees = checks.positionSustained || checks.altitudeMismatch || rawSuspicious
+    if (dualBand != null && dualBand.isSuspicious && dualBandAgrees) {
         val missing = dualBand.verdict == GnssDualBandCheck.Verdict.SECOND_BAND_MISSING
         val shiftDb = (dualBand.gapDb ?: 0.0) - (dualBand.baselineGapDb ?: 0.0)
         reportAnomaly(
@@ -389,7 +398,8 @@ internal fun GnssSatelliteMonitor.reportCrossChecks(
     }
 
     val altitude = checks.altitude
-    if (altitude != null && checks.altitudeMismatch) {
+    val altitudeAgrees = checks.positionSustained || checks.dualBand?.isSuspicious == true || rawSuspicious
+    if (altitude != null && checks.altitudeMismatch && altitudeAgrees) {
         reportAnomaly(
             type = GnssAnomalyType.ALTITUDE_MISMATCH,
             description = fmt(
