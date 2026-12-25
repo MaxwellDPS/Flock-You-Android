@@ -212,6 +212,16 @@ class CellularScoringTest {
         assertEquals(0, CellularScoring.countCellChanges(emptyList(), cutoff = 0L))
     }
 
+    @Test
+    fun `a snapshot without a cell ID is not a cell change`() {
+        val ids = listOf(1L, null, 1L, null, 1L, null, 1L)
+        val sameCell = ids.mapIndexed { i, id -> cell(cellId = id, timestamp = 1_000L * (i + 1)) }
+        assertEquals(0, CellularScoring.countCellChanges(sameCell, cutoff = 0L))
+        // A real change across such a gap still counts, once
+        val moved = listOf(1L, null, 2L).mapIndexed { i, id -> cell(cellId = id, timestamp = 1_000L * (i + 1)) }
+        assertEquals(1, CellularScoring.countCellChanges(moved, cutoff = 0L))
+    }
+
     // ==================== IMSI score ====================
 
     @Test
