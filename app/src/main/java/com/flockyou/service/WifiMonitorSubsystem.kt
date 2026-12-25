@@ -341,8 +341,10 @@ private fun toCaptureAp(ssid: String, bssid: String, frequency: Int, signal: Int
 private fun ScanningService.reportDeauthFlood(flood: DeauthFlood, ssid: String?, source: RawFrameSource) {
     val monitor = rogueWifiMonitor ?: return
     val frames = CopyText.count(flood.frames, "deauthentication frame")
+    // The detector adds up two consecutive batches, each of up to WINDOW_MS
+    val seconds = 2 * DeauthFloodDetector.WINDOW_MS / 1000
     val factors = buildList {
-        add("$frames in ${DeauthFloodDetector.WINDOW_MS / 1000} seconds, retransmissions not counted")
+        add("$frames within $seconds seconds, retransmissions not counted")
         if (flood.broadcastFrames > 0) add("${flood.broadcastFrames} addressed to every device on the network")
         if (flood.targets > 0) add("${CopyText.count(flood.targets, "device")} targeted individually")
         if (flood.reasonCodes.isNotEmpty()) add("Reason codes: ${flood.reasonCodes.sorted().joinToString()}")
@@ -352,7 +354,7 @@ private fun ScanningService.reportDeauthFlood(flood: DeauthFlood, ssid: String?,
         type = RogueWifiMonitor.WifiAnomalyType.DEAUTH_ATTACK,
         description = "Deauthentication flood against ${ssid ?: "a nearby network"}",
         technicalDetails = "$frames for BSSID ${flood.bssid} within " +
-            "${DeauthFloodDetector.WINDOW_MS / 1000} seconds. Devices are being forced off this " +
+            "$seconds seconds. Devices are being forced off this " +
             "network, which is how they get pushed onto a rogue access point or made to repeat " +
             "their handshake.",
         ssid = ssid,
