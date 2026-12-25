@@ -16,17 +16,14 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Hub
 import androidx.compose.material.icons.filled.FilterAltOff
-import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Route
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Sort
-import androidx.compose.material.icons.filled.ViewTimeline
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -52,7 +49,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
@@ -62,6 +61,7 @@ import com.flockyou.data.model.Detection
 import com.flockyou.ui.components.EmptyState
 import com.flockyou.ui.components.FlockTopBar
 import com.flockyou.ui.components.LocalAppSnackbarHostState
+import com.flockyou.ui.components.UiTestTags
 import com.flockyou.ui.components.headingSemantics
 import com.flockyou.ui.components.rememberAppSnackbarHostState
 import com.flockyou.ui.navigation.Route
@@ -84,7 +84,6 @@ private fun markActionMessage(action: DetectionsMarkAction): String = when (acti
 fun DetectionsScreen(
     viewModel: MainViewModel,
     onOpenDetection: (String) -> Unit,
-    onOpenPattern: (String) -> Unit,
     onNavigate: (Route) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -139,8 +138,6 @@ fun DetectionsScreen(
             lastMarked = detection to DetectionsMarkAction.FALSE_POSITIVE
         }
     }
-    val onDismissCorrelation = rememberDismissPattern(viewModel, snackbarHostState)
-    val onOpenAllPatterns: () -> Unit = remember(onNavigate) { { onNavigate(Route.LinkedPatterns) } }
     val onClearFilters: () -> Unit = {
         // As the History tab did: when only the FP filter hides everything, lift it too.
         val onlyFpFilter = !viewModel.hasActiveFilters()
@@ -171,18 +168,19 @@ fun DetectionsScreen(
                                 contentDescription = if (searchVisible) "Close search" else "Search detections"
                             )
                         }
-                        SortAndGroupMenu(
+                        LinkedPatternsAction(
+                            count = listState.linkedPatternCount,
+                            prominentCount = listState.prominentPatternCount,
+                            onClick = { onNavigate(Route.LinkedPatterns) }
+                        )
+                        SortMenu(
                             sortOrder = filters.sortOrder,
-                            viewMode = filters.viewMode,
-                            hasCorrelations = listState.visibleCorrelations.isNotEmpty(),
-                            onSortOrder = { viewModel.setSortOrder(it) },
-                            onViewMode = { viewModel.setViewMode(it) }
+                            onSortOrder = { viewModel.setSortOrder(it) }
                         )
                         DetectionsOverflowMenu(
                             activeFilterCount = filters.activeFilterCount,
                             onAllFilters = { showFilterSheet = true },
                             onClearFilters = onClearFilters,
-                            onLinkedPatterns = onOpenAllPatterns,
                             onRouteSweep = { onNavigate(Route.RouteSweep) }
                         )
                     }
@@ -268,14 +266,10 @@ fun DetectionsScreen(
             ) {
                 DetectionsList(
                     listState = listState,
-                    filters = filters,
                     lazyListState = lazyListState,
                     onOpenDetection = onOpenDetection,
                     onMarkReviewed = onMarkReviewed,
                     onMarkFalsePositive = onMarkFalsePositive,
-                    onDismissCorrelation = onDismissCorrelation,
-                    onOpenPattern = onOpenPattern,
-                    onOpenAllPatterns = onOpenAllPatterns,
                     onClearFilters = onClearFilters,
                     noDetectionsContent = { DetectionsNoDetectionsState(viewModel) }
                 )
@@ -296,22 +290,56 @@ fun DetectionsScreen(
     }
 }
 
-/** "Sort and group": every [SortOrder], then the Timeline / By linked pattern choice when there are patterns. */
+/** Spoken label of [LinkedPatternsAction]. Pure. */
+internal fun linkedPatternsActionLabel(count: Int, prominentCount: Int): String = when {
+    count <= 0 -> "Linked patterns"
+    prominentCount > 0 -> "Linked patterns, $count, $prominentCount to look at first"
+    else -> "Linked patterns, $count"
+}
+
+/**
+ * Opens the Linked patterns page. Always shown, because dismissed and quieted patterns are only
+ * reachable there. The badge counts the active patterns; it is red when one of them is HIGH,
+ * CRITICAL or a following pattern, as only CRITICAL ones raise a notification.
+ */
 @Composable
-private fun SortAndGroupMenu(
+internal fun LinkedPatternsAction(count: Int, prominentCount: Int, onClick: () -> Unit) {
+    val label = linkedPatternsActionLabel(count, prominentCount)
+    IconButton(onClick = onClick, modifier = Modifier.testTag(UiTestTags.LINKED_PATTERNS_ACTION)) {
+        BadgedBox(
+            // The label says the count
+            modifier = Modifier.clearAndSetSemantics { contentDescription = label },
+            badge = {
+                if (count > 0) {
+                    if (prominentCount > 0) {
+                        Badge { Text(count.toString()) }
+                    } else {
+                        Badge(
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                        ) { Text(count.toString()) }
+                    }
+                }
+            }
+        ) {
+            Icon(Icons.Filled.Hub, contentDescription = null)
+        }
+    }
+}
+
+/** "Sort": every [SortOrder]. */
+@Composable
+private fun SortMenu(
     sortOrder: SortOrder,
-    viewMode: DetectionViewMode,
-    hasCorrelations: Boolean,
-    onSortOrder: (SortOrder) -> Unit,
-    onViewMode: (DetectionViewMode) -> Unit
+    onSortOrder: (SortOrder) -> Unit
 ) {
     var expanded by remember { mutableStateOf(false) }
     Box {
         IconButton(onClick = { expanded = true }) {
             Icon(
                 imageVector = Icons.Filled.Sort,
-                contentDescription = "Sort and group, ${sortOrder.label}",
-                tint = if (sortOrder != SortOrder.NEWEST_FIRST || viewMode == DetectionViewMode.INCIDENTS) {
+                contentDescription = "Sort, ${sortOrder.label}",
+                tint = if (sortOrder != SortOrder.NEWEST_FIRST) {
                     MaterialTheme.colorScheme.primary
                 } else {
                     MaterialTheme.colorScheme.onSurfaceVariant
@@ -329,36 +357,6 @@ private fun SortAndGroupMenu(
                         expanded = false
                     }
                 )
-            }
-            if (hasCorrelations) {
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                MenuSectionLabel("Group")
-                DetectionViewMode.entries.forEach { mode ->
-                    DropdownMenuItem(
-                        text = { Text(mode.label) },
-                        onClick = {
-                            onViewMode(mode)
-                            expanded = false
-                        },
-                        modifier = Modifier.semantics {
-                            role = Role.RadioButton
-                            selected = mode == viewMode
-                        },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = if (mode == DetectionViewMode.INCIDENTS) {
-                                    Icons.Filled.Layers
-                                } else {
-                                    Icons.Filled.ViewTimeline
-                                },
-                                contentDescription = null
-                            )
-                        },
-                        trailingIcon = {
-                            if (mode == viewMode) Icon(Icons.Filled.Check, contentDescription = null)
-                        }
-                    )
-                }
             }
         }
     }
@@ -396,13 +394,12 @@ private fun CheckedMenuItem(label: String, checked: Boolean, onClick: () -> Unit
     )
 }
 
-/** Overflow: "All filters" (the full sheet), "Clear filters", "Linked patterns", "Route sweep report". Badged with the filter count. */
+/** Overflow: "All filters" (the full sheet), "Clear filters", "Route sweep report". Badged with the filter count. */
 @Composable
 private fun DetectionsOverflowMenu(
     activeFilterCount: Int,
     onAllFilters: () -> Unit,
     onClearFilters: () -> Unit,
-    onLinkedPatterns: () -> Unit,
     onRouteSweep: () -> Unit
 ) {
     var expanded by remember { mutableStateOf(false) }
@@ -442,15 +439,6 @@ private fun DetectionsOverflowMenu(
                     leadingIcon = { Icon(Icons.Filled.FilterAltOff, contentDescription = null) }
                 )
             }
-            // Always here: dismissed and quieted patterns are only reachable through that screen
-            DropdownMenuItem(
-                text = { Text("Linked patterns") },
-                onClick = {
-                    expanded = false
-                    onLinkedPatterns()
-                },
-                leadingIcon = { Icon(Icons.Filled.Hub, contentDescription = null) }
-            )
             DropdownMenuItem(
                 text = { Text("Route sweep report") },
                 onClick = {
