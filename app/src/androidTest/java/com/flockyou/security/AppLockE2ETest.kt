@@ -473,22 +473,6 @@ class AppLockE2ETest {
         )
     }
 
-    // ==================== Biometric Key Tests ====================
-
-    @Test
-    fun biometricKey_initiallyNotSetup() {
-        assertFalse("Biometric key should not be setup initially", appLockManager.isBiometricKeySetup())
-    }
-
-    @Test
-    fun biometricKey_canBeSetup() {
-        val result = appLockManager.setupBiometricKey()
-
-        // May fail on devices without biometric support, so just check it doesn't crash
-        // and returns a boolean
-        assertTrue("setupBiometricKey should return a boolean", result || !result)
-    }
-
     // ==================== Biometric Callback Tests ====================
 
     @Test

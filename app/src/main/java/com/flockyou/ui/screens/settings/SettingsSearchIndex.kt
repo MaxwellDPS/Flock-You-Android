@@ -214,6 +214,8 @@ fun buildSettingsSearchEntries(
         "boot", "startup", "auto start", "autostart", "restart")
     e("background_interval", "Scan interval", background, Route.BackgroundScanning,
         "scan interval", "wifi interval", "ble duration", "scan timing", "duty cycle")
+    e("background_battery_adaptive", "Battery-adaptive scanning", background, Route.BackgroundScanning,
+        "battery saver", "low battery", "adaptive", "performance", "balanced", "minimal", "scan speed")
 
     val developer = G_SYSTEM + SEP + "Developer"
     e("developer_test_mode", "Test mode", developer, Route.TestMode,

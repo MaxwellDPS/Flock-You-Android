@@ -228,6 +228,9 @@ private fun DetectionDetailFound(
         onNavigate = if (hasPosition) ({ openInMaps(context, detection) }) else null,
         onToggleOwnDevice = ownDeviceAction?.onToggle,
         onLocate = locateTarget?.let { target -> { onNavigate(Route.trackerLocate(target)) } },
+        onLearnDevice = if (canLearnDevice(detection, state.isOwnDevice)) {
+            { scope.launch { snackbarHostState.showSnackbar(viewModel.learnDevice(context, detection).message) } }
+        } else null,
         onAnalyze = if (state.aiAvailable) ({ aiResult.request(detection) }) else null,
         onOpenDroneMap = if (com.flockyou.config.OemFeatureFlags.MAP_ENABLED &&
             com.flockyou.detection.remoteid.DroneFlightPattern.isRemoteIdMethod(detection.detectionMethod)

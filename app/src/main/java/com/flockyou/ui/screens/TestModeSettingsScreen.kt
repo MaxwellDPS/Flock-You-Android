@@ -174,7 +174,7 @@ fun TestModeSettingsScreen(
     }
 }
 
-/** "Test mode active" banner; also shown on the Developer page while test mode is on. */
+/** "Test mode active" banner; also shown on the Developer page, and on Home unless its switch is off. */
 @Composable
 internal fun TestModeActiveBanner(modifier: Modifier = Modifier) {
     Card(
@@ -303,7 +303,7 @@ private fun TestModeSimulationSettings(
         SettingsDivider()
         SwitchRow(
             title = "Show test mode banner",
-            subtitle = "Display an indicator on the main screen",
+            subtitle = "Say on Home that detections are simulated",
             checked = config.showTestModeBanner,
             onCheckedChange = { onConfigChange(config.copy(showTestModeBanner = it)) }
         )

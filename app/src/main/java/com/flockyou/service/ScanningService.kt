@@ -1,6 +1,5 @@
 package com.flockyou.service
 
-import android.Manifest
 import android.annotation.SuppressLint
 import android.app.*
 import android.bluetooth.*
@@ -9,17 +8,10 @@ import android.bluetooth.le.ScanCallback
 import android.bluetooth.le.ScanSettings
 import android.bluetooth.le.ScanResult
 import android.content.*
-import android.content.pm.PackageManager
-import android.content.pm.ServiceInfo
 import android.location.Location
 import android.net.wifi.WifiManager
 import android.os.*
 import android.util.Log
-import androidx.core.app.NotificationCompat
-import androidx.core.content.ContextCompat
-import com.flockyou.BuildConfig
-import com.flockyou.MainActivity
-import com.flockyou.R
 import com.flockyou.data.model.*
 import com.flockyou.data.repository.DetectionRepository
 import com.flockyou.detection.DetectionRegistry
@@ -35,7 +27,6 @@ import kotlinx.coroutines.flow.update
 import java.util.*
 import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Inject
-import com.flockyou.worker.BackgroundAnalysisWorker
 
 internal const val WAKE_LOCK_TAG = "FlockYou:ScanningWakeLock"
 
@@ -114,8 +105,6 @@ class ScanningService : Service() {
         val isBatteryCharging get() = ScanningServiceState.isBatteryCharging
         val scanStats get() = ScanningServiceState.scanStats
         val detectionRefreshEvent get() = ScanningServiceState.detectionRefreshEvent
-        val learningModeEnabled get() = ScanningServiceState.learningModeEnabled
-        val learnedSignatures get() = ScanningServiceState.learnedSignatures
         val highActivityDevices get() = ScanningServiceState.highActivityDevices
 
         // Constants for health monitoring
@@ -126,11 +115,6 @@ class ScanningService : Service() {
 
         fun clearErrors() = ScanningServiceState.clearErrors()
         fun clearSeenDevices() = ScanningServiceState.clearSeenDevices()
-        fun enableLearningMode() = ScanningServiceState.enableLearningMode()
-        fun disableLearningMode() = ScanningServiceState.disableLearningMode()
-        fun learnDeviceSignature(device: SeenDevice, notes: String? = null) =
-            ScanningServiceState.learnDeviceSignature(device, notes)
-        fun clearLearnedSignatures() = ScanningServiceState.clearLearnedSignatures()
         fun trackPacket(macAddress: String) = ScanningServiceState.trackPacket(macAddress)
         fun clearCellularHistory() = ScanningServiceState.clearCellularHistory()
         fun clearSatelliteHistory() = ScanningServiceState.clearSatelliteHistory()
@@ -227,9 +211,6 @@ class ScanningService : Service() {
 
     @Inject
     lateinit var enrichedDataCache: com.flockyou.ai.EnrichedDataCache
-
-    @Inject
-    lateinit var llmEngineManager: com.flockyou.ai.LlmEngineManager
 
     @Inject
     lateinit var aiSettingsRepository: com.flockyou.data.AiSettingsRepository
@@ -686,13 +667,6 @@ class ScanningService : Service() {
                     }
                     ScanningServiceIpc.MSG_CLEAR_LEARNED_SIGNATURES -> {
                         learnedSignatureHandler.clearSignatures()
-                        // Keep companion object in sync for backward compatibility
-                        clearLearnedSignatures()
-                    }
-                    ScanningServiceIpc.MSG_REQUEST_THREADING_DATA -> {
-                        msg.replyTo?.let { client ->
-                            sendThreadingDataToClient(client)
-                        }
                     }
                     ScanningServiceIpc.MSG_ANDROID_AUTO_CONNECTED -> {
                         addAndroidAutoClient(msg.replyTo)
@@ -1021,16 +995,9 @@ class ScanningService : Service() {
         // Start cross-domain correlation analysis job
         startCorrelationAnalysisJob()
 
-        // Start threading monitor for scanner performance tracking
+        // Sample heap, threads and IPC clients for the service health screen
         threadingMonitor.startMonitoring()
         threadingMonitor.updateIpcClientCount(ipcClients.size)
-
-        // Warm up the LLM engine in the background for faster FP analysis
-        // This is non-blocking and failures are logged but don't crash the service
-        // Skipped entirely on builds with the AI feature compiled out
-        if (com.flockyou.config.OemFeatureFlags.AI_ENABLED) {
-            warmUpLlmEngine()
-        }
 
         // Start heartbeat monitoring - sends periodic heartbeats to watchdog
         ServiceRestartReceiver.scheduleHeartbeat(this)
@@ -1430,7 +1397,13 @@ class ScanningService : Service() {
                     startBleScan(currentSettings.value.aggressiveBleMode)
                 }
                 DetectorHealthStatus.DETECTOR_WIFI -> {
-                    Log.i(TAG, "WiFi scanner restart requested (system-triggered)")
+                    // Fresh receiver, request loop and pacing. Not while the system or the
+                    // monitor-mode capture holds WiFi scans back (state may have changed
+                    // since the stall was noticed).
+                    if (WifiRestartPolicy.canHelp(wifiStatus.value, isDeviceIdle(), WifiMonitorGate.ownsRadio)) {
+                        wifiScanController.stop()
+                        wifiScanController.start()
+                    }
                 }
             }
             Log.i(TAG, "Detector $detectorName restarted")

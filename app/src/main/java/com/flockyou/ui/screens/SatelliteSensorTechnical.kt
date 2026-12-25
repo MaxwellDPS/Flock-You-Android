@@ -12,7 +12,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.flockyou.monitoring.ScannerThreadingMonitor
 import com.flockyou.monitoring.SatelliteMonitor
 import com.flockyou.monitoring.SatelliteMonitor.SatelliteCellInfo
 import com.flockyou.monitoring.SatelliteMonitor.SatelliteConnectionState
@@ -175,7 +174,6 @@ internal fun SatelliteSensorDiagnostics(healthFlow: StateFlow<SensorHealthUiStat
     SensorDiagnosticsSection(
         subsystemStatus = health.satelliteStatus,
         detectorHealth = health.detectorHealth[DetectorHealthStatus.DETECTOR_SATELLITE],
-        scannerState = health.threadingScannerStates[ScannerThreadingMonitor.DETECTOR_SATELLITE],
         extra = extra
     )
 }

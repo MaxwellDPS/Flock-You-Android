@@ -75,8 +75,28 @@ internal data class RfAnalysisLists(
     val events: List<RfSignalAnalyzer.RfEvent>,
     val drones: List<RfSignalAnalyzer.DroneInfo>,
     /** Anomalies hidden from simple mode (advanced-only or FP-matched); 0 in simple mode. */
-    val advancedOnlyCount: Int
+    val advancedOnlyCount: Int,
+    /** Simple mode: low-confidence signals (`isAdvancedOnly`) left out of [anomalies]; 0 in advanced mode. */
+    val hiddenLowConfidence: Int = 0,
+    /** One of [hiddenLowConfidence] is a possible jammer, so the screen must not call the environment normal. */
+    val hiddenPossibleJammer: Boolean = false
 )
+
+/** Text of the row that says what simple mode leaves out, or null when it leaves nothing out. */
+internal fun rfHiddenSignalsText(lists: RfAnalysisLists): String? {
+    val n = lists.hiddenLowConfidence
+    if (n == 0) return null
+    val what = if (n == 1) "1 low-confidence signal is hidden" else "$n low-confidence signals are hidden"
+    val jammer = if (!lists.hiddenPossibleJammer) "" else if (n == 1) ", a possible jammer" else ", including a possible jammer"
+    return "$what$jammer. Turn on Advanced mode in Settings > Developer to see ${if (n == 1) "it" else "them"}."
+}
+
+/** Body of the empty "Flagged signals" list: "appears normal" only when scanning and nothing was left out. */
+internal fun rfNothingFlaggedText(lists: RfAnalysisLists, isScanning: Boolean): String = when {
+    !isScanning -> "Start scanning to check for jammers, drones and unusual RF activity."
+    lists.hiddenLowConfidence > 0 -> "No confirmed jammers, drones or unusual RF activity."
+    else -> "No jammers, drones or unusual RF activity. Your RF environment appears normal."
+}
 
 /** Pure, for tests. */
 internal fun rfAnalysisLists(state: RfUiState, advanced: Boolean, now: Long): RfAnalysisLists {
@@ -87,11 +107,16 @@ internal fun rfAnalysisLists(state: RfUiState, advanced: Boolean, now: Long): Rf
         .distinctBy { it.id }
         .sortedByDescending { it.timestamp }
     val drones = state.detectedDrones.distinctBy { it.bssid }.sortedByDescending { it.lastSeen }
+    val hidden = if (advanced) emptyList() else {
+        state.allAnomalies.filter { it.isAdvancedOnly && it.id !in shownInSimple }.distinctBy { it.id }
+    }
     return RfAnalysisLists(
         anomalies = anomalies,
         events = events,
         drones = drones,
-        advancedOnlyCount = if (advanced) anomalies.count { it.id !in shownInSimple } else 0
+        advancedOnlyCount = if (advanced) anomalies.count { it.id !in shownInSimple } else 0,
+        hiddenLowConfidence = hidden.size,
+        hiddenPossibleJammer = hidden.any { it.type == RfSignalAnalyzer.RfAnomalyType.POSSIBLE_JAMMER }
     )
 }
 
@@ -121,7 +146,11 @@ internal fun rfLocationText(lat: Double?, lon: Double?): String? =
 
 /** Environment risk hero: risk badge and icon, networks / avg signal / drones / cameras, last scan. */
 @Composable
-internal fun RfHeroCard(rfStatus: RfSignalAnalyzer.RfEnvironmentStatus?, isScanning: Boolean) {
+internal fun RfHeroCard(
+    rfStatus: RfSignalAnalyzer.RfEnvironmentStatus?,
+    isScanning: Boolean,
+    signalsHidden: Boolean = false
+) {
     if (rfStatus == null) {
         SensorHeroCard(
             title = "RF environment",
@@ -161,7 +190,8 @@ internal fun RfHeroCard(rfStatus: RfSignalAnalyzer.RfEnvironmentStatus?, isScann
             )
             Text(
                 text = when (risk) {
-                    RfSignalAnalyzer.EnvironmentRisk.LOW -> "Nothing unusual in the radio environment."
+                    RfSignalAnalyzer.EnvironmentRisk.LOW ->
+                        if (signalsHidden) "No strong signs of jamming or surveillance." else "Nothing unusual in the radio environment."
                     RfSignalAnalyzer.EnvironmentRisk.MODERATE -> "Some activity worth keeping an eye on."
                     RfSignalAnalyzer.EnvironmentRisk.ELEVATED -> "Several signs of surveillance or interference."
                     RfSignalAnalyzer.EnvironmentRisk.HIGH -> "Strong signs of jamming or surveillance nearby."

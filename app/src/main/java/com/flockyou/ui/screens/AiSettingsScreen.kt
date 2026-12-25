@@ -6,7 +6,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -26,8 +25,6 @@ import com.flockyou.data.AiModel
 import com.flockyou.data.AiModelStatus
 import com.flockyou.data.AiSettings
 import com.flockyou.data.AutoAnalyzeLevel
-import com.flockyou.data.ApiStability
-import com.flockyou.data.LlmEnginePreference
 import com.flockyou.ai.DetectionAnalyzer
 import com.flockyou.ui.components.FlockTopBar
 import com.flockyou.ui.components.SettingsDivider
@@ -152,8 +149,6 @@ fun AiSettingsScreen(
                     CapabilitiesCard(
                         settings = settings,
                         onAnalyzeDetectionsChange = { viewModel.setAnalyzeDetections(it) },
-                        onThreatAssessmentsChange = { viewModel.setGenerateThreatAssessments(it) },
-                        onIdentifyUnknownChange = { viewModel.setIdentifyUnknownDevices(it) },
                         onAutoAnalyzeLevelChange = { viewModel.setAutoAnalyzeLevel(it) }
                     )
                 }
@@ -162,7 +157,6 @@ fun AiSettingsScreen(
                     AdvancedFeaturesCard(
                         settings = settings,
                         onContextualAnalysisChange = { viewModel.setContextualAnalysis(it) },
-                        onBatchAnalysisChange = { viewModel.setBatchAnalysis(it) },
                         onTrackFeedbackChange = { viewModel.setTrackFeedback(it) },
                         onFalsePositiveFilteringChange = { viewModel.setFalsePositiveFiltering(it) }
                     )
@@ -172,8 +166,7 @@ fun AiSettingsScreen(
                     PerformanceCard(
                         settings = settings,
                         deviceCapabilities = deviceCapabilities,
-                        onGpuChange = { viewModel.setUseGpuAcceleration(it) },
-                        onNpuChange = { viewModel.setUseNpuAcceleration(it) }
+                        onGpuChange = { viewModel.setUseGpuAcceleration(it) }
                     )
                 }
 
@@ -437,8 +430,6 @@ private fun AiEnableCard(
 private fun CapabilitiesCard(
     settings: AiSettings,
     onAnalyzeDetectionsChange: (Boolean) -> Unit,
-    onThreatAssessmentsChange: (Boolean) -> Unit,
-    onIdentifyUnknownChange: (Boolean) -> Unit,
     onAutoAnalyzeLevelChange: (AutoAnalyzeLevel) -> Unit
 ) {
     SettingsGroup(title = "Analysis capabilities") {
@@ -448,22 +439,6 @@ private fun CapabilitiesCard(
             icon = Icons.Default.Analytics,
             checked = settings.analyzeDetections,
             onCheckedChange = onAnalyzeDetectionsChange
-        )
-        SettingsDivider()
-        SwitchRow(
-            title = "Threat Assessments",
-            subtitle = "Generate contextual risk analysis for your environment",
-            icon = Icons.Default.Security,
-            checked = settings.generateThreatAssessments,
-            onCheckedChange = onThreatAssessmentsChange
-        )
-        SettingsDivider()
-        SwitchRow(
-            title = "Device Identification",
-            subtitle = "Help identify unknown surveillance devices",
-            icon = Icons.Default.DeviceUnknown,
-            checked = settings.identifyUnknownDevices,
-            onCheckedChange = onIdentifyUnknownChange
         )
         SettingsDivider()
         AutoAnalyzeLevelRow(
@@ -560,7 +535,6 @@ private fun AutoAnalyzeLevelRow(
 private fun AdvancedFeaturesCard(
     settings: AiSettings,
     onContextualAnalysisChange: (Boolean) -> Unit,
-    onBatchAnalysisChange: (Boolean) -> Unit,
     onTrackFeedbackChange: (Boolean) -> Unit,
     onFalsePositiveFilteringChange: (Boolean) -> Unit
 ) {
@@ -582,16 +556,9 @@ private fun AdvancedFeaturesCard(
         )
         SettingsDivider()
         SwitchRow(
-            title = "Batch Analysis",
-            subtitle = "Enable surveillance density mapping and cluster detection",
-            icon = Icons.Default.Map,
-            checked = settings.enableBatchAnalysis,
-            onCheckedChange = onBatchAnalysisChange
-        )
-        SettingsDivider()
-        SwitchRow(
             title = "Feedback Learning",
-            subtitle = "Track feedback to improve analysis accuracy over time",
+            subtitle = "Your \"It's fine\" and \"Concerning\" marks adjust the confidence shown with " +
+                "later analyses of the same device type. Threat levels and alerts do not change.",
             icon = Icons.Default.ThumbUp,
             checked = settings.trackAnalysisFeedback,
             onCheckedChange = onTrackFeedbackChange
@@ -603,8 +570,7 @@ private fun AdvancedFeaturesCard(
 private fun PerformanceCard(
     settings: AiSettings,
     deviceCapabilities: DetectionAnalyzer.DeviceCapabilities?,
-    onGpuChange: (Boolean) -> Unit,
-    onNpuChange: (Boolean) -> Unit
+    onGpuChange: (Boolean) -> Unit
 ) {
     SettingsGroup(title = "Performance") {
         SwitchRow(
@@ -614,18 +580,6 @@ private fun PerformanceCard(
             checked = settings.useGpuAcceleration,
             onCheckedChange = onGpuChange
         )
-        // NPU acceleration is for Gemini Nano: only where the NPU exists
-        if (deviceCapabilities?.hasNpu == true) {
-            SettingsDivider()
-            SwitchRow(
-                title = "NPU Acceleration (Pixel 8+)",
-                subtitle = if (deviceCapabilities?.hasAiCore == true) "Use Tensor NPU for Gemini Nano"
-                else "Use the Tensor NPU where the engine supports it",
-                icon = Icons.Default.Memory,
-                checked = settings.useNpuAcceleration,
-                onCheckedChange = onNpuChange
-            )
-        }
         deviceCapabilities?.let { caps ->
             SettingsDivider()
             SettingsRow(

@@ -1,8 +1,6 @@
 package com.flockyou.detection
 
 import android.util.Log
-import com.flockyou.ai.LlmEngineManager
-import com.flockyou.ai.correlation.CorrelationConfig
 import com.flockyou.ai.correlation.CorrelationType
 import com.flockyou.ai.correlation.CrossDomainAnalyzer
 import com.flockyou.data.model.Detection
@@ -137,8 +135,7 @@ class ObservationDeviceTypesTest {
 
     @Test
     fun `neutral types are not IMSI-catcher corroboration, HIGH rows still are`() = runTest {
-        val analyzer = CrossDomainAnalyzer(mockk<LlmEngineManager>(relaxed = true))
-        analyzer.updateConfig(CorrelationConfig(enableLlmEnhancement = false))
+        val analyzer = CrossDomainAnalyzer(com.flockyou.detection.framework.TrackerFollowingLedger())
         val calm = analyzer.analyzeCorrelations(listOf(
             cell(), gnss(DetectionMethod.GNSS_MULTIPATH, ThreatLevel.MEDIUM, DeviceType.GNSS_JAMMER)
         ))

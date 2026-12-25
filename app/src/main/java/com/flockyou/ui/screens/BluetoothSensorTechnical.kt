@@ -8,7 +8,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flockyou.detection.config.DetectionConstants
-import com.flockyou.monitoring.ScannerThreadingMonitor
 import com.flockyou.service.DetectorHealthStatus
 import com.flockyou.service.ScanError
 import com.flockyou.service.ScanStatistics
@@ -226,7 +225,7 @@ internal fun bleTechnicalGroups(model: BluetoothScreenModel, settings: BleScanSe
                         TechStat("BLE devices seen", stats.bleDevicesSeen.toString()),
                         TechStat("Seen BLE devices (list)", state.seenBleDevices.size.toString()),
                         TechStat("Seen BLE devices (unique keys)", model.nearbyTotal.toString()),
-                        TechStat("Detections, 24 h (shown, cap $BLE_DETECTIONS_24H_CAP)", state.bleDetections24h.size.toString()),
+                        TechStat("Detections, 24 h (shown, cap $BLE_DETECTIONS_24H_CAP + trackers)", state.bleDetections24h.size.toString()),
                         TechStat("Detections, 24 h (unique ids)", model.detections.size.toString()),
                         radioTechCount("Tracker detections, 24 h", state.trackerCount24h, TechTone.HIGH),
                         radioTechCount("Trackers among seen devices", model.trackersNearby, TechTone.HIGH),
@@ -242,17 +241,15 @@ internal fun bleTechnicalGroups(model: BluetoothScreenModel, settings: BleScanSe
 @Immutable
 private data class BleHealthSlice(
     val detector: DetectorHealthStatus?,
-    val scanner: ScannerThreadingMonitor.ScannerThreadState?,
-    val errors: List<ScanError>,
-    val alerts: List<ScannerThreadingMonitor.ThreadingAlert>
+    val errors: List<ScanError>
 )
 
 private fun isBleSubsystem(name: String): Boolean =
     name.equals(DetectorHealthStatus.DETECTOR_BLE, ignoreCase = true) || name.contains("bluetooth", ignoreCase = true)
 
 /**
- * Advanced-only BLE sensor diagnostics: subsystem status (incl. any Paused reason), the BLE detector health, the BLE
- * scanner thread, recent BLE errors and BLE threading alerts. Collects [MainViewModel.sensorHealthState] only in
+ * Advanced-only BLE sensor diagnostics: subsystem status (incl. any Paused reason), the BLE detector health
+ * and recent BLE errors. Collects [MainViewModel.sensorHealthState] only in
  * advanced mode.
  */
 @Composable
@@ -263,11 +260,7 @@ internal fun BleDiagnosticsSection(viewModel: MainViewModel, bleStatus: Subsyste
             .map { h ->
                 BleHealthSlice(
                     detector = h.detectorHealth[DetectorHealthStatus.DETECTOR_BLE],
-                    scanner = h.threadingScannerStates[ScannerThreadingMonitor.SCANNER_BLE],
-                    errors = h.recentErrors.filter { isBleSubsystem(it.subsystem) },
-                    alerts = h.threadingAlerts.filter {
-                        it.scannerId == ScannerThreadingMonitor.SCANNER_BLE || isBleSubsystem(it.scannerId)
-                    }
+                    errors = h.recentErrors.filter { isBleSubsystem(it.subsystem) }
                 )
             }
             .distinctUntilChanged()
@@ -282,18 +275,12 @@ internal fun BleDiagnosticsSection(viewModel: MainViewModel, bleStatus: Subsyste
                 "${UiTimeFormat.format(e.timestamp, BLE_TIME_PATTERN)} ${e.subsystem} (code ${e.code}" +
                     "${if (e.recoverable) ", recoverable" else ""}): ${e.message}"
             )
-        } + current?.alerts.orEmpty().mapIndexed { i, a ->
-            RawField(
-                "Threading alert ${i + 1}",
-                "${a.severity} · ${a.title}: ${a.message} (${UiTimeFormat.format(a.timestamp, BLE_TIME_PATTERN)})"
-            )
         }
     }
     Column(verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)) {
         SensorDiagnosticsSection(
             subsystemStatus = bleStatus,
             detectorHealth = current?.detector,
-            scannerState = current?.scanner,
             extra = extra
         )
     }

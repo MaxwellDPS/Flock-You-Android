@@ -98,3 +98,23 @@ internal object DetectorHealthInit {
         }
     }
 }
+
+/** Whether restarting the WiFi scan loop can bring results back. Pure, unit tested. */
+internal object WifiRestartPolicy {
+    /**
+     * False while no scan is expected from this app: the system refuses scans in device idle,
+     * monitor-mode capture has the chip and delivers the access points itself, WiFi is off, or
+     * the location permission is missing.
+     */
+    fun canHelp(status: SubsystemStatus, deviceIdle: Boolean, monitorOwnsRadio: Boolean): Boolean =
+        !deviceIdle && !monitorOwnsRadio &&
+            status !is SubsystemStatus.Paused &&
+            status !is SubsystemStatus.Disabled &&
+            status !is SubsystemStatus.PermissionDenied
+
+    /** True while a restart is too recent to be judged: one scan-throttle window. */
+    fun settling(lastRestartTime: Long?, now: Long): Boolean =
+        lastRestartTime != null && now - lastRestartTime in 0 until SETTLE_MS
+
+    const val SETTLE_MS = 120_000L
+}

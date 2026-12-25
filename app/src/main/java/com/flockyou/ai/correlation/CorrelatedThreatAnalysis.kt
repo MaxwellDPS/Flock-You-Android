@@ -206,8 +206,7 @@ data class CorrelationAnalysisResult(
     val totalDetectionsAnalyzed: Int,
     val timeWindowMs: Long,
     val highestThreatLevel: ThreatLevel?,
-    val summary: String,
-    val llmEnhanced: Boolean = false
+    val summary: String
 ) {
     /**
      * Get the most critical correlation
@@ -253,9 +252,5 @@ data class CorrelationConfig(
 
     // Correlation score thresholds
     val minCorrelationScore: Float = 0.4f,
-    val highConfidenceThreshold: Float = 0.7f,
-
-    // LLM analysis
-    val enableLlmEnhancement: Boolean = true,
-    val llmAnalysisTimeoutMs: Long = 30_000L
+    val highConfidenceThreshold: Float = 0.7f
 )

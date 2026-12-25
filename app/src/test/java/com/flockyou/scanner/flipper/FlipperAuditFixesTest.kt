@@ -2,10 +2,10 @@ package com.flockyou.scanner.flipper
 
 import com.flockyou.data.model.DetectionMethod
 import com.flockyou.data.model.SignalStrength
+import com.flockyou.data.model.ThreatLevel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.nio.ByteBuffer
@@ -121,44 +121,59 @@ class FlipperAuditFixesTest {
 
     @Test
     fun `results of a switched-off scan type are not stored`() {
-        val settings = FlipperSettings(
-            enableWifiScanning = false, enableSubGhzScanning = true,
-            enableBleScanning = false, enableIrScanning = false
+        val allOff = FlipperSettings(
+            enableWifiScanning = false, enableSubGhzScanning = false,
+            enableBleScanning = false, enableIrScanning = false, enableNfcScanning = false
         )
-        val now = 1_000_000L
-        assertFalse(flipperScanResultsAccepted(FlipperScanType.WIFI, settings, 0L, now))
-        assertTrue(flipperScanResultsAccepted(FlipperScanType.SUB_GHZ, settings, 0L, now))
-        assertFalse(flipperScanResultsAccepted(FlipperScanType.BLE, settings, 0L, now))
-        // IR and NFC are switched on the Flipper itself: the phone's default-off switch
-        // must not discard what the Flipper reports
-        assertTrue(flipperScanResultsAccepted(FlipperScanType.IR, settings, 0L, now))
-        assertTrue(flipperScanResultsAccepted(FlipperScanType.NFC, settings, 0L, now))
+        for (type in FlipperScanType.values()) {
+            assertFalse("$type", flipperScanResultsAccepted(type, allOff, paused = false))
+        }
+        val onlyNfc = allOff.copy(enableNfcScanning = true)
+        for (type in FlipperScanType.values()) {
+            assertEquals("$type", type == FlipperScanType.NFC, flipperScanResultsAccepted(type, onlyNfc, paused = false))
+        }
     }
 
     @Test
-    fun `a manual scan stores its results while its window is open`() {
-        val settings = FlipperSettings(enableWifiScanning = false)
-        val now = 1_000_000L
-        assertTrue(flipperScanResultsAccepted(FlipperScanType.WIFI, settings, now + 1, now))
-        assertFalse(flipperScanResultsAccepted(FlipperScanType.WIFI, settings, now, now))
+    fun `every scan type is kept by default, as the infrared and nfc results always were`() {
+        for (type in FlipperScanType.values()) {
+            assertTrue("$type", flipperScanResultsAccepted(type, FlipperSettings(), paused = false))
+        }
     }
 
-    // ---- Scan interval defaults ----
+    @Test
+    fun `pausing drops scan results and wips events`() {
+        for (type in FlipperScanType.values()) {
+            assertFalse("$type", flipperScanResultsAccepted(type, FlipperSettings(), paused = true))
+        }
+        for (type in FlipperWipsEventType.values()) {
+            assertFalse("$type", flipperWipsEventAccepted(type, FlipperSettings(), paused = true))
+        }
+    }
 
     @Test
-    fun `scan interval defaults have one source`() {
-        val defaults = FlipperSettings()
-        assertEquals(FlipperSettings.DEFAULT_WIFI_SCAN_INTERVAL_SECONDS, defaults.wifiScanIntervalSeconds)
-        assertEquals(FlipperSettings.DEFAULT_BLE_SCAN_INTERVAL_SECONDS, defaults.bleScanIntervalSeconds)
-        val status = ScanSchedulerStatus()
-        assertEquals(defaults.wifiScanIntervalSeconds, status.wifiScanIntervalSeconds)
-        assertEquals(defaults.bleScanIntervalSeconds, status.bleScanIntervalSeconds)
-        // What an install with nothing stored has always been given
-        assertEquals(listOf(20, 15), listOf(defaults.wifiScanIntervalSeconds, defaults.bleScanIntervalSeconds))
-        // Sub-GHz has no interval: the firmware hops continuously, and the loop says so
-        val subGhz = com.flockyou.ui.screens.flipperScanLoops(status).single { it.type == FlipperScanType.SUB_GHZ }
-        assertTrue(subGhz.continuous)
-        assertNull(subGhz.intervalSeconds)
-        assertFalse(subGhz.onDemand)
+    fun `wips events follow their switch, and types without one stay on`() {
+        val settings = FlipperSettings(wipsDeauthDetection = false)
+        assertFalse(flipperWipsEventAccepted(FlipperWipsEventType.DEAUTH_DETECTED, settings, paused = false))
+        // No firmware raises it today; it is kept if one ever does
+        assertTrue(flipperWipsEventAccepted(FlipperWipsEventType.ROGUE_AP, settings, paused = false))
+        assertTrue(flipperWipsEventAccepted(FlipperWipsEventType.UNKNOWN_ANOMALY, settings, paused = false))
+        val off = FlipperSettings(wipsEnabled = false)
+        for (type in FlipperWipsEventType.values()) {
+            assertFalse("$type", flipperWipsEventAccepted(type, off, paused = false))
+        }
+    }
+
+    // ---- Alerts ----
+
+    @Test
+    fun `alert sound and vibration by level`() {
+        assertEquals(FlipperAlertSound.SYSTEM_ALARM, flipperSoundFor(ThreatLevel.CRITICAL))
+        assertEquals(FlipperAlertSound.SYSTEM_DEFAULT, flipperSoundFor(ThreatLevel.HIGH))
+        assertEquals(FlipperAlertSound.SYSTEM_NOTIFICATION, flipperSoundFor(ThreatLevel.MEDIUM))
+        assertEquals(FlipperAlertSound.SILENT, flipperSoundFor(ThreatLevel.LOW))
+        assertEquals(FlipperAlertSound.SILENT, flipperSoundFor(ThreatLevel.INFO))
+        val vibrates = ThreatLevel.values().filter { flipperHapticFor(it) }.toSet()
+        assertEquals(setOf(ThreatLevel.CRITICAL, ThreatLevel.HIGH, ThreatLevel.MEDIUM), vibrates)
     }
 }

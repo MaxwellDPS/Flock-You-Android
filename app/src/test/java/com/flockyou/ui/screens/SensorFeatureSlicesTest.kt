@@ -75,14 +75,20 @@ class SensorFeatureSlicesTest {
     }
 
     @Test
-    fun `BLE slice caps the list but counts trackers over the whole window`() {
-        val many = (0 until BLE_DETECTIONS_24H_CAP + 10).map {
-            detection("t$it", now - it * 1_000L, deviceType = DeviceType.TILE_TRACKER)
+    fun `BLE slice caps other rows but never drops a tracker`() {
+        val others = (0 until BLE_DETECTIONS_24H_CAP + 10).map {
+            detection("o$it", now - it * 1_000L, deviceType = DeviceType.BODY_CAMERA)
         }
-        val ble = MainUiState(detections = many).toBluetoothSensorUiState(now)
-        assertEquals(BLE_DETECTIONS_24H_CAP, ble.bleDetections24h.size)
-        assertEquals("t0", ble.bleDetections24h.first().id)
-        assertEquals(BLE_DETECTIONS_24H_CAP + 10, ble.trackerCount24h)
+        // Older than every other row, so a plain "newest 200" would drop them
+        val trackers = (0 until 3).map {
+            detection("t$it", now - 2 * hour - it * 1_000L, deviceType = DeviceType.TILE_TRACKER)
+        }
+        val ble = MainUiState(detections = others + trackers).toBluetoothSensorUiState(now)
+        assertEquals(BLE_DETECTIONS_24H_CAP + 3, ble.bleDetections24h.size)
+        assertEquals("o0", ble.bleDetections24h.first().id)
+        assertEquals(listOf("t0", "t1", "t2"), ble.bleDetections24h.takeLast(3).map { it.id })
+        assertEquals(3, ble.trackerCount24h)
+        assertEquals(BLE_DETECTIONS_24H_CAP + 13, bleDetectionCount24h(ble))
     }
 
     @Test
@@ -100,6 +106,32 @@ class SensorFeatureSlicesTest {
         assertEquals(listOf(event), rf.events)
         assertEquals(1, rf.history24h.last().count)
         assertEquals(ThreatLevel.HIGH.severity, rf.history24h.last().severity)
+    }
+
+    @Test
+    fun `simple RF lists say how many low-confidence signals are hidden`() {
+        val jammer = rfAnomaly("jammer", RfSignalAnalyzer.RfAnomalyType.POSSIBLE_JAMMER, RfSignalAnalyzer.AnomalyConfidence.LOW)
+        val noise = rfAnomaly("noise", RfSignalAnalyzer.RfAnomalyType.SIGNAL_INTERFERENCE, RfSignalAnalyzer.AnomalyConfidence.LOW)
+        val rf = MainUiState(rfAnomalies = listOf(jammer, noise), advancedMode = false).toRfUiState(now)
+
+        val simple = rfAnalysisLists(rf, advanced = false, now = now)
+        assertTrue(simple.anomalies.isEmpty())
+        assertEquals(2, simple.hiddenLowConfidence)
+        assertTrue(simple.hiddenPossibleJammer)
+        assertTrue(rfHiddenSignalsText(simple)!!.startsWith("2 low-confidence signals are hidden, including a possible jammer"))
+        assertFalse(rfNothingFlaggedText(simple, isScanning = true).contains("normal"))
+
+        val advanced = rfAnalysisLists(rf, advanced = true, now = now)
+        assertEquals(2, advanced.anomalies.size)
+        assertEquals(0, advanced.hiddenLowConfidence)
+        assertNull(rfHiddenSignalsText(advanced))
+    }
+
+    @Test
+    fun `RF environment is called normal only while scanning with nothing hidden`() {
+        val clear = rfAnalysisLists(RfUiState(), advanced = false, now = now)
+        assertTrue(rfNothingFlaggedText(clear, isScanning = true).contains("normal"))
+        assertFalse(rfNothingFlaggedText(clear, isScanning = false).contains("normal"))
     }
 
     @Test

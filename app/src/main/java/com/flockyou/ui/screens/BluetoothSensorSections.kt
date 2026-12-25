@@ -206,9 +206,21 @@ internal fun bleStatusLine(status: SubsystemStatus, isScanning: Boolean): String
 private fun bleLevelForSeverity(severity: Int?): ThreatLevel? =
     severity?.let { s -> ThreatLevel.entries.firstOrNull { it.severity == s } }
 
-/** "200+" when the slice hit its cap, else the count. */
-internal fun bleDetectionCountLabel(count: Int): String =
-    if (count >= BLE_DETECTIONS_24H_CAP) "$BLE_DETECTIONS_24H_CAP+" else count.toString()
+/**
+ * The rows of the 24 h list out of [newestFirst]: every tracker, and the newest [cap] of the others, in the same
+ * order. Trackers are never cut: many passing devices must not push one out of "Trackers".
+ */
+internal fun capBleDetectionsKeepingTrackers(
+    newestFirst: List<Detection>,
+    cap: Int = BLE_DETECTIONS_24H_CAP
+): List<Detection> {
+    if (newestFirst.size <= cap) return newestFirst
+    var others = 0
+    return newestFirst.filter { isTrackerDetection(it) || others++ < cap }
+}
+
+/** Every BLE detection of the last 24 h, before the list cap (the history buckets count all of them). */
+internal fun bleDetectionCount24h(state: BluetoothSensorUiState): Int = state.history24h.sumOf { it.count }
 
 @Composable
 internal fun BleNotScanningBanner() {
@@ -279,7 +291,7 @@ internal fun BleStatsCard(model: BluetoothScreenModel, settings: BleScanSettings
             add(BleStat("Last pass", lastScan?.let { sensorRelativeTime(it, System.currentTimeMillis()) } ?: "Never"))
             if (advanced) {
                 add(BleStat("Trackers, 24 h", state.trackerCount24h.toString()))
-                add(BleStat("Detections, 24 h", bleDetectionCountLabel(state.bleDetections24h.size)))
+                add(BleStat("Detections, 24 h", bleDetectionCount24h(state).toString()))
                 add(BleStat("Trackers nearby", model.trackersNearby.toString()))
                 add(BleStat("Seen this session", stats.bleDevicesSeen.toString()))
                 add(BleStat("Total BLE scans", stats.totalBleScans.toString()))
@@ -351,7 +363,7 @@ internal fun BleHistoryCard(state: BluetoothSensorUiState) {
     SensorHistoryStrip(
         buckets = state.history24h,
         legend = legend,
-        summary = "${bleDetectionCountLabel(state.bleDetections24h.size)} detections · ${state.trackerCount24h} trackers",
+        summary = "${bleDetectionCount24h(state)} detections · ${state.trackerCount24h} trackers",
         colorFor = { bucket ->
             val level = bleLevelForSeverity(bucket.severity)
             if (level == null || level.severity <= ThreatLevel.LOW.severity) hue else level.toColor()

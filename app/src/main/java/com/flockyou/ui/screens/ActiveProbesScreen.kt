@@ -24,7 +24,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import com.flockyou.ui.theme.FlockFonts
 import androidx.compose.ui.text.font.FontWeight
@@ -34,7 +33,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flockyou.scanner.flipper.FlipperConnectionState
 import com.flockyou.scanner.probes.*
 import com.flockyou.scanner.probes.execution.TireKickerInputs
-import com.flockyou.ui.components.SectionHeader
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
@@ -184,8 +182,8 @@ fun ActiveProbesScreen(
                     Spacer(modifier = Modifier.height(16.dp))
                     SafetyLimitsCard(
                         settings = settings,
-                        onUpdateLimits = { lf, ir, replay ->
-                            scope.launch { viewModel.setSafetyLimits(lf, ir, replay) }
+                        onUpdateLimits = { lf, ir ->
+                            scope.launch { viewModel.setSafetyLimits(lf, ir) }
                         }
                     )
                 }
@@ -665,7 +663,7 @@ private fun ProbeRow(
 @Composable
 private fun SafetyLimitsCard(
     settings: ActiveProbeSettings,
-    onUpdateLimits: (Int?, Int?, Int?) -> Unit
+    onUpdateLimits: (Int?, Int?) -> Unit
 ) {
     var expanded by remember { mutableStateOf(false) }
 
@@ -691,7 +689,7 @@ private fun SafetyLimitsCard(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "Configure maximum durations and counts",
+                        text = "Configure maximum durations",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -718,9 +716,6 @@ private fun SafetyLimitsCard(
                     var localIrMs by remember(settings.maxIrStrobeDurationMs) {
                         mutableFloatStateOf(settings.maxIrStrobeDurationMs.toFloat())
                     }
-                    var localReplayCount by remember(settings.maxReplayCount) {
-                        mutableFloatStateOf(settings.maxReplayCount.toFloat())
-                    }
 
                     // LF Duration
                     Text(
@@ -730,7 +725,7 @@ private fun SafetyLimitsCard(
                     Slider(
                         value = localLfMs,
                         onValueChange = { localLfMs = it },
-                        onValueChangeFinished = { onUpdateLimits(localLfMs.toInt(), null, null) },
+                        onValueChangeFinished = { onUpdateLimits(localLfMs.toInt(), null) },
                         modifier = Modifier.semantics { contentDescription = "Max LF duration"; stateDescription = "${localLfMs.toInt()} milliseconds" },
                         valueRange = 100f..5000f,
                         steps = 48
@@ -744,24 +739,10 @@ private fun SafetyLimitsCard(
                     Slider(
                         value = localIrMs,
                         onValueChange = { localIrMs = it },
-                        onValueChangeFinished = { onUpdateLimits(null, localIrMs.toInt(), null) },
+                        onValueChangeFinished = { onUpdateLimits(null, localIrMs.toInt()) },
                         modifier = Modifier.semantics { contentDescription = "Max IR strobe duration"; stateDescription = "${localIrMs.toInt()} milliseconds" },
                         valueRange = 100f..5000f,
                         steps = 48
-                    )
-
-                    // Replay Count
-                    Text(
-                        text = "Max Replay Count: ${localReplayCount.toInt()}",
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                    Slider(
-                        value = localReplayCount,
-                        onValueChange = { localReplayCount = it },
-                        onValueChangeFinished = { onUpdateLimits(null, null, localReplayCount.toInt()) },
-                        modifier = Modifier.semantics { contentDescription = "Max replay count"; stateDescription = "${localReplayCount.toInt()}" },
-                        valueRange = 1f..10f,
-                        steps = 8
                     )
                 }
             }

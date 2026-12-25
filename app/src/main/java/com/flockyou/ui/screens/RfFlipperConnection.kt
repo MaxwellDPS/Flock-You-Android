@@ -66,7 +66,7 @@ internal fun flipperStatusSentence(level: FlipperStatusLevel, flipper: FlipperUi
     FlipperStatusLevel.CONNECTING -> flipperConnectionStatusText(flipper)
     FlipperStatusLevel.SCAN_ERROR -> "Scan error: ${flipper.lastError.orEmpty()}"
     FlipperStatusLevel.LOW_BATTERY -> "Low battery"
-    FlipperStatusLevel.PAUSED -> "Scanning paused"
+    FlipperStatusLevel.PAUSED -> "Results paused"
     FlipperStatusLevel.ACTIVE -> "All systems active"
 }
 
@@ -76,7 +76,7 @@ internal fun flipperConnectionSupporting(flipper: FlipperUiState): String {
     if (flipper.connectionState != FlipperConnectionState.READY) return flipperStatusSentence(level, flipper)
     return listOfNotNull(
         flipper.status?.batteryPercent?.let { "battery $it%" },
-        "${flipperActiveLoopCount(flipper)} of 3 scans on",
+        "${flipperActiveLoopCount(flipper)} of 3 scans kept",
         "${flipper.detectionCount} detections",
         flipperStatusSentence(level, flipper).lowercase()
     ).joinToString(" · ").replaceFirstChar { it.uppercase() }

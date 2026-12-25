@@ -262,7 +262,6 @@ internal data class AppLockTechnicalSnapshot(
     val biometricStatus: String,
     val biometricStatusCode: Int,
     val biometricAvailable: Boolean,
-    val biometricKeySetUp: Boolean?,
     val isLocked: Boolean,
     val lastUnlockTime: Long,
     val failedAttempts: Int,
@@ -287,12 +286,10 @@ internal fun AppLockTechnicalDetails(snapshot: AppLockTechnicalSnapshot, modifie
         KeyValueRow("lockMethod", s.lockMethod.name)
         KeyValueRow("lockOnBackground", s.lockOnBackground.toString())
         KeyValueRow("lockTimeoutSeconds", "${s.lockTimeoutSeconds} (${lockTimeoutDescription(s.lockTimeoutSeconds)})")
-        KeyValueRow("requireAuthForSettings", s.requireAuthForSettings.toString())
         KeyValueRow("PIN", setOrNot(snapshot.pinSet))
         KeyValueRow("PIN hash / salt", setOrNot(snapshot.pinSet))
         KeyValueRow("Biometric status", "${snapshot.biometricStatus} (code ${snapshot.biometricStatusCode})")
         KeyValueRow("Biometric available", snapshot.biometricAvailable.toString())
-        KeyValueRow("Biometric key", snapshot.biometricKeySetUp?.let(::setOrNot) ?: "unknown")
         KeyValueRow("Locked now", snapshot.isLocked.toString())
         KeyValueRow("Last unlock", formatTime(snapshot.lastUnlockTime))
         KeyValueRow("Failed attempts", snapshot.failedAttempts.toString())
@@ -322,7 +319,6 @@ private val previewSnapshot = AppLockTechnicalSnapshot(
     biometricStatus = "Available",
     biometricStatusCode = 0,
     biometricAvailable = true,
-    biometricKeySetUp = false,
     isLocked = false,
     lastUnlockTime = 1_765_000_000_000L,
     failedAttempts = 1,

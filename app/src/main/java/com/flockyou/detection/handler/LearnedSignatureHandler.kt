@@ -41,8 +41,8 @@ import javax.inject.Singleton
  * - User notes and context preservation
  *
  * ## Usage Flow
- * 1. User sees an unknown device in the "Seen Devices" list
- * 2. User marks the device as "suspicious" via learnSignature()
+ * 1. User opens a Bluetooth or WiFi detection
+ * 2. User picks "Learn this device" (ScanningServiceConnection.learnDeviceSignature)
  * 3. Handler stores the device's fingerprint (MAC prefix, UUIDs, manufacturer IDs)
  * 4. Future scans check against learned signatures
  * 5. Matches generate HIGH threat detections
@@ -66,6 +66,9 @@ class LearnedSignatureHandler internal constructor(
 
         /** Default threat score for learned signature matches */
         const val LEARNED_SIGNATURE_THREAT_SCORE = 85
+
+        /** `Detection.manufacturer` of a learned-signature match. */
+        const val LEARNED_MANUFACTURER = "Learned Signature"
 
         /** Rate limit between detections of the same device (milliseconds) */
         const val DETECTION_RATE_LIMIT_MS = 60000L
@@ -94,10 +97,6 @@ class LearnedSignatureHandler internal constructor(
     @Volatile
     private var _isActive: Boolean = true
     val isActive: Boolean get() = _isActive
-
-    /** Learning mode - when enabled, signatures can be learned */
-    private val _learningModeEnabled = MutableStateFlow(false)
-    val learningModeEnabled: StateFlow<Boolean> = _learningModeEnabled.asStateFlow()
 
     /** Stored learned signatures */
     private val _learnedSignatures = MutableStateFlow<List<LearnedSignature>>(emptyList())
@@ -161,35 +160,8 @@ class LearnedSignatureHandler internal constructor(
         }
     }
 
-    /**
-     * All signatures to match against: the handler's own plus the ones learned through
-     * [com.flockyou.service.ScanningServiceState] (where the service-side learn/clear calls
-     * store them). Previously only the handler's own, never-populated list was consulted, so
-     * a learned device was never detected again.
-     */
-    private fun activeSignatures(): List<LearnedSignature> {
-        val own = _learnedSignatures.value
-        val shared = com.flockyou.service.ScanningServiceState.learnedSignatures.value
-        if (shared.isEmpty()) return own
-        val ownIds = own.map { it.id }.toSet()
-        return own + shared.filter { it.id !in ownIds }.map {
-            LearnedSignature(
-                id = it.id,
-                name = it.name,
-                protocol = DetectionProtocol.BLUETOOTH_LE,
-                macPrefix = it.macPrefix,
-                serviceUuids = it.serviceUuids,
-                manufacturerIds = it.manufacturerIds,
-                learnedAt = it.learnedAt,
-                notes = it.notes
-            )
-        }
-    }
-
     /** True when there is at least one learned signature to match against. */
-    fun hasSignatures(): Boolean =
-        _learnedSignatures.value.isNotEmpty() ||
-            com.flockyou.service.ScanningServiceState.learnedSignatures.value.isNotEmpty()
+    fun hasSignatures(): Boolean = _learnedSignatures.value.isNotEmpty()
 
     // ==================== Lifecycle ====================
 
@@ -213,23 +185,7 @@ class LearnedSignatureHandler internal constructor(
         lastDetectionTime.clear()
     }
 
-    // ==================== Learning Mode ====================
-
-    /**
-     * Enable learning mode to capture device signatures.
-     */
-    fun enableLearningMode() {
-        _learningModeEnabled.value = true
-        Log.d(TAG, "Learning mode enabled")
-    }
-
-    /**
-     * Disable learning mode.
-     */
-    fun disableLearningMode() {
-        _learningModeEnabled.value = false
-        Log.d(TAG, "Learning mode disabled")
-    }
+    // ==================== Learning ====================
 
     /**
      * Learn a BLE device signature from observed device data.
@@ -322,8 +278,9 @@ class LearnedSignatureHandler internal constructor(
             current.removeAll { it.id == signatureId }.also { if (it) _learnedSignatures.value = current }
         }
         if (removed) {
+            lastDetectionTime.remove(signatureId)
             persist()
-            Log.d(TAG, "Removed learned signature: $signatureId")
+            Log.d(TAG, "Removed a learned signature")
         }
     }
 
@@ -340,25 +297,6 @@ class LearnedSignatureHandler internal constructor(
         Log.d(TAG, "Cleared all learned signatures")
     }
 
-    /**
-     * Import signatures from external source.
-     */
-    fun importSignatures(signatures: List<LearnedSignature>) {
-        synchronized(signatureLock) {
-            val current = _learnedSignatures.value.toMutableList()
-            for (sig in signatures) {
-                current.removeAll { it.id == sig.id }
-                current.add(0, sig)
-            }
-            while (current.size > MAX_LEARNED_SIGNATURES) {
-                current.removeAt(current.lastIndex)
-            }
-            _learnedSignatures.value = current
-        }
-        persist()
-        Log.i(TAG, "Imported ${signatures.size} signatures, total: ${_learnedSignatures.value.size}")
-    }
-
     // ==================== Detection Processing ====================
 
     /**
@@ -368,7 +306,7 @@ class LearnedSignatureHandler internal constructor(
      * @return LearnedSignatureResult if a match is found, null otherwise
      */
     fun checkBleDevice(context: LearnedSignatureContext.Ble): LearnedSignatureResult? {
-        val signatures = activeSignatures()
+        val signatures = _learnedSignatures.value
         if (!_isActive || signatures.isEmpty()) {
             return null
         }
@@ -397,12 +335,14 @@ class LearnedSignatureHandler internal constructor(
             val matchesMfg = signature.manufacturerIds.isNotEmpty() &&
                     signature.manufacturerIds.any { context.manufacturerIds.contains(it) }
             val matchesName = !signature.name.isNullOrBlank() && signature.name == context.deviceName
-            val signatureHasPayloadInfo =
-                signature.serviceUuids.isNotEmpty() || signature.manufacturerIds.isNotEmpty()
 
             // A manufacturer ID on its own identifies a vendor (learning one iPhone would flag
-            // every Apple device), and a MAC prefix on its own is only an OUI. Require two
-            // agreeing factors unless the signature has nothing but the prefix.
+            // every Apple device), a MAC prefix on its own is only an OUI, and service UUIDs on
+            // their own identify a product (learning one Tile would flag every Tile). Require two
+            // agreeing factors. Detection-lowering justification: signatures learned from a stored
+            // detection carry no manufacturer ID, which used to let either factor match alone; no
+            // signature could be learned before, so no working match is lost, and the device's own
+            // address always matches.
             //
             // A device learned from a random address is keyed on its stable features: service
             // UUIDs as above; otherwise its advertised name (with the manufacturer ID too when
@@ -410,9 +350,8 @@ class LearnedSignatureHandler internal constructor(
             val matchesExactMac = signature.id.equals(context.macAddress, ignoreCase = true)
             val isMatch = when {
                 matchesExactMac -> true
-                matchesUuids -> matchesMfg || matchesPrefix || matchesName ||
-                    signature.manufacturerIds.isEmpty()
-                matchesPrefix -> matchesMfg || matchesName || !signatureHasPayloadInfo
+                matchesUuids -> matchesMfg || matchesPrefix || matchesName
+                matchesPrefix -> matchesMfg || matchesName
                 !prefixIsStable && matchesName -> signature.serviceUuids.isEmpty() &&
                     (signature.manufacturerIds.isEmpty() || matchesMfg)
                 else -> false
@@ -441,8 +380,7 @@ class LearnedSignatureHandler internal constructor(
                 return LearnedSignatureResult(
                     detection = detection,
                     signature = signature,
-                    matchReasons = matchReasons,
-                    aiPrompt = buildAiPrompt(context, signature, matchReasons)
+                    matchReasons = matchReasons
                 )
             }
         }
@@ -457,7 +395,7 @@ class LearnedSignatureHandler internal constructor(
      * @return LearnedSignatureResult if a match is found, null otherwise
      */
     fun checkWifiNetwork(context: LearnedSignatureContext.Wifi): LearnedSignatureResult? {
-        val signatures = activeSignatures()
+        val signatures = _learnedSignatures.value
         if (!_isActive || signatures.isEmpty()) {
             return null
         }
@@ -508,8 +446,7 @@ class LearnedSignatureHandler internal constructor(
                 return LearnedSignatureResult(
                     detection = detection,
                     signature = signature,
-                    matchReasons = matchReasons,
-                    aiPrompt = buildWifiAiPrompt(context, signature, matchReasons)
+                    matchReasons = matchReasons
                 )
             }
         }
@@ -559,7 +496,7 @@ class LearnedSignatureHandler internal constructor(
             longitude = currentLongitude,
             threatLevel = ThreatLevel.HIGH,
             threatScore = LEARNED_SIGNATURE_THREAT_SCORE,
-            manufacturer = "Learned Signature",
+            manufacturer = LEARNED_MANUFACTURER,
             serviceUuids = signature.serviceUuids.joinToString(","),
             matchedPatterns = buildMatchedPatternsJson(
                 listOf(
@@ -576,96 +513,6 @@ class LearnedSignatureHandler internal constructor(
             postfix = "\"]",
             separator = "\",\""
         ) { it.replace("\"", "\\\"") }
-    }
-
-    private fun buildAiPrompt(
-        context: LearnedSignatureContext.Ble,
-        signature: LearnedSignature,
-        matchReasons: List<String>
-    ): String {
-        return """User-Learned Suspicious Device Detected
-
-=== Detection Data ===
-MAC Address: ${context.macAddress}
-Device Name: ${context.deviceName ?: "(none)"}
-Signal Strength: ${context.rssi} dBm
-Location: ${formatLocation()}
-
-=== Learned Signature Match ===
-Original Device ID: ${signature.id}
-Original Name: ${signature.name ?: "(none)"}
-Learned At: ${java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.getDefault(java.util.Locale.Category.FORMAT)).format(signature.learnedAt)}
-User Notes: ${signature.notes ?: "(none)"}
-
-Match Reasons:
-${matchReasons.joinToString("\n") { "- $it" }}
-
-=== Signature Details ===
-MAC Prefix: ${signature.macPrefix}
-Service UUIDs: ${signature.serviceUuids.joinToString(", ").ifEmpty { "(none)" }}
-Manufacturer IDs: ${signature.manufacturerIds.joinToString(", ") { "0x${it.toString(16).uppercase()}" }.ifEmpty { "(none)" }}
-
-=== Context ===
-This device was previously flagged as suspicious by the user.
-The user chose to "learn" this device's signature after observing it.
-
-This is a HIGH priority alert because the user specifically identified
-this device pattern as concerning.
-
-Please analyze:
-1. Why might this device be following the user?
-2. What type of device does this signature suggest?
-3. Recommended actions for the user
-4. Any additional context about the device type"""
-    }
-
-    private fun buildWifiAiPrompt(
-        context: LearnedSignatureContext.Wifi,
-        signature: LearnedSignature,
-        matchReasons: List<String>
-    ): String {
-        return """User-Learned Suspicious WiFi Network Detected
-
-=== Detection Data ===
-BSSID: ${context.bssid}
-SSID: ${context.ssid ?: "(hidden)"}
-Signal Strength: ${context.rssi} dBm
-Location: ${formatLocation()}
-
-=== Learned Signature Match ===
-Original Network ID: ${signature.id}
-Original SSID: ${signature.ssid ?: signature.name ?: "(none)"}
-Learned At: ${java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.getDefault(java.util.Locale.Category.FORMAT)).format(signature.learnedAt)}
-User Notes: ${signature.notes ?: "(none)"}
-
-Match Reasons:
-${matchReasons.joinToString("\n") { "- $it" }}
-
-=== Context ===
-This WiFi network was previously flagged as suspicious by the user.
-The user chose to "learn" this network's signature after observing it.
-
-This is a HIGH priority alert because the user specifically identified
-this network pattern as concerning.
-
-Possible reasons for concern:
-- Network appearing at multiple locations (following pattern)
-- Unusual SSID pattern
-- Appearing during sensitive activities
-- Matches known surveillance equipment patterns
-
-Please analyze:
-1. Why might this network be following the user?
-2. Is this likely a surveillance device or tracking mechanism?
-3. Recommended actions for the user"""
-    }
-
-    private fun formatLocation(): String {
-        return if (currentLatitude != null && currentLongitude != null) {
-            "%.6f, %.6f".format(currentLatitude, currentLongitude)
-        } else {
-            "Location unavailable"
-        }
     }
 }
 
@@ -752,11 +599,9 @@ sealed class LearnedSignatureContext {
  * @property detection The generated Detection object
  * @property signature The matched learned signature
  * @property matchReasons List of reasons why this matched (MAC prefix, UUID, etc.)
- * @property aiPrompt Contextual prompt for AI analysis
  */
 data class LearnedSignatureResult(
     val detection: Detection,
     val signature: LearnedSignature,
-    val matchReasons: List<String>,
-    val aiPrompt: String
+    val matchReasons: List<String>
 )

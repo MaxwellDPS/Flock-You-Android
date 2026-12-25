@@ -2,6 +2,7 @@ package com.flockyou.data
 
 import android.content.Context
 import com.flockyou.config.NetworkConfig
+import com.flockyou.config.OemFeatureFlags
 import android.content.SharedPreferences
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.*
@@ -93,17 +94,13 @@ data class AiSettings(
     val preferredEngine: String = "auto", // LLM engine preference: auto, gemini-nano, mediapipe, rule-based
     val modelSizeMb: Long = 0,
     val useGpuAcceleration: Boolean = true,
-    val useNpuAcceleration: Boolean = true, // Pixel NPU support
     val analyzeDetections: Boolean = true,
-    val generateThreatAssessments: Boolean = true,
-    val identifyUnknownDevices: Boolean = true,
     /** Legacy switch, stored but never read by the pipeline. Superseded by [autoAnalyzeLevel]. */
     val autoAnalyzeNewDetections: Boolean = false,
     /** An [AutoAnalyzeLevel] id: which new detections are analysed at once. */
     val autoAnalyzeLevel: String = AutoAnalyzeLevel.DEFAULT.id,
     val enableContextualAnalysis: Boolean = true, // Use location/time patterns
-    val enableBatchAnalysis: Boolean = false, // Batch analysis for density mapping
-    val trackAnalysisFeedback: Boolean = true, // Learn from user feedback
+    val trackAnalysisFeedback: Boolean = true, // The user's verdicts adjust the shown confidence
     val enableFalsePositiveFiltering: Boolean = true, // Auto-filter likely false positives
     val maxTokens: Int = 1024,
     val temperatureTenths: Int = 7, // 0.7 stored as int to avoid float precision issues
@@ -496,15 +493,13 @@ enum class ActionPriority { IMMEDIATE, HIGH, MEDIUM, LOW }
 data class InferenceConfig(
     val maxTokens: Int,
     val temperature: Float,
-    val useGpuAcceleration: Boolean,
-    val useNpuAcceleration: Boolean
+    val useGpuAcceleration: Boolean
 ) {
     companion object {
         fun fromSettings(settings: AiSettings): InferenceConfig = InferenceConfig(
             maxTokens = settings.maxTokens,
             temperature = settings.temperatureTenths / 10f,
-            useGpuAcceleration = settings.useGpuAcceleration,
-            useNpuAcceleration = settings.useNpuAcceleration
+            useGpuAcceleration = settings.useGpuAcceleration
         )
     }
 }
@@ -517,20 +512,6 @@ data class ContextualInsights(
     val historicalContext: String? = null // e.g., "First seen 2 weeks ago"
 )
 
-/**
- * Batch analysis result for density mapping and route analysis
- */
-data class BatchAnalysisResult(
-    val success: Boolean,
-    val totalDevicesAnalyzed: Int,
-    val surveillanceDensityScore: Int, // 0-100
-    val hotspots: List<SurveillanceHotspot>,
-    val routeAnalysis: RouteAnalysis? = null,
-    val anomalies: List<String>,
-    val processingTimeMs: Long,
-    val error: String? = null
-)
-
 data class SurveillanceHotspot(
     val latitude: Double,
     val longitude: Double,
@@ -539,33 +520,6 @@ data class SurveillanceHotspot(
     val threatLevel: String,
     val dominantDeviceType: String
 )
-
-data class RouteAnalysis(
-    val totalRouteLength: Double, // meters
-    val surveillanceExposure: Int, // percentage of route under surveillance
-    val safestAlternative: String? = null, // Description of safer route
-    val highRiskSegments: List<String>
-)
-
-/**
- * User feedback for analysis learning
- */
-data class AnalysisFeedback(
-    val detectionId: String,
-    val analysisTimestamp: Long,
-    val wasHelpful: Boolean,
-    val feedbackType: FeedbackType,
-    val userCorrection: String? = null
-)
-
-enum class FeedbackType {
-    ACCURATE, // Analysis was accurate
-    INACCURATE_DEVICE_TYPE, // Wrong device identification
-    INACCURATE_THREAT_LEVEL, // Wrong threat assessment
-    MISSING_INFO, // Analysis missed important information
-    TOO_VERBOSE, // Analysis was too long
-    NOT_HELPFUL // General unhelpful
-}
 
 /**
  * Status of the AI model download/initialization.
@@ -594,14 +548,10 @@ class AiSettingsRepository @Inject constructor(
         val PREFERRED_ENGINE = stringPreferencesKey("ai_preferred_engine")
         val MODEL_SIZE_MB = longPreferencesKey("ai_model_size_mb")
         val USE_GPU = booleanPreferencesKey("ai_use_gpu")
-        val USE_NPU = booleanPreferencesKey("ai_use_npu")
         val ANALYZE_DETECTIONS = booleanPreferencesKey("ai_analyze_detections")
-        val GENERATE_THREAT_ASSESSMENTS = booleanPreferencesKey("ai_generate_threat_assessments")
-        val IDENTIFY_UNKNOWN = booleanPreferencesKey("ai_identify_unknown")
         val AUTO_ANALYZE = booleanPreferencesKey("ai_auto_analyze")
         val AUTO_ANALYZE_LEVEL = stringPreferencesKey("ai_auto_analyze_level")
         val CONTEXTUAL_ANALYSIS = booleanPreferencesKey("ai_contextual_analysis")
-        val BATCH_ANALYSIS = booleanPreferencesKey("ai_batch_analysis")
         val TRACK_FEEDBACK = booleanPreferencesKey("ai_track_feedback")
         val FALSE_POSITIVE_FILTERING = booleanPreferencesKey("ai_false_positive_filtering")
         val MAX_TOKENS = intPreferencesKey("ai_max_tokens")
@@ -664,20 +614,17 @@ class AiSettingsRepository @Inject constructor(
 
     val settings: Flow<AiSettings> = combine(context.aiSettingsDataStore.data, huggingFaceToken) { prefs, hfToken ->
         AiSettings(
-            enabled = prefs[Keys.ENABLED] ?: false,
+            // A build without the AI feature has no switch to turn a stored "on" off again
+            enabled = OemFeatureFlags.AI_ENABLED && (prefs[Keys.ENABLED] ?: false),
             modelDownloaded = prefs[Keys.MODEL_DOWNLOADED] ?: false,
             selectedModel = prefs[Keys.SELECTED_MODEL] ?: "rule-based",
             preferredEngine = prefs[Keys.PREFERRED_ENGINE] ?: "auto",
             modelSizeMb = prefs[Keys.MODEL_SIZE_MB] ?: 0,
             useGpuAcceleration = prefs[Keys.USE_GPU] ?: true,
-            useNpuAcceleration = prefs[Keys.USE_NPU] ?: true,
             analyzeDetections = prefs[Keys.ANALYZE_DETECTIONS] ?: true,
-            generateThreatAssessments = prefs[Keys.GENERATE_THREAT_ASSESSMENTS] ?: true,
-            identifyUnknownDevices = prefs[Keys.IDENTIFY_UNKNOWN] ?: true,
             autoAnalyzeNewDetections = prefs[Keys.AUTO_ANALYZE] ?: false,
             autoAnalyzeLevel = AutoAnalyzeLevel.fromId(prefs[Keys.AUTO_ANALYZE_LEVEL]).id,
             enableContextualAnalysis = prefs[Keys.CONTEXTUAL_ANALYSIS] ?: true,
-            enableBatchAnalysis = prefs[Keys.BATCH_ANALYSIS] ?: false,
             trackAnalysisFeedback = prefs[Keys.TRACK_FEEDBACK] ?: true,
             enableFalsePositiveFiltering = prefs[Keys.FALSE_POSITIVE_FILTERING] ?: true,
             maxTokens = prefs[Keys.MAX_TOKENS] ?: 1024,
@@ -768,20 +715,8 @@ class AiSettingsRepository @Inject constructor(
         context.aiSettingsDataStore.edit { it[Keys.USE_GPU] = useGpu }
     }
 
-    suspend fun setUseNpuAcceleration(useNpu: Boolean) {
-        context.aiSettingsDataStore.edit { it[Keys.USE_NPU] = useNpu }
-    }
-
     suspend fun setAnalyzeDetections(enabled: Boolean) {
         context.aiSettingsDataStore.edit { it[Keys.ANALYZE_DETECTIONS] = enabled }
-    }
-
-    suspend fun setGenerateThreatAssessments(enabled: Boolean) {
-        context.aiSettingsDataStore.edit { it[Keys.GENERATE_THREAT_ASSESSMENTS] = enabled }
-    }
-
-    suspend fun setIdentifyUnknownDevices(enabled: Boolean) {
-        context.aiSettingsDataStore.edit { it[Keys.IDENTIFY_UNKNOWN] = enabled }
     }
 
     suspend fun setAutoAnalyzeNewDetections(enabled: Boolean) {
@@ -802,10 +737,6 @@ class AiSettingsRepository @Inject constructor(
 
     suspend fun setContextualAnalysis(enabled: Boolean) {
         context.aiSettingsDataStore.edit { it[Keys.CONTEXTUAL_ANALYSIS] = enabled }
-    }
-
-    suspend fun setBatchAnalysis(enabled: Boolean) {
-        context.aiSettingsDataStore.edit { it[Keys.BATCH_ANALYSIS] = enabled }
     }
 
     suspend fun setTrackFeedback(enabled: Boolean) {

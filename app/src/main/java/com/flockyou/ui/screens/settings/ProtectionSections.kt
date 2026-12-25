@@ -80,7 +80,7 @@ internal const val QUIET_TRACKERS_EXCEPTIONS =
 
 /** Preset descriptions as drawn in Protection.dc.html. */
 internal fun presetDescription(preset: ProtectionPreset): String = when (preset) {
-    ProtectionPreset.ESSENTIAL -> "Only fake cell towers, police gear and ALPR cameras. Fewest alerts."
+    ProtectionPreset.ESSENTIAL -> "Fake cell towers, police gear, cameras, trackers, and attacks on your phone or Wi-Fi. Fewest alerts."
     ProtectionPreset.BALANCED -> "Everything with a low false-alarm rate. Recommended."
     ProtectionPreset.PARANOID -> "Every sensor, highest sensitivity. Expect alerts in cities."
     ProtectionPreset.CUSTOM -> "Your own sensor and device choices."
@@ -96,7 +96,7 @@ internal fun presetSensitivityLabel(preset: ProtectionPreset): String = when (pr
 
 /** Enabled-pattern summary of the former preset selector. */
 internal fun presetPatternSummary(preset: ProtectionPreset): String = when (preset) {
-    ProtectionPreset.ESSENTIAL -> "ALPR cameras, known trackers, IMSI catchers"
+    ProtectionPreset.ESSENTIAL -> "IMSI catchers, police and forensic equipment, ALPR and hidden cameras, trackers, Wi-Fi attacks, forced satellite links"
     ProtectionPreset.BALANCED -> "All surveillance devices, cellular anomalies, WiFi threats"
     ProtectionPreset.PARANOID -> "All patterns enabled, low thresholds, tracking alerts"
     ProtectionPreset.CUSTOM -> "User-defined configuration"

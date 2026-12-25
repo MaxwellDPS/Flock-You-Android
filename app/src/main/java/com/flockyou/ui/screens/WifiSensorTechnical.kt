@@ -28,7 +28,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.flockyou.monitoring.ScannerThreadingMonitor
 import com.flockyou.service.DetectorHealthStatus
 import com.flockyou.service.RogueWifiMonitor
 import com.flockyou.service.ScanError
@@ -58,7 +57,7 @@ import kotlinx.coroutines.withContext
  *   and channel congestion, Service health link; advanced: the same values and the debug-export rogue-WiFi summary
  *   as visual groups (wifiTechnicalGroups), then every field of the environment status, scan statistics, buckets,
  *   network history and following sightings, folded).
- * - Wi-Fi sensor diagnostics (advanced only): detector health, threading, errors.
+ * - Wi-Fi sensor diagnostics (advanced only): detector health, errors.
  */
 
 private const val TOP_CHANNELS = 5
@@ -336,17 +335,14 @@ private fun WifiNetworkHistorySections(
 private data class WifiHealthSlice(
     val wifiDetector: DetectorHealthStatus?,
     val rogueDetector: DetectorHealthStatus?,
-    val wifiScanner: ScannerThreadingMonitor.ScannerThreadState?,
-    val rogueScanner: ScannerThreadingMonitor.ScannerThreadState?,
-    val errors: List<ScanError>,
-    val alerts: List<ScannerThreadingMonitor.ThreadingAlert>
+    val errors: List<ScanError>
 )
 
 private fun isWifiName(name: String): Boolean = name.contains("wifi", ignoreCase = true)
 
 /**
  * Advanced-only Wi-Fi sensor diagnostics: subsystem status (incl. the Paused reason), the WiFi and rogue-WiFi
- * detectors, the WiFi scanner and rogue-WiFi detector threads, and recent Wi-Fi errors / threading alerts.
+ * detectors, and recent Wi-Fi errors.
  * Collects [MainViewModel.sensorHealthState] only in advanced mode.
  */
 @Composable
@@ -358,10 +354,7 @@ internal fun WifiDiagnosticsSection(viewModel: MainViewModel, wifiStatus: Subsys
                 WifiHealthSlice(
                     wifiDetector = h.detectorHealth[DetectorHealthStatus.DETECTOR_WIFI],
                     rogueDetector = h.detectorHealth[DetectorHealthStatus.DETECTOR_ROGUE_WIFI],
-                    wifiScanner = h.threadingScannerStates[ScannerThreadingMonitor.SCANNER_WIFI],
-                    rogueScanner = h.threadingScannerStates[ScannerThreadingMonitor.DETECTOR_ROGUE_WIFI],
-                    errors = h.recentErrors.filter { isWifiName(it.subsystem) },
-                    alerts = h.threadingAlerts.filter { isWifiName(it.scannerId) }
+                    errors = h.recentErrors.filter { isWifiName(it.subsystem) }
                 )
             }
             .distinctUntilChanged()
@@ -373,7 +366,6 @@ internal fun WifiDiagnosticsSection(viewModel: MainViewModel, wifiStatus: Subsys
         SensorDiagnosticsSection(
             subsystemStatus = wifiStatus,
             detectorHealth = current?.wifiDetector,
-            scannerState = current?.wifiScanner,
             extra = current?.errors.orEmpty().mapIndexed { i, e ->
                 RawField(
                     "Error ${i + 1}",
@@ -382,14 +374,10 @@ internal fun WifiDiagnosticsSection(viewModel: MainViewModel, wifiStatus: Subsys
                 )
             }
         )
-        if (current != null && (current.rogueDetector != null || current.rogueScanner != null || current.alerts.isNotEmpty())) {
+        if (current?.rogueDetector != null) {
             SensorDiagnosticsSection(
                 subsystemStatus = null,
-                detectorHealth = current.rogueDetector,
-                scannerState = current.rogueScanner,
-                extra = current.alerts.mapIndexed { i, a ->
-                    RawField("Threading alert ${i + 1}", "${a.severity} · ${a.title}: ${a.message} (${UiTimeFormat.format(a.timestamp, WIFI_TIME_PATTERN)})")
-                }
+                detectorHealth = current.rogueDetector
             )
         }
     }

@@ -48,6 +48,9 @@ data class BroadcastSettings(
         const val ACTION_ULTRASONIC = "com.flockyou.ULTRASONIC"
         const val ACTION_GNSS_ANOMALY = "com.flockyou.GNSS_ANOMALY"
 
+        /** Samsung modem diagnostics (OEM builds); follows the cellular switch. */
+        const val ACTION_SHANNON_SDM_ANOMALY = "com.flockyou.SHANNON_SDM_ANOMALY"
+
         // Extra keys for broadcast intents
         const val EXTRA_DETECTION_ID = "detection_id"
         const val EXTRA_DEVICE_TYPE = "device_type"

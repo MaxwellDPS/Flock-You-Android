@@ -225,10 +225,6 @@ class ScanningServiceConnection(private val context: Context) {
     private val _liveScanConfig = MutableStateFlow<ScanConfig?>(null)
     val liveScanConfig: StateFlow<ScanConfig?> = _liveScanConfig.asStateFlow()
 
-    // The service's learning-mode switch; null until the service has reported it.
-    private val _learningModeEnabled = MutableStateFlow<Boolean?>(null)
-    val learningModeEnabled: StateFlow<Boolean?> = _learningModeEnabled.asStateFlow()
-
     // Detection refresh event (notifies UI to refresh detections from database)
     private val _detectionRefreshEvent = MutableSharedFlow<Unit>(replay = 0, extraBufferCapacity = 1)
     val detectionRefreshEvent: SharedFlow<Unit> = _detectionRefreshEvent.asSharedFlow()
@@ -236,12 +232,6 @@ class ScanningServiceConnection(private val context: Context) {
     // Threading monitor data (mirrored from service process)
     private val _threadingSystemState = MutableStateFlow<com.flockyou.monitoring.ScannerThreadingMonitor.SystemThreadingState?>(null)
     val threadingSystemState: StateFlow<com.flockyou.monitoring.ScannerThreadingMonitor.SystemThreadingState?> = _threadingSystemState.asStateFlow()
-
-    private val _threadingScannerStates = MutableStateFlow<Map<String, com.flockyou.monitoring.ScannerThreadingMonitor.ScannerThreadState>>(emptyMap())
-    val threadingScannerStates: StateFlow<Map<String, com.flockyou.monitoring.ScannerThreadingMonitor.ScannerThreadState>> = _threadingScannerStates.asStateFlow()
-
-    private val _threadingAlerts = MutableStateFlow<List<com.flockyou.monitoring.ScannerThreadingMonitor.ThreadingAlert>>(emptyList())
-    val threadingAlerts: StateFlow<List<com.flockyou.monitoring.ScannerThreadingMonitor.ThreadingAlert>> = _threadingAlerts.asStateFlow()
 
     /** Whether Android Auto boost mode is currently active */
     internal val _isBoostModeActive = MutableStateFlow(false)
@@ -375,7 +365,6 @@ class ScanningServiceConnection(private val context: Context) {
         _adsbLive.value = com.flockyou.adsb.live.AdsbLiveSnapshot()
         _gnssMonitorStatus.value = SubsystemStatus.Idle
         _liveScanConfig.value = null
-        _learningModeEnabled.value = null
     }
 
     /**
@@ -708,20 +697,6 @@ class ScanningServiceConnection(private val context: Context) {
     }
 
     /**
-     * Request threading monitor data from the service.
-     */
-    fun requestThreadingData() {
-        if (!_isBound.value) return
-        try {
-            val msg = Message.obtain(null, ScanningServiceIpc.MSG_REQUEST_THREADING_DATA)
-            msg.replyTo = clientMessenger
-            serviceMessenger?.send(msg)
-        } catch (e: RemoteException) {
-            Log.e(tag, "Failed to request threading data", e)
-        }
-    }
-
-    /**
      * Update scan settings in the service process via IPC.
      */
     fun updateScanSettings(
@@ -875,6 +850,12 @@ class ScanningServiceConnection(private val context: Context) {
     fun learnDeviceSignature(detectionId: String): Boolean =
         sendDetectionCommand(ScanningServiceIpc.MSG_LEARN_DEVICE_SIGNATURE) {
             putString(ScanningServiceIpc.KEY_DETECTION_ID, detectionId)
+        }
+
+    /** Ask the service to forget one learned signature. */
+    fun removeLearnedSignature(signatureId: String): Boolean =
+        sendDetectionCommand(ScanningServiceIpc.MSG_REMOVE_LEARNED_SIGNATURE) {
+            putString(ScanningServiceIpc.KEY_SIGNATURE_ID, signatureId)
         }
 
     // ---- Flipper Zero detections processed by the service (FlipperIngest.kt) ----
@@ -1451,10 +1432,6 @@ class ScanningServiceConnection(private val context: Context) {
         }
     }
 
-    internal fun updateLearningModeEnabled(enabled: Boolean) {
-        _learningModeEnabled.value = enabled
-    }
-
     internal fun updateLiveScanConfig(json: String?) {
         if (json == null) return
         try {
@@ -1465,9 +1442,7 @@ class ScanningServiceConnection(private val context: Context) {
     }
 
     internal fun updateThreadingData(
-        systemStateJson: String?,
-        scannerStatesJson: String?,
-        alertsJson: String?
+        systemStateJson: String?
     ) {
         try {
             systemStateJson?.let {
@@ -1476,16 +1451,6 @@ class ScanningServiceConnection(private val context: Context) {
                     com.flockyou.monitoring.ScannerThreadingMonitor.SystemThreadingState::class.java
                 )
                 _threadingSystemState.update { state }
-            }
-            scannerStatesJson?.let {
-                val type = object : TypeToken<Map<String, com.flockyou.monitoring.ScannerThreadingMonitor.ScannerThreadState>>() {}.type
-                val states: Map<String, com.flockyou.monitoring.ScannerThreadingMonitor.ScannerThreadState> = ScanningServiceIpc.gson.fromJson(it, type)
-                _threadingScannerStates.update { states }
-            }
-            alertsJson?.let {
-                val type = object : TypeToken<List<com.flockyou.monitoring.ScannerThreadingMonitor.ThreadingAlert>>() {}.type
-                val alerts: List<com.flockyou.monitoring.ScannerThreadingMonitor.ThreadingAlert> = ScanningServiceIpc.gson.fromJson(it, type)
-                _threadingAlerts.update { alerts }
             }
         } catch (e: Exception) {
             Log.e(tag, "Failed to parse threading data JSON", e)

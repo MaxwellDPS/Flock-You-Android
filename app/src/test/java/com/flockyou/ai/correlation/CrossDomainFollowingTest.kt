@@ -1,7 +1,6 @@
 package com.flockyou.ai.correlation
 
 import android.util.Log
-import com.flockyou.ai.LlmEngineManager
 import com.flockyou.data.model.Detection
 import com.flockyou.data.model.DetectionMethod
 import com.flockyou.data.model.DetectionProtocol
@@ -10,7 +9,6 @@ import com.flockyou.data.model.SignalStrength
 import com.flockyou.data.model.ThreatLevel
 import com.flockyou.detection.framework.TrackerFollowingLedger
 import io.mockk.every
-import io.mockk.mockk
 import io.mockk.mockkStatic
 import io.mockk.unmockkStatic
 import kotlinx.coroutines.test.runTest
@@ -36,8 +34,7 @@ class CrossDomainFollowingTest {
         every { Log.d(any(), any()) } returns 0
         every { Log.i(any(), any()) } returns 0
         every { Log.w(any(), any<String>()) } returns 0
-        analyzer = CrossDomainAnalyzer(mockk<LlmEngineManager>(relaxed = true), ledger)
-        analyzer.updateConfig(CorrelationConfig(enableLlmEnhancement = false))
+        analyzer = CrossDomainAnalyzer(ledger)
     }
 
     @After

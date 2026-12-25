@@ -51,8 +51,16 @@ class SettingsHubSummaryTest {
             state(SettingsHubInputs(nukeEnabled = true)).row(SettingsHubRows.EMERGENCY_WIPE)?.flag
         )
         assertNull(state(SettingsHubInputs(nukeEnabled = false)).row(SettingsHubRows.EMERGENCY_WIPE)?.flag)
-        assertEquals("Duress PIN, dead-man switch",
-            state(SettingsHubInputs()).sub(SettingsHubRows.EMERGENCY_WIPE))
+    }
+
+    @Test
+    fun `emergency wipe row tells armed from not armed and counts ready triggers`() {
+        fun sub(armed: Boolean, triggers: Int) =
+            state(SettingsHubInputs(nukeEnabled = armed, nukeTriggersOn = triggers)).sub(SettingsHubRows.EMERGENCY_WIPE)
+        assertEquals("Not armed · duress PIN, dead-man switch", sub(armed = false, triggers = 0))
+        assertEquals("Not armed · 1 trigger set up", sub(armed = false, triggers = 1))
+        assertEquals("2 triggers ready", sub(armed = true, triggers = 2))
+        assertEquals("Armed, but no trigger can fire", sub(armed = true, triggers = 0))
     }
 
     @Test

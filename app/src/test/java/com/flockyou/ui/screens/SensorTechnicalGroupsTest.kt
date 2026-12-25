@@ -465,7 +465,7 @@ class SensorTechnicalGroupsTest {
     fun `rf groups show every flipper, sub-GHz and environment row`() {
         for (ready in listOf(true, false)) {
             for (activity in listOf(subGhz, SubGhzActivity())) {
-                val input = RfFlipperTechInput(flipper(ready), isInstalling = !ready, installProgress = null, subGhz = activity)
+                val input = RfFlipperTechInput(flipper(ready), subGhz = activity)
                 for (env in listOf(rfStatus, null)) {
                     val groups = rfScreenTechGroups(env, input)
                     assertNoEmptyGroups(groups)
@@ -486,7 +486,7 @@ class SensorTechnicalGroupsTest {
 
     @Test
     fun `rf rows keep their old wording`() {
-        val input = RfFlipperTechInput(flipper(true), false, null, subGhz)
+        val input = RfFlipperTechInput(flipper(true), subGhz)
         val rows = rfFlipperLinkRows(input, advanced = false).toMap()
         assertEquals("BLUETOOTH · READY", rows["Link"])
         assertEquals("Flock Bridge · running", rows["FAP"])
@@ -539,9 +539,6 @@ class SensorTechnicalGroupsTest {
         assertShown(flipperCounterRows(flipperStatus, advanced = true), flipperCounterTechGroups(flipperStatus))
         assertEquals(4, flipperCounterRows(flipperStatus, advanced = false).size)
         assertEquals("v2", flipperCounterRows(flipperStatus, advanced = true).toMap()["Protocol version"])
-        for ((installing, progress) in listOf(true to "42%", false to null)) {
-            assertShown(flipperInstallRows(installing, progress), listOf(flipperInstallTechGroup(installing, progress)))
-        }
     }
 
     // endregion

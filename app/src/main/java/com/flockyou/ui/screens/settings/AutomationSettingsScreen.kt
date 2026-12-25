@@ -24,6 +24,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.flockyou.config.OemFeatureFlags
 import com.flockyou.data.BroadcastSettings
 import com.flockyou.ui.components.FlockTopBar
 import com.flockyou.ui.components.KeyValueRow
@@ -87,8 +88,13 @@ internal val AUTOMATION_ACTIONS: List<Pair<String, String>> = listOf(
     BroadcastSettings.ACTION_SATELLITE_ANOMALY to "Satellite anomalies",
     BroadcastSettings.ACTION_WIFI_ANOMALY to "Wi-Fi anomalies",
     BroadcastSettings.ACTION_RF_ANOMALY to "RF anomalies",
-    BroadcastSettings.ACTION_ULTRASONIC to "Ultrasonic beacons"
-)
+    BroadcastSettings.ACTION_ULTRASONIC to "Ultrasonic beacons",
+    BroadcastSettings.ACTION_GNSS_ANOMALY to "GPS anomalies"
+) + if (OemFeatureFlags.SHANNON_DIAG_ENABLED) {
+    listOf(BroadcastSettings.ACTION_SHANNON_SDM_ANOMALY to "Modem diagnostics (cellular switch)")
+} else {
+    emptyList()
+}
 
 /** Every extra key a broadcast may carry. */
 internal val AUTOMATION_EXTRAS: List<String> = listOf(
@@ -178,7 +184,6 @@ private fun AutomationTechnicalDetails(settings: BroadcastSettings) {
             label = "Delivery",
             value = settings.targetPackageOrNull?.let { "explicit ($it)" } ?: "implicit (any installed app)"
         )
-        KeyValueRow(label = "GNSS action", value = BroadcastSettings.ACTION_GNSS_ANOMALY)
         RawFieldsSection(
             fields = AUTOMATION_ACTION_FIELDS,
             title = "Intent actions"

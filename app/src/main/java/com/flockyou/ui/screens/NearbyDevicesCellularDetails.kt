@@ -21,7 +21,6 @@ import com.flockyou.ui.components.viz.TechGroup
 import com.flockyou.ui.components.viz.TechGroups
 import com.flockyou.ui.components.viz.TechStat
 import com.flockyou.ui.components.viz.TechTone
-import com.flockyou.ui.navigation.ProtectionSensors
 import com.flockyou.ui.navigation.Route
 import com.flockyou.ui.theme.FlockTheme
 import java.util.Locale
@@ -34,7 +33,7 @@ import java.util.Locale
  */
 
 /** The Cellular sensor screen (every anomaly, serving cell with all fields, tower list). */
-internal val NearbyCellularSensorRoute: Route = Route.ProtectionSensor(ProtectionSensors.CELLULAR)
+internal val NearbyCellularSensorRoute: Route = Route.Cellular
 
 /** Keys of [CellularMonitor.CellStatus] that have a row on the current-cell card or in its technical details. */
 private val CURRENT_CELL_SHOWN_KEYS = setOf(

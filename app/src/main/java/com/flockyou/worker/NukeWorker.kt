@@ -214,18 +214,6 @@ class NukeWorker @AssistedInject constructor(
             WorkManager.getInstance(context).cancelAllWorkByTag(TAG)
             Log.d(TAG, "Cancelled all pending nukes")
         }
-
-        /**
-         * Check if a specific nuke is pending.
-         */
-        suspend fun isNukePending(context: Context, workName: String): Boolean {
-            val workManager = WorkManager.getInstance(context)
-            // Flow API instead of ListenableFuture.await(), which is restricted to the WorkManager library.
-            val workInfo = workManager.getWorkInfosForUniqueWorkFlow(workName).first() +
-                workManager.getWorkInfosForUniqueWorkFlow(workName + IMMEDIATE_SUFFIX).first()
-
-            return workInfo.any { info -> info.state == WorkInfo.State.ENQUEUED || info.state == WorkInfo.State.RUNNING }
-        }
     }
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {

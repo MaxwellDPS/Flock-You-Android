@@ -50,6 +50,22 @@ internal fun probeRowEnabled(
 ): Boolean = categoryEnabled && availability.enabled &&
     (probe.type == ProbeType.PASSIVE || transmitEnabled)
 
+private const val EXT_RADIO_CAP_ZIGBEE_BIT = 11 // external_radio.h EXT_RADIO_CAP_ZIGBEE
+
+/**
+ * Why a probe can run on no supported setup, or null. No ESP32 firmware for the Flipper sets the
+ * Zigbee capability; a board that does report it is believed.
+ */
+private fun neverRunnableReason(probeId: String, status: FlipperStatusResponse?): String? = when (probeId) {
+    "zigbee_knocker" -> {
+        val reported = status != null && status.hasProbeStatusTail && status.wifiBoardConnected &&
+            status.externalCapabilities and (1U shl EXT_RADIO_CAP_ZIGBEE_BIT) != 0U
+        if (reported) null else "no supported ESP32 board has a Zigbee (802.15.4) radio"
+    }
+    "master_key" -> "Flock Bridge does not implement iButton emulation"
+    else -> null
+}
+
 internal fun probeAvailability(
     probe: ProbeDefinition,
     flipperConnected: Boolean,
@@ -65,6 +81,8 @@ internal fun probeAvailability(
             else "WiFi Presence Check requires an OEM monitor-daemon build"
         )
     }
+    // Cannot run whatever is connected, so this comes before "disconnected"
+    neverRunnableReason(probe.id, status)?.let { return ProbeUiAvailability(false, "Unavailable: $it") }
     if (!flipperConnected) return ProbeUiAvailability(false, "Flipper Zero disconnected")
     val probeType = probeMessageType(probe.id)
     if (probeType == null) {
@@ -85,7 +103,7 @@ internal fun probeAvailability(
     val capability = when (probe.id) {
         "honey_potter" -> 0 // bundled external_radio.h EXT_RADIO_CAP_WIFI_SCAN
         "blueforce_handshake" -> 6 // EXT_RADIO_CAP_BLE_SCAN
-        "zigbee_knocker" -> 11 // EXT_RADIO_CAP_ZIGBEE
+        "zigbee_knocker" -> EXT_RADIO_CAP_ZIGBEE_BIT
         else -> null
     }
     if (capability != null && status.wifiBoardConnected && status.externalProtocolVersion > 0 &&

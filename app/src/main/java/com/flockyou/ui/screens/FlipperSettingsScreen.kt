@@ -1,8 +1,5 @@
 package com.flockyou.ui.screens
 
-import android.content.Context
-import android.hardware.usb.UsbManager
-import android.widget.Toast
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.ui.semantics.*
@@ -19,7 +16,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalContext
 import com.flockyou.ui.theme.FlockFonts
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -39,12 +35,9 @@ fun FlipperSettingsScreen(
     onNavigateToActiveProbes: () -> Unit = {},
     viewModel: FlipperSettingsViewModel = hiltViewModel()
 ) {
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val connectionState by viewModel.connectionState.collectAsStateWithLifecycle()
-    val isInstalling by viewModel.isInstalling.collectAsStateWithLifecycle()
-    val installProgress by viewModel.installProgress.collectAsStateWithLifecycle()
     val showDevicePicker by viewModel.showDevicePicker.collectAsStateWithLifecycle()
     val discoveredDevices by viewModel.discoveredDevices.collectAsStateWithLifecycle()
     val isScanning by viewModel.isScanning.collectAsStateWithLifecycle()
@@ -104,16 +97,7 @@ fun FlipperSettingsScreen(
             }
 
             item(key = "flippe_106", contentType = "flippe_106") {
-                FapInstallationCard(
-                    isInstalling = isInstalling,
-                    installProgress = installProgress,
-                    connectionState = connectionState,
-                    onInstall = {
-                        scope.launch {
-                            viewModel.installFapToFlipper(context)
-                        }
-                    }
-                )
+                FapInstallationCard()
             }
 
             // Connection Preferences Section
@@ -172,8 +156,7 @@ fun FlipperSettingsScreen(
                     onWipsEnabledChange = { scope.launch { viewModel.setWipsEnabled(it) } },
                     onEvilTwinChange = { scope.launch { viewModel.setWipsEvilTwinDetection(it) } },
                     onDeauthChange = { scope.launch { viewModel.setWipsDeauthDetection(it) } },
-                    onKarmaChange = { scope.launch { viewModel.setWipsKarmaDetection(it) } },
-                    onRogueApChange = { scope.launch { viewModel.setWipsRogueApDetection(it) } }
+                    onKarmaChange = { scope.launch { viewModel.setWipsKarmaDetection(it) } }
                 )
             }
 
@@ -332,14 +315,7 @@ private fun FlipperConnectionCard(
 }
 
 @Composable
-private fun FapInstallationCard(
-    isInstalling: Boolean,
-    installProgress: String?,
-    connectionState: ConnectionState,
-    onInstall: () -> Unit
-) {
-    val isConnected = connectionState is ConnectionState.Connected
-
+private fun FapInstallationCard() {
     Card(
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -391,42 +367,13 @@ private fun FapInstallationCard(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            if (installProgress != null) {
-                LinearProgressIndicator(modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Installing Flock Bridge" })
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(text = installProgress, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-                Spacer(modifier = Modifier.height(8.dp))
-            }
-
-            Button(
-                onClick = onInstall,
-                modifier = Modifier.fillMaxWidth(),
-                enabled = isConnected && !isInstalling
-            ) {
-                if (isInstalling) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
-                        strokeWidth = 2.dp,
-                        color = MaterialTheme.colorScheme.onPrimary
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Installing...")
-                } else {
-                    Icon(Icons.Default.Download, contentDescription = null)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Install to Flipper")
-                }
-            }
-
-            if (!isConnected) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = "Connect your Flipper Zero to install the app",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
+            Text(
+                text = "Install or update",
+                modifier = Modifier.headingSemantics(),
+                style = MaterialTheme.typography.titleSmall
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            FlipperFapInstallHelp()
         }
     }
 }
@@ -558,6 +505,12 @@ private fun ScanModulesCard(
 ) {
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(16.dp)) {
+            Text(
+                text = "Which results from the Flipper are kept. The Flipper runs its scanners by itself; " +
+                    "switch them on or off in Flock Bridge.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
             ScanToggle(
                 icon = Icons.Default.Wifi,
                 title = "WiFi Scanning",
@@ -582,14 +535,14 @@ private fun ScanModulesCard(
             ScanToggle(
                 icon = Icons.Default.Sensors,
                 title = "Infrared",
-                subtitle = "IR transmitter detection",
+                subtitle = "Remote signals. Off on the Flipper until you turn it on there",
                 checked = settings.enableIrScanning,
                 onCheckedChange = onIrChange
             )
             ScanToggle(
                 icon = Icons.Default.Nfc,
                 title = "NFC",
-                subtitle = "NFC/RFID detection",
+                subtitle = "Cards and tags. Off on the Flipper until you turn it on there",
                 checked = settings.enableNfcScanning,
                 onCheckedChange = onNfcChange
             )
@@ -805,8 +758,7 @@ private fun WipsSettingsCard(
     onWipsEnabledChange: (Boolean) -> Unit,
     onEvilTwinChange: (Boolean) -> Unit,
     onDeauthChange: (Boolean) -> Unit,
-    onKarmaChange: (Boolean) -> Unit,
-    onRogueApChange: (Boolean) -> Unit
+    onKarmaChange: (Boolean) -> Unit
 ) {
     Card(modifier = Modifier.fillMaxWidth()) {
         Column(modifier = Modifier.padding(16.dp)) {
@@ -850,12 +802,6 @@ private fun WipsSettingsCard(
                     subtitle = "Detect rogue APs responding to all probe requests",
                     checked = settings.wipsKarmaDetection,
                     onCheckedChange = onKarmaChange
-                )
-                WipsToggle(
-                    title = "Rogue AP Detection",
-                    subtitle = "Detect unauthorized access points",
-                    checked = settings.wipsRogueApDetection,
-                    onCheckedChange = onRogueApChange
                 )
             }
         }

@@ -183,7 +183,6 @@ typedef struct {
     // WiFi settings (requires external ESP32)
     uint32_t wifi_scan_interval_ms;
     uint8_t wifi_channel;            // 0 = channel hop
-    bool wifi_monitor_probes;
     bool wifi_detect_deauths;
 
     // Callbacks

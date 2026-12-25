@@ -141,17 +141,6 @@ fun wifiChannelWidthMhz(constant: Int): Int? = when (constant) {
     else -> null
 }
 
-/** Learned device signature (user-confirmed suspicious device) */
-data class LearnedSignature(
-    val id: String,
-    val name: String?,
-    val macPrefix: String,
-    val serviceUuids: List<String>,
-    val manufacturerIds: List<Int>,
-    val learnedAt: Long = System.currentTimeMillis(),
-    val notes: String? = null
-)
-
 /** Scan statistics */
 data class ScanStatistics(
     val totalBleScans: Int = 0,

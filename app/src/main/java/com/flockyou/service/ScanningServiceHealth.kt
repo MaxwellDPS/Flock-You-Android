@@ -9,12 +9,12 @@ import com.flockyou.data.model.*
 import com.flockyou.service.ScanningService.Companion.DETECTOR_STALE_THRESHOLD_MS
 import com.flockyou.service.ScanningService.Companion.HEALTH_CHECK_INTERVAL_MS
 import com.flockyou.service.ScanningService.Companion.MAX_CONSECUTIVE_FAILURES
-import com.flockyou.service.ScanningService.Companion.cellularStatus
 import com.flockyou.service.ScanningService.Companion.currentSettings
 import com.flockyou.service.ScanningService.Companion.detectorHealth
 import com.flockyou.service.ScanningService.Companion.errorLog
 import com.flockyou.service.ScanningService.Companion.isScanning
 import com.flockyou.service.ScanningService.Companion.scanStatus
+import com.flockyou.service.ScanningService.Companion.wifiStatus
 import com.google.android.gms.location.*
 import java.util.*
 import kotlinx.coroutines.*
@@ -169,6 +169,13 @@ internal fun ScanningService.performHealthCheck() {
         if (detectorName == DetectorHealthStatus.DETECTOR_BLE) continue
         // Device idle: the system refuses WiFi scans, so no results is not a stall
         if (WifiIdleStallGuard.excusesStall(detectorName, now)) continue
+        // WiFi switched off, or no location permission: no results either, and a restart
+        // cannot help. The loop picks scanning up again by itself. A loop restarted a moment
+        // ago gets time to deliver (Android allows 4 scans per 2 minutes).
+        if (detectorName == DetectorHealthStatus.DETECTOR_WIFI &&
+            (!WifiRestartPolicy.canHelp(wifiStatus.value, isDeviceIdle(), WifiMonitorGate.ownsRadio) ||
+                WifiRestartPolicy.settling(status.lastRestartTime, now))
+        ) continue
 
         val lastSuccess = status.lastSuccessfulScan
         if (lastSuccess != null && (now - lastSuccess) > DETECTOR_STALE_THRESHOLD_MS) {
@@ -190,6 +197,13 @@ internal fun ScanningService.performHealthCheck() {
 
     // === CRITICAL JOB WATCHDOG ===
     checkAndRestartCriticalJobs()
+}
+
+/** Deep doze: the system refuses WiFi scans (see [WifiIdleScanPolicy]). */
+internal fun ScanningService.isDeviceIdle(): Boolean = try {
+    (getSystemService(Context.POWER_SERVICE) as? PowerManager)?.isDeviceIdleMode == true
+} catch (e: Exception) {
+    false
 }
 
 /** Longest expected BLE scan cycle (scan + cooldown) with the largest battery multipliers. */
@@ -425,7 +439,5 @@ internal fun ScanningService.applyCellularEnabledChange(wasEnabled: Boolean, isE
     } else {
         stopCellularMonitoring()
         stopShannonDiagMonitoring()
-        cellularStatus.value = SubsystemStatus.Idle
-        broadcastSubsystemStatus()
     }
 }

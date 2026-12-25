@@ -39,7 +39,6 @@ DetectionScheduler* detection_scheduler_alloc(void) {
     scheduler->config.ble_detect_trackers = true;
     scheduler->config.wifi_scan_interval_ms = 10000;
     scheduler->config.wifi_channel = 0;
-    scheduler->config.wifi_monitor_probes = true;
     scheduler->config.wifi_detect_deauths = true;
 
     // Default radio sources: Auto (Sub-GHz: internal, plus external when

@@ -17,6 +17,7 @@ import com.flockyou.data.DetectionSettings
 import com.flockyou.data.DetectionSettingsRepository
 import com.flockyou.data.EspSnifferSettingsRepository
 import com.flockyou.data.LlmEnginePreference
+import com.flockyou.data.LockMethod
 import com.flockyou.data.NetworkSettingsRepository
 import com.flockyou.data.NotificationSettings
 import com.flockyou.data.NotificationSettingsRepository
@@ -39,6 +40,7 @@ import com.flockyou.service.ScanningServiceConnection
 import com.flockyou.service.SubsystemStatus
 import com.flockyou.ui.screens.HealthSensorFeatures
 import com.flockyou.ui.screens.HealthSensorInputs
+import com.flockyou.ui.screens.NukeArmingPolicy
 import com.flockyou.ui.screens.healthSensorRows
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -286,7 +288,7 @@ class SettingsHubViewModel @Inject constructor(
                 appLockEnabled = s.security.appLockEnabled,
                 lockMethod = s.security.lockMethod,
                 nukeEnabled = p.nuke.nukeEnabled,
-                nukeTriggersOn = nukeTriggerCount(p.nuke),
+                nukeTriggersOn = NukeArmingPolicy.enabledTriggerLabels(p.nuke, asksForPin(s.security)).size,
                 duressPinSet = p.nuke.duressPinHash.isNotBlank(),
                 retention = p.privacy.retentionPeriod,
                 ephemeralMode = p.privacy.ephemeralModeEnabled,
@@ -397,16 +399,9 @@ class SettingsHubViewModel @Inject constructor(
     }
 }
 
-private fun nukeTriggerCount(n: NukeSettings): Int = listOf(
-    n.usbTriggerEnabled,
-    n.failedAuthTriggerEnabled,
-    n.deadManSwitchEnabled,
-    n.networkIsolationTriggerEnabled,
-    n.simRemovalTriggerEnabled,
-    n.rapidRebootTriggerEnabled,
-    n.geofenceTriggerEnabled,
-    n.duressPinEnabled
-).count { it }
+/** The app lock asks for a PIN: failed unlocks and the duress PIN are only seen there. */
+private fun asksForPin(s: SecuritySettings): Boolean = s.appLockEnabled &&
+    (s.lockMethod == LockMethod.PIN || s.lockMethod == LockMethod.PIN_OR_BIOMETRIC)
 
 private fun privilegeLabel(mode: PrivilegeMode): String = when (mode) {
     is PrivilegeMode.Sideload -> "Sideload"

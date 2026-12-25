@@ -15,10 +15,7 @@ import com.flockyou.scanner.flipper.FlipperConnectionPreference
 import com.flockyou.scanner.flipper.FlipperConnectionState
 import com.flockyou.scanner.flipper.FlipperSettings
 import com.flockyou.scanner.flipper.autoConnectOrder
-import java.io.File
-import java.io.FileOutputStream
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -271,14 +268,6 @@ fun MainViewModel.toggleFlipperPause() {
     flipperScannerManager.togglePauseScanning()
 }
 
-/**
- * Trigger a manual Flipper scan for a specific scan type.
- * Returns true if scan was triggered, false if on cooldown or not connected.
- */
-fun MainViewModel.triggerFlipperManualScan(scanType: com.flockyou.scanner.flipper.FlipperScanType): Boolean {
-    return flipperScannerManager.triggerManualScan(scanType)
-}
-
 // ========== Flipper UI Settings ==========
 
 /**
@@ -528,105 +517,5 @@ fun MainViewModel.setFlipperWipsDeauthDetection(enabled: Boolean) {
 fun MainViewModel.setFlipperWipsKarmaDetection(enabled: Boolean) {
     viewModelScope.launch {
         flipperSettingsRepository.setWipsKarmaDetection(enabled)
-    }
-}
-
-/**
- * Enable/disable Rogue AP detection.
- */
-fun MainViewModel.setFlipperWipsRogueApDetection(enabled: Boolean) {
-    viewModelScope.launch {
-        flipperSettingsRepository.setWipsRogueApDetection(enabled)
-    }
-}
-
-/**
- * Install the Flock Bridge FAP to the connected Flipper Zero.
- */
-fun MainViewModel.installFapToFlipper() {
-    val connectionState = _uiState.value.flipperConnectionState
-    if (connectionState != FlipperConnectionState.READY) {
-        Toast.makeText(getApplication(), "Flipper not connected", Toast.LENGTH_SHORT).show()
-        return
-    }
-
-    // Re-entry guard: a second tap while an install is running is ignored.
-    if (_flipperIsInstalling.value) return
-    _flipperIsInstalling.value = true
-    _flipperInstallProgress.value = "Preparing FAP file..."
-    // Cancel the previous run's pending "clear progress" timer so it cannot
-    // wipe this run's progress text.
-    flipperInstallJob?.cancel()
-
-    flipperInstallJob = viewModelScope.launch {
-        try {
-            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                // Step 1: Extract FAP from assets to temp file
-                _flipperInstallProgress.value = "Extracting FAP from app..."
-                val context = getApplication<Application>()
-                val tempFile = File(context.cacheDir, "flock_bridge.fap")
-
-                try {
-                    context.assets.open(MainViewModel.FAP_ASSET_PATH).use { input ->
-                        FileOutputStream(tempFile).use { output ->
-                            input.copyTo(output)
-                        }
-                    }
-                } catch (e: Exception) {
-                    Log.e("MainViewModel", "FAP not found in assets, will need to build it first", e)
-                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                        _flipperInstallProgress.value = "This build does not include the Flipper app. Build it from flipper_app/flock_bridge with ufbt."
-                        Toast.makeText(
-                            context,
-                            "The Flipper app is not included in this build.",
-                            Toast.LENGTH_LONG
-                        ).show()
-                    }
-                    return@withContext
-                }
-
-                // Step 2: Upload to Flipper
-                _flipperInstallProgress.value = "Uploading to Flipper Zero..."
-                val success = flipperScannerManager.uploadFile(
-                    localFile = tempFile,
-                    remotePath = MainViewModel.FAP_DEST_PATH
-                ) { progress ->
-                    _flipperInstallProgress.value = "Uploading: ${(progress * 100).toInt()}%"
-                }
-
-                // Step 3: Cleanup temp file
-                tempFile.delete()
-
-                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                    if (success) {
-                        _flipperInstallProgress.value = "Installation complete!"
-                        Toast.makeText(
-                            context,
-                            "Flock Bridge installed! Find it in Tools on your Flipper.",
-                            Toast.LENGTH_LONG
-                        ).show()
-                    } else {
-                        _flipperInstallProgress.value = "Installation failed"
-                        Toast.makeText(
-                            context,
-                            "Failed to install FAP to Flipper",
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
-                }
-            }
-        } catch (e: Exception) {
-            Log.e("MainViewModel", "Error installing FAP", e)
-            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                _flipperInstallProgress.value = "Error: ${e.message}"
-                Toast.makeText(getApplication(), "Error: ${e.message}", Toast.LENGTH_SHORT).show()
-            }
-        } finally {
-            _flipperIsInstalling.value = false
-        }
-        // Clear the final progress text after a short delay. This runs inside the
-        // tracked job, so a new install cancels it.
-        delay(3000)
-        _flipperInstallProgress.value = null
     }
 }

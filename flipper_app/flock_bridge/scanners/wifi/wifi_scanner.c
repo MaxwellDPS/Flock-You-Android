@@ -34,7 +34,8 @@ void wifi_scanner_handle_radio_data(
         break;
 
     case ExtRadioRespWifiProbe:
-        wifi_scanner_handle_probe(scanner, data, len);
+        // Not requested (wifi_scanner_send_start) and nothing here uses them; a board
+        // that sends them anyway only shows that it is alive
         break;
 
     case ExtRadioRespWifiDeauth:
@@ -70,7 +71,9 @@ static bool wifi_scanner_send_start(WifiScanner* scanner) {
     scan_params[2] = (config.dwell_time_ms >> 8) & 0xFF;
     scan_params[3] = config.dwell_time_ms & 0xFF;
     scan_params[4] = config.detect_hidden ? 1 : 0;
-    scan_params[5] = config.monitor_probes ? 1 : 0;
+    // Probe requests are not captured: the protocol to the phone has no message for them.
+    // The deauth monitor has its own flag below and does not depend on this one.
+    scan_params[5] = 0;
     scan_params[6] = config.detect_deauths ? 1 : 0;
     scan_params[7] = (uint8_t)config.rssi_threshold;
 
@@ -201,7 +204,6 @@ WifiScanner* wifi_scanner_alloc(ExternalRadioManager* radio_manager) {
     // Default configuration
     scanner->config.scan_mode = WifiScanModeActive;
     scanner->config.detect_hidden = true;
-    scanner->config.monitor_probes = true;
     scanner->config.detect_deauths = true;
     scanner->config.channel = 0;  // Channel hop
     scanner->config.dwell_time_ms = 100;

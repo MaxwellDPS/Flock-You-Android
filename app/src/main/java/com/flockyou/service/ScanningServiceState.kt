@@ -143,10 +143,6 @@ object ScanningServiceState {
         _detectionRefreshEvent.tryEmit(Unit)
     }
 
-    // Learning mode
-    val learningModeEnabled = MutableStateFlow(false)
-    val learnedSignatures = MutableStateFlow<List<LearnedSignature>>(emptyList())
-
     // Packet rate tracking for Signal trigger detection
     private val devicePacketCounts = java.util.concurrent.ConcurrentHashMap<String, MutableList<Long>>()
     private val packetCountsLock = Any()
@@ -169,33 +165,6 @@ object ScanningServiceState {
             seenBleDevices.value = emptyList()
             seenWifiNetworks.value = emptyList()
         }
-    }
-
-    fun enableLearningMode() {
-        learningModeEnabled.value = true
-    }
-
-    fun disableLearningMode() {
-        learningModeEnabled.value = false
-    }
-
-    fun learnDeviceSignature(device: SeenDevice, notes: String? = null) {
-        val signature = LearnedSignature(
-            id = device.id,
-            name = device.name,
-            macPrefix = device.id.take(8).uppercase(),
-            serviceUuids = device.serviceUuids,
-            manufacturerIds = device.manufacturerData.keys.toList(),
-            notes = notes
-        )
-
-        learnedSignatures.update { current ->
-            listOf(signature) + current.filterNot { it.id == device.id }
-        }
-    }
-
-    fun clearLearnedSignatures() {
-        learnedSignatures.value = emptyList()
     }
 
     fun trackPacket(macAddress: String): Float {

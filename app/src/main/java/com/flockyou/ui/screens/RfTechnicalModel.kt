@@ -49,8 +49,6 @@ private fun subGhzGauge(label: String, rssi: Int?, text: String?): TechBlock = r
 /** Inputs of the Flipper rows, without the view model holder (so tests can build them). */
 internal data class RfFlipperTechInput(
     val flipper: FlipperUiState,
-    val isInstalling: Boolean,
-    val installProgress: String?,
     val subGhz: SubGhzActivity
 )
 
@@ -73,10 +71,9 @@ internal fun rfFlipperLinkRows(input: RfFlipperTechInput, advanced: Boolean): Li
         add("Link RSSI" to flipper.connectionRssi?.let { "$it dBm" })
         add(
             "FAP" to when {
-                input.isInstalling -> "installing · ${input.installProgress.orEmpty()}"
                 ready -> "Flock Bridge · running"
                 flipper.connectionState == FlipperConnectionState.LAUNCHING_FAP -> "launching"
-                else -> input.installProgress ?: "not running"
+                else -> "not running"
             }
         )
         add(

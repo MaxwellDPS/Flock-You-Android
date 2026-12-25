@@ -276,7 +276,6 @@ private fun AppLockTechnicalDetailsLoader(
                 remainingAttempts = appLockManager.getRemainingAttempts(),
                 lockedOut = appLockManager.isLockedOut(),
                 remainingLockoutMs = appLockManager.getRemainingLockoutTime(),
-                biometricKeySetUp = runCatching { appLockManager.isBiometricKeySetup() }.getOrNull(),
                 securityInfo = runCatching { appLockManager.getSecurityInfo() }.getOrNull()
             )
         }
@@ -289,7 +288,6 @@ private fun AppLockTechnicalDetailsLoader(
             biometricStatus = biometricStatus,
             biometricStatusCode = biometricStatusCode,
             biometricAvailable = biometricStatusCode == BiometricManager.BIOMETRIC_SUCCESS,
-            biometricKeySetUp = c?.biometricKeySetUp,
             isLocked = isLocked,
             lastUnlockTime = lastUnlockTime,
             failedAttempts = c?.failedAttempts ?: 0,
@@ -307,7 +305,6 @@ private data class LockCounters(
     val remainingAttempts: Int,
     val lockedOut: Boolean,
     val remainingLockoutMs: Long,
-    val biometricKeySetUp: Boolean?,
     val securityInfo: AppLockManager.SecurityInfo?
 )
 

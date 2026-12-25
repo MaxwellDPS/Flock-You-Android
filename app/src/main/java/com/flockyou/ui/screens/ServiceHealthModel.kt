@@ -322,13 +322,3 @@ internal fun errorsLast24h(items: List<HealthErrorItem>, now: Long): Int =
     items.count { (it.timestamp ?: 0L) >= now - DAY_MS }
 
 private const val DAY_MS = 24L * 60 * 60 * 1000
-
-/** "3 h 12 min", "4 min", "12 s". */
-internal fun healthDuration(ms: Long): String {
-    val s = (ms / 1000).coerceAtLeast(0)
-    return when {
-        s < 60 -> "$s s"
-        s < 3600 -> "${s / 60} min"
-        else -> "${s / 3600} h ${(s % 3600) / 60} min"
-    }
-}

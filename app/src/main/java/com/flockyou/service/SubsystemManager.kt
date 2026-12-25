@@ -281,6 +281,9 @@ internal fun ScanningService.stopCellularMonitoring() {
     cellularEventsJob?.cancel()
     cellularEventsJob = null
     cellularMonitor?.stopMonitoring()
+    StoppedDetectorState.cellular(cellularMonitor?.cellularEvents?.value)
+    broadcastCellularData()
+    broadcastSubsystemStatus()
     Log.d(TAG, "Cellular monitoring stopped")
 }
 
@@ -412,6 +415,7 @@ internal fun ScanningService.stopSatelliteMonitoring() {
     // monitor's state is "not connected"; null would not be sent to the UI process)
     cancelSatelliteConnectionNotification()
     ScanningServiceState.satelliteState.value = satelliteMonitor?.satelliteState?.value
+    satelliteMonitor?.connectionHistory?.value?.let { ScanningServiceState.satelliteHistory.value = it }
     ScanningServiceState.satelliteStatus.value = SubsystemStatus.Idle
     broadcastSatelliteData()
     broadcastSubsystemStatus()
@@ -495,6 +499,8 @@ internal fun ScanningService.stopRogueWifiMonitoring() {
     rogueWifiEventsJob = null
     stopJoinedNetworkMonitoring()
     rogueWifiMonitor?.stopMonitoring()
+    StoppedDetectorState.rogueWifi(rogueWifiMonitor?.wifiEvents?.value)
+    broadcastRogueWifiData()
     Log.d(TAG, "Rogue WiFi monitoring stopped")
 }
 
@@ -654,6 +660,8 @@ internal fun ScanningService.stopRfSignalAnalysis() {
     rfDronesJob?.cancel()
     rfDronesJob = null
     rfSignalAnalyzer?.stopMonitoring()
+    StoppedDetectorState.rf(rfSignalAnalyzer?.rfEvents?.value)
+    broadcastRfData()
     Log.d(TAG, "RF signal analysis stopped")
 }
 
@@ -828,6 +836,8 @@ internal fun ScanningService.stopUltrasonicDetection() {
     ultrasonicBeaconsJob?.cancel()
     ultrasonicBeaconsJob = null
     ultrasonicDetector?.stopMonitoring()
+    StoppedDetectorState.ultrasonic(ultrasonicDetector?.events?.value)
+    broadcastUltrasonicData()
     Log.d(TAG, "Ultrasonic detection stopped")
 }
 
@@ -1016,7 +1026,8 @@ internal fun ScanningService.stopGnssMonitoring() {
     gnssMeasurementsJob?.cancel()
     gnssMeasurementsJob = null
     gnssSatelliteMonitor?.stopMonitoring()
-    ScanningServiceState.gnssMonitorStatus.value = SubsystemStatus.Idle
+    StoppedDetectorState.gnss(gnssSatelliteMonitor?.events?.value)
+    broadcastGnssData()
     broadcastSubsystemStatus()
     Log.d(TAG, "GNSS monitoring stopped")
 }

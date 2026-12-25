@@ -3,6 +3,7 @@ package com.flockyou.testmode
 import android.content.Context
 import android.util.Log
 import com.flockyou.data.model.Detection
+import com.flockyou.data.model.DetectionMethod
 import com.flockyou.data.model.DetectionProtocol
 import com.flockyou.data.repository.DetectionRepository
 import io.mockk.coEvery
@@ -109,6 +110,16 @@ class TestModeOrchestratorSignalVariationTest {
         val ble = stored.filter { it.protocol == DetectionProtocol.BLUETOOTH_LE }
         assertEquals(scenarioRssi, ble.map { it.rssi }.toSet())
         assertTrue(ble.all { it.matchedPatterns?.startsWith("[TEST_MODE]") == true })
+    }
+
+    @Test
+    fun `without a position fix test rows carry no position`() = runBlocking {
+        val subject = orchestrator(gate = CompletableDeferred())
+        subject.updateConfig(TestModeConfig(dataEmissionIntervalMs = 1L))
+        subject.enableTestMode(TestScenario.TpmsVehicleTail.id)
+
+        awaitTrue { stored.any { it.detectionMethod == DetectionMethod.RF_TPMS_FOLLOWING } }
+        assertTrue(stored.all { it.latitude == null && it.longitude == null })
     }
 
     @Test

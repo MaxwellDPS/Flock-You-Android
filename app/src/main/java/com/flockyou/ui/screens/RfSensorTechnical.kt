@@ -25,7 +25,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flockyou.R
-import com.flockyou.monitoring.ScannerThreadingMonitor
 import com.flockyou.service.DetectorHealthStatus
 import com.flockyou.scanner.flipper.ScanSchedulerStatus
 import com.flockyou.service.RfSignalAnalyzer
@@ -103,8 +102,6 @@ private fun RfAdvancedTechnicalDetails(
     val input = flipper?.let {
         RfFlipperTechInput(
             flipper = it.flipper,
-            isInstalling = it.isInstalling,
-            installProgress = it.installProgress,
             subGhz = it.subGhzActivity
         )
     }
@@ -177,7 +174,7 @@ private fun RfTechSubheading(text: String) {
 private fun FlipperLinkRows(state: FlipperSensorTabState) {
     val flipper = state.flipper
     val rows = rfFlipperLinkRows(
-        RfFlipperTechInput(flipper, state.isInstalling, state.installProgress, state.subGhzActivity),
+        RfFlipperTechInput(flipper, state.subGhzActivity),
         advanced = false
     )
     rows.forEachIndexed { index, (label, value) ->
@@ -310,7 +307,6 @@ internal fun RfDiagnosticsItem(
     SensorDiagnosticsSection(
         subsystemStatus = null,
         detectorHealth = health.detectorHealth[DetectorHealthStatus.DETECTOR_RF_SIGNAL],
-        scannerState = health.threadingScannerStates[ScannerThreadingMonitor.DETECTOR_RF],
         extra = extra
     )
 }

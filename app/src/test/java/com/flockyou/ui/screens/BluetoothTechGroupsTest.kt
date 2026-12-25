@@ -100,7 +100,7 @@ class BluetoothTechGroupsTest {
                     "Subsystem status" to "Active",
                     "Seen BLE devices (list)" to "1",
                     "Seen BLE devices (unique keys)" to "7",
-                    "Detections, 24 h (shown, cap $BLE_DETECTIONS_24H_CAP)" to "0",
+                    "Detections, 24 h (shown, cap $BLE_DETECTIONS_24H_CAP + trackers)" to "0",
                     "Detections, 24 h (unique ids)" to "0",
                     "Tracker detections, 24 h" to "2",
                     "Trackers among seen devices" to "1",

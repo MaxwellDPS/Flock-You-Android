@@ -23,7 +23,6 @@
 // scan, else the weakest entry if the new one is stronger, else it is only
 // forwarded (wifi_deauth_detect.c). 96 entries x ~64 bytes.
 #define MAX_NETWORKS 96
-#define MAX_PROBES 32
 // Remove networks not seen for this long. A dual-band C5 scan cycle (scan plus
 // pause) takes ~16-18 s, so 30 s evicted an AP after one missed scan and it
 // was then reported again as new. 60 s tolerates two missed scans.
@@ -68,10 +67,6 @@ struct WifiScanner {
     WifiNetworkExtended networks[MAX_NETWORKS];
     uint8_t network_count;
 
-    // Recent probes (circular buffer)
-    WifiProbeRequest probes[MAX_PROBES];
-    uint8_t probe_head;
-
     // Thread and sync
     FuriThread* worker_thread;
     FuriMutex* mutex;
@@ -87,15 +82,6 @@ struct WifiScanner {
  * Called with scanner mutex held.
  */
 void wifi_scanner_handle_network(
-    WifiScanner* scanner,
-    const uint8_t* data,
-    size_t len);
-
-/**
- * Handle a probe request frame from ESP32.
- * Called with scanner mutex held.
- */
-void wifi_scanner_handle_probe(
     WifiScanner* scanner,
     const uint8_t* data,
     size_t len);
