@@ -471,8 +471,8 @@ class FlipperDetectionAdapter {
         unwantedResult: UnwantedTrackingResult,
         beaconType: BeaconProtocolType
     ): ThreatLevel {
-        // Critical: Unwanted tracking alert (separated AirTag)
-        if (unwantedResult.hasSeparationAlert) {
+        // Critical: a separated tag that has stayed with the user (UnwantedTrackingDetector)
+        if (unwantedResult.hasSeparationAlert && unwantedResult.isUnwantedTracking) {
             return ThreatLevel.CRITICAL
         }
 
