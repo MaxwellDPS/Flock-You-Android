@@ -262,7 +262,14 @@ internal suspend fun ScanningService.processWifiMonitorBatch(
     if (source.replacesPlatformScan) {
         val aps = batch.accessPoints.map { toCaptureAp(it.ssid, it.bssid, it.frequencyMhz, it.signalDbm, it.capabilities, it.hidden) }
         val results = aps.mapNotNull { ReplayWifiScanResults.create(it) }
-        if (results.isNotEmpty()) processWifiResults(results)
+        val settings = currentDetectionSettings
+        val plan = MonitorPlan(settings.wifiMonitorFixedMhz, settings.wifiMonitorDwellMs)
+        if (results.isNotEmpty()) processWifiResults(results, plan)
+        // Frames but no access point: only the RF analysis has a use for that. Without a single
+        // frame it cannot be told from a receiver that stopped delivering, so it says nothing
+        else if (batch.accessPoints.isEmpty() && batch.framesParsed + batch.framesDropped > 0 && settings.enableRfDetection &&
+            !com.flockyou.capture.CaptureTaps.replayActive
+        ) rfSignalAnalyzer?.analyzeMonitorBatch(emptyList(), plan)
     } else if (!com.flockyou.capture.CaptureTaps.replayActive) {
         processSupplementalAccessPoints(
             batch.accessPoints.filterNot { source.skipAccessPoint(it.bssid, now) }, batch.accessPoints.size, source

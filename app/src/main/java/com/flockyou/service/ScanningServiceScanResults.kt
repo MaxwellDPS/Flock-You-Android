@@ -335,7 +335,11 @@ internal suspend fun ScanningService.processWifiScanResults() {
  * [processWifiScanResults]; monitor-mode capture (WifiMonitorSubsystem.kt) calls this directly.
  */
 @SuppressLint("MissingPermission")
-internal suspend fun ScanningService.processWifiResults(results: List<android.net.wifi.ScanResult>) {
+internal suspend fun ScanningService.processWifiResults(
+    results: List<android.net.wifi.ScanResult>,
+    // Set for a monitor-mode batch, which is only a part of a scan (RfScanContinuity.kt)
+    monitorPlan: MonitorPlan? = null
+) {
     Log.d(TAG, "Processing ${results.size} WiFi scan results")
     // Scan capture: record the scan when recording; ignore live scans during a replay
     com.flockyou.capture.CaptureTaps.recorder?.let { recorder -> captureWifiScan(recorder, results) }
@@ -349,7 +353,7 @@ internal suspend fun ScanningService.processWifiResults(results: List<android.ne
     broadcastScanStats()
 
     // Feed results to monitors via handler
-    processWifiWithHandler(results)
+    processWifiWithHandler(results, monitorPlan)
 
     // Drone Remote ID vendor element in beacons (API 30+): RemoteIdScanHooks.kt
     processRemoteIdWifi(results)

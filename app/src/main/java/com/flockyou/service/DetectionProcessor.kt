@@ -944,7 +944,11 @@ internal fun ScanningService.processBleWithHandler(
  *
  * @param scanResults The list of WiFi scan results
  */
-internal fun ScanningService.processWifiWithHandler(scanResults: List<android.net.wifi.ScanResult>) {
+internal fun ScanningService.processWifiWithHandler(
+    scanResults: List<android.net.wifi.ScanResult>,
+    // Set for a monitor-mode batch: RfSignalAnalyzer.analyzeMonitorBatch
+    monitorPlan: MonitorPlan? = null
+) {
     // Feed results to Rogue WiFi Monitor for evil twin/rogue AP detection (the signature
     // matching of the same scan is done by WifiDetectionHandler in ScanningServiceScanResults.kt)
     rogueWifiMonitor?.let { monitor ->
@@ -956,7 +960,8 @@ internal fun ScanningService.processWifiWithHandler(scanResults: List<android.ne
 
     // Feed results to RF Signal Analyzer for spectrum analysis (only if RF detection enabled)
     if (currentDetectionSettings?.enableRfDetection == true) {
-        rfSignalAnalyzer?.analyzeWifiScan(scanResults)
+        if (monitorPlan != null) rfSignalAnalyzer?.analyzeMonitorBatch(scanResults, monitorPlan)
+        else rfSignalAnalyzer?.analyzeWifiScan(scanResults)
     }
 }
 

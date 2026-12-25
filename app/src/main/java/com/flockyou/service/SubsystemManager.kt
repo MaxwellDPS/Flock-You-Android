@@ -507,6 +507,8 @@ internal fun ScanningService.startRfSignalAnalysis() {
     }
     Log.d(TAG, "Starting RF signal analysis")
 
+    // Tells networks that were left behind from networks that were lost (RfPhoneMovement)
+    com.flockyou.detection.framework.DeviceMotionMonitor.ensureStarted(this)
     rfSignalAnalyzer?.startMonitoring()
 
     // Collect status updates
@@ -573,13 +575,13 @@ internal fun ScanningService.startRfSignalAnalysis() {
                 rfSignalAnalyzer?.markAnomalyHandled(anomaly.id)
                 if (!anomalyAllowed(DetectionSettingsGate.rfAnomalyPattern(anomaly.type.name))) continue
 
-                // Send broadcast for automation apps
-                sendRfAnomalyBroadcast(anomaly)
-
-                // A drone is stored once, as the network itself (rfDronesJob above, keyed by
-                // its BSSID). Converting its anomaly as well stored every drone a second
+                // A drone is announced by its anomaly and stored once, as the network itself
+                // (rfDronesJob above, keyed by its BSSID). Converting its anomaly as well stored every drone a second
                 // time under the anomaly id, with no address or signal.
-                if (anomaly.type == RfSignalAnalyzer.RfAnomalyType.DRONE_DETECTED) continue
+                if (anomaly.type == RfSignalAnalyzer.RfAnomalyType.DRONE_DETECTED) {
+                    sendRfAnomalyBroadcast(anomaly)
+                    continue
+                }
 
                 // RF detections carry no MAC/SSID, so the old lookup (SSID == device name)
                 // never matched and every emission inserted every anomaly again. Keyed on the
@@ -587,6 +589,11 @@ internal fun ScanningService.startRfSignalAnalysis() {
                 val detection = rfSignalAnalyzer?.anomalyToDetection(anomaly)?.let { rfAnomalyRow(anomaly, it) }
                 detection?.let { det ->
                     val existing = findStoredDetection(det.macAddress, null)
+                    // Automation apps hear of a new finding and of one that got worse, like for the
+                    // Flipper's (FlipperIngest.kt); a lasting one used to be sent every 3 minutes
+                    if (existing == null || existing.threatLevel.severity < det.threatLevel.severity) {
+                        sendRfAnomalyBroadcast(anomaly)
+                    }
                     if (existing == null) {
                         try {
                             insertDetectionWithAnalysis(det)

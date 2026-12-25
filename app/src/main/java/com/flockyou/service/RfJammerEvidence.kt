@@ -30,7 +30,9 @@ class StrongBssidTracker(
         /** Strong, stable networks that vanished abruptly within the memory window. */
         val lostStrong: Int,
         /** Strong, stable networks still present in this scan. */
-        val strongPresent: Int
+        val strongPresent: Int,
+        /** Access points [lostStrong] belongs to: all network names of one device count once. */
+        val lostStrongRadios: Int = lostStrong
     ) {
         val strongTotal: Int get() = lostStrong + strongPresent
     }
@@ -55,17 +57,21 @@ class StrongBssidTracker(
         }
 
         var lost = 0
+        val lostRadios = HashSet<String>()
         var present = 0
         val iterator = entries.entries.iterator()
         while (iterator.hasNext()) {
-            val (_, e) = iterator.next()
+            val (bssid, e) = iterator.next()
             val absentFor = scanIndex - e.lastSeenScan
             if (absentFor > memoryScans) {
                 iterator.remove()
                 continue
             }
             if (e.streak < minStreak || e.lastRssi < strongRssi) continue
-            if (absentFor == 0L) present++ else lost++
+            if (absentFor == 0L) present++ else {
+                lost++
+                lostRadios += hiddenRadioKey(bssid)
+            }
         }
 
         if (entries.size > maxTracked) {
@@ -75,7 +81,7 @@ class StrongBssidTracker(
                 .map { it.key }
                 .forEach { entries.remove(it) }
         }
-        return Evidence(lost, present)
+        return Evidence(lost, present, lostRadios.size)
     }
 
     fun clear() {
@@ -121,6 +127,15 @@ object JammerRule {
      *
      * Jamming removes the weak networks first, so the average RSSI of the survivors rises: it
      * cannot be the main test.
+     *
+     * The networks must also belong to several access points ([baselineRadios], and the strong
+     * ones lost abruptly to two or more). One router announces four to eight addresses (2.4, 5
+     * and 6 GHz, guest, IoT). Where only its own router is heard, its restart after an update
+     * took every network away for some minutes, and that was a HIGH jamming report.
+     * Detection-lowering change, justification: one access point going silent is a device
+     * failing, not interference with the band. Still caught: a loss across [MIN_RADIOS] or more
+     * access points. Remaining gaps: jamming where only one or two access points are ever
+     * heard; and a power cut, which silences several at once and still reads as jamming.
      */
     fun looksLikeJamming(
         baselineNetworks: Int,
@@ -128,14 +143,20 @@ object JammerRule {
         currentNetworks: Int,
         currentAverageSignalDbm: Int,
         evidence: StrongBssidTracker.Evidence,
-        signalDropDb: Int
+        signalDropDb: Int,
+        baselineRadios: Int = baselineNetworks
     ): Boolean {
         if (baselineNetworks < RfSignalAnalyzer.NORMAL_NETWORK_FLOOR) return false
+        if (baselineRadios < MIN_RADIOS) return false
         if (currentNetworks > (baselineNetworks * NETWORK_DROP_RATIO).toInt()) return false
         return currentNetworks == 0 ||
-            StrongBssidTracker.indicatesJamming(evidence) ||
+            (StrongBssidTracker.indicatesJamming(evidence) &&
+                evidence.lostStrongRadios >= StrongBssidTracker.MIN_LOST_STRONG) ||
             currentAverageSignalDbm < baselineSignalDbm - signalDropDb
     }
+
+    /** Different access points a baseline needs: more than one household's router and repeater. */
+    const val MIN_RADIOS = 3
 
     /** Speed (m/s) from which an abrupt loss of strong networks says nothing: 18 km/h, 50-150 m per scan. */
     const val ABRUPT_LOSS_MAX_SPEED_MPS = 5.0
@@ -209,6 +230,14 @@ class JammerEpisode(private val suspectAfter: Int, private val confirmAfter: Int
  * So when the phone moved [MOVED_METERS] or more since the run began, the report is one step
  * lower (suspected LOW, persisting MEDIUM) and says why. Nothing is dropped. With no position
  * known, or a phone that stayed put, the levels are as before.
+ *
+ * Positions alone missed the commonest walk of all: into a lift, a cellar or an underground car
+ * park, where every network is lost and no new position arrives, so the old one read as "did not
+ * move" and the report was HIGH. [RfPhoneMovement] adds the significant-motion sensor for that.
+ * Still HIGH: every network lost around a phone that is not being carried away, including one
+ * carried about the house while positions are current. Remaining gap: a jammer switched on
+ * while the user walks with no position known is MEDIUM, a stored row without an alert; together
+ * with jamming evidence of another receiver it is a HIGH linked pattern (BroadbandJammingRule).
  */
 object JammerTravel {
     /** Beyond the outdoor range of one access point, so the first scan's networks are out of reach. */
