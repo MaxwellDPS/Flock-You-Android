@@ -590,7 +590,6 @@ class RogueWifiMonitor(
     private val eventHistory = java.util.concurrent.CopyOnWriteArrayList<WifiEvent>()
     private val maxEventHistory = 200
 
-    private var wifiReceiver: BroadcastReceiver? = null
     private var connectionReceiver: BroadcastReceiver? = null
 
     // Data classes

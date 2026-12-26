@@ -81,14 +81,6 @@ data class ActiveProbeSettings(
             ((nowMs >= authorizationTimestamp && nowMs - authorizationTimestamp > authorizationExpirationMs) ||
                 authorizationTimestamp > nowMs + AUTHORIZATION_CLOCK_SLACK_MS)
 
-    /** Returns remaining time until expiration in milliseconds, or 0 if expired */
-    val authorizationRemainingMs: Long
-        get() {
-            if (authorizationTimestamp <= 0) return 0
-            val elapsed = System.currentTimeMillis() - authorizationTimestamp
-            return (authorizationExpirationMs - elapsed).coerceAtLeast(0)
-        }
-
     /** Returns true if a complete geographic restriction (bounding box) is configured */
     val hasGeofence: Boolean
         get() = authorizationLatMin != null && authorizationLatMax != null &&

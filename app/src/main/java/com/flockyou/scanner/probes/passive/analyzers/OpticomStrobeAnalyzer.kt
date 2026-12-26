@@ -16,7 +16,7 @@ import kotlin.math.abs
  * pulse count in `address`. Every other IR entry (remote controls) is ignored.
  *
  * A rate is put in one of two classes, the two rates the app's own Opticom Verifier emits
- * (`FlipperClient.sendTrafficInfraTest`: 14 Hz "High Priority", 10 Hz "Low Priority"), when
+ * (14 Hz "High Priority", 10 Hz "Low Priority"), when
  * it is within [RATE_TOLERANCE_HZ] of the nominal value. Rates outside both are not reported.
  * A hit says what was measured and what that is consistent with; a strobe rate alone does
  * not identify the emitter.

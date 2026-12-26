@@ -139,10 +139,6 @@ object ScanningServiceState {
     private val _detectionRefreshEvent = MutableSharedFlow<Unit>(replay = 0, extraBufferCapacity = 1)
     val detectionRefreshEvent: SharedFlow<Unit> = _detectionRefreshEvent.asSharedFlow()
 
-    fun emitDetectionRefresh() {
-        _detectionRefreshEvent.tryEmit(Unit)
-    }
-
     // Packet rate tracking for Signal trigger detection
     private val devicePacketCounts = java.util.concurrent.ConcurrentHashMap<String, MutableList<Long>>()
     private val packetCountsLock = Any()

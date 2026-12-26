@@ -133,7 +133,7 @@ fun CollapsibleSection(
 }
 
 /**
- * Header shared by [CollapsibleSection] and [CollapsibleCard]: one heading node read as
+ * Header of [CollapsibleSection]: one heading node read as
  * "<title>, <badge>, Expanded / Collapsed, button" with a "Double-tap to expand / collapse" action. The section
  * icon and the chevron are decorative. The chevron angle is read only in the layer phase.
  */

@@ -265,85 +265,20 @@ class FlipperClient(private val context: Context) {
     // Active Probes - Public Safety & Fleet
     // ========================================================================
 
-    /**
-     * Tire Kicker: Send 125kHz LF burst to wake TPMS sensors on parked vehicles.
-     * @param durationMs Duration in milliseconds (default 2500, max 5000)
-     */
-    fun sendTpmsWakeupSignal(durationMs: Int = 2500): Boolean = when (_connectionType.value) {
-        ConnectionType.BLUETOOTH -> bleClient?.send(FlipperProtocol.createLfProbeRequest(durationMs)) ?: false
-        ConnectionType.USB -> usbClient?.send(FlipperProtocol.createLfProbeRequest(durationMs)) ?: false
-        ConnectionType.NONE -> false
-    }
-
-    /**
-     * Opticom Verifier: Emit IR strobe for traffic infrastructure testing.
-     * @param emergencyPriority true for 14Hz (High Priority), false for 10Hz (Low Priority)
-     * @param durationMs Strobe duration in milliseconds
-     */
-    fun sendTrafficInfraTest(emergencyPriority: Boolean, durationMs: Int = 5000): Boolean {
-        val freq = if (emergencyPriority) 14 else 10
-        val cmd = FlipperProtocol.createIrStrobeRequest(freq, durationMs)
-        return when (_connectionType.value) {
-            ConnectionType.BLUETOOTH -> bleClient?.send(cmd) ?: false
-            ConnectionType.USB -> usbClient?.send(cmd) ?: false
-            ConnectionType.NONE -> false
-        }
-    }
-
-    /**
-     * Honey-Potter: Send directed Wi-Fi probe requests for fleet SSIDs.
-     * Forces hidden MDT networks to decloak.
-     * @param ssid Target SSID to probe for (e.g., "NETMOTION", "UNIT_WIFI")
-     */
-    fun sendWifiHoneyPot(ssid: String): Boolean = when (_connectionType.value) {
-        ConnectionType.BLUETOOTH -> bleClient?.send(FlipperProtocol.createWifiProbeRequest(ssid)) ?: false
-        ConnectionType.USB -> usbClient?.send(FlipperProtocol.createWifiProbeRequest(ssid)) ?: false
-        ConnectionType.NONE -> false
-    }
-
-    /**
-     * BlueForce Handshake: Enable active BLE scanning to request SCAN_RSP.
-     * Reveals more device information from body cams and holsters.
-     */
-    fun sendBleActiveScan(active: Boolean = true): Boolean = when (_connectionType.value) {
-        ConnectionType.BLUETOOTH -> bleClient?.send(FlipperProtocol.createBleActiveScanRequest(active)) ?: false
-        ConnectionType.USB -> usbClient?.send(FlipperProtocol.createBleActiveScanRequest(active)) ?: false
-        ConnectionType.NONE -> false
-    }
-
     // ========================================================================
     // Active Probes - Infrastructure & Utilities
     // ========================================================================
 
-    /**
-     * Zigbee Knocker: Send Zigbee beacon request to map smart meter mesh.
-     * @param channel Zigbee channel (11-26), 0 for channel hop
-     */
-    fun sendZigbeeBeacon(channel: Int = 0): Boolean = when (_connectionType.value) {
-        ConnectionType.BLUETOOTH -> bleClient?.send(FlipperProtocol.createZigbeeBeaconRequest(channel)) ?: false
-        ConnectionType.USB -> usbClient?.send(FlipperProtocol.createZigbeeBeaconRequest(channel)) ?: false
-        ConnectionType.NONE -> false
-    }
-
-    /**
-     * Ghost Car: Pulse GPIO coil to spoof inductive loop sensors.
-     * @param frequencyHz Resonant frequency of target loop
-     * @param durationMs Pulse duration
-     * @param pulseCount Number of pulses to simulate vehicle presence
-     */
-    // pulseCount 0 = pulse for the whole duration. (The old default of 3 capped the
-    // train at three pulses, about 75 microseconds at 40 kHz, whatever the duration.)
-    fun sendInductiveLoopPulse(frequencyHz: Int, durationMs: Int = 500, pulseCount: Int = 0): Boolean {
-        val cmd = FlipperProtocol.createGpioLoopPulseRequest(frequencyHz, durationMs, pulseCount)
-        return when (_connectionType.value) {
-            ConnectionType.BLUETOOTH -> bleClient?.send(cmd) ?: false
-            ConnectionType.USB -> usbClient?.send(cmd) ?: false
-            ConnectionType.NONE -> false
-        }
-    }
-
     // ========================================================================
     // Active Probes - Physical Access
+    // ========================================================================
+
+    // ========================================================================
+    // Active Probes - Digital Peripherals
+    // ========================================================================
+
+    // ========================================================================
+    // Passive Scan Configuration
     // ========================================================================
 
     /**
@@ -391,24 +326,6 @@ class FlipperClient(private val context: Context) {
     }
 
     /**
-     * Master Key: Emulate iButton/Dallas 1-Wire key.
-     * @param keyId 8-byte key ID (DS1990A format)
-     */
-    fun sendIButtonEmulate(keyId: ByteArray): Boolean {
-        if (keyId.size != 8) return false
-        val cmd = FlipperProtocol.createIButtonEmulateRequest(keyId)
-        return when (_connectionType.value) {
-            ConnectionType.BLUETOOTH -> bleClient?.send(cmd) ?: false
-            ConnectionType.USB -> usbClient?.send(cmd) ?: false
-            ConnectionType.NONE -> false
-        }
-    }
-
-    // ========================================================================
-    // Active Probes - Digital Peripherals
-    // ========================================================================
-
-    /**
      * MouseJacker: Inject keystrokes into vulnerable wireless HID dongle.
      * @param address 5-byte NRF24 address of target dongle
      * @param keystrokes HID keycodes to inject
@@ -423,57 +340,13 @@ class FlipperClient(private val context: Context) {
         }
     }
 
-    // ========================================================================
-    // Passive Scan Configuration
-    // ========================================================================
-
     /**
-     * Select a Sub-GHz listener profile, or stop it with [SubGhzProbeType.STOP]. The Flipper
-     * answers with a [FlipperMessage.PassiveStatus]. Listening only.
-     * @param probeType one of [SubGhzProbeType]
-     * @param frequencyHz one frequency instead of the profile's own list (0 = the profile's list)
-     * @param modulation 0=ASK, 1=FSK, 2=GFSK (the profile decides the preset)
+     * Master Key: Emulate iButton/Dallas 1-Wire key.
+     * @param keyId 8-byte key ID (DS1990A format)
      */
-    fun configureSubGhzScanner(probeType: Int, frequencyHz: Long = 0, modulation: Int = 0): Boolean {
-        if (!SubGhzProbeType.isValid(probeType)) return false
-        return sendRawCommand(FlipperProtocol.createSubGhzConfigRequest(probeType, frequencyHz, modulation))
-    }
-
-    /** Stop the Sub-GHz listener profile: the Flipper returns to its default hopping. */
-    fun stopSubGhzListener(): Boolean = configureSubGhzScanner(SubGhzProbeType.STOP)
-
-    /**
-     * Inductive Loop: start or stop the loop frequency measurement (0x26, input only).
-     * @param windowMs measurement window, limited to 100-2000 ms
-     */
-    fun configureLoopMeasurement(
-        enable: Boolean,
-        windowMs: Int = FlipperProtocol.LOOP_WINDOW_DEFAULT_MS
-    ): Boolean = sendRawCommand(FlipperProtocol.createGpioLoopMeasureRequest(enable, windowMs))
-
-    /** Vicinity Tracker: switch ISO 15693 UID reporting on or off (0x27). */
-    fun configureNfcV(enable: Boolean): Boolean =
-        sendRawCommand(FlipperProtocol.createNfcVConfigRequest(enable))
-
-    /**
-     * Configure IR scanner for Opticom detection.
-     * @param detectOpticom true to detect 14/10Hz emergency strobes, false to stop
-     */
-    fun configureIrScanner(detectOpticom: Boolean = true): Boolean {
-        val cmd = FlipperProtocol.createIrConfigRequest(detectOpticom)
-        return when (_connectionType.value) {
-            ConnectionType.BLUETOOTH -> bleClient?.send(cmd) ?: false
-            ConnectionType.USB -> usbClient?.send(cmd) ?: false
-            ConnectionType.NONE -> false
-        }
-    }
-
-    /**
-     * Configure NRF24 scanner for promiscuous mode.
-     * @param promiscuous true to scan all channels for vulnerable devices, false to stop
-     */
-    fun configureNrf24Scanner(promiscuous: Boolean = true): Boolean {
-        val cmd = FlipperProtocol.createNrf24ConfigRequest(promiscuous)
+    fun sendIButtonEmulate(keyId: ByteArray): Boolean {
+        if (keyId.size != 8) return false
+        val cmd = FlipperProtocol.createIButtonEmulateRequest(keyId)
         return when (_connectionType.value) {
             ConnectionType.BLUETOOTH -> bleClient?.send(cmd) ?: false
             ConnectionType.USB -> usbClient?.send(cmd) ?: false

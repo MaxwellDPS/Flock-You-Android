@@ -514,13 +514,6 @@ fun scoreToThreatLevel(score: Int): ThreatLevel = when {
 }
 
 /**
- * Get impact factor for a device type.
- * Delegates to the single authoritative source in ImpactFactors.
- */
-private fun getImpactFactorForDeviceType(deviceType: DeviceType): Double =
-    com.flockyou.detection.ImpactFactors.get(deviceType)
-
-/**
  * Get estimated distance from RSSI
  */
 fun rssiToDistance(rssi: Int): String {

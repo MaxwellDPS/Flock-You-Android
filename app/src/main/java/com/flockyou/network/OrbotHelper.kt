@@ -24,7 +24,6 @@ class OrbotHelper @Inject constructor(
         const val ORBOT_FDROID_URL = "https://f-droid.org/packages/org.torproject.android/"
         const val ORBOT_PLAY_STORE_URL = "https://play.google.com/store/apps/details?id=org.torproject.android"
         const val DEFAULT_SOCKS_PORT = 9050
-        const val DEFAULT_HTTP_PORT = 8118
         private const val CONNECTION_TIMEOUT_MS = 3000
     }
 

@@ -86,7 +86,6 @@ data class MapLocationSummary(
     /** Most severe placed detection, latest first among equals (bottom sheet row). */
     val topDetection: Detection? = null
 ) {
-    val hasLocationData: Boolean get() = locationCount > 0
 }
 
 /** Why the map has nothing to show; picks the text and button of the empty state. */
@@ -235,9 +234,6 @@ class MapViewModel @Inject constructor(
     fun toggleShowQuietedTrackers() {
         showQuietedTrackers.update { !it }
     }
-
-    /** True when [id] is a quieted tracker drawn because "Show" is on (sheet "Quieted" mark). */
-    fun isQuietedShown(id: String): Boolean = id in quietState.value.quietedShownIds
 
     /** Map zoom quantised to whole levels; written by the map listener, never Compose state. */
     private val zoomLevel = MutableStateFlow(MAP_INITIAL_ZOOM.toInt())
@@ -477,10 +473,6 @@ class MapViewModel @Inject constructor(
 
             threatTypePass && protocolPass && timePass && signalPass && activePass
         }
-    }
-
-    fun toggleHeatmap() {
-        _uiState.update { it.copy(showHeatmap = !it.showHeatmap) }
     }
 
     // Filter setter methods

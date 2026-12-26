@@ -236,23 +236,6 @@ class SecureKeyManager @Inject constructor(
     }
 
     /**
-     * Create a biometric-bound key that requires biometric authentication for each use.
-     * The key is invalidated if new biometrics are enrolled.
-     */
-    fun createBiometricBoundKey(alias: String): SecretKey {
-        return createHardwareBackedKey(
-            alias = alias,
-            config = KeyProtectionConfig(
-                requireUserAuthentication = true,
-                authenticationValidityDurationSeconds = 0, // Per-operation authentication
-                requireBiometric = true,
-                invalidatedByBiometricEnrollment = true,
-                requireUnlockedDevice = true
-            )
-        )
-    }
-
-    /**
      * Get or create a key. If the key exists, return it; otherwise create a new one.
      * Does NOT migrate existing keys - use migrateToHardwareBacked for that.
      */

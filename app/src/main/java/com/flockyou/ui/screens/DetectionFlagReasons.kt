@@ -57,7 +57,7 @@ data class FlagReason(
 /** Highest impact factor in [ThreatScoring]; the impact bar is drawn relative to it. */
 private const val MAX_IMPACT_FACTOR = 2.0
 
-/** Plain description of an impact factor; same bands as `ThreatScoreBreakdown`. */
+/** Plain description of an impact factor. */
 internal fun impactFactorDescription(impactFactor: Double): String = when {
     impactFactor >= 2.0 -> "can intercept communications"
     impactFactor >= 1.5 -> "stalking or tracking risk"

@@ -67,11 +67,6 @@ class TestModeOrchestrator @Inject constructor(
     companion object {
         private const val TAG = "TestModeOrchestrator"
 
-        /**
-         * Marker written into Detection.matchedPatterns for every test-mode detection. The
-         * repositories never merge a marked row with an unmarked one (DetectionUpsertPolicy).
-         */
-        private const val TEST_MODE_MARKER = com.flockyou.data.repository.DetectionUpsertPolicy.TEST_MODE_MARKER
     }
 
     private val scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
@@ -340,16 +335,6 @@ class TestModeOrchestrator @Inject constructor(
      * Check if test mode is currently enabled.
      */
     fun isEnabled(): Boolean = _config.value.enabled
-
-    /**
-     * Check if a scenario is actively running.
-     */
-    fun isScenarioRunning(): Boolean = scenarioJob?.isActive == true
-
-    /**
-     * Get the current scenario ID if one is running.
-     */
-    fun getCurrentScenarioId(): String? = _status.value.activeScenarioId
 
     /**
      * Clean up resources.
@@ -736,12 +721,4 @@ data class TestModeStatus(
     val lastDetectionTime: Long? = null,
     val lastError: String? = null
 ) {
-    val sessionDurationMs: Long?
-        get() = startTime?.let { System.currentTimeMillis() - it }
-
-    val hasGeneratedDetections: Boolean
-        get() = detectionCount > 0
-
-    val isScenarioActive: Boolean
-        get() = activeScenarioId != null
 }

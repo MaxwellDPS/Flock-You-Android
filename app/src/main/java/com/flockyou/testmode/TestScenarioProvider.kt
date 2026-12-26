@@ -25,11 +25,6 @@ class TestScenarioProvider @Inject constructor() {
     fun getAllScenarios(): List<TestScenario> = TestScenario.all()
 
     /**
-     * Get a scenario by its ID.
-     */
-    fun getScenario(id: String): TestScenario? = TestScenario.fromId(id)
-
-    /**
      * Get realistic mock data for a specific scenario.
      *
      * This method returns TestScenarioData populated with realistic device

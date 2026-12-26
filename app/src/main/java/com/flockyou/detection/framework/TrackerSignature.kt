@@ -262,9 +262,6 @@ sealed class EddystoneFrame {
         val txPower: Int,
         override val rssi: Int
     ) : EddystoneFrame() {
-        val namespaceHex: String get() = namespace.toHexString()
-        val instanceHex: String get() = instance.toHexString()
-
         override fun equals(other: Any?): Boolean {
             if (this === other) return true
             if (other !is UID) return false
@@ -303,8 +300,6 @@ sealed class EddystoneFrame {
         val txPower: Int,
         override val rssi: Int
     ) : EddystoneFrame() {
-        val ephemeralIdHex: String get() = ephemeralId.toHexString()
-
         override fun equals(other: Any?): Boolean {
             if (this === other) return true
             if (other !is EID) return false
@@ -369,74 +364,6 @@ fun parseMacAddress(mac: String): ByteArray {
         .mapNotNull { it.toIntOrNull(16)?.toByte() }
         .toByteArray()
 }
-
-// ============================================================================
-// Cross-Domain Correlation
-// ============================================================================
-
-/**
- * Correlated threat from multiple detection domains
- */
-data class CorrelatedThreat(
-    val id: String,
-    val timestamp: Long,
-    val primarySource: DetectionProtocolType,
-
-    // Linked detections
-    val bleDetection: BleDetectionInfo? = null,
-    val rfDetection: RfDetectionInfo? = null,
-    val ultrasonicDetection: UltrasonicDetectionInfo? = null,
-    val wifiDetection: WifiDetectionInfo? = null,
-
-    // Correlation metrics
-    val correlationScore: Float,          // 0-1 likelihood same source
-    val temporalOverlap: Float,           // 0-1 how much detections overlap in time
-    val spatialProximity: Float,          // 0-1 how close detections are spatially
-
-    // Location history
-    val sharedLocations: List<LocationPoint>,
-
-    // Aggregated threat assessment
-    val aggregatedThreatLevel: ThreatLevel,
-    val threatIndicators: List<String>,
-
-    // Tracking behavior
-    val isFollowing: Boolean,
-    val followDurationMs: Long,
-    val uniqueLocationsFollowed: Int
-)
-
-data class BleDetectionInfo(
-    val macAddress: String,
-    val deviceName: String?,
-    val manufacturerId: Int?,
-    val serviceUuids: List<String>,
-    val rssi: Int,
-    val timestamp: Long
-)
-
-data class RfDetectionInfo(
-    val frequency: Long,
-    val modulation: String,
-    val rssi: Int,
-    val protocolName: String?,
-    val timestamp: Long
-)
-
-data class UltrasonicDetectionInfo(
-    val frequency: Int,
-    val amplitudeDb: Double,
-    val source: String,
-    val timestamp: Long
-)
-
-data class WifiDetectionInfo(
-    val ssid: String,
-    val bssid: String,
-    val rssi: Int,
-    val channel: Int,
-    val timestamp: Long
-)
 
 data class LocationPoint(
     val latitude: Double,

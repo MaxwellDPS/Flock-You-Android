@@ -400,7 +400,6 @@ class RuleSettingsRepository @Inject constructor(
         val genericSurveillanceEnabled: Boolean = true
     ) {
         val enabledCustomRules: List<CustomRule> get() = customRules.filter { it.enabled }
-        val enabledHeuristicRules: List<HeuristicRule> get() = heuristicRules.filter { it.enabled }
 
     }
 

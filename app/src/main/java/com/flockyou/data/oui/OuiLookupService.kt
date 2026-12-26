@@ -41,14 +41,4 @@ class OuiLookupService @Inject constructor(
         return DetectionPatterns.getManufacturerFromOui(normalizedOui)
     }
 
-    /**
-     * Check if database has been populated with OUI data.
-     */
-    suspend fun isDatabasePopulated(): Boolean {
-        return try {
-            ouiRepository.hasData()
-        } catch (e: Exception) {
-            false
-        }
-    }
 }

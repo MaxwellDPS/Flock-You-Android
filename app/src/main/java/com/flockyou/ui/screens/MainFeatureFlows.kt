@@ -510,13 +510,6 @@ internal fun MainUiState.toDetectionFilterUiState() = DetectionFilterUiState(
     activeFilterCount = activeFilterCount(this)
 )
 
-internal fun MainUiState.toAiAnalysisUiState() = AiAnalysisUiState(
-    analyzingDetectionId = analyzingDetectionId,
-    analysisResult = analysisResult,
-    isAiAnalysisAvailable = isAiAnalysisAvailable,
-    radioNames = radioNamesOf(detections)
-)
-
 /** Distinct device names and SSIDs over [detections] (literals the AI result dialog keeps verbatim). */
 internal fun radioNamesOf(detections: List<Detection>): List<String> =
     detections.flatMap { listOfNotNull(it.deviceName, it.ssid) }.distinct()

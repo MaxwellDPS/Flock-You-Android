@@ -46,7 +46,7 @@ class FlipperScannerManagerDecodedOverflowTest {
         every { settings.settings } returns flowOf(FlipperSettings())
         val manager = FlipperScannerManager(
             mockk<Context>(relaxed = true), mockk(relaxed = true),
-            settings, mockk(relaxed = true), mockk<TpmsMonitor>(relaxed = true)
+            settings, mockk<TpmsMonitor>(relaxed = true)
         )
         val generation = MutableStateFlow(7L)
         val client = mockk<FlipperClient>(relaxUnitFun = true)
@@ -107,7 +107,7 @@ class FlipperScannerManagerDecodedOverflowTest {
         every { settings.settings } returns flowOf(FlipperSettings())
         val manager = FlipperScannerManager(
             mockk<Context>(relaxed = true), mockk(relaxed = true),
-            settings, mockk(relaxed = true), mockk<TpmsMonitor>(relaxed = true)
+            settings, mockk<TpmsMonitor>(relaxed = true)
         )
         val client = mockk<FlipperClient>(relaxUnitFun = true)
         every { client.transportGeneration } returns MutableStateFlow(7L)

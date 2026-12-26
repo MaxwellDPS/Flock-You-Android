@@ -55,7 +55,6 @@ class TpmsBaselineLearner(private val config: TpmsConfig = TpmsConfig()) {
     private val stats = HashMap<String, TpmsBaselineStats>()
 
     val trips: Int get() = tripCount
-    val isInTrip: Boolean get() = inTrip
 
     /** Feed every position fix (or the position of every sighting). */
     fun onLocation(timestamp: Long, latitude: Double, longitude: Double) {

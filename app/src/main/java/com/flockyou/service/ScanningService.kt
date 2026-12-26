@@ -14,12 +14,10 @@ import android.os.*
 import android.util.Log
 import com.flockyou.data.model.*
 import com.flockyou.data.repository.DetectionRepository
-import com.flockyou.detection.DetectionRegistry
 import com.flockyou.detection.handler.BleDetectionHandler
 import com.flockyou.detection.handler.CellularDetectionHandler
 import com.flockyou.detection.handler.SatelliteDetectionHandler
 import com.google.android.gms.location.*
-import com.google.gson.Gson
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.first
@@ -165,31 +163,6 @@ class ScanningService : Service() {
     lateinit var scannerModeHelper: com.flockyou.scanner.ScannerModeHelper
 
     // ==================== Detection Handler System ====================
-    //
-    // These handlers implement the standardized DetectionHandler interface for
-    // protocol-specific detection logic. They replace inline detection logic
-    // scattered throughout this service for better separation of concerns,
-    // testability, and AI prompt generation.
-    //
-    // Migration Status:
-    // - BLE Detection: MIGRATED - processBleScanResult() delegates to BleDetectionHandler
-    // - WiFi Detection: MIGRATED - processWifiScanResults() delegates to WifiDetectionHandler
-    //                   which includes SSID/MAC pattern matching and RogueWifiMonitor integration
-    // - Cellular Detection: MIGRATED - cellular anomalies use CellularDetectionHandler
-    // - Satellite Detection: MIGRATED - satellite anomalies use SatelliteDetectionHandler
-    //
-    // All handlers are registered with DetectionRegistry for dynamic lookup via:
-    // val handler = detectionRegistry.getHandler(DetectionProtocol.WIFI)
-    //
-    // Additional Handlers:
-    // - LearnedSignatureHandler: User-learned device signatures for custom tracking
-    //
-    // TODO: Future improvements:
-    // 1. Add cross-protocol correlation handler
-    // 2. Register LearnedSignatureHandler with DetectionRegistry
-
-    @Inject
-    lateinit var detectionRegistry: DetectionRegistry
 
     @Inject
     lateinit var bleDetectionHandler: BleDetectionHandler
@@ -298,7 +271,6 @@ class ScanningService : Service() {
     internal var nukeReceiver: BroadcastReceiver? = null
 
     internal val serviceScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
-    private val gson = Gson()
 
     // Bluetooth
     internal var bluetoothAdapter: BluetoothAdapter? = null

@@ -19,7 +19,6 @@ import com.flockyou.data.OuiSettingsRepository
 import com.flockyou.data.PlaceBaselineRepository
 import com.flockyou.data.PrivacySettings
 import com.flockyou.data.PrivacySettingsRepository
-import com.flockyou.data.ProtectionPreset
 import com.flockyou.data.RetentionPeriod
 import com.flockyou.data.RfPattern
 import com.flockyou.data.SatellitePattern
@@ -173,11 +172,6 @@ class SettingsViewModel @Inject constructor(
     }
 
     // ========== Detection settings ==========
-
-    /** Apply a protection preset, persisting all patterns and thresholds. */
-    fun applyProtectionPreset(preset: ProtectionPreset) {
-        viewModelScope.launch { settingsRepository.applyPreset(preset) }
-    }
 
     /** Toggle global detection types. */
     fun setGlobalDetectionEnabled(

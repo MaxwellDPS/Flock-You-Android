@@ -23,8 +23,7 @@ import kotlin.coroutines.resume
 
 // Per-id state of the Detection detail screen (extension functions on MainViewModel, see the
 // split convention in CLAUDE.md). Stateless per id: every call builds its own cold flow, so two
-// stacked detail screens never share or overwrite each other's data. The old detail sheet keeps
-// using loadRelatedDetections / relatedDetections / selectedEnrichedData unchanged.
+// stacked detail screens never share or overwrite each other's data.
 
 @Immutable
 data class DetectionDetailUiState(

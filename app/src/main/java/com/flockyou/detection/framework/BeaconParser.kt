@@ -84,10 +84,6 @@ object BeaconParser {
     // Eddystone Parsing
     // ============================================================================
 
-    /**
-     * Eddystone Service UUID: 0xFEAA
-     */
-    const val EDDYSTONE_SERVICE_UUID = "0000FEAA-0000-1000-8000-00805F9B34FB"
     const val EDDYSTONE_SERVICE_UUID_16 = "FEAA"
 
     // Eddystone frame types
@@ -254,41 +250,6 @@ object BeaconParser {
     // Apple Find My Network Parsing
     // ============================================================================
 
-    /**
-     * Apple Find My Network service UUID
-     */
-    const val FIND_MY_SERVICE_UUID = "7DFC9000-7D1C-4951-86AA-8D9728F8D66C"
-
-    /**
-     * Apple Find My advertisement payload analysis
-     * Find My devices use rotating public keys and specific advertisement patterns
-     */
-    data class FindMyData(
-        val publicKey: ByteArray,
-        val status: FindMyStatus,
-        val batteryLevel: BatteryLevel?,
-        val rssi: Int
-    ) {
-        enum class FindMyStatus {
-            UNPAIRED,        // Device not paired (looking for owner)
-            PAIRED_NEARBY,   // Paired device, owner nearby
-            SEPARATED,       // Separated from owner
-            UNKNOWN
-        }
-
-        enum class BatteryLevel {
-            FULL, MEDIUM, LOW, CRITICAL, UNKNOWN
-        }
-
-        override fun equals(other: Any?): Boolean {
-            if (this === other) return true
-            if (other !is FindMyData) return false
-            return publicKey.contentEquals(other.publicKey)
-        }
-
-        override fun hashCode(): Int = publicKey.contentHashCode()
-    }
-
     // ============================================================================
     // Exposure Notification / Unwanted Tracking Detection
     // ============================================================================
@@ -300,25 +261,6 @@ object BeaconParser {
      */
     const val EXPOSURE_NOTIFICATION_UUID = "0000FD6F-0000-1000-8000-00805F9B34FB"
     const val EXPOSURE_NOTIFICATION_UUID_16 = "FD6F"
-
-    /**
-     * Parsed exposure notification / unwanted tracking data
-     */
-    data class UnwantedTrackingData(
-        val rollingProximityId: ByteArray,
-        val encryptedMetadata: ByteArray,
-        val isUnwantedTrackingAlert: Boolean,
-        val rssi: Int,
-        val timestamp: Long = System.currentTimeMillis()
-    ) {
-        override fun equals(other: Any?): Boolean {
-            if (this === other) return true
-            if (other !is UnwantedTrackingData) return false
-            return rollingProximityId.contentEquals(other.rollingProximityId)
-        }
-
-        override fun hashCode(): Int = rollingProximityId.contentHashCode()
-    }
 
     // ============================================================================
     // AltBeacon Parsing
@@ -332,21 +274,6 @@ object BeaconParser {
      * - Byte 23: Manufacturer Reserved
      */
     private const val ALTBEACON_CODE = 0xBEAC
-
-    data class AltBeaconData(
-        val beaconId: ByteArray,     // 20-byte beacon ID
-        val referenceRssi: Int,       // TX power at 1m
-        val manufacturerReserved: Int,
-        val rssi: Int
-    ) {
-        override fun equals(other: Any?): Boolean {
-            if (this === other) return true
-            if (other !is AltBeaconData) return false
-            return beaconId.contentEquals(other.beaconId)
-        }
-
-        override fun hashCode(): Int = beaconId.contentHashCode()
-    }
 
     // ============================================================================
     // Helper Functions

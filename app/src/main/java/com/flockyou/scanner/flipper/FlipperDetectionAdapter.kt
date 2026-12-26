@@ -54,7 +54,6 @@ class FlipperDetectionAdapter {
     // Framework components
     private val bleAddressTracker = BleAddressTracker()
     private val unwantedTrackingDetector = UnwantedTrackingDetector()
-    private val crossDomainCorrelator = CrossDomainCorrelator()
 
     /**
      * The trackers toggle (BlePattern.CONSUMER_TRACKERS), set by [FlipperScannerManager] from
@@ -98,24 +97,6 @@ class FlipperDetectionAdapter {
         val match = matchWifiNetwork(network, patterns) ?: return null
 
         val detectionId = UUID.randomUUID().toString()
-
-        // Register with cross-domain correlator
-        val indicators = mutableListOf("Matches ${match.label}")
-        if (network.hidden) indicators.add("Hidden network")
-        if (network.security == WifiSecurityType.OPEN) indicators.add("Open network (no encryption)")
-        if (network.security == WifiSecurityType.WEP) indicators.add("Weak WEP encryption")
-
-        crossDomainCorrelator.registerWifiDetection(
-            id = detectionId,
-            ssid = network.ssid,
-            bssid = network.bssid,
-            channel = network.channel,
-            rssi = network.rssi,
-            latitude = latitude,
-            longitude = longitude,
-            threatLevel = match.threatLevel,
-            indicators = indicators
-        )
 
         return Detection(
             id = detectionId,
@@ -241,17 +222,6 @@ class FlipperDetectionAdapter {
         }
 
         val detectionId = UUID.randomUUID().toString()
-        crossDomainCorrelator.registerRfDetection(
-            id = detectionId,
-            frequency = detection.frequency,
-            modulation = detection.modulation.name,
-            protocolName = detection.protocolName.takeIf { it.isNotEmpty() },
-            rssi = detection.rssi,
-            latitude = latitude,
-            longitude = longitude,
-            threatLevel = assessment.threatLevel,
-            indicators = assessment.reasons
-        )
 
         return Detection(
             id = detectionId,
@@ -392,20 +362,7 @@ class FlipperDetectionAdapter {
             else -> "[Unknown BLE Device]"
         }
 
-        // Register with cross-domain correlator; a tracker only while its sightings may be kept
         val detectionId = UUID.randomUUID().toString()
-        if (keepHistory || deviceType !in com.flockyou.detection.handler.BleDetectionHandler.CONSUMER_TRACKER_TYPES) crossDomainCorrelator.registerBleDetection(
-            id = detectionId,
-            macAddress = device.macAddress,
-            deviceName = deviceName,
-            manufacturerId = device.manufacturerId.takeIf { it != 0 },
-            serviceUuids = device.serviceUuids,
-            rssi = device.rssi,
-            latitude = latitude,
-            longitude = longitude,
-            threatLevel = threatLevel,
-            indicators = trackingAnalysis.threatIndicators + unwantedResult.indicators
-        )
 
         return Detection(
             id = detectionId,
@@ -654,50 +611,13 @@ class FlipperDetectionAdapter {
     // ============================================================================
 
     /**
-     * Get suspicious BLE devices detected by address tracking
-     */
-    fun getSuspiciousBleDevices() = bleAddressTracker.suspiciousDevices
-
-    /**
-     * Get devices that appear to be following the user
-     */
-    fun getFollowingDevices() = bleAddressTracker.followingDevices
-
-    /**
-     * Get unwanted tracking alerts (AirTag stalking etc.)
-     */
-    fun getUnwantedTrackingAlerts() = unwantedTrackingDetector.alerts
-
-    /**
-     * Get currently active tracking threats
-     */
-    fun getActiveTrackingThreats() = unwantedTrackingDetector.activeThreats
-
-    /**
-     * Get cross-domain correlated threats
-     */
-    fun getCorrelatedThreats() = crossDomainCorrelator.threats
-
-    /**
-     * Get correlation statistics
-     */
-    fun getCorrelationStats() = crossDomainCorrelator.getStats()
-
-    /**
      * Clear all detection framework state
      */
     fun clearFrameworkState() {
         bleAddressTracker.clear()
         unwantedTrackingDetector.clear()
-        crossDomainCorrelator.clear()
     }
 
-    /**
-     * Clear only unwanted tracking alerts
-     */
-    fun clearUnwantedTrackingAlerts() {
-        unwantedTrackingDetector.clearAlerts()
-    }
 }
 
 // Extension function for pattern matching

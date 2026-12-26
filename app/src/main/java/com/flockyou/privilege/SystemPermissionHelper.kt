@@ -5,7 +5,6 @@ package com.flockyou.privilege
 
 import android.annotation.SuppressLint
 import android.Manifest
-import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -14,9 +13,7 @@ import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
 import android.util.Log
-import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
-import com.flockyou.BuildConfig
 
 /**
  * Helper class for managing permissions in both standard and privileged modes.
@@ -27,12 +24,6 @@ import com.flockyou.BuildConfig
  */
 object SystemPermissionHelper {
     private const val TAG = "SystemPermissionHelper"
-
-    // Permission request codes
-    const val REQUEST_CODE_PERMISSIONS = 1001
-    const val REQUEST_CODE_BACKGROUND_LOCATION = 1002
-    const val REQUEST_CODE_BATTERY_OPTIMIZATION = 1003
-    const val REQUEST_CODE_NOTIFICATION = 1004
 
     /**
      * All permissions needed for basic scanning functionality.
@@ -118,13 +109,6 @@ object SystemPermissionHelper {
     }
 
     /**
-     * Get list of missing core permissions.
-     */
-    fun getMissingCorePermissions(context: Context): List<String> {
-        return CORE_PERMISSIONS.filter { !hasPermission(context, it) }
-    }
-
-    /**
      * Check if background location is granted.
      */
     fun hasBackgroundLocation(context: Context): Boolean {
@@ -132,63 +116,6 @@ object SystemPermissionHelper {
             hasPermission(context, Manifest.permission.ACCESS_BACKGROUND_LOCATION)
         } else {
             hasPermission(context, Manifest.permission.ACCESS_FINE_LOCATION)
-        }
-    }
-
-    /**
-     * Check if notification permission is granted (Android 13+).
-     */
-    fun hasNotificationPermission(context: Context): Boolean {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            hasPermission(context, Manifest.permission.POST_NOTIFICATIONS)
-        } else {
-            true // Not required before Android 13
-        }
-    }
-
-    /**
-     * Request core permissions.
-     * In system/OEM mode, most will already be granted.
-     */
-    fun requestCorePermissions(activity: Activity) {
-        val missing = getMissingCorePermissions(activity)
-        if (missing.isNotEmpty()) {
-            ActivityCompat.requestPermissions(
-                activity,
-                missing.toTypedArray(),
-                REQUEST_CODE_PERMISSIONS
-            )
-        }
-    }
-
-    /**
-     * Request background location permission.
-     * Must be requested separately from foreground location (Android 11+).
-     */
-    fun requestBackgroundLocation(activity: Activity) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            if (!hasBackgroundLocation(activity)) {
-                ActivityCompat.requestPermissions(
-                    activity,
-                    arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION),
-                    REQUEST_CODE_BACKGROUND_LOCATION
-                )
-            }
-        }
-    }
-
-    /**
-     * Request notification permission (Android 13+).
-     */
-    fun requestNotificationPermission(activity: Activity) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            if (!hasNotificationPermission(activity)) {
-                ActivityCompat.requestPermissions(
-                    activity,
-                    arrayOf(Manifest.permission.POST_NOTIFICATIONS),
-                    REQUEST_CODE_NOTIFICATION
-                )
-            }
         }
     }
 
@@ -236,14 +163,6 @@ object SystemPermissionHelper {
     }
 
     /**
-     * Check which privileged permissions are granted.
-     * These are only available in system/OEM mode.
-     */
-    fun getGrantedPrivilegedPermissions(context: Context): List<String> {
-        return PRIVILEGED_PERMISSIONS.filter { hasPermission(context, it) }
-    }
-
-    /**
      * Determine if app should skip runtime permission requests.
      * System apps may have all permissions pre-granted.
      */
@@ -258,120 +177,5 @@ object SystemPermissionHelper {
         }
     }
 
-    /**
-     * Get a summary of the current permission state.
-     */
-    fun getPermissionSummary(context: Context): PermissionSummary {
-        val mode = PrivilegeModeDetector.detect(context)
-        val grantedCore = CORE_PERMISSIONS.count { hasPermission(context, it) }
-        val grantedPrivileged = getGrantedPrivilegedPermissions(context).size
-
-        return PermissionSummary(
-            privilegeMode = mode,
-            corePermissionsGranted = grantedCore,
-            corePermissionsTotal = CORE_PERMISSIONS.size,
-            hasBackgroundLocation = hasBackgroundLocation(context),
-            hasNotifications = hasNotificationPermission(context),
-            isBatteryOptimizationDisabled = isBatteryOptimizationDisabled(context),
-            privilegedPermissionsGranted = grantedPrivileged,
-            privilegedPermissionsTotal = PRIVILEGED_PERMISSIONS.size,
-            buildMode = BuildConfig.BUILD_MODE,
-            isSystemBuild = BuildConfig.IS_SYSTEM_BUILD,
-            isOemBuild = BuildConfig.IS_OEM_BUILD
-        )
-    }
-
-    /**
-     * Check if all requirements for scanning are met.
-     */
-    fun canStartScanning(context: Context): Boolean {
-        // Core permissions are required
-        if (!hasAllCorePermissions(context)) return false
-
-        // For sideload mode, also need background location for reliable operation
-        val mode = PrivilegeModeDetector.detect(context)
-        if (mode is PrivilegeMode.Sideload) {
-            return hasBackgroundLocation(context)
-        }
-
-        return true
-    }
-
-    /**
-     * Get user-friendly description of what's missing.
-     */
-    fun getMissingRequirementsDescription(context: Context): List<String> {
-        val missing = mutableListOf<String>()
-
-        if (!hasAllCorePermissions(context)) {
-            val missingPerms = getMissingCorePermissions(context)
-            when {
-                missingPerms.any { it.contains("BLUETOOTH") } ->
-                    missing.add("Bluetooth permissions for BLE scanning")
-                missingPerms.any { it.contains("LOCATION") } ->
-                    missing.add("Location permission for WiFi/cellular scanning")
-                missingPerms.any { it.contains("WIFI") } ->
-                    missing.add("WiFi permissions for network scanning")
-                missingPerms.any { it.contains("PHONE") } ->
-                    missing.add("Phone state for IMSI catcher detection")
-            }
-        }
-
-        if (!hasBackgroundLocation(context)) {
-            missing.add("Background location for continuous scanning")
-        }
-
-        if (!isBatteryOptimizationDisabled(context)) {
-            missing.add("Battery optimization exemption for reliable operation")
-        }
-
-        if (!hasNotificationPermission(context)) {
-            missing.add("Notification permission for alerts")
-        }
-
-        return missing
-    }
 }
 
-/**
- * Summary of the current permission state.
- */
-data class PermissionSummary(
-    val privilegeMode: PrivilegeMode,
-    val corePermissionsGranted: Int,
-    val corePermissionsTotal: Int,
-    val hasBackgroundLocation: Boolean,
-    val hasNotifications: Boolean,
-    val isBatteryOptimizationDisabled: Boolean,
-    val privilegedPermissionsGranted: Int,
-    val privilegedPermissionsTotal: Int,
-    val buildMode: String,
-    val isSystemBuild: Boolean,
-    val isOemBuild: Boolean
-) {
-    val allCoreGranted: Boolean
-        get() = corePermissionsGranted == corePermissionsTotal
-
-    val isReadyForScanning: Boolean
-        get() = allCoreGranted && hasBackgroundLocation
-
-    val isFullyConfigured: Boolean
-        get() = isReadyForScanning && hasNotifications && isBatteryOptimizationDisabled
-
-    val hasAnyPrivilegedPermissions: Boolean
-        get() = privilegedPermissionsGranted > 0
-
-    fun toDisplayString(): String {
-        return buildString {
-            appendLine("Mode: ${privilegeMode}")
-            appendLine("Build: $buildMode (system=$isSystemBuild, oem=$isOemBuild)")
-            appendLine("Core: $corePermissionsGranted/$corePermissionsTotal")
-            appendLine("Background Location: $hasBackgroundLocation")
-            appendLine("Notifications: $hasNotifications")
-            appendLine("Battery Exempt: $isBatteryOptimizationDisabled")
-            if (privilegedPermissionsGranted > 0) {
-                appendLine("Privileged: $privilegedPermissionsGranted/$privilegedPermissionsTotal")
-            }
-        }
-    }
-}

@@ -207,6 +207,11 @@ internal object WifiIeCameraRules {
     data class Evidence(
         val declared: Boolean,
         val stillCamera: Boolean,
+        /** Maker named in a WPS string, as sent. */
+        val makerNamed: String?,
+        /** OUI of a vendor element registered to a camera maker ([HIDDEN_CAMERA_OUIS], IEEE oui.csv). */
+        val makerElementOui: String?,
+        val factors: List<String>
     ) {
         val confidence: AnomalyConfidence get() = if (declared) AnomalyConfidence.MEDIUM else AnomalyConfidence.LOW
         val threatScore: Int get() = if (declared) DECLARED_SCORE else WEAK_SCORE

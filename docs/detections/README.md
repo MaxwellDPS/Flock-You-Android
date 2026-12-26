@@ -565,97 +565,11 @@ CellularDetectionHandler   (CELLULAR)
 SatelliteDetectionHandler  (SATELLITE)
 ```
 
-For lookup by protocol or device type, each protocol also has a registry adapter that implements the common `DetectionHandler<T : DetectionContext>` interface (`RegistryHandlerAdapters.kt`). The adapters declare supported device types and methods; only `WifiRegistryHandler.analyze()` does any work (it forwards to `WifiDetectionHandler`), the others return null. The GNSS, ultrasonic and RF adapters wrap no handler:
-
-```
-DetectionHandler<T : DetectionContext>
-    |
-    +-- BaseDetectionHandler<T>
-            |
-            +-- BleRegistryHandler (BLUETOOTH_LE)
-            +-- WifiRegistryHandler (WIFI)
-            +-- CellularRegistryHandler (CELLULAR)
-            +-- GnssRegistryHandler (GNSS)
-            +-- UltrasonicRegistryHandler (AUDIO)
-            +-- RfRegistryHandler (RF)
-            +-- SatelliteRegistryHandler (SATELLITE)
-```
-
-The `DetectionHandler<T>` interface declares:
-- `analyze(context: T)`: Process detection context and return results
-- `getDeviceProfile(deviceType)`: Retrieve device metadata
-- `generatePrompt(detection)`: A generic default in `BaseDetectionHandler`; no handler overrides it and nothing in production calls it (LLM prompts come from the templates in `ai/`)
-- `matchesPattern(scanResult)`: Pattern matching for initial detection
-- `getThresholds()`: Current detection thresholds
-
-### Handler Architecture Diagram
-
-```mermaid
-classDiagram
-    class DetectionHandler~T~ {
-        <<interface>>
-        +analyze(context: T) DetectionResult?
-        +getDeviceProfile(deviceType) DeviceTypeProfile?
-        +generatePrompt(detection) String
-        +matchesPattern(scanResult) PatternMatch?
-        +getThresholds() DetectionThresholds
-    }
-
-    class BaseDetectionHandler~T~ {
-        <<abstract>>
-    }
-
-    class BleRegistryHandler {
-        +protocol: BLUETOOTH_LE
-    }
-
-    class WifiRegistryHandler {
-        +protocol: WIFI
-    }
-
-    class CellularRegistryHandler {
-        +protocol: CELLULAR
-    }
-
-    class GnssRegistryHandler {
-        +protocol: GNSS
-    }
-
-    class UltrasonicRegistryHandler {
-        +protocol: AUDIO
-    }
-
-    class RfRegistryHandler {
-        +protocol: RF
-    }
-
-    class SatelliteRegistryHandler {
-        +protocol: SATELLITE
-    }
-
-    DetectionHandler <|.. BaseDetectionHandler
-    BaseDetectionHandler <|-- BleRegistryHandler
-    BaseDetectionHandler <|-- WifiRegistryHandler
-    BaseDetectionHandler <|-- CellularRegistryHandler
-    BaseDetectionHandler <|-- GnssRegistryHandler
-    BaseDetectionHandler <|-- UltrasonicRegistryHandler
-    BaseDetectionHandler <|-- RfRegistryHandler
-    BaseDetectionHandler <|-- SatelliteRegistryHandler
-```
-
-### Registry Coordination
-
-The `DetectionRegistry` is a lookup service over the registry adapters (scan results do not flow through it):
-
-- **Protocol-based lookup**: `getHandler(DetectionProtocol.BLUETOOTH_LE)`
-- **Device type lookup**: `getHandlerForDeviceType(DeviceType.AIRTAG)`, `getProfile(DeviceType.AIRTAG)` (used by the AI analysis code for device profiles)
-- **Threat statistics**: `getThreatStatistics()` counts detections per level. The registry's `calculateAggregateThreat()` was removed (nothing called it); `ThreatScoring.calculateAggregateThreat()` remains and has no production caller
-
 ### LLM Integration
 
 Optional local LLM integration for enhanced analysis:
 
-- **Prompt Generation**: Prompt templates in `ai/` (`PromptTemplates.kt`, `EnrichedPromptTemplates.kt`, `CompactPromptTemplates.kt`, `BatchPromptTemplates.kt`) build structured prompts from the detection and the detector's enriched data
+- **Prompt Generation**: Prompt templates in `ai/` (`PromptTemplates.kt`, `CompactPromptTemplates.kt`) build structured prompts from the detection and the detector's enriched data
 - **Local Processing**: LLM runs on-device (no cloud)
 - **Confidence Enhancement**: AI analysis can boost or reduce threat confidence
 - **False Positive Scoring**: Analysis assigns a false-positive score (`fpScore`, 0.0-1.0) to a detection
@@ -663,65 +577,7 @@ Optional local LLM integration for enhanced analysis:
 
 ### Scoring System
 
-The scoring framework (`detection/ThreatScoring.kt`) defines this formula:
-
-```
-threat_score = base_likelihood * impact_factor * confidence
-```
-
-Where:
-- **base_likelihood** (0-100): Probability this is a real threat
-- **impact_factor** (0.5-2.0): Potential harm if threat is real
-- **confidence** (0.1-1.0): Detection quality adjustments, starting from 0.5
-
-**This formula is not how stored scores are computed.** `ThreatScoring.calculateThreat`, which implements it, has no production caller. Each protocol sets its own score and level (a per-pattern constant for BLE / WiFi signature matches, the IMSI-catcher score for cellular (with the downgrade and corroboration floors of `service/CellularScoring.kt`), the confidence mapped to 95 / 75 / 50 / 25 for GNSS, the anomaly type's base score with the monitor's confidence as level for WiFi, RF and ultrasonic anomalies, a severity base plus context bonuses for satellite). A detection's threat level is authoritative: its stored score is kept inside the score band of its level (`ThreatScoring.reconcile`). Impact factors are used by the alert policy (loud or quiet alert) and the score breakdown in the UI. See [THREAT_SCORING_FRAMEWORK.md](THREAT_SCORING_FRAMEWORK.md) for which parts of the framework the live pipeline uses.
-
-Confidence adjustments include:
-- `+0.3` for cross-protocol correlation
-- `+0.2` for multiple confirming indicators
-- `+0.2` for persistent detection over time
-- `-0.3` for single weak indicator
-- `-0.5` for known false positive pattern
-- `-0.2` for common consumer device
-
-### Scoring Flow Diagram
-
-The diagram shows the formula of `ThreatScoring.calculateThreat` (no production caller), not the path of a stored score.
-
-```mermaid
-flowchart LR
-    subgraph Input["Input Factors"]
-        BL[Base Likelihood<br/>0-100]
-        IF[Impact Factor<br/>0.5-2.0]
-        BC[Base Confidence<br/>0.5]
-    end
-
-    subgraph Adjustments["Confidence Adjustments"]
-        Plus["+0.3 Cross-protocol<br/>+0.2 Multiple indicators<br/>+0.2 Persistent detection"]
-        Minus["-0.3 Single weak indicator<br/>-0.5 Known false positive<br/>-0.2 Consumer device"]
-    end
-
-    subgraph Calculation["Score Calculation"]
-        Formula["threat_score =<br/>likelihood * impact * confidence"]
-    end
-
-    subgraph Output["Final Score"]
-        Score["0-100<br/>Threat Score"]
-    end
-
-    BL --> Formula
-    IF --> Formula
-    BC --> Plus
-    BC --> Minus
-    Plus --> Formula
-    Minus --> Formula
-    Formula --> Score
-
-    style Input fill:#1a1a2e,stroke:#00d4ff,color:#fff
-    style Adjustments fill:#16213e,stroke:#ca8a04,color:#fff
-    style Calculation fill:#0f3460,stroke:#e94560,color:#fff
-    style Output fill:#00ff88,stroke:#fff,color:#000
-```
+Each detector sets its own score and level: a per-pattern constant for BLE / WiFi signature matches, the IMSI-catcher score for cellular, the anomaly's confidence or base score for the other monitors. `ThreatScoring.reconcile` keeps the score inside the band of its level on every write. Impact factors (`detection/ImpactFactors.kt`, 0.5-2.0) decide loud or quiet alerts and are shown in the UI; they do not enter a stored score. Details: [THREAT_SCORING_FRAMEWORK.md](THREAT_SCORING_FRAMEWORK.md).
 
 ---
 
@@ -1091,13 +947,9 @@ If you are concerned about being tracked or surveilled, these organizations can 
 | File | Location | Description |
 |------|----------|-------------|
 | Detection.kt | `data/model/` | Core detection data model and enums |
-| DetectionRegistry.kt | `detection/` | Central handler lookup |
-| DetectionHandler.kt | `detection/handler/` | Handler interface and base class |
-| RegistryHandlerAdapters.kt | `detection/handler/` | `DetectionHandler<T>` adapters used by the registry |
 | ThreatScoring.kt | `detection/` | Threat scoring implementation |
 | ImpactFactors.kt | `detection/` | Impact factor per device type |
 | DetectionConstants.kt, ThresholdMapping.kt | `detection/config/` | Threshold constants; mapping of settings sliders to detector thresholds |
-| DetectionDeduplicator.kt | `detection/` | Detection deduplication |
 | BleDetectionHandler.kt | `detection/handler/` | Bluetooth LE detection |
 | WifiDetectionHandler.kt | `detection/handler/` | WiFi detection |
 | CellularDetectionHandler.kt | `detection/handler/` | Cellular/IMSI detection |

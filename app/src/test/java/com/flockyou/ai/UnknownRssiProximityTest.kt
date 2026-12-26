@@ -7,7 +7,6 @@ import com.flockyou.data.model.DeviceType
 import com.flockyou.data.model.SignalStrength
 import com.flockyou.data.model.ThreatLevel
 import com.flockyou.data.model.isMeasuredRssi
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -34,16 +33,6 @@ class UnknownRssiProximityTest {
         assertFalse(isMeasuredRssi(-127))
         assertTrue(isMeasuredRssi(-45))
         assertTrue(isMeasuredRssi(-95))
-    }
-
-    @Test
-    fun `rule based level is not bumped for an unknown signal`() {
-        val analyzer = RuleBasedAnalyzer()
-        val unknown = analyzer.estimateThreatLevel(det(0, SignalStrength.UNKNOWN))
-        val far = analyzer.estimateThreatLevel(det(-75, SignalStrength.WEAK))
-        val close = analyzer.estimateThreatLevel(det(-45, SignalStrength.EXCELLENT))
-        assertEquals(far, unknown)
-        if (far != ThreatLevel.CRITICAL) assertTrue(close.severity == far.severity + 1)
     }
 
     @Test

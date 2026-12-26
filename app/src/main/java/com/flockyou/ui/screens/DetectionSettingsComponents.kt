@@ -60,10 +60,7 @@ import com.flockyou.ui.theme.tintedContainer
 
 // ==================== Common Components ====================
 //
-// Building blocks of the per-sensor settings bodies (Settings > Protection > <sensor>, and the legacy
-// DetectionSettingsScreen tabs). The older helpers (GlobalToggleCard, ThresholdsSectionCard,
-// FeasibilityInfoBanner, PatternToggleCard, ThresholdSlider) keep their signatures; they are restyled
-// onto the shared settings components and FlockTheme tokens.
+// Building blocks of the per-sensor settings bodies (Settings > Protection > <sensor>).
 
 @Composable
 internal fun GlobalToggleCard(

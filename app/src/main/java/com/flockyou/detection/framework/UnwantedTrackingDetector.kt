@@ -30,10 +30,6 @@ class UnwantedTrackingDetector(private val clock: () -> Long = System::currentTi
     companion object {
         private const val TAG = "UnwantedTrackingDetector"
 
-        // Service UUIDs for unwanted tracking detection
-        const val APPLE_FD6F_UUID = "0000FD6F-0000-1000-8000-00805F9B34FB"
-        const val APPLE_FD6F_UUID_16 = "FD6F"
-
         // Time thresholds
         private const val SEPARATION_TIME_THRESHOLD_MS = 15 * 60 * 1000L  // 15 minutes
         private const val ALERT_COOLDOWN_MS = 30 * 60 * 1000L  // 30 minutes between alerts
@@ -484,14 +480,6 @@ class UnwantedTrackingDetector(private val clock: () -> Long = System::currentTi
 
         val oldAlerts = recentAlerts.entries.filter { it.value < cutoff }
         oldAlerts.forEach { recentAlerts.remove(it.key) }
-    }
-
-    /**
-     * Clear all alerts
-     */
-    fun clearAlerts() {
-        alertHistory.clear()
-        _alerts.value = emptyList()
     }
 
     /**
