@@ -24,7 +24,7 @@ data class EspSnifferWants(
  * The CC1101 and nRF24 modules are separate radios and run on whichever board has them.
  */
 object EspBoardRoles {
-    /** Sub-GHz ISM frequencies watched for a continuous carrier, as in CLAUDE.md "RF". */
+    /** Sub-GHz ISM frequencies watched for a continuous carrier, as in docs/dev/detection-reference.md "RF". */
     val SUBGHZ_FREQUENCIES_HZ = listOf(315_000_000L, 433_920_000L, 868_350_000L, 915_000_000L)
 
     /** Share of the radio BLE gets when it has to share a board with WiFi. */

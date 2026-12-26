@@ -23,7 +23,7 @@ They are not one dial. **Be sensitive in what is recorded, strict in what is cla
 what interrupts the user.** When a detector is noisy, first fix what it claims, then how it alerts, and
 only last what it records.
 
-How to add a type step by step is in CLAUDE.md ("Adding a New Detection"). This file is about judgement.
+How to add a type step by step is in `docs/dev/adding-detections.md`. This file is about judgement.
 
 ## 1. Four separate decisions
 
