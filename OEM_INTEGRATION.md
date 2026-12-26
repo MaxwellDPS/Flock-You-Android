@@ -310,13 +310,9 @@ if (mode.hasPrivilegedPhoneAccess) {
 }
 ```
 
-`ScannerFactory.getInstance(context).getCapabilities()` returns the same values as a `ScannerCapabilities` object.
-
 ## Scanner Architecture
 
-`scanner/ScannerFactory.kt` defines `IWifiScanner`, `IBluetoothScanner` and `ICellularScanner` with Standard (sideload) and System (system/OEM) implementations, bound in `di/AppModule.kt`. Nothing in the running app injects them (test mode's mock scanners implement the same interfaces), so the scanning service does **not** use them.
-
-What the running service uses:
+There is one scanning path for all build modes; the mode changes its timing and what it may bypass:
 
 | Concern | Code | Behaviour by mode |
 |---------|------|-------------------|

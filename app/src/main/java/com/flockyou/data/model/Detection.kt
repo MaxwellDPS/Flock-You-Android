@@ -488,8 +488,7 @@ fun cellularDbmToSignalStrength(dbm: Int): SignalStrength = when {
  * Converts threat score to ThreatLevel.
  *
  * This is the mapping the live detectors use (BLE / WiFi signature matches derive the
- * level from the pattern's score with it). ThreatScoring.calculateThreat() (likelihood,
- * impact factor, confidence) has no production caller.
+ * level from the pattern's score with it).
  *
  * Thresholds are calibrated to ensure severity matches actual threat probability:
  * - CRITICAL (90-100): Confirmed active threat, immediate action needed
@@ -513,79 +512,6 @@ fun scoreToThreatLevel(score: Int): ThreatLevel = when {
     score >= 30 -> ThreatLevel.LOW
     else -> ThreatLevel.INFO
 }
-
-/**
- * Calculate proper threat level from likelihood and device type.
- *
- * NOT CALLED by any production code. It uses the formula
- * threat_score = likelihood * impact_factor * confidence
- *
- * This ensures:
- * - 20% IMSI likelihood -> LOW/INFO severity, not HIGH
- * - 30% spoofing likelihood -> LOW severity, not MEDIUM
- * - Severity correlates with actual threat probability
- *
- * @param baseLikelihood Base probability (0-100) that this is a real threat
- * @param deviceType The type of device detected
- * @param rssi Signal strength in dBm
- * @param hasMultipleIndicators Whether multiple confirming indicators exist
- * @param hasCrossProtocolCorrelation Whether seen on multiple protocols
- * @param isConsumerDevice Whether this is a known consumer IoT device
- * @param seenCount Number of times this device has been detected
- * @return Properly calculated ThreatLevel
- */
-fun calculateThreatLevel(
-    baseLikelihood: Int,
-    deviceType: DeviceType,
-    rssi: Int = -70,
-    hasMultipleIndicators: Boolean = false,
-    hasCrossProtocolCorrelation: Boolean = false,
-    isConsumerDevice: Boolean = false,
-    seenCount: Int = 1
-): ThreatLevel {
-    // Use the ThreatScoring system for proper calculation
-    // Import: com.flockyou.detection.ThreatScoring
-    val impactFactor = getImpactFactorForDeviceType(deviceType)
-
-    // Calculate confidence based on available factors
-    var confidence = 0.5
-
-    // Signal strength adjustments
-    when {
-        rssi > -50 -> confidence += 0.1
-        rssi > -60 -> confidence += 0.05
-        rssi < -90 -> confidence -= 0.2
-        rssi < -80 -> confidence -= 0.1
-    }
-
-    // Multiple indicators boost
-    if (hasMultipleIndicators) confidence += 0.2
-    else confidence -= 0.3  // Single indicator penalty
-
-    // Cross-protocol correlation boost
-    if (hasCrossProtocolCorrelation) confidence += 0.3
-
-    // Consumer device penalty
-    if (isConsumerDevice) confidence -= 0.2
-
-    // Persistence boost
-    if (seenCount > 3) confidence += 0.2
-
-    // Clamp confidence
-    confidence = confidence.coerceIn(0.1, 1.0)
-
-    // Calculate final score: likelihood * impact * confidence
-    val score = (baseLikelihood * impactFactor * confidence).toInt().coerceIn(0, 100)
-
-    return scoreToThreatLevel(score)
-}
-
-/**
- * Get impact factor for a device type.
- * Delegates to the single authoritative source in ImpactFactors.
- */
-private fun getImpactFactorForDeviceType(deviceType: DeviceType): Double =
-    com.flockyou.detection.ImpactFactors.get(deviceType)
 
 /**
  * Get estimated distance from RSSI

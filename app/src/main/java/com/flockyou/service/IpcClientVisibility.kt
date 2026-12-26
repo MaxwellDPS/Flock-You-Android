@@ -33,4 +33,3 @@ internal fun markIpcClientVisible(client: Messenger) {
 internal fun ScanningService.pushClients(): List<Messenger> =
     if (hiddenIpcClients.isEmpty()) ipcClients else ipcClients.filter { it !in hiddenIpcClients }
 
-internal fun clearHiddenIpcClients() = hiddenIpcClients.clear()

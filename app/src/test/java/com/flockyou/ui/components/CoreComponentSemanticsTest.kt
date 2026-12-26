@@ -14,7 +14,7 @@ import org.junit.Test
 
 /**
  * Pure description builders behind the TalkBack semantics of the shared components (DetectionRow, SensorTile,
- * SubsystemIndicator, KeyValueRow, CountSegmentedRow, swipe actions, filter badges).
+ * KeyValueRow, CountSegmentedRow, swipe actions).
  */
 class CoreComponentSemanticsTest {
 
@@ -130,7 +130,7 @@ class CoreComponentSemanticsTest {
         assertTrue(swipeAccessibilityActions(swipeEnabled = false, onMarkReviewed = {}, onMarkFalsePositive = {}).isEmpty())
     }
 
-    // ---- SensorTile / SubsystemIndicator -----------------------------------------------------
+    // ---- SensorTile --------------------------------------------------------------------------
 
     @Test
     fun `sensor tile reads paused state with its reason`() {
@@ -175,21 +175,6 @@ class CoreComponentSemanticsTest {
         assertEquals("Paused, device idle", SubsystemStatus.Paused("device idle").presentation().spoken())
     }
 
-    @Test
-    fun `subsystem indicator names the subsystem and its state`() {
-        assertEquals(
-            "WiFi: Paused, device idle",
-            subsystemIndicatorDescription("WiFi", SubsystemStatus.Paused("device idle").presentation())
-        )
-        assertEquals(
-            "BLE: Permission needed, android.permission.BLUETOOTH_SCAN",
-            subsystemIndicatorDescription(
-                "BLE",
-                SubsystemStatus.PermissionDenied("android.permission.BLUETOOTH_SCAN").presentation()
-            )
-        )
-    }
-
     // ---- KeyValueRow -------------------------------------------------------------------------
 
     @Test
@@ -224,12 +209,4 @@ class CoreComponentSemanticsTest {
     }
 
     // ---- Filters -----------------------------------------------------------------------------
-
-    @Test
-    fun `filter badge and button speak the active count`() {
-        assertEquals("1 active filter", activeFilterCountDescription(1))
-        assertEquals("3 active filters", activeFilterCountDescription(3))
-        assertEquals("Filters", filterButtonDescription(0))
-        assertEquals("Filters, 2 active", filterButtonDescription(2))
-    }
 }

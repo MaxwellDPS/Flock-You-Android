@@ -20,7 +20,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import com.flockyou.testmode.SignalVariation
-import kotlin.random.Random
 
 /**
  * Mock implementation of ICellularScanner for test mode.
@@ -95,14 +94,6 @@ class MockCellularScanner(
     }
 
     internal fun isSignalVariationEnabled(): Boolean = variation.enabled
-
-    /**
-     * Trigger a specific cellular anomaly type.
-     */
-    fun triggerAnomaly(type: CellularAnomalyType) {
-        val anomaly = createAnomalyOfType(type)
-        addAnomaly(anomaly)
-    }
 
     /**
      * Clear all detected anomalies.
@@ -287,16 +278,4 @@ class MockCellularScanner(
         }
     }
 
-    private fun createAnomalyOfType(type: CellularAnomalyType): CellularAnomaly {
-        return CellularAnomaly(
-            type = type,
-            description = "Mock ${type.name} anomaly triggered for testing",
-            cellId = "mock_${Random.nextInt(10000, 99999)}",
-            lac = Random.nextInt(1000, 9999),
-            mcc = 310,
-            mnc = 260,
-            signalStrength = -70,
-            metadata = mapOf("mock" to "true", "triggered" to "manual")
-        )
-    }
 }

@@ -23,9 +23,6 @@ import com.flockyou.network.OrbotHelper
 import com.flockyou.network.TorAwareHttpClient
 import com.flockyou.privilege.PrivilegeMode
 import com.flockyou.privilege.PrivilegeModeDetector
-import com.flockyou.scanner.IBluetoothScanner
-import com.flockyou.scanner.ScannerCapabilities
-import com.flockyou.scanner.ScannerFactory
 import com.flockyou.scanner.ScannerModeHelper
 import com.flockyou.security.AppLockManager
 import com.flockyou.security.DuressAuthenticator
@@ -52,24 +49,6 @@ object AppModule {
     @Singleton
     fun providePrivilegeMode(@ApplicationContext context: Context): PrivilegeMode {
         return PrivilegeModeDetector.detect(context)
-    }
-
-    @Provides
-    @Singleton
-    fun provideScannerFactory(@ApplicationContext context: Context): ScannerFactory {
-        return ScannerFactory.getInstance(context)
-    }
-
-    @Provides
-    @Singleton
-    fun provideScannerCapabilities(scannerFactory: ScannerFactory): ScannerCapabilities {
-        return scannerFactory.getCapabilities()
-    }
-
-    @Provides
-    @Singleton
-    fun provideBluetoothScanner(scannerFactory: ScannerFactory): IBluetoothScanner {
-        return scannerFactory.createBluetoothScanner()
     }
 
     @Provides

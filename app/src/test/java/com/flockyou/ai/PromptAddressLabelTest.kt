@@ -94,7 +94,6 @@ class PromptAddressLabelTest {
     private fun allOutputs(d: Detection): List<String> = listOf(
         DescriptionGenerator.generateEnterpriseDescription(d).technicalDetails,
         EnrichedPromptTemplates.buildWifiFollowingEnrichedPrompt(d, following()),
-        RuleBasedAnalyzer().analyzeQuick(d).technicalDetails.orEmpty(),
         BatchPromptTemplates.buildTrackerBatchPrompt(
             DetectionBatch(listOf(d), groupKey = "g", priority = 1, batchId = "b", createdAt = 0L)
         )

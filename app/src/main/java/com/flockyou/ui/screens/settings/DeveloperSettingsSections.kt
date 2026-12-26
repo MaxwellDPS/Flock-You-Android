@@ -242,7 +242,7 @@ data class DeveloperBuildInfo(
     }
 }
 
-/** Every OEM feature flag with its state, in the order of [OemFeatureFlags.toDebugString]. */
+/** Every OEM feature flag with its state. */
 internal fun oemFeatureFlagRows(): List<Pair<String, Boolean>> = listOf(
     "Flipper Zero" to OemFeatureFlags.FLIPPER_ZERO_ENABLED,
     "Ultrasonic detection" to OemFeatureFlags.ULTRASONIC_DETECTION_ENABLED,

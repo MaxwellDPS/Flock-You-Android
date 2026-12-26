@@ -41,18 +41,6 @@ class NetworkSettingsRepository @Inject constructor(
         }
     }
 
-    suspend fun setTorProxyHost(host: String) {
-        context.networkDataStore.edit { preferences ->
-            preferences[PreferencesKeys.TOR_PROXY_HOST] = host
-        }
-    }
-
-    suspend fun setTorProxyPort(port: Int) {
-        context.networkDataStore.edit { preferences ->
-            preferences[PreferencesKeys.TOR_PROXY_PORT] = port.coerceIn(1, 65535)
-        }
-    }
-
     suspend fun updateSettings(
         useTorProxy: Boolean? = null,
         torProxyHost: String? = null,

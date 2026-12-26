@@ -79,16 +79,6 @@ object ActiveConfirmGate {
         }
         return if (refusal == null) Decision.Open else Decision.Refused(refusal)
     }
-
-    private fun categoryEnabled(settings: ActiveProbeSettings, category: ProbeCategory): Boolean = when (category) {
-        ProbeCategory.PUBLIC_SAFETY -> settings.publicSafetyProbesEnabled
-        ProbeCategory.INFRASTRUCTURE -> settings.infrastructureProbesEnabled
-        ProbeCategory.INDUSTRIAL -> settings.industrialProbesEnabled
-        ProbeCategory.PHYSICAL_ACCESS -> settings.physicalAccessProbesEnabled
-        ProbeCategory.DIGITAL -> settings.digitalProbesEnabled
-    }
-
-    private const val CLOCK_SLACK_MS = AUTHORIZATION_CLOCK_SLACK_MS
 }
 
 /**

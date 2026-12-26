@@ -5,24 +5,18 @@ package com.flockyou.ui.components
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.foundation.background
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.flockyou.data.model.DetectionProtocol
 import com.flockyou.data.model.SignalStrength
@@ -41,28 +35,6 @@ fun SignalStrength.toIcon(): ImageVector = when (this) {
     SignalStrength.WEAK -> Icons.Default.SignalCellularAlt1Bar
     SignalStrength.VERY_WEAK -> Icons.Default.SignalCellular0Bar
     SignalStrength.UNKNOWN -> Icons.Default.SignalCellularConnectedNoInternet0Bar
-}
-
-/**
- * Filter badge showing count of active filters
- */
-@Composable
-fun FilterBadge(
-    count: Int,
-    modifier: Modifier = Modifier
-) {
-    if (count > 0) {
-        val spoken = activeFilterCountDescription(count)
-        Badge(
-            modifier = modifier.clearAndSetSemantics { contentDescription = spoken },
-            containerColor = MaterialTheme.colorScheme.primary
-        ) {
-            Text(
-                text = count.toString(),
-                style = MaterialTheme.typography.labelSmall
-            )
-        }
-    }
 }
 
 /**
@@ -321,54 +293,6 @@ fun SignalStrengthFilterSection(
 }
 
 /**
- * Active only toggle component
- */
-@Composable
-fun ActiveOnlyToggle(
-    enabled: Boolean,
-    onToggle: (Boolean) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    // One switch node ("Active devices only, Show only devices currently broadcasting, On"); the inner Switch is
-    // not separately focusable.
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .heightIn(min = FlockTheme.sizes.touchTarget)
-            .accessibleToggleable(checked = enabled, onCheckedChange = onToggle)
-            .padding(vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(
-                imageVector = if (enabled) Icons.Default.RadioButtonChecked else Icons.Default.RadioButtonUnchecked,
-                contentDescription = null,
-                modifier = Modifier.size(20.dp),
-                tint = if (enabled) FlockTheme.colors.statusActive else MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(modifier = Modifier.width(12.dp))
-            Column {
-                Text(
-                    text = "Active devices only",
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.Medium
-                )
-                Text(
-                    text = "Show only devices currently broadcasting",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-        Switch(
-            checked = enabled,
-            onCheckedChange = null
-        )
-    }
-}
-
-/**
  * Quick filters row - commonly used filter combinations
  */
 @Composable
@@ -424,50 +348,7 @@ fun QuickFiltersRow(
     }
 }
 
-/**
- * Filter button with badge showing active filter count
- */
-@Composable
-fun FilterButton(
-    filterCount: Int,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    // The count is part of the button's label ("Filters, 2 active"); the badge itself is not a separate node.
-    val label = filterButtonDescription(filterCount)
-    Box(modifier = modifier) {
-        IconButton(onClick = onClick) {
-            Icon(
-                imageVector = Icons.Default.FilterList,
-                contentDescription = label
-            )
-        }
-        if (filterCount > 0) {
-            Badge(
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .offset(x = (-4).dp, y = 4.dp)
-                    .clearAndSetSemantics { },
-                containerColor = MaterialTheme.colorScheme.primary
-            ) {
-                Text(
-                    text = filterCount.toString(),
-                    style = MaterialTheme.typography.labelSmall
-                )
-            }
-        }
-    }
-}
-
 private const val QUICK_FILTER_CONTENT_TYPE = "quick_filter_chip"
-
-/** Spoken label of a [FilterBadge]: "1 active filter", "3 active filters". */
-internal fun activeFilterCountDescription(count: Int): String =
-    countContentDescription(count, "active filter", "active filters")
-
-/** Spoken label of a [FilterButton]: "Filters", or "Filters, 2 active" when filters are set. */
-internal fun filterButtonDescription(filterCount: Int): String =
-    if (filterCount > 0) "Filters, $filterCount active" else "Filters"
 
 /**
  * Convert a date-picker selection (UTC midnight of the chosen calendar day) to the start of

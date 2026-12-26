@@ -102,7 +102,7 @@ The system implements multiple detection methods, each targeting different aspec
 
 GNSS detection is **disabled by default** (`enableGnssDetection = false` in `data/DetectionSettings.kt`); only the PARANOID preset (all `GnssPattern`s, including Multipath) or the GNSS master toggle turns it on. ESSENTIAL selects only the Spoofing and Jamming patterns but leaves GNSS detection off. While on, the monitor keeps the GPS receiver running (a fix every few seconds), which uses noticeably more battery; the settings text says so. Clear history and every purge path clear the monitor's in-memory state (`ScanningService.clearGnssMemory`).
 
-All paths below are relative to `app/src/main/java/com/flockyou/`. The registry entry `GnssRegistryHandler` (`detection/handler/RegistryHandlerAdapters.kt`) only declares the device types and methods GNSS covers; detection runs in `monitoring/GnssSatelliteMonitor.kt` (lifecycle, receiver callbacks, `applyThresholds`, `anomalyToDetection`) and its split files:
+All paths below are relative to `app/src/main/java/com/flockyou/`. Detection runs in `monitoring/GnssSatelliteMonitor.kt` (lifecycle, receiver callbacks, `applyThresholds`, `anomalyToDetection`) and its split files:
 
 - `GnssSatelliteMonitorAnalysis.kt` - per-frame analysis (`processSatelliteFrame`), interference episodes, spoofing evidence, `reportAnomaly`
 - `GnssSatelliteMonitorCrossChecks.kt` - network position, raw measurements, dual band, barometer

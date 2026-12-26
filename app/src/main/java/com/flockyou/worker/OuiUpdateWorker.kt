@@ -146,13 +146,6 @@ class OuiUpdateWorker @AssistedInject constructor(
             return workRequest.id
         }
 
-        /**
-         * Cancel all OUI update work.
-         */
-        fun cancelAll(context: Context) {
-            WorkManager.getInstance(context).cancelAllWorkByTag(TAG)
-            Log.d(TAG, "Cancelled all OUI update work")
-        }
     }
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {

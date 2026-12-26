@@ -330,7 +330,3 @@ private const val ESP_JAMMER_SCORE = 85
 /** One held sub-GHz frequency: could be a legitimate continuous transmitter. Medium band (50-69). */
 private const val ESP_HELD_CARRIER_SCORE = 60
 
-/** Persist the master switch. Used by the settings screen and the OEM shell hook. */
-internal suspend fun setEspSnifferEnabled(context: android.content.Context, enabled: Boolean) {
-    EspSnifferSettingsRepository(context).setEnabled(enabled)
-}

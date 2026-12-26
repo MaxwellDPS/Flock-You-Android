@@ -843,7 +843,7 @@ Stored detection method per anomaly:
 
 `SAT_TIMING_ANOMALY` remains in the enum for old records only; nothing produces it.
 
-The handler also builds `EnrichedDetectorData.Satellite` (provider, how the link was identified, whether it is an expected service, forced-to-satellite signs, last terrestrial signal, NR-ARFCN and band) for the LLM prompt, which is built by `buildSatelliteEnrichedPrompt` in `ai/EnrichedPromptTemplates.kt`.
+The handler also builds `EnrichedDetectorData.Satellite` (provider, how the link was identified, whether it is an expected service, forced-to-satellite signs, last terrestrial signal, NR-ARFCN and band) for the LLM prompt, which is built in `ai/PromptTemplates.kt`.
 
 There are no environmental context multipliers in the scoring.
 

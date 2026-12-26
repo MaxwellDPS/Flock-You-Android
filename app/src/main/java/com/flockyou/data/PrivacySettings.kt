@@ -162,15 +162,6 @@ class PrivacySettingsRepository @Inject constructor(
     }
 
     /**
-     * Set whether user has acknowledged the ultrasonic detection consent/risks.
-     */
-    suspend fun setUltrasonicConsentAcknowledged(acknowledged: Boolean) {
-        context.privacyDataStore.edit { preferences ->
-            preferences[PreferencesKeys.ULTRASONIC_CONSENT_ACKNOWLEDGED] = acknowledged
-        }
-    }
-
-    /**
      * Enable ultrasonic detection with consent acknowledgment in a single atomic operation.
      */
     suspend fun enableUltrasonicWithConsent() {

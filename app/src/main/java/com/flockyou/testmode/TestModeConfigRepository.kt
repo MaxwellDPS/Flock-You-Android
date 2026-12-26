@@ -18,8 +18,7 @@ private val Context.testModeDataStore by multiProcessPreferencesDataStore(name =
 /**
  * Repository for persisting and managing test mode configuration.
  *
- * Uses DataStore Preferences for persistence, following the same pattern as
- * DetectionConfigRepository and other settings repositories in the app.
+ * Uses DataStore Preferences for persistence, like the other settings repositories.
  *
  * This repository provides:
  * - Reactive configuration updates via Flow
@@ -95,29 +94,6 @@ class TestModeConfigRepository @Inject constructor(
     }
 
     /**
-     * Set the active test scenario.
-     *
-     * @param scenarioId The ID of the scenario to activate, or null to clear
-     */
-    suspend fun setActiveScenario(scenarioId: String?) {
-        context.testModeDataStore.edit { prefs ->
-            scenarioId?.let { prefs[Keys.ACTIVE_SCENARIO_ID] = it }
-                ?: prefs.remove(Keys.ACTIVE_SCENARIO_ID)
-        }
-    }
-
-    /**
-     * Update the auto-advance setting.
-     *
-     * @param autoAdvance Whether scenarios should auto-advance through stages
-     */
-    suspend fun setAutoAdvance(autoAdvance: Boolean) {
-        context.testModeDataStore.edit { prefs ->
-            prefs[Keys.AUTO_ADVANCE] = autoAdvance
-        }
-    }
-
-    /**
      * Update the data emission interval.
      *
      * @param intervalMs The interval in milliseconds between mock data emissions
@@ -129,28 +105,6 @@ class TestModeConfigRepository @Inject constructor(
         )
         context.testModeDataStore.edit { prefs ->
             prefs[Keys.EMISSION_INTERVAL] = clampedInterval
-        }
-    }
-
-    /**
-     * Update the signal variation simulation setting.
-     *
-     * @param simulate Whether to add realistic variation to signal strengths
-     */
-    suspend fun setSimulateSignalVariation(simulate: Boolean) {
-        context.testModeDataStore.edit { prefs ->
-            prefs[Keys.SIMULATE_VARIATION] = simulate
-        }
-    }
-
-    /**
-     * Update the test mode banner visibility setting.
-     *
-     * @param show Whether to show a visual indicator when test mode is active
-     */
-    suspend fun setShowBanner(show: Boolean) {
-        context.testModeDataStore.edit { prefs ->
-            prefs[Keys.SHOW_BANNER] = show
         }
     }
 

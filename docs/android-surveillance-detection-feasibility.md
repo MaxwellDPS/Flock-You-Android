@@ -687,7 +687,7 @@ Example: Cellular encryption downgrade + signal spike + unknown tower, while sta
   threat_score = 90 x 2.0 x 1.0 = 100 (CRITICAL)
 ```
 
-> **Status:** this formula is the design of `ThreatScoring.calculateThreat`, which has no production caller. In the app as shipped, no stored score is computed this way: each detector sets its own score and level (for example a per-pattern score for a name match, the IMSI-catcher score for cellular, and a test network ID such as 001-01 is always CRITICAL), and the score is then kept inside the band of its level. The examples show the intended calibration, not live arithmetic.
+> **Status:** this formula is a design note that no code implements. In the app as shipped, no stored score is computed this way: each detector sets its own score and level (for example a per-pattern score for a name match, the IMSI-catcher score for cellular, and a test network ID such as 001-01 is always CRITICAL), and the score is then kept inside the band of its level. The examples show the intended calibration, not live arithmetic.
 
 This means:
 - A single weak signal matching one pattern = INFO (logged, not alerted)

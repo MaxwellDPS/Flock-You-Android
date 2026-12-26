@@ -63,14 +63,6 @@ class VehicleWifiRulesTest {
         assertNull(VehicleWifiRules.surveillanceVanVerdict("Carmen-5G", globalMac, 0.0))
     }
 
-    @Test
-    fun `monitor pattern list still covers every strong and weak pattern`() {
-        assertEquals(
-            VehicleWifiRules.FLEET_ROUTER_DEFAULT_SSID_PATTERNS.size + VehicleWifiRules.GENERIC_VEHICLE_SSID_PATTERNS.size,
-            RogueWifiMonitor.SURVEILLANCE_VAN_PATTERNS.size
-        )
-    }
-
     // ==================== Fleet OUI ====================
 
     @Test

@@ -215,11 +215,6 @@ class MockWifiScanner(
         return scanResult.BSSID
     }
 
-    /**
-     * Check if throttling has been "disabled" in mock mode.
-     */
-    fun isThrottlingDisabled(): Boolean = throttlingDisabled
-
     private fun startEmissionLoop() {
         emitJob?.cancel()
         emitJob = scope.launch {

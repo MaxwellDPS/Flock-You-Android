@@ -14,13 +14,10 @@ import com.flockyou.ai.getDownloadedModelIds
 import com.flockyou.ai.getGeminiNanoDiagnostics
 import com.flockyou.ai.getGeminiNanoStatusMessage
 import com.flockyou.ai.getModelStorageInfo
-import com.flockyou.ai.getModelsDirectory
 import com.flockyou.ai.importModel
-import com.flockyou.ai.isAiCoreAvailable
 import com.flockyou.ai.isGeminiNanoSupported
 import com.flockyou.ai.retryAiEngine
 import com.flockyou.ai.aiBackendLabel
-import com.flockyou.ai.geminiNanoUnavailableMessage
 import com.flockyou.ai.isPlayServicesInstalled
 import com.flockyou.data.LlmEnginePreference
 import com.flockyou.data.AiModel
@@ -563,13 +560,6 @@ class AiSettingsViewModel @Inject constructor(
         }
     }
 
-    /**
-     * Get the models directory path for manual file placement instructions.
-     */
-    fun getModelsDirectoryPath(): String {
-        return detectionAnalyzer.getModelsDirectory().absolutePath
-    }
-
     // ==================== GEMINI NANO DIAGNOSTICS ====================
 
     private val _geminiNanoDiagnostics = MutableStateFlow<com.flockyou.ai.GeminiNanoDiagnostics?>(null)
@@ -654,22 +644,4 @@ class AiSettingsViewModel @Inject constructor(
         return detectionAnalyzer.isGeminiNanoSupported()
     }
 
-    /**
-     * Check if AICore is available on this device.
-     */
-    fun checkAiCoreAvailability() {
-        viewModelScope.launch {
-            val available = detectionAnalyzer.isAiCoreAvailable()
-            Log.d(TAG, "AICore available: $available")
-            // Say nothing on phones where Gemini Nano does not exist (no AICore, no Play services)
-            val message = if (available) null else geminiNanoUnavailableMessage(
-                aiCoreInstalled = false,
-                playServicesInstalled = isPlayServicesInstalled(application),
-                deviceSupported = detectionAnalyzer.isGeminiNanoSupported()
-            )
-            if (message != null) {
-                Toast.makeText(application, message, Toast.LENGTH_LONG).show()
-            }
-        }
-    }
 }

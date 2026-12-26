@@ -109,3 +109,6 @@ app/src/main/assets/flipper/flock_bridge.fap
 # Built from esp32_sniffer by scripts/build-esp-firmware-bundle.sh (needs PlatformIO); never
 # committed, so an APK cannot carry board firmware older than its source
 app/src/main/assets/esp_firmware/
+
+# Kotlin compiler session files
+.kotlin/

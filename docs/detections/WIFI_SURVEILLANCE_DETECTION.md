@@ -917,7 +917,7 @@ The `FollowingNetworkAnalysis` data class computes:
 ### SSID Characteristics
 
 ```kotlin
-// From RogueWifiVehicleRules.kt (VehicleWifiRules); SURVEILLANCE_VAN_PATTERNS is both lists
+// From RogueWifiVehicleRules.kt (VehicleWifiRules)
 
 // Fleet-router vendor default SSIDs: MEDIUM on their own, HIGH with a vendor MAC or movement
 "(?i)^mp70[-_]?[0-9a-f]+$"              // Sierra Wireless MP70

@@ -66,10 +66,6 @@ class BackgroundAnalysisWorker @AssistedInject constructor(
         const val MIN_BATCH_SIZE = 5
         const val MAX_BATCH_SIZE = 25
 
-        // Priority-based batch sizes
-        const val HIGH_PRIORITY_BATCH_SIZE = 3  // Analyze fewer but faster
-        const val LOW_PRIORITY_BATCH_SIZE = 20  // Analyze more during idle
-
         // Input data keys
         const val KEY_BATCH_SIZE = "batch_size"
         const val KEY_FORCE_REANALYZE = "force_reanalyze"
@@ -139,79 +135,6 @@ class BackgroundAnalysisWorker @AssistedInject constructor(
         }
 
         /**
-         * Schedule periodic background analysis that only runs when device is idle.
-         * More battery-efficient but may run less frequently.
-         */
-        fun scheduleIdleOnly(context: Context, batchSize: Int = DEFAULT_BATCH_SIZE) {
-            val actualBatchSize = batchSize.coerceIn(MIN_BATCH_SIZE, MAX_BATCH_SIZE)
-
-            val inputData = Data.Builder()
-                .putInt(KEY_BATCH_SIZE, actualBatchSize)
-                .build()
-
-            val constraints = Constraints.Builder()
-                .setRequiresBatteryNotLow(true)
-                .setRequiresDeviceIdle(true)
-                .build()
-
-            val workRequest = PeriodicWorkRequestBuilder<BackgroundAnalysisWorker>(
-                60, TimeUnit.MINUTES,  // Longer interval for idle-only
-                30, TimeUnit.MINUTES   // Wider flex window
-            )
-                .setConstraints(constraints)
-                .setInputData(inputData)
-                .setBackoffCriteria(
-                    BackoffPolicy.EXPONENTIAL,
-                    WorkRequest.MIN_BACKOFF_MILLIS,
-                    TimeUnit.MILLISECONDS
-                )
-                .addTag(TAG)
-                .build()
-
-            WorkManager.getInstance(context).enqueueUniquePeriodicWork(
-                WORK_NAME,
-                ExistingPeriodicWorkPolicy.UPDATE,
-                workRequest
-            )
-
-            if (BuildConfig.DEBUG) {
-                Log.d(TAG, "Scheduled idle-only background analysis (batch: $actualBatchSize)")
-            }
-        }
-
-        /**
-         * Trigger immediate analysis run.
-         */
-        fun triggerImmediate(
-            context: Context,
-            batchSize: Int = DEFAULT_BATCH_SIZE,
-            forceReanalyze: Boolean = false
-        ): java.util.UUID {
-            val actualBatchSize = batchSize.coerceIn(MIN_BATCH_SIZE, MAX_BATCH_SIZE)
-
-            val inputData = Data.Builder()
-                .putInt(KEY_BATCH_SIZE, actualBatchSize)
-                .putBoolean(KEY_FORCE_REANALYZE, forceReanalyze)
-                .build()
-
-            val workRequest = OneTimeWorkRequestBuilder<BackgroundAnalysisWorker>()
-                .setInputData(inputData)
-                .addTag(TAG)
-                .build()
-
-            WorkManager.getInstance(context).enqueueUniqueWork(
-                "${WORK_NAME}_immediate",
-                ExistingWorkPolicy.REPLACE,
-                workRequest
-            )
-
-            if (BuildConfig.DEBUG) {
-                Log.d(TAG, "Triggered immediate background analysis (batch: $actualBatchSize, force: $forceReanalyze)")
-            }
-            return workRequest.id
-        }
-
-        /**
          * Cancel background analysis work.
          */
         fun cancel(context: Context) {
@@ -225,36 +148,6 @@ class BackgroundAnalysisWorker @AssistedInject constructor(
             if (BuildConfig.DEBUG) {
                 Log.d(TAG, "Cancelled background analysis work")
             }
-        }
-
-        /**
-         * Trigger high-priority analysis for critical detections.
-         * This runs immediately without constraints, analyzing only high-threat detections.
-         * Use this when a new high-threat detection is found.
-         */
-        fun triggerHighPriority(context: Context): java.util.UUID {
-            val inputData = Data.Builder()
-                .putInt(KEY_BATCH_SIZE, HIGH_PRIORITY_BATCH_SIZE)
-                .putString(KEY_PRIORITY_MODE, PRIORITY_HIGH)
-                .build()
-
-            val workRequest = OneTimeWorkRequestBuilder<BackgroundAnalysisWorker>()
-                .setInputData(inputData)
-                .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
-                .addTag(TAG)
-                .addTag("high_priority")
-                .build()
-
-            WorkManager.getInstance(context).enqueueUniqueWork(
-                HIGH_PRIORITY_WORK_NAME,
-                ExistingWorkPolicy.KEEP,  // Don't replace if already running
-                workRequest
-            )
-
-            if (BuildConfig.DEBUG) {
-                Log.d(TAG, "Triggered HIGH PRIORITY analysis (expedited)")
-            }
-            return workRequest.id
         }
 
         /**
@@ -289,48 +182,6 @@ class BackgroundAnalysisWorker @AssistedInject constructor(
                 Log.d(TAG, "Triggered analysis for ${detectionIds.size} specific detections")
             }
             return workRequest.id
-        }
-
-        /**
-         * Schedule low-priority analysis for low-threat detections.
-         * Only runs when device is idle and battery is not low.
-         * Processes larger batches since there's no urgency.
-         */
-        fun scheduleLowPriority(context: Context) {
-            val inputData = Data.Builder()
-                .putInt(KEY_BATCH_SIZE, LOW_PRIORITY_BATCH_SIZE)
-                .putString(KEY_PRIORITY_MODE, PRIORITY_LOW)
-                .build()
-
-            val constraints = Constraints.Builder()
-                .setRequiresBatteryNotLow(true)
-                .setRequiresDeviceIdle(true)  // Only when truly idle
-                .build()
-
-            val workRequest = PeriodicWorkRequestBuilder<BackgroundAnalysisWorker>(
-                90, TimeUnit.MINUTES,  // Less frequent for low priority
-                45, TimeUnit.MINUTES   // Wide flex window
-            )
-                .setConstraints(constraints)
-                .setInputData(inputData)
-                .setBackoffCriteria(
-                    BackoffPolicy.EXPONENTIAL,
-                    WorkRequest.MIN_BACKOFF_MILLIS,
-                    TimeUnit.MILLISECONDS
-                )
-                .addTag(TAG)
-                .addTag("low_priority")
-                .build()
-
-            WorkManager.getInstance(context).enqueueUniquePeriodicWork(
-                "${WORK_NAME}_low_priority",
-                ExistingPeriodicWorkPolicy.UPDATE,
-                workRequest
-            )
-
-            if (BuildConfig.DEBUG) {
-                Log.d(TAG, "Scheduled low-priority background analysis (idle-only, batch: $LOW_PRIORITY_BATCH_SIZE)")
-            }
         }
 
         /**
@@ -385,15 +236,6 @@ class BackgroundAnalysisWorker @AssistedInject constructor(
             }
         }
 
-        /**
-         * Cancel the pending analysis worker.
-         */
-        fun cancelPendingAnalysis(context: Context) {
-            WorkManager.getInstance(context).cancelUniqueWork(PENDING_ANALYSIS_WORK_NAME)
-            if (BuildConfig.DEBUG) {
-                Log.d(TAG, "Cancelled pending analysis work")
-            }
-        }
     }
 
     /** Selection logic, kept free of WorkManager so it can be unit tested. */
@@ -617,15 +459,6 @@ class BackgroundAnalysisWorker @AssistedInject constructor(
         } else {
             ForegroundInfo(FOREGROUND_NOTIFICATION_ID, notification)
         }
-    }
-
-    /**
-     * Check if a detection should trigger high-priority analysis.
-     * Call this from detection handlers when a new detection is created.
-     */
-    fun shouldTriggerHighPriority(detection: Detection): Boolean {
-        return detection.threatLevel == com.flockyou.data.model.ThreatLevel.HIGH ||
-               detection.threatLevel == com.flockyou.data.model.ThreatLevel.CRITICAL
     }
 
     /**

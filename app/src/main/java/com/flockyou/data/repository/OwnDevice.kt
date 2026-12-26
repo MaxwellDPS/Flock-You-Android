@@ -374,10 +374,6 @@ class OwnDeviceRepository @Inject constructor(
             .forEach { (type, value) -> dao.deleteByKey(type, value) }
     }
 
-    /** Whether the device with this Detection.deviceKey was marked as the user's own. */
-    suspend fun isOwnDeviceKey(deviceKey: String): Boolean =
-        deviceKey.isNotBlank() && dao.countByKey(OwnDeviceMatcher.TYPE_DEVICE_KEY, deviceKey.trim()) > 0
-
     suspend fun remove(device: OwnDevice) = dao.deleteGroup(device.groupId)
 
     suspend fun clear() = dao.deleteAll()

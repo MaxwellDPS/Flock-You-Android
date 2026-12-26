@@ -24,7 +24,6 @@ class OrbotHelper @Inject constructor(
         const val ORBOT_FDROID_URL = "https://f-droid.org/packages/org.torproject.android/"
         const val ORBOT_PLAY_STORE_URL = "https://play.google.com/store/apps/details?id=org.torproject.android"
         const val DEFAULT_SOCKS_PORT = 9050
-        const val DEFAULT_HTTP_PORT = 8118
         private const val CONNECTION_TIMEOUT_MS = 3000
     }
 
@@ -86,15 +85,4 @@ class OrbotHelper @Inject constructor(
         }
     }
 
-    fun requestOrbotStart() {
-        try {
-            // Send broadcast to request Orbot to start
-            val intent = Intent("org.torproject.android.intent.action.START").apply {
-                setPackage(ORBOT_PACKAGE_NAME)
-            }
-            context.sendBroadcast(intent)
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to request Orbot start", e)
-        }
-    }
 }

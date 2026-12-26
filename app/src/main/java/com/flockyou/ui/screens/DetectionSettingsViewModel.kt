@@ -47,12 +47,6 @@ class DetectionSettingsViewModel @Inject constructor(
         }
     }
 
-    /** Ultrasonic uses the microphone: switching it on needs the Privacy-screen consent. */
-    fun requestUltrasonic(enabled: Boolean) {
-        viewModelScope.launch {
-            if (!repository.requestUltrasonicEnabled(enabled)) ultrasonicConsentNeeded.value = true
-        }
-    }
     
     fun toggleCellularPattern(pattern: CellularPattern, enabled: Boolean) {
         viewModelScope.launch { repository.toggleCellularPattern(pattern, enabled) }
@@ -80,22 +74,6 @@ class DetectionSettingsViewModel @Inject constructor(
 
     fun toggleUltrasonicPattern(pattern: UltrasonicPattern, enabled: Boolean) {
         viewModelScope.launch { repository.toggleUltrasonicPattern(pattern, enabled) }
-    }
-
-    fun setGlobalEnabled(
-        cellular: Boolean? = null,
-        satellite: Boolean? = null,
-        ble: Boolean? = null,
-        wifi: Boolean? = null,
-        gnss: Boolean? = null,
-        rf: Boolean? = null,
-        ultrasonic: Boolean? = null
-    ) {
-        viewModelScope.launch {
-            repository.setGlobalDetectionEnabled(cellular, satellite, ble, wifi, gnss, rf, ultrasonic)
-            // The running service takes BLE / Wi-Fi / cellular enables from the scan config.
-            if (ble != null || wifi != null || cellular != null) scanConfigPusher.push()
-        }
     }
 
     /**

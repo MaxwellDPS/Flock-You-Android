@@ -232,17 +232,6 @@ class RogueWifiMonitor(
             Regex("(?i).*drop[-_\\s]*it[-_\\s]*like[-_\\s]*its[-_\\s]*hotspot.*")
         )
 
-        // Surveillance van / mobile surveillance patterns
-        // NOTE: Real surveillance operations use BLAND, generic names - not "FBI_Van"!
-        // Joke SSIDs are filtered out by JOKE_SURVEILLANCE_SSID_PATTERNS above.
-        // These patterns catch legitimate indicators:
-        // - Fleet vehicle router defaults (Sierra Wireless, Cradlepoint)
-        // - Mobile hotspot naming conventions used by field operations
-        // Strong (vendor default) and weak (generic numbered) patterns, and what corroborates
-        // a weak one, live in VehicleWifiRules.
-        internal val SURVEILLANCE_VAN_PATTERNS =
-            VehicleWifiRules.FLEET_ROUTER_DEFAULT_SSID_PATTERNS + VehicleWifiRules.GENERIC_VEHICLE_SSID_PATTERNS
-
         // Common legitimate networks to reduce false positives
         // These are known public WiFi networks that should NOT trigger alerts
         internal val COMMON_LEGITIMATE_SSIDS = setOf(
@@ -601,7 +590,6 @@ class RogueWifiMonitor(
     private val eventHistory = java.util.concurrent.CopyOnWriteArrayList<WifiEvent>()
     private val maxEventHistory = 200
 
-    private var wifiReceiver: BroadcastReceiver? = null
     private var connectionReceiver: BroadcastReceiver? = null
 
     // Data classes

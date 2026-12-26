@@ -766,7 +766,7 @@ private fun GnssSatelliteMonitor.runAnomalyDetection(
 /**
  * Report a GNSS anomaly through the two-stage gate ([com.flockyou.detection.gnss.GnssReportGate]):
  * confirmation (the condition has to be seen repeatedly within a window), then a per-type
- * cooldown of [GnssSatelliteMonitor.DEFAULT_ANOMALY_COOLDOWN_MS], which a more severe report
+ * cooldown, which a more severe report
  * passes. Call under the monitor's lock.
  *
  * @param nowMs monotonic time of the observation

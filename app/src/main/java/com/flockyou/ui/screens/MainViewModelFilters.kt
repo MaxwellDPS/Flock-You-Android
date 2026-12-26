@@ -379,14 +379,6 @@ internal fun filterAndSortDetections(
 // One pure implementation per sensor, taking MainUiState, shared by the feature slices
 // (MainFeatureFlows.kt) and the extension functions below that screens still call.
 
-/**
- * Returns RF anomalies filtered based on advanced mode.
- * Low-confidence anomalies (interference, spectrum anomalies, unusual activity)
- * are hidden from non-advanced users to reduce noise.
- */
-fun MainViewModel.getFilteredRfAnomalies(): List<RfSignalAnalyzer.RfAnomaly> =
-    modeFilteredRfAnomalies(_uiState.value)
-
 /** RF anomalies visible in the current mode: advanced-only ones need advanced mode. Pure. */
 internal fun modeFilteredRfAnomalies(state: MainUiState): List<RfSignalAnalyzer.RfAnomaly> =
     if (state.advancedMode) state.rfAnomalies else state.rfAnomalies.filter { !it.isAdvancedOnly }
@@ -396,13 +388,6 @@ private fun fpDetections(state: MainUiState, protocol: DetectionProtocol): List<
     state.detections.filter { detection ->
         detection.protocol == protocol && detection.isHiddenAsFalsePositive(state.fpFilterThreshold)
     }
-
-/**
- * Returns cellular anomalies filtered to exclude those marked as false positives.
- * Matches anomalies to detections by timestamp proximity and type.
- */
-fun MainViewModel.getFilteredCellularAnomalies(): List<CellularMonitor.CellularAnomaly> =
-    filteredCellularAnomalies(_uiState.value)
 
 internal fun filteredCellularAnomalies(state: MainUiState): List<CellularMonitor.CellularAnomaly> {
     if (!state.effectiveHideFalsePositives) return state.cellularAnomalies
@@ -422,12 +407,6 @@ internal fun filteredCellularAnomalies(state: MainUiState): List<CellularMonitor
     }
 }
 
-/**
- * Returns GNSS anomalies filtered to exclude those marked as false positives.
- */
-fun MainViewModel.getFilteredGnssAnomalies(): List<com.flockyou.monitoring.GnssSatelliteMonitor.GnssAnomaly> =
-    filteredGnssAnomalies(_uiState.value)
-
 internal fun filteredGnssAnomalies(state: MainUiState): List<com.flockyou.monitoring.GnssSatelliteMonitor.GnssAnomaly> {
     if (!state.effectiveHideFalsePositives) return state.gnssAnomalies
     val fpGnssDetections = fpDetections(state, DetectionProtocol.GNSS)
@@ -445,12 +424,6 @@ internal fun filteredGnssAnomalies(state: MainUiState): List<com.flockyou.monito
     }
 }
 
-/**
- * Returns satellite anomalies filtered to exclude those marked as false positives.
- */
-fun MainViewModel.getFilteredSatelliteAnomalies(): List<com.flockyou.monitoring.SatelliteMonitor.SatelliteAnomaly> =
-    filteredSatelliteAnomalies(_uiState.value)
-
 internal fun filteredSatelliteAnomalies(state: MainUiState): List<com.flockyou.monitoring.SatelliteMonitor.SatelliteAnomaly> {
     if (!state.effectiveHideFalsePositives) return state.satelliteAnomalies
     val fpSatelliteDetections = fpDetections(state, DetectionProtocol.SATELLITE)
@@ -466,12 +439,6 @@ internal fun filteredSatelliteAnomalies(state: MainUiState): List<com.flockyou.m
         !matchesFpDetection
     }
 }
-
-/**
- * Returns ultrasonic anomalies filtered to exclude those marked as false positives.
- */
-fun MainViewModel.getFilteredUltrasonicAnomalies(): List<UltrasonicDetector.UltrasonicAnomaly> =
-    filteredUltrasonicAnomalies(_uiState.value)
 
 internal fun filteredUltrasonicAnomalies(state: MainUiState): List<UltrasonicDetector.UltrasonicAnomaly> {
     if (!state.effectiveHideFalsePositives) return state.ultrasonicAnomalies
@@ -489,12 +456,6 @@ internal fun filteredUltrasonicAnomalies(state: MainUiState): List<UltrasonicDet
     }
 }
 
-/**
- * Returns rogue WiFi anomalies filtered to exclude those marked as false positives.
- */
-fun MainViewModel.getFilteredRogueWifiAnomalies(): List<RogueWifiMonitor.WifiAnomaly> =
-    filteredRogueWifiAnomalies(_uiState.value)
-
 internal fun filteredRogueWifiAnomalies(state: MainUiState): List<RogueWifiMonitor.WifiAnomaly> {
     if (!state.effectiveHideFalsePositives) return state.rogueWifiAnomalies
     val fpWifiDetections = fpDetections(state, DetectionProtocol.WIFI)
@@ -511,12 +472,6 @@ internal fun filteredRogueWifiAnomalies(state: MainUiState): List<RogueWifiMonit
         !matchesFpDetection
     }
 }
-
-/**
- * Returns RF anomalies filtered based on advanced mode AND false positive status.
- */
-fun MainViewModel.getFilteredRfAnomaliesWithFp(): List<RfSignalAnalyzer.RfAnomaly> =
-    filteredRfAnomaliesWithFp(_uiState.value)
 
 internal fun filteredRfAnomaliesWithFp(state: MainUiState): List<RfSignalAnalyzer.RfAnomaly> {
     // First apply advanced mode filter

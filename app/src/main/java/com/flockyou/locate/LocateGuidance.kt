@@ -23,7 +23,6 @@ object TrackerLocate {
     const val ARG_ADDRESS = "mac"
     const val ARG_NAME = "name"
     const val ARG_TYPE = "type"
-    const val ROUTE = "tracker_locate?$ARG_ADDRESS={$ARG_ADDRESS}&$ARG_NAME={$ARG_NAME}&$ARG_TYPE={$ARG_TYPE}"
 
     private val TRACKER_DEVICE_TYPES = setOf(
         DeviceType.AIRTAG,

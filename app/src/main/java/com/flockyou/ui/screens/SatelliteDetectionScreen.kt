@@ -29,7 +29,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flockyou.data.model.DetectionProtocol
-import com.flockyou.monitoring.GnssSatelliteMonitor.SatelliteInfo
 import com.flockyou.monitoring.SatelliteMonitor
 import com.flockyou.service.SubsystemStatus
 import com.flockyou.ui.components.ConfirmDialog
@@ -50,7 +49,6 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
-import kotlin.math.roundToLong
 
 /**
  * Tab ids of the Satellite + GNSS sensor screen (also accepted as `initialTab`). [SATELLITE_TAB_CONNECTION] keeps
@@ -299,15 +297,6 @@ internal fun sensorHeaderStatusOf(isScanning: Boolean, status: SubsystemStatus):
     if (!isScanning) return SensorHeaderStatus("Not scanning", StatusTone.INACTIVE)
     val p = status.presentation()
     return SensorHeaderStatus(p.label, p.tone, detail = p.detail)
-}
-
-/**
- * GNSS row key: constellation + svid + carrier band. One svid can be reported on L1 and L5,
- * so the carrier frequency (rounded to 1 kHz) is part of the key.
- */
-internal fun gnssSatelliteKey(satellite: SatelliteInfo): String {
-    val band = satellite.carrierFrequencyHz?.let { (it / 1000f).toDouble().roundToLong() } ?: 0L
-    return "${satellite.constellation.name}-${satellite.svid}-$band"
 }
 
 /**

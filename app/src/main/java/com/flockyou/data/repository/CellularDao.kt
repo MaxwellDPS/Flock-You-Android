@@ -1,7 +1,6 @@
 package com.flockyou.data.repository
 
 import androidx.room.*
-import kotlinx.coroutines.flow.Flow
 
 /**
  * Room entity for persisting seen cell towers.
@@ -74,19 +73,10 @@ interface CellularDao {
     // ==================== Seen Cell Towers ====================
 
     @Query("SELECT * FROM seen_cell_towers ORDER BY lastSeen DESC")
-    fun getAllSeenCellTowers(): Flow<List<SeenCellTowerEntity>>
-
-    @Query("SELECT * FROM seen_cell_towers ORDER BY lastSeen DESC")
     suspend fun getAllSeenCellTowersSnapshot(): List<SeenCellTowerEntity>
-
-    @Query("SELECT * FROM seen_cell_towers WHERE cellId = :cellId")
-    suspend fun getSeenCellTower(cellId: String): SeenCellTowerEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertSeenCellTower(tower: SeenCellTowerEntity)
-
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertSeenCellTowers(towers: List<SeenCellTowerEntity>)
 
     @Update
     suspend fun updateSeenCellTower(tower: SeenCellTowerEntity)
@@ -103,9 +93,6 @@ interface CellularDao {
     // ==================== Trusted Cells ====================
 
     @Query("SELECT * FROM trusted_cells")
-    fun getAllTrustedCells(): Flow<List<TrustedCellEntity>>
-
-    @Query("SELECT * FROM trusted_cells")
     suspend fun getAllTrustedCellsSnapshot(): List<TrustedCellEntity>
 
     @Query("SELECT * FROM trusted_cells WHERE cellId = :cellId")
@@ -113,12 +100,6 @@ interface CellularDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertTrustedCell(cell: TrustedCellEntity)
-
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertTrustedCells(cells: List<TrustedCellEntity>)
-
-    @Update
-    suspend fun updateTrustedCell(cell: TrustedCellEntity)
 
     @Query("DELETE FROM trusted_cells")
     suspend fun deleteAllTrustedCells()
@@ -133,19 +114,10 @@ interface CellularDao {
     // ==================== Cellular Events ====================
 
     @Query("SELECT * FROM cellular_events ORDER BY timestamp DESC LIMIT :limit")
-    fun getRecentCellularEvents(limit: Int): Flow<List<CellularEventEntity>>
-
-    @Query("SELECT * FROM cellular_events ORDER BY timestamp DESC LIMIT :limit")
     suspend fun getRecentCellularEventsSnapshot(limit: Int): List<CellularEventEntity>
-
-    @Query("SELECT * FROM cellular_events ORDER BY timestamp DESC")
-    suspend fun getAllCellularEventsSnapshot(): List<CellularEventEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertCellularEvent(event: CellularEventEntity)
-
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun insertCellularEvents(events: List<CellularEventEntity>)
 
     @Query("DELETE FROM cellular_events")
     suspend fun deleteAllCellularEvents()
