@@ -102,7 +102,8 @@ enum class ProtectionPreset(
             WifiPattern.DEAUTH_DISCONNECT,
             WifiPattern.KARMA_ATTACK,
             WifiPattern.FOLLOWING_NETWORK,
-            WifiPattern.HIDDEN_CAMERA_WIFI
+            WifiPattern.HIDDEN_CAMERA_WIFI,
+            WifiPattern.FACE_RECOGNITION
         )
         BALANCED -> WifiPattern.values().filter { it.defaultEnabled }.toSet()
         // Every passive pattern. WiFi Aware Remote ID is left out: listening joins a NAN cluster,
@@ -132,6 +133,7 @@ enum class ProtectionPreset(
             RfPattern.JAMMER,           // Critical: RF jammer detection
             RfPattern.DRONE,            // Critical: Surveillance drone detection
             RfPattern.SUBGHZ_REPLAY,    // Attack evidence: a captured remote code replayed
+            RfPattern.STEADY_CARRIER,   // Possible listening device
             // A list the user imported on purpose: honour it in every preset (the ADS-B
             // receiver itself stays off by default and in every preset)
             RfPattern.AIRCRAFT_WATCH_LIST,

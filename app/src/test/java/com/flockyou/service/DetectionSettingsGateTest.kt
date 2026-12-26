@@ -62,8 +62,8 @@ class DetectionSettingsGateTest {
             enabledGnssPatterns = emptySet(), enabledUltrasonicPatterns = emptySet())
         // A device type no BLE switch covers (trackers have their own switch now, see
         // BleDetectionSettingsGateTest)
-        val unmapped = detection(DetectionProtocol.BLUETOOTH_LE, DetectionMethod.BLE_DEVICE_NAME, DeviceType.TRAFFIC_SENSOR)
-        assertNull(DetectionSettingsGate.blePattern(DeviceType.TRAFFIC_SENSOR))
+        val unmapped = detection(DetectionProtocol.BLUETOOTH_LE, DetectionMethod.BLE_DEVICE_NAME, DeviceType.SPEED_CAMERA)
+        assertNull(DetectionSettingsGate.blePattern(DeviceType.SPEED_CAMERA))
         assertTrue(DetectionSettingsGate.allows(unmapped, none))
         val cell = detection(DetectionProtocol.CELLULAR, DetectionMethod.CELL_ENCRYPTION_DOWNGRADE, DeviceType.STINGRAY_IMSI)
         assertTrue(DetectionSettingsGate.allows(cell, none))

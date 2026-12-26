@@ -51,7 +51,13 @@ class VendorSignaturePatternsTest {
             "Adaptive Recognition (Carmen ANPR)" to "Adaptive Recognition", "Genetec (AutoVu)" to "Genetec Inc",
             "Neology" to "Neology", "Ubicquia" to "Ubicquia", "Motorola Solutions" to "MOTOROLA SOLUTIONS",
             "EssilorLuxottica (Ray-Ban / Oakley Meta)" to "Luxottica", "Meta Platforms" to "Meta Platforms",
-            "Ring (Amazon)" to "Ring LLC", "Blink (Amazon)" to "Blink by Amazon"
+            "Ring (Amazon)" to "Ring LLC", "Blink (Amazon)" to "Blink by Amazon",
+            "FLIR" to "^\\W*FLIR Systems", "IRay (InfiRay)" to "IRay Technology Co\\., Ltd", "Avonic" to "Avonic", "Vaddio" to "Vaddio",
+            "Lumens" to "Lumens Digital Optics", "ValueHD" to "ValueHD", "Minrray" to "Minrray",
+            "Suprema" to "Suprema", "IDEMIA" to "IDEMIA", "Anviz" to "Anviz", "CloudWalk" to "CLOUDWALK", "Cognitec" to "Cognitec",
+            "TrafficCast (BlueTOAD)" to "TrafficCast", "BLIP Systems (BlipTrack)" to "BLIP Systems", "Miovision" to "Miovision",
+            "Wavetronix" to "Wavetronix", "NoTraffic" to "NoTraffic", "Image Sensing Systems (Autoscope)" to "Image Sensing Systems",
+            "Iteris" to "Iteris", "Econolite" to "Econolite", "Carmanah Signs" to "Carmanah Signs"
         )
         for (p in detectionPatternsVendorMacPrefixes) {
             val org = registry[p.prefix.replace(":", "")]

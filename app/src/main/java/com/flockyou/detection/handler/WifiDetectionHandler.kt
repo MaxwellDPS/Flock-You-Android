@@ -456,7 +456,8 @@ class WifiDetectionHandler @Inject constructor(
      */
     private fun checkMacPrefix(context: WifiDetectionContext, nearbyApCount: Int = 0): WifiDetectionResult? {
         val toolDefault = AttackToolSignatures.rogueApDefault(context.bssid)
-        val macPrefix = toolDefault ?: DetectionPatterns.matchMacPrefix(context.bssid) ?: return null
+        val byAddress = toolDefault ?: DetectionPatterns.matchMacPrefix(context.bssid) ?: return null
+        val macPrefix = AccessTerminalRules.refine(context.ssid, byAddress) ?: byAddress
 
         Log.d(TAG, "MAC prefix match -> ${macPrefix.deviceType}")
 
