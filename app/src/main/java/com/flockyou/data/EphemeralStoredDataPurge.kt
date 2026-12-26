@@ -94,7 +94,9 @@ object EphemeralStoredDataPurge {
                 wipeProbeRuns = { wipeProbeRuns(app) },
                 // Tracker sightings held in memory, in this and the other process (the Flipper
                 // link's in the main process, the BLE ledger in :scanning)
-                wipeTrackerMemory = { com.flockyou.detection.framework.TrackerHistoryWipeSignal.announce(app) }
+                wipeTrackerMemory = { com.flockyou.detection.framework.TrackerHistoryWipeSignal.announce(app) },
+                // Tyre sensors held by TpmsMonitor in the UI process: it would save them again
+                wipeTyreSensorMemory = { com.flockyou.detection.tpms.TpmsHistoryWipeSignal.announce(app) }
             )
         )
     }
@@ -108,7 +110,8 @@ object EphemeralStoredDataPurge {
         clearIntegrityEvents: suspend () -> Unit,
         clearLearnedDevices: suspend () -> Unit,
         wipeProbeRuns: suspend () -> Unit = {},
-        wipeTrackerMemory: suspend () -> Unit = {}
+        wipeTrackerMemory: suspend () -> Unit = {},
+        wipeTyreSensorMemory: suspend () -> Unit = {}
     ): List<Pair<String, suspend () -> Unit>> = listOf(
         // Fence the session first; a late executor event must not recreate a deleted run.
         "probe runs" to wipeProbeRuns,
@@ -125,7 +128,8 @@ object EphemeralStoredDataPurge {
         "integrity events" to clearIntegrityEvents,
         "learned devices" to clearLearnedDevices,
         "export copies" to { withContext(Dispatchers.IO) { ExportShareFiles.wipe(cacheDir); Unit } },
-        "tracker memory" to wipeTrackerMemory
+        "tracker memory" to wipeTrackerMemory,
+        "tyre sensor memory" to wipeTyreSensorMemory
     )
 
     internal suspend fun purge(steps: List<Pair<String, suspend () -> Unit>>): List<String> {

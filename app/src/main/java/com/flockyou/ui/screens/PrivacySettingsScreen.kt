@@ -319,7 +319,7 @@ private fun PrivacyConfirmDialog(
         )
         PendingConfirm.AUTO_PURGE_ON -> ConfirmDialog(
             title = "Delete history on every screen lock?",
-            message = "All detection history will be permanently deleted every time your screen locks.",
+            message = "All detection history, saved places, your own-device marks, learned devices and recorded scan captures will be permanently deleted every time your screen locks.",
             confirmLabel = "Turn on",
             onConfirm = onConfirm,
             onDismiss = onDismiss,

@@ -1,6 +1,11 @@
 package com.flockyou.data
 
+import android.content.Context
 import android.util.Log
+import com.flockyou.ai.AnalysisFeedbackTracker
+import com.flockyou.capture.CaptureControlRepository
+import com.flockyou.detection.handler.LearnedSignatureStore
+import com.flockyou.scanner.probes.ActiveConfirmControlRepository
 import kotlinx.coroutines.CancellationException
 
 /**
@@ -75,6 +80,24 @@ object QuickWipe {
         STEP_PRESENCE_CHECK to wipePresenceCheck,
         STEP_EPHEMERAL to clearEphemeral,
         STEP_SERVICE_MEMORY to clearServiceMemory
+    )
+
+    /**
+     * What the user or a tool recorded outside the database. The wipes that do not go through
+     * [steps] (quick wipe tile, its confirmation, screen-lock purge) run these, so that none of
+     * them forgets one.
+     */
+    fun recordedDataSteps(
+        context: Context,
+        tpmsOwnVehicleRepository: TpmsOwnVehicleRepository,
+        analysisFeedbackTracker: AnalysisFeedbackTracker
+    ): List<Pair<String, suspend () -> Unit>> = listOf(
+        STEP_OWN_TYRE_SENSORS to { tpmsOwnVehicleRepository.clear() },
+        // The stored copy; the scanning service's copy in memory is cleared by the caller
+        STEP_LEARNED_SIGNATURES to { LearnedSignatureStore(context).save(emptyList()); Unit },
+        STEP_ANALYSIS_FEEDBACK to { analysisFeedbackTracker.clearAllFeedback() },
+        STEP_SCAN_CAPTURES to { CaptureControlRepository(context).wipeCaptures() },
+        STEP_PRESENCE_CHECK to { ActiveConfirmControlRepository(context).wipe() }
     )
 
     /** @return the names of the steps that failed (empty when everything was deleted) */

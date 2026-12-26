@@ -95,6 +95,12 @@ class ScreenLockReceiver : BroadcastReceiver() {
     @Inject
     lateinit var placeBaselineRepository: com.flockyou.data.PlaceBaselineRepository
 
+    @Inject
+    lateinit var tpmsOwnVehicleRepository: com.flockyou.data.TpmsOwnVehicleRepository
+
+    @Inject
+    lateinit var analysisFeedbackTracker: com.flockyou.ai.AnalysisFeedbackTracker
+
     private val receiverScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
 
     private var service: java.lang.ref.WeakReference<ScanningService?>? = null
@@ -138,6 +144,13 @@ class ScreenLockReceiver : BroadcastReceiver() {
             ownDeviceRepository.clear()
             // Saved places (coordinates) and their learned baselines
             placeBaselineRepository.clearAll()
+
+            // Own tyre sensors, learned devices, scan captures, presence check state
+            storedFailures += com.flockyou.data.QuickWipe.run(
+                com.flockyou.data.QuickWipe.recordedDataSteps(
+                    app, tpmsOwnVehicleRepository, analysisFeedbackTracker
+                )
+            )
 
             // Clear ephemeral storage
             ephemeralRepository.clearAll()

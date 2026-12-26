@@ -43,6 +43,12 @@ class QuickWipeTileService : TileService() {
     lateinit var placeBaselineRepository: com.flockyou.data.PlaceBaselineRepository
 
     @Inject
+    lateinit var tpmsOwnVehicleRepository: com.flockyou.data.TpmsOwnVehicleRepository
+
+    @Inject
+    lateinit var analysisFeedbackTracker: com.flockyou.ai.AnalysisFeedbackTracker
+
+    @Inject
     lateinit var privacySettingsRepository: PrivacySettingsRepository
 
     private val serviceScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
@@ -131,19 +137,21 @@ class QuickWipeTileService : TileService() {
         try {
             // Fences active probe work, then clears its durable rows together with the other
             // stored observations. Failures are reported after the remaining wipe steps.
-            val storedFailures = com.flockyou.data.EphemeralStoredDataPurge.purge(
+            val failures = com.flockyou.data.EphemeralStoredDataPurge.purge(
                 applicationContext,
                 detectionRepository
-            )
+            ).toMutableList()
             // The own-device list holds the user's own MACs/SSIDs: wipe it too
             ownDeviceRepository.clear()
             // Saved places (coordinates) and their learned baselines
             placeBaselineRepository.clearAll()
 
-            // Recorded scan captures (debug feature) hold raw scan data as well
-            com.flockyou.capture.CaptureControlRepository(applicationContext).wipeCaptures()
-            // WiFi presence check: pending request and pacing marks
-            com.flockyou.scanner.probes.ActiveConfirmControlRepository(applicationContext).wipe()
+            // Own tyre sensors, learned devices, scan captures, presence check state
+            failures += com.flockyou.data.QuickWipe.run(
+                com.flockyou.data.QuickWipe.recordedDataSteps(
+                    applicationContext, tpmsOwnVehicleRepository, analysisFeedbackTracker
+                )
+            )
             // Plaintext export copies left in the cache for the share sheet
             com.flockyou.export.ExportShareFiles.wipe(cacheDir)
 
@@ -165,8 +173,8 @@ class QuickWipeTileService : TileService() {
             }
 
             Log.i(TAG, "Quick Wipe steps finished")
-            if (storedFailures.isNotEmpty()) {
-                throw IllegalStateException("not deleted: ${storedFailures.joinToString(", ")}")
+            if (failures.isNotEmpty()) {
+                throw IllegalStateException("not deleted: ${failures.joinToString(", ")}")
             }
 
             withContext(Dispatchers.Main) {
