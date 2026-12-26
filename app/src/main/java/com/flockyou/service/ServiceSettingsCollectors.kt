@@ -120,6 +120,7 @@ internal fun ScanningService.startSettingsCollectors(isRestart: Boolean = false)
             if (!settings.storeLocationWithDetections) sightingLog.dropLocations()
             cellularMonitor?.storeLocation = settings.storeLocationWithDetections // stored sightings, towers and events keep the position only then
             joinedNetworkMonitor?.setEphemeralMode(settings.ephemeralModeEnabled)
+            if (learnedSignatureHandler.setEphemeralMode(settings.ephemeralModeEnabled)) broadcastServiceFlags()
             // The monitor may never have been created (rogue-WiFi monitoring off)
             if (settings.ephemeralModeEnabled && joinedNetworkMonitor == null) deleteJoinedNetworkFile()
 

@@ -83,4 +83,16 @@ class ServiceFlagsTest {
         assertEquals(ServiceFlagsCodec.MAX_HIGH_ACTIVITY_DEVICES, decoded.highActivityDevices.size)
         assertTrue(decoded.highActivityDevices.last() == "dev999") // newest kept
     }
+
+    @Test
+    fun `devices learned in ephemeral mode survive the trip and are kept from Home`() {
+        val learned = com.flockyou.detection.handler.LearnedSignature(
+            "00:11:22:33:44:55", "Van", com.flockyou.data.model.DetectionProtocol.WIFI, "00:11:22", ssid = "Van"
+        )
+        val flags = ServiceFlags(sessionLearnedDevices = listOf(learned))
+        val back = ServiceFlagsCodec.decode(ServiceFlagsCodec.encode(flags))
+        assertEquals(flags, back)
+        assertEquals(ServiceFlags(), back.withoutHardwareStatus())
+        assertEquals(emptyList<Any>(), ServiceFlagsCodec.decode(mapOf("svc_flags_session_learned_json" to 5)).sessionLearnedDevices)
+    }
 }

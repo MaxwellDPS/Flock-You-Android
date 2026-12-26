@@ -107,14 +107,17 @@ fun NetworkPrivacySection(viewModel: SettingsViewModel) {
         SwitchRow(
             title = "Route traffic through Tor",
             subtitle = when {
+                !isOrbotInstalled && networkSettings.useTorProxy -> "Orbot not installed: requests are blocked"
                 !isOrbotInstalled -> "Orbot not installed"
+                !isOrbotRunning && networkSettings.useTorProxy -> "Orbot not running: requests are blocked"
                 !isOrbotRunning -> "Orbot not running"
                 networkSettings.useTorProxy -> "All network requests use Tor"
                 else -> "Direct connection"
             },
             icon = Icons.Default.VpnLock,
             checked = networkSettings.useTorProxy,
-            enabled = isOrbotInstalled,
+            // Switching off must stay possible after Orbot was removed
+            enabled = isOrbotInstalled || networkSettings.useTorProxy,
             onCheckedChange = { enabled ->
                 viewModel.setUseTorProxy(enabled)
                 viewModel.clearTorStatus()
@@ -141,7 +144,7 @@ fun NetworkPrivacySection(viewModel: SettingsViewModel) {
             networkSettings.useTorProxy && !isOrbotRunning -> {
                 SettingsDivider()
                 SettingsInlineNote(
-                    text = "Orbot is not running. Network requests will use direct connection.",
+                    text = "Orbot is not running. Network requests are blocked until it runs or Tor is switched off.",
                     tone = SettingsNoteTone.ERROR
                 )
                 SettingsRow(

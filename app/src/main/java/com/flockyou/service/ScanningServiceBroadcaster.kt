@@ -721,7 +721,8 @@ internal fun ScanningService.broadcastServiceFlags() {
         highActivityDevices = ScanningServiceState.highActivityDevices.value,
         shannonDiagStatus = ScanningServiceState.shannonDiagStatus.value,
         wifiMonitorStatus = ScanningServiceState.wifiMonitorStatus.value,
-        espSnifferStatus = ScanningServiceState.espSnifferStatus.value
+        espSnifferStatus = ScanningServiceState.espSnifferStatus.value,
+        sessionLearnedDevices = learnedSignatureHandler.sessionSignatures()
     )
     broadcastToClients {
         Message.obtain(null, ScanningServiceIpc.MSG_SERVICE_FLAGS).apply {
