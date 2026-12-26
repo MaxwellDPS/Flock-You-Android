@@ -30,6 +30,7 @@ Everything stays on the device. A capture leaves it only when the user shares or
 4. While recording, the screen shows a red "Recording" card and the scanning service posts an
    ongoing notification. Recording stops when you press **Stop recording**, when a limit is
    reached, or when the scanning service stops. It never restarts by itself.
+   Recording is refused in ephemeral mode and ends when that mode is switched on.
 
 Captures are written to `files/captures/` in app-private storage, at most 20 (the oldest are
 dropped). They are deleted by Quick Wipe and by the nuke (with the database, and again when
@@ -257,7 +258,9 @@ device; two captures cannot be linked through the pseudonyms.
 Consequences for replay: name / SSID / OUI / service-UUID / company-id detections and
 anything that counts or compares devices replay the same. Detections that parse deep into a
 manufacturer payload, or that look for specific LAC/TAC values, may not; record unredacted
-(and keep the file private) to investigate those.
+(and keep the file private) to investigate those. Detections that need service data (standard
+tracker frames 0xFCB2 / 0xFEAA, Eddystone) read it from the raw advertising bytes, so they do
+not replay from a redacted capture.
 
 A redacted capture still shows which vendors' devices and which known surveillance products
 were around, the operator, and when. Treat it as shareable with a developer, not as public.

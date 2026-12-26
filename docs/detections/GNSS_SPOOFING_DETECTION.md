@@ -109,15 +109,16 @@ All paths below are relative to `app/src/main/java/com/flockyou/`. Detection run
 - `GnssSatelliteMonitorMeasurements.kt` - raw measurements, receiver clock, multipath flags, AGC
 - `GnssSatelliteMonitorConversion.kt` - analysis text and the false-positive figure for the UI and LLM
 - `GnssSatelliteMonitorPatterns.kt` - environment and sky-geometry description (raises nothing itself)
+- `GnssSatelliteMonitorDiagnostics.kt` - lines for the service dump
 - `GnssAuxSources.kt` (passive network-fix listener, pressure sensor), `GnssMotionSensor.kt` (accelerometer, about 5 Hz)
 
 The rules themselves are pure objects in `detection/gnss/`: `GnssCn0Flatness`, `GnssSpoofingScorer`, `GnssSignalTimeline`, `GnssSignalLossClassifier`, `GnssAgcTracker`, `GnssConstellationMatcher`, `GnssGeometry.kt` (`GnssDop`, `GnssConstellationDropout`), `GnssClockAnalyzer`, `GnssPositionJumpDetector.kt` (+ `InertialStillnessTracker`), `GnssPositionCrossCheck`, `GnssRawConsistency`, `GnssDualBandCheck`, `GnssBaroAltitudeCheck` and `GnssReportGate`. In test mode `testmode/scanner/GnssTestFeed.kt` replays a scenario's sky through the real monitor (`processSatelliteFrame`) without starting it, so test detections pass the same rules and gates.
 
-The monitor reports these anomalies. Jamming-type anomalies (`JAMMING_DETECTED`, `SUDDEN_SIGNAL_LOSS`, `CONSTELLATION_DROPOUT`, `MULTIPATH_SEVERE`) are stored with device type `GNSS_JAMMER`, all others with `GNSS_SPOOFER` (impact factor 1.8 for both, `detection/ImpactFactors.kt`).
+The monitor reports these anomalies. Jamming-type anomalies (`JAMMING_DETECTED`, `SUDDEN_SIGNAL_LOSS`, `CONSTELLATION_DROPOUT`, `MULTIPATH_SEVERE`) have the attacker type `GNSS_JAMMER`, all others `GNSS_SPOOFER`. Below HIGH, `SUDDEN_SIGNAL_LOSS`, `MULTIPATH_SEVERE` and `MEASUREMENT_INCONSISTENCY` are stored with the neutral type `GNSS_ANOMALY` instead (`detection/ObservationDeviceTypes.kt`). The impact factor is 1.8 for all three (`detection/ImpactFactors.kt`).
 
 | Anomaly | Pattern | Reported when | Reported at |
 |---------|---------|---------------|-------------|
-| `SPOOFING_DETECTED` | Spoofing | Spoofing score >= 60 (see 5.1) | HIGH; CRITICAL at >= 80 |
+| `SPOOFING_DETECTED` | Spoofing | Spoofing score >= 60 (see 5.1) | HIGH; CRITICAL when every counted frame of the run was >= 80 |
 | `JAMMING_DETECTED` / `SUDDEN_SIGNAL_LOSS` | Jamming | Sudden total loss or collapse of signal strength (see 2.3) | LOW to CRITICAL, by AGC and movement evidence |
 | `SIGNAL_UNIFORMITY` | Signal Anomaly | C/N0 FLAT across the sky, or NEAR_FLAT with a spoofing score >= 40; not while spoofing is reported or jamming is flagged | MEDIUM (flat) or LOW (near flat) |
 | `CN0_SPIKE` | Signal Anomaly | Two or more signals above 55 dB-Hz | MEDIUM |
@@ -136,7 +137,7 @@ The cross-check anomalies (position mismatch, measurement inconsistency, dual ba
 
 Every anomaly passes two gates before it is reported (`GnssReportGate`, called from `reportAnomaly` in `GnssSatelliteMonitorAnalysis.kt`):
 
-1. **Confirmation**: repeated observations inside a window, counted at most once per 800 ms - spoofing, jamming, impossible geometry, CN0 spike, measurement inconsistency and altitude mismatch 6 in 2 minutes; signal uniformity, elevation anomaly, constellation dropout and dual band 8 in 5 minutes; clock anomaly 10 in 5 minutes; multipath 10 in 10 minutes; sudden signal loss 4 in 1 minute; position jump and position mismatch 1 (they are already validated by their own detectors). At CRITICAL confidence 3 observations are enough. Clock steps skip this stage (each step is a discrete, validated event).
+1. **Confirmation**: repeated observations inside a window, counted at most once per 800 ms - spoofing 30 in 2 minutes (about 30 s); jamming, impossible geometry, CN0 spike, measurement inconsistency and altitude mismatch 6 in 2 minutes; signal uniformity, elevation anomaly, constellation dropout and dual band 8 in 5 minutes; clock anomaly 10 in 5 minutes; multipath 10 in 10 minutes; sudden signal loss 4 in 1 minute; position jump and position mismatch 1 (they are already validated by their own detectors). At CRITICAL confidence 3 observations are enough, except for spoofing and signal uniformity (`SUSTAINED_TYPES`), which always need their full run. Clock steps skip this stage (each step is a discrete, validated event).
 2. **Cooldown**: one report per anomaly type per 5 minutes (`DEFAULT_COOLDOWN_MS`, a fixed constant), except that a report more severe than the previous one of its type is let through. An interference episode (one continuous loss) is reported once, plus once per escalation, however long it lasts; while it lasts it is republished to the UI every 60 s (`EPISODE_KEEPALIVE_MS`) without creating new detections.
 
 A condition of any other type that goes on (its next report comes within 10 minutes, `CONTINUATION_MS`) keeps the row of its first report: last seen and the count carry on, and a stronger report raises the row and alerts. Position jumps are events and always have their own row.
@@ -247,7 +248,7 @@ const val MIN_MEAN_CN0_DBHZ = 25.0           // below this, uniform = attenuatio
 // half, at least 2) are FLAT, or the group alone has 10+ satellites; otherwise it is NEAR_FLAT.
 ```
 
-A single transmitter flattens every signal it produces, while a scrambled sky under a roof comes out flat in a small group now and then. FLAT therefore needs the whole sky of a band, most constellation groups, or a group of 10 or more satellites, and the report needs an unbroken run of frames (6 consecutive frames, about 6 s; a frame that is analysed and not flat starts the count again, a gap with no frames does not; `GnssReportGate.SUSTAINED_TYPES`). A spoofer of one constellation with fewer than ten of its satellites in view next to real signals is no longer reported by flatness alone; its position, clock and raw-measurement effects can still carry it to a report.
+A single transmitter flattens every signal it produces, while a scrambled sky under a roof comes out flat in a small group now and then. FLAT therefore needs the whole sky of a band, most constellation groups, or a group of 10 or more satellites, and the report needs a run of frames (`GnssReportGate.SUSTAINED_TYPES`): 8 for `SIGNAL_UNIFORMITY`, where one analysed frame without the condition starts the count again, and 30 (about 30 s) for `SPOOFING_DETECTED`, which survives up to 2 misses in a row and at most one miss per 5 counted frames. A gap with no frames is not a miss. A spoofer of one constellation with fewer than ten of its satellites in view next to real signals is no longer reported by flatness alone; its position, clock and raw-measurement effects can still carry it to a report.
 
 **Normal vs Suspicious:**
 | C/N0 standard deviation (with >= 30 degrees of elevation span) | Assessment |
@@ -295,16 +296,17 @@ True jamming prevents satellite acquisition entirely.
 ```kotlin
 // From GnssSignalTimeline.assessChange (drop threshold = jammingMinSignalDropDb, default 10 dB)
 // Baseline had >= minSatellitesForFix tracked, strongest-four C/N0 fell >= 10 dB, and:
-//   fewer than minSatellitesForFix still tracked  -> TOTAL_LOSS
+//   fewer than minSatellitesForFix still tracked  -> TOTAL_LOSS (only with gap-free frames
+//                                                    over the recent 5 s)
 //   otherwise                                     -> PARTIAL_COLLAPSE
-// The episode lasts while satellites stay lost or signals stay >= half the drop below baseline.
+// The episode lasts while satellites stay lost or signals stay >= half the drop threshold below baseline.
 ```
 
 **Jamming versus a tunnel:** a sudden total loss looks the same on C/N0 and satellite counts whether the cause is a jammer or a tunnel, car park or lift, so `GnssSignalLossClassifier` grades the episode by evidence a structure cannot produce:
 
 | Evidence | Total loss | Partial collapse |
 |----------|-----------|------------------|
-| Receiver gain (AGC) fell >= 5 dB below its baseline in some band (`AGC_JAMMING_DROP_DB`) | `JAMMING_DETECTED` CRITICAL | `JAMMING_DETECTED` HIGH |
+| Receiver gain (AGC) fell >= 5 dB below its baseline in some band (`AGC_JAMMING_DROP_DB`) | `JAMMING_DETECTED` CRITICAL | `JAMMING_DETECTED` HIGH; MEDIUM when the device was moving and the fall is under 10 dB (`AGC_STRONG_DROP_DB`) |
 | AGC fell >= 5 dB and C/N0 fell >= 5 dB (`AGC_CORROBORATED_MIN_DROP_DB`) but less than the collapse threshold | - | `JAMMING_DETECTED` MEDIUM (the two agree that in-band power rose) |
 | Responsive AGC fell < 2 dB or rose (`AGC_COUNTER_MAX_DROP_DB`): obstruction | `SUDDEN_SIGNAL_LOSS` LOW; device moving: timeline event only | same |
 | Device stationary at onset, loss lasted >= 20 s (`STATIONARY_CONFIRM_MS`) | `JAMMING_DETECTED` HIGH | `JAMMING_DETECTED` MEDIUM (no duration needed) |
@@ -819,7 +821,7 @@ Each factor only counts while its pattern is enabled. Uniformly weak signals (WE
 |--------|-----------------|
 | None | - |
 
-The risk level shown in the UI comes from the same score: CRITICAL >= 80, HIGH >= 60, MEDIUM >= 40, LOW >= 20, otherwise NONE (UNKNOWN when too few satellites are tracked). `SPOOFING_DETECTED` is reported at HIGH from 60 and CRITICAL from 80, so FLAT alone reaches HIGH.
+The risk level shown in the UI comes from the same score: CRITICAL >= 80, HIGH >= 60, MEDIUM >= 40, LOW >= 20, otherwise NONE (UNKNOWN when too few satellites are tracked). `SPOOFING_DETECTED` is reported at HIGH from 60 and CRITICAL when the score stayed at 80 or more for the whole confirmation run, so FLAT alone reaches HIGH.
 
 ### 5.2 Jamming Likelihood Calculation
 
@@ -837,7 +839,7 @@ There is no separate jamming score; jamming is graded by `GnssSignalLossClassifi
 
 ### 5.3 Severity Level Mapping
 
-Stored detections take their threat level from the anomaly's confidence (`reportAnomaly`: CRITICAL/HIGH/MEDIUM/LOW confidence map to the same threat level) and their score from `anomalyToDetection` in `GnssSatelliteMonitor.kt`: CRITICAL 95, HIGH 75, MEDIUM 50, LOW 25. Which confidence each anomaly is reported at is listed in section 2.
+Stored detections take their threat level from the anomaly's confidence (`reportAnomaly`: CRITICAL/HIGH/MEDIUM/LOW confidence map to the same threat level) and their score from `anomalyToDetection` in `GnssSatelliteMonitor.kt`: CRITICAL 95, HIGH 75, MEDIUM 50, LOW 25 (`ThreatScoring.reconcile` then raises LOW to 30, the bottom of its band, when the row is written). Which confidence each anomaly is reported at is listed in section 2.
 
 ### 5.4 Anomaly Confidence Levels
 
@@ -989,7 +991,7 @@ flowchart TB
 **Verification Steps:**
 
 1. **Check the grading evidence in the details:**
-   - Receiver gain fell = interference (CRITICAL/HIGH)
+   - Receiver gain fell = interference (CRITICAL/HIGH; MEDIUM for a small fall, see 2.3)
    - Receiver gain did not fall = obstruction (signal loss, LOW; on a moving device only an event in the timeline); no gain data and no stillness = signal loss, MEDIUM
    - Gain not available = the app cannot tell blocking from jamming by gain
 
@@ -1430,6 +1432,7 @@ const val JAMMING_MIN_SIGNAL_DROP_DB = 10.0           // dB, strongest-four C/N0
 
 // Signal-loss grading (GnssSignalLossClassifier, GnssAgcTracker)
 const val AGC_JAMMING_DROP_DB = 5.0                   // dB
+const val AGC_STRONG_DROP_DB = 10.0                   // dB
 const val AGC_COUNTER_MAX_DROP_DB = 2.0               // dB
 const val STATIONARY_CONFIRM_MS = 20_000L
 const val STATIONARY_MAX_SPEED_MPS = 0.5
@@ -1446,7 +1449,8 @@ const val MAX_PAIR_GAP_MS = 15_000L
 
 // Report gate (GnssReportGate)
 const val DEFAULT_COOLDOWN_MS = 300_000L              // 5 minutes per type
-const val CRITICAL_CONFIRMATION_COUNT = 3
+const val CRITICAL_CONFIRMATION_COUNT = 3             // not for SUSTAINED_TYPES
+const val SPOOFING_CONFIRMATION_COUNT = 30
 const val MIN_COUNT_SPACING_MS = 800L
 ```
 

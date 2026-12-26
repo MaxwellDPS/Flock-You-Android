@@ -15,7 +15,8 @@ were agreed with the maintainer in issue #78.
 Flock-You receives aircraft broadcasts (Mode S / ADS-B on 1090 MHz) from an RTL-SDR stick
 plugged into the phone's USB-C port, shows every aircraft it hears on the map in real time,
 and raises detections for aircraft that look like surveillance. Reception only: the phone
-never transmits anything for this feature, and no aircraft data leaves the device.
+never transmits anything on the air for this feature, and no aircraft data leaves the device
+except an aircraft's address when the user taps "Load picture" or a lookup link (see below).
 
 ## Decisions taken
 
@@ -296,9 +297,10 @@ Rules that follow from the existing constraints:
   list. The registrant is filled into the live snapshot for the aircraft sheet ("Registered
   to") and stored in the detection's `AircraftSnapshot`. The watch-list page shows the list's
   source, date and size from the asset header (`AdsbLeRegistryCard.kt`).
-- Limits (also shown to the user): US registrations only; matched on the registrant's name, so
-  aircraft registered to a city, county or state in general ("CITY OF HOUSTON") or to a front
-  company are not on it (no FBI or DEA registrant matched in the 2026-12-16 file); a
+- Limits of the FAA-derived list (`le_aircraft.csv`): US registrations only; matched on the
+  registrant's name or the address of such an aircraft, so other aircraft registered to a city,
+  county or state in general ("CITY OF HOUSTON") are not flagged, and front companies are only on
+  the community list, when documented (no FBI or DEA registrant matched in the 2026-12-16 file); a
   registration says who owns the aircraft, not what it is doing; the broadcast address can be
   faked. Callsigns are not used: no citable public source for law-enforcement callsign
   patterns was found, so none were written.
@@ -342,8 +344,9 @@ Rules that follow from the existing constraints:
 ## Constraints checklist
 
 - Receive only. No transmission of any kind; nothing a preset switches on.
-- No network: no online aircraft or registration lookups. Anything beyond what the aircraft
-  broadcasts comes from user-imported files or the law-enforcement list built into the APK.
+- No network: no online aircraft or registration lookups by the app itself. Anything beyond what
+  the aircraft broadcasts comes from user-imported files or the lists built into the APK. The one
+  exception is "Load picture", on a tap (described above).
 - Exports that include aircraft detections go through `ExportRedaction`.
 - Foreground service type `connectedDevice` already exists in the manifest.
 - Doze: USB bulk reads keep running while the service holds its wake lock; confirm on device.
@@ -354,7 +357,7 @@ Rules that follow from the existing constraints:
 
 | Phase | Content | Needs a stick? |
 |-------|---------|----------------|
-| 1 (done) | Decoder core: CRC-24, frame parsing, DF17/18 messages, CPR, aircraft tracker, demodulator fed from 8-bit I/Q. JVM unit tests with cited test vectors and synthetic I/Q built from them; a recorded I/Q fixture from a real stick follows with phase 2. Pure Kotlin, no Android types, not wired into the app yet. | No |
+| 1 (done) | Decoder core: CRC-24, frame parsing, DF17/18 messages, CPR, aircraft tracker, demodulator fed from 8-bit I/Q. JVM unit tests with cited test vectors and synthetic I/Q built from them; a recorded I/Q fixture from a real stick follows with phase 2. Pure Kotlin, no Android types; wired into the app by phases 2 and 3. | No |
 | 2 (code written, not yet run on a stick) | `librtlsdr` + libusb from pinned source through the NDK (CI installs NDK 27.2.12479018 and CMake 3.22.1 and builds it for every flavor; `-POEM_FEATURE_ADSB_ENABLED=false` leaves `libflockyou_rtlsdr.so` out of the APK through a packaging exclude on the OEM variants), notices in `NOTICE.md` and `assets/licenses/`, USB permission dialog and attach/detach, `AdsbSubsystem`, gain applied, service status. JVM tests: device filter against librtlsdr's table, gain mapping, state mapping, I/Q blocks of any size through the decoder. Device checks below before merge. | Yes |
 | 3 (done, on demo traffic) | Live map layer, aircraft sheet, "Aircraft heard" list, settings page, hub row, design tokens; data path `AdsbPipeline` → `ScanningServiceState.adsbLive` → IPC (`MSG_ADSB_DATA`, one bounded snapshot a second) → `AdsbViewModel`. Gated by `OEM_FEATURE_ADSB_ENABLED`. Checked on a Pixel 9 Pro XL with demo traffic (v0.1.21); not against real traffic, which needs phase 2. Trail: one point every 5 s, 30 points sent (two and a half minutes), shortened to 8 before any aircraft is dropped from a crowded snapshot. | Yes, to verify |
 | 4 (code done) | Surveillance aircraft detections, watch-list import, orbit analysis, wipe paths. Unit tested on synthetic tracks only; needs real-world tuning, not verified against real traffic. | Yes, plus real-world tuning |

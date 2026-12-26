@@ -149,7 +149,7 @@ This system also detects:
 - **Hak5 Devices**: WiFi Pineapple, Bash Bunny, LAN Turtle, USB Rubber Ducky, Key Croc, Shark Jack, Screen Crab
 - **RF Tools**: HackRF, PortaPack, RTL-SDR
 - **RFID/NFC Tools**: Proxmark, ChameleonMini, iCopy-X
-- **Network Attack Tools**: WiFi Pineapple, packet sniffers, MITM devices
+- **Network Attack Tools**: WiFi Pineapple, packet sniffers, MITM devices; access points on the default addresses of eaphammer and WiFi Pumpkin 3 (`ROGUE_AP`, `AttackToolSignatures.kt`)
 
 ---
 
@@ -161,7 +161,7 @@ The system uses multiple detection methods to identify Flipper Zero devices:
 
 #### BLE Name Patterns
 
-From `data/model/BleNamePatterns.kt`. A Flipper Zero is identified by its advertised Bluetooth name only; a match is stored with detection method `BLE_DEVICE_NAME` and device type `FLIPPER_ZERO`, and its threat level is derived from the pattern's score (`scoreToThreatLevel`):
+From `data/model/BleNamePatterns.kt`. A Flipper Zero is identified by its advertised Bluetooth name or, when the name says nothing, by its serial service (UUIDs 0x3080-0x3083, `AttackToolSignatures.kt`: LOW, score 35, method `BLE_SERVICE_UUID`). A name match is stored with detection method `BLE_DEVICE_NAME` and device type `FLIPPER_ZERO`, and its threat level is derived from the pattern's score (`scoreToThreatLevel`):
 
 ```kotlin
 // Default Flipper Zero naming pattern
@@ -374,9 +374,9 @@ From `trackForBleSpam` in `BleSpamDetection.kt`:
 
 ```kotlin
 // Track Fast Pair advertisements
+// (Google's company ID alone does not count)
 if (context.serviceUuids.any { it == UUID_GOOGLE_FAST_PAIR } ||
-    context.fastPairServiceData != null ||
-    context.manufacturerData.containsKey(MANUFACTURER_ID_GOOGLE)) {
+    context.fastPairServiceData != null) {
     // Track and analyze
 }
 ```
@@ -458,30 +458,30 @@ if (eventsPerSecond > 8f) threatScore += 25        // "Very high advertisement r
 else if (eventsPerSecond > 4f) threatScore += 15   // "Elevated advertisement rate"
 
 // Many unique MACs (MAC randomization)
-if (uniqueMacs.size > 8) threatScore += 20
+if (uniqueMacs.size > 8 && rotating) threatScore += 20
 else if (uniqueMacs.size > 5) threatScore += 10
 
 // A new address per advertisement (BleSpamRotation)
-if (BleSpamRotation.isRotating(events.size, uniqueMacs.size, singleShotAddresses)) threatScore += 15
+if (rotating) threatScore += 15  // rotating = BleSpamRotation.isRotating(...)
 
 // Many unique device names
 if (uniqueNames.size > 5) threatScore += 15
 else if (uniqueNames.size > 3) threatScore += 5
 
-// Single MAC with many events
-if (uniqueMacs.size == 1 && events.size > 20) threatScore += 20       // "Single source flooding"
-else if (uniqueMacs.size == 1 && events.size > 15) threatScore += 10  // "Concentrated source"
+// Single MAC with many events (not for one consistent accessory at 8/s or less)
+if (floodingCounts && uniqueMacs.size == 1 && events.size > 20) threatScore += 20       // "Single source flooding"
+else if (floodingCounts && uniqueMacs.size == 1 && events.size > 15) threatScore += 10  // "Concentrated source"
 
 val isLikelySpam = suspicionReasons.isNotEmpty() && threatScore >= SPAM_THREAT_SCORE_THRESHOLD  // 70
 ```
 
 The rotation bonus applies when at least 10 addresses were heard exactly once in the window, they are at least 70% of all addresses, and their advertisements are at least half of all advertisements. Spam tools send each forged advertisement from a fresh random address, while genuine accessories repeat their address; without this a duty-cycled scan of a slow spammer stopped at 60.
 
-A confirmed spam detection is stored with device type `FLIPPER_ZERO_SPAM`, threat level HIGH and this score as its threat score.
+A confirmed spam detection is stored with device type `FLIPPER_ZERO_SPAM`, threat level HIGH and this score, kept inside the HIGH band (at most 89, `ThreatScoring.reconcile`).
 
 ### Confirmation, Cooldown and Attribution
 
-- **Which advertisements count** (`BleSpamAttribution.spamCandidates`): advertisements from devices bonded to the phone are removed (the bonded list is refreshed at most once a minute), and so are those of a steady accessory: an address present for longer than the 20-second window that shows at most 3 payload signatures and at most one name. A fixed-address source that cycles payloads or names is still counted.
+- **Which advertisements count** (`BleSpamAttribution.spamCandidates`): advertisements from devices bonded to the phone are removed (the bonded list is refreshed at most once a minute), and so are those of a steady accessory: an address present for longer than the 20-second window that shows at most 3 payload signatures and at most one name, or one the tracker ledger has heard continuously for 10 minutes with at most one name. A fixed-address source that cycles payloads or names is still counted.
 - **Confirmation** (`isSpamConfirmed`): a score of 85 or more is reported at once. Otherwise 2 qualifying checks are needed inside a 30-second window, at least 10 seconds apart.
 - **Cooldown**: after a spam alert, no further spam alert is raised for 3 minutes (`spamAlertCooldownMs = 180_000L`).
 - **Attribution** (`BleSpamAttribution.attribute`): the detection is not tied to whichever packet happened to cross the threshold. With one source address, that address and name are reported; with several, the address is left empty, the source is described as "multiple randomised sources", and the median RSSI of the spam events is shown.
@@ -503,6 +503,8 @@ pattern = "(?i)^(pineapple|hak5|wifi[_-]?pineapple).*"
 threatScore = 90
 description = "WiFi Pineapple - network auditing/attack tool"
 ```
+
+The score of 90 applies to the factory name (`Pineapple_` plus four hex digits); any other matching name is MEDIUM (50) on the name alone (`detection/handler/WifiNameOnlyRules.kt`).
 
 **Capabilities:**
 - Evil twin attacks
@@ -645,6 +647,8 @@ threatScore = 75
 description = "ChameleonMini RFID emulator - card cloning device"
 ```
 
+A bare "chameleon" name without a model word (mini, tiny, ultra, lite) is MEDIUM (50) (`detection/handler/BleNameOnlyRules.kt`).
+
 #### iCopy-X
 ```kotlin
 pattern = "(?i)^(icopy|icopy[_\\- ]?x).*"
@@ -757,8 +761,8 @@ stateDiagram-v2
 | Flipper Zero (idle) | 65 | N/A | Presence alone |
 | Flipper (custom FW) | 75 | N/A | Enhanced capabilities |
 | Flipper BadUSB mode | 85 | N/A | Keystroke injection ready |
-| BLE Spam Attack | 70-100 | N/A | Analysis score; below 70 nothing is reported. Stored level is HIGH. Impersonation is fixed at 80 |
-| WiFi Pineapple | 90 | N/A | Network attack tool |
+| BLE Spam Attack | 70-100 | N/A | Analysis score; below 70 nothing is reported. Stored level is HIGH, stored score at most 89. Impersonation is fixed at 80 |
+| WiFi Pineapple | 90 | N/A | Factory name; 50 for other matching names |
 | Proxmark | 80 | N/A | RFID cloning capability |
 
 ### Context-Based Adjustments
@@ -1132,7 +1136,7 @@ sequenceDiagram
 
 **Workaround:**
 - BLE spam detection works regardless of device name
-- A renamed Flipper that is not spamming is not identified: the app matches the advertised name only
+- A renamed Flipper that advertises its serial service (0x3080-0x3083) is still reported, at LOW (score 35); without that service and without spam it is not identified
 
 ### Custom Firmware Evasion
 
@@ -1162,7 +1166,7 @@ sequenceDiagram
 | Attack Type | Detection Status | Reason |
 |------------|------------------|--------|
 | Sub-GHz attacks | Not detected by the phone | Requires Sub-GHz receiver (the app's RF detection needs a connected Flipper Zero) |
-| Infrared attacks | Not detected | Phone lacks IR sensor |
+| Infrared attacks | Not detected by the phone | Phone lacks IR sensor (a connected Flipper Zero reports decoded infrared frames at LOW) |
 | BadUSB (USB-connected) | Not detected by this system | Not BLE-based |
 | iButton attacks | Not detected | Not BLE-based |
 | GPIO hardware attacks | Not detected | Physical access required |
@@ -1330,7 +1334,7 @@ FLIPPER_APPLE_SPAM("Apple BLE Spam", "Apple device impersonation spam attack det
 HACKING_TOOL_DETECTED("Hacking Tool", "Security testing/hacking tool detected nearby")
 ```
 
-The three spam values are the ones assigned today (`FLIPPER_APPLE_SPAM`, `FLIPPER_FAST_PAIR_SPAM`, and `FLIPPER_BLE_SPAM` for rapid name changing). `FLIPPER_ZERO_DETECTED` and `HACKING_TOOL_DETECTED` exist in the enum but no detection code assigns them: a Flipper or other tool found by name is stored as `BLE_DEVICE_NAME`, and a WiFi Pineapple found by SSID as `SSID_PATTERN`.
+The three spam values are the ones assigned today (`FLIPPER_APPLE_SPAM`, `FLIPPER_FAST_PAIR_SPAM`, and `FLIPPER_BLE_SPAM` for rapid name changing). `FLIPPER_ZERO_DETECTED` and `HACKING_TOOL_DETECTED` exist in the enum but no detection code assigns them: a Flipper or other tool found by name is stored as `BLE_DEVICE_NAME`, a Flipper found by its serial service as `BLE_SERVICE_UUID`, and a WiFi Pineapple found by SSID as `SSID_PATTERN`.
 
 ---
 
@@ -1440,12 +1444,13 @@ All under `app/src/main/java/com/flockyou/`.
 - **detection/handler/BleSpamDetection.kt**: Spam tracking, analysis (including `BleSpamRotation`), confirmation and the resulting detection
 - **detection/handler/BleSpamAttribution.kt**: Which advertisements count as spam and which source is reported
 - **detection/handler/BleDetectionModels.kt**: Spam data classes
+- **detection/handler/AttackToolSignatures.kt**, **BleNameOnlyRules.kt**, **WifiNameOnlyRules.kt**: Flipper serial service, default addresses of attack tools, and names that are also ordinary words
 - **service/DetectionSettingsGate.kt**: Maps each detection to its Detection Settings switch
 - **detection/config/DetectionConstants.kt**: Spam window and thresholds
 - **data/model/BleNamePatterns.kt**, **data/model/SsidPatterns.kt**: Name patterns for hacking tools
 - **data/model/Detection.kt**: Data models, `scoreToThreatLevel`
 - **detection/ImpactFactors.kt**, **detection/ThreatScoring.kt**: Impact factors and score framework
-- **scanner/flipper/**: The app's own use of a connected Flipper Zero as a sensor (separate from detecting other people's devices). `FlipperDetectionAdapter.kt` maps its WiFi events to `WIFI_EVIL_TWIN`, `WIFI_DEAUTH_ATTACK`, `WIFI_KARMA_ATTACK` and `WIFI_ROGUE_AP`
+- **scanner/flipper/**: The app's own use of a connected Flipper Zero as a sensor (separate from detecting other people's devices). `FlipperDetectionAdapter.kt` maps its WiFi events to `WIFI_EVIL_TWIN`, `WIFI_DEAUTH_ATTACK`, `WIFI_KARMA_ATTACK`, `WIFI_ROGUE_AP` and, for the rest, `WIFI_SIGNAL_ANOMALY`
 - **scanner/probes/ProbeConfig.kt**, **scanner/probes/ActiveProbeSettings.kt**: Catalog of Flipper probes (passive, active, physical). Active probes are off by default and need explicit consent
 
 ---

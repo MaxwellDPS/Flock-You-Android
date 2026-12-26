@@ -186,7 +186,7 @@ flowchart LR
 
     Cloud[Cloud Services]
 
-    Device x--x|NO CONNECTION| Cloud
+    Device x--x|NO DETECTION DATA| Cloud
 
     style Device fill:#0f3460,stroke:#00ff88,color:#fff
     style Cloud fill:#dc2626,stroke:#fff,color:#fff
@@ -199,9 +199,9 @@ flowchart LR
 
 **Privacy Guarantees:**
 - All processing happens ON-DEVICE
-- NO cloud transmission of any data
+- NO cloud transmission of detection data (network use is for downloads such as map tiles, AI models, the OUI list and updates)
 - Local LLM only (no OpenAI/Google/etc)
-- Data NEVER leaves your phone
+- Detection data leaves your phone only when you export or share it (tapping "Load picture" for an aircraft sends that aircraft's address to public aircraft sites)
 - Detection database encrypted with SQLCipher; its passphrase is wrapped by an AES-256-GCM key in the Android Keystore
 
 ### Device Type Categories
@@ -313,7 +313,7 @@ flowchart TD
     Q3 -->|Yes| Legal["EFF: eff.org<br/>ACLU: aclu.org<br/>Access Now: accessnow.org"]
     Q3 -->|No| Q4{Technical Help<br/>with App?}
 
-    Q4 -->|Yes| Tech["GitHub Issues<br/>github.com/flockyou/issues"]
+    Q4 -->|Yes| Tech["GitHub Issues<br/>github.com/MaxwellDPS/Flock-You-Android/issues"]
     Q4 -->|No| Q5{Want to Learn<br/>More?}
 
     Q5 -->|Yes| Learn["EFF Surveillance Self-Defense<br/>ssd.eff.org"]
@@ -354,7 +354,7 @@ Flock-You provides comprehensive detection across seven protocols, grouped here 
 ### Privacy-First Design Principles
 
 1. **No Cloud Processing**: All detection algorithms run entirely on-device
-2. **No Data Exfiltration**: Detection data never leaves your device
+2. **No Data Exfiltration**: Detection data leaves your device only when you export or share it
 3. **Local Storage Only**: All data stored in encrypted local database (SQLCipher; passphrase protected by an Android Keystore AES-256-GCM key)
 4. **No Telemetry**: Zero analytics, crash reporting, or usage tracking
 5. **Open Source**: Full code transparency for audit and verification
@@ -389,7 +389,7 @@ Quick reference table for all detection categories:
 
 ## 3. Threat Level Reference
 
-Flock-You uses a five-tier threat severity system based on enterprise-grade threat scoring:
+Flock-You uses a five-tier threat severity system:
 
 ### CRITICAL (Score 90-100)
 
@@ -412,6 +412,7 @@ Flock-You uses a five-tier threat severity system based on enterprise-grade thre
 - Tracker detected at multiple locations you visited
 - Evil twin WiFi attack detected
 - Flipper Zero BLE spam attack in progress
+- Flock Safety ALPR camera detected by its own signature
 
 **Recommended action:** Investigate the source. Document the detection. Consider countermeasures.
 
@@ -422,7 +423,6 @@ Flock-You uses a five-tier threat severity system based on enterprise-grade thre
 **Example threats:**
 - Suspicious cell parameters but not conclusive
 - New unknown tracker nearby
-- Flock Safety ALPR camera detected
 - Drone detected in vicinity
 
 **Recommended action:** Monitor the situation. Log detections. Be aware of your surroundings.
@@ -436,6 +436,7 @@ Flock-You uses a five-tier threat severity system based on enterprise-grade thre
 - Brief ultrasonic detection
 - Unknown cell tower (could be new legitimate tower)
 - Weak signal from potential surveillance device
+- Consumer smart home camera (Ring doorbell, Nest camera)
 
 **Recommended action:** Note the detection. No immediate action required but maintain awareness.
 
@@ -444,10 +445,8 @@ Flock-You uses a five-tier threat severity system based on enterprise-grade thre
 **What it means:** Notable but not threatening. Informational only.
 
 **Example threats:**
-- Known consumer smart home device (Ring doorbell, Nest camera)
-- Normal network handoff
 - Retail Bluetooth beacon
-- Traffic infrastructure (speed camera, toll reader)
+- Sub-GHz remote or sensor that belongs to the place
 
 **Recommended action:** No action required. Information logged for completeness.
 
@@ -505,7 +504,7 @@ Flock-You monitors seven distinct detection protocols:
 
 ### Understanding Notifications
 
-When Flock-You detects a surveillance device, you receive a notification containing:
+When Flock-You detects a surveillance device, you receive a notification with the device type, threat level and protocol (less when alerts are redacted). Together with the detection's detail screen you see:
 
 1. **Device Type**: What was detected (e.g., "Flock Safety ALPR", "Cell Site Simulator")
 2. **Threat Level**: Color-coded severity (Red=Critical, Orange=High, Yellow=Medium, etc.)
@@ -545,7 +544,7 @@ When Flock-You detects a surveillance device, you receive a notification contain
 - GPS spoofing detected while navigating
 
 **Safe to Ignore When:**
-- Single INFO-level detection of known consumer device
+- Single LOW or INFO detection of known consumer device
 - Expected infrastructure (traffic cameras at intersections)
 - Brief, non-repeating LOW-level detections
 - Detections near known locations (police station, courthouse)
@@ -571,7 +570,7 @@ Optional local LLM integration for enhanced analysis:
 
 - **Prompt Generation**: Prompt templates in `ai/` (`PromptTemplates.kt`, `CompactPromptTemplates.kt`) build structured prompts from the detection and the detector's enriched data
 - **Local Processing**: LLM runs on-device (no cloud)
-- **Confidence Enhancement**: AI analysis can boost or reduce threat confidence
+- **Confidence Enhancement**: The analysis states its own confidence; it never changes the stored level or score
 - **False Positive Scoring**: Analysis assigns a false-positive score (`fpScore`, 0.0-1.0) to a detection
 - **Human-Readable Explanations**: LLM provides natural language threat descriptions
 
@@ -668,7 +667,7 @@ Device types by category. The complete list is the `DeviceType` enum in `data/mo
 | `RF_ANOMALY` | RF Anomaly | Unusual share of hidden WiFi networks |
 | `SURVEILLANCE_INFRASTRUCTURE` | Surveillance Infrastructure | Cluster of surveillance-camera WiFi networks |
 
-`HIDDEN_TRANSMITTER` is in the enum but no detector assigns it.
+`SURVEILLANCE_AIRCRAFT` belongs to the aircraft receiver ([ADSB_RECEIVER.md](../ADSB_RECEIVER.md)). `HIDDEN_TRANSMITTER` is in the enum but no detector assigns it.
 
 ### Smart Home and IoT
 
@@ -857,7 +856,7 @@ A Flipper Zero or other hacking tool found by its signature is stored with the m
 
 ### What Data Stays on Device
 
-All the following data is stored locally and never transmitted:
+All the following data is stored locally and never transmitted by the app (exports are started by you):
 
 | Data Type | Storage | Encryption |
 |-----------|---------|------------|
@@ -939,7 +938,7 @@ If you are concerned about being tracked or surveilled, these organizations can 
 
 | Document | Description |
 |----------|-------------|
-| [THREAT_SCORING_FRAMEWORK.md](THREAT_SCORING_FRAMEWORK.md) | Enterprise threat scoring system |
+| [THREAT_SCORING_FRAMEWORK.md](THREAT_SCORING_FRAMEWORK.md) | Threat scoring system |
 | [../SATELLITE_MONITORING.md](../SATELLITE_MONITORING.md) | Satellite connectivity monitoring module |
 
 ### Source Code Reference
@@ -975,7 +974,7 @@ Paths are relative to `app/src/main/java/com/flockyou/`. Several handlers are sp
    - Device model and Android version
    - Steps to reproduce
    - Expected vs. actual behavior
-   - Relevant logs (Settings > Advanced > Error Log)
+   - Relevant logs ("Recent errors" in Settings > Service health)
 3. **False Positives**: Open an issue with:
    - Detection details (device type, method, signal strength)
    - Why you believe it's a false positive

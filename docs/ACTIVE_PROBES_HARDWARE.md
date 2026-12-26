@@ -14,7 +14,7 @@ These notes cover existing routes exposed by PR1 capability reporting. They do n
 
 ### Tire Kicker (`0x0E`, LF)
 
-Uses the Flipper's 125 kHz RFID read timer and coil as a carrier, 100–5000 ms. It is a near-field LF test, not evidence of compatibility with every TPMS sensor. Sensor-specific wake profiles and bounded receive correlation are later work. Cancellation stops the timer and resets pins.
+Uses the Flipper's 125 kHz RFID read timer and coil as a carrier, 100–5000 ms. It is a near-field LF test, not evidence of compatibility with every TPMS sensor. Bounded receive windows came with [PR2](ACTIVE_PROBES_PR2.md); sensor-specific wake profiles are later work. Cancellation stops the timer and resets pins.
 
 ### Opticom Verifier (`0x0F`, IR)
 

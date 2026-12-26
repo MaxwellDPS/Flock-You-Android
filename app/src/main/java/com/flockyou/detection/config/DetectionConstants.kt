@@ -475,7 +475,7 @@ object DetectionConstants {
         /** Analysed frames a scan needs before it is judged at all. */
         const val JAMMER_MIN_FRAMES = 20
 
-        /** Consecutive scans with the signature before it is reported. */
+        /** Scans with the signature, within one episode, before it is reported. */
         const val JAMMER_MIN_SCANS = 2
 
         /** Rise of the audible band's level over its level before the signature appeared that counts as corroboration (dB). */

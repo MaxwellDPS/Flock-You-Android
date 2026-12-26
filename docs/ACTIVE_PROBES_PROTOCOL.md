@@ -16,7 +16,7 @@ offset  size  field
 4       n     payload
 ```
 
-- `FLOCK_MAX_PAYLOAD_SIZE` and Kotlin `MAX_PAYLOAD_SIZE` remain **500**; a whole frame is at most **504** bytes. Correct the Python test mirror’s stale 2048 constant to 500; do not enlarge the C buffers.
+- `FLOCK_MAX_PAYLOAD_SIZE` and Kotlin `MAX_PAYLOAD_SIZE` remain **500**; a whole frame is at most **504** bytes. The Python test mirror uses the same 500; do not enlarge the C buffers.
 - New request types: `0x23 PROBE_REQUEST`, `0x24 PROBE_CHUNK`, `0x25 PROBE_CANCEL`.
 - New response types: `0x43 PROBE_RESULT`, `0x44 PROBE_OBSERVATION`.
 - Keep `0x0E..0x18`, `0x42 ProbeDone`, and `0xFF Error` indefinitely. Add all five new IDs to C `is_valid_message_type()` and Kotlin `isKnownMessageType()` resynchronization lists.

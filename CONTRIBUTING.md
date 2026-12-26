@@ -8,7 +8,7 @@ Thank you for your interest in contributing! This document covers how to set up 
 
 - Android Studio Narwhal 3 Feature Drop (2025.1.3) or newer (AGP 8.13.2, Gradle 8.14.9 via the wrapper)
 - JDK 21 (the `:litertlm-bridge` module reads Java 21 class files)
-- Android SDK 34
+- Android SDK 34, NDK 27.2.12479018 and CMake 3.22.1 (for the RTL-SDR driver in `app/src/main/cpp/`)
 - Git
 
 ### Getting Started
@@ -41,12 +41,12 @@ The project uses GitHub Actions for continuous integration and deployment.
 | `android-ci.yml` | Push, PR, Manual | Build and unit tests for each flavor (oem, sideload, system), lint, a build of the Flipper app through Gradle (`bundle-fap`), and optionally a release with all three APKs |
 | `release-on-tag.yml` | Tag push (`v*.*.*`) | Automatic release of the sideload APK when a version tag is pushed |
 | `design-tokens.yml` | Push, PR (design-system and theme files) | `python3 scripts/design_tokens.py --check`: generated token files match `design-system/tokens/tokens.json` |
-| `esp32-sniffer-tests.yml` | Push, PR (`esp32_sniffer/**`) | Host tests of the ESP32 sniffer firmware's protocol code (`make -C esp32_sniffer/test test`) |
+| `esp32-sniffer-tests.yml` | Push, PR (`esp32_sniffer/**`, `scripts/build-esp-firmware-bundle.sh`) | Host tests of the ESP32 sniffer firmware's protocol code (`make -C esp32_sniffer/test test`) and a build of the firmware bundle for every supported chip |
 | `flipper-fap-ci.yml` | Push, PR (`flipper_app/**`), Manual | Builds the Flipper Zero FAP |
 
-On push and pull request, `android-ci.yml` runs only when files under `app/`, the Gradle files or the workflow itself change.
+On push and pull request, `android-ci.yml` runs only when files under `app/` or `flipper_app/`, the Gradle files, the bundle scripts it uses or the workflow itself change.
 
-The release build steps of both workflows install `ufbt`, build the Flipper app from `flipper_app/flock_bridge/` and fail unless the APK contains that build (`scripts/ci-check-bundled-fap.sh`). No built `.fap` is committed: a local build on a machine without `ufbt` produces an APK without the Flipper app.
+The release build steps of both workflows install `ufbt`, build the Flipper app from `flipper_app/flock_bridge/` and fail unless the APK contains that build (`scripts/ci-check-bundled-fap.sh`). No built `.fap` is committed: a local build on a machine without `ufbt` produces an APK without the Flipper app. The same steps build the ESP32 sniffer firmware (`scripts/build-esp-firmware-bundle.sh`) and check that the APK carries it (`scripts/ci-check-bundled-esp-firmware.sh`); it is not committed either, so a local build has no board firmware unless you run that script first.
 
 ### Manual Release
 
@@ -207,6 +207,7 @@ The "Test mode" screen (route `test_mode`) writes mock detections for a set of s
 
 ```
 app/src/main/java/com/flockyou/
+├── adsb/               # ADS-B aircraft receiver
 ├── ai/                 # On-device LLM analysis, prompts, rule-based descriptions
 ├── auto/               # Android Auto screens
 ├── baseline/           # Place baselines
@@ -221,8 +222,9 @@ app/src/main/java/com/flockyou/
 ├── integrity/          # Device integrity checks (monitoring-app audit, mic/camera, USB)
 ├── locate/             # Tracker locate
 ├── monitoring/         # Satellite and GNSS monitors
+├── network/            # Tor-aware HTTP client, Orbot
 ├── privilege/          # Sideload / system / OEM capability detection
-├── scanner/            # Scanners: standard, system, Flipper, ESP32 (esp/), monitor mode (monitor/)
+├── scanner/            # Scan parameters per privilege mode, Flipper, ESP32 (esp/), monitor mode (monitor/), probes
 ├── security/           # App lock, nuke
 ├── service/            # Background scanning service
 ├── shannon/            # Shannon modem diagnostics (OEM)
@@ -240,6 +242,8 @@ app/src/main/java/com/flockyou/
 │   │   ├── onboarding/   # Permission onboarding
 │   │   └── settings/     # Settings hub, search, Protection, Developer, Background scanning, ...
 │   └── theme/          # FlockTheme tokens (generated DesignTokens.kt), Material 3 theme, type, fonts
+├── update/             # App updates (sideload, OEM)
+├── util/               # Small helpers
 └── worker/             # WorkManager jobs
 ```
 

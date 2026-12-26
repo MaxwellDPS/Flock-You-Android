@@ -47,7 +47,7 @@ class SdmFrameParser {
         // Common data commands (sdm_common_data)
         const val COMMON_SIGNALING_INFO = 0x03
         const val COMMON_MULTI_SIGNALING_INFO = 0x06
-        /** 5G RRC; SCAT `COMMON_NR_RRC_SIGNALING_INFO`. Layout undocumented: sampled, not decoded ([RecordSampler]). */
+        /** 5G RRC; SCAT `COMMON_NR_RRC_SIGNALING_INFO`. Layout undocumented: sampled ([RecordSampler]); [NrRrcParser] reads the security mode command. */
         const val COMMON_NR_RRC_SIGNALING_INFO = 0x08
         const val COMMON_NR_NAS_SIGNALING_INFO = 0x09
 

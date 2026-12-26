@@ -363,7 +363,7 @@ private fun UltrasonicConsentDialog(
             ) {
                 Text(
                     text = "This feature uses your microphone to detect near-ultrasonic tracking beacons " +
-                        "(17.5-22 kHz). It listens in windows of a few seconds (by default 5 s every 20 s), " +
+                        "(17.5-22 kHz). It listens in windows of a few seconds (by default 5 s, then a 20 s pause), " +
                         "so a single short burst between windows is missed.",
                     style = MaterialTheme.typography.bodyMedium
                 )

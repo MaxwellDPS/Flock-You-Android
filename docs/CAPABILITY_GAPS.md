@@ -162,7 +162,7 @@ Connects over USB or Bluetooth. [Flock Bridge](../flipper_app/flock_bridge/READM
 
 | Gives you | Notes |
 |---|---|
-| Sub-GHz scanning, 300 to 925 MHz | Decodes 19+ protocols (key fobs, TPMS, weather sensors); replay and jamming detection |
+| Sub-GHz scanning, 300 to 925 MHz | Decodes the Flipper firmware's own protocols (key fobs, remotes) and, with a listener profile, TPMS, weather and alarm sensors, meters and pagers; replay and jamming detection |
 | Infrared receive | Remote protocols, brute force and replay detection |
 | NFC | Card and tag type detection |
 | Active probes | Transmit. Off until armed on the Flipper for 5 minutes |

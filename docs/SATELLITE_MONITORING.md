@@ -97,7 +97,7 @@ The anomalies `SatelliteMonitor` raises, the level each is raised at, and the pa
 | `NRARFCN_NTN_BAND_INVALID` | MEDIUM | `NTN_BAND_MISMATCH` |
 | `FORCED_TO_SATELLITE` | LOW to CRITICAL | `FORCED_TO_SATELLITE` |
 
-**Expected service:** Detection settings > Satellite has a "my carrier or phone has satellite service" choice (`satelliteServiceExpected`; until the user chooses, it follows the phone's `android.hardware.telephony.satellite` feature). A link counts as the user's expected service only when that choice is on, the phone is not on 2G, and the link is platform-confirmed or on the SIM's own carrier (`SatelliteExpectation.kt`). See `docs/detections/SATELLITE_NTN_DETECTION.md` section 4.
+**Expected service:** Detection settings > Satellite has a "my carrier or phone has satellite service" choice (`satelliteServiceExpected`; until the user chooses, it follows the phone's `android.hardware.telephony.satellite` feature). A link counts as the user's expected service only when that choice is on, the phone is not on 2G or an unknown radio type, and the network itself is confirmed or is the SIM's own carrier (`SatelliteExpectation.kt`). See `docs/detections/SATELLITE_NTN_DETECTION.md` section 4.
 
 ### Unexpected Satellite Connection
 **Severity:** MEDIUM (LOW when the link is the user's expected service)
@@ -106,16 +106,16 @@ Detects when device switches to satellite shortly after a usable terrestrial sig
 
 **Indicators:**
 - Last terrestrial signal of that subscription better than -100 dBm
-- That sample is younger than 5 seconds plus one evaluation interval at the switch
+- That sample is younger than 5 seconds plus one evaluation interval at the switch, or a good signal was lost abruptly within the 3 minutes before it
 
-Both numbers are threshold sliders (`SatelliteThresholds`).
+The -100 dBm and 5 second values are threshold sliders (`SatelliteThresholds`).
 
 **Potential Threat:** Jamming or blocking of terrestrial service forcing satellite fallback.
 
 ### Unknown Satellite Network
 **Severity:** HIGH (MEDIUM when the name is on the SIM's own carrier; not raised then if the link is the user's expected service)
 
-Connection to unrecognized satellite network. Raised only for a connection known solely by its operator name; a session the platform confirms (registration flag, modem link, satellite transport or satellite radio switched on) is not flagged. On 2G the HIGH form is always used, because network names are not authenticated there.
+Connection to unrecognized satellite network. Raised only for a named network that its own non-terrestrial registration flag does not confirm; device-level signals (modem link, satellite transport, satellite radio switched on) do not suppress it. On 2G or an unknown radio type the HIGH form is always used, because network names are not authenticated there.
 
 **Known Networks:** T-Mobile SpaceX, T-Sat+Starlink, T-Satellite, Starlink, Skylo, Globalstar, AST SpaceMobile, Lynk, Iridium, Inmarsat. Names are matched as whole tokens (`SatelliteNameMatcher.kt`), so operators such as "INDOSAT" or "COMCAST" do not match `SAT` / `AST`.
 
@@ -131,20 +131,20 @@ Abnormally frequent satellite connections: 3 or more satellite connection events
 ### Satellite in Covered Area / Forced to Satellite
 **Severity:** MEDIUM (`SATELLITE_IN_COVERED_AREA`); LOW to CRITICAL (`FORCED_TO_SATELLITE`)
 
-`SATELLITE_IN_COVERED_AREA`: on satellite out of steady, strong terrestrial coverage. Every sample of the 2 minutes before the switch is at least 10 dB above the usable level (-90 dBm by default), there are at least 4 of them, and the newest is inside the unexpected-connection window.
+`SATELLITE_IN_COVERED_AREA`: on satellite out of steady, strong terrestrial coverage. Every sample of the 2 minutes before the switch is at least 10 dB above the usable level (-90 dBm by default), there are at least 4 of them, and the newest is inside the unexpected-connection window or was followed by an abrupt loss.
 
 `FORCED_TO_SATELLITE` (`ForcedSatelliteCorrelation.kt`, inputs from `service/SatelliteForcedEvidence.kt`): compares the attach with what the other detectors stored. Four signs: (a) an interference-type cellular finding (downgrade, neighbour collapse, suspicious network ID, reject / barring, or any cellular finding at HIGH+; not user-marked false positive) first seen within 5 minutes before the attach while the SIM was still terrestrial; (b) a GNSS or RF jamming detection from 5 minutes before to 2 minutes after the attach; (c) the monitor's own record of a good terrestrial signal lost abruptly (not a gradual fade); (d) trusted terrestrial cells within 500 m seen within 5 minutes before the attach (satellite-named cells and cells seen at or after the attach do not count). One sign is LOW (MEDIUM if it is jamming; an abrupt loss alone stays LOW), two HIGH, three or four CRITICAL. The check repeats until the 2-minute grace period plus one interval has passed and reports again only when the number of signs grows. No evidence is read while the pattern is off.
 
 ### Frequency Mismatch
 **Severity:** MEDIUM (`NRARFCN_NTN_BAND_INVALID`)
 
-A link that is satellite by name only (not platform-confirmed, not a direct-to-cell provider such as Starlink, AST SpaceMobile or Lynk) whose registered NR cell is on a terrestrial frequency. The check compares the cell's NR-ARFCN with the NTN downlink ranges 303600-311800 (n253/n255), 434000-440000 (n256) and 496700-500000 (n254), once per NR-ARFCN per connection. When an unknown satellite network (not on the SIM's own carrier) also has its cell outside these ranges, the detection is stored as `STINGRAY_IMSI` and raised one level.
+A link that is satellite by name only (not confirmed by its own registration flag, not a direct-to-cell provider such as Starlink, AST SpaceMobile or Lynk) whose registered NR cell is on a terrestrial frequency. The check compares the cell's NR-ARFCN with the NTN downlink ranges 303600-311800 (n253/n255), 434000-440000 (n256) and 496700-500000 (n254), once per NR-ARFCN per connection. When an unknown satellite network (not on the SIM's own carrier) also has its cell outside these ranges, the detection is stored as `STINGRAY_IMSI` and raised one level.
 
 ## Android API Integration
 
 ### SatelliteManager API
 
-The app reaches `SatelliteManager` by reflection (`SatelliteMonitorManager.kt`, `SatelliteManagerBridge.kt`); the snippet below is illustrative. The modem-state, NTN signal and provision-state listeners need `SATELLITE_COMMUNICATION`, which only OEM/platform builds are granted; the public enabled-state listener (`registerStateChangeListener`, Android 16+) needs no special permission.
+The app reaches `SatelliteManager` by reflection (`SatelliteMonitorManager.kt`, `SatelliteManagerBridge.kt`); the snippet at the end of the next section is illustrative. The modem-state, NTN signal and provision-state listeners need `SATELLITE_COMMUNICATION`, which only system and OEM builds are granted; the public enabled-state listener (`registerStateChangeListener`, Android 16+) needs no special permission.
 
 ### Satellite Network Transport (Android 15+)
 

@@ -5,7 +5,8 @@ The baseline is current `main`: the active-probe envelope from PR #154 plus the 
 listeners. PR1 adds the completed authorization/hash/consent/geofence UI and policy behavior. PR2 adds
 run persistence, history/export/privacy lifecycle, typed Tire Kicker inputs, and correlated TPMS evidence.
 This file covers both the transmitting probes and the 18 passive (listen-only) probes; statements about
-an earlier inventory are labelled as baseline history rather than current behavior.
+an earlier inventory are labelled as baseline history rather than current behavior. PR2 has since been
+merged; "this branch" below is that branch.
 
 App paths are relative to `app/src/main/java/com/flockyou/`, firmware paths to `flipper_app/flock_bridge/`.
 
@@ -84,12 +85,12 @@ confirmation". Only one Sub-GHz profile runs at a time. The three phone-backed p
 list detections the phone's scanner already made and show "Scanner off" when that scanner is off.
 
 State: **decode** = frames are decoded in principle; **activity** = signal energy only, nothing is decoded;
-**experimental** = the decoder or radio preset was built from a public reference and has never met a real
-signal.
+**experimental** = the decoder or radio preset was built from a public reference and has never
+received a real signal on a Flipper.
 
 | Probe | Backend | What it does | State | Verified by |
 | --- | --- | --- | --- | --- |
-| TPMS Listener | Sub-GHz, 315 / 433.92 MHz | Ford and Toyota (PMV-C210) sensors only; marks readings above 40 PSI | Decode, experimental. The 2-FSK preset is computed, never used on air; whether the CC1101 passes 52 µs chips is unknown | Host vectors (frames built from the rtl_433 layouts, not recordings), analyzer unit tests |
+| TPMS Listener | Sub-GHz, 315 / 433.92 MHz | Ford and Toyota (PMV-C210) sensors only; marks readings above 40 PSI | Decode, experimental. The 2-FSK preset is computed, never used on air; whether the CC1101 passes 52 µs chips is unknown | Host vectors (pulse timings from rtl_433 recordings, plus constructed frames), analyzer unit tests |
 | Thermal Map | Sub-GHz, 433.92 MHz | Acurite 592TXR, Acurite 606TX, LaCrosse TX141TH-Bv2 | Decode, experimental | Host vectors, unit tests |
 | Pager Snoops | Sub-GHz, 439.9875 MHz unless set | POCSAG 512 / 1200 / 2400. 929–932 MHz and VHF are out of range | Decode, experimental | Host vectors, unit tests |
 | Power Grid Map | Sub-GHz, 912.6 MHz | ERT SCM on one channel; meters hop, so most frames are missed. No IDM | Decode, experimental | Host vectors, unit tests |
@@ -227,7 +228,7 @@ From the passive probes:
 | `app/src/test/.../service/ActiveConfirmEngineTest.kt`, `.../ui/screens/ActiveConfirmUiStateTest.kt` | Presence-check engine and UI state |
 | `app/src/androidTest/.../data/repository/ProbeRun{Dao,Migration}Test.kt`, `.../ui/screens/ActiveProbeRunNavigationTest.kt` | Real Room migration/DAO and run navigation; compiled, not executed in the PR2 gate |
 | `app/src/androidTest/.../FlipperSettingsScreenTest.kt` | Active Probes card and navigation |
-| `tests/e2e/`, `flipper_app/flock_bridge/tests/e2e/test_fap_communication.py` | Hardware tests, including LF and WiFi; no PR2 hardware run recorded |
+| `flipper_app/flock_bridge/tests/e2e/test_fap_communication.py` | Hardware tests, including LF, IR, WiFi and Sub-GHz replay; no PR2 hardware run recorded |
 
 ## What is missing after PR1 and PR2
 
@@ -317,7 +318,7 @@ mean those probes are still catalog-only.
   `probeConsentConfigured = false` plus an empty list preserves global-note authorization; configured plus
   empty authorizes no probes, and a configured list enforces membership in `isProbeAllowed()` and
   `ActiveConfirmGate` (`NO_PROBE_CONSENT`).
-- `ProbeCatalog.PASSIVE_PROBES`, `PHYSICAL_PROBES`, `PROBES_REQUIRING_CONSENT` and `BY_HARDWARE` are unused.
+- `ProbeCatalog.PASSIVE_PROBES` and `BY_HARDWARE` are unused; `PROBES_REQUIRING_CONSENT` is read only by a test.
 - PR1 adds an authorized-area editor with private-map and coordinate-only fallback. It creates one
   normalized bounding box, supports antimeridian crossing and fails closed on partial/invalid/freshness
   checks. Re-authorization preserves the current box; `setAuthorizationGeofence()` edits or clears it.
@@ -327,7 +328,8 @@ mean those probes are still catalog-only.
 - PR1 adds authorization tests for hash, consent, category/master, geofence, and clock behavior; the old
   claim that these paths had no coverage is baseline history. Real hardware remains a separate gate.
 - Runtime and Tire schedule host tests do not exercise every probe handler or radio. The e2e suite needs
-  hardware and covers only LF and WiFi; no PR2 bench/on-target run is recorded.
+  hardware and covers only LF, IR strobe, WiFi and Sub-GHz replay (the last two only check that nothing
+  crashes); no PR2 bench/on-target run is recorded.
 - Android Room migration/DAO and run-navigation tests are real instrumented test sources and compiled in
   the PR2 gate, but were not executed on the attached OEM-only shared Pixel.
 - No test asserts that every `ACTIVE` catalog entry has a `probeMessageType` or a deliberate "needs
@@ -348,7 +350,7 @@ reads at centimetre range.
 
 | Probe | Missing |
 | --- | --- |
-| Tire Kicker | 1. `lf/probe.c` emits an unmodulated 125 kHz carrier (`furi_hal_rfid_tim_read_start`), not a sensor-specific LF wake pattern; physical wake compatibility is unverified. 2. PR2 schema 2 now bounds pre/output/post windows and emits operation-tagged output/window/decoder evidence; legacy/schema-1 fallback has weaker app-side `0x41` timing evidence. The installed stock registry may still have no compatible TPMS decoder, and correlation is not causality. 3. The Flipper's LF coil reaches only a few centimetres. |
+| Tire Kicker | 1. `lf/probe.c` emits an unmodulated 125 kHz carrier (`furi_hal_rfid_tim_read_start`), not a sensor-specific LF wake pattern; physical wake compatibility is unverified. 2. PR2 schema 2 now bounds pre/output/post windows and emits operation-tagged output/window/decoder evidence; legacy/schema-1 fallback has weaker app-side `0x41` timing evidence. The app adds its own Ford and Toyota TPMS decoders to the registry, but the listen windows use the stock 2-FSK presets, not the TPMS preset those decoders were written for, so a sensor may go unheard; correlation is not causality. 3. The Flipper's LF coil reaches only a few centimetres. |
 | Opticom Verifier | 1. `ir/strobe.c` sends 38 kHz-modulated IR LED bursts at 14 Hz. Opticom detectors look for high-intensity optical strobes, so this mechanism probably cannot trigger one (unverified). 2. The 10 Hz low-priority mode is never sent (`emergencyPriority = true` is hard-coded). 3. There is no coded-ID emitter mode. |
 | Ghost Car | 1. Frequency, duration and pulse count retain their defaults (40 kHz, 500 ms, `pulseCount = 0` = whole duration, not three pulses). 2. The output is a 3.3 V logic square wave on PC3: an external driver and coil are required. 3. Current main implements the Inductive Loop frequency listener, but its measurement is not automatically fed into Ghost Car. |
 | Honey-Potter | 1. The SSID is fixed at `NETMOTION`; the catalog's other fleet SSID `UNIT_WIFI` and user SSIDs cannot be chosen. 2. The ESP32 monitor only captures probe requests and deauth/disassoc frames (subtypes 0x04, 0x0A, 0x0C), **not probe responses (0x05)**. The decloaked reply that this probe exists to get is never captured or reported. |
@@ -399,7 +401,7 @@ real on-air/bench verification in this branch.
 | Catalog | `scanner/probes/ProbeConfig.kt` | 32 entries |
 | Authorization | `scanner/probes/ActiveProbeAuthorization.kt`, `ActiveProbeSettings.kt`, `ActiveConfirmGate.kt` | One decision for both gates |
 | PR2 execution/run model | `scanner/probes/execution/ProbeRun*.kt`, `ProbeRunCoordinator.kt`, `FlipperProbeExecutor.kt`, `FlipperProbeWriteActor.kt` | Typed inputs, lifecycle, evidence, bounded writes and correlation |
-| PR2 persistence | `data/repository/ProbeRun*.kt`, `ProbeObservationDao.kt`, `SessionProbeRunStore.kt` | SQLCipher Room schema 14 plus process-local session runs |
+| PR2 persistence | `data/repository/ProbeRun*.kt`, `ProbeObservationDao.kt`, `SessionProbeRunStore.kt` | SQLCipher Room tables added in schema 14, plus process-local session runs |
 | PR2 export | `export/evidence/ProbeRunEvidence*.kt`, `export/ProbeRunExportRedaction.kt` | Authenticated `.fyeb` export and redaction |
 | Passive framework | `scanner/probes/passive/PassiveProbeEngine.kt`, `PassiveProbeModels.kt`, `PassiveProbeRegistry.kt`, `PassiveProbeLink.kt` | Start/stop, states, hits |
 | Passive specs | `scanner/probes/passive/SubGhzPassiveProbes.kt`, `OtherPassiveProbes.kt` | Backend and limitation text per probe |

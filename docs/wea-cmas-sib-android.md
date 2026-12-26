@@ -1,6 +1,6 @@
 # WEA, CMAS, SIB & Cell Broadcast in Android: Deep Dive
 
-> **Status (2026-12-11):** The spoofed-alert detection this note recommends (sections 6 and 8) now exists in the app: `service/telephony/EmergencyAlertMonitor.kt` reads cell-broadcast history (`READ_CELL_BROADCASTS`, signature|privileged, so system/OEM builds only) and raises `CellularMonitor.AnomalyType.SUSPICIOUS_EMERGENCY_ALERT` / `DetectionMethod.CELL_FAKE_EMERGENCY_ALERT`. No separate `WEA_SPOOFER` device type was added.
+> **Status (2026-12-11):** The spoofed-alert detection this note recommends (sections 6 and 8) now exists in the app: `service/telephony/EmergencyAlertMonitor.kt` reads cell-broadcast history (`READ_CELL_BROADCASTS`, a hard-restricted `dangerous` permission that is pre-granted on system/OEM images) and raises `CellularMonitor.AnomalyType.SUSPICIOUS_EMERGENCY_ALERT` / `DetectionMethod.CELL_FAKE_EMERGENCY_ALERT`. No separate `WEA_SPOOFER` device type was added.
 
 ## Table of Contents
 
@@ -328,7 +328,7 @@ Based on 3GPP TS 23.041 and AOSP `SmsCbConstants.java`:
 
 | Channel (Dec) | Channel (Hex) | AOSP Constant | Purpose |
 |---------------|---------------|---------------|---------|
-| 4440 | 0x1130 | `MESSAGE_ID_CMAS_GEO_FENCING_TRIGGER` | WEA 3.0 geo-fencing trigger message |
+| 4400 | 0x1130 | `MESSAGE_ID_CMAS_GEO_FENCING_TRIGGER` | WEA 3.0 geo-fencing trigger message |
 
 #### ETWS Serial Number Flags
 
@@ -341,7 +341,7 @@ Based on 3GPP TS 23.041 and AOSP `SmsCbConstants.java`:
 
 | System | Country/Region | Channels Used | Notes |
 |--------|---------------|---------------|-------|
-| **WEA/CMAS** | United States | 4370-4399, 4440 | FCC-mandated, Presidential alerts non-blockable |
+| **WEA/CMAS** | United States | 4370-4400 | FCC-mandated, Presidential alerts non-blockable |
 | **EU-Alert** | European Union | 4370+ (uses same CMAS channels) | ETSI TS 102 900 standard, national implementations vary |
 | **NL-Alert** | Netherlands | 4370 (and legacy channels 919, 500-599, 900-999) | Operational since 2012, basis for EU-Alert |
 | **DE-Alert** | Germany | 4370+ | Implemented after 2021 Ahrtal flood failures |
@@ -356,8 +356,8 @@ Per 3GPP TS 23.041, the complete PWS range is:
 - **4352-6399** (0x1100-0x18FF): Reserved for Public Warning System use
 - **4352-4359**: ETWS identifiers
 - **4360-4369**: Reserved for future PWS use
-- **4370-4399**: CMAS identifiers
-- **4400-6399**: Reserved for future PWS use
+- **4370-4400**: CMAS identifiers (4400 = geo-fencing trigger)
+- **4401-6399**: Reserved for future PWS use
 
 ---
 
@@ -463,7 +463,7 @@ The deduplication mechanism (serial number + PLMN + LAC + CID) provides some pro
 | Permission / API | Protection Level | Availability | Description |
 |-----------------|-----------------|--------------|-------------|
 | `android.permission.RECEIVE_EMERGENCY_BROADCAST` | `signature\|privileged` | **System apps only** | Receive real-time emergency broadcast intents |
-| `android.permission.READ_CELL_BROADCASTS` | `dangerous` | Third-party (pre-Android 14) | Read previously received cell broadcasts from ContentProvider |
+| `android.permission.READ_CELL_BROADCASTS` | `dangerous` | Hard-restricted: needs an allowlisted grant | Read previously received cell broadcasts from ContentProvider |
 | `Telephony.CellBroadcasts` ContentProvider | System-only URI | **System apps only** (post Android 11) | Access cell broadcast message database |
 | `cellbroadcast-legacy` ContentProvider | Module-internal | **System/module only** | Legacy content provider within APEX module |
 | `SMS_CB_RECEIVED_ACTION` | (deprecated) | Varies by Android version | Intent action for received cell broadcasts |
@@ -489,7 +489,7 @@ The deduplication mechanism (serial number + PLMN + LAC + CID) provides some pro
 
 For the Flock-You app in **system** or **OEM** privilege modes:
 
-1. **Register for `RECEIVE_EMERGENCY_BROADCAST`**: Receive real-time cell broadcast intents as they arrive
+1. **Register for `RECEIVE_EMERGENCY_BROADCAST`**: Receive real-time cell broadcast intents as they arrive (the app does not: the platform does not deliver them to it even with the permission, see `EmergencyAlertMonitor.kt`, so it polls the history)
 2. **Query the CellBroadcasts ContentProvider**: Access full history including PLMN, LAC, CID data
 3. **Analyze alert metadata**: Compare PLMN/LAC/CID of alert sender against known cell tower database
 4. **Access baseband diagnostics**: Some chipsets expose modem diagnostic information to privileged apps
@@ -518,7 +518,7 @@ The CellularDetectionHandler in Flock-You (thresholds in `service/CellularMonito
 - **Encryption downgrade detection** (5G/4G to 2G)
 - **Rapid cell switching** (threshold: 5/min stationary, 12/min moving)
 - **Signal spike detection** (>25 dBm change)
-- **Unknown cell tower detection** (trust database with 5-sighting threshold)
+- **Unknown cell tower detection** (trust database: 5 sightings and 24 hours since the first)
 - **LAC/TAC anomaly detection**
 
 These existing capabilities map directly to WEA spoofing preconditions. A fake emergency alert arriving within a temporal window of these cellular anomalies would be a strong indicator of a spoofed alert, potentially warranting a `CROSS_DOMAIN` correlation alert at CRITICAL severity.
@@ -591,7 +591,7 @@ A fake WEA/CMAS alert represents a significant surveillance and safety threat:
 
 ### Recommended Integration Points
 
-For the Flock-You app's detection pipeline, WEA spoofing detection could integrate with the existing `CellularDetectionHandler`:
+For the Flock-You app's detection pipeline, WEA spoofing detection could integrate with the existing `CellularDetectionHandler` (as built, the check rates an alert by a score of plausibility factors, at most HIGH, and there is no new device type):
 
 1. **New DeviceType**: `WEA_SPOOFER` or `FAKE_EMERGENCY_ALERT` with impact factor 2.0 (communication interception / public safety threat)
 2. **Cross-domain correlation**: Emergency alert reception within temporal window of cellular anomalies (unknown cell, signal spike, encryption downgrade) should trigger CRITICAL severity

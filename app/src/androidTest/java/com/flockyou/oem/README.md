@@ -6,27 +6,36 @@ This directory contains comprehensive end-to-end tests that validate the applica
 
 The OEM test suite covers six critical areas:
 
-1. **OemReadinessE2ETest** (31 tests) - Overall OEM partnership requirements
-2. **OemBrandingE2ETest** (21 tests) - Theme colors, logos, app name customization
-3. **OemConfigurationE2ETest** (29 tests) - Configuration flexibility and externalization
-4. **OemBuildVariantsE2ETest** (26 tests) - Build variant correctness (sideload/system/OEM)
-5. **OemResourceIsolationE2ETest** (30 tests) - Multi-tenant data isolation
-6. **OemFeatureTogglesE2ETest** (29 tests) - Feature toggles and API configuration
+1. **OemReadinessE2ETest** - Overall OEM partnership requirements
+2. **OemBrandingE2ETest** - Theme colors, logos, app name customization
+3. **OemConfigurationE2ETest** - Configuration flexibility and externalization
+4. **OemBuildVariantsE2ETest** - Build variant correctness (sideload/system/OEM)
+5. **OemResourceIsolationE2ETest** - Multi-tenant data isolation
+6. **OemFeatureTogglesE2ETest** - Feature toggles and API configuration
 
-Test counts are the `@Test` methods in each class. These classes test configuration, resources and storage; none of
-them renders a screen. UI and screen tests (and how they are hosted) are described in `app/src/androidTest/README.md`.
+These classes test configuration, resources and storage; none of
+them renders a screen. Several tests only document a requirement and cannot fail (for example
+`config_noHardcodedApiKeys`, `isolation_noDataInExternalFiles`). These no longer match the app and are expected to fail:
+
+- the tests that expect location storage to default to OFF in system / OEM builds (`config_privacyDefaultsVaryByBuild`,
+  `config_systemBuildHasBalancedDefaults`, `config_oemBuildHasPrivacyFocusedDefaults`,
+  `integration_oemBuildHasCorrectDefaults`): the default is ON in every build;
+- `apiConfig_noHardcodedEndpoints`: the `URL_*` BuildConfig fields have real default URLs;
+- `deployment_supportsDirectBoot`: the main receivers are not direct boot aware on purpose, and the OEM
+  `DirectBootReceiver` is disabled by default.
+
+UI and screen tests (and how they are hosted) are described in `app/src/androidTest/README.md`.
 
 ## Test Coverage Summary
 
 ### 1. Branding Customization (OemBrandingE2ETest)
 
-Validates that all visual branding elements can be customized without code changes:
+Validates that the resource-based branding elements exist and can be overridden:
 
 - App name variants per build (sideload, system, OEM)
 - Theme colors are configurable via resources
 - Launcher icons and notification icons are replaceable
-- All critical strings are externalized in resources
-- No hardcoded brand references outside resources
+- A list of critical strings (app name, notification channel, scan and threat labels) is in resources
 - Support for light and dark themes
 - Capability and privilege mode display strings
 - Threat level and device type branding
@@ -35,13 +44,13 @@ Validates that all visual branding elements can be customized without code chang
 - `branding_appNameMatchesBuildVariant()` - Verifies correct name per build
 - `branding_themeColorsAreAccessible()` - Validates theme customization
 - `branding_launcherIconExists()` - Ensures icon resources are present
-- `branding_allCriticalStringsAreInResources()` - No hardcoded UI text
+- `branding_allCriticalStringsAreInResources()` - The listed critical strings exist (most Compose screens still use literal text)
 
 ### 2. Configuration Flexibility (OemConfigurationE2ETest)
 
 Validates that critical application settings can be configured per OEM:
 
-- Privacy settings have OEM-aware defaults
+- Privacy settings have defined defaults
 - Data retention policies are flexible
 - Feature flags can be controlled per OEM
 - No hardcoded API keys or endpoints
@@ -50,10 +59,10 @@ Validates that critical application settings can be configured per OEM:
 - Database encryption is enforced
 
 **Key Tests:**
-- `config_privacyDefaultsVaryByBuild()` - Build-specific defaults
+- `config_privacyDefaultsVaryByBuild()` - Location storage default per build (stale, see above)
 - `config_retentionPeriodsAreFlexible()` - Configurable retention
-- `config_noHardcodedApiKeys()` - No embedded secrets
-- `config_oemBuildHasPrivacyFocusedDefaults()` - OEM privacy settings
+- `config_noHardcodedApiKeys()` - Documents that no secrets may be embedded
+- `config_oemBuildHasPrivacyFocusedDefaults()` - OEM privacy settings (stale, see above)
 
 ### 3. Build Variants (OemBuildVariantsE2ETest)
 
@@ -88,7 +97,7 @@ Validates proper resource isolation for multi-tenant security:
 **Key Tests:**
 - `isolation_databaseIsAppPrivate()` - Database isolation
 - `isolation_sharedPreferencesAreAppPrivate()` - Preferences isolation
-- `isolation_noDataInExternalFiles()` - No external storage use
+- `isolation_noDataInExternalFiles()` - Documents that external storage is not used
 - `isolation_contentProvidersAreNotExported()` - No data leakage
 - `isolation_multipleOemBuildsCanCoexist()` - Multi-tenant support
 
@@ -107,7 +116,7 @@ Validates that features can be enabled/disabled per OEM:
 - `featureToggle_ultrasonicDetectionIsConfigurable()` - Optional ultrasonic
 - `featureToggle_locationStorageIsConfigurable()` - Privacy controls
 - `featureToggle_nukeFeatureCanBeEnabled()` - Security features
-- `apiConfig_noHardcodedEndpoints()` - Configurable APIs
+- `apiConfig_noHardcodedEndpoints()` - Configurable APIs (stale, see above)
 - `featureToggle_privilegedPhoneAccessRequiresOem()` - Privilege gating
 
 ### 6. Overall OEM Readiness (OemReadinessE2ETest)
@@ -179,7 +188,7 @@ Use this checklist when validating a build for OEM deployment:
 - [ ] App name can be changed via `strings.xml`
 - [ ] App icon can be replaced in `mipmap-*` directories
 - [ ] Theme colors can be customized in `colors.xml`
-- [ ] All UI text is in string resources (no hardcoded text)
+- [ ] UI text that names the brand is replaced (most Compose screens use literal text, not string resources)
 - [ ] No references to original brand in code
 
 ### Configuration
@@ -243,7 +252,7 @@ Create `app/src/oem/res/values/colors.xml`:
 </resources>
 ```
 
-The file already exists (with commented-out placeholders). Override the color names defined in `app/src/main/res/values/colors.xml` (`md_theme_dark_*`, `threat_*`, `signal_*`, ...).
+The file already exists (its commented-out `brand_*` placeholders are not read by the app). Override the color names defined in `app/src/main/res/values/colors.xml` (`md_theme_dark_*`, `threat_*`, `signal_*`, ...).
 
 ### 3. Replace App Icon
 
@@ -255,20 +264,20 @@ The default icon is an adaptive icon defined in XML (`app/src/main/res/mipmap-an
 
 ### 4. Configure Privacy Defaults
 
-Edit `app/src/main/java/com/flockyou/data/PrivacySettings.kt` (there is no OEM-specific copy; the defaults branch on `BuildConfig.IS_OEM_BUILD`):
+Edit `app/src/main/java/com/flockyou/data/PrivacySettings.kt` (there is no OEM-specific copy, and the defaults are the same in every build):
 
 ```kotlin
 data class PrivacySettings(
     val ephemeralModeEnabled: Boolean = false,
     val retentionPeriod: RetentionPeriod = RetentionPeriod.THREE_DAYS,
-    val storeLocationWithDetections: Boolean = !BuildConfig.IS_OEM_BUILD, // OEM default: OFF
+    val storeLocationWithDetections: Boolean = true, // needed by the map, route sweep and following evidence
     // ... other settings
 )
 ```
 
 ### 5. Set Network URLs
 
-The app has no backend API endpoint or API key. The URLs it does use (GitHub repo, AI model downloads, map tiles, Tor/IP/DNS checks, OUI database) are `URL_*` Gradle properties read in `app/build.gradle.kts`. Override them in `gradle.properties` or on the command line:
+The app has no backend API endpoint or API key. The URLs it does use (GitHub repo, AI model downloads, map tiles, Tor check, OUI database, app update feed) are `URL_*` Gradle properties read in `app/build.gradle.kts`. Override them in `gradle.properties` or on the command line:
 
 ```bash
 ./gradlew assembleOemRelease -PURL_GITHUB_REPO="https://custom.repo.com"
@@ -288,7 +297,7 @@ Runtime defaults live in `PrivacySettings`:
 
 ```kotlin
 val ultrasonicDetectionEnabled: Boolean = false // Off until the user consents
-val storeLocationWithDetections: Boolean = !BuildConfig.IS_OEM_BUILD // Privacy-focused on OEM
+val storeLocationWithDetections: Boolean = true
 ```
 
 ## Test Execution Requirements
@@ -309,14 +318,15 @@ Tests require the following permissions to be granted:
 
 ### Test Environment
 
-- Tests run in isolation with clean app data
-- Each test class uses `@Before` to set up clean state
+- `OemConfigurationE2ETest`, `OemFeatureTogglesE2ETest` and `OemResourceIsolationE2ETest` clear the app data in `@Before`; the other classes only read configuration and resources
 - Tests do not require network connectivity
 - Tests do not require external services
 
 ## Continuous Integration
 
 ### GitHub Actions Example
+
+An example only: no workflow in this repository runs instrumented tests.
 
 ```yaml
 name: OEM Tests
@@ -338,10 +348,10 @@ jobs:
     steps:
       - uses: actions/checkout@v3
 
-      - name: Set up JDK 17
-        uses: actions/setup-java@v3
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
         with:
-          java-version: '17'
+          java-version: '21'
           distribution: 'temurin'
 
       - name: Grant execute permission for gradlew
@@ -357,7 +367,7 @@ jobs:
 
       - name: Upload test reports
         if: always()
-        uses: actions/upload-artifact@v3
+        uses: actions/upload-artifact@v4
         with:
           name: test-reports-${{ matrix.flavor }}-api${{ matrix.api-level }}
           path: app/build/reports/androidTests/

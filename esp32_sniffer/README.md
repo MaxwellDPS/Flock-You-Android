@@ -7,7 +7,8 @@ raw 802.11 frames, raw BLE advertisements and, depending on the chip and add-on 
 The wire format is defined in [`docs/ESP32_SNIFFER_PROTOCOL.md`](../docs/ESP32_SNIFFER_PROTOCOL.md).
 This firmware implements that document; where the two disagree, the document wins.
 
-**Status: compiles for all five targets, never run on a board.** See
+**Status: compiles for all five targets; on a real board only boot, USB and HELLO have been
+seen (ESP32-C5), never a capture.** See
 [What has not been tested](#what-has-not-been-tested).
 
 ## What it does and does not do
@@ -44,8 +45,8 @@ It does not:
   (`esp_wifi_80211_tx`, `esp_wifi_connect`, `esp_wifi_scan_start`, `esp_ieee802154_transmit`,
   `ble_gap_adv_start`, `ble_gap_connect`, ...; `FORBIDDEN_SYMBOLS` in the script) is a
   defined symbol. The linker removes functions that nothing refers to, so a symbol that is
-  present means something can call it. This check runs only in a PlatformIO build; CI runs
-  the host tests and the source check and does not build the firmware.
+  present means something can call it. This check runs only in a PlatformIO build; CI does one
+  for all five targets (job `firmware-bundle`), besides the host tests and the source check.
 - BLE scanning is passive: every scan parameter block in `main/cap_ble.c` sets
   `.passive = 1`, so the controller is not asked to send scan requests.
 - The BLE stack is built with the observer role only (`sdkconfig.defaults`), so the host has no
@@ -197,7 +198,7 @@ next to it; the Android side tests against the same bytes. Regenerate it with
 | `main/spi_mods.c`, `cap_cc1101.c`, `cap_nrf24.c` | The optional modules |
 | `main/board_pins.h` | Pins |
 | `sdkconfig.defaults*` | Build configuration, common and per chip |
-| `tools/` | Receive-only check |
+| `tools/` | Receive-only check, flash bundle builder (`make_flash_bundle.py`) |
 | `test/` | Host tests and golden vectors |
 
 ## Known limits
@@ -217,7 +218,8 @@ next to it; the Android side tests against the same bytes. Regenerate it with
   "FCS was bad" flag is never set, and the FCS bytes themselves are not forwarded.
 - **Control frames:** only RTS and CTS are forwarded.
 - **Extended BLE advertisements** longer than about 229 bytes arrive from the controller in
-  pieces; each piece is forwarded as its own BLE_ADV record.
+  pieces, which are joined into one BLE_ADV record. Beyond 255 bytes only the first part is
+  forwarded, marked as partial.
 - **Thinning memory is fixed:** 256 access points, 512 transmitter/receiver pairs and 512
   distinct BLE advertisements are remembered. Beyond that the oldest is forgotten and is
   simply forwarded again when next seen (more records, never fewer); its "held back" count

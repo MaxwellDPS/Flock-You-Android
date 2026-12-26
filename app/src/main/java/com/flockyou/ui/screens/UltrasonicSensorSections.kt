@@ -117,9 +117,9 @@ internal fun UltrasonicMicNotice() {
             Text(
                 // The analysed band starts at 17.5 kHz (DetectionConstants / ThresholdMapping
                 // defaults), and the microphone is opened in windows (scan timing settings,
-                // default 5 s every 20 s), so a single short burst can fall between them
+                // default 5 s, then a 20 s pause), so a single short burst can fall between them
                 text = "Listens for near-ultrasonic sound (17.5–22 kHz, inaudible to most adults) in windows " +
-                    "of a few seconds (by default 5 s every 20 s), so a single short burst between windows is " +
+                    "of a few seconds (by default 5 s, then a 20 s pause), so a single short burst between windows is " +
                     "missed. Audio is analysed on the phone and never recorded or stored.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

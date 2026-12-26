@@ -121,7 +121,7 @@ Benchmark results (JSON and traces) land in
 
 - `mergeIntoMain = true`: one profile in `app/src/main/generated/baselineProfiles/`, used by **all three flavors**
   (sideload, system, oem), although only sideload is measured.
-- `saveInProjectDir = true`: the file is written into the source tree. Review it and commit it.
+- `saveInSrc = true`: the file is written into the source tree. Review it and commit it.
 - `automaticGenerationDuringBuild = false`: `assemble` and CI never try to generate it, so they need no device.
   Until a profile has been generated and committed, builds ship without one.
 

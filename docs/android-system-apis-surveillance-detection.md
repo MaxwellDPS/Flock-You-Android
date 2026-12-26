@@ -1,5 +1,7 @@
 # Android System APIs for Surveillance Detection: Technical Reference
 
+> **Status (2026-12-25):** API reference and research, not a list of what the app uses. Of the section 13 list, the app now uses items 1, 3, 5, 6, 7, 12 and 14; the others have no code.
+
 ## 1. Telephony & Cellular APIs
 
 ### 1.1 TelephonyManager Core Methods
@@ -79,7 +81,7 @@
 | `getRsrq()` | int | 26 | Reference Signal Received Quality (-20..-3 dB) |
 | `getRssnr()` | int | 26 | RS SNR (-20..30 dB) |
 | `getCqi()` | int | 26 | Channel Quality Indicator (0..15) |
-| `getTimingAdvance()` | int | 17 | **Timing advance (0..1282). Each unit ~553m distance** |
+| `getTimingAdvance()` | int | 17 | **Timing advance (0..1282). Each unit ~78m distance** (554m is the GSM step); reported only with an active connection |
 | `getRssi()` | int | 29 | RSSI in dBm |
 
 **`getTimingAdvance()` for surveillance**: TA is proportional to distance to cell tower. An IMSI catcher deployed close to the target has TA=0-2 while pretending to be a distant macro cell. A cell suddenly appearing with TA=0 that was previously unknown is highly suspicious.
@@ -88,13 +90,13 @@
 
 | Method | Return | API | Description |
 |--------|--------|-----|-------------|
-| `getSsRsrp()` | int | 29 | SS RSRP (-140..-44 dBm) |
+| `getSsRsrp()` | int | 29 | SS RSRP (-156..-31 dBm) |
 | `getSsRsrq()` | int | 29 | SS RSRQ (-43..20 dB) |
 | `getSsSinr()` | int | 29 | SS SINR (-23..40 dB) |
 | `getCsiRsrp()` | int | 29 | CSI RSRP |
 | `getCsiRsrq()` | int | 29 | CSI RSRQ |
 | `getCsiSinr()` | int | 29 | CSI SINR |
-| `getTimingAdvanceMicros()` | int | 34 | **Timing advance in microseconds** |
+| `getTimingAdvanceMicros()` | int | 34 | **Timing advance**, reported as the raw T_A index (0..3846) despite the name |
 
 ### 1.6 ServiceState Key Fields
 
@@ -104,7 +106,7 @@
 | `getRoaming()` | 1 | Roaming indicator |
 | `getOperatorAlphaLong()` | 1 | Operator name |
 | `getOperatorNumeric()` | 1 | MCC+MNC numeric |
-| `isUsingCarrierAggregation()` | 28 | **CA active -- IMSI catchers cannot perform CA** |
+| `isUsingCarrierAggregation()` | Hidden (`@hide`) | **CA active -- IMSI catchers cannot perform CA** |
 | `getNetworkRegistrationInfoList()` | 30 | List of `NetworkRegistrationInfo` |
 | `getDuplexMode()` | 28 | `DUPLEX_MODE_FDD`, `DUPLEX_MODE_TDD`, `DUPLEX_MODE_UNKNOWN` |
 | `getChannelNumber()` | 28 | Channel number (EARFCN, UARFCN, or ARFCN) |
@@ -114,6 +116,8 @@
 **`isUsingCarrierAggregation()` is underutilized**: IMSI catchers and StingRay devices typically cannot perform carrier aggregation. If the device was previously on CA and drops to non-CA on the same apparent cell, this is suspicious.
 
 ### 1.7 NetworkRegistrationInfo (API 30)
+
+The `REGISTRATION_STATE_*` constants and `getRegistrationState()` are `@SystemApi`.
 
 | Constant | Value | Description |
 |----------|-------|-------------|
@@ -289,7 +293,7 @@ Repeated failures with codes 2, 3, or 6 while the device appears "connected" may
 **Key manufacturer IDs**:
 - `0x004C` -- Apple (AirTag, Find My)
 - `0x0075` -- Samsung (SmartTag)
-- `0x00C7` -- Tile (Life360 trackers)
+- `0x067C` -- Tile (Life360 trackers)
 - `0x00E0` -- Google (Fast Pair)
 - `0x0059` -- Nordic Semiconductor (Flipper BLE)
 - `0x0006` -- Microsoft (Swift Pair)
@@ -308,7 +312,7 @@ Repeated failures with codes 2, 3, or 6 while the device appears "connected" may
 | `getAdvertiseFlags()` | int | Advertising flags |
 | `getBytes()` | byte[] | Raw packet bytes |
 
-**Apple (0x004C) manufacturer data**: Byte 0 = type (0x07 = AirTag/Find My, 0x12 = FindMy, 0x10 = Nearby).
+**Apple (0x004C) manufacturer data**: Byte 0 = type (0x07 = proximity pairing, 0x12 = Find My / AirTag, 0x10 = Nearby).
 
 ### 3.4 BLE ScanResult Fields
 
@@ -371,19 +375,19 @@ Per-satellite methods:
 |--------|--------|-----|-------------|
 | `getCn0DbHz()` | double | 24 | Carrier-to-noise (10-50 dB-Hz) |
 | `getBasebandCn0DbHz()` | double | 30 | Baseband C/N0 |
-| `getAutomaticGainControlLevelDb()` | double | 24 | **AGC level -- KEY for spoofing** |
+| `getAutomaticGainControlLevelDb()` | double | 26 | **AGC level -- KEY for spoofing** (deprecated in API 33 for `GnssMeasurementsEvent.getGnssAutomaticGainControls()`) |
 | `getConstellationType()` | int | 24 | GPS, GLONASS, Galileo, BeiDou, etc. |
 | `getSvid()` | int | 24 | Satellite vehicle ID |
-| `getCarrierFrequencyHz()` | double | 24 | Carrier frequency |
-| `getCodeType()` | String | 31 | Signal code type ("C1C", "L1C", "B1I") |
+| `getCarrierFrequencyHz()` | float | 24 | Carrier frequency |
+| `getCodeType()` | String | 29 | Signal code type, one letter ("C", "L", "I") |
 | `getMultipathIndicator()` | int | 24 | `MULTIPATH_INDICATOR_DETECTED`, `_NOT_DETECTED`, `_UNKNOWN` |
 | `getPseudorangeRateMetersPerSecond()` | double | 24 | Pseudorange rate |
 | `getAccumulatedDeltaRangeMeters()` | double | 24 | Carrier phase |
-| `getFullInterSignalBiasNanos()` | long | 30 | Inter-signal bias |
+| `getFullInterSignalBiasNanos()` | double | 30 | Inter-signal bias |
 
 ### GNSS Spoofing Detection Methods
 
-1. **AGC Analysis**: `getAutomaticGainControlLevelDb()` -- During spoofing, AGC is elevated because the receiver processes both real and spoofed signals. Sudden AGC increase across all satellites simultaneously = strong spoofing indicator.
+1. **AGC Analysis**: `getAutomaticGainControlLevelDb()` -- A strong interfering signal makes the receiver lower its gain, so the reported level becomes more negative. A sudden drop while the fix stays healthy = spoofing indicator; a drop with signal loss = jamming.
 
 2. **C/N0 Uniformity**: Calculate variance of `getCn0DbHz()` across visible satellites. Normal: 5-15 dB spread. Spoofed: variance < 2 dB (single transmitter generates all fake signals).
 
@@ -502,7 +506,7 @@ Cell tower handoffs should correlate with movement. If `CellInfo` changes rapidl
 | `NET_CAPABILITY_CAPTIVE_PORTAL` | Behind captive portal | Rogue AP detection |
 | `NET_CAPABILITY_NOT_ROAMING` | Not roaming | Roaming detection |
 
-**Transport types**: `TRANSPORT_WIFI` (0), `TRANSPORT_CELLULAR` (1), `TRANSPORT_BLUETOOTH` (2), `TRANSPORT_ETHERNET` (3), `TRANSPORT_VPN` (4), `TRANSPORT_WIFI_AWARE` (5), `TRANSPORT_USB` (8, API 31), **`TRANSPORT_SATELLITE` (9, API 34)**.
+**Transport types**: `TRANSPORT_CELLULAR` (0), `TRANSPORT_WIFI` (1), `TRANSPORT_BLUETOOTH` (2), `TRANSPORT_ETHERNET` (3), `TRANSPORT_VPN` (4), `TRANSPORT_WIFI_AWARE` (5), `TRANSPORT_USB` (8, API 31), `TRANSPORT_THREAD` (9, API 34), **`TRANSPORT_SATELLITE` (10, API 35)**.
 
 ### 7.2 LinkProperties
 
@@ -656,7 +660,7 @@ Identify suspicious app patterns: always background/never foreground, launches a
 |-----|----------|--------|-----|
 | `getAllCellInfo()` | Yes | Yes | Yes |
 | `getServiceState()` | Yes | Yes | Yes |
-| `isUsingCarrierAggregation()` | Yes | Yes | Yes |
+| `isUsingCarrierAggregation()` | No (hidden API) | Hidden API | Hidden API |
 | `getTimingAdvance()` | Yes | Yes | Yes |
 | `RegistrationFailedListener` | No | Yes | Yes |
 | `BarringInfoListener` | No | Yes | Yes |
@@ -674,11 +678,11 @@ Identify suspicious app patterns: always background/never foreground, launches a
 ## 13. Top Underutilized APIs
 
 1. **`TelephonyCallback.RegistrationFailedListener`** (API 31, system) -- Registration failure cause codes reveal IMSI catcher interaction
-2. **`ServiceState.isUsingCarrierAggregation()`** (API 28, public) -- IMSI catchers cannot perform CA
+2. **`ServiceState.isUsingCarrierAggregation()`** (hidden API) -- IMSI catchers cannot perform CA
 3. **`CellSignalStrengthLte.getTimingAdvance()`** (API 17, public) -- Distance estimation to cell tower
 4. **`CellSignalStrengthNr.getTimingAdvanceMicros()`** (API 34, public) -- 5G distance estimation
 5. **`ScanResult.informationElements`** (API 30, public) -- Raw 802.11 IE parsing for evil twin detection
-6. **`GnssMeasurement.getAutomaticGainControlLevelDb()`** (API 24, public) -- Key GNSS spoofing indicator
+6. **`GnssMeasurement.getAutomaticGainControlLevelDb()`** (API 26, public, deprecated in API 33) -- Key GNSS spoofing indicator
 7. **`GnssClock.getHardwareClockDiscontinuityCount()`** (API 24, public) -- Spoofing signal re-lock
 8. **`WifiP2pManager.discoverPeers()`** (API 14, public) -- Find P2P devices invisible in WiFi scans
 9. **`CompanionDeviceManager.startObservingDevicePresence()`** (API 31, public) -- Power-efficient tracker monitoring
@@ -686,8 +690,8 @@ Identify suspicious app patterns: always background/never foreground, launches a
 11. **`GnssNavigationMessage` TYPE_GAL_I** (API 24, public) -- Raw Galileo I/NAV for OSNMA
 12. **`LinkProperties.getDnsServers()`** (API 21, public) -- DNS hijacking detection
 13. **`AppOpsManager.startWatchingMode()`** (API 19, public) -- Real-time surveillance app monitoring
-14. **`NetworkCapabilities.TRANSPORT_SATELLITE`** (API 34, public) -- Detect forced satellite connection
-15. **`NetworkRegistrationInfo.getNrState()`** (API 30, public) -- 5G NSA/SA state transitions
+14. **`NetworkCapabilities.TRANSPORT_SATELLITE`** (API 35, public) -- Detect forced satellite connection
+15. **`NetworkRegistrationInfo.getNrState()`** (not in the public API reference) -- 5G NSA/SA state transitions
 
 ---
 

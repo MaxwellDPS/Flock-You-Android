@@ -544,7 +544,7 @@ Iridium is unique as the only satellite network providing true global coverage, 
 
 How a satellite connection is recognised (`SatelliteClassification` in `SatelliteAnomalyKeys.kt`, state machine `SatelliteDetermination` in `SatelliteDetermination.kt`):
 
-- Known Starlink / Skylo names always count. Generic tokens (`SAT`, `SATELLITE`, `NTN`, `D2D`) count unless the platform explicitly reports the registration as terrestrial. An explicit NTN registration flag counts even with an ordinary operator name. Names are matched token by token (`SatelliteNameMatcher`), not by substring, so "INDOSAT" or "COMCAST" do not match `SAT` / `AST`.
+- Known Starlink / Skylo names count whenever a serving network is reported (an operator name, a PLMN or the NTN flag). Generic tokens (`SAT`, `SATELLITE`, `NTN`, `D2D`) count unless the platform explicitly reports the registration as terrestrial. An explicit NTN registration flag counts even with an ordinary operator name. Names are matched token by token (`SatelliteNameMatcher`), not by substring, so "INDOSAT" or "COMCAST" do not match `SAT` / `AST`.
 - Platform signals are authoritative while live: a SatelliteManager modem link (system / OEM builds), the satellite radio switched on (public enabled-state listener, Android 16+, used only where no modem-state callback exists), and a network with `TRANSPORT_SATELLITE` (`SatelliteTransportWatcher`, Android 15+, `ACCESS_NETWORK_STATE` only; it sees a link only while a data network exists on it, so Satellite SOS datagram sessions are invisible to it).
 - The evidence set is `REGISTRATION_FLAG`, `MODEM_STATE`, `NETWORK_TRANSPORT`, `SESSION_ENABLED` and `NETWORK_NAME`. The connection is **platform-confirmed** when any evidence other than the name is present. Only the subscription's own NTN registration flag (or no name being relied on) confirms the *network* (`networkConfirmed`): device-level evidence says a satellite link exists somewhere on the phone, not that this named network is it, so it does not suppress `UNKNOWN_SATELLITE_NETWORK` or the band check.
 - NR-ARFCN is never used to decide that a connection is satellite, because every NTN band overlaps a terrestrial band.
@@ -556,8 +556,8 @@ The anomalies that `SatelliteMonitor` raises:
 | Anomaly (`SatelliteAnomalyType`) | Monitor severity | Trigger |
 |---|---|---|
 | `SATELLITE_SWITCHOVER` | INFO | Every new satellite connection. Informational only; `SatelliteDetectionHandler` does not store it. |
-| `UNEXPECTED_SATELLITE_CONNECTION` | MEDIUM (LOW on an expected service) | The subscription's last terrestrial sample better than -100 dBm is younger than 5,000 ms plus one evaluation interval. |
-| `SATELLITE_IN_COVERED_AREA` | MEDIUM | As above, and coverage was steadily strong: at least 4 samples in the 2 minutes before the switch, all at least 10 dB above the usable level (-90 dBm by default). |
+| `UNEXPECTED_SATELLITE_CONNECTION` | MEDIUM (LOW on an expected service) | The subscription's last terrestrial sample better than -100 dBm is younger than 5,000 ms plus one evaluation interval, or a good signal was lost abruptly within the 3 minutes before the attach. |
+| `SATELLITE_IN_COVERED_AREA` | MEDIUM | As above, and coverage was steadily strong: at least 4 samples in the 2 minutes up to the last usable one, all at least 10 dB above the usable level (-90 dBm by default). |
 | `UNKNOWN_SATELLITE_NETWORK` | HIGH, or MEDIUM on the SIM's own carrier | Provider cannot be identified, the network name is not blank, and the network is not confirmed by its own registration flag. |
 | `RAPID_SATELLITE_SWITCHING` | MEDIUM | 3 or more satellite connections (this one included) in the last 60 seconds. |
 | `NRARFCN_NTN_BAND_INVALID` | MEDIUM | A name-only link, not a direct-to-cell provider, whose registered NR cell's NR-ARFCN is outside the NTN ranges. |
@@ -579,7 +579,7 @@ The following flowchart shows the checks run when a new satellite connection is 
 %%{init: {'theme': 'base', 'themeVariables': { 'primaryColor': '#1a365d'}}}%%
 flowchart TD
     A[New Satellite Connection] --> S[SATELLITE_SWITCHOVER: INFO, not stored]
-    A --> B{Usable terrestrial sample within window?}
+    A --> B{Usable terrestrial sample within window, or abrupt loss?}
     B --> |Yes| C{Expected service?}
     C --> |Yes| C1[UNEXPECTED_SATELLITE_CONNECTION: LOW]
     C --> |No| C2[UNEXPECTED_SATELLITE_CONNECTION: MEDIUM]
@@ -587,7 +587,7 @@ flowchart TD
     D --> |Yes| D1[SATELLITE_IN_COVERED_AREA: MEDIUM]
 
     A --> E{Provider known or network confirmed?}
-    E --> |No, SIM's own carrier, not 2G| E1{Expected service?}
+    E --> |No, SIM's own carrier, radio type known and not 2G| E1{Expected service?}
     E1 --> |No| E2[UNKNOWN_SATELLITE_NETWORK: MEDIUM]
     E --> |No, other network| E3[UNKNOWN_SATELLITE_NETWORK: HIGH]
 
@@ -621,7 +621,7 @@ val within = age < windowMs   // unexpectedWindowMs (5,000 ms) + evaluation inte
 
 **Indicators Evaluated:**
 - Last terrestrial sample of the subscription that went to satellite better than -100 dBm (for a modem-only session, the most recent such sample of any subscription)
-- That sample is younger than the window at the switch
+- That sample is younger than the window at the switch, or a good signal (8 dB above the usable level) was lost abruptly in the 3 minutes before it (`TerrestrialBaseline.ABRUPT_LOSS_WINDOW_MS`; sign (c) below)
 - Whether the link is the user's expected service (lowers the level to LOW; the detection is still stored)
 
 There is no user-initiated or urban-area input.
@@ -683,7 +683,7 @@ sequenceDiagram
 3. Device falls back to satellite connection
 4. Attacker may intercept satellite communications or force specific routing
 
-**`SATELLITE_IN_COVERED_AREA`:** the switch came out of steady, strong terrestrial coverage: every sample in the 2 minutes before the newest one is at least 10 dB above the usable level, there are at least 4, and the newest is the last usable sample and inside the unexpected-connection window. A phone walking out of coverage shows falling samples and does not qualify.
+**`SATELLITE_IN_COVERED_AREA`:** the switch came out of steady, strong terrestrial coverage: every sample in the 2 minutes before the newest one is at least 10 dB above the usable level, there are at least 4, and the newest is the last usable sample and inside the unexpected-connection window, or was followed by an abrupt loss. A phone walking out of coverage shows falling samples and does not qualify.
 
 **`FORCED_TO_SATELLITE` (`ForcedSatelliteCorrelation`, inputs from `service/SatelliteForcedEvidence.kt`):** four signs, three from other detectors' stored data on this device and one from this monitor's own terrestrial record:
 
@@ -715,7 +715,7 @@ The check runs at the attach and on later evaluations until the 2-minute jamming
 
 Validates satellite network identifiers against known providers.
 
-Provider identification is token-based (`SatelliteNameMatcher.detectProvider`): Starlink (`STARLINK`, `SPACEX`, `T-SAT`, `TSAT`, `T-SATELLITE`, `TMO SAT`), Skylo (`SKYLO`, `SATELLITE SOS`), Globalstar, AST SpaceMobile (`AST`, `SPACEMOBILE`, or PLMN 310410), Lynk, Iridium, Inmarsat. The anomaly is raised only when the provider is unknown, the network name is not blank, and the network is not confirmed by its own registration flag (device-level evidence does not vouch for a named network). MCC/MNC, frequency and coverage are not validated at this step.
+Provider identification is token-based (`SatelliteNameMatcher.detectProvider`): Starlink (`STARLINK`, `SPACEX`, `T-SAT`, `TSAT`, `T-SATELLITE`, `TMO SAT`), Skylo (`SKYLO`, `SATELLITE SOS`), Globalstar, AST SpaceMobile (`AST`, `SPACEMOBILE`, or PLMN 310410), Lynk, Iridium, Inmarsat. A link with only a generic satellite name or the NTN flag on a T-Mobile US PLMN (`T_MOBILE_PLMNS`) is taken as Starlink. The anomaly is raised only when the provider is unknown, the network name is not blank, and the network is not confirmed by its own registration flag (device-level evidence does not vouch for a named network). Apart from those PLMNs, MCC/MNC, frequency and coverage are not validated at this step.
 
 #### Provider Validation Flowchart
 
@@ -729,7 +729,7 @@ flowchart TD
     C --> |No| D{Name blank or network confirmed?}
 
     D --> |Yes| K
-    D --> |No| E{Registered on 2G?}
+    D --> |No| E{Registered on 2G or unknown radio type?}
 
     E --> |Yes| H[HIGH: Unknown Satellite Network]
     E --> |No| F{SIM's own carrier?}
@@ -744,7 +744,7 @@ flowchart TD
     style K fill:#276749,color:#fff
 ```
 
-"SIM's own carrier" means the registered PLMN is the SIM's home PLMN, or the network name carries the SIM operator's brand ("Rogers Satellite" on a Rogers SIM). On 4G/5G that name cannot be set by a rogue cell; on 2G it can, so 2G always gets the HIGH verdict.
+"SIM's own carrier" means the registered PLMN is the SIM's home PLMN, or the network name carries the SIM operator's brand ("Rogers Satellite" on a Rogers SIM). On 4G/5G that name cannot be set by a rogue cell; on 2G it can, so 2G, or an unknown radio type, always gets the HIGH verdict.
 
 **Known Satellite Networks** (names matched by the app):
 - T-Mobile Starlink: `T-Mobile SpaceX`, `T-Sat+Starlink`, `Starlink`, `T-Satellite`, `T-SAT`, `TSAT`, `TMO SAT`, `SpaceX`
@@ -821,7 +821,7 @@ The anomaly fires on a new connection when the connection events inside the rapi
 | Indicator | Points |
 |-----------|--------|
 | Last terrestrial signal before the switch better than -90 dBm | +10 |
-| Provider unknown, and the network is not flagged non-terrestrial by Android | +10 |
+| Provider unknown, and the network is not flagged non-terrestrial by Android. Not added for a link known only from the phone's own satellite session, except on `UNKNOWN_SATELLITE_NETWORK` | +10 |
 | NR cell outside the NTN bands on a name-only, non-direct-to-cell link (not added to `NRARFCN_NTN_BAND_INVALID` itself) | +15 |
 | More than 3 satellite connections in the rapid-switching window | +5 per connection above 3, at most +20 |
 

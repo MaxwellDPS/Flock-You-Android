@@ -36,8 +36,8 @@ Flock You supports three build flavors, each designed for different deployment s
 |------------|----------|--------|-----|
 | WiFi Scanning | Subject to throttling (4 scans/2min) | Throttling disabled only if `NETWORK_SETTINGS` is granted (a signature permission, so normally not for a presigned priv-app) | Can disable throttling |
 | WiFi scanning in deep doze | Paused by the system | Continues through `WifiScanner` only if `NETWORK_SETTINGS` is granted | Continues through `WifiScanner` |
-| BLE Scanning | Duty-cycled by OS | Continuous (with `BLUETOOTH_PRIVILEGED` in the whitelist) | Continuous |
-| MAC Address Access | Randomized only | Real addresses where `PEERS_MAC_ADDRESS` / `LOCAL_MAC_ADDRESS` are granted | Real hardware addresses |
+| BLE Scanning | 25 s scan, 5 s gap | 60 s scan, 1 s gap (chosen from the privilege mode, not from `BLUETOOTH_PRIVILEGED`) | 60 s scan, 1 s gap |
+| MAC Address Access | Randomized only | Reported as available only if `PEERS_MAC_ADDRESS` is granted (normally not for a presigned priv-app) | Reported as available; no scanning code uses the permission |
 | Phone State (IMEI/IMSI) | Limited | Limited | Full access |
 | Process Persistence | Standard (may be killed) | Standard; Doze exemption via `sysconfig-flockyou.xml` | Opt-in: `android:persistent` only when built with `-POEM_PERSISTENT_PROCESS=true` (default `false`) |
 | Background Start | Restricted | Allowed (`START_ACTIVITIES_FROM_BACKGROUND` in the whitelist) | Allowed |
@@ -239,6 +239,8 @@ OEM_FEATURE_MAP_ENABLED=true
 OEM_FEATURE_SHANNON_DIAG_ENABLED=true
 OEM_FEATURE_WIFI_MONITOR_ENABLED=true
 OEM_FEATURE_ESP32_SNIFFER_ENABLED=true
+OEM_FEATURE_ADSB_ENABLED=true
+OEM_FEATURE_SELF_UPDATE_ENABLED=true
 OEM_FEATURE_DIRECT_BOOT_SCAN_ENABLED=false
 OEM_PERSISTENT_PROCESS=false
 
@@ -303,7 +305,7 @@ The following flags are available at runtime via `BuildConfig`:
 | `VERSION_NAME` | String | Version string |
 | `VERSION_CODE` | Int | Version code |
 | `OEM_PACKAGE_NAME` | String | Configured OEM package name (oem flavor only) |
-| `FEATURE_FLIPPER_ENABLED`, `FEATURE_ULTRASONIC_ENABLED`, `FEATURE_ANDROID_AUTO_ENABLED`, `FEATURE_NUKE_ENABLED`, `FEATURE_AI_ENABLED`, `FEATURE_TOR_ENABLED`, `FEATURE_MAP_ENABLED`, `FEATURE_SHANNON_DIAG_ENABLED`, `FEATURE_WIFI_MONITOR_ENABLED`, `FEATURE_ESP32_SNIFFER_ENABLED`, `FEATURE_DIRECT_BOOT_SCAN_ENABLED` | Boolean | Feature flags (see section 6); read them through `config/OemFeatureFlags.kt` |
+| `FEATURE_FLIPPER_ENABLED`, `FEATURE_ULTRASONIC_ENABLED`, `FEATURE_ANDROID_AUTO_ENABLED`, `FEATURE_NUKE_ENABLED`, `FEATURE_AI_ENABLED`, `FEATURE_TOR_ENABLED`, `FEATURE_MAP_ENABLED`, `FEATURE_SHANNON_DIAG_ENABLED`, `FEATURE_WIFI_MONITOR_ENABLED`, `FEATURE_ESP32_SNIFFER_ENABLED`, `FEATURE_ADSB_ENABLED`, `FEATURE_SELF_UPDATE_ENABLED`, `FEATURE_DIRECT_BOOT_SCAN_ENABLED` | Boolean | Feature flags (see section 6); read them through `config/OemFeatureFlags.kt` |
 | `URL_*` | String | Network URLs, overridable with the Gradle properties of the same names |
 
 **Usage in code:**
@@ -531,6 +533,9 @@ Pre-grants runtime permissions on first boot:
         <!-- Phone state for cellular monitoring -->
         <permission name="android.permission.READ_PHONE_STATE" fixed="false"/>
 
+        <!-- Emergency alert plausibility checks -->
+        <permission name="android.permission.READ_CELL_BROADCASTS" fixed="false"/>
+
         <!-- Microphone for ultrasonic beacon detection (the generated file omits
              it when built with OEM_FEATURE_ULTRASONIC_ENABLED=false) -->
         <permission name="android.permission.RECORD_AUDIO" fixed="false"/>
@@ -600,7 +605,7 @@ User-facing privacy settings live in `PrivacySettings` (stored in DataStore):
 
 | Feature | Default (Sideload) | Default (OEM) | Config Key |
 |---------|-------------------|---------------|------------|
-| Store Location | ON | OFF | `storeLocationWithDetections` |
+| Store Location | ON | ON | `storeLocationWithDetections` |
 | Ephemeral Mode | OFF | OFF | `ephemeralModeEnabled` |
 | Auto-Purge on Lock | OFF | OFF | `autoPurgeOnScreenLock` |
 | Ultrasonic Detection | OFF | OFF | `ultrasonicDetectionEnabled` |
@@ -609,7 +614,7 @@ User-facing privacy settings live in `PrivacySettings` (stored in DataStore):
 
 ### OEM Feature Flags
 
-Compile-time flags for the `oem` flavor, set in `gradle.properties` or with `-P`, e.g. `./gradlew assembleOemRelease -POEM_FEATURE_FLIPPER_ENABLED=false`. They become `BuildConfig.FEATURE_*` fields, read through `config/OemFeatureFlags.kt`. The `sideload` and `system` flavors ignore the properties: every feature is on there except Shannon diagnostics, WiFi monitor mode and direct-boot capture, which are off.
+Compile-time flags for the `oem` flavor, set in `gradle.properties` or with `-P`, e.g. `./gradlew assembleOemRelease -POEM_FEATURE_FLIPPER_ENABLED=false`. They become `BuildConfig.FEATURE_*` fields, read through `config/OemFeatureFlags.kt`. The `sideload` and `system` flavors ignore the properties: every feature is on there except Shannon diagnostics, WiFi monitor mode and direct-boot capture, which are off, and the self-updater, which is off in `system`.
 
 | Flag | Default | When `false` |
 |------|---------|--------------|
@@ -619,10 +624,12 @@ Compile-time flags for the `oem` flavor, set in `gradle.properties` or with `-P`
 | `OEM_FEATURE_NUKE_ENABLED` | true | Emergency Wipe settings entry and route removed; nuke receivers built `android:enabled="false"` |
 | `OEM_FEATURE_AI_ENABLED` | true | AI settings entry and route removed |
 | `OEM_FEATURE_TOR_ENABLED` | true | Tor / Orbot settings section removed |
-| `OEM_FEATURE_MAP_ENABLED` | true | Map and known-cameras routes removed |
+| `OEM_FEATURE_MAP_ENABLED` | true | Map, Drones and known-cameras routes removed |
 | `OEM_FEATURE_SHANNON_DIAG_ENABLED` | true | Shannon diagnostic monitor not created |
 | `OEM_FEATURE_WIFI_MONITOR_ENABLED` | true | No monitor-mode capture, no WiFi presence check; `WifiMonitorShellReceiver` disabled |
 | `OEM_FEATURE_ESP32_SNIFFER_ENABLED` | true | ESP32 USB sniffer settings entry removed, subsystem not started |
+| `OEM_FEATURE_ADSB_ENABLED` | true | Aircraft receiver pages removed and its subsystem not started; the RTL-SDR native library is left out of the APK |
+| `OEM_FEATURE_SELF_UPDATE_ENABLED` | true | App updates page removed, no update check; `AppUpdateReceiver` built `android:enabled="false"` |
 | `OEM_FEATURE_DIRECT_BOOT_SCAN_ENABLED` | **false** | Direct-boot receiver built `android:enabled="false"`. Skeleton: keep `false`, enabling it crashes the `:directboot` process on every boot |
 | `OEM_PERSISTENT_PROCESS` | **false** | `android:persistent="false"` |
 
@@ -632,9 +639,9 @@ Code of a disabled feature stays in the APK; the flags gate it at runtime and in
 
 These are compiled into the `oem` flavor but do nothing unless the image provides the other half. Each one degrades to normal behaviour when that half is missing.
 
-**Shannon modem diagnostics** (`shannon/`, flag `OEM_FEATURE_SHANNON_DIAG_ENABLED`). On devices with a Samsung Shannon modem the scanning service opens `/dev/umts_dm0` read-write, starts a diagnostic session limited to NAS signalling and decodes identity requests, null ciphers, silent SMS and authentication anomalies. The image must make the node readable and writable for the app: its own SELinux type (stock `radio_device` cannot be opened by an app domain), the same access for the vendor modem services on that type, a rule for each platform app domain, and node mode `0666`. It runs only while cellular monitoring is enabled, and the Service Health screen shows its state ("Not available on this build" on sideload and system builds). Experimental; details and current device status in `oem/SHANNON_INTEGRATION.md`.
+**Shannon modem diagnostics** (`shannon/`, flag `OEM_FEATURE_SHANNON_DIAG_ENABLED`). On devices with a Samsung Shannon modem the scanning service opens `/dev/umts_dm0` read-write, starts a diagnostic session limited to NAS and RRC signalling and decodes identity requests, null ciphers, silent SMS, forced moves to 2G and authentication anomalies. The image must make the node readable and writable for the app: its own SELinux type (stock `radio_device` cannot be opened by an app domain), the same access for the vendor modem services on that type, a rule for each platform app domain, and node mode `0666`. It runs only while cellular monitoring is enabled, and the Service Health screen shows its state ("Not available on this build" on sideload and system builds). Experimental; details and current device status in `oem/SHANNON_INTEGRATION.md`.
 
-**WiFi monitor-mode capture** (`scanner/monitor/`, `service/WifiMonitorSubsystem.kt`, flag `OEM_FEATURE_WIFI_MONITOR_ENABLED`). The app reads a pcap stream of raw 802.11 frames from a sniffer daemon over the local socket `/dev/socket/chaos_wifi_monitor`. The daemon, its init service and its SELinux policy belong to the image; the contract is `docs/WIFI_MONITOR_DAEMON.md`. While capture runs the phone has no WiFi connectivity. There is no settings switch yet; the OEM build takes it from the shell:
+**WiFi monitor-mode capture** (`scanner/monitor/`, `service/WifiMonitorSubsystem.kt`, flag `OEM_FEATURE_WIFI_MONITOR_ENABLED`). The app reads a pcap stream of raw 802.11 frames from a sniffer daemon over the local socket `/dev/socket/chaos_wifi_monitor`. The daemon, its init service and its SELinux policy belong to the image; the contract is `docs/WIFI_MONITOR_DAEMON.md`. While capture runs the phone has no WiFi connectivity. Capture takes the WiFi chip only while WiFi is not connected. Its switch is on the Wi-Fi sensor page (Settings > Protection) and is on by default; the OEM build also takes it from the shell:
 
 ```bash
 adb shell am broadcast -a com.flockyou.SET_WIFI_MONITOR --ez enabled true -p com.flockyou
@@ -650,7 +657,7 @@ The receiver (`com.flockyou.monitor.WifiMonitorShellReceiver`, declared in `app/
 
 **Flipper Zero Integration:**
 
-`OEM_FEATURE_FLIPPER_ENABLED=false` removes the feature from an OEM build. Skipping the FAP build is a separate switch: it only stops the Flipper application from being built and bundled. Without `ufbt` the build skips it by itself. No built `.fap` is tracked in the repository, so an APK built either way contains no Flipper application and the in-app installer reports "This build does not include the Flipper app":
+`OEM_FEATURE_FLIPPER_ENABLED=false` removes the feature from an OEM build. Skipping the FAP build is a separate switch: it only stops the Flipper application from being built and bundled. Without `ufbt` the build skips it by itself. No built `.fap` is tracked in the repository, so an APK built either way contains no Flipper application and the app's Flock Bridge install help says that the build does not include it:
 
 ```bash
 # Environment variable
@@ -670,12 +677,12 @@ This requires READ_PHONE_STATE permission. Without privileged permissions, funct
 
 ### Privacy Defaults for OEM Builds
 
-OEM builds automatically apply privacy-focused defaults:
+OEM builds use the same privacy defaults as the other flavors:
 
 ```kotlin
 // In PrivacySettings.kt
 data class PrivacySettings(
-    val storeLocationWithDetections: Boolean = !BuildConfig.IS_OEM_BUILD,
+    val storeLocationWithDetections: Boolean = true,
     // ... other settings
 )
 ```
@@ -987,7 +994,7 @@ For OEM integration support:
 | `app/build.gradle.kts` | Build configuration, flavors, signing |
 | `gradle.properties` | Gradle settings, memory allocation, OEM feature flags, `OEM_PACKAGE_NAME`, URL overrides |
 | `app/src/main/java/com/flockyou/config/OemFeatureFlags.kt` | Runtime access to the feature flags |
-| `app/src/oem/AndroidManifest.xml` | OEM manifest overlay: `android:persistent`, direct-boot receiver, WiFi-monitor shell receiver |
+| `app/src/oem/AndroidManifest.xml` | OEM manifest overlay: self-update permissions and receiver, `android:persistent`, direct-boot receiver, WiFi-monitor shell receiver |
 | `app/src/oem/res/` | OEM resource overrides (strings, colors, icons) |
 | `app/src/main/res/values/strings.xml` | App strings, names, descriptions |
 | `app/src/main/res/values/colors.xml` | Theme colors |

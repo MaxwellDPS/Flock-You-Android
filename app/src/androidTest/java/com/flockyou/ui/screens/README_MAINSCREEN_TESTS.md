@@ -7,7 +7,7 @@ the new screens or removed.
 
 This file is the index. The details are in two documents, so they are not repeated here:
 
-- `MAINSCREEN_TEST_COVERAGE.md`: the files, the number of tests in each class, the requirement-to-test map and
+- `MAINSCREEN_TEST_COVERAGE.md`: the files and classes, the requirement-to-test map and
   the list of removed tests.
 - `RUN_MAINSCREEN_TESTS.md`: prerequisites and commands.
 

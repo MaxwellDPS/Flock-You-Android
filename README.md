@@ -6,7 +6,7 @@
 [![Android](https://img.shields.io/badge/Android-8.0%2B-green.svg)](https://developer.android.com)
 [![Platform](https://img.shields.io/badge/platform-Flipper%20Zero-orange.svg)](https://flipperzero.one)
 
-Flock-You detects surveillance equipment, trackers and IMSI catchers around you: Flock Safety ALPR cameras, police body cameras and radios, AirTags following you, fake cell towers, GPS jammers and more. All detection and analysis runs on the phone; no detection data leaves it.
+Flock-You detects surveillance equipment, trackers and IMSI catchers around you: Flock Safety ALPR cameras, police body cameras and radios, AirTags following you, fake cell towers, GPS jammers and more. All detection and analysis runs on the phone; nothing it observes leaves it unless you export it or look up an aircraft online.
 
 > [!IMPORTANT]
 > **A phone alone cannot hear everything.** No raw WiFi frames, nothing below 1 GHz, no Zigbee, no infrared, and a sideloaded install is scan-limited by Android.
@@ -29,7 +29,7 @@ Flock-You detects surveillance equipment, trackers and IMSI catchers around you:
 
 ## What it detects
 
-77 device types across seven sensors, matched by 130+ WiFi and Bluetooth name patterns, MAC OUI, service-UUID and company-ID tables, plus behavioural checks.
+About 80 device types across seven sensors, matched by 130+ WiFi and Bluetooth name patterns, MAC OUI, service-UUID and company-ID tables, plus behavioural checks.
 
 | Sensor | Detects | How |
 |--------|---------|-----|
@@ -47,7 +47,7 @@ Per-protocol details: [docs/detections](docs/detections/README.md).
 
 ## Other features
 
-- **Alerts**: per-level notifications, full-screen alert for critical finds; mark a detection Safe or Threat to tune future alerts
+- **Alerts**: per-level notifications, full-screen alert for critical finds (needs the "display over other apps" permission); mark a detection "It's fine" or "Concerning" (a place where you marked several as fine alerts less)
 - **Protection presets**: Essential, Balanced (default) or Paranoid, with per-sensor sensitivity sliders
 - **Quiet trackers**: optionally silence ordinary nearby AirTags/Tiles/SmartTags; ones that follow you or rate HIGH still alert
 - **Tracker locate**: signal gauge, play-sound on supported tags
@@ -62,7 +62,7 @@ Per-protocol details: [docs/detections](docs/detections/README.md).
 
 ## Privacy and security
 
-- **On-device only**: no cloud, no telemetry, no analytics. Detection works offline. The only network requests are downloads you trigger: IEEE OUI list updates (off by default; a list is bundled), OpenStreetMap tiles when the map is open, the AI model, a Tor check when Tor routing is on, and app updates in sideload and OEM builds (when you press "Check for updates", or daily if you turn on automatic updates, which are off by default). For an update, GitHub sees your IP address, the time and which files you fetch; an OEM build asks the ChaOS server, which also sees the phone model. Downloads can go through Tor (Orbot).
+- **On-device only**: no cloud, no telemetry, no analytics. Detection works offline. The only network requests are ones you start or switch on: IEEE OUI list updates (automatic updates are off by default; a list is bundled), OpenStreetMap tiles once you have allowed them (the tile server sees your IP address and the area you view), the AI model, a Tor check when you test the Tor connection, a picture of an aircraft when you tap "Load picture" (planespotters.net and hexdb.io see that aircraft's address), and app updates in sideload and OEM builds (when you press "Check for updates", or daily if you turn on automatic updates, which are off by default). For an update, GitHub sees your IP address, the time and which files you fetch; an OEM build asks the ChaOS server, which also sees the phone model. These requests can go through Tor (Orbot), except the Gemini Nano model, which Google's system services download.
 - **Encrypted storage**: SQLCipher (AES-256) database; its key is wrapped by an AES-256-GCM key in the Android Keystore.
 - **Retention**: 4 hours, 1, 3 (default), 7 or 30 days.
 - **Ephemeral mode**: detections, cell/network history and other observations stay in RAM and are never written to storage.
@@ -75,7 +75,7 @@ Per-protocol details: [docs/detections](docs/detections/README.md).
 
 | Add-on | Adds |
 |--------|------|
-| **Flipper Zero** + [Flock Bridge](flipper_app/flock_bridge/README.md) FAP | Sub-GHz, BLE, IR, NFC and (with an ESP32) WiFi scanning; WIPS engine; TPMS vehicle-tail detection. Extra radios: ESP32, CC1101, nRF24L01+, GINTBN multi-board. Release APKs bundle the FAP for in-app install |
+| **Flipper Zero** + [Flock Bridge](flipper_app/flock_bridge/README.md) FAP | Sub-GHz, IR, NFC and (with an ESP32) WiFi scanning; WIPS engine; TPMS vehicle-tail detection. Extra radios: ESP32, CC1101, nRF24L01+, GINTBN multi-board. Release APKs bundle the FAP; the app saves it to a file for you to copy to the Flipper |
 | **ESP32 USB sniffer** ([firmware](esp32_sniffer/README.md)) | Plugs into the phone's USB port: raw WiFi frames, BLE, 802.15.4, RF levels. Receive-only. Enables karma, beacon-inconsistency, RTS/CTS-flood and deauth detectors. Release APKs carry the firmware and write it to a board over USB |
 | **WiFi monitor mode** (OEM images) | Raw 802.11 capture from an OS-side [sniffer daemon](docs/WIFI_MONITOR_DAEMON.md) |
 | **Shannon modem diagnostics** (OEM images) | NAS/RRC signalling from Samsung Shannon modems as IMSI-catcher evidence ([guide](oem/SHANNON_INTEGRATION.md)) |
@@ -101,6 +101,8 @@ apksigner verify --print-certs FlockYou-sideload-v<version>.apk   # compare with
 gh attestation verify FlockYou-sideload-v<version>.apk --owner MaxwellDPS
 ```
 
+The attestation exists for releases made with the Actions release workflow. A release made by pushing a tag has none, and its APK is named `FlockYou-v<version>.apk`.
+
 **From source** (JDK 21, Android SDK 34):
 
 ```bash
@@ -113,10 +115,10 @@ cd Flock-You-Android
 
 | Capability | Sideload | System (priv-app) | OEM (platform-signed) |
 |------------|----------|-------------------|-----------------------|
-| WiFi scan throttle (4 scans / 2 min) | Applies | Bypassed | Bypassed |
+| WiFi scan throttle (4 scans / 2 min) | Applies | Applies | Bypassed |
 | BLE scanning | Duty-cycled | Continuous | Continuous |
-| Real MAC addresses | No | Yes | Yes |
-| IMEI/IMSI access | No | No | Yes |
+| Real MAC addresses (permission; no scanning code uses it) | No | No | Yes |
+| IMEI/IMSI access (permission; the app does not read them) | No | No | Yes |
 | Monitor mode, Shannon diagnostics | No | No | If the image supports it |
 
 ```bash

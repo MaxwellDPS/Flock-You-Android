@@ -1,3 +1,5 @@
+> **Status:** copy of the claude.ai design-system page taken for the UI rework. `project/...` paths belong to that page, not to this repository. The maintained version is `design-system/README.md`.
+
 Flock You is an Android app that detects nearby surveillance equipment, trackers and cell-site simulators, entirely on the device. Its line is "Watch the Watchers". The interface is tactical, calm and legible at a glance: near-black surfaces, one neon-green signal colour, one severity scale.
 
 ## Principles

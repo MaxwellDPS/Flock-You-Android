@@ -2,7 +2,7 @@
 
 A deep technical analysis of using Android devices -- from stock sideloaded apps to custom AOSP forks -- to detect surveillance equipment, cyber attacks, and privacy threats. What actually works, what doesn't, and what becomes possible when you control the entire OS stack.
 
-> **Status (2026-12-11):** Some capabilities this note treats as custom-OS-only or not yet available now exist in the app as OEM-flavor features: Samsung Shannon modem diagnostics (`shannon/ShannonDiagMonitor.kt`, `FEATURE_SHANNON_DIAG_ENABLED`), WiFi monitor-mode capture (`FEATURE_WIFI_MONITOR_ENABLED`) and an external ESP32 sniffer (`service/EspSnifferSubsystem.kt`, `esp32_sniffer/`). Pre-unlock (direct boot) scanning exists only as a disabled skeleton (`app/src/oem/java/com/flockyou/directboot/DirectBootReceiver.kt`). The rest of this note is background research and was not re-checked.
+> **Status (2026-12-11):** Some capabilities this note treats as custom-OS-only or not yet available now exist in the app as OEM-flavor features: Samsung Shannon modem diagnostics (`shannon/ShannonDiagMonitor.kt`, `FEATURE_SHANNON_DIAG_ENABLED`), WiFi monitor-mode capture (`FEATURE_WIFI_MONITOR_ENABLED`) and an external ESP32 sniffer (`service/EspSnifferSubsystem.kt`, `esp32_sniffer/`). Pre-unlock (direct boot) scanning exists only as a disabled skeleton (`app/src/oem/java/com/flockyou/directboot/DirectBootReceiver.kt`). The rest of this note is background research. Its statements about the app were checked against the code on 2026-12-25; most external claims were not.
 
 ---
 
@@ -104,7 +104,7 @@ Android aggressively throttles radio access to conserve battery:
 | Radio | Throttle | Android Version | Bypass |
 |-------|----------|----------------|--------|
 | BLE scan starts | 5 per 30 seconds | Android 7+ | None without system privileges |
-| BLE duty cycling | `LOW_LATENCY` ~100%, `BALANCED` ~3%, `LOW_POWER` ~0.5% | Android 8+ | Foreground service with `LOW_LATENCY` |
+| BLE duty cycling | `LOW_LATENCY` ~100%, `BALANCED` ~25%, `LOW_POWER` ~10% (5% with the screen off) | Android 8+ | Foreground service with `LOW_LATENCY` |
 | BLE screen-off | Paused without ScanFilter | Android 8.1+ | Must register at least one ScanFilter |
 | WiFi scans (foreground) | 4 per 2 minutes | Android 9+ | System API `setScanThrottleEnabled(false)` |
 | WiFi scans (background) | 1 per 30 minutes | Android 8+ | Foreground service; passive scan listening (Android 10+) |
@@ -140,9 +140,9 @@ BLE advertisement data is the single richest data source available to a surveill
 
 | Data | Available | Surveillance Detection Use |
 |---|---|---|
-| Device name | Yes | Pattern matching against 560+ known device name regexes |
-| Manufacturer data | Yes | Keyed by 16-bit company ID (Apple 0x004C, Samsung 0x0075, Tile 0x00C7, Google 0x00E0, Nordic 0x0059) |
-| Service UUIDs | Yes | Identifying specific services (e.g., Raven gunshot detector: 7 known UUIDs) |
+| Device name | Yes | Pattern matching against known device name regexes |
+| Manufacturer data | Yes | Keyed by 16-bit company ID (Apple 0x004C, Samsung 0x0075, Tile 0x067C, Google 0x00E0, Nordic 0x0059) |
+| Service UUIDs | Yes | Identifying specific services (e.g., Raven gunshot detector: 8 known UUIDs) |
 | Raw advertisement bytes | Yes | Full payload for deep analysis |
 | RSSI | Yes | Signal strength for distance estimation and proximity alerts |
 | TX Power Level | Yes | When advertised; enables distance calculation |
@@ -154,10 +154,10 @@ BLE advertisement data is the single richest data source available to a surveill
 
 - **Body cameras**: Axon body cameras use Nordic Semiconductor BLE (manufacturer ID 0x0059). When activated (recording starts), the Axon Signal system spikes from ~1 advertisement per second to 20-50+ per second -- a dramatic and detectable behavioral change. This is a genuinely novel detection method based on real device behavior.
 - **Trackers**: AirTag (Apple Find My UUID), Tile (Tile service UUID + manufacturer 0x067C), Samsung SmartTag (Samsung Find My UUID) are identifiable by their service UUIDs.
-- **Gunshot detectors**: ShotSpotter/Raven devices expose 7 specific BLE service UUIDs documented by GainSec security research (Device Info 0x180a, GPS 0x3100, Power 0x3200, Network 0x3300, Upload Stats 0x3400, Diagnostics 0x3500).
+- **Gunshot detectors**: ShotSpotter/Raven devices expose 8 BLE service UUIDs documented by GainSec security research (Device Info 0x180a, GPS 0x3100, Power 0x3200, Network 0x3300, Upload Stats 0x3400, Diagnostics 0x3500, and the legacy Health Thermometer 0x1809 and Location/Navigation 0x1819). The standard SIG services among them are not Raven-specific on their own.
 - **Hacking tools**: Flipper Zero (all firmware variants: unleashed, roguemaster, xtreme, momentum), Hak5 tools (Bash Bunny, LAN Turtle, USB Rubber Ducky, Key Croc, Shark Jack, Screen Crab), SDR tools (HackRF, PortaPack), RFID tools (Proxmark, ChameleonMini) all have known BLE name patterns.
 
-**Tracker following detection** works by tracking BLE device sightings across user locations. A "distinct location" requires >5 minutes elapsed AND >50 meters distance (Haversine formula). Three or more distinct locations triggers a "following" alert. Possession detection (device likely in your bag) uses RSSI > -55 dBm with variance < 10.0. This is mathematically sound and practically useful.
+**Tracker following detection** works by tracking BLE device sightings across user locations. A "distinct location" requires >5 minutes elapsed AND >50 meters distance (Haversine formula) plus the accuracy of both fixes; while the motion sensor reports no movement it requires 500 meters. By default, three or more distinct locations trigger a "following" alert (not when all sightings lie within 400 meters with a silent gap of 5 minutes or more, which a parked tracker passed twice explains). Possession detection (device likely in your bag) uses RSSI > -55 dBm with variance below 36. This is mathematically sound and practically useful.
 
 **Flipper Zero BLE spam detection** tracks Apple accessory advertisements and Google Fast Pair advertisements in a 20-second sliding window. Thresholds are tuned conservatively (30 Apple ads or 25 Fast Pair ads or 12 unique name changes) with a confirmation window (2 detections within 30 seconds) and 3-minute cooldown.
 
@@ -173,7 +173,7 @@ BLE advertisement data is the single richest data source available to a surveill
 
 A device that broadcasts infrequently might be missed during the 5-second cooldown. System/OEM installs get 60-second continuous scans with 1-second cooldowns, dramatically improving detection coverage.
 
-**AirTag-specific detection is imprecise**. AirTags use Apple manufacturer data (0x004C), but so do AirPods, Apple Watches, MacBooks, and every other Apple device. AirTag-specific byte patterns (`isLikelyAirTag()`) help but are imperfect. Apple's Find My network protocol uses encrypted rotating identifiers specifically designed to resist third-party tracking -- which ironically makes detecting AirTags harder for a privacy app.
+**AirTag-specific detection is imprecise**. AirTags use Apple manufacturer data (0x004C), but so do AirPods, Apple Watches, MacBooks, and every other Apple device. The Find My frame (type 0x12) and its device class (`BleTrackerFrames.kt`) help but are imperfect. Apple's Find My network protocol uses encrypted rotating identifiers specifically designed to resist third-party tracking -- which ironically makes detecting AirTags harder for a privacy app.
 
 #### With a Custom OS Fork
 
@@ -205,7 +205,7 @@ BLE detection is the strongest pillar. The combination of rich advertisement dat
 
 #### What Works
 
-**SSID pattern matching** is straightforward and reliable. Android's WiFi scan results include the full SSID and BSSID. A database of 600+ SSID regex patterns can identify:
+**SSID pattern matching** is straightforward and reliable. Android's WiFi scan results include the full SSID and BSSID. A database of SSID regex patterns can identify:
 
 - Flock Safety ALPR cameras
 - Police technology (Axon, Motorola Solutions, L3Harris)
@@ -218,15 +218,15 @@ BLE detection is the strongest pillar. The combination of rich advertisement dat
 
 **Network following detection** tracks BSSIDs across user locations. If the same access point MAC appears at locations separated by >1 mile and >5 minutes, it may be a mobile surveillance device. False positive handling includes: checking for mobile hotspot OUIs, commuter patterns (same AP near train stations), and public transit WiFi.
 
-**OUI-based camera detection** identifies surveillance camera manufacturers (Hikvision, Dahua, Axis, Panasonic) by their MAC prefix. Combined with hidden SSID detection, this can identify surveillance camera clusters. Five or more cameras from surveillance-specific OUIs trigger an alert.
+**OUI-based camera detection** identifies surveillance camera manufacturers (Hikvision, Dahua, Axis, Panasonic) by their MAC prefix. Combined with hidden SSID detection, this can identify surveillance camera clusters. Eight or more cameras from surveillance-specific OUIs trigger an alert.
 
 #### What Doesn't Work
 
-**Deauth attack detection is NOT feasible** on stock Android. Detecting deauthentication frames requires WiFi monitor mode, which Android does not expose to apps. The indirect approach -- counting WiFi disconnection events and flagging rapid disconnects -- has an extremely high false positive rate because normal network instability, AP load balancing, and poor signal all cause frequent disconnects. The code is honest about this: "Stock Android CANNOT observe raw 802.11 deauth frames... has a HIGH FALSE POSITIVE RATE."
+**Deauth attack detection is NOT feasible** on stock Android. Detecting deauthentication frames requires WiFi monitor mode, which Android does not expose to apps. The indirect approach -- counting WiFi disconnection events and flagging rapid disconnects -- has an extremely high false positive rate because normal network instability, AP load balancing, and poor signal all cause frequent disconnects. The app therefore reports repeated disconnects of the phone's own link only as `FORCED_DISCONNECTS`, and reports a deauth attack only from real frames (OEM monitor mode, an ESP32 sniffer board or the Flipper).
 
-**Karma attack detection is NOT feasible**. Detecting a Karma attack (where a rogue AP responds to all probe requests) requires observing probe request/response frames, which are management frames invisible to the app layer. This is explicitly documented as a placeholder.
+**Karma attack detection is NOT feasible** with the phone's own scans. Detecting a Karma attack (where a rogue AP responds to all probe requests) requires observing probe request/response frames, which are management frames invisible to the app layer. The app reports `KARMA_ATTACK` only from raw frames (OEM monitor mode or an ESP32 sniffer board).
 
-**Man-in-the-middle detection is NOT feasible** at the WiFi layer. Detecting ARP spoofing, SSL stripping, or traffic interception requires raw packet capture or network-level inspection, neither of which is available without root.
+**Man-in-the-middle detection is NOT feasible** at the WiFi layer. Detecting ARP spoofing, SSL stripping, or traffic interception requires raw packet capture or network-level inspection, neither of which is available without root. The app has a passive joined-network monitor (`service/JoinedNetwork*.kt`) that reports indicators only, such as a changed gateway identity or DNS server.
 
 #### Scan Throttling Impact
 
@@ -296,7 +296,7 @@ What apps *can* observe are the side effects of an IMSI catcher's operation thro
 
 **Stationary Cell Change (Low Confidence)**: If the phone switches cell towers while the user is stationary, it *could* indicate a nearby fake tower. But normal network load balancing, 5G beam steering (which causes frequent handoffs -- a 120-second grace period is needed), and carrier-specific behavior (T-Mobile is documented as particularly aggressive with handoffs) make this unreliable alone.
 
-**Trusted Cell Database**: Building a database of known-good cell towers (trusted after 5+ sightings with consistent parameters) allows detecting unknown cells in familiar areas. This is a simplified version of the approach validated by the CellGuard research (TU Darmstadt, RAID 2024), which compared observed cells against Apple's cell location database. The limitation: this provides no protection in unfamiliar areas where all cells are "unknown."
+**Trusted Cell Database**: Building a database of known-good cell towers (in the app: trusted after 5+ sightings, at most one counted per 10 minutes, and 24 hours since the first) allows detecting unknown cells in familiar areas. This is a simplified version of the approach validated by the CellGuard research (TU Darmstadt, RAID 2024), which compared observed cells against Apple's cell location database. The limitation: this provides no protection in unfamiliar areas where all cells are "unknown."
 
 #### What Requires OEM Privileges
 
@@ -308,10 +308,10 @@ The most critical IMSI catcher capability -- proving that your identity was capt
 | Network type changes | Yes | Yes |
 | Signal strength history | Yes | Yes |
 | IMEI/IMSI access | **No** | **Yes** |
-| Silent SMS detection | **No** | **Yes** |
+| Silent SMS detection | **No** | **Yes** (in the app: Shannon modem diagnostics only) |
 | Real-time callbacks | ~1-3s latency | Immediate |
 
-Without IMEI/IMSI access, a sideloaded app can detect *indicators* of an IMSI catcher but cannot confirm that the device's identity was actually captured.
+Without IMEI/IMSI access, a sideloaded app can detect *indicators* of an IMSI catcher but cannot confirm that the device's identity was actually captured. The app itself does not read the IMEI or IMSI in any build; its closest evidence is a modem report that an identifier was requested or sent unencrypted (system/OEM).
 
 #### Academic Context
 
@@ -387,21 +387,21 @@ Android exposes substantial GNSS data through two callback interfaces:
 
 #### Detection Methods
 
-**C/N0 Uniformity Analysis (Academically Validated)**: The core spoofing detection method. A real GPS sky has satellites at different elevations and distances, producing C/N0 values that vary by 10-20 dB across the constellation. A single-transmitter spoofer produces artificially uniform signal levels (variance < 0.15 dB-Hz) because all "satellite" signals traverse the same path from one antenna. This approach was validated by the Stanford GPS Lab (Miralles et al., 2018) using Android raw GNSS measurements, and Google published an official developer guide recommending it.
+**C/N0 Uniformity Analysis (Academically Validated)**: The core spoofing detection method (in the app, `GnssCn0Flatness`: standard deviation of at most 1.5 dB, or 2.5 dB for near-flat, with no elevation slope). A real GPS sky has satellites at different elevations and distances, producing C/N0 values that vary by 10-20 dB across the constellation. A single-transmitter spoofer produces artificially uniform signal levels (variance < 0.15 dB-Hz) because all "satellite" signals traverse the same path from one antenna. This approach was validated by the Stanford GPS Lab (Miralles et al., 2018) using Android raw GNSS measurements, and Google published an official developer guide recommending it.
 
 **Cross-Constellation Consistency**: If GPS, GLONASS, Galileo, and BeiDou all show identical signal characteristics (within 2 dB-Hz), it's likely a single transmitter. Real satellites from different constellations have different orbital geometries and signal characteristics. This is genuinely hard for a spoofer to fake convincingly across all constellations simultaneously.
 
-**Kremlin-Circle Pattern**: A documented real-world attack where GPS signals are spoofed to show a different location while GLONASS remains unaffected (because Russia doesn't want to jam its own navigation system). The detection checks for a 15 dB-Hz difference between GPS and GLONASS signal quality.
+**Kremlin-Circle Pattern**: A documented real-world attack where GPS signals are spoofed to show a different location while GLONASS remains unaffected (because Russia doesn't want to jam its own navigation system). The app has no check for this pattern.
 
-**Jamming Detection**: Requires satellite count drop of at least 10, signal drop of at least 10 dB, AND no more than 8 visible satellites. The code explicitly prevents claiming "jamming" when 30+ satellites are visible -- a bug fix that illustrates the importance of conservative thresholds.
+**Jamming Detection**: `GnssSignalLossClassifier` separates interference from obstruction by receiver gain: an AGC drop of 5 dB or more points to interference, a responsive AGC that barely moved points to obstruction. A loss with no interference evidence is reported as signal loss, not jamming.
 
-**Clock Anomaly**: Uses GnssMeasurement clock bias/drift data to detect timing discontinuities. Maximum allowed drift: 1ms between measurements. Requires chipset-level GnssMeasurementsEvent support, effectively disabling this check on unsupported hardware.
+**Clock Anomaly**: Uses GnssMeasurement clock bias/drift data to detect timing discontinuities. The app looks for steps in the clock rate and in GNSS time (`GnssClockAnalyzer`). Requires chipset-level GnssMeasurementsEvent support, effectively disabling this check on unsupported hardware.
 
 #### Why It's Disabled by Default
 
-**Urban false positives are severe.** Multipath propagation (signals bouncing off buildings, vehicles, water) in urban canyons produces C/N0 and AGC patterns that can mimic both spoofing and jamming signatures. The confirmation period system mitigates this (6-10 detections within 2-5 minutes required, depending on anomaly type), but urban environments still generate excessive alerts.
+**Urban false positives are severe.** Multipath propagation (signals bouncing off buildings, vehicles, water) in urban canyons produces C/N0 and AGC patterns that can mimic both spoofing and jamming signatures. The confirmation period system mitigates this (most anomaly types need several detections within a few minutes; spoofing needs about 30 seconds of unbroken evidence), but urban environments still generate excessive alerts.
 
-**Indoor false positives**: Weak or absent GNSS signal indoors is normal, not jamming. The environment detection system auto-detects indoor conditions (signal < -85 dBm) and suppresses reporting for 5 minutes.
+**Indoor false positives**: Weak or absent GNSS signal indoors is normal, not jamming. The environment detection system auto-detects indoor conditions (mean C/N0 below 25 dB-Hz) and treats the sky as indoor for 5 minutes.
 
 **Chipset variability**: Detection quality depends heavily on chipset capabilities. Budget phones with MediaTek chipsets may lack AGC, raw measurements, and multi-frequency support, making meaningful analysis impossible. The code adapts by disabling checks that require unavailable data, but this reduces detection confidence.
 
@@ -413,7 +413,7 @@ Galileo's Open Service Navigation Message Authentication (OSNMA) became operatio
 
 A custom OS improves GNSS detection quality through HAL-level access:
 
-**Forced AGC reporting**: Automatic Gain Control (AGC) level is one of the strongest spoofing indicators -- a spoofer drives AGC high because it's a single strong source. Many chipsets compute AGC internally but don't report it through the standard `GnssMeasurement.getAutomaticGainControlLevelDb()` API because the GNSS HAL doesn't populate the field. A modified GNSS HAL can force AGC reporting on chipsets that support it internally (most Qualcomm and Broadcom GNSS receivers), significantly improving spoofing detection confidence.
+**Forced AGC reporting**: Automatic Gain Control (AGC) level is one of the strongest spoofing indicators -- a strong spoofer or jammer makes the receiver lower its gain, so the reported level drops. Many chipsets compute AGC internally but don't report it through the standard `GnssMeasurement.getAutomaticGainControlLevelDb()` API (deprecated in API 33 for `GnssMeasurementsEvent.getGnssAutomaticGainControls()`) because the GNSS HAL doesn't populate the field. A modified GNSS HAL can force AGC reporting on chipsets that support it internally (most Qualcomm and Broadcom GNSS receivers), significantly improving spoofing detection confidence.
 
 **Duty cycle elimination**: Stock Android duty-cycles GNSS measurements to save battery (especially on `BALANCED` and `LOW_POWER` location requests). A custom OS can force continuous GNSS measurement output at the HAL level, providing uninterrupted C/N0 and AGC time-series data. This enables detection of transient spoofing attacks that might start and stop between measurement duty cycles.
 
@@ -438,7 +438,7 @@ GNSS spoofing detection via C/N0 uniformity analysis is academically sound and v
 
 #### How It Works
 
-Android's `AudioRecord` API provides full microphone access at up to 48 kHz sample rate. At the standard 44,100 Hz, the Nyquist frequency is 22,050 Hz, covering the target detection range of 18,000-22,000 Hz. The detection uses the Goertzel algorithm (more efficient than FFT for targeting specific frequencies) at 100 Hz steps across the near-ultrasonic range, with a threshold of 20 dB above the noise floor and a persistence requirement of 5 consecutive detections before alerting.
+Android's `AudioRecord` API provides full microphone access at up to 48 kHz sample rate. At the standard 44,100 Hz, the Nyquist frequency is 22,050 Hz, covering the target detection range of 18,000-22,000 Hz. The detection uses the Goertzel algorithm (more efficient than FFT for targeting specific frequencies) at 100 Hz steps across the near-ultrasonic range, with a threshold of 20 dB above the noise floor. The app captures at 48 kHz (44.1 kHz fallback), listens for 5 seconds every 20, and confirms a signal that is on for at least 1 second within a scan or is heard in 5 scans.
 
 #### Hardware Reality
 
@@ -476,7 +476,7 @@ Near-ultrasonic frequencies are produced by many non-surveillance sources:
 - CRT monitor horizontal scan (15.75 kHz -- rare now)
 - Keys jingling, metal-on-metal contact
 
-The persistence requirement (5 consecutive detections) and frequency stability check (true beacons are precise within 10 Hz; noise is erratic) help distinguish real beacons from environmental sources.
+The persistence requirement (above) and the frame-by-frame signal shape (tones, bursts, sweeps, wideband) help distinguish real beacons from environmental sources.
 
 #### Android 14 Boot Restriction
 
@@ -501,7 +501,7 @@ A custom OS addresses the two biggest ultrasonic detection limitations -- boot r
 
 #### Verdict
 
-Ultrasonic beacon detection addresses a documented real-world threat (SilverPush, Alphonso) that was serious enough to prompt FTC investigation. The technical implementation (Goertzel algorithm, persistence filtering, frequency stability checks, encrypted audio buffers) is sound. However, the threat has diminished since 2016-2018, the primary remaining threat (audio fingerprinting) operates at audible frequencies outside the detection range, and false positive sources are numerous. Including ultrasonic detection as an optional protocol is appropriate; it should not be positioned as a primary detection capability. A custom OS fork improves sensitivity via DSP bypass and higher sample rates, and eliminates the boot restriction.
+Ultrasonic beacon detection addresses a documented real-world threat (SilverPush, Alphonso) that was serious enough to prompt FTC investigation. The technical implementation (Goertzel algorithm, persistence filtering, frame-level shape analysis, audio frames zeroed after use) is sound. However, the threat has diminished since 2016-2018, the primary remaining threat (audio fingerprinting) operates at audible frequencies outside the detection range, and false positive sources are numerous. Including ultrasonic detection as an optional protocol is appropriate; it should not be positioned as a primary detection capability. A custom OS fork improves sensitivity via DSP bypass and higher sample rates, and eliminates the boot restriction.
 
 ---
 
@@ -524,7 +524,7 @@ The only RF data available is the high-level abstractions (BLE RSSI, WiFi RSSI, 
 Without external hardware, RF "detection" is limited to observing WiFi scan results as a proxy:
 
 - **Drone WiFi hotspots**: Many consumer drones (DJI, Parrot, Skydio, Autel, Yuneec) create WiFi access points for controller communication. Matching against 20+ drone manufacturer OUIs and SSID patterns is feasible. **Limitation**: Drones using proprietary protocols (DJI OcuSync, analog FPV) are invisible.
-- **Surveillance camera density**: Counting Hikvision/Dahua/Axis OUIs in scan results. 5+ cameras = alert. **Limitation**: High false positive rate in commercial/office buildings with legitimate security cameras.
+- **Surveillance camera density**: Counting Hikvision/Dahua/Axis OUIs in scan results. 8+ cameras = alert. **Limitation**: High false positive rate in commercial/office buildings with legitimate security cameras.
 - **Jammer inference**: Sustained total WiFi signal loss could indicate jamming. **Limitation**: Cannot distinguish from entering a building or basement.
 
 #### What Requires External Hardware
@@ -582,7 +582,7 @@ RF spectrum detection remains the weakest link even with a custom OS, because th
 #### Available Data
 
 - `TelephonyCallback.DisplayInfoListener` (API 31+): Detects NTN overlay type changes
-- `ServiceState.getNetworkRegistrationInfoList()` (API 31+): NTN registration keywords
+- `ServiceState.getNetworkRegistrationInfoList()` (API 30+): NTN registration keywords
 - `CellIdentityNr.getNrarfcn()`: NTN band check. The app's NTN downlink ranges are 303,600-311,800 (n253/n255), 434,000-440,000 (n256) and 496,700-500,000 (n254); 422,000-434,000 is not an NTN range (it is the terrestrial n1/n66 downlink). The ranges overlap terrestrial bands, so the app only reports an ARFCN outside them on a link already classified as satellite
 - `SatelliteManager` (API 34+, via reflection): `requestIsEnabled()`, `requestIsSupported()`, `requestIsProvisioned()`
 - Application-layer RTT: HTTP HEAD to DNS endpoints for timing analysis (LEO 20-80ms, MEO 100-250ms, GEO >250ms, ground-based spoofing <15ms). **Not in the app:** the RTT probe and its DNS check URLs were removed (it sent traffic off-device and did not measure the radio link), so no timing check runs
@@ -590,8 +590,8 @@ RF spectrum detection remains the weakest link even with a custom OS, because th
 #### Detection Methods
 
 - **Unexpected satellite connection**: Terrestrial coverage available but phone connects via satellite
-- **Forced handoff**: Suspicious handoff to satellite when not in a remote area
-- **Timing anomaly**: RTT < 15ms on a claimed satellite connection indicates ground-based spoofing
+- **Forced to satellite**: Signs of disrupted terrestrial service (cellular anomaly, jamming, abrupt loss) just before the satellite link
+- **Timing anomaly**: RTT < 15ms on a claimed satellite connection indicates ground-based spoofing (not in the app, see above)
 - **NTN band validation**: NRARFCN checked against valid NTN frequency ranges
 - **Provider allowlisting**: T-Mobile Starlink and Skylo NTN patterns are whitelisted to prevent false positives for legitimate services
 
@@ -621,8 +621,8 @@ The most powerful detections come from correlating signals across multiple proto
 |---|---|---|---|
 | **IMSI Catcher Combo** | Cellular + GNSS | CRITICAL | Cell anomaly + GPS spoofing within 5 min = classic IMSI catcher + GPS jamming combo |
 | **Following Pattern** | BLE (same device at 3+ locations) | HIGH | Persistent tracker across multiple user locations |
-| **Coordinated Surveillance** | Multiple protocols within 100m and 10 min | CRITICAL / HIGH | Multiple surveillance indicators converging |
-| **Tracker Network** | BLE (multiple trackers, same manufacturer) | HIGH | Multiple trackers from one manufacturer on same target |
+| **Coordinated Surveillance** | Multiple protocols within 100m and 10 min | CRITICAL / HIGH when a member is HIGH by itself, else MEDIUM | Multiple surveillance indicators converging |
+| **Tracker Network** | BLE (multiple trackers, same manufacturer) | MEDIUM | Multiple trackers from one manufacturer on same target |
 | **Spatial Clustering** | Any (3+ devices within 200m) | HIGH | Concentration of surveillance devices in small area |
 
 Cross-protocol correlation is where an Android-based approach has a unique advantage over single-purpose detection tools. A dedicated IMSI catcher detector sees only cellular. A tracker detector sees only BLE. An app monitoring all seven protocols simultaneously can identify coordinated surveillance that no single-protocol tool would flag.
@@ -636,27 +636,27 @@ The four-tier privilege architecture (sideload/system/OEM/custom OS) maps direct
 | Capability | Sideload | System | OEM | Custom OS | Impact on Detection |
 |---|---|---|---|---|---|
 | WiFi scan rate | 4/2 min | Unrestricted | Unrestricted | **Continuous (1-2s)** | Evil twin detection speed |
-| WiFi monitor mode | No | No | No | **Yes (chipset-dependent)** | Deauth/Karma/MITM detection |
+| WiFi monitor mode | No | No | Only on an image with the sniffer daemon | **Yes (chipset-dependent)** | Deauth/Karma/MITM detection |
 | WiFi packet injection | No | No | No | **Yes (Nexmon chipsets)** | Active rogue AP testing |
-| BLE scan duty cycle | 25s on / 5s off | 60s on / 1s off | Continuous | **Continuous (no throttle)** | Tracker detection coverage |
+| BLE scan duty cycle | 25s on / 5s off | 60s on / 1s off | 60s on / 1s off | **Continuous (no throttle)** | Tracker detection coverage |
 | Raw BLE HCI access | No | No | No | **Yes** | Deep BLE protocol analysis |
 | Real WiFi MACs | No (randomized) | Yes (`PEERS_MAC_ADDRESS`) | Yes | **Yes** | AP tracking accuracy |
 | IMEI/IMSI access | No | No | Yes | **Yes** | IMSI capture proof |
-| Silent SMS detection | No | No | Yes | **Yes (QCDM)** | Targeted surveillance detection |
-| Null cipher (A5/0) detection | No | No | No | **Yes (QCDM, Qualcomm)** | Definitive IMSI catcher proof |
-| Raw baseband signaling | No | No | No | **Yes (QCDM, Qualcomm)** | Full cellular security analysis |
+| Silent SMS detection | No | No | Shannon modems only | **Yes (QCDM)** | Targeted surveillance detection |
+| Null cipher (A5/0) detection | No | When the modem reports it | When the modem reports it, or Shannon | **Yes (QCDM, Qualcomm)** | Definitive IMSI catcher proof |
+| Raw baseband signaling | No | No | Shannon modems only | **Yes (QCDM, Qualcomm)** | Full cellular security analysis |
 | GNSS AGC (forced) | Chipset-dependent | Chipset-dependent | Chipset-dependent | **Yes (HAL mod)** | Spoofing detection confidence |
 | GNSS duty cycle bypass | No | No | Partial | **Yes** | Continuous spoofing monitoring |
 | Ultrasonic boot start | No (Android 14+) | No | Yes | **Yes** | Boot-time audio monitoring |
 | Audio DSP bypass | No | No | No | **Yes (HAL mod)** | Ultrasonic sensitivity |
 | USB SDR integration | Manual (user app) | Manual | Manual | **Kernel driver** | Integrated spectrum analysis |
-| Process persistence | Standard | Enhanced | Persistent | **System service** | Long-term monitoring reliability |
+| Process persistence | Standard | Enhanced | Persistent (build option, off by default) | **System service** | Long-term monitoring reliability |
 | OEM background killing | Vulnerable | Less vulnerable | Immune | **Immune (you ARE the OEM)** | Service reliability |
 | 2G enforcement | User toggle | User toggle | Configurable | **Default-on, enforced** | Baseline IMSI protection |
 
 **The critical gap on stock Android is IMEI/IMSI access and baseband visibility.** Without OEM privileges, the app can detect indicators of IMSI catcher operation (encryption downgrade, signal anomalies, unknown cells) but cannot confirm that the device's identity was actually captured. This is the difference between "something suspicious is happening with the cell network" and "an IMSI catcher just stole your phone's identity."
 
-**A custom OS closes this gap entirely on Qualcomm devices** via QCDM access, and additionally unlocks capabilities that even OEM installs cannot achieve: WiFi monitor mode, raw HCI access, null cipher detection, and Audio HAL bypass.
+**A custom OS closes this gap entirely on Qualcomm devices** via QCDM access, and additionally unlocks capabilities that an OEM install on an unmodified image cannot achieve: WiFi monitor mode, raw HCI access, and Audio HAL bypass.
 
 For a sideloaded app, the most impactful limitation is BLE duty cycling and WiFi scan throttling, which reduce detection cadence and create time windows where threats can be missed.
 
@@ -711,7 +711,7 @@ The four protection presets formalize this:
 | **CellGuard** | iOS only | No | Active (2024) | Apple cell location database comparison | iOS only. Relies on Apple's private database. |
 | **Haven** (Guardian Project) | Android | No | Maintained | Physical surveillance (camera, accelerometer, microphone) | Different threat model (room monitoring vs radio detection) |
 | **AirGuard** | Android | No | Active | AirTag/tracker detection only | Single protocol (BLE trackers only) |
-| **Flock-You** | Android | No (sideload) / Partial (system/OEM) | Active | 7 protocols, 75+ device signatures, cross-protocol correlation | Heuristic-based; cannot access baseband |
+| **Flock-You** | Android | No (sideload) / Partial (system/OEM) | Active | 7 protocols, cross-protocol correlation | Heuristic-based; no baseband access except on OEM builds with Shannon diagnostics |
 
 The key differentiator is breadth: no other tool attempts to correlate across BLE, WiFi, cellular, GNSS, audio, RF, and satellite protocols simultaneously. Each individual protocol has limitations, but the combination provides detection capability that no single-protocol tool can match.
 
@@ -731,7 +731,7 @@ Despite the limitations, Android is a surprisingly good platform for surveillanc
 
 5. **Multi-radio simultaneous access.** An Android app can monitor BLE, WiFi, cellular, GNSS, and microphone simultaneously. This cross-protocol capability is unique to smartphones.
 
-6. **Privacy-first architecture is natural.** Android's sandboxing means an on-device-only detection app inherently cannot leak data to cloud services (assuming no network permissions are granted). The security model supports the privacy threat model.
+6. **Privacy-first architecture is natural.** Android's sandboxing means an on-device-only detection app cannot leak data to cloud services if it is granted no network permission. (Flock-You does hold `INTERNET`, for downloads such as map tiles, models and updates; it sends no detection data.) The security model supports the privacy threat model.
 
 ---
 
@@ -857,7 +857,7 @@ Even with full OS control, the cellular baseband remains the elephant in the roo
 
 ### On Stock Android (Sideloaded App)
 
-It is **not** a replacement for professional TSCM (Technical Surveillance Countermeasures) equipment. It cannot detect a properly-built IMSI catcher with certainty. It cannot find hidden RF transmitters without external hardware. It cannot observe WiFi attack frames.
+It is **not** a replacement for professional TSCM (Technical Surveillance Countermeasures) equipment. It cannot detect a properly-built IMSI catcher with certainty. It cannot find hidden RF transmitters without external hardware. It cannot observe WiFi attack frames without external hardware.
 
 It **is** effective at:
 - Identifying known surveillance equipment (body cameras, ALPR cameras, forensics tools) by their radio signatures
@@ -870,17 +870,17 @@ The greatest strength is **breadth and correlation**: monitoring 7 protocols sim
 
 ### With a Custom OS Fork
 
-A custom AOSP fork shifts the calculus significantly. The "Hard Limitations" section of this document shrinks from 7 items to 6 persistent hardware constraints, while formerly-impossible capabilities become achievable:
+A custom AOSP fork shifts the calculus significantly. The "Hard Limitations" section of this document shrinks to 6 persistent hardware constraints, while formerly-impossible capabilities become achievable:
 
 | Capability | Stock Sideload | Stock OEM | Custom OS |
 |---|---|---|---|
 | BLE device identification | Excellent | Excellent | Excellent (+ raw HCI) |
 | BLE tracker following | Good | Good | Excellent (no scan gaps) |
 | WiFi surveillance device identification | Good | Good | Excellent (+ hidden AP discovery) |
-| WiFi attack detection (deauth/Karma/MITM) | **Not feasible** | **Not feasible** | **Fully feasible** |
+| WiFi attack detection (deauth/Karma/MITM) | **Not feasible** without external hardware | Only on an image with the sniffer daemon | **Fully feasible** |
 | Cellular IMSI catcher heuristics | Medium | Medium-High | **Definitive (QCDM)** |
-| Null cipher / A5/0 detection | **Not feasible** | **Not feasible** | **Fully feasible (Qualcomm)** |
-| Silent SMS detection | **Not feasible** | Possible | **Fully feasible** |
+| Null cipher / A5/0 detection | **Not feasible** | When the modem reports it, or Shannon | **Fully feasible (Qualcomm)** |
+| Silent SMS detection | **Not feasible** | Shannon modems only | **Fully feasible** |
 | GNSS spoofing detection | Medium (high FP) | Medium (high FP) | Good (forced AGC, OSNMA) |
 | Ultrasonic beacon detection | Limited | Limited | Good (DSP bypass, boot start) |
 | Sub-GHz RF analysis | **Not feasible** | **Not feasible** | **Not feasible** (hardware) |

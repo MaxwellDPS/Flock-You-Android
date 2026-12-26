@@ -127,15 +127,15 @@ its colour pairs are checked in both themes by `ComponentContrastTest` (4.5:1 te
 
 | Component | Kotlin file | Card |
 |---|---|---|
-| `ThreatBadge(level, compact, showIcon)` | `ThreatBadge.kt` | `component-threat-badge.html` |
+| `ThreatBadge(threatLevel, compact, showIcon)` | `ThreatBadge.kt` | `component-threat-badge.html` |
 | `SignalIndicator(signal)` | `SignalIndicator.kt` (+ `SignalReading.kt`) | `component-status-indicators.html` |
 | `DetectionRow(model, onClick)`, `buildDetectionRowModel(...)` | `DetectionRow.kt`, `DetectionRowModel.kt` | `component-detection-row.html` |
 | `KeyValueRow(label, value, mono, copyable, emphasis)` | `KeyValueRow.kt` | `component-key-value-row.html` |
 | `ExpandableSection(title, expanded, onExpandedChange)` | `ExpandableSection.kt` | `component-expandable-section.html` |
 | `TechnicalDetailsSection { advanced -> ... }` | `TechnicalDetailsSection.kt` | `component-expandable-section.html` |
 | `RawFieldsSection(fields / map / obj, excludeKeys)`, `flattenRawFields` | `RawFieldsSection.kt`, `RawFields.kt` | `component-raw-fields.html` |
-| `RawDataHexView(bytes)` | `RawDataHexView.kt` | - |
-| `DetectionInsights` | `DetectionInsights.kt` | - |
+| `RawDataHexView(rawData)` | `RawDataHexView.kt` | - |
+| `generateDetectionInsight(detection)` | `DetectionInsights.kt` | - |
 | `StatusChip(label, tone)` with `StatusTone` (incl. `PAUSED`), `ProtocolChip`, `FindingCard`, `Modifier.severityStripe` | `SeverityComponents.kt` | `component-status-indicators.html`, `component-chips.html`, `component-finding-card.html` |
 | `SubsystemStatus.presentation()` (label, detail, tone) | `SubsystemStatusPresentation.kt` | `component-status-indicators.html` |
 | `SensorTile(name, hue, stateText / status, onClick)` | `SensorTile.kt` | `component-sensor-tile.html` |
@@ -161,7 +161,7 @@ its colour pairs are checked in both themes by `ComponentContrastTest` (4.5:1 te
 | `SensorHistoryStrip(buckets, legend, summary, colorFor, onSeeAll)`, `SensorHourBucket` | `sensor/SensorHistoryStrip.kt` (buckets from `ui/screens/SensorHistory.kt`) | `pattern-sensor.html` |
 | `SensorAnomalyCard(icon, title, severity, ..., technicalDetails, rawObject)` | `sensor/SensorAnomalyCard.kt` | `component-sensor-anomaly-card.html` |
 | `SensorExplainerCard`, `SensorLinkRow`, `SensorEmptyState`, `SensorStatGrid` / `SensorStat` | `sensor/SensorExplainer.kt` | `pattern-sensor.html` |
-| `SensorDiagnosticsSection` (advanced only: detector health, thread metrics) | `sensor/SensorDiagnosticsSection.kt` | `pattern-sensor.html` |
+| `SensorDiagnosticsSection` (advanced only: subsystem status, detector health) | `sensor/SensorDiagnosticsSection.kt` | `pattern-sensor.html` |
 | `ObservationMap(points, selectedId)`, `MapPoint` (user positions only, private tile gate) | `sensor/ObservationMap.kt` | `pattern-cell-timeline.html` |
 | Event / anomaly type -> Material icon (`CellularEventType.icon()`, `WifiAnomalyType.icon()`, ...) | `sensor/SensorIcons.kt` | `iconography.html` |
 
@@ -209,7 +209,7 @@ its colour pairs are checked in both themes by `ComponentContrastTest` (4.5:1 te
 | Aircraft on the map (`docs/ADSB_RECEIVER.md` phases 3 and 4) | `ui/components/AdsbLiveMapLayer.kt`, `ui/screens/MapAdsbLayer.kt`, `ui/screens/MapAdsbSheet.kt` | `pattern-aircraft-map.html`, `pattern-aircraft-sheet.html` | - (the cards are the design) |
 | Surveillance aircraft detection (phase 4) | `adsb/detect/AircraftDetectionText.kt`, `ui/screens/DetectionAircraftSection.kt`, `ui/components/DetectionRowModel.kt` | `pattern-aircraft-detection.html` | - (the card is the design) |
 | Aircraft watch lists and the built-in law-enforcement list (phase 4) | `ui/screens/settings/AdsbWatchListScreen.kt`, `ui/screens/settings/AdsbLeRegistryCard.kt` | `pattern-aircraft-watch-list.html` | - (the card is the design) |
-| Aircraft receiver settings and status (design target, not built; phase 2) | planned `data/AdsbSettings.kt`, a page under `ui/screens/settings/` | `pattern-aircraft-receiver.html` | - (the cards are the design) |
+| Aircraft receiver settings and status | `ui/screens/settings/AdsbSettingsScreen.kt`, `data/AdsbSettings.kt` | `pattern-aircraft-receiver.html` | - (the cards are the design) |
 | Sensor screens (Cellular, Wi-Fi, Bluetooth LE, Satellite + GNSS, Ultrasonic, RF + Flipper) | `ui/components/sensor/SensorScreen.kt` + each sensor's `*Sensor*.kt` / `*DetectionScreen.kt` files | `pattern-sensor.html`, `component-sensor-anomaly-card.html` | `Sensor.dc.html`, `Wifi.dc.html`, `Bluetooth.dc.html`, `Satellite.dc.html`, `Ultrasonic.dc.html`, `Rf.dc.html` |
 | Cell info | `CellInfoScreen.kt`, `CellInfoSections.kt`, `CellInfoFormat.kt` | `pattern-sensor.html` (same scaffold) | `Sensor.dc.html` |
 | Cell tower timeline, Tower detail | `ui/screens/cellhistory/` | `pattern-cell-timeline.html` | `CellTimeline.dc.html` |
@@ -219,10 +219,9 @@ its colour pairs are checked in both themes by `ComponentContrastTest` (4.5:1 te
 | Emergency alert | `ui/EmergencyAlertActivity.kt` (window, sound, intent), `ui/EmergencyAlertScreen.kt` (UI), `ui/EmergencyAlertContent.kt` (extras) | `pattern-alert.html` | `Alert.dc.html` |
 | Lock screen | `ui/screens/LockScreen.kt`, `ui/screens/LockScreenLayout.kt` | `pattern-lock.html` | - (no drawing) |
 
-The aircraft cards are drawn ahead of the code. Their marker colours are the tokens `map.adsbAircraft` and
+The marker colours of the aircraft cards are the tokens `map.adsbAircraft` and
 `map.adsbGround` (`--fy-map-adsb-aircraft`, `--fy-map-adsb-ground`, `R.color.map_adsb_aircraft`, `R.color.map_adsb_ground`,
-`DesignTokens.*Colors.mapAdsbAircraft` / `mapAdsbGround`); the `FlockColors` fields and the `Theme.kt` lines are added
-with the map layer (step 3 under "Changing something").
+`FlockTheme.colors.mapAdsbAircraft` / `mapAdsbGround`).
 
 `pattern-detail-sheet.html` and `pattern-history-list.html` describe the retired bottom sheet and History tab, and
 `pattern-settings-category.html` the retired tabbed Detection settings screen; they are kept only for reference (marked
@@ -234,7 +233,7 @@ instead of it: CRITICAL "Very serious", HIGH "Serious", MEDIUM "Worth checking",
 information". The two verdict buttons are both outlined: neither answer is recommended, and green reads as "safe". From
 font scale 1.3 they are stacked.
 
-**The detail opens on the first tap**, in simple and advanced mode, from every list (Detections, Home "Needs attention",
+**The detail opens on the first tap**, in simple and advanced mode, from every list (Detections and its "Needs attention" tab,
 related detections, map sheet) and from notifications. No row expands in place first, and swipes are shortcuts, never the
 only path to an action ("It's fine" / "Concerning" are also on the detail's bottom bar).
 
@@ -253,13 +252,13 @@ Every sensor screen is one `SensorScreen` (`ui/components/sensor/SensorScreen.kt
 - **Technical details collapsed by default.** Each screen's and each card's Technical details use
   `TechnicalDetailsSection` (collapsed or absent in simple mode, collapsed by default in advanced mode too) and end with a
   `RawFieldsSection` of the source object, so a field without a bespoke row is still shown. `SensorDiagnosticsSection`
-  is advanced only and collects the 1 Hz health flow only while composed.
+  is advanced only; the screen collects the 1 Hz health flow inside that item, so only while it is composed.
 - **Icons, not emojis.** Event and anomaly types map to Material icons in `SensorIcons.kt`; no emoji in any sensor UI.
 - **Data in IBM Plex Mono.** Identifiers and measurements (cell id, MCC-MNC, ARFCN, PCI, MAC, BSSID, dBm, Hz, C/N0) use
   `FlockTheme.typography.dataMedium` / `dataSmall` (IBM Plex Mono); everything else is IBM Plex Sans.
 - **Maps** are `ObservationMap`: the user's own positions at observation time, never an online tower lookup; absent
   without `MAP_ENABLED`.
-- **OEM flags** drop whole screens or tabs (Ultrasonic, the RF screen's Flipper tab), never leave an empty section.
+- **OEM flags** drop whole screens or tabs (Ultrasonic, the RF screen's Flipper section), never leave an empty section.
 
 ### Settings pages
 
@@ -345,8 +344,8 @@ flags remove whole destinations.
 - Pushed full screen (no bottom bar): `Route.DetectionDetail(id)` and every settings or sensor screen. Notification deep
   links pass the detection id to `DetectionDetail`; details stack.
 - Sensor screens (all `SensorScreen`): `Route.Cellular`, `Route.WifiSecurity`, `Route.Bluetooth`, `Route.SatelliteDetection`
-  (`Route.Gnss` opens it on the GNSS tab), `Route.UltrasonicDetection`, `Route.RfDetection`; `Route.Flipper` opens the RF
-  screen on its Flipper tab. Cellular pushes `Route.CellInfo`, `Route.CellTimeline` and `Route.CellTower(cellId)`.
+  (`Route.Gnss` opens it on the GNSS tab), `Route.UltrasonicDetection`, `Route.RfDetection`; `Route.Flipper` opens the same
+  RF screen, which has the Flipper section on its one page. Cellular pushes `Route.CellInfo`, `Route.CellTimeline` and `Route.CellTower(cellId)`.
 - Settings: hub `Route.Settings`; pages `Route.Protection` (the legacy `Route.DetectionSettings` opens the same page) ->
   `Route.ProtectionSensor(sensor)`, `Route.Automation`, `Route.AlertCustomization`, `Route.BackgroundScanning`,
   `Route.Developer`, `Route.EspSniffer` (`ESP32_SNIFFER_ENABLED`), plus the existing settings routes.
@@ -452,7 +451,7 @@ Targets and tools of the Phase 6 performance work. Details in `baselineprofile/R
   - No filtering, sorting or grouping in composition: build lists in the ViewModel off the main thread.
   - Every lazy list item has a stable `key` and a `contentType`; no `hiltViewModel()` per item.
   - Infinite animations run only while active and are read only in `graphicsLayer {}` / `drawBehind {}`
-    (`rememberPulse`, `rememberSweepDegrees` in `ui/components/Motion.kt`).
+    (`rememberPulse` in `ui/components/Motion.kt`).
   - Sliders keep local state while dragging and persist in `onValueChangeFinished`.
   - Expensive text (spoken summaries, formatted dates) is built in `remember(keys)` or in the row model, not on
     every recomposition.

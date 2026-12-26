@@ -120,7 +120,7 @@ sealed interface Route {
 
     /**
      * Drones map: the drones being received over Remote ID now, and the recorded flights with
-     * their replay. Opened from the live drone banner, Home and the Map tab; gated by
+     * their replay. Opened from the live drone banner and Home; gated by
      * [OemFeatureFlags.MAP_ENABLED].
      */
     @Serializable data object Drones : Route

@@ -13,9 +13,9 @@ How sensitive a detection should be and what level its evidence supports: `.clau
    - BLE name regex → `data/model/BleNamePatterns.kt`
    - MAC OUI prefix → `data/model/DetectionPatternsIdentityTables.kt` or `DetectionPatternsVendorOuis.kt` (`MacPrefix` with `AA:BB:CC` format)
    - BLE service UUIDs → `data/model/DetectionPatterns.kt` / `DetectionPatternsIdentityTables.kt`; company-ID and member-UUID signatures → `data/model/VendorBleSignatures.kt`
-   - `DeviceTypeInfo` entry → `data/model/DeviceTypeInfoEntries.kt` (description, capabilities, privacy concerns, recommendations, source URLs)
+   - `DeviceTypeInfo` entry → `data/model/DeviceTypeInfoEntries.kt` (short and full description, capabilities, privacy concerns, recommendations; source URLs go in the pattern's `sourceUrl`)
 
-4. **Handler or monitor file** (if custom logic needed beyond pattern matching) - Add detection logic in the detector that owns the protocol (BLE/WiFi handlers; `service/CellularMonitor*.kt`, `monitoring/GnssSatelliteMonitor*.kt` + `detection/gnss/`, `service/Ultrasonic*.kt`, `service/RfSignalAnalyzer.kt` / `scanner/flipper/`, `monitoring/Satellite*.kt`). Prompt text belongs in `ai/` (`PromptTemplates`, `CompactPromptTemplates`), not in the handler. Map the new type to its toggle in `service/DetectionSettingsGate.kt`.
+4. **Handler or monitor file** (if custom logic needed beyond pattern matching) - Add detection logic in the detector that owns the protocol (BLE/WiFi handlers; `service/CellularMonitor*.kt`, `monitoring/GnssSatelliteMonitor*.kt` + `detection/gnss/`, `service/Ultrasonic*.kt`, `service/RfSignalAnalyzer.kt` / `scanner/flipper/`, `monitoring/Satellite*.kt`). Prompt text belongs in `ai/` (`PromptTemplates`, `CompactPromptTemplates`), not in the handler. Map the new type to its toggle in `service/DetectionSettingsGate.kt` (cellular and satellite: in `CellularDetectionHandler` / `SatelliteDetectionHandler`).
 
 5. **`ui/components/ThemeExtensions.kt`** - Add icon mapping if custom icon needed (emoji from DeviceType is used by default). For list display customization, see `ui/components/DetectionRow.kt` / `DetectionRowModel.kt`.
 
@@ -36,7 +36,7 @@ New patterns are automatically available in the settings UI when added to the ap
 
 ## LLM Assessment Integration
 
-Add a `DeviceTypeInfo` entry in `data/model/DeviceTypeInfoEntries.kt` with: description (what the device is), capabilities (what it can do), privacyConcerns (data collection, retention, access), recommendations (how to verify, what to do), and realWorldSources (URLs). This info is included in LLM prompts by the `ai/` prompt templates.
+The compact prompt and the rule-based analysis take their device context from the `DeviceTypeProfile` (step 6). The `DeviceTypeInfo` entry in `data/model/DeviceTypeInfoEntries.kt` is what the user reads: shortDescription and fullDescription (what the device is), capabilities (what it can do), privacyConcerns (data collection, retention, access) and recommendations (how to verify, what to do). It does not reach a prompt.
 
 For enriched heuristic data: add fields to the appropriate `EnrichedDetectorData` subclass and populate them where the detector builds the detection. The `DetectionAnalyzer` will automatically include enriched data in prompts when available.
 

@@ -394,7 +394,7 @@ class UltrasonicDetector(
 
     /**
      * What the measurements describe. Each type has one producer
-     * (determineAnomalyType in UltrasonicDetectorDescriptions.kt):
+     * (UltrasonicBeaconLogic.classify):
      *  - TRACKING_BEACON: a signal with modulation seen across frames that is not a short burst
      *  - ADVERTISING_BEACON: a short burst that ended inside the scan (the form of beacons
      *    embedded in broadcast or advert audio; the source itself is not identified)
