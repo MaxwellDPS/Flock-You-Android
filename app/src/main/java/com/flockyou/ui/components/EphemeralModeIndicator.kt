@@ -52,7 +52,7 @@ object EphemeralModeText {
     const val ENABLE_DIALOG =
         "This permanently deletes the saved history: detections, recorded drone flights, " +
             "cell tower history, remembered Wi-Fi network fingerprints, tyre sensor history, " +
-            "device integrity events and export copies waiting to be shared. From now on all of " +
+            "device integrity events, learned devices and export copies waiting to be shared. From now on all of " +
             "that is kept in memory only. It stays while the scanning service is alive, also " +
             "across Stop and Start, and is lost when the service ends or restarts (app update, " +
             "phone restart, Android closing it). Saved places, earlier scan captures, devices " +

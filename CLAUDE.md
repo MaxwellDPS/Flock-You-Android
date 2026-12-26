@@ -167,7 +167,7 @@ All paths relative to `app/src/main/java/com/flockyou/`.
 | `ai/correlation/BroadbandJammingRule.kt` | 239 | `BROADBAND_JAMMING` correlation: jamming in two bands (sub-GHz, WiFi, GNSS), or one plus supporting evidence, within 5 min |
 | `detection/ThreatScoring.kt` | 105 | Severity bands, `scoreToSeverity`, `reconcile` (level and score agree); impact factors are in `ImpactFactors.kt` |
 | `detection/ImpactFactors.kt` | 143 | The one impact-factor table, one entry per `DeviceType` (enforced by `ImpactFactorsTest`) |
-| `detection/handler/LearnedSignatureHandler.kt` | 607 | Devices the user learned ("Learn this device" in the detail menu, `ui/screens/MainViewModelLearn.kt`; removed one by one in Developer). A match needs the exact address or two agreeing factors: a service UUID or a MAC prefix alone never matches. Refused in ephemeral mode; not cut by category switches (`DetectionSettingsGate`); cleared by quick wipe and the screen-lock purge |
+| `detection/handler/LearnedSignatureHandler.kt` | 607 | Devices the user learned ("Learn this device" in the detail menu, `ui/screens/MainViewModelLearn.kt`; removed one by one in Developer). A match needs the exact address or two agreeing factors: a service UUID or a MAC prefix alone never matches. In ephemeral mode the list is in memory only (saved devices are deleted when the mode is switched on, session devices dropped when it ends); not cut by category switches (`DetectionSettingsGate`); cleared by quick wipe and the screen-lock purge |
 | `service/StoppedDetectorState.kt` | 45 | Clears the live reading of a detector that was switched off while scanning goes on (findings stay) |
 | `service/DetectorRestartPolicy.kt` | 120 | When the watchdog restarts a detector; `WifiRestartPolicy` skips a WiFi restart that cannot help (doze, WiFi off, no permission, monitor mode) |
 | `ai/AnalysisFeedbackTracker.kt` | 128 | "Feedback Learning": from 5 verdicts per device type the stored verdicts move the confidence shown with an analysis. Display only: never level, score, false-positive estimate or alerts; no store of its own |
@@ -706,7 +706,7 @@ Compile-time flags set in `gradle.properties`; they apply to the `oem` flavor on
 | `OEM_FEATURE_ANDROID_AUTO_ENABLED` | Android Auto car UI |
 | `OEM_FEATURE_NUKE_ENABLED` | Emergency data wipe (duress PIN, dead man's switch) |
 | `OEM_FEATURE_AI_ENABLED` | On-device LLM analysis |
-| `OEM_FEATURE_TOR_ENABLED` | Tor network routing |
+| `OEM_FEATURE_TOR_ENABLED` | Whether the Tor switch is offered. The stored switch alone decides about routing, and it stays visible while it is on (`torControlsShown`) |
 | `OEM_FEATURE_MAP_ENABLED` | Map display and geolocation |
 | `OEM_FEATURE_ADSB_ENABLED` | Aircraft receiver pages and subsystem |
 | `OEM_FEATURE_SELF_UPDATE_ENABLED` | App updates page, daily check and installer (`update/`; feed from `URL_APP_UPDATES`, see `docs/SELF_UPDATE.md`). The flag is for OEM builds; sideload always has the updater, reading the GitHub releases of `URL_GITHUB_REPO` (`GitHubReleases.kt`), and system never has it |

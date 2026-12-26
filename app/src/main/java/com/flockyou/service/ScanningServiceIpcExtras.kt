@@ -119,7 +119,13 @@ internal fun ScanningService.handleDetectionIpcMessage(msg: Message): Boolean {
         }
         ScanningServiceIpc.MSG_REMOVE_LEARNED_SIGNATURE -> {
             val id = data?.getString(ScanningServiceIpc.KEY_SIGNATURE_ID)
-            if (!id.isNullOrEmpty()) learnedSignatureHandler.removeSignature(id)
+            if (!id.isNullOrEmpty()) {
+                launchDetectionCommand("remove learned signature") {
+                    syncLearnedDevicesMode()
+                    learnedSignatureHandler.removeSignature(id)
+                    broadcastServiceFlags()
+                }
+            }
             true
         }
         else -> false
@@ -142,19 +148,13 @@ private fun ScanningService.launchDetectionCommand(what: String, block: suspend 
  * Learn a signature from a stored detection (in-memory list first, then the database).
  * Only BLE and WiFi detections carry something a signature can be built from.
  *
- * Nothing is learned in ephemeral mode: a signature is an observed address kept on disk. The stored
- * setting is read here; when it cannot be read nothing is written.
+ * In ephemeral mode the device is learned for the session: in memory only, never on disk. The stored
+ * setting is read here, because this process's copy is only kept current while it is scanning; when
+ * it cannot be read nothing is learned.
  */
 private suspend fun ScanningService.learnSignatureFromDetection(detectionId: String) {
-    val ephemeral = try {
-        privacySettingsRepository.settings.first().ephemeralModeEnabled
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: Exception) {
-        true
-    }
-    if (ephemeral) {
-        Log.i(TAG, "Signature not learned: ephemeral mode")
+    if (!syncLearnedDevicesMode()) {
+        Log.w(TAG, "Signature not learned: the privacy settings cannot be read")
         return
     }
     val detection = ephemeralRepository.getDetectionById(detectionId)
@@ -189,6 +189,17 @@ private suspend fun ScanningService.learnSignatureFromDetection(detectionId: Str
         )
         else -> Log.w(TAG, "Cannot learn signature for ${detection.protocol} detection $detectionId")
     }
+    broadcastServiceFlags()
+}
+
+/** Gives the learned-device list the stored ephemeral setting. False when it cannot be read. */
+private suspend fun ScanningService.syncLearnedDevicesMode(): Boolean = try {
+    learnedSignatureHandler.setEphemeralMode(privacySettingsRepository.settings.first().ephemeralModeEnabled)
+    true
+} catch (e: CancellationException) {
+    throw e
+} catch (e: Exception) {
+    false
 }
 
 

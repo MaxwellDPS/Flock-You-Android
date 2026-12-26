@@ -2,6 +2,8 @@ package com.flockyou.service
 
 import android.os.Bundle
 import androidx.compose.runtime.Immutable
+import com.flockyou.detection.handler.LearnedSignature
+import com.flockyou.detection.handler.LearnedSignatureCodec
 import com.flockyou.scanner.esp.EspBoardStatus
 import com.flockyou.scanner.esp.EspSnifferStatus
 import com.google.gson.JsonArray
@@ -29,6 +31,8 @@ import kotlinx.coroutines.flow.map
  * - [espSnifferStatus]: USB sniffer boards (ScanningServiceState.espSnifferStatus): running,
  *   per-board status (at most [ServiceFlagsCodec.MAX_ESP_BOARDS]), waiting for USB permission,
  *   Zigbee/Thread device count and keys (at most [ServiceFlagsCodec.MAX_ZIGBEE_KEYS]).
+ * - [sessionLearnedDevices]: devices learned in ephemeral mode. They exist only in the service's
+ *   memory, so this is the only way the UI process can list and confirm them; empty otherwise.
  */
 @Immutable
 data class ServiceFlags(
@@ -37,12 +41,14 @@ data class ServiceFlags(
     val highActivityDevices: List<String> = emptyList(),
     val shannonDiagStatus: SubsystemStatus = SubsystemStatus.Idle,
     val wifiMonitorStatus: SubsystemStatus = SubsystemStatus.Idle,
-    val espSnifferStatus: EspSnifferStatus = EspSnifferStatus()
+    val espSnifferStatus: EspSnifferStatus = EspSnifferStatus(),
+    val sessionLearnedDevices: List<LearnedSignature> = emptyList()
 )
 
 /**
  * This value with the hardware fields ([ServiceFlags.espSnifferStatus],
- * [ServiceFlags.wifiMonitorStatus]) reset to their defaults.
+ * [ServiceFlags.wifiMonitorStatus]) and the session's learned devices (addresses, shown only in
+ * Developer) reset to their defaults.
  *
  * The sniffer status carries per-board record counters that change about once per second
  * while a board captures. Consumers that do not show hardware status (MainUiState, Home) must
@@ -50,8 +56,14 @@ data class ServiceFlags(
  * the HardwareState flow (hardwareStateFlow) reads the raw flags.
  */
 fun ServiceFlags.withoutHardwareStatus(): ServiceFlags =
-    if (espSnifferStatus == DEFAULT_ESP_SNIFFER_STATUS && wifiMonitorStatus == SubsystemStatus.Idle) this
-    else copy(espSnifferStatus = DEFAULT_ESP_SNIFFER_STATUS, wifiMonitorStatus = SubsystemStatus.Idle)
+    if (espSnifferStatus == DEFAULT_ESP_SNIFFER_STATUS && wifiMonitorStatus == SubsystemStatus.Idle &&
+        sessionLearnedDevices.isEmpty()
+    ) this
+    else copy(
+        espSnifferStatus = DEFAULT_ESP_SNIFFER_STATUS,
+        wifiMonitorStatus = SubsystemStatus.Idle,
+        sessionLearnedDevices = emptyList()
+    )
 
 /**
  * [withoutHardwareStatus] of each value, emitted only when a non-hardware flag changes.
@@ -77,6 +89,7 @@ object ServiceFlagsCodec {
     const val KEY_SHANNON_DIAG_STATUS = "svc_flags_shannon_diag_status"
     const val KEY_WIFI_MONITOR_STATUS = "svc_flags_wifi_monitor_status"
     const val KEY_ESP_SNIFFER_STATUS_JSON = "svc_flags_esp_sniffer_status_json"
+    const val KEY_SESSION_LEARNED_JSON = "svc_flags_session_learned_json"
 
     /** Bound on the high-activity list so one message can never get near the binder limit. */
     const val MAX_HIGH_ACTIVITY_DEVICES = 256
@@ -87,14 +100,15 @@ object ServiceFlagsCodec {
     /** Bound on the Zigbee/Thread device keys carried. */
     const val MAX_ZIGBEE_KEYS = 256
 
-    /** Flat form: Boolean, Boolean, ArrayList<String>, String, String, String. */
+    /** Flat form: Boolean, Boolean, ArrayList<String>, String, String, String, String. */
     fun encode(flags: ServiceFlags): Map<String, Any> = mapOf(
         KEY_MIC_FOREGROUND_REFUSED to flags.microphoneForegroundRefused,
         KEY_DATABASE_AVAILABLE to flags.databaseAvailable,
         KEY_HIGH_ACTIVITY_DEVICES to ArrayList(flags.highActivityDevices.takeLast(MAX_HIGH_ACTIVITY_DEVICES)),
         KEY_SHANNON_DIAG_STATUS to flags.shannonDiagStatus.toIpcString(),
         KEY_WIFI_MONITOR_STATUS to flags.wifiMonitorStatus.toIpcString(),
-        KEY_ESP_SNIFFER_STATUS_JSON to espStatusToJson(flags.espSnifferStatus)
+        KEY_ESP_SNIFFER_STATUS_JSON to espStatusToJson(flags.espSnifferStatus),
+        KEY_SESSION_LEARNED_JSON to LearnedSignatureCodec.encode(flags.sessionLearnedDevices)
     )
 
     /** Decodes from any key lookup (a Bundle, a Map...). Garbage gives the defaults. */
@@ -119,7 +133,8 @@ object ServiceFlagsCodec {
             highActivityDevices = devices.take(MAX_HIGH_ACTIVITY_DEVICES),
             shannonDiagStatus = status(KEY_SHANNON_DIAG_STATUS, defaults.shannonDiagStatus),
             wifiMonitorStatus = status(KEY_WIFI_MONITOR_STATUS, defaults.wifiMonitorStatus),
-            espSnifferStatus = esp
+            espSnifferStatus = esp,
+            sessionLearnedDevices = LearnedSignatureCodec.decode(value(KEY_SESSION_LEARNED_JSON) as? String)
         )
     }
 
