@@ -594,9 +594,9 @@ Device types by category. The complete list is the `DeviceType` enum in `data/mo
 | `HIDDEN_CAMERA` | Hidden Camera | Covert WiFi-enabled camera |
 | `SMART_GLASSES` | Camera Smart Glasses | Wearable camera glasses |
 | `CCTV_CAMERA` | CCTV Camera | Standard surveillance camera |
-| `PTZ_CAMERA` | PTZ Camera | Pan-tilt-zoom surveillance camera |
-| `THERMAL_CAMERA` | Thermal Camera | Infrared/thermal imaging camera |
-| `NIGHT_VISION` | Night Vision Device | Night vision surveillance equipment |
+| `PTZ_CAMERA` | PTZ Camera | Address of a maker of steerable cameras (LOW) |
+| `THERMAL_CAMERA` | Thermal Camera | Hotspot of a thermal scope, monocular or camera; mostly hunting gear |
+| `NIGHT_VISION` | Night Vision Device | Hotspot or Bluetooth name of a night-vision scope, monocular or camera |
 
 ### Law Enforcement Technology
 
@@ -667,8 +667,9 @@ Device types by category. The complete list is the `DeviceType` enum in `data/mo
 | `RF_INTERFERENCE` | RF Interference | Sustained shift of the WiFi signal environment |
 | `RF_ANOMALY` | RF Anomaly | Unusual share of hidden WiFi networks |
 | `SURVEILLANCE_INFRASTRUCTURE` | Surveillance Infrastructure | Cluster of surveillance-camera WiFi networks |
+| `HIDDEN_TRANSMITTER` | Hidden Transmitter | One sub-GHz frequency occupied for five minutes or more with nothing decodable (Flipper Zero) |
 
-`HIDDEN_TRANSMITTER` is in the enum but no detector assigns it.
+`CLEARVIEW_AI` and `PALANTIR_DEVICE` are in the enum but no detector assigns them: both are software, and no radio identifier of their hardware is published.
 
 ### Smart Home and IoT
 
@@ -813,6 +814,7 @@ The method names describe measured traits of the signal; the app does not identi
 | `RF_INTERFERENCE` | WiFi Environment Change | Sustained shift of the average WiFi signal strength |
 | `RF_SUBGHZ_SIGNAL` | Sub-GHz Signal | Sub-GHz transmission received by the Flipper Zero |
 | `RF_SUBGHZ_REPLAY` | Sub-GHz Code Repeated | The same decoded sub-GHz code arrived in several separate transmissions within a minute |
+| `RF_STEADY_CARRIER` | Steady Sub-GHz Carrier | One sub-GHz frequency was occupied for minutes without a frame that can be decoded |
 | `RF_SUBGHZ_FOLLOWING` | Sub-GHz Transmitter Following | The same decoded sub-GHz transmitter (remote, sensor) was received at three or more of your places |
 | `IR_SIGNAL` | Infrared Signal | Infrared remote-control signal decoded by the Flipper Zero |
 | `RF_TPMS_FOLLOWING` | Vehicle Following (TPMS) | Same tyre pressure sensor ID seen at several places along your route |

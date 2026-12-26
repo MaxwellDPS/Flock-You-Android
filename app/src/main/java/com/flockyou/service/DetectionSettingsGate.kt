@@ -103,7 +103,10 @@ object DetectionSettingsGate {
         DeviceType.GRAYKEY_DEVICE -> BlePattern.GRAYKEY
         DeviceType.SMART_GLASSES -> BlePattern.SMART_GLASSES
         DeviceType.DRONE -> BlePattern.DRONE_NAME
-        DeviceType.UNKNOWN_SURVEILLANCE -> BlePattern.GENERIC_SURVEILLANCE
+        DeviceType.THERMAL_CAMERA, DeviceType.NIGHT_VISION -> BlePattern.THERMAL_NIGHT_VISION
+        DeviceType.TRAFFIC_SENSOR -> BlePattern.TRAFFIC_SENSOR
+        // Known over Bluetooth only by the maker's address: no switch of their own
+        DeviceType.UNKNOWN_SURVEILLANCE, DeviceType.FACIAL_RECOGNITION, DeviceType.PTZ_CAMERA -> BlePattern.GENERIC_SURVEILLANCE
         DeviceType.FLIPPER_ZERO_SPAM -> BlePattern.BLE_SPAM
         DeviceType.BODY_CAMERA, DeviceType.POLICE_RADIO, DeviceType.POLICE_VEHICLE, DeviceType.FLEET_VEHICLE ->
             BlePattern.POLICE_EQUIPMENT
@@ -135,6 +138,10 @@ object DetectionSettingsGate {
         }
         return when (d.deviceType) {
             DeviceType.HIDDEN_CAMERA -> WifiPattern.HIDDEN_CAMERA_WIFI
+            DeviceType.THERMAL_CAMERA, DeviceType.NIGHT_VISION -> WifiPattern.THERMAL_NIGHT_VISION
+            DeviceType.PTZ_CAMERA -> WifiPattern.PTZ_CAMERA
+            DeviceType.FACIAL_RECOGNITION -> WifiPattern.FACE_RECOGNITION
+            DeviceType.TRAFFIC_SENSOR -> WifiPattern.TRAFFIC_SENSOR
             DeviceType.POLICE_RADIO, DeviceType.POLICE_VEHICLE, DeviceType.MOTOROLA_POLICE_TECH -> WifiPattern.POLICE_HOTSPOT
             DeviceType.SURVEILLANCE_VAN -> WifiPattern.SURVEILLANCE_VAN
             DeviceType.STINGRAY_IMSI -> WifiPattern.STINGRAY_WIFI
@@ -178,6 +185,7 @@ object DetectionSettingsGate {
         DetectionMethod.IR_SIGNAL, DetectionMethod.RF_HIDDEN_TRANSMITTER -> RfPattern.HIDDEN_TRANSMITTER
         DetectionMethod.RF_TPMS_FOLLOWING, DetectionMethod.RF_TPMS_SIGHTING -> RfPattern.TPMS_FOLLOWING
         DetectionMethod.RF_SUBGHZ_FOLLOWING -> RfPattern.SUBGHZ_FOLLOWING
+        DetectionMethod.RF_STEADY_CARRIER -> RfPattern.STEADY_CARRIER
         // ADS-B: a list match plus an orbit needs both toggles; the rules only combine them
         // when both are on, so either one maps here (the list is the stronger claim)
         DetectionMethod.ADSB_WATCH_LIST, DetectionMethod.ADSB_WATCH_LIST_ORBIT,

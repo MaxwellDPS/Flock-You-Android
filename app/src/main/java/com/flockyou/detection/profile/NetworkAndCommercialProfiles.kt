@@ -235,19 +235,19 @@ internal fun networkAndCommercialProfiles(): Map<DeviceType, DeviceTypeProfile> 
 
         DeviceType.THERMAL_CAMERA to DeviceTypeProfile(
             deviceType = DeviceType.THERMAL_CAMERA,
-            description = "Thermal/infrared camera that can see heat signatures through walls, detect people in darkness, and identify concealed individuals.",
+            description = "Thermal camera. It shows surface heat, so it finds people in darkness and behind thin cover such as leaves; it does not see through walls or glass. Most handheld ones are hunting or building inspection tools.",
             category = "Thermal Surveillance",
             surveillanceType = "Thermal Imaging",
             typicalOperator = "Law enforcement, security, military",
             legalFramework = "Kyllo v. US restricts warrantless thermal imaging of homes",
             dataCollected = listOf(
                 "Heat signature images",
-                "Body detection through obstacles",
+                "People and animals in darkness",
                 "Movement patterns in darkness"
             ),
             privacyImpact = PrivacyImpact.HIGH,
             recommendations = listOf(
-                Recommendation(1, "Be aware thermal can see through some barriers", RecommendationUrgency.HIGH),
+                Recommendation(1, "Darkness does not hide you from a thermal camera; walls and glass do", RecommendationUrgency.HIGH),
                 Recommendation(2, "Thermal imaging of homes requires warrant (Kyllo)", RecommendationUrgency.INFORMATIONAL)
             ),
             aiPromptTemplate = null,
@@ -379,7 +379,7 @@ internal fun networkAndCommercialProfiles(): Map<DeviceType, DeviceTypeProfile> 
         // ==================== Facial Recognition ====================
         DeviceType.FACIAL_RECOGNITION to DeviceTypeProfile(
             deviceType = DeviceType.FACIAL_RECOGNITION,
-            description = "Facial recognition system detected. Captures and analyzes faces for identification. May be connected to law enforcement databases.",
+            description = "Equipment of a maker of face recognition terminals, usually at a door. Such terminals compare a face with the people enrolled there; some models only read cards or fingerprints. The radio signal does not say which, or who runs it.",
             category = "Biometric Surveillance",
             surveillanceType = "Facial Recognition",
             typicalOperator = "Law enforcement, businesses, venues",

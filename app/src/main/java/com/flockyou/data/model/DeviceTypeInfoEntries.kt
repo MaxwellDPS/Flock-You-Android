@@ -668,17 +668,21 @@ internal object DeviceTypeInfoEntries {
             DeviceType.HIDDEN_TRANSMITTER -> DetectionPatterns.DeviceTypeInfo(
                 name = "Hidden Transmitter",
                 shortDescription = "Possible Covert RF Transmission",
-                fullDescription = "A potential hidden RF transmitter has been detected. This could be " +
-                    "a bug, tracker, or other covert transmission device.",
+                fullDescription = "One radio frequency stays occupied without a signal that can be decoded. " +
+                    "An analog listening device does this; so do baby monitors, wireless headphones and " +
+                    "microphones, and some chargers.",
                 capabilities = listOf(
-                    "Continuous RF transmission",
-                    "May transmit audio/video/data",
-                    "Could be a tracking device"
+                    "If it is a listening device: sends the sound of the room all the time",
+                    "Range from a few rooms to a few hundred metres"
                 ),
                 privacyConcerns = listOf(
-                    "Covert audio/video surveillance",
-                    "Location tracking",
-                    "Data exfiltration"
+                    "Conversations could be heard by someone with a receiver nearby"
+                ),
+                recommendations = listOf(
+                    "Switch off baby monitors, wireless headphones and chargers one by one and see whether it stops",
+                    "Carry the Flipper around: the signal gets stronger towards the transmitter",
+                    "Check power strips, lamps and other items somebody else brought in",
+                    "A listening device can also use the mobile network, Wi-Fi or a frequency that is not checked"
                 )
             )
             DeviceType.VEHICLE_TPMS -> DetectionPatterns.DeviceTypeInfo(
@@ -910,9 +914,10 @@ internal object DeviceTypeInfoEntries {
             DeviceType.FACIAL_RECOGNITION -> DetectionPatterns.DeviceTypeInfo(
                 name = "Facial Recognition System",
                 shortDescription = "Face Detection Camera",
-                fullDescription = "Camera system with facial recognition capabilities for identification.",
-                capabilities = listOf("Face detection", "Identity matching"),
-                privacyConcerns = listOf("Biometric data collection", "Identity tracking")
+                fullDescription = "Door terminal or camera of a maker of face recognition equipment. Terminals compare a face with the people enrolled there; some models only read cards or fingerprints. Installed ones are mostly wired, so few can be seen by radio.",
+                capabilities = listOf("Face detection", "Matching against enrolled people", "Log of who came and when"),
+                privacyConcerns = listOf("Biometric data collection", "Records of when a person was at the door"),
+                recommendations = listOf("Look for a terminal with a camera beside a door", "Ask the operator what is stored and for how long")
             )
             // Tracker Devices
             DeviceType.AIRTAG -> DetectionPatterns.DeviceTypeInfo(
@@ -983,9 +988,10 @@ internal object DeviceTypeInfoEntries {
             DeviceType.TRAFFIC_SENSOR -> DetectionPatterns.DeviceTypeInfo(
                 name = "Traffic Sensor",
                 shortDescription = "Traffic Monitoring Sensor",
-                fullDescription = "Sensor for monitoring traffic flow and conditions.",
-                capabilities = listOf("Vehicle counting", "Speed estimation"),
-                privacyConcerns = listOf("Movement pattern data")
+                fullDescription = "Speed display, radar or video sensor, or travel-time reader beside a road. Travel-time readers recognise passing phones and cars by their Bluetooth or Wi-Fi address.",
+                capabilities = listOf("Vehicle counting", "Speed measurement", "Travel-time readers: the same phone recognised at two places"),
+                privacyConcerns = listOf("Travel-time readers can follow a device address along a road"),
+                recommendations = listOf("Nothing urgent", "Switch Bluetooth and Wi-Fi off while driving if you do not want to be counted")
             )
             // Law Enforcement Specific
             DeviceType.SHOTSPOTTER -> DetectionPatterns.DeviceTypeInfo(
@@ -1381,16 +1387,18 @@ internal object DeviceTypeInfoEntries {
             DeviceType.THERMAL_CAMERA -> DetectionPatterns.DeviceTypeInfo(
                 name = "Thermal Camera",
                 shortDescription = "Infrared/Thermal Imaging",
-                fullDescription = "Camera using thermal imaging to detect heat signatures.",
-                capabilities = listOf("Heat detection", "Night operation"),
-                privacyConcerns = listOf("Sees through concealment", "Activity detection in private spaces")
+                fullDescription = "Camera that shows surface heat. Handheld ones are mostly hunting scopes and monoculars or building inspection tools; police and security use them too. Its hotspot is on only while the picture is shared with a phone.",
+                capabilities = listOf("Finds people and animals in darkness", "Records and streams the picture to a phone"),
+                privacyConcerns = listOf("Darkness and thin cover such as leaves do not hide a person", "It does not see through walls or glass"),
+                recommendations = listOf("Expect one near hunting grounds and building sites", "Near a home at night, look for a person with a scope or monocular")
             )
             DeviceType.NIGHT_VISION -> DetectionPatterns.DeviceTypeInfo(
                 name = "Night Vision Device",
                 shortDescription = "Low-Light Imaging",
-                fullDescription = "Device using infrared or image intensification for night surveillance.",
-                capabilities = listOf("Low-light operation"),
-                privacyConcerns = listOf("Surveillance in darkness")
+                fullDescription = "Scope, monocular, goggles or boat camera for low light. Most are hunting, boating or outdoor gear. Its hotspot is on only while the picture is shared with a phone.",
+                capabilities = listOf("Sees in low light, often with its own infrared lamp", "Records and streams the picture to a phone"),
+                privacyConcerns = listOf("A person can be watched in the dark without noticing"),
+                recommendations = listOf("Expect one near hunting grounds and harbours", "An infrared lamp shows as a pale light in many phone cameras")
             )
         }
     }

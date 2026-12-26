@@ -421,6 +421,10 @@ object FeasibilityData {
             WifiPattern.DRONE_REMOTE_ID_NAN,
             WifiPattern.EVIL_TWIN,
             WifiPattern.HIDDEN_CAMERA_WIFI,
+            WifiPattern.THERMAL_NIGHT_VISION,
+            WifiPattern.PTZ_CAMERA,
+            WifiPattern.FACE_RECOGNITION,
+            WifiPattern.TRAFFIC_SENSOR,
             WifiPattern.GENERIC_SUSPECT -> null
         }
     }

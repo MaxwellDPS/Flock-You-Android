@@ -81,7 +81,14 @@ private val WIFI_PATTERN_GROUPS: List<PatternGroup<WifiPattern>> = patternGroups
         WifiPattern.STINGRAY_WIFI,
         WifiPattern.JOINED_NETWORK_MITM
     ),
-    "Tracking and cameras" to listOf(WifiPattern.FOLLOWING_NETWORK, WifiPattern.HIDDEN_CAMERA_WIFI),
+    "Tracking and cameras" to listOf(
+        WifiPattern.FOLLOWING_NETWORK,
+        WifiPattern.HIDDEN_CAMERA_WIFI,
+        WifiPattern.FACE_RECOGNITION,
+        WifiPattern.PTZ_CAMERA,
+        WifiPattern.THERMAL_NIGHT_VISION,
+        WifiPattern.TRAFFIC_SENSOR
+    ),
     "Drones" to listOf(
         WifiPattern.DRONE_REMOTE_ID,
         WifiPattern.DRONE_REMOTE_ID_NAN,
