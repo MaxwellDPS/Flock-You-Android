@@ -117,10 +117,11 @@ fun DeveloperSettingsScreen(
     // Learned signatures: read from the multi-process store off the main thread, only when shown.
     var signatureReload by rememberSaveable { mutableIntStateOf(0) }
     var signatures by remember { mutableStateOf<List<LearnedSignatureRow>?>(null) }
-    LaunchedEffect(showSignatures, signatureReload) {
+    val sessionLearned by settingsViewModel.sessionLearnedDevices.collectAsStateWithLifecycle()
+    LaunchedEffect(showSignatures, signatureReload, sessionLearned) {
         if (showSignatures) {
             signatures = null
-            signatures = loadLearnedSignatureRows(context)
+            signatures = loadLearnedSignatureRows(context, sessionLearned)
         }
     }
 

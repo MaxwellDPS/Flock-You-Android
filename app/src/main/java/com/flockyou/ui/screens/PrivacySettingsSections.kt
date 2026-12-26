@@ -31,6 +31,7 @@ import com.flockyou.data.PrivacySettings
 import com.flockyou.data.RetentionPeriod
 import com.flockyou.data.repository.DetectionRepository
 import com.flockyou.data.repository.EphemeralDetectionRepository
+import com.flockyou.data.torControlsShown
 import com.flockyou.network.TorConnectionStatus
 import com.flockyou.ui.components.EphemeralModeText
 import com.flockyou.ui.components.KeyValueRow
@@ -260,7 +261,7 @@ internal fun PrivacyTechnicalDetails(
     val memoryCount by remember(ephemeralRepository) { ephemeralRepository.totalDetectionCount }
         .collectAsStateWithLifecycle(initialValue = null)
 
-    if (OemFeatureFlags.TOR_ENABLED) {
+    if (torControlsShown(OemFeatureFlags.TOR_ENABLED, networkSettings.useTorProxy)) {
         val orbotInstalled by viewModel.isOrbotInstalled.collectAsStateWithLifecycle()
         val orbotRunning by viewModel.isOrbotRunning.collectAsStateWithLifecycle()
         val torStatus by viewModel.torConnectionStatus.collectAsStateWithLifecycle()

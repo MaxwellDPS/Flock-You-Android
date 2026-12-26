@@ -17,6 +17,14 @@ data class NetworkSettings(
     val torProxyPort: Int = 9050
 )
 
+/**
+ * Who decides about Tor: the user's stored switch ([NetworkSettings.useTorProxy]), alone. Every
+ * request follows it, whatever the build. `OemFeatureFlags.TOR_ENABLED` only decides whether a
+ * build offers the switch. A build without the flag still shows it while it is on (switched on in
+ * an earlier build), so the app neither leaves Tor silently nor blocks requests with no way out.
+ */
+fun torControlsShown(offeredByBuild: Boolean, useTorProxy: Boolean): Boolean = offeredByBuild || useTorProxy
+
 @Singleton
 class NetworkSettingsRepository @Inject constructor(
     @ApplicationContext private val context: Context

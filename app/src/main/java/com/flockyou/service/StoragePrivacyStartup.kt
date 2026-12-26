@@ -72,6 +72,7 @@ internal fun ScanningService.loadStoragePrivacyBeforeScanning() {
     // positions may be stored
     cellularMonitor?.storeLocation = stored.storeLocationWithDetections
     joinedNetworkMonitor?.setEphemeralMode(stored.ephemeralModeEnabled)
+    learnedSignatureHandler.setEphemeralMode(stored.ephemeralModeEnabled)
     if (stored.ephemeralModeEnabled) {
         if (joinedNetworkMonitor == null) deleteJoinedNetworkFile()
     }

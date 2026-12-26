@@ -6,6 +6,7 @@ import com.flockyou.data.repository.CellularDao
 import com.flockyou.data.repository.DetectionRepository
 import com.flockyou.data.repository.FlockYouDatabase
 import com.flockyou.data.repository.ProbeRunRepository
+import com.flockyou.detection.handler.LearnedSignatureStore
 import com.flockyou.detection.tpms.TpmsStateStore
 import com.flockyou.export.ExportShareFiles
 import com.flockyou.integrity.IntegritySettingsRepository
@@ -25,7 +26,7 @@ import java.io.File
  * Deletes everything observed that is stored on disk when ephemeral mode is switched on: what
  * the confirmation dialog promises (detections, recorded drone flights, cell tower history,
  * remembered Wi-Fi network fingerprints, tyre sensor history, active-probe runs and observations,
- * device integrity events) plus the
+ * device integrity events, learned devices) plus the
  * plaintext export copies in the cache.
  *
  * One function for both sides: the settings screen calls it when it writes the setting (so the
@@ -89,6 +90,7 @@ object EphemeralStoredDataPurge {
                 filesDir = app.filesDir,
                 cacheDir = app.cacheDir,
                 clearIntegrityEvents = { IntegritySettingsRepository(app).clearEvents() },
+                clearLearnedDevices = { LearnedSignatureStore(app).save(emptyList()) },
                 wipeProbeRuns = { wipeProbeRuns(app) },
                 // Tracker sightings held in memory, in this and the other process (the Flipper
                 // link's in the main process, the BLE ledger in :scanning)
@@ -106,6 +108,7 @@ object EphemeralStoredDataPurge {
         filesDir: File,
         cacheDir: File,
         clearIntegrityEvents: suspend () -> Unit,
+        clearLearnedDevices: suspend () -> Unit,
         wipeProbeRuns: suspend () -> Unit = {},
         wipeTrackerMemory: suspend () -> Unit = {},
         wipeTyreSensorMemory: suspend () -> Unit = {}
@@ -123,6 +126,7 @@ object EphemeralStoredDataPurge {
         "joined networks" to { withContext(Dispatchers.IO) { deleteJoinedNetworkFile(filesDir) } },
         "tyre sensors" to { withContext(Dispatchers.IO) { TpmsStateStore(File(filesDir, TPMS_DIR)).delete() } },
         "integrity events" to clearIntegrityEvents,
+        "learned devices" to clearLearnedDevices,
         "export copies" to { withContext(Dispatchers.IO) { ExportShareFiles.wipe(cacheDir); Unit } },
         "tracker memory" to wipeTrackerMemory,
         "tyre sensor memory" to wipeTyreSensorMemory

@@ -99,6 +99,8 @@ enum class BlePattern(val displayName: String, val description: String, val defa
     CELLEBRITE("Cellebrite Devices", "Cellebrite mobile forensics equipment", true),
     GRAYKEY("GrayKey Devices", "GrayKey iPhone unlocking devices", true),
     SMART_GLASSES("Camera Smart Glasses", "Ray-Ban/Oakley Meta, Snap Spectacles and other camera glasses", true),
+    THERMAL_NIGHT_VISION("Night-Vision Optics", "Head-mounted night-vision devices by Bluetooth name (SiOnyx Opsin), and devices with the address of a thermal camera maker", true),
+    TRAFFIC_SENSOR("Traffic Sensors and Speed Displays", "Carmanah SpeedCheck displays by Bluetooth name, and devices with the address of a traffic sensor maker", true),
     DRONE_REMOTE_ID("Drone Remote ID (Bluetooth)", "Drones broadcasting ASTM F3411 Remote ID over Bluetooth 4 / 5 long range: shows drone and operator position", true),
     DRONE_NAME("Drones by Bluetooth Name", "Drones and drone controllers whose Bluetooth name is that of a DJI, Parrot, Autel or Skydio product. A name can be copied, so this is a weaker sign than Remote ID", true),
     DRONE_APPROACH("Drone Approaching (Bluetooth Remote ID)", "Alert when a Remote ID drone flies a closing course towards your position. Needs this phone's location", true),
@@ -139,6 +141,10 @@ enum class WifiPattern(val displayName: String, val description: String, val def
     KARMA_ATTACK("Karma Access Point", "An access point that answers requests for any network name. Needs raw-frame capture (monitor mode)", true),
     FOLLOWING_NETWORK("Network Following You", "The same access point heard at places far apart, on one trip or on different days. Needs this phone's location", true),
     HIDDEN_CAMERA_WIFI("Hidden Camera WiFi", "Access points with a camera maker's address or a camera-style name, or that describe themselves as a camera (Android 11+)", true),
+    THERMAL_NIGHT_VISION("Thermal and Night-Vision Optics", "Hotspots of thermal and night-vision scopes, monoculars and cameras (HIKMICRO, Pulsar, InfiRay, FLIR Scion, SiOnyx and others). Usually hunting gear; seen only while the owner shares the picture with a phone", true),
+    FACE_RECOGNITION("Face Recognition Terminals", "Door terminals of Hikvision in setup mode, and access points with the address of a maker of face and fingerprint terminals. Installed terminals are mostly wired and are not seen", true),
+    TRAFFIC_SENSOR("Traffic Sensors and Speed Displays", "Radarsign speed displays by name, and access points with the address of a traffic sensor maker. Some of these count passing phones", true),
+    PTZ_CAMERA("Steerable (PTZ) Cameras", "Access points with the address of a maker of remote-controlled pan-tilt-zoom cameras. Most such cameras are wired and are not seen", true),
     // Name kept (stored in settings); it now gates the open-network finding
     GENERIC_SUSPECT("Strong Open Network", "An unencrypted network first seen at very strong signal (a few metres away). Low priority, no notification", true)
 }
@@ -172,8 +178,8 @@ enum class RfPattern(val displayName: String, val description: String, val defau
     // SPECTRUM_ANOMALY was removed: nothing ever measured a spectrum. Flipper sub-GHz signals,
     // which were stored under that name's method, have their own switch (SUBGHZ_SIGNAL).
     HIDDEN_NETWORK("Hidden WiFi Networks", "Flags an unusual number of hidden WiFi networks (counted from WiFi scans; often a false alarm near mesh and enterprise WiFi)", false),
-    // Name kept (stored in settings); nothing detects a transmitter. It gates what was stored
-    // under it: infrared signals decoded by a Flipper Zero.
+    // Name kept (stored in settings). It gates infrared signals decoded by a Flipper Zero, which
+    // were stored under it; hidden transmitters have their own switch (STEADY_CARRIER).
     HIDDEN_TRANSMITTER("Infrared Signals (Flipper)", "Stores infrared remote-control signals decoded by a Flipper Zero", true),
     TPMS_FOLLOWING("Vehicle Following (TPMS)", "Flags a vehicle whose tyre pressure sensor ID keeps reappearing along your route (needs Flipper Zero)", true),
     INTERFERENCE("WiFi Environment Change", "Flags a sudden change in the number or strength of nearby WiFi networks", false),
@@ -182,6 +188,7 @@ enum class RfPattern(val displayName: String, val description: String, val defau
     // Its own switch, so turning off routine decoded-signal storage (SUBGHZ_SIGNAL, which the
     // Essential preset leaves out) does not also drop replay-attack evidence
     SUBGHZ_REPLAY("Repeated Sub-GHz Codes (Flipper)", "Flags the same decoded remote code received in three or more separate transmissions within a minute. For a rolling-code remote this is not normal use (a captured code being replayed); for a fixed-code remote it is only noted", true),
+    STEADY_CARRIER("Hidden Transmitters (Flipper)", "Flags one sub-GHz frequency that stays occupied for five minutes or more with nothing decodable, as an analog listening device does. Baby monitors and wireless headphones look the same. Only ten frequencies are checked", true),
     // Aircraft heard by the USB ADS-B receiver (adsb/detect/). The receiver itself is off by
     // default; these only matter once it is on.
     AIRCRAFT_WATCH_LIST("Aircraft on Your Watch List (ADS-B)", "Flags an aircraft whose address is on a watch list you imported. High for a list its publisher marked as surveillance aircraft, medium for any other list. ADS-B can be faked", true),

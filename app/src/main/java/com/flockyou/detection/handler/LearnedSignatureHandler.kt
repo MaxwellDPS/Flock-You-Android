@@ -115,12 +115,15 @@ class LearnedSignatureHandler internal constructor(
     // ==================== Persistence ====================
     // Learned signatures are a watch list the user built on purpose: they are kept in a
     // multi-process DataStore (LearnedSignatureStore) so a restart of the `:scanning` process
-    // does not silently forget them.
+    // does not silently forget them. In ephemeral mode the list lives in memory only: what was
+    // saved is deleted when the mode is switched on, and what is learned in the mode is dropped
+    // when it is switched off or the process ends.
 
     private val persistMutex = Mutex()
     private val signatureLock = Any()
     /** Bumped by clearSignatures(), so a load that started before a clear cannot undo it. */
     @Volatile private var clearGeneration = 0
+    @Volatile private var ephemeral = false
 
     init {
         if (store != null) {
@@ -152,13 +155,37 @@ class LearnedSignatureHandler internal constructor(
         persistScope.launch {
             persistMutex.withLock {
                 try {
-                    target.save(_learnedSignatures.value)
+                    // Nothing observed is written in ephemeral mode; an empty list deletes the entry
+                    target.save(if (ephemeral) emptyList() else _learnedSignatures.value)
                 } catch (e: Exception) {
                     Log.e(TAG, "Failed to save learned signatures", e)
                 }
             }
         }
     }
+
+    /**
+     * Ephemeral mode was switched. Either way the list starts empty: switching on deletes the saved
+     * devices, switching off drops the ones of the session and never writes them. The same value
+     * again changes nothing.
+     *
+     * @return true when the mode changed
+     */
+    fun setEphemeralMode(enabled: Boolean): Boolean {
+        synchronized(signatureLock) {
+            if (ephemeral == enabled) return false
+            ephemeral = enabled
+            clearGeneration++
+            _learnedSignatures.value = emptyList()
+        }
+        lastDetectionTime.clear()
+        if (enabled) persist()
+        return true
+    }
+
+    /** Devices learned in this ephemeral session, for the UI process; empty in normal mode. */
+    fun sessionSignatures(): List<LearnedSignature> =
+        synchronized(signatureLock) { if (ephemeral) _learnedSignatures.value else emptyList() }
 
     /** True when there is at least one learned signature to match against. */
     fun hasSignatures(): Boolean = _learnedSignatures.value.isNotEmpty()

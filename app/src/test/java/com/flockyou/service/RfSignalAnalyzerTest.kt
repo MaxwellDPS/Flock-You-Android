@@ -118,7 +118,7 @@ class RfSignalAnalyzerTest {
     fun `drone network names`() {
         listOf(
             "DJI-Mavic3-1234", "dji_phantom", "Phantom4-ABC", "Mavic-Air2", "TELLO-A1B2C3",
-            "Parrot-Anafi-123", "ANAFI-0012", "Bebop2-1234", "Skydio2-AB12", "Autel-EVO",
+            "Parrot-Anafi-123", "ANAFI-0012", "Bebop2-1234", "Skydio2-AB12", "SkydioX2", "Skydio-X10-4F2A", "Skydio X2E", "Autel-EVO",
             "EVO-II-1234", "Yuneec-Typhoon", "Hubsan-Zino", "HolyStone-HS720", "Potensic-T25", "Snaptain-S5C"
         ).forEach { assertTrue(it, RfSignalAnalyzer.isDroneSsid(it)) }
     }
@@ -127,7 +127,8 @@ class RfSignalAnalyzerTest {
     fun `ordinary network names are not drones`() {
         listOf(
             "", "NETGEAR-5G", "Phantom", "Mavic", "Inspire", "EVO", "Spark-Guest", "drone-shop",
-            "fpv-club", "mini-cooper", "DJI", "Typhoon"
+            "fpv-club", "mini-cooper", "DJI", "Typhoon",
+            "Skydio", "Skydio-Guest"
         ).forEach { assertFalse(it, RfSignalAnalyzer.isDroneSsid(it)) }
     }
 

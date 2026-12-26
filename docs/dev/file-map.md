@@ -17,7 +17,7 @@ All paths relative to `app/src/main/java/com/flockyou/` unless noted. The map li
 | `ai/correlation/BroadbandJammingRule.kt` | `BROADBAND_JAMMING` correlation: jamming in two bands (sub-GHz, WiFi, GNSS), or one plus supporting evidence, within 5 min |
 | `detection/ThreatScoring.kt` | Severity bands, `scoreToSeverity`, `reconcile` (level and score agree); impact factors are in `ImpactFactors.kt` |
 | `detection/ImpactFactors.kt` | The one impact-factor table, one entry per `DeviceType` (enforced by `ImpactFactorsTest`) |
-| `detection/handler/LearnedSignatureHandler.kt` | Devices the user learned ("Learn this device" in the detail menu, `ui/screens/MainViewModelLearn.kt`; removed one by one in Developer). A match needs the exact address or two agreeing factors: a service UUID or a MAC prefix alone never matches. Refused in ephemeral mode; not cut by category switches (`DetectionSettingsGate`); cleared by quick wipe and the screen-lock purge |
+| `detection/handler/LearnedSignatureHandler.kt` | Devices the user learned ("Learn this device" in the detail menu, `ui/screens/MainViewModelLearn.kt`; removed one by one in Developer). A match needs the exact address or two agreeing factors: a service UUID or a MAC prefix alone never matches. In ephemeral mode the list is in memory only (saved devices are deleted when the mode is switched on, session devices dropped when it ends); not cut by category switches (`DetectionSettingsGate`); cleared by quick wipe and the screen-lock purge |
 | `service/StoppedDetectorState.kt` | Clears the live reading of a detector that was switched off while scanning goes on (findings stay) |
 | `service/DetectorRestartPolicy.kt` | When the watchdog restarts a detector; `WifiRestartPolicy` skips a WiFi restart that cannot help (doze, WiFi off, no permission, monitor mode) |
 | `ai/AnalysisFeedbackTracker.kt` | "Feedback Learning": from 5 verdicts per device type the stored verdicts move the confidence shown with an analysis. Display only: never level, score, false-positive estimate or alerts; no store of its own |
@@ -53,6 +53,7 @@ All paths relative to `app/src/main/java/com/flockyou/` unless noted. The map li
 |------|-------------|
 | `data/model/DetectionPatterns.kt` | Core pattern database object: regex cache, lookups, `DeviceTypeInfo` dispatch; its data tables are in `DetectionPatternsIdentityTables.kt` (tracker specs, Raven UUIDs, MAC prefixes) and `DetectionPatternsVendorOuis.kt` |
 | `data/model/SsidPatterns.kt` | WiFi SSID regex patterns: Flock Safety, police tech, forensics, smart home, traffic, pineapple |
+| `data/model/OpticsSignatures.kt`, `RoadsideSignatures.kt` | Hotspot and Bluetooth names of thermal / night-vision optics and of road speed displays, quoted from the makers' manuals; appended after the older tables |
 | `data/model/BleNamePatterns.kt` | BLE name regex patterns: body cameras, vehicle systems, trackers, Flipper, Hak5, SDR, RFID tools |
 | `data/model/DeviceTypeInfoEntries.kt` | Per-device-type descriptions, capabilities, privacy concerns, recommendations, source URLs |
 | `data/DetectionSettings.kt` | User-facing detection settings: per-protocol pattern enums, threshold configs, DataStore persistence |
@@ -183,6 +184,7 @@ All paths relative to `app/src/main/java/com/flockyou/` unless noted. The map li
 | `scanner/flipper/FlipperDetectionIngest.kt` | Main-process sink (`FlipperDetectionSink`, bound in `di/FlipperModule.kt`): sends each detection to the scanning service; stores and alerts locally only when the service is not scanning or does not answer in 5 s |
 | `scanner/flipper/FlipperSubGhzClassifier.kt` | Sub-GHz record -> kind, method, level (held carrier per `SubGhzHeldCarrier.kt`, rolling code from firmware flag / identity / table, identity row key) |
 | `scanner/flipper/SubGhzFloorJamming.kt` | Noise-floor jamming from the status floor tail: 3+ frequencies raised 10 dB over their median with no decodes; MEDIUM after 20 s, HIGH after 60 s; start-up LOW; one row per episode; `SubGhzHopTiming` (firmware hop constants) |
+| `scanner/flipper/SubGhzSteadyCarrier.kt` | Possible hidden transmitter from the same floor readings: one or two hop frequencies 20 dB above the others for 5 minutes, nothing decoded; LOW, MEDIUM when the floor is -60 dBm or more; one row per run (`subghz_steady_<Hz>_<start>`) |
 | `scanner/flipper/SubGhzHeldCarrier.kt` | Held-carrier episodes (10 min gap) and ladder: MEDIUM, HIGH on 3+ frequencies or 3+ reports over 60 s; row `subghz_jam_ep_<start>` |
 | `scanner/flipper/FlipperStoreQueue.kt` | Ordered store queue off the Flipper message reader; bounded (1,000), suspends instead of dropping |
 | `scanner/flipper/SubGhzIdentityFields.kt` | `identity:` / `identity_flags:` in `rawData` |
@@ -221,6 +223,7 @@ All paths relative to `app/src/main/java/com/flockyou/` unless noted. The map li
 | `service/ServiceRunFlags.kt` | Service-enabled / start-at-boot flags in a multi-process DataStore (both processes write them); one-time migration from `flockyou_prefs`. `BootReceiver`'s companion delegates here |
 | `monitoring/SatelliteNameMatcher.kt` | Token-based satellite-operator name matching (avoids "INDOSAT"/"COMCAST" substring false matches) |
 | `detection/handler/WifiNameOnlyRules.kt`, `BleNameOnlyRules.kt` | Names that are also ordinary words: MEDIUM unless the maker's address or another identifier agrees; keyed by the exact pattern text of the name tables |
+| `detection/handler/AccessTerminalRules.kt` | "AP_<serial>" on a Hikvision address: door terminal in setup mode, possible face recognition (MEDIUM) |
 | `detection/handler/BleTrackerSharedRide.kt` | Holds Apple devices and near-owner tags at MEDIUM while one shared ride explains the sightings |
 | `ai/correlation/CorrelationMembers.kt` | Which rows count in a correlation, and at which level (own devices, outdated HIGH ratings) |
 | `service/CellularDowngradeReports.kt` | One row and one alert a day for repeated changes to the same 2G cell |
