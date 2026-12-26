@@ -106,9 +106,9 @@ object ImpactFactors {
 | 0.7-0.8 | Lower - Consumer IoT, some privacy concern | RING_DOORBELL, NEST_CAMERA |
 | 0.5-0.6 | Minimal - Infrastructure, low privacy impact | TRAFFIC_SENSOR, TOLL_READER |
 
-**Nothing else to update:** `ThreatScoring.getImpactFactor()` and `Detection.kt` `getImpactFactorForDeviceType()` both delegate to `ImpactFactors.get()`. `ImpactFactorsTest` fails if a `DeviceType` has no entry.
+**Nothing else to update:** everything reads `ImpactFactors.get()`. `ImpactFactorsTest` fails if a `DeviceType` has no entry.
 
-**What the impact factor does:** it decides loud or quiet alerts (`service/AlertPrecisionPolicy.kt`) and appears in the score breakdown in the UI. It does not enter any stored score: `ThreatScoring.calculateThreat` (likelihood x impact x confidence) has no production caller. The stored score and level of a signature match come from the pattern's `threatScore` (Step 3), so choose that value with care; anomaly monitors set their own score and level, and `ThreatScoring.reconcile` keeps the score inside the band of its level.
+**What the impact factor does:** it decides loud or quiet alerts (`service/AlertPrecisionPolicy.kt`) and appears in the score breakdown in the UI. It does not enter any stored score. The stored score and level of a signature match come from the pattern's `threatScore` (Step 3), so choose that value with care; anomaly monitors set their own score and level, and `ThreatScoring.reconcile` keeps the score inside the band of its level.
 
 ### Step 3: Add Detection Patterns
 

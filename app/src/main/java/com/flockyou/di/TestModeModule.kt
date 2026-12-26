@@ -26,9 +26,8 @@ import javax.inject.Singleton
  * All dependencies are provided as singletons to ensure consistent state
  * across the application during test mode.
  *
- * Usage:
- * Test mode can be enabled through the TestModeConfigRepository, which will
- * cause the ScannerFactory to return mock scanners instead of real ones.
+ * Test mode is switched on through the TestModeConfigRepository; the TestModeOrchestrator
+ * then runs the scenario in the UI process. The scanning service is not involved.
  *
  * Note: TestModeConfigRepository has an @Inject constructor and is provided
  * automatically by Hilt. It is included here as an explicit provider for

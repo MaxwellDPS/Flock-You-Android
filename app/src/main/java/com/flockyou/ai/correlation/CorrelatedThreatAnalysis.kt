@@ -64,17 +64,6 @@ data class CorrelatedThreat(
     val involvedDomains: Set<String>
         get() = detections.map { it.protocol.displayName }.toSet()
 
-    /**
-     * Check if this correlation involves cellular threats
-     */
-    val involvesCellular: Boolean
-        get() = detections.any { it.protocol.name == "CELLULAR" }
-
-    /**
-     * Check if this correlation involves GNSS threats
-     */
-    val involvesGnss: Boolean
-        get() = detections.any { it.protocol.name == "GNSS" }
 }
 
 /**
@@ -208,14 +197,6 @@ data class CorrelationAnalysisResult(
     val highestThreatLevel: ThreatLevel?,
     val summary: String
 ) {
-    /**
-     * Get the most critical correlation
-     */
-    val mostCriticalCorrelation: CorrelatedThreat?
-        get() = correlatedThreats.maxByOrNull {
-            (it.combinedThreatLevel.severity + 1) * it.correlationScore
-        }
-
     /**
      * Check if any critical correlations were found
      */

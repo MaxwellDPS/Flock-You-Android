@@ -375,26 +375,4 @@ class MockBleScanner(
         }
     }
 
-    /**
-     * Manually trigger a scan result emission.
-     * Useful for testing specific scenarios.
-     *
-     * @param result The mock scan result to emit
-     */
-    suspend fun emitResult(result: MockBleScanResult) {
-        _mockResults.emit(result)
-    }
-
-    /**
-     * Manually trigger multiple scan result emissions.
-     * Useful for testing batched scenarios.
-     *
-     * @param results The mock scan results to emit
-     */
-    suspend fun emitResults(results: List<MockBleScanResult>) {
-        for (result in results) {
-            _mockResults.emit(result)
-        }
-        _mockBatchedResults.emit(results)
-    }
 }

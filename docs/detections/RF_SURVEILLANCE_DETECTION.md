@@ -991,7 +991,7 @@ Higher confidence when device detected on multiple protocols:
 threat_score = base_likelihood * impact_factor * confidence
 ```
 
-This formula is `ThreatScoring.calculateThreat`, which has no production caller: it is **not** how stored scores are computed. A stored RF detection takes the base score of its anomaly type (table in "RF Environment Analysis" above) with the level from the check's confidence, and `ThreatScoring.reconcile` keeps the score inside the band of that level. The impact factors below are used by the alert policy (loud or quiet alert) and the score breakdown in the UI. The confidence adjustments listed above belong to the same unused calculator.
+This formula is a design note only: it is **not** how stored scores are computed, and no code implements it. A stored RF detection takes the base score of its anomaly type (table in "RF Environment Analysis" above) with the level from the check's confidence, and `ThreatScoring.reconcile` keeps the score inside the band of that level. The impact factors below are used by the alert policy (loud or quiet alert) and the score breakdown in the UI. The confidence adjustments listed above belong to the same unused calculator.
 
 **Impact Factors by Device Type**:
 | Device Type | Impact Factor |

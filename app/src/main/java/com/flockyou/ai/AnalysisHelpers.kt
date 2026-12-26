@@ -8,8 +8,6 @@ import com.flockyou.data.model.DetectionMethod
 import com.flockyou.data.model.DetectionProtocol
 import com.flockyou.data.model.ThreatLevel
 import com.flockyou.data.repository.DetectionRepository
-import com.flockyou.detection.DetectionRegistry
-import com.flockyou.detection.profile.DeviceTypeProfileRegistry
 import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 
@@ -97,115 +95,7 @@ private fun analyzeTimePattern(detections: List<Detection>): String? {
 
 // ==================== PROMPT SELECTION ====================
 
-/**
- * Select the best prompt template based on detection type and available enriched data.
- * Priority order:
- * 1. Enriched detector-specific prompts (when enriched data is available)
- * 2. Profile AI prompt template (device-type specific templates from DeviceTypeProfile)
- * 3. Chain-of-thought reasoning (for high-threat or complex detections)
- * 4. Few-shot prompting (for standard detections)
- */
-internal fun selectPromptForDetection(
-    detection: Detection,
-    contextualInsights: ContextualInsights?,
-    enrichedData: EnrichedDetectorData?
-): String {
-    // If we have enriched data, use detector-specific prompts
-    if (enrichedData != null) {
-        return when (enrichedData) {
-            is EnrichedDetectorData.Cellular ->
-                PromptTemplates.buildCellularEnrichedPrompt(detection, enrichedData.analysis)
-            is EnrichedDetectorData.Gnss ->
-                PromptTemplates.buildGnssEnrichedPrompt(detection, enrichedData.analysis)
-            is EnrichedDetectorData.Ultrasonic ->
-                PromptTemplates.buildUltrasonicEnrichedPrompt(detection, enrichedData.analysis)
-            is EnrichedDetectorData.WifiFollowing ->
-                PromptTemplates.buildWifiFollowingEnrichedPrompt(detection, enrichedData.analysis)
-            is EnrichedDetectorData.Satellite ->
-                PromptTemplates.buildSatelliteEnrichedPrompt(detection, enrichedData)
-            is EnrichedDetectorData.RfEnvironment ->
-                PromptTemplates.buildRfEnvironmentEnrichedPrompt(detection, enrichedData)
-            is EnrichedDetectorData.Ble ->
-                PromptTemplates.buildBleEnrichedPrompt(detection, enrichedData.analysis)
-            is EnrichedDetectorData.WifiSsidMatch ->
-                PromptTemplates.buildWifiSsidEnrichedPrompt(detection, enrichedData)
-            is EnrichedDetectorData.TpmsFollowing ->
-                PromptTemplates.buildChainOfThoughtPrompt(detection, enrichedData)
-            is EnrichedDetectorData.Shannon ->
-                PromptTemplates.buildChainOfThoughtPrompt(detection, enrichedData)
-        }
-    }
-
-    // Check for profile-based AI prompt template
-    val profilePrompt = getProfileAiPromptTemplate(detection.deviceType)
-    if (profilePrompt != null) {
-        return buildProfileBasedPrompt(detection, profilePrompt, contextualInsights)
-    }
-
-    // For high-threat or complex detections, use chain-of-thought reasoning
-    if (detection.threatLevel == ThreatLevel.CRITICAL ||
-        detection.threatLevel == ThreatLevel.HIGH ||
-        contextualInsights?.clusterInfo != null) {
-        return PromptTemplates.buildChainOfThoughtPrompt(detection, enrichedData)
-    }
-
-    // For standard detections, use few-shot prompting
-    return PromptTemplates.buildFewShotPrompt(detection, enrichedData)
-}
-
-/**
- * Get AI prompt template from profile system.
- * Only DeviceTypeProfileRegistry (centralized profile) has aiPromptTemplate.
- */
-private fun getProfileAiPromptTemplate(deviceType: DeviceType): String? {
-    // Use DeviceTypeProfileRegistry for AI prompt templates
-    val profile = DeviceTypeProfileRegistry.getProfile(deviceType)
-    return profile.aiPromptTemplate
-}
-
-/**
- * Build a prompt using the profile's AI prompt template.
- * Wraps the template with detection context for comprehensive analysis.
- */
-private fun buildProfileBasedPrompt(
-    detection: Detection,
-    profileTemplate: String,
-    contextualInsights: ContextualInsights?
-): String {
-    val contextSection = contextualInsights?.let {
-        buildString {
-            appendLine("\n=== CONTEXTUAL DATA ===")
-            it.locationPattern?.let { appendLine("Location: $it") }
-            it.timePattern?.let { appendLine("Time Pattern: $it") }
-            it.clusterInfo?.let { appendLine("Cluster: $it") }
-            it.historicalContext?.let { appendLine("History: $it") }
-        }
-    } ?: ""
-
-    return """<start_of_turn>user
-You are a privacy security expert analyzing a detected surveillance device.
-
-$profileTemplate
-
-=== DETECTION DATA ===
-Device Type: ${detection.deviceType.displayName}
-Protocol: ${detection.protocol.displayName}
-Detection Method: ${detection.detectionMethod.displayName}
-Signal: ${SignalLabels.describe(detection)}
-Threat Level: ${detection.threatLevel.displayName}
-Threat Score: ${detection.threatScore}/100
-${sanitize(detection.manufacturer).takeIf { it.isNotEmpty() }?.let { "Manufacturer: $it" } ?: ""}
-${sanitize(detection.deviceName).takeIf { it.isNotEmpty() }?.let { "Device Name: $it" } ?: ""}
-${sanitize(detection.ssid).takeIf { it.isNotEmpty() }?.let { "Network SSID: $it" } ?: ""}
-${sanitize(detection.matchedPatterns).takeIf { it.isNotEmpty() }?.let { "Matched Patterns: $it" } ?: ""}
-${DetectionContextLines.forPrompt(detection)}
-$contextSection
-
-Provide your analysis with specific recommendations for this detection.
-<end_of_turn>
-<start_of_turn>model
-"""
-}
+// ==================== USER-FRIENDLY EXPLANATION ====================
 
 // ==================== USER-FRIENDLY EXPLANATION ====================
 
@@ -216,8 +106,7 @@ Provide your analysis with specific recommendations for this detection.
 internal suspend fun generateUserFriendlyExplanationInternal(
     detection: Detection,
     level: PromptTemplates.ExplanationLevel,
-    mediaPipeLlmClient: MediaPipeLlmClient,
-    detectionRegistry: DetectionRegistry
+    mediaPipeLlmClient: MediaPipeLlmClient
 ): UserFriendlyExplanation {
     // Try MediaPipe LLM if ready (has prompt-based generation)
     if (mediaPipeLlmClient.isReady()) {
@@ -231,7 +120,7 @@ internal suspend fun generateUserFriendlyExplanationInternal(
     }
 
     // Fallback to rule-based (also used for Gemini Nano since it doesn't have prompt-based API)
-    return generateRuleBasedExplanation(detection, level, detectionRegistry)
+    return generateRuleBasedExplanation(detection, level)
 }
 
 /**
@@ -239,11 +128,10 @@ internal suspend fun generateUserFriendlyExplanationInternal(
  */
 private fun generateRuleBasedExplanation(
     detection: Detection,
-    level: PromptTemplates.ExplanationLevel,
-    detectionRegistry: DetectionRegistry
+    level: PromptTemplates.ExplanationLevel
 ): UserFriendlyExplanation {
     val deviceInfo = getComprehensiveDeviceInfo(detection.deviceType)
-    val recommendations = getSmartRecommendations(detection, null, detectionRegistry)
+    val recommendations = getSmartRecommendations(detection, null)
 
     val (headline, whatIsHappening, whyItMatters) = when (level) {
         PromptTemplates.ExplanationLevel.SIMPLE -> Triple(

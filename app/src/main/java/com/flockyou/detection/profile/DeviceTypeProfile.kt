@@ -106,27 +106,6 @@ object DeviceTypeProfileRegistry {
      */
     fun getAllProfiles(): Collection<DeviceTypeProfile> = profiles.values
 
-    /**
-     * Get profiles by category.
-     */
-    fun getProfilesByCategory(category: String): List<DeviceTypeProfile> {
-        return profiles.values.filter { it.category.equals(category, ignoreCase = true) }
-    }
-
-    /**
-     * Get profiles by privacy impact level.
-     */
-    fun getProfilesByPrivacyImpact(impact: PrivacyImpact): List<DeviceTypeProfile> {
-        return profiles.values.filter { it.privacyImpact == impact }
-    }
-
-    /**
-     * Get all unique categories.
-     */
-    fun getAllCategories(): Set<String> {
-        return profiles.values.map { it.category }.toSet()
-    }
-
     private fun buildProfileMap(): Map<DeviceType, DeviceTypeProfile> {
         // The first profile groups live in InfrastructureAndConsumerProfiles.kt and
         // NetworkAndCommercialProfiles.kt; the order of the groups is unchanged.

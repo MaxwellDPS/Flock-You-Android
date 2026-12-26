@@ -12,23 +12,11 @@ object NotificationIds {
     // Scanning service foreground notification
     const val SCANNING_SERVICE = 1001
 
-    // Detection alert notifications (base ID, actual ID = base + detection hash)
-    const val DETECTION_ALERT_BASE = 2000
-
     // Dead man's switch warning notification
     const val DEAD_MAN_SWITCH_WARNING = 9999
 
-    // Nuke in progress notification
-    const val NUKE_IN_PROGRESS = 3001
-
-    // Quick wipe tile notification
-    const val QUICK_WIPE = 3002
-
     // Update available notification
     const val UPDATE_AVAILABLE = 4001
-
-    // Permission reminder notification
-    const val PERMISSION_REMINDER = 5001
 
     // "Scanning stopped - open the app" (background restart was not allowed)
     const val SCANNING_STOPPED = 5002

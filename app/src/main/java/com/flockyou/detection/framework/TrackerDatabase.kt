@@ -591,16 +591,6 @@ object TrackerDatabase {
     }
 
     /**
-     * Get service UUID info
-     */
-    fun getServiceUuidInfo(uuid: String): ServiceUuidInfo? {
-        val normalizedUuid = uuid.uppercase()
-        return TRACKER_SERVICE_UUIDS.entries.find {
-            it.key.uppercase() == normalizedUuid
-        }?.value
-    }
-
-    /**
      * Check if a manufacturer ID belongs to a known tracker manufacturer
      */
     fun isKnownTrackerManufacturer(manufacturerId: Int): Boolean {
@@ -690,7 +680,6 @@ object ManufacturerIds {
     // Security/Surveillance
     const val WYZE = 0x0870
     const val ARLO = 0x0C19
-    const val RING_AMAZON = 0x0171  // Same as Amazon
 
     // Vehicle tracking
     const val GARMIN = 0x0087

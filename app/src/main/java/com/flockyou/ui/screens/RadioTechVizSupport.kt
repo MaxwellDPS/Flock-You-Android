@@ -1,6 +1,5 @@
 package com.flockyou.ui.screens
 
-import com.flockyou.ui.components.StatusTone
 import com.flockyou.ui.components.TECH_NOT_AVAILABLE
 import com.flockyou.ui.components.viz.TechBand
 import com.flockyou.ui.components.viz.TechBlock
@@ -37,7 +36,3 @@ internal fun radioDbmGauge(label: String, dbm: Number?, valueText: String?, band
         TechBlock.Gauge(label, dbm.toFloat(), bands.first().from, bands.last().to, valueText, bands)
     }
 
-/** Drops empty tile and flag blocks so a group never draws an empty row. */
-internal fun List<TechBlock>.withoutEmptyBlocks(): List<TechBlock> = filterNot {
-    (it is TechBlock.Stats && it.items.isEmpty()) || (it is TechBlock.Flags && it.items.isEmpty())
-}

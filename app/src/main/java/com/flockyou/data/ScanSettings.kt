@@ -122,21 +122,6 @@ data class ScanSettings(
         }
     }
 
-    /**
-     * Apply battery mode adjustments to WiFi scan interval.
-     */
-    fun getEffectiveWifiInterval(batteryPercent: Int): Int {
-        val mode = getEffectiveMode(batteryPercent)
-        return (wifiScanIntervalSeconds * mode.intervalMultiplier).toInt().coerceIn(15, 300)
-    }
-
-    /**
-     * Apply battery mode adjustments to BLE scan duration.
-     */
-    fun getEffectiveBleDuration(batteryPercent: Int): Int {
-        val mode = getEffectiveMode(batteryPercent)
-        return (bleScanDurationSeconds * mode.durationMultiplier).toInt().coerceIn(5, 30)
-    }
 }
 
 @Singleton
@@ -198,17 +183,7 @@ class ScanSettingsRepository @Inject constructor(
         }
     }
     
-    suspend fun updateInactiveTimeout(seconds: Int) {
-        context.dataStore.edit { preferences ->
-            preferences[PreferencesKeys.INACTIVE_TIMEOUT] = seconds.coerceIn(30, 300)
-        }
-    }
     
-    suspend fun updateSeenDeviceTimeout(minutes: Int) {
-        context.dataStore.edit { preferences ->
-            preferences[PreferencesKeys.SEEN_DEVICE_TIMEOUT] = minutes.coerceIn(1, 30)
-        }
-    }
     
     suspend fun setEnableBle(enabled: Boolean) {
         context.dataStore.edit { preferences ->
@@ -225,42 +200,6 @@ class ScanSettingsRepository @Inject constructor(
     suspend fun setTrackSeenDevices(enabled: Boolean) {
         context.dataStore.edit { preferences ->
             preferences[PreferencesKeys.TRACK_SEEN_DEVICES] = enabled
-        }
-    }
-
-    suspend fun updateRfScanInterval(seconds: Int) {
-        context.dataStore.edit { preferences ->
-            preferences[PreferencesKeys.RF_SCAN_INTERVAL] = seconds.coerceIn(5, 120)
-        }
-    }
-
-    suspend fun updateUltrasonicScanInterval(seconds: Int) {
-        context.dataStore.edit { preferences ->
-            preferences[PreferencesKeys.ULTRASONIC_SCAN_INTERVAL] = seconds.coerceIn(10, 120)
-        }
-    }
-
-    suspend fun updateUltrasonicScanDuration(seconds: Int) {
-        context.dataStore.edit { preferences ->
-            preferences[PreferencesKeys.ULTRASONIC_SCAN_DURATION] = seconds.coerceIn(3, 15)
-        }
-    }
-
-    suspend fun updateGnssScanInterval(seconds: Int) {
-        context.dataStore.edit { preferences ->
-            preferences[PreferencesKeys.GNSS_SCAN_INTERVAL] = seconds.coerceIn(1, 30)
-        }
-    }
-
-    suspend fun updateSatelliteScanInterval(seconds: Int) {
-        context.dataStore.edit { preferences ->
-            preferences[PreferencesKeys.SATELLITE_SCAN_INTERVAL] = seconds.coerceIn(5, 60)
-        }
-    }
-
-    suspend fun updateCellularScanInterval(seconds: Int) {
-        context.dataStore.edit { preferences ->
-            preferences[PreferencesKeys.CELLULAR_SCAN_INTERVAL] = seconds.coerceIn(1, 30)
         }
     }
 

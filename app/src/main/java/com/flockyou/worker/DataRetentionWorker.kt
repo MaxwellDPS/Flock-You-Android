@@ -60,13 +60,6 @@ class DataRetentionWorker @AssistedInject constructor(
         const val MIN_RETENTION_DAYS = 0  // 0 means using hours instead
         const val MAX_RETENTION_DAYS = 365
 
-        // New hour-based retention options
-        const val RETENTION_HOURS_4 = 4
-        const val RETENTION_HOURS_24 = 24  // 1 day
-        const val RETENTION_HOURS_72 = 72  // 3 days
-        const val RETENTION_HOURS_168 = 168  // 7 days
-        const val RETENTION_HOURS_720 = 720  // 30 days
-
         /**
          * Quarantined copies of a database that could not be opened
          * (DatabaseKeyMigration) are kept this long for a possible key recovery, then deleted.
@@ -125,46 +118,6 @@ class DataRetentionWorker @AssistedInject constructor(
 
             if (BuildConfig.DEBUG) {
                 Log.d(TAG, "Scheduled periodic data cleanup (retention: $retentionHours hours, interval: $repeatInterval hours)")
-            }
-        }
-
-        /**
-         * Schedule periodic data cleanup.
-         * Runs daily to enforce retention policy.
-         */
-        fun schedulePeriodicCleanup(context: Context, retentionDays: Int) {
-            val actualRetentionDays = retentionDays.coerceIn(1, MAX_RETENTION_DAYS)
-
-            val inputData = Data.Builder()
-                .putInt(KEY_RETENTION_DAYS, actualRetentionDays)
-                .build()
-
-            val constraints = Constraints.Builder()
-                .setRequiresBatteryNotLow(true)
-                .build()
-
-            val workRequest = PeriodicWorkRequestBuilder<DataRetentionWorker>(
-                1, TimeUnit.DAYS,  // Run daily
-                6, TimeUnit.HOURS  // Flex interval of 6 hours
-            )
-                .setConstraints(constraints)
-                .setInputData(inputData)
-                .setBackoffCriteria(
-                    BackoffPolicy.EXPONENTIAL,
-                    WorkRequest.MIN_BACKOFF_MILLIS,
-                    TimeUnit.MILLISECONDS
-                )
-                .addTag(TAG)
-                .build()
-
-            WorkManager.getInstance(context).enqueueUniquePeriodicWork(
-                WORK_NAME,
-                ExistingPeriodicWorkPolicy.UPDATE,
-                workRequest
-            )
-
-            if (BuildConfig.DEBUG) {
-                Log.d(TAG, "Scheduled periodic data cleanup (retention: $actualRetentionDays days)")
             }
         }
 

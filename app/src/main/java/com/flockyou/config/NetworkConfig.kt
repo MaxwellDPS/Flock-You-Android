@@ -87,24 +87,6 @@ object NetworkConfig {
             BuildConfig.URL_MAP_TILE_C
         )
 
-    /**
-     * Primary map tile server URL.
-     */
-    val MAP_TILE_SERVER_A: String
-        get() = BuildConfig.URL_MAP_TILE_A
-
-    /**
-     * Secondary map tile server URL.
-     */
-    val MAP_TILE_SERVER_B: String
-        get() = BuildConfig.URL_MAP_TILE_B
-
-    /**
-     * Tertiary map tile server URL.
-     */
-    val MAP_TILE_SERVER_C: String
-        get() = BuildConfig.URL_MAP_TILE_C
-
     // ================================================================
     // Network Check URLs
     // ================================================================

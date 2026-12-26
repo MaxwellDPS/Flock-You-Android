@@ -229,7 +229,6 @@ class MainViewModel @Inject constructor(
     // Feature slices of uiState (MainFeatureFlows.kt / MainFeatureState.kt): screens collect only
     // the slice they show; filtering, sorting and grouping run on Dispatchers.Default.
     internal val featureFlows = MainFeatureFlows(viewModelScope, _uiState, ownDeviceKeys, { d, keys -> isOwnDevice(d, keys) })
-    val scanStatusState: StateFlow<ScanStatusUiState> get() = featureFlows.scanStatus
     val homeModuleCounts: StateFlow<HomeModuleCounts> get() = featureFlows.homeModuleCounts
     val topBarState: StateFlow<TopBarUiState> get() = featureFlows.topBar
     val detectionFilterState: StateFlow<DetectionFilterUiState> get() = featureFlows.detectionFilter
@@ -346,12 +345,6 @@ class MainViewModel @Inject constructor(
     // Related detections for the currently selected detection
     private val _relatedDetections = MutableStateFlow<List<Detection>>(emptyList())
     val relatedDetections: StateFlow<List<Detection>> = _relatedDetections.asStateFlow()
-
-    // Currently selected detection (for tracking which detection's related items are shown)
-    private val _selectedDetectionId = MutableStateFlow<String?>(null)
-
-    // Job for loading related detections (to cancel previous loads)
-    private var loadRelatedJob: Job? = null
 
     // Job that reconciles the optimistic isScanning flag with the service's real state
     private var scanStateReconcileJob: Job? = null
@@ -861,11 +854,6 @@ class MainViewModel @Inject constructor(
         }
     }
 
-    fun getVisibleCorrelatedThreats(): List<com.flockyou.ai.correlation.CorrelatedThreat> {
-        val state = _uiState.value
-        return state.correlatedThreats.filter { it.id !in state.dismissedCorrelationIds }.distinctBy { it.id }
-    }
-
     // --- Related detection count computation ---
 
     private fun countHighThreat(detections: List<Detection>): Int =
@@ -938,16 +926,6 @@ class MainViewModel @Inject constructor(
     fun getEnrichedData(detectionId: String): com.flockyou.ai.EnrichedDetectorData? {
         return enrichedDataCache.get(detectionId)
             ?: _selectedEnrichedData.value?.takeIf { it.first == detectionId }?.second
-    }
-
-    private fun requestEnrichedData(detectionId: String) {
-        if (enrichedDataCache.get(detectionId) != null) return
-        serviceConnection.getEnrichedData(detectionId) { data ->
-            // Invoked on a background thread; MutableStateFlow is thread-safe
-            if (data != null && _selectedDetectionId.value == detectionId) {
-                _selectedEnrichedData.value = detectionId to data
-            }
-        }
     }
 
     override fun onCleared() {
@@ -1212,58 +1190,6 @@ class MainViewModel @Inject constructor(
             // Log error but don't crash - Room Flow should still work as backup
             android.util.Log.e("MainViewModel", "Error refreshing detections: ${e.message}", e)
         }
-    }
-
-    /**
-     * Load related detections for a given detection.
-     * Cancels any previous load operation and queries for related items.
-     * Results are stored in the relatedDetections StateFlow.
-     *
-     * @param detection The detection to find related items for
-     */
-    fun loadRelatedDetections(detection: Detection) {
-        // Skip if we're already showing related for this detection
-        if (_selectedDetectionId.value == detection.id) {
-            return
-        }
-
-        // Cancel previous load job
-        loadRelatedJob?.cancel()
-        _selectedDetectionId.value = detection.id
-        _selectedEnrichedData.value = null
-        requestEnrichedData(detection.id)
-
-        loadRelatedJob = viewModelScope.launch {
-            try {
-                val related = repository.getRelatedDetections(detection, limit = 10)
-                _relatedDetections.value = related
-                Log.d("MainViewModel", "Loaded ${related.size} related detections for ${detection.id}")
-            } catch (e: Exception) {
-                Log.e("MainViewModel", "Error loading related detections: ${e.message}", e)
-                _relatedDetections.value = emptyList()
-            }
-        }
-    }
-
-    /**
-     * Clear related detections when the detail sheet is dismissed.
-     */
-    fun clearRelatedDetections() {
-        loadRelatedJob?.cancel()
-        _selectedDetectionId.value = null
-        _selectedEnrichedData.value = null
-        _relatedDetections.value = emptyList()
-    }
-
-    /**
-     * Called when a related detection is clicked.
-     * Loads the related detections for the newly selected detection.
-     *
-     * @param detection The newly selected detection
-     */
-    fun onRelatedDetectionSelected(detection: Detection) {
-        // Load related detections for the newly selected item
-        loadRelatedDetections(detection)
     }
 
     internal fun getAppVersion(): String {

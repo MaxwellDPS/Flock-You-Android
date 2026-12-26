@@ -42,14 +42,11 @@ data class AircraftSnapshot(
 ) {
     fun toRawData(): String = RAW_DATA_PREFIX + gson.toJson(this)
 
-    val onWatchList: Boolean get() = listName != null
     val emergency: EmergencySquawk? get() = EmergencySquawk.of(squawk)
 
     companion object {
         const val RAW_DATA_PREFIX = "AIRCRAFT:"
         private val gson = Gson()
-
-        fun isAircraftRawData(rawData: String?): Boolean = rawData?.startsWith(RAW_DATA_PREFIX) == true
 
         /** Null when [rawData] is not an aircraft snapshot or cannot be read. */
         fun fromRawData(rawData: String?): AircraftSnapshot? {

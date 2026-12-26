@@ -588,15 +588,6 @@ class BleAddressTracker {
 
         fun getLatestMac(): String = sightings.lastOrNull()?.macAddress ?: ""
 
-        fun getUniqueMacsInWindow(windowMs: Long): Int {
-            val cutoff = System.currentTimeMillis() - windowMs
-            return sightings
-                .filter { it.timestamp > cutoff }
-                .map { it.macAddress }
-                .distinct()
-                .size
-        }
-
         /**
          * Number of MACs used one after another in the window. Address rotation is sequential:
          * once a device moves to a new address the old one does not come back. If an earlier

@@ -158,7 +158,7 @@ ELSE IF weak_variable_signal:
 
 - **User sliders are applied to the detectors.** `ServiceSettingsCollectors.kt` calls `applyThresholds(...)` on `BleDetectionHandler`, `WifiDetectionHandler`, `RogueWifiMonitor`, `CellularMonitor`, `GnssSatelliteMonitor`, `RfSignalAnalyzer` and `UltrasonicDetector`; `detection/config/ThresholdMapping.kt` maps slider values onto the built-in constants. A slider default is not always the detector's limit: the cellular rapid-switch sliders default to 3 (stationary) and 8 (moving) and map onto the monitor's built-in 5 and 12 changes per minute; the RF jammer slider default 30 maps onto a 25 dB drop.
 - **GNSS, ultrasonic and RF detections come from the monitors** (`monitoring/GnssSatelliteMonitor.kt`, `service/UltrasonicDetector.kt`, `service/RfSignalAnalyzer.kt`). `GnssDetectionHandler`, `UltrasonicDetectionHandler` and `RfDetectionHandler` are not on the live path; tuning a constant there changes nothing.
-- **Stored scores do not use likelihood x impact x confidence.** `ThreatScoring.calculateThreat` has no production caller. Each detector sets its own score and level and `ThreatScoring.reconcile` keeps the score inside the band of the level; impact factors only steer loud or quiet alerts and the UI breakdown.
+- **Stored scores do not use likelihood x impact x confidence.** Each detector sets its own score and level and `ThreatScoring.reconcile` keeps the score inside the band of the level; impact factors only steer loud or quiet alerts and the UI breakdown.
 - **A settings toggle exists only where a live check reads it** (`service/DetectionSettingsGate.kt`). An anomaly type with no toggle is reported whenever its protocol is on.
 
 ### When to INCREASE Sensitivity (Lower Thresholds)

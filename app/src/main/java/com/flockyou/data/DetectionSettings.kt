@@ -696,9 +696,6 @@ class DetectionSettingsRepository @Inject constructor(
         }
     }
 
-    /** Legacy "Show Advanced" switch; now the same value as Advanced mode. */
-    @Deprecated("Use setAdvancedMode", ReplaceWith("setAdvancedMode(enabled)"))
-    suspend fun setShowAdvancedSettings(enabled: Boolean) = setAdvancedMode(enabled)
     
     // Update cellular thresholds (all at once - use individual methods when possible)
     suspend fun updateCellularThresholds(thresholds: CellularThresholds) {
@@ -950,14 +947,6 @@ class DetectionSettingsRepository @Inject constructor(
         }
     }
 
-    /** Quiet trackers (QuietTrackerPolicy.kt): no alert for, and hide, AirTags that are just nearby. */
-    suspend fun setQuietAirTagsEnabled(enabled: Boolean) = setQuietTrackerEnabled(DeviceType.AIRTAG, enabled)
-
-    suspend fun setQuietTilesEnabled(enabled: Boolean) = setQuietTrackerEnabled(DeviceType.TILE_TRACKER, enabled)
-
-    suspend fun setQuietSmartTagsEnabled(enabled: Boolean) =
-        setQuietTrackerEnabled(DeviceType.SAMSUNG_SMARTTAG, enabled)
-
     /** The quiet switch of one tracker brand; ignored for a type that has no switch. */
     suspend fun setQuietTrackerEnabled(type: DeviceType, enabled: Boolean) {
         context.detectionDataStore.edit { prefs -> applyQuietTracker(prefs, type, enabled) }
@@ -996,26 +985,6 @@ class DetectionSettingsRepository @Inject constructor(
      */
     suspend fun applyPreset(preset: ProtectionPreset) {
         context.detectionDataStore.edit { prefs -> applyPresetTo(prefs, preset) }
-    }
-
-    /**
-     * Update only the current preset indicator without changing other settings.
-     * Use this when user modifications should switch the preset to CUSTOM.
-     */
-    suspend fun setCurrentPreset(preset: ProtectionPreset) {
-        context.detectionDataStore.edit { prefs ->
-            prefs[Keys.CURRENT_PRESET] = preset.name
-        }
-    }
-
-    /**
-     * Marks the current settings as custom if they don't match the stored preset.
-     * Call this after any manual setting change to ensure the preset indicator is accurate.
-     */
-    suspend fun markAsCustomIfModified(currentSettings: DetectionSettings) {
-        if (!currentSettings.matchesCurrentPreset() && currentSettings.currentPreset != ProtectionPreset.CUSTOM) {
-            setCurrentPreset(ProtectionPreset.CUSTOM)
-        }
     }
 
     internal enum class ProtocolReset { CELLULAR, SATELLITE, BLE, WIFI, GNSS, RF, ULTRASONIC }

@@ -48,21 +48,6 @@ internal fun CellularMonitor.getNetworkTypeName(networkType: Int): String {
  * Used for 5G NSA detection logging.
  */
 @Suppress("DEPRECATION") // NR_NSA_MMWAVE is still reported by older Android versions
-internal fun CellularMonitor.getOverrideTypeName(overrideType: Int): String {
-    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-        when (overrideType) {
-            TelephonyDisplayInfo.OVERRIDE_NETWORK_TYPE_NONE -> "NONE"
-            TelephonyDisplayInfo.OVERRIDE_NETWORK_TYPE_LTE_CA -> "LTE_CA"
-            TelephonyDisplayInfo.OVERRIDE_NETWORK_TYPE_LTE_ADVANCED_PRO -> "LTE_ADVANCED_PRO"
-            TelephonyDisplayInfo.OVERRIDE_NETWORK_TYPE_NR_NSA -> "NR_NSA (5G)"
-            TelephonyDisplayInfo.OVERRIDE_NETWORK_TYPE_NR_NSA_MMWAVE -> "NR_NSA_MMWAVE (5G)"
-            TelephonyDisplayInfo.OVERRIDE_NETWORK_TYPE_NR_ADVANCED -> "NR_ADVANCED (5G)"
-            else -> "UNKNOWN($overrideType)"
-        }
-    } else {
-        "N/A (API < 30)"
-    }
-}
 
 /**
  * Build a rich, actionable description for the user.

@@ -132,7 +132,6 @@ class GnssSatelliteMonitor(
         const val JAMMING_MIN_SIGNAL_DROP_DB = 10.0
         const val MAX_CLOCK_DRIFT_NS = 1_000_000L
         const val HISTORY_SIZE = 100
-        const val DEFAULT_ANOMALY_COOLDOWN_MS = GnssReportGate.DEFAULT_COOLDOWN_MS
 
         /** Below this mean C/N0 uniform signals are indoor attenuation. */
         const val INDOOR_SIGNAL_THRESHOLD = GnssCn0Flatness.MIN_MEAN_CN0_DBHZ
@@ -772,8 +771,7 @@ class GnssSatelliteMonitor(
      * Set how often the monitor asks the GNSS receiver for a fix (the "GNSS scan interval"
      * setting, 1-30 s). This is the interval of the monitor's own GPS-provider request; a
      * longer interval lets the receiver duty-cycle and saves battery, at the cost of gaps in
-     * the satellite frames. It does NOT change the anomaly cooldown, which is fixed at
-     * [DEFAULT_ANOMALY_COOLDOWN_MS].
+     * the satellite frames. It does NOT change the anomaly cooldown, which is fixed.
      */
     @android.annotation.SuppressLint("MissingPermission") // permission was checked when monitoring started
     fun updateScanInterval(intervalSeconds: Int) {

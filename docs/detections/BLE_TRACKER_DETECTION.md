@@ -1221,8 +1221,6 @@ flowchart TD
 
 ### Ring (Amazon) Privacy Concerns
 
-**From code** (`smartHomeProfiles`):
-
 | Attribute | Value |
 |-----------|-------|
 | Manufacturer | Ring (Amazon) |
@@ -1317,12 +1315,6 @@ Modern BLE trackers rotate their MAC addresses to prevent simple tracking:
 | Tile | ~10-15 minutes |
 | Samsung SmartTag | ~15 minutes |
 | Generic | Varies |
-
-**Reference text in the app** (`DetectionPatterns.MacRandomizationContext`, not used by any check):
-```kotlin
-val explanation = "Modern trackers rotate MACs (~15 min) but are identified by
-payload, manufacturer data, service UUIDs, and timing."
-```
 
 ### How Detection Still Works
 

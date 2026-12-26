@@ -20,7 +20,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import com.flockyou.data.repository.DetectionDeduplicator as StoreDeduplicator
-import com.flockyou.detection.DetectionDeduplicator as LegacyDeduplicator
 
 /**
  * Item 2 of the v0.0.5 test drive: one AirTag row absorbed sightings of other AirTags.
@@ -126,14 +125,6 @@ class BleIdentityPolicyTest {
         repo.upsertDetectionWithResult(tile("D7:00:00:00:00:0A"))
         repo.upsertDetectionWithResult(tile("D7:00:00:00:00:0A").copy(detectionMethod = DetectionMethod.TRACKER_FOLLOWING, threatScore = 75))
         assertEquals(1, repo.getAllDetectionsSnapshot().size)
-    }
-
-    @Test
-    fun `detection-level deduplicator applies the same rule`() {
-        val a = tile("D7:00:00:00:00:0A")
-        val b = tile("E1:00:00:00:00:0B")
-        assertNull(LegacyDeduplicator().findMatch(b, listOf(a)))
-        assertNotNull(LegacyDeduplicator().findMatch(a, listOf(a)))
     }
 
     @Test

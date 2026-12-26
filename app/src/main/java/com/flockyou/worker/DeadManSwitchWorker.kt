@@ -8,8 +8,6 @@ import android.content.Intent
 import android.content.SharedPreferences
 import android.os.SystemClock
 import android.provider.Settings
-import android.security.keystore.KeyGenParameterSpec
-import android.security.keystore.KeyProperties
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.hilt.work.HiltWorker
@@ -178,15 +176,6 @@ class DeadManSwitchWorker @AssistedInject constructor(
         fun arm(context: Context) {
             recordAuthentication(context)
             schedule(context, checkIntervalMinutes = 30)
-        }
-
-        /**
-         * Get the last authentication time.
-         * Uses encrypted SharedPreferences for tamper resistance.
-         */
-        fun getLastAuthTime(context: Context): Long {
-            val prefs = getSecurePrefs(context)
-            return prefs.getLong(KEY_LAST_AUTH_TIME, System.currentTimeMillis())
         }
 
         /**

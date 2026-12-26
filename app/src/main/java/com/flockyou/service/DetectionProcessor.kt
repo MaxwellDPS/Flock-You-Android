@@ -887,13 +887,6 @@ internal fun meetsMinThreatLevel(actual: String, minimum: String): Boolean {
 }
 
 // ==================== Detection Handler Delegation ====================
-//
-// These helper methods delegate detection analysis to the standardized
-// DetectionHandler system. This allows:
-// - Consistent detection logic across all protocols
-// - Better testability and separation of concerns
-// - Extensibility through the DetectionRegistry
-// - AI prompt generation for detected devices
 
 /**
  * Process a BLE scan result using the BleDetectionHandler.

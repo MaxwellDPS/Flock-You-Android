@@ -35,7 +35,6 @@ class NukeWorker @AssistedInject constructor(
         const val WORK_NAME_SIM = "nuke_sim_trigger"
         const val WORK_NAME_NETWORK = "nuke_network_trigger"
         const val WORK_NAME_GEOFENCE = "nuke_geofence_trigger"
-        const val WORK_NAME_DEAD_MAN = "nuke_dead_man_switch"
         const val WORK_NAME_REBOOT = "nuke_reboot_trigger"
         const val WORK_NAME_FAILED_AUTH = "nuke_failed_auth_trigger"
         const val WORK_NAME_DURESS = "nuke_duress_pin_trigger"
@@ -107,26 +106,6 @@ class NukeWorker @AssistedInject constructor(
                 triggerSource = NukeTriggerSource.GEOFENCE,
                 delaySeconds = delaySeconds
             )
-        }
-
-        /**
-         * Schedule the dead man's switch check.
-         */
-        fun scheduleDeadManSwitchCheck(context: Context, checkIntervalHours: Int = 1) {
-            val workRequest = PeriodicWorkRequestBuilder<DeadManSwitchWorker>(
-                checkIntervalHours.toLong(), TimeUnit.HOURS
-            )
-                .addTag(TAG)
-                .addTag(WORK_NAME_DEAD_MAN)
-                .build()
-
-            WorkManager.getInstance(context).enqueueUniquePeriodicWork(
-                WORK_NAME_DEAD_MAN,
-                ExistingPeriodicWorkPolicy.UPDATE,
-                workRequest
-            )
-
-            Log.d(TAG, "Scheduled dead man's switch check every $checkIntervalHours hour(s)")
         }
 
         /**
@@ -207,13 +186,6 @@ class NukeWorker @AssistedInject constructor(
             Log.d(TAG, "Cancelled nuke: $workName")
         }
 
-        /**
-         * Cancel all pending nuke triggers.
-         */
-        fun cancelAllNukes(context: Context) {
-            WorkManager.getInstance(context).cancelAllWorkByTag(TAG)
-            Log.d(TAG, "Cancelled all pending nukes")
-        }
     }
 
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {

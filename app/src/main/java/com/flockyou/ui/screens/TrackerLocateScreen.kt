@@ -69,7 +69,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
@@ -763,8 +762,7 @@ private fun CandidatesCard(candidatesState: () -> List<LocateCandidate>, onSelec
 @Composable
 private fun GuidanceSection(title: String, items: List<String>, initiallyExpanded: Boolean = false) {
     var expanded by rememberSaveable(title) { mutableStateOf(initiallyExpanded) }
-    // Not CollapsibleCard: that one keeps its own (non-saveable) state and needs an icon; this keeps
-    // the expanded state across rotation as before.
+    // Keeps the expanded state across rotation
     Card(modifier = Modifier.fillMaxWidth(), shape = FlockTheme.shapes.md) {
         Column {
             Row(

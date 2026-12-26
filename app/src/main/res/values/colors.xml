@@ -94,8 +94,6 @@
     <!-- Legacy / Shorthand Aliases                     -->
     <!-- For backwards compatibility                    -->
     <!-- ============================================== -->
-    <color name="primary">@color/md_theme_dark_primary</color>
     <color name="background">@color/md_theme_dark_background</color>
-    <color name="surface">@color/md_theme_dark_surface</color>
     <color name="ic_launcher_background">@color/md_theme_dark_background</color>
 </resources>

@@ -69,7 +69,6 @@ class AppLockManager @Inject constructor(
     companion object {
         private const val TAG = "AppLockManager"
         private const val PREFS_NAME = "app_lock_secure_prefs_v2"
-        private const val LEGACY_PREFS_NAME = "app_lock_secure_prefs"
         private const val KEY_PIN_HASH = "pin_hash_v2"
         private const val KEY_PIN_SALT = "pin_salt"
         private const val KEY_FAILED_ATTEMPTS = "failed_attempts"
@@ -512,11 +511,6 @@ class AppLockManager @Inject constructor(
         message = "Use verifyPinWithResultAsync() to avoid blocking the UI thread",
         replaceWith = ReplaceWith("verifyPinWithResultAsync(pin)")
     )
-    fun verifyPinWithResult(pin: String): PinVerificationResult {
-        return kotlinx.coroutines.runBlocking {
-            verifyPinWithResultAsync(pin)
-        }
-    }
 
     /**
      * Verify a PIN using constant-time comparison (suspend version).
@@ -546,13 +540,6 @@ class AppLockManager @Inject constructor(
         message = "Use verifyPinAsync() to avoid blocking the UI thread",
         replaceWith = ReplaceWith("verifyPinAsync(pin)")
     )
-    @Suppress("DEPRECATION")
-    fun verifyPin(pin: String): Boolean {
-        return when (verifyPinWithResult(pin)) {
-            is PinVerificationResult.Success -> true
-            else -> false
-        }
-    }
 
     /**
      * Derive a key from a PIN using PBKDF2-HMAC-SHA256.
@@ -617,14 +604,6 @@ class AppLockManager @Inject constructor(
         recordFailedAttempt()
         failedAuthWatcher.recordFailedAttempt()
         Log.w(TAG, "Biometric authentication failed")
-    }
-
-    /**
-     * Get the remaining attempts before nuke trigger (if enabled).
-     * Returns null if the failed auth trigger is disabled.
-     */
-    suspend fun getRemainingNukeAttempts(): Int? {
-        return failedAuthWatcher.getRemainingAttempts()
     }
 
     /**
@@ -892,55 +871,4 @@ class AppLockManager @Inject constructor(
         val hasStrongBox: Boolean
     )
 
-    /**
-     * Migrate from legacy PIN storage (SHA-256) to PBKDF2.
-     * Call this during app upgrade to migrate existing users.
-     *
-     * @return true if migration was performed or not needed, false if migration failed
-     */
-    fun migrateLegacyPinIfNeeded(): Boolean {
-        try {
-            // Check if already migrated (v2 hash exists)
-            if (encryptedPrefs.getString(KEY_PIN_HASH, null) != null) {
-                return true // Already migrated
-            }
-
-            // Try to access legacy prefs
-            val legacyPrefs = try {
-                val masterKey = MasterKey.Builder(context)
-                    .setKeyScheme(MasterKey.KeyScheme.AES256_GCM)
-                    .build()
-
-                EncryptedSharedPreferences.create(
-                    context,
-                    LEGACY_PREFS_NAME,
-                    masterKey,
-                    EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-                    EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
-                )
-            } catch (e: Exception) {
-                // No legacy prefs or can't access them
-                return true
-            }
-
-            val legacyHash = legacyPrefs.getString("pin_hash", null)
-            if (legacyHash == null) {
-                // No legacy PIN set
-                return true
-            }
-
-            // Note: We cannot migrate the actual PIN because we only have the SHA-256 hash.
-            // The user will need to set up a new PIN.
-            // Clear the legacy data and notify the app that re-setup is needed.
-            Log.w(TAG, "Legacy PIN detected - user will need to set up a new PIN")
-
-            // Clear legacy data
-            legacyPrefs.edit().clear().apply()
-
-            return true
-        } catch (e: Exception) {
-            Log.e(TAG, "Error during legacy PIN migration", e)
-            return false
-        }
-    }
 }
