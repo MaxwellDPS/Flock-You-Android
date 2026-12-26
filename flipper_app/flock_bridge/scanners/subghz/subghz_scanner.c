@@ -5,6 +5,7 @@
  */
 
 #include "subghz_internal.h"
+#include "protocols/flock_subghz_decoders.h"
 
 // ============================================================================
 // Worker Thread
@@ -695,7 +696,11 @@ SubGhzTpmsCoverage subghz_scanner_get_tpms_coverage(
         if (flags & SubGhzProtocolFlag_AM) {
             protocol_presets |= (1U << SubGhzPresetOok650) | (1U << SubGhzPresetOok270);
         }
-        if (flags & SubGhzProtocolFlag_FM) {
+        if (flags & FLOCK_SUBGHZ_FLAG_TPMS) {
+            // This app's own decoders work only with flock_subghz_preset_tpms, which is
+            // loaded in the place of the 47.6 kHz preset
+            protocol_presets |= 1U << SubGhzPreset2FSKDev476;
+        } else if (flags & SubGhzProtocolFlag_FM) {
             protocol_presets |= (1U << SubGhzPreset2FSKDev238) |
                 (1U << SubGhzPreset2FSKDev476);
         }

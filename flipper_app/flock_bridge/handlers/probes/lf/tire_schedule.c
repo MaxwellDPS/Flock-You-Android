@@ -1,6 +1,8 @@
 #include "tire_schedule.h"
 #ifndef TIRE_SCHEDULE_HOST_TEST
 #include "../probes.h"
+#include "../../../scanners/subghz/protocols/flock_subghz_decoders.h"
+#include "../../../scanners/subghz/protocols/flock_subghz_presets.h"
 #include <furi_hal_rfid.h>
 #endif
 #include <string.h>
@@ -337,7 +339,18 @@ static bool production_receiver_start(
     void* context, SubGhzScanner* receiver, uint32_t frequency_hz, SubGhzPresetType preset,
     SubGhzDecodedCallback decoded_callback, void* callback_context) {
     (void)context;
-    if (!subghz_scanner_set_preset(receiver, preset)) return false;
+    // The tyre sensor decoders of this app need their own radio settings: at the stock data rate
+    // the radio samples every 26 us, half a chip, and no frame can be decoded. That table also
+    // toggles on noise far more often, so only those decoders are fed while it is loaded
+    // (flock_subghz_presets.h, same settings as the TPMS listener profile). The other presets
+    // stay stock, for a tyre sensor decoder the firmware may bring.
+    const bool tpms_table = preset == SubGhzPreset2FSKDev476;
+    subghz_scanner_set_listener(
+        receiver, tpms_table, tpms_table ? FLOCK_SUBGHZ_FLAG_TPMS : 0, false);
+    if (!subghz_scanner_set_preset_ex(
+            receiver, preset, tpms_table ? flock_subghz_preset_tpms : NULL, false)) {
+        return false;
+    }
     SubGhzScannerConfig config = {
         .detect_replays = false,
         .detect_jamming = false,
