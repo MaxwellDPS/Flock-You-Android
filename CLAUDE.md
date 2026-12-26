@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-Flock-You is a privacy-first surveillance detection Android app ("Watch the Watchers"). All processing is 100% on-device with zero cloud connectivity. The app detects nearby surveillance equipment, trackers, IMSI catchers, and monitoring devices across 7 detection protocols and 77 device types (`DeviceType`), matched by 67 SSID and 66 BLE name patterns plus OUI, service-UUID and company-ID tables.
+Flock-You is a privacy-first surveillance detection Android app ("Watch the Watchers"). All processing is 100% on-device with zero cloud connectivity. The app detects nearby surveillance equipment, trackers, IMSI catchers, and monitoring devices across 7 detection protocols and 77 device types (`DeviceType`), matched by 68 SSID and 76 BLE name patterns plus OUI, service-UUID and company-ID tables.
 
 ## Build Commands
 
@@ -737,7 +737,7 @@ BLE and WiFi signatures go through `BleDetectionHandler` and `WifiDetectionHandl
 - **Frames** (`BleTrackerFrames.kt`): Apple Find My (owner state separated / near owner, device class, battery; `AIRTAG` / `AIRTAG_DETECTED` for an AirTag or no class, else `APPLE_FIND_MY_DEVICE` / `UNKNOWN_TRACKER` for AirPods, Find My accessories, offline Apple devices; the Find My service UUID alone is `APPLE_FIND_MY_DEVICE` too), unwanted-tracking adverts 0xFCB2 and Find My Device network 0xFEAA (`GENERIC_BLE_TRACKER`), iBeacon / Eddystone UID, URL, EID (`BLUETOOTH_BEACON`, INFO)
 - **Behavioral detection**: Axon Signal spike (20+ pps over a 5 s window) with evidence CONFIRMED (Axon name or a name word starting "axon" / MAC block, score 95) or UNCONFIRMED (Nordic or Apple ID with a weak name, 55; a rotating address stays on one row per burst episode, `UnconfirmedBurstEpisodes`), method `AXON_SIGNAL_ACTIVATION`; BLE spam (20 s window: 30+ Apple Continuity 0x07/0x0F, 25+ Fast Pair, 12+ name changes; two confirmations); tracker following from `TrackerFollowingLedger` (persisted in `tracker_sightings`), possession signal and motion evidence (`BleTrackerMotion.kt`)
 - **Thresholds**: RSSI min -90, possession RSSI -55, rate limit 30 s per MAC, tracker window 24 h; the following thresholds (3 places, 30 min) are scaled by the sliders
-- **Toggles** (`BlePattern`): includes CONSUMER_TRACKERS (also stops sighting storage, in the Flipper path too; nothing is recorded until it is read), BLE_SPAM, HACKING_TOOLS, POLICE_EQUIPMENT, SMART_HOME_CAMERAS, BEACONS besides the per-equipment ones
+- **Toggles** (`BlePattern`): includes DRONE_NAME (drones known only by Bluetooth name; Remote ID rows have their own switches), CONSUMER_TRACKERS (also stops sighting storage, in the Flipper path too; nothing is recorded until it is read), BLE_SPAM, HACKING_TOOLS, POLICE_EQUIPMENT, SMART_HOME_CAMERAS, BEACONS besides the per-equipment ones
 - **Scan**: non-legacy (`setLegacy(false)`, all PHYs) when the adapter supports extended advertising or coded PHY (`service/BleExtendedScan.kt`)
 
 **2. WIFI** (`WifiDetectionHandler` for signatures; behaviour in `service/RogueWifiMonitor.kt` and its split files)
@@ -795,7 +795,7 @@ The pattern database has been split across four files for maintainability:
 
 - **`data/model/DetectionPatterns.kt`** - Core pattern infrastructure: MAC OUI prefixes, BLE service UUIDs, tracker specifications, pre-compiled regex cache, `DeviceTypeInfo` lookup dispatch. This file aggregates patterns from the other three files.
 - **`data/model/SsidPatterns.kt`** - WiFi SSID regex patterns: Flock Safety, police tech (Axon, Motorola, L3Harris), forensics (Cellebrite, GrayKey, MSAB XRY, Oxygen), smart home (Ring, Nest, Wyze, Arlo, Eufy, Blink), traffic systems, WiFi Pineapple, retail analytics, hidden cameras.
-- **`data/model/BleNamePatterns.kt`** - BLE device name regex patterns: Flock Safety/Raven, police body cameras (Axon, Motorola), police vehicle systems (Whelen CenCom, Federal Signal, SoundOff), forensics tools, all tracker brands, Flipper Zero (all firmware: unleashed, roguemaster, xtreme, momentum), Hak5 tools, SDR tools (HackRF, PortaPack, RTL-SDR), RFID tools (Proxmark, ChameleonMini).
+- **`data/model/BleNamePatterns.kt`** - BLE device name regex patterns: Flock Safety/Raven, police body cameras (Axon, Motorola), police vehicle systems (Whelen CenCom, Federal Signal, SoundOff), forensics tools, all tracker brands, Flipper Zero (all firmware: unleashed, roguemaster, xtreme, momentum), drones (DJI, Parrot, Autel, Skydio; MEDIUM, only the Parrot minidrone names are documented), Hak5 tools, SDR tools (HackRF, PortaPack, RTL-SDR), RFID tools (Proxmark, ChameleonMini).
 - **`data/model/DeviceTypeInfoEntries.kt`** - Per-device-type descriptions, capabilities, privacy concerns, recommendations, and source URLs. Used by LLM prompts and rule-based analysis.
 
 Additional pattern types in `DetectionPatterns.kt`:

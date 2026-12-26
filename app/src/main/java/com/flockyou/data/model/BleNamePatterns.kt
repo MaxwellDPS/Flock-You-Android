@@ -648,6 +648,90 @@ internal object BleNamePatterns {
             manufacturer = null,
             threatScore = 65,
             description = "Potential security testing/hacking device"
+        ),
+
+        // ---- Drones by Bluetooth name (BlePattern.DRONE_NAME) ----
+        // Parrot minidrones are flown over Bluetooth LE. Name prefixes: node-rolling-spider
+        // (lib/drone.js, acceptedNames) and, for Swing, pyparrot (scripts/findMinidrone.py).
+        // The serial is required: "RS_" or "Mars_" alone would match anything.
+        DetectionPattern(
+            type = PatternType.BLE_NAME_REGEX,
+            pattern = "(?i)^(rs|mars|travis|maclan|mambo|blaze|swat|newz|swing)_[a-z]?[0-9]{4,}$",
+            deviceType = DeviceType.DRONE,
+            manufacturer = "Parrot",
+            threatScore = 60,
+            description = "Parrot minidrone (Bluetooth name <model>_<serial>)"
+        ),
+        // The names below are the makers' product names. No capture or maker document confirms that
+        // these models advertise them over Bluetooth, so a match is MEDIUM at most, and forms that
+        // other products share are left out: "Parrot ..." alone (hands-free car kits, headphones),
+        // "Autel ..." alone (car diagnostic tools), "Inspire 2/3" (Fitbit bands), "Mavic" alone
+        // (bicycle wheels), "Spark", "Mini" and "Air".
+        DetectionPattern(
+            type = PatternType.BLE_NAME_REGEX,
+            pattern = "(?i)^(parrot[ _-]?)?(anafi([ _-].*|[0-9].*)?|bebop[ _-]?(2|drone|[0-9]{3,}).*)$",
+            deviceType = DeviceType.DRONE,
+            manufacturer = "Parrot",
+            threatScore = 60,
+            description = "Parrot Anafi / Bebop drone by Bluetooth name"
+        ),
+        DetectionPattern(
+            type = PatternType.BLE_NAME_REGEX,
+            pattern = "(?i)^(dji[ _-]?)?mavic[ _-]?(pro|air|mini|zoom|[0-9]).*",
+            deviceType = DeviceType.DRONE,
+            manufacturer = "DJI",
+            threatScore = 60,
+            description = "DJI Mavic drone by Bluetooth name"
+        ),
+        DetectionPattern(
+            type = PatternType.BLE_NAME_REGEX,
+            pattern = "(?i)^dji[ _-]?(mini|air|phantom|inspire|matrice|m[0-9]{2,3}|avata|neo|flip|spark|fpv|agras|tello)(?![a-z]).*",
+            deviceType = DeviceType.DRONE,
+            manufacturer = "DJI",
+            threatScore = 60,
+            description = "DJI drone by Bluetooth name"
+        ),
+        // DJI without a drone model. Microphones, gimbals, action cameras, power stations and
+        // robot vacuums say so in their name and are not drones.
+        DetectionPattern(
+            type = PatternType.BLE_NAME_REGEX,
+            pattern = "(?i)^dji(?![ _-]?(mic|osmo|om|pocket|action|ronin|rs|rsc|power|romo)(?![a-z]))([ _-].*|[0-9].*)?$",
+            deviceType = DeviceType.DRONE,
+            manufacturer = "DJI",
+            threatScore = 50,
+            description = "DJI device by Bluetooth name: a drone, its controller or goggles; the name does not say which"
+        ),
+        DetectionPattern(
+            type = PatternType.BLE_NAME_REGEX,
+            pattern = "(?i)^phantom[ _-]?[1-4](?![0-9]).*",
+            deviceType = DeviceType.DRONE,
+            manufacturer = "DJI",
+            threatScore = 60,
+            description = "DJI Phantom drone by Bluetooth name"
+        ),
+        DetectionPattern(
+            type = PatternType.BLE_NAME_REGEX,
+            pattern = "(?i)^autel[ _-]?(evo|robotics|alpha|dragonfish|x-?star).*",
+            deviceType = DeviceType.DRONE,
+            manufacturer = "Autel Robotics",
+            threatScore = 60,
+            description = "Autel drone by Bluetooth name"
+        ),
+        DetectionPattern(
+            type = PatternType.BLE_NAME_REGEX,
+            pattern = "(?i)^evo[ _-]?(ii|2|lite|nano|max)(?![a-z0-9]).*",
+            deviceType = DeviceType.DRONE,
+            manufacturer = "Autel Robotics",
+            threatScore = 60,
+            description = "Autel EVO drone by Bluetooth name"
+        ),
+        DetectionPattern(
+            type = PatternType.BLE_NAME_REGEX,
+            pattern = "(?i)^skydio.*",
+            deviceType = DeviceType.DRONE,
+            manufacturer = "Skydio",
+            threatScore = 60,
+            description = "Skydio drone or controller by Bluetooth name"
         )
     )
 }

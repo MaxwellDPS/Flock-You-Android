@@ -126,7 +126,7 @@ internal fun networkAndCommercialProfiles(): Map<DeviceType, DeviceTypeProfile> 
         // ==================== Drones ====================
         DeviceType.DRONE to DeviceTypeProfile(
             deviceType = DeviceType.DRONE,
-            description = "Aerial drone/UAV detected via WiFi signal. Could be recreational, commercial, or surveillance-related. Drones can carry cameras, thermal sensors, and other surveillance equipment.",
+            description = "Aerial drone/UAV detected via its WiFi signal, Bluetooth name or Remote ID. Could be recreational, commercial, or surveillance-related. Drones can carry cameras, thermal sensors, and other surveillance equipment.",
             category = "Aerial Surveillance",
             surveillanceType = "Aerial Monitoring",
             typicalOperator = "Hobbyists, commercial operators, law enforcement",

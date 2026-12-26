@@ -100,6 +100,7 @@ enum class BlePattern(val displayName: String, val description: String, val defa
     GRAYKEY("GrayKey Devices", "GrayKey iPhone unlocking devices", true),
     SMART_GLASSES("Camera Smart Glasses", "Ray-Ban/Oakley Meta, Snap Spectacles and other camera glasses", true),
     DRONE_REMOTE_ID("Drone Remote ID (Bluetooth)", "Drones broadcasting ASTM F3411 Remote ID over Bluetooth 4 / 5 long range: shows drone and operator position", true),
+    DRONE_NAME("Drones by Bluetooth Name", "Drones and drone controllers whose Bluetooth name is that of a DJI, Parrot, Autel or Skydio product. A name can be copied, so this is a weaker sign than Remote ID", true),
     DRONE_APPROACH("Drone Approaching (Bluetooth Remote ID)", "Alert when a Remote ID drone flies a closing course towards your position. Needs this phone's location", true),
     DRONE_CIRCLING("Drone Circling (Bluetooth Remote ID)", "Alert when a Remote ID drone orbits your position. Needs this phone's location", true),
     DRONE_FOLLOWING("Drone Following (Bluetooth Remote ID)", "Alert when a Remote ID drone stays with you while you move. Needs this phone's location", true),

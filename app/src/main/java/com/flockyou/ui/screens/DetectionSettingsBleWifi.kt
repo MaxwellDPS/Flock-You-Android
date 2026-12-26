@@ -93,6 +93,7 @@ private val BLE_PATTERN_GROUPS: List<PatternGroup<BlePattern>> = patternGroups(
     "Phone forensics" to listOf(BlePattern.CELLEBRITE, BlePattern.GRAYKEY),
     "Drones" to listOf(
         BlePattern.DRONE_REMOTE_ID,
+        BlePattern.DRONE_NAME,
         BlePattern.DRONE_APPROACH,
         BlePattern.DRONE_CIRCLING,
         BlePattern.DRONE_FOLLOWING
