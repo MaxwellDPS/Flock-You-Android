@@ -231,6 +231,19 @@ class GnssDetectionLogicTest {
     }
 
     @Test
+    fun `gain that did not fall on a moving device is going under cover and not reported`() {
+        for (kind in Kind.values()) {
+            assertNull(kind.name, grade(kind, agcDropDb = 0.5, stationary = false).type)
+            // Any one of the two missing, and it is still reported
+            assertNotNull(kind.name, grade(kind, agcDropDb = 0.5, stationary = null).type)
+            assertNotNull(kind.name, grade(kind, agcDropDb = 0.5, stationary = true).type)
+            assertNotNull(kind.name, grade(kind, agcDropDb = 0.5, agcResponsive = false, stationary = false).type)
+            assertNotNull(kind.name, grade(kind, stationary = false).type)
+            assertEquals(GnssAnomalyType.JAMMING_DETECTED, grade(kind, agcDropDb = 8.0, stationary = false).type)
+        }
+    }
+
+    @Test
     fun `a gain reading that never moves is not counter-evidence`() {
         val stuck = grade(Kind.TOTAL_LOSS, durationMs = 600_000L, agcDropDb = 0.0, agcResponsive = false)
         // Not counter-evidence, not evidence either: a signal loss at MEDIUM, not LOW
@@ -628,6 +641,44 @@ class GnssDetectionLogicTest {
             assertTrue(steps.isEmpty())
         }
         assertEquals(2_000.0, analyzer.rateNsPerSecond()!!, 1.0)
+    }
+
+    /** Feeds one sample per second whose bias grows by [deltasNs] and returns every step found. */
+    private fun stepsFor(analyzer: GnssClockAnalyzer, deltasNs: List<Long>): List<GnssClockAnalyzer.Step> {
+        val found = ArrayList<GnssClockAnalyzer.Step>()
+        var bias = -1_300_000_000_000_000_000L
+        for (k in 0..deltasNs.size) {
+            if (k > 0) bias += deltasNs[k - 1]
+            found += analyzer.addSample(k * 1_000_000_000L, bias, 0.0, 0, null, hasFix = true, nowMs = k * 1_000L)
+        }
+        return found
+    }
+
+    @Test
+    fun `a clock rate that differs from the first estimate is learnt, not a step every second`() {
+        // Seen on a Pixel 9 Pro XL: "stepped 61 times within a minute (latest: 1.6 ms)", for good
+        val settling = GnssClockAnalyzer()
+        assertTrue(stepsFor(settling, List(4) { 1_600_000L } + List(300) { 100L }).isEmpty())
+        assertEquals(100.0, settling.rateNsPerSecond()!!, 1.0)
+
+        val changing = GnssClockAnalyzer()
+        assertTrue(stepsFor(changing, List(60) { 100L } + List(300) { 1_600_000L }).isEmpty())
+        assertEquals(1_600_000.0, changing.rateNsPerSecond()!!, 1.0)
+    }
+
+    @Test
+    fun `a step is still found after the rate was learnt again`() {
+        val deltas = List(4) { 1_600_000L } + List(30) { 100L } + 5_000_000L + List(5) { 100L }
+        val steps = stepsFor(GnssClockAnalyzer(), deltas)
+        assertEquals(1, steps.size)
+        assertEquals(5_000_000.0, steps[0].magnitudeNs.toDouble(), 1_000.0)
+    }
+
+    @Test
+    fun `steps in a row that end at the old rate are all found`() {
+        // The receiver is pulled about for four seconds and then runs at its own rate again
+        val deltas = List(30) { 100L } + listOf(5_000_000L, -2_000_000L, 900_000L, 3_000_000L) + List(5) { 100L }
+        assertEquals(4, stepsFor(GnssClockAnalyzer(), deltas).size)
     }
 
     // ==================== Position ====================

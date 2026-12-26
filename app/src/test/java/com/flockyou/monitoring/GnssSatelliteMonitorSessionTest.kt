@@ -415,6 +415,17 @@ class GnssSatelliteMonitorSessionTest {
     }
 
     @Test
+    fun `driving under cover is a timeline event, and jamming once the gain falls`() {
+        feedOutdoor(agcDb = { if (it % 2 == 0) 10.0 else 10.6 }, speedMps = 12f)
+        feedTotalLoss(20, agcDb = 12.0)
+        assertTrue(monitor.anomalies.value.isEmpty())
+        assertTrue(monitor.events.value.any { it.title == "GNSS Signals Lost" })
+
+        feedTotalLoss(10, agcDb = 2.0)
+        assertEquals(listOf(ThreatLevel.CRITICAL), reports(GnssAnomalyType.JAMMING_DETECTED).map { it.severity })
+    }
+
+    @Test
     fun `loss with receiver gain falling is CRITICAL jamming`() {
         feedOutdoor(agcDb = { 10.0 })
         feedTotalLoss(10, agcDb = 2.0)
@@ -586,6 +597,7 @@ class GnssSatelliteMonitorSessionTest {
         assertTrue(monitor.anomalies.value.isEmpty())
 
         clockSample(8, extraBiasNs = 5_000_000L)
+        clockSample(9, extraBiasNs = 5_000_000L)   // back at the old rate: it was a step
 
         val clock = reports(GnssAnomalyType.CLOCK_ANOMALY)
         assertEquals(1, clock.size)
@@ -594,9 +606,53 @@ class GnssSatelliteMonitorSessionTest {
     }
 
     @Test
+    fun `three clock steps within a minute are a HIGH clock anomaly`() {
+        repeat(30) { clockSample(it, extraBiasNs = 300_000L * (it / 8).coerceAtMost(3)) }
+
+        assertEquals(listOf(ThreatLevel.HIGH), reports(GnssAnomalyType.CLOCK_ANOMALY).map { it.severity })
+    }
+
+    @Test
+    fun `a condition that goes on is one row, one that came back is another`() {
+        // A step every 20 seconds for half an hour: reported every five minutes
+        repeat(1_800) { clockSample(it, extraBiasNs = 2_000_000L * (it / 20)) }
+        val first = reports(GnssAnomalyType.CLOCK_ANOMALY)
+        assertEquals(1, first.size)
+
+        // Quiet for a quarter of an hour, then again
+        repeat(900) { clockSample(1_800 + it, extraBiasNs = 2_000_000L * 89) }
+        repeat(60) { clockSample(2_700 + it, extraBiasNs = 2_000_000L * (89 + it / 20)) }
+        val rows = reports(GnssAnomalyType.CLOCK_ANOMALY).map { it.storedRowKey }.distinct()
+        assertEquals(2, rows.size)
+        assertTrue(first[0].storedRowKey in rows)
+    }
+
+    @Test
+    fun `the diagnostics name the clock state and carry no position`() {
+        monitor.updateLocation(52.123456, 13.654321)
+        repeat(40) { clockSample(it) }
+        frame(outdoorSky(0))
+
+        val text = monitor.diagnosticLines().joinToString("\n")
+        assertTrue(text, text.contains("clock: rateNsPerS=100 rateChanges=0"))
+        assertFalse(text, text.contains("52.1") || text.contains("13.6"))
+    }
+
+    @Test
+    fun `a clock rate learnt wrongly at the start raises nothing and is no spoofing evidence`() {
+        // 1.6 ms/s for four seconds, then a normal oscillator for ten minutes
+        repeat(600) { clockSample(it, extraBiasNs = 1_600_000L * it.coerceAtMost(4)) }
+        frame(outdoorSky(0))
+
+        assertTrue(monitor.anomalies.value.isEmpty())
+        assertEquals(SpoofingRiskLevel.NONE, monitor.gnssStatus.value!!.spoofingRiskLevel)
+    }
+
+    @Test
     fun `a clock reset the receiver announces is not an anomaly`() {
         repeat(8) { clockSample(it) }
         clockSample(8, extraBiasNs = 5_000_000L, discontinuity = 1)
+        repeat(8) { clockSample(9 + it, extraBiasNs = 5_000_000L, discontinuity = 1) }
 
         assertTrue(monitor.anomalies.value.isEmpty())
     }
@@ -605,13 +661,14 @@ class GnssSatelliteMonitorSessionTest {
     fun `a small clock step is not reported alone, and the toggle switches the check off`() {
         repeat(8) { clockSample(it) }
         clockSample(8, extraBiasNs = 300_000L)   // 300 us: counted, below the 1 ms report level
+        clockSample(9, extraBiasNs = 300_000L)
         assertTrue(monitor.anomalies.value.isEmpty())
 
         val other = GnssSatelliteMonitor(mockk(relaxed = true))
         other.applyEnabledPatterns(GnssPattern.values().toSet() - GnssPattern.CLOCK_ANOMALY)
-        repeat(9) { k ->
+        repeat(10) { k ->
             other.processClockSample(
-                k * 1_000_000_000L, -1_300_000_000_000_000_000L + k * 100L + if (k == 8) 5_000_000L else 0L,
+                k * 1_000_000_000L, -1_300_000_000_000_000_000L + k * 100L + if (k >= 8) 5_000_000L else 0L,
                 0.0, 0, (2_000_000L + k * 1_000L) * 1_000_000L, 2_000_000L + k * 1_000L
             )
         }

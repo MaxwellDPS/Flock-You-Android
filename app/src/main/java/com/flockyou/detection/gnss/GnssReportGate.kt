@@ -31,6 +31,19 @@ class GnssReportGate(val cooldownMs: Long = DEFAULT_COOLDOWN_MS) {
         const val CRITICAL_CONFIRMATION_COUNT = 3
         const val MIN_COUNT_SPACING_MS = 800L
         const val SPOOFING_CONFIRMATION_COUNT = 30
+
+        /**
+         * A report this soon after the last one of its type is the same condition still going
+         * on (the cooldown lets one through every five minutes) and belongs to the same row.
+         */
+        const val CONTINUATION_MS = 2 * DEFAULT_COOLDOWN_MS
+
+        /** Types whose every report is an event of its own or has its own episode rows. */
+        private val OWN_ROW_TYPES = setOf(
+            GnssAnomalyType.POSITION_JUMP,
+            GnssAnomalyType.JAMMING_DETECTED,
+            GnssAnomalyType.SUDDEN_SIGNAL_LOSS
+        )
         const val SPOOFING_MAX_CONSECUTIVE_MISSES = 2
         const val SPOOFING_FRAMES_PER_MISS = 5
 
@@ -173,6 +186,25 @@ class GnssReportGate(val cooldownMs: Long = DEFAULT_COOLDOWN_MS) {
         return true
     }
 
+    private class Row(val key: String, val lastMs: Long)
+    private val rows = HashMap<GnssAnomalyType, Row>()
+
+    /**
+     * Row key of an allowed report that is not part of an interference episode: the key of the
+     * first report while the condition keeps being reported, otherwise [newKey].
+     *
+     * A condition that went on for hours used to store a new detection every five minutes: 460
+     * GNSS rows in one week of driving came from about 120 occurrences. The row's last-seen time
+     * and count now carry on instead, a stronger report raises it and alerts
+     * (GnssEpisodeRowPolicy), and a condition that stopped and came back has its own row.
+     */
+    fun rowKey(type: GnssAnomalyType, newKey: String, nowMs: Long): String {
+        if (type in OWN_ROW_TYPES) return newKey
+        val key = rows[type]?.takeIf { nowMs - it.lastMs in 0..CONTINUATION_MS }?.key ?: newKey
+        rows[type] = Row(key, nowMs)
+        return key
+    }
+
     fun pendingCount(type: GnssAnomalyType): Int = pending[type]?.count ?: 0
 
     fun reset() {
@@ -181,5 +213,6 @@ class GnssReportGate(val cooldownMs: Long = DEFAULT_COOLDOWN_MS) {
         lastSeverity.clear()
         lastEpisode.clear()
         runAllCritical.clear()
+        rows.clear()
     }
 }

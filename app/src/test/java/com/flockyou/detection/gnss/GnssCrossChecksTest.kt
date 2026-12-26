@@ -231,6 +231,8 @@ class GnssCrossChecksTest {
         seconds: Int,
         rate: (Int, Double) -> Double,
         extraCodeRate: Double = 0.0,
+        /** Code rate apart from the carrier by a different amount per satellite: i times this (m/s). */
+        codeSpread: Double = 0.0,
         codeJumpM: Double = 0.0,
         codeJumpAtS: Int = Int.MAX_VALUE,
         discontinuityAtS: Int = Int.MAX_VALUE,
@@ -247,7 +249,7 @@ class GnssCrossChecksTest {
             if (t > 0) {
                 for (i in 0 until satelliteCount) {
                     // exact trapezoid of the rate, as a coherent signal would give
-                    pseudorange[i] += 0.5 * (rate(i, t - 1.0) + rate(i, t.toDouble())) + extraCodeRate
+                    pseudorange[i] += 0.5 * (rate(i, t - 1.0) + rate(i, t.toDouble())) + extraCodeRate + codeSpread * i
                     if (t == codeJumpAtS) pseudorange[i] += codeJumpM
                 }
             }
@@ -316,24 +318,25 @@ class GnssCrossChecksTest {
         assertEquals(GnssRawConsistency.CodeRate.CONSISTENT, honest.codeRate.verdict)
         assertEquals(GnssRawConsistency.RateConvention.UNCORRECTED, honest.codeRate.convention)
 
-        // An incoherent generator: 8 m/s between code and carrier is none of 0, +45, -45
+        // An incoherent generator: code and carrier apart by 0, 8, 16 ... m/s
         val spoof = feed(
             GnssRawConsistency(), 25, rate = { i, t -> satelliteRate(i, t) },
-            extraCodeRate = 8.0, driftNanosPerSecond = driftNs
+            codeSpread = 8.0, driftNanosPerSecond = driftNs
         )
         assertEquals(GnssRawConsistency.CodeRate.MISMATCH, spoof.codeRate.verdict)
-        assertEquals(satelliteCount, spoof.codeRate.mismatched)
+        assertEquals(satelliteCount, spoof.codeRate.mismatched)   // the median lies between two satellites
 
         // ... also on top of a drift-removing receiver
         val spoofOnRemoved = feed(
             GnssRawConsistency(), 25, rate = { i, t -> satelliteRate(i, t) },
-            extraCodeRate = driftMps + 8.0, driftNanosPerSecond = driftNs
+            extraCodeRate = driftMps, codeSpread = 8.0, driftNanosPerSecond = driftNs
         )
         assertEquals(GnssRawConsistency.CodeRate.MISMATCH, spoofOnRemoved.codeRate.verdict)
 
-        // No stated drift: only the documented convention is tried, as before
+        // No stated drift: only the documented convention is tried; the common offset stays visible
         val noDrift = feed(GnssRawConsistency(), 25, rate = { i, t -> satelliteRate(i, t) }, extraCodeRate = driftMps)
-        assertEquals(GnssRawConsistency.CodeRate.MISMATCH, noDrift.codeRate.verdict)
+        assertEquals(GnssRawConsistency.CodeRate.CONSISTENT, noDrift.codeRate.verdict)
+        assertEquals(driftMps, noDrift.codeRate.medianResidualMps, 0.2)
         assertEquals(null, noDrift.codeRate.clockTermMps)
     }
 
@@ -447,11 +450,21 @@ class GnssCrossChecksTest {
 
     @Test
     fun `code range drifting away from the carrier is a mismatch`() {
-        val result = feed(GnssRawConsistency(), 25, rate = { i, t -> satelliteRate(i, t) }, extraCodeRate = 8.0)
+        val result = feed(GnssRawConsistency(), 25, rate = { i, t -> satelliteRate(i, t) }, codeSpread = 8.0)
 
         assertEquals(GnssRawConsistency.CodeRate.MISMATCH, result.codeRate.verdict)
         assertEquals(satelliteCount, result.codeRate.mismatched)
-        assertEquals(8.0, result.codeRate.medianResidualMps, 0.2)
+        assertEquals(28.0, result.codeRate.medianResidualMps, 0.2)
+        assertEquals(16.0, result.codeRate.spreadMps, 0.2)
+    }
+
+    @Test
+    fun `an offset common to every satellite is the phone's oscillator, not a mismatch`() {
+        // -423 m/s on 9 of 9 satellites was recorded on a phone lying still
+        val result = feed(GnssRawConsistency(), 25, rate = { i, t -> satelliteRate(i, t) }, extraCodeRate = -423.0)
+        assertEquals(GnssRawConsistency.CodeRate.CONSISTENT, result.codeRate.verdict)
+        assertEquals(0, result.codeRate.mismatched)
+        assertEquals(-423.0, result.codeRate.medianResidualMps, 0.2)
     }
 
     @Test
@@ -493,13 +506,15 @@ class GnssCrossChecksTest {
         )
         assertEquals(0, result.codeRate.mismatched)
 
-        // The same step without the announcement is a mismatch (300 m/s over the window)
+        // The same step without the announcement stays visible (300 m/s over the window), but it is
+        // common to every satellite: the clock check judges it, not this one
         val unannounced = feed(
             GnssRawConsistency(), 14,
             rate = { i, t -> satelliteRate(i, t) },
             codeJumpM = 3_000.0, codeJumpAtS = 5
         )
-        assertEquals(GnssRawConsistency.CodeRate.MISMATCH, unannounced.codeRate.verdict)
+        assertEquals(GnssRawConsistency.CodeRate.CONSISTENT, unannounced.codeRate.verdict)
+        assertEquals(300.0, unannounced.codeRate.medianResidualMps, 1.0)
     }
 
     @Test

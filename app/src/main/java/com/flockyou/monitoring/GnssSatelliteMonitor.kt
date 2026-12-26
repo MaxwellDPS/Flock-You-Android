@@ -425,8 +425,9 @@ class GnssSatelliteMonitor(
         val analysis: GnssAnomalyAnalysis? = null,
         /**
          * Address of the stored detection this anomaly belongs to. Every report of one
-         * interference episode carries the id of its first report, so an escalation updates
-         * that row instead of storing a second one; null = its own row ([id]).
+         * interference episode, and of any other condition that goes on
+         * (GnssReportGate.rowKey), carries the id of its first report, so a later one updates
+         * that row instead of storing another; null = its own row ([id]).
          */
         val rowKey: String? = null
     ) {

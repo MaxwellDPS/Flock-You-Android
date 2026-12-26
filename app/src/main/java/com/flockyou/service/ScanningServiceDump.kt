@@ -5,6 +5,7 @@ import com.flockyou.BuildConfig
 import com.flockyou.data.quietedTrackerTypes
 import com.flockyou.detection.framework.DeviceMotionMonitor
 import com.flockyou.detection.framework.DistinctPlaces
+import com.flockyou.monitoring.diagnosticLines
 import java.io.PrintWriter
 
 /**
@@ -66,6 +67,13 @@ internal fun ScanningService.writeDiagnostics(pw: PrintWriter) {
         pw.println("fix=" + if (fix == null) "none" else
             "provider=${fix.provider} accuracyM=${if (fix.hasAccuracy()) fix.accuracy else "unknown"} age=${ago(fix.time)}")
         pw.println("lastSignificantMotion=${ago(DeviceMotionMonitor.lastMotionAtOrNull())}")
+    }
+    section("GNSS checks") {
+        val monitor = gnssSatelliteMonitor
+        if (monitor == null) pw.println("not running") else {
+            pw.println("status=${ScanningServiceState.gnssMonitorStatus.value}")
+            monitor.diagnosticLines().forEach { pw.println(it) }
+        }
     }
     section("Quiet trackers") {
         pw.println("quieted=${currentDetectionSettings.quietedTrackerTypes().joinToString { it.name }.ifEmpty { "none" }}")
