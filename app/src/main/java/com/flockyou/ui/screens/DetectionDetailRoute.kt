@@ -236,6 +236,9 @@ private fun DetectionDetailFound(
             com.flockyou.detection.remoteid.DroneFlightPattern.isRemoteIdMethod(detection.detectionMethod)
         ) ({ onNavigate(Route.Map) }) else null,
         onOpenNetworkSettings = { openNetworkSettings(context) },
+        explanation = if (com.flockyou.config.OemFeatureFlags.AI_ENABLED) {
+            { DetectionExplanationSection(detection, state.enrichedData) }
+        } else null,
         onPrioritize = {
             showMessage(prioritizeResultMessage(viewModel.prioritizeEnrichment(detection)))
         }

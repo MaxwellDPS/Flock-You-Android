@@ -534,56 +534,36 @@ object LlmOutputParser {
     // ==================== USER EXPLANATION PARSING ====================
 
     /**
-     * Parse user-friendly explanation from LLM response.
+     * Parse the reply to a user explanation prompt (verbose or compact, same labels).
+     * Null when a section is missing, or only repeats the format description.
      */
-    fun parseUserFriendlyExplanation(response: String): UserFriendlyExplanation {
+    fun parseUserFriendlyExplanation(response: String): UserFriendlyExplanation? {
+        // "**What’s happening:**" and "## WHY IT MATTERS:" are the same labels
         val cleaned = cleanLlmResponse(response)
-
+            .replace('\u2019', '\'')
+            .replace(Regex("""(?m)^[ \t#*]+(?=[A-Za-z])"""), "")
+            .replace("**", "")
+        val happening = explanationSection(cleaned, "WHAT'S HAPPENING") ?: return null
+        val matters = explanationSection(cleaned, "WHY IT MATTERS") ?: return null
         return UserFriendlyExplanation(
-            headline = extractSection(cleaned, "HEADLINE") ?: "Surveillance Alert",
-            whatIsHappening = extractSection(cleaned, "WHAT'S HAPPENING") ?: "",
-            whyItMatters = extractSection(cleaned, "WHY IT MATTERS") ?: "",
-            whatToDo = extractNumberedList(cleaned, "WHAT TO DO"),
-            urgency = extractUrgencyLevel(cleaned)
+            headline = explanationSection(cleaned, "HEADLINE").orEmpty(),
+            whatIsHappening = happening,
+            whyItMatters = matters,
+            aiGenerated = true
         )
     }
+
+    private fun explanationSection(content: String, name: String): String? = extractSection(content, name)
+        ?.takeIf { it.length in 1..MAX_EXPLANATION_CHARS && !(it.startsWith("[") && it.endsWith("]")) }
+
+    private const val MAX_EXPLANATION_CHARS = 900
 
     private fun extractSection(content: String, sectionName: String): String? {
         val pattern = Regex(
-            """${Regex.escape(sectionName)}:\s*(.+?)(?=\n[A-Z][A-Z' ]*:|\z)""",
+            """(?:^|\n)${Regex.escape(sectionName)}:\s*(.+?)(?=\n(?:HEADLINE|WHAT'S HAPPENING|WHY IT MATTERS|WHAT TO DO|URGENCY):|\z)""",
             setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
         )
         return pattern.find(content)?.groupValues?.getOrNull(1)?.trim()
-    }
-
-    private fun extractNumberedList(content: String, sectionName: String): List<String> {
-        val sectionStart = content.indexOf(sectionName, ignoreCase = true)
-        if (sectionStart < 0) return emptyList()
-
-        val sectionContent = content.substring(sectionStart)
-        val nextSection = Regex("""\n[A-Z][A-Z' ]*:""").find(sectionContent, sectionName.length)
-        val sectionEnd = nextSection?.range?.first ?: sectionContent.length
-
-        val section = sectionContent.substring(0, sectionEnd)
-
-        val pattern = Regex("""\d+[.)]\s*(.+?)(?=\n\d+[.)]|\z)""", RegexOption.DOT_MATCHES_ALL)
-        return pattern.findAll(section)
-            .map { it.groupValues[1].trim().replace(Regex("""\s+"""), " ") }
-            .filter { it.isNotBlank() }
-            .toList()
-    }
-
-    private fun extractUrgencyLevel(content: String): UrgencyLevel {
-        val pattern = Regex("""URGENCY:\s*(\w+)""", RegexOption.IGNORE_CASE)
-        val match = pattern.find(content)?.groupValues?.getOrNull(1)?.uppercase() ?: ""
-
-        return when (match) {
-            "IMMEDIATE" -> UrgencyLevel.IMMEDIATE
-            "HIGH" -> UrgencyLevel.HIGH
-            "MEDIUM" -> UrgencyLevel.MEDIUM
-            "LOW" -> UrgencyLevel.LOW
-            else -> UrgencyLevel.MEDIUM
-        }
     }
 
     // ==================== BATCH ANALYSIS PARSING ====================
@@ -861,28 +841,6 @@ enum class PatternType(val displayName: String) {
     GEOGRAPHIC_CLUSTERING("Geographic Clustering"),
     ESCALATION_PATTERN("Escalation Pattern"),
     MULTIMODAL_SURVEILLANCE("Multimodal Surveillance")
-}
-
-/**
- * User-friendly explanation of a detection.
- */
-data class UserFriendlyExplanation(
-    val headline: String,
-    val whatIsHappening: String,
-    val whyItMatters: String,
-    val whatToDo: List<String>,
-    val urgency: UrgencyLevel,
-    val analogies: List<String>? = null
-)
-
-/**
- * Urgency level for user explanations.
- */
-enum class UrgencyLevel(val displayName: String) {
-    IMMEDIATE("Act Now"),
-    HIGH("High Priority"),
-    MEDIUM("Be Aware"),
-    LOW("For Your Information")
 }
 
 // ==================== BATCH ANALYSIS DATA CLASSES ====================

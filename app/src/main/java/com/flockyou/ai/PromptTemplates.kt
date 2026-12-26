@@ -358,8 +358,7 @@ Write for a general adult audience.
 Write for a tech-savvy user.
 - Include technical details
 - Reference specific protocols/standards
-- Explain attack vectors and mechanisms
-- Provide detailed countermeasures"""
+- Explain how the detected technology works"""
         }
 
         // Sanitize device name if we need to display it
@@ -380,8 +379,11 @@ Provide:
 1. HEADLINE: Maximum 5 words summarizing the situation
 2. WHAT'S HAPPENING: ${if (level == ExplanationLevel.SIMPLE) "2 short sentences" else "2-3 sentences"}
 3. WHY IT MATTERS: ${if (level == ExplanationLevel.SIMPLE) "1 sentence using an analogy" else "Privacy/safety implications"}
-4. WHAT TO DO: 3 numbered actions, ${if (level == ExplanationLevel.SIMPLE) "very simple steps" else "specific steps"}
-5. URGENCY: LOW, MEDIUM, HIGH, or IMMEDIATE
+
+Rules:
+- Use only the information above. Do not invent places, names, numbers or people.
+- A detection is a sign, not proof. Do not say that someone is watching the user.
+- Do not give instructions; the app shows its own.
 
 Format exactly as:
 HEADLINE: [5 words max]
@@ -390,14 +392,7 @@ WHAT'S HAPPENING:
 [explanation]
 
 WHY IT MATTERS:
-[implications]
-
-WHAT TO DO:
-1. [action]
-2. [action]
-3. [action]
-
-URGENCY: [level]"""
+[implications]"""
 
         return wrapGemmaPrompt(content)
     }
@@ -730,18 +725,6 @@ ${a.details.entries.joinToString("\n") { "  ${it.key}: ${it.value}" }}"""
         val likelihood: Int,
         val reasons: List<String>
     )
-
-    // ==================== SUMMARY PROMPT DELEGATES ====================
-
-    /**
-     * Build a prompt for daily/weekly surveillance summaries.
-     * Delegates to [BatchPromptTemplates].
-     */
-    fun buildSummaryPrompt(
-        detections: List<Detection>,
-        periodDescription: String,
-        previousPeriodComparison: String? = null
-    ): String = BatchPromptTemplates.buildSummaryPrompt(detections, periodDescription, previousPeriodComparison)
 
     // ==================== BATCH ANALYSIS PROMPT DELEGATES ====================
 

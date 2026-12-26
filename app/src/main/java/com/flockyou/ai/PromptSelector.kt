@@ -173,27 +173,11 @@ object PromptSelector {
     }
 
     /**
-     * Get the appropriate summary prompt.
-     */
-    fun getSummaryPrompt(
-        detections: List<Detection>,
-        periodDescription: String,
-        previousPeriodComparison: String?,
-        settings: AiSettings,
-        model: AiModel
-    ): String {
-        return if (shouldUseCompactPrompts(settings, model)) {
-            CompactPromptTemplates.compactSummaryPrompt(detections, periodDescription, previousPeriodComparison)
-        } else {
-            PromptTemplates.buildSummaryPrompt(detections, periodDescription, previousPeriodComparison)
-        }
-    }
-
-    /**
      * Get the appropriate user-friendly explanation prompt.
      */
     fun getUserExplanationPrompt(
         detection: Detection,
+        enrichedData: EnrichedDetectorData?,
         level: PromptTemplates.ExplanationLevel,
         settings: AiSettings,
         model: AiModel
@@ -201,7 +185,7 @@ object PromptSelector {
         return if (shouldUseCompactPrompts(settings, model)) {
             CompactPromptTemplates.compactUserExplanationPrompt(detection, level)
         } else {
-            PromptTemplates.buildUserFriendlyPrompt(detection, null, level)
+            PromptTemplates.buildUserFriendlyPrompt(detection, enrichedData, level)
         }
     }
 

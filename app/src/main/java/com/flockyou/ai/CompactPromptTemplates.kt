@@ -24,7 +24,6 @@ import com.flockyou.service.UltrasonicDetector.BeaconAnalysis
  * Token estimates (vs PromptTemplates):
  * - compactAnalysisPrompt: ~400 tokens (vs ~1200)
  * - compactFalsePositivePrompt: ~250 tokens (vs ~800)
- * - compactSummaryPrompt: ~350 tokens (vs ~900)
  */
 object CompactPromptTemplates {
 
@@ -178,48 +177,6 @@ seen=${detection.seenCount}
 $enrichedSection
 
 Common FPs:normal cell handoff,urban GPS multipath,neighbor wifi,device noise
-
-JSON:"""
-
-        return wrapGemmaPrompt(content)
-    }
-
-    // ==================== COMPACT SUMMARY PROMPT ====================
-
-    /**
-     * Compact summary prompt - ~350 tokens (target: <400)
-     */
-    fun compactSummaryPrompt(
-        detections: List<Detection>,
-        periodDescription: String,
-        previousPeriodComparison: String? = null
-    ): String {
-        val byType = detections.groupBy { it.deviceType }
-            .mapValues { it.value.size }
-            .toList()
-            .sortedByDescending { it.second }
-            .take(5)
-            .joinToString(",") { "${it.first.displayName}:${it.second}" }
-
-        val byThreat = mapOf(
-            "C" to detections.count { it.threatLevel == ThreatLevel.CRITICAL },
-            "H" to detections.count { it.threatLevel == ThreatLevel.HIGH },
-            "M" to detections.count { it.threatLevel == ThreatLevel.MEDIUM },
-            "L" to detections.count { it.threatLevel == ThreatLevel.LOW }
-        ).filter { it.value > 0 }
-            .map { "${it.key}:${it.value}" }
-            .joinToString(",")
-
-        val content = """$ABBREVIATION_LEGEND
-
-Generate surveillance summary, respond JSON:
-{"headline":"1 sentence","findings":["point1","point2","point3"],"trend":"UP|DOWN|STABLE","hotspots":"locations or none","actions":["action1","action2"]}
-
-PERIOD:$periodDescription
-TOTAL:${detections.size}
-${previousPeriodComparison?.let { "VS_PREV:$it" } ?: ""}
-BY_TYPE:$byType
-BY_THR:$byThreat(C=critical,H=high,M=medium,L=low)
 
 JSON:"""
 
@@ -418,14 +375,10 @@ JSON:"""
         val content = """$ABBREVIATION_LEGEND
 
 Explain det to user($levelInstr). Respond:
-HEADLINE:5 words max
-HAPPENING:1-2 sentences
-MATTERS:why care
-DO:
-1.action
-2.action
-3.action
-URGENCY:LOW|MED|HIGH|IMMEDIATE
+HEADLINE: 5 words max
+WHAT'S HAPPENING: 1-2 sentences
+WHY IT MATTERS: 1-2 sentences
+Only facts from DET. A sign, not proof. No instructions.
 
 DET:
 ${detection.deviceType.displayName}

@@ -16,6 +16,7 @@ import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Route as RouteIcon
 import androidx.compose.material.icons.filled.Sensors
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Summarize
 import androidx.compose.material.icons.filled.Flight
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Usb
@@ -215,11 +216,16 @@ private fun HomeMoreGroup(
     val showRouteSweep = Route.RouteSweep.isEnabled()
     val showDrones = Route.Drones.isEnabled()
     val showAircraftHistory = Route.AdsbHistory.isEnabled()
-    if (!showFlipper && !showBugSweep && !showRouteSweep && !showDrones && !showAircraftHistory) return
-
     SettingsGroup(modifier = Modifier.fillMaxWidth(), title = "More") {
-        var first = true
+        SettingsRow(
+            title = "Summary",
+            subtitle = "The last 24 hours, 7 or 30 days in short",
+            icon = Icons.Default.Summarize,
+            onClick = { onNavigate(Route.PeriodSummary) },
+            showChevron = true
+        )
         if (showFlipper) {
+            SettingsDivider()
             SettingsRow(
                 title = "Flipper Zero",
                 subtitle = flipperStateWords(flipperState),
@@ -227,10 +233,9 @@ private fun HomeMoreGroup(
                 onClick = { onNavigate(Route.Flipper) },
                 showChevron = true
             )
-            first = false
         }
         if (showBugSweep) {
-            if (!first) SettingsDivider()
+            SettingsDivider()
             SettingsRow(
                 title = "Bug sweep",
                 subtitle = "Look for hidden cameras, magnets and IR",
@@ -238,10 +243,9 @@ private fun HomeMoreGroup(
                 onClick = { onNavigate(Route.BugSweep) },
                 showChevron = true
             )
-            first = false
         }
         if (showRouteSweep) {
-            if (!first) SettingsDivider()
+            SettingsDivider()
             SettingsRow(
                 title = "Route sweep report",
                 subtitle = "What was seen along a trip",
@@ -249,10 +253,9 @@ private fun HomeMoreGroup(
                 onClick = { onNavigate(Route.RouteSweep) },
                 showChevron = true
             )
-            first = false
         }
         if (showDrones) {
-            if (!first) SettingsDivider()
+            SettingsDivider()
             SettingsRow(
                 title = "Drones",
                 subtitle = "Drones in the air now and flight replays",
@@ -260,10 +263,9 @@ private fun HomeMoreGroup(
                 onClick = { onNavigate(Route.Drones) },
                 showChevron = true
             )
-            first = false
         }
         if (showAircraftHistory) {
-            if (!first) SettingsDivider()
+            SettingsDivider()
             SettingsRow(
                 title = "Aircraft history",
                 subtitle = "Aircraft heard before, with links to look one up",
