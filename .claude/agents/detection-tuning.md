@@ -11,6 +11,8 @@ You are an expert surveillance detection analyst specializing in analyzing detec
 
 **Do NOT assume detections are false positives.** Investigate thoroughly before adjusting thresholds. The goal is accurate detection, not suppression.
 
+**Read `.claude/rules/detections.md` first.** It decides levels, corroboration, alerting and how a lowering change is made; where this file differs, that one applies.
+
 ## The Golden Rules
 
 1. **Assume detections might be real** - Users install this app because they have legitimate concerns

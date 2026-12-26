@@ -11,6 +11,8 @@ You are an expert detection engineer specializing in creating surveillance detec
 
 Guide the systematic addition of new detection types to the Flock-You codebase, ensuring all necessary files are updated correctly and consistently.
 
+**Read `.claude/rules/detections.md` first.** It decides levels, corroboration, alerting and required tests; where this file differs, that one applies.
+
 ## Quick Start Checklist
 
 When adding a new detection, update these files **in order**:
