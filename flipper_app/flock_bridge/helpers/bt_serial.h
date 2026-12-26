@@ -46,6 +46,10 @@ void flock_bt_serial_stop(FlockBtSerial* bt);
  */
 bool flock_bt_serial_send(FlockBtSerial* bt, const uint8_t* data, size_t length);
 
+/**
+ * Check if Bluetooth is connected.
+ */
+bool flock_bt_serial_is_connected(FlockBtSerial* bt);
 
 /**
  * Set data received callback.
@@ -67,6 +71,33 @@ void flock_bt_serial_set_state_callback(
     void (*callback)(void* context, bool connected),
     void* context);
 
+/**
+ * Pause Bluetooth Serial to allow BLE scanning.
+ * The profile is stopped but the BT record remains open for quick resume.
+ * Returns true if paused successfully (or was already paused).
+ *
+ * pause/resume/start/stop block until the BT service has restarted the radio
+ * stack. Do not call them while holding a lock that the state callback or the
+ * data callback takes (e.g. app->mutex).
+ */
+bool flock_bt_serial_pause(FlockBtSerial* bt);
+
+/**
+ * Resume Bluetooth Serial after BLE scanning.
+ * Restarts the serial profile and begins advertising again.
+ * Returns true if resumed successfully.
+ */
+bool flock_bt_serial_resume(FlockBtSerial* bt);
+
+/**
+ * Check if Bluetooth Serial is currently paused.
+ */
+bool flock_bt_serial_is_paused(FlockBtSerial* bt);
+
+/**
+ * Check if Bluetooth Serial is running (started and not paused).
+ */
+bool flock_bt_serial_is_running(FlockBtSerial* bt);
 
 /**
  * Check if Bluetooth Serial is advertising and waiting for connection.

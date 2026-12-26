@@ -134,7 +134,7 @@ internal fun CentralizedProfile.toDeviceInfo(): DeviceInfo {
 
 /**
  * Get device information from the profile registry.
- * Uses DeviceTypeProfileRegistry (centralized profiles) as the primary source,.
+ * Uses DeviceTypeProfileRegistry (centralized profiles).
  */
 internal fun getComprehensiveDeviceInfo(deviceType: DeviceType): DeviceInfo {
     // Primary: Use DeviceTypeProfileRegistry (comprehensive profile system)
@@ -143,8 +143,6 @@ internal fun getComprehensiveDeviceInfo(deviceType: DeviceType): DeviceInfo {
     // The centralized profile always returns a valid profile (with defaults for unknown types)
     return centralizedProfile.toDeviceInfo()
 }
-
-// ==================== LEGACY DEVICE INFO (kept for reference during migration) ====================
 
 // ==================== DATA COLLECTION & RISK ====================
 

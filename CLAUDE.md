@@ -48,7 +48,7 @@ make sideload                            # Build + install + launch debug APK
 | Original File | Split Into | Boundary |
 |----------------|-----------|----------|
 | `Components.kt` | `ThemeExtensions.kt`, `StatusComponents.kt`, `DetectionCard.kt` (since replaced by `DetectionRow.kt`), `CommonComponents.kt`, `SwipeableDetectionCard.kt` (since replaced by `SwipeableDetectionRow.kt`) | Visual concern (theme helpers, status widgets, card types, generic composables) |
-| `PromptTemplates.kt` | `PromptTemplates.kt`, `CompactPromptTemplates.kt`, `DescriptionGenerator.kt` | Prompt audience (full prompt for Gemini Nano, compact prompt for local models, rule-based fallback) |
+| `PromptTemplates.kt` | `PromptTemplates.kt`, `CompactPromptTemplates.kt`, `DescriptionGenerator.kt` | Prompt audience (full prompt for Gemini Nano, compact prompt for local models, rule-based fallback); + `EnrichedPromptTemplates.kt`, `BatchPromptTemplates.kt` (detector-specific and multi-detection prompts) |
 | `DetectionPatterns.kt` | `DetectionPatterns.kt`, `SsidPatterns.kt`, `BleNamePatterns.kt`, `DeviceTypeInfoEntries.kt` | Pattern type (core + OUI + UUIDs, SSID regex list, BLE name regex list, device info entries) |
 | `MainScreen.kt` (pager, retired in Phase 2) | `ui/navigation/AppNavHost.kt` + `MainTabsScaffold.kt` + `FlockBottomBar.kt`, `HomeScreen.kt`, `DetectionsScreen.kt`, `NearbyDevicesScreen.kt`, `MapScreen.kt`, the sensor screens (`SensorScreen` template, Phase 3), `FilterBottomSheet.kt`, `MainScreenDialogs.kt` | One destination per tab / pushed screen; the scaffold only hosts the bar and snackbar |
 | `DetectionDetailSheet.kt` (retired in Phase 2) | `DetectionDetailRoute.kt`, `DetectionDetailScreen.kt`, `DetectionDetailHeader.kt`, `DetectionDetailBottomBar.kt`, `DetectionFlagReasons.kt`, `DetectionEvidence.kt`, `DetectionHeuristics.kt`, `DetectionLocationSection.kt`, `DetectionDeviceInfoSections.kt`, `DetectionAnalysisSection.kt`, `DetectionRawTechnicalSection.kt`, `DetectionShareExport.kt` | Full-screen detail: route (state, dialogs, intents) vs stateless screen vs one file per section |
@@ -193,7 +193,7 @@ All paths relative to `app/src/main/java/com/flockyou/`.
 | `detection/framework/BleAddressTracker.kt` | 761 | BLE address rotation tracking, locally administered bit detection |
 | `detection/framework/TrackerFollowingLedger.kt` | 465 | Per-device sighting history of consumer trackers; the one source of "N distinct locations"; `restore` replays the stored `tracker_sightings` at scan start |
 | `detection/framework/TrackerHistoryWipeSignal.kt` | 56 | Package-local broadcast "tracker history wiped" so both processes (BLE ledger, Flipper adapter) clear their copies |
-| `detection/framework/UnwantedTrackingDetector.kt` | 688 | Unwanted-tracking alert detection: trackers advertising as separated from their owner |
+| `detection/framework/UnwantedTrackingDetector.kt` | 696 | Unwanted-tracking alert detection: trackers advertising as separated from their owner |
 | `detection/framework/BeaconParser.kt` | 396 | Parses raw BLE advertisements into beacon formats |
 
 ### Detection Patterns & Data Model
@@ -218,10 +218,14 @@ All paths relative to `app/src/main/java/com/flockyou/`.
 
 | File | Lines | Description |
 |------|------:|-------------|
-| `ai/DetectionAnalyzer.kt` | 895 | Analysis orchestrator: cache, rule-based, LLM fallback chain, enriched data integration (model list and download types in `DetectionAnalyzerModels.kt`, 736 lines)
-| `ai/PatternAnalyzer.kt` | 317 | Rule-based analysis of one detection: device info, risk factors, recommendations, structured data. Patterns across detections are in `ai/correlation/CrossDomainAnalyzer.kt` |
-| `ai/AnalysisHelpers.kt` | 562 | Contextual insight gathering, threat summary generation, detection history analysis |
+| `ai/DetectionAnalyzer.kt` | 908 | Analysis orchestrator: cache, rule-based, LLM fallback chain, enriched data integration (model list and download types in `DetectionAnalyzerModels.kt`, 736 lines)
+| `ai/PatternAnalyzer.kt` | 315 | Rule-based analysis of one detection: device info, risk factors, recommendations, structured data. Patterns across detections are in `ai/correlation/CrossDomainAnalyzer.kt` |
+| `ai/AnalysisHelpers.kt` | 633 | Contextual insight gathering, threat summary generation, detection history analysis |
 | `ai/PromptTemplates.kt` | 698 | Single-detection LLM prompts, data classes (ContextualInsights, FalsePositiveAnalysisResult, etc.) |
+| `ai/EnrichedPromptTemplates.kt` | 771 | Detector-specific prompts; not used by the live analysis, reached only through `PromptTemplates` / `PromptSelector` |
+| `ai/BatchPromptTemplates.kt` | 517 | Multi-detection prompts: pattern recognition, daily summaries, batches |
+| `ai/LlmOutputParser.kt` | 920 | Parses LLM replies for summaries, plain-language explanations and patterns |
+| `ai/SurveillanceSummarizer.kt` + `PromptSelector.kt` + `DetectionBatcher.kt` | 563 + 268 + 541 | Groundwork for AI summaries of a period and plain-language explanations (`DetectionAnalyzer.generateUserFriendlyExplanation`); no screen calls them yet, do not remove them as dead code |
 | `ai/DescriptionGenerator.kt` | 961 | Rule-based (non-LLM) enterprise-grade detection descriptions: WHAT, WHY, CONFIDENCE, ACTION, CONTEXT |
 | `ai/GeminiNanoClient.kt` | 1,054 | Gemini Nano integration: ML Kit AICore, session management, response streaming |
 | `ai/LlmEngineManager.kt` | 1,015 | Engine selection and fallback: AUTO mode, capability detection, engine lifecycle |
@@ -413,7 +417,7 @@ All paths below are under `ui/screens/` unless they start with `ui/`.
 | `RfSensorSections.kt` + `RfFlaggedSignals.kt` + `RfSubGhzActivity.kt` + `RfFlipperConnection.kt` + `RfSensorTechnical.kt` | 377 + 231 + 216 + 167 + 320 | RF analysis lists (`rfAnalysisLists`), risk hero, drone cards; "Flagged signals" rows; sub-GHz band bars; Flipper connection card; noise / congestion / band details, RF diagnostics, debug export share |
 | `FlipperSensorTab.kt` + `FlipperSensorTechnical.kt` | 369 + 170 | Flipper items of the RF screen (connection, status, result switches, TPMS); every Flipper state field through `RawFieldsSection` |
 | `MainScreenFlipperTab.kt` + `MainScreenFlipperConnection.kt` + `MainScreenFlipperStatus.kt` + `MainScreenFlipperScanControls.kt` | 56 + 490 + 206 + 207 | Flipper empty state; connection, status and result controls. Flock Bridge install help (steps, save the bundled .fap to a file) is in `FlipperFapHelp.kt`; the app does not install over the serial link |
-| `MainScreenTabRoutes.kt` | 49 | `FilterSheetHost`, `AiAnalysisResultHost` |
+| `MainScreenTabRoutes.kt` | 89 | `FlipperTabRoute` (the Flipper items as a list of their own; no caller, the RF screen places the items itself), `FilterSheetHost`, `AiAnalysisResultHost` |
 | `TpmsSensorsCard.kt` | 356 | TPMS sensor items (summary card and sensor rows) |
 | `SensorHistory.kt` | 179 | Pure 24 h hourly bucketing for `SensorHistoryStrip` (called from `MainFeatureFlows.kt` off the main thread) |
 
@@ -610,7 +614,7 @@ All paths below are under `ui/screens/` unless they start with `ui/`.
 | `security/LegacyAudioKeySweep.kt` | 47 | Deletes the Keystore keys (`secure_audio_buffer_*`) of the removed per-frame audio encryption; audio frames are now only zeroed |
 | `ui/EmergencyAlertActivity.kt` | 398 | Full-screen alert shown over the lock screen, styled after WEA/CMAS (screen in `EmergencyAlertScreen.kt`, extras model in `EmergencyAlertContent.kt`) |
 | `worker/BackgroundAnalysisWorker.kt` | 606 | Hourly background LLM analysis: batch FP scoring, enrichment prioritization |
-| `data/AiSettings.kt` | 739 | AI settings DataStore: engine selection, model paths, analysis preferences |
+| `data/AiSettings.kt` | 765 | AI settings DataStore: engine selection, model paths, analysis preferences |
 | `scanner/probes/passive/PassiveProbeEngine.kt` | ~330 | Passive (listen-only) probes: start/stop over the Flipper, confirmation by PassiveStatus, per-probe analyzers, hit ring (in memory, UI process) |
 | `scanner/probes/passive/SubGhzPassiveProbes.kt`, `OtherPassiveProbes.kt` | ~130 each | One `PassiveProbeSpec` per passive catalog probe: backend, hardware limitation text, analyzer (analyzers in `passive/analyzers/`) |
 | `scanner/flipper/FlipperPassiveModels.kt` | ~225 | Passive listener wire messages 0x45-0x48: models and parsers |
@@ -889,7 +893,7 @@ Sightings before a cell tower is trusted (`trustedCellThreshold`) are floored at
 - Spatial Clustering (HIGH): 3+ devices within 200m
 - Broadband Jamming (MEDIUM/HIGH, never above HIGH; `BroadbandJammingRule.kt`): jamming in two of sub-GHz / WiFi / GNSS, or one plus supporting evidence, within 5 min. A GNSS loss without interference evidence (`GNSS_SIGNAL_LOSS`), a 2G downgrade and a neighbour collapse are supporting only, never a band. A Flipper held carrier is a band only once HIGH (a single MEDIUM carrier is a handheld radio as often as a jammer); the noise-floor row from MEDIUM
 
-**Prompt system**: `PromptTemplates.buildStructuredOutputPrompt` for Gemini Nano (with the detector's enriched data), `CompactPromptTemplates.compactAnalysisPrompt` for local models. `DescriptionGenerator` provides rule-based fallback descriptions. Input sanitization strips prompt injection markers like `<start_of_turn>`, `[INST]`.
+**Prompt system**: `PromptTemplates.buildStructuredOutputPrompt` for Gemini Nano (with the detector's enriched data), `CompactPromptTemplates.compactAnalysisPrompt` for local models. The enriched, batch, summary and explanation prompts are groundwork for planned features. `DescriptionGenerator` provides rule-based fallback descriptions. Input sanitization strips prompt injection markers like `<start_of_turn>`, `[INST]`.
 
 ### Debug & Test Mode (`testmode/`)
 

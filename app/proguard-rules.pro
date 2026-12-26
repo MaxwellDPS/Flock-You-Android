@@ -300,6 +300,7 @@
 
 # AI sealed classes and their subclasses
 -keep class com.flockyou.ai.LlmEngineManager$* { *; }
+-keep class com.flockyou.ai.LlmOutputParser$* { *; }
 -keep class com.flockyou.ai.MediaPipeLlmClient$* { *; }
 -keep class com.flockyou.ai.GeminiNanoClient$* { *; }
 -keep class com.flockyou.ai.DetectionAnalyzer$* { *; }
@@ -804,3 +805,8 @@
     public static int d(...);
     public static int i(...);
 }
+
+# Pattern import/export DTOs (private nested classes parsed by Gson)
+-keep class com.flockyou.data.patterns.PatternUpdateService$PatternExportDto { *; }
+-keep class com.flockyou.data.patterns.PatternUpdateService$PatternDto { *; }
+-keep class com.flockyou.data.patterns.PatternUpdateService$* { *; }

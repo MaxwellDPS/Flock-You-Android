@@ -168,6 +168,54 @@ static FlockNfcType protocol_to_nfc_type(NfcProtocol protocol) {
 // Card Identification
 // ============================================================================
 
+FlockNfcCardType flock_nfc_scanner_identify_card(uint8_t sak, const uint8_t* atqa, uint8_t uid_len) {
+    // SAK (Select Acknowledge) byte tells us the card type
+    // https://www.nxp.com/docs/en/application-note/AN10833.pdf
+
+    if (!atqa) return FlockNfcCardUnknown;
+
+    // MIFARE Classic 1K
+    if (sak == 0x08) {
+        return FlockNfcCardMifareClassic1K;
+    }
+
+    // MIFARE Classic 4K
+    if (sak == 0x18) {
+        return FlockNfcCardMifareClassic4K;
+    }
+
+    // MIFARE Ultralight / NTAG
+    if (sak == 0x00) {
+        // Need to check ATQA to differentiate
+        if (atqa[0] == 0x44 && atqa[1] == 0x00) {
+            // Could be Ultralight or NTAG
+            // Would need to read page 0 to determine exact type
+            return FlockNfcCardMifareUltralight;
+        }
+    }
+
+    // MIFARE DESFire
+    if (sak == 0x20) {
+        // Could also be MIFARE Plus in SL3 or payment card
+        // Check if 7-byte UID (random) - likely payment
+        if (uid_len == 7) {
+            return FlockNfcCardPayment;
+        }
+        return FlockNfcCardMifareDESFire;
+    }
+
+    // MIFARE Plus
+    if (sak == 0x10 || sak == 0x11) {
+        return FlockNfcCardMifarePlus;
+    }
+
+    // Phone/emulated card (usually has SAK with bit 6 set)
+    if (sak & 0x40) {
+        return FlockNfcCardPhone;
+    }
+
+    return FlockNfcCardUnknown;
+}
 
 // ============================================================================
 // NFC Scanner Callback (SDK scanner worker thread)
@@ -488,6 +536,10 @@ void flock_nfc_scanner_set_nfcv_uid(FlockNfcScanner* scanner, bool enable) {
     scanner->nfcv_uid_enabled = enable;
 }
 
+bool flock_nfc_scanner_get_nfcv_uid(FlockNfcScanner* scanner) {
+    if (!scanner) return false;
+    return scanner->nfcv_uid_enabled;
+}
 
 FlockNfcScanner* flock_nfc_scanner_alloc(void) {
     FlockNfcScanner* scanner = malloc(sizeof(FlockNfcScanner));
@@ -628,3 +680,10 @@ bool flock_nfc_scanner_is_running(FlockNfcScanner* scanner) {
     return scanner->running;
 }
 
+void flock_nfc_scanner_get_stats(FlockNfcScanner* scanner, FlockNfcScannerStats* stats) {
+    if (!scanner || !stats) return;
+
+    furi_mutex_acquire(scanner->mutex, FuriWaitForever);
+    memcpy(stats, &scanner->stats, sizeof(FlockNfcScannerStats));
+    furi_mutex_release(scanner->mutex);
+}

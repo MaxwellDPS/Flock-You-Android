@@ -113,6 +113,15 @@ void detection_scheduler_set_external_radio(
     }
 }
 
+bool detection_scheduler_has_external_radio(DetectionScheduler* scheduler) {
+    if (!scheduler || !scheduler->external_radio) return false;
+    return external_radio_is_connected(scheduler->external_radio);
+}
+
+uint32_t detection_scheduler_get_external_capabilities(DetectionScheduler* scheduler) {
+    if (!scheduler || !scheduler->external_radio) return 0;
+    return external_radio_get_capabilities(scheduler->external_radio);
+}
 
 // ============================================================================
 // Scanner Allocation (on-demand)
@@ -265,6 +274,10 @@ void detection_scheduler_get_stats(
     furi_mutex_release(scheduler->mutex);
 }
 
+ScanSlotType detection_scheduler_get_current_slot(DetectionScheduler* scheduler) {
+    if (!scheduler) return ScanSlotSubGhz;
+    return scheduler->current_slot;
+}
 
 // ============================================================================
 // Frequency Control
@@ -280,6 +293,35 @@ uint32_t detection_scheduler_get_current_frequency(DetectionScheduler* scheduler
     return sched_subghz_freq_at(scheduler, scheduler->subghz_frequency_index);
 }
 
+void detection_scheduler_set_frequency(
+    DetectionScheduler* scheduler,
+    uint32_t frequency) {
+
+    if (!scheduler) return;
+
+    if (scheduler->subghz_internal) {
+        subghz_scanner_set_frequency(scheduler->subghz_internal, frequency);
+    }
+
+    if (scheduler->external_radio && external_radio_is_connected(scheduler->external_radio)) {
+        uint8_t freq_cmd[4];
+        freq_cmd[0] = (frequency >> 24) & 0xFF;
+        freq_cmd[1] = (frequency >> 16) & 0xFF;
+        freq_cmd[2] = (frequency >> 8) & 0xFF;
+        freq_cmd[3] = frequency & 0xFF;
+        external_radio_send_command(
+            scheduler->external_radio,
+            ExtRadioCmdSubGhzSetFreq,
+            freq_cmd, 4);
+    }
+
+    for (size_t i = 0; i < SUBGHZ_FREQUENCY_COUNT; i++) {
+        if (SUBGHZ_FREQUENCIES[i] == frequency) {
+            scheduler->subghz_frequency_index = i;
+            break;
+        }
+    }
+}
 
 // ============================================================================
 // Pause/Resume
@@ -354,6 +396,42 @@ void detection_scheduler_pause_subghz(DetectionScheduler* scheduler, bool pause)
     furi_mutex_release(scheduler->radio_ctl_mutex);
 }
 
+void detection_scheduler_pause_ble(DetectionScheduler* scheduler, bool pause) {
+    if (!scheduler) return;
+
+    furi_mutex_acquire(scheduler->radio_ctl_mutex, FuriWaitForever);
+
+    furi_mutex_acquire(scheduler->mutex, FuriWaitForever);
+    scheduler->ble_paused = pause;
+    furi_mutex_release(scheduler->mutex);
+
+    // There is no internal BLE scan to stop (see ble_scanner.c)
+    if (pause) {
+        if (scheduler->external_radio && external_radio_is_connected(scheduler->external_radio)) {
+            external_radio_send_command(scheduler->external_radio, ExtRadioCmdBleScanStop, NULL, 0);
+        }
+    }
+
+    furi_mutex_release(scheduler->radio_ctl_mutex);
+}
+
+void detection_scheduler_pause_wifi(DetectionScheduler* scheduler, bool pause) {
+    if (!scheduler) return;
+
+    furi_mutex_acquire(scheduler->radio_ctl_mutex, FuriWaitForever);
+
+    furi_mutex_acquire(scheduler->mutex, FuriWaitForever);
+    scheduler->wifi_paused = pause;
+    furi_mutex_release(scheduler->mutex);
+
+    // On resume the scheduler thread restarts the WiFi scanner when the
+    // external radio is available (see sched_update_wifi in sched_thread.c).
+    if (pause && scheduler->wifi && wifi_scanner_is_running(scheduler->wifi)) {
+        wifi_scanner_stop(scheduler->wifi);
+    }
+
+    furi_mutex_release(scheduler->radio_ctl_mutex);
+}
 
 void detection_scheduler_pause_ir(DetectionScheduler* scheduler, bool pause) {
     if (!scheduler) return;
@@ -498,6 +576,15 @@ void detection_scheduler_clear_subghz_profile(DetectionScheduler* scheduler) {
     furi_mutex_release(scheduler->radio_ctl_mutex);
 }
 
+uint8_t detection_scheduler_get_subghz_profile_type(DetectionScheduler* scheduler) {
+    if (!scheduler) return FlockSubGhzProbeStop;
+
+    furi_mutex_acquire(scheduler->radio_ctl_mutex, FuriWaitForever);
+    uint8_t type = scheduler->subghz_profile ?
+        scheduler->subghz_profile->probe_type : (uint8_t)FlockSubGhzProbeStop;
+    furi_mutex_release(scheduler->radio_ctl_mutex);
+    return type;
+}
 
 // ============================================================================
 // Radio Source Settings
@@ -517,6 +604,26 @@ void detection_scheduler_set_radio_sources(
         settings->subghz_source, settings->ble_source, settings->wifi_source);
 }
 
+void detection_scheduler_get_radio_sources(
+    DetectionScheduler* scheduler,
+    RadioSourceSettings* settings) {
+
+    if (!scheduler || !settings) return;
+
+    furi_mutex_acquire(scheduler->mutex, FuriWaitForever);
+    memcpy(settings, &scheduler->config.radio_sources, sizeof(RadioSourceSettings));
+    furi_mutex_release(scheduler->mutex);
+}
+
+const char* detection_scheduler_get_source_name(RadioSourceMode mode) {
+    switch (mode) {
+    case RadioSourceAuto: return "Auto";
+    case RadioSourceInternal: return "Internal";
+    case RadioSourceExternal: return "External";
+    case RadioSourceBoth: return "Both";
+    default: return "Unknown";
+    }
+}
 
 // ============================================================================
 // BT Serial Integration

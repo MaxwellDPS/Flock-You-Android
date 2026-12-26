@@ -136,5 +136,14 @@ IrScanner* ir_scanner_get_instance(void);
  * and cannot see.
  */
 void ir_scanner_set_opticom(IrScanner* scanner, bool enable);
+bool ir_scanner_get_opticom(IrScanner* scanner);
 
+/**
+ * Get scanner statistics.
+ */
+void ir_scanner_get_stats(IrScanner* scanner, IrScannerStats* stats);
 
+/**
+ * Get protocol name from ID.
+ */
+const char* ir_scanner_get_protocol_name(IrProtocolId proto_id);

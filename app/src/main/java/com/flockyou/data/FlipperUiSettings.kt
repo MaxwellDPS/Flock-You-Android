@@ -57,9 +57,39 @@ class FlipperUiSettingsRepository @Inject constructor(
         )
     }
 
+    suspend fun setViewMode(mode: FlipperViewMode) {
+        context.flipperUiDataStore.edit { prefs ->
+            prefs[Keys.VIEW_MODE] = mode.name
+        }
+    }
+
+    suspend fun setStatusCardExpanded(expanded: Boolean) {
+        context.flipperUiDataStore.edit { prefs ->
+            prefs[Keys.STATUS_CARD_EXPANDED] = expanded
+        }
+    }
+
+    suspend fun setSchedulerCardExpanded(expanded: Boolean) {
+        context.flipperUiDataStore.edit { prefs ->
+            prefs[Keys.SCHEDULER_CARD_EXPANDED] = expanded
+        }
+    }
+
     suspend fun setStatsCardExpanded(expanded: Boolean) {
         context.flipperUiDataStore.edit { prefs ->
             prefs[Keys.STATS_CARD_EXPANDED] = expanded
+        }
+    }
+
+    suspend fun setCapabilitiesCardExpanded(expanded: Boolean) {
+        context.flipperUiDataStore.edit { prefs ->
+            prefs[Keys.CAPABILITIES_CARD_EXPANDED] = expanded
+        }
+    }
+
+    suspend fun setAdvancedCardExpanded(expanded: Boolean) {
+        context.flipperUiDataStore.edit { prefs ->
+            prefs[Keys.ADVANCED_CARD_EXPANDED] = expanded
         }
     }
 

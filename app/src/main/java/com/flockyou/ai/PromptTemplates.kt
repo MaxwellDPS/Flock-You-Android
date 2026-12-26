@@ -17,13 +17,137 @@ import com.flockyou.service.UltrasonicDetector.BeaconAnalysis
  * - Chain-of-thought: For complex multi-step reasoning
  * - Few-shot: With examples for consistent output format
  * - Structured output: JSON-formatted responses for parsing
+ * - Enriched prompts: Leveraging detector-specific analysis data (see [EnrichedPromptTemplates])
+ * - Batch/pattern prompts: Multi-detection analysis (see [BatchPromptTemplates])
  * - Enterprise descriptions: Rule-based detection descriptions (see [DescriptionGenerator])
  */
 object PromptTemplates {
 
     // ==================== CHAIN OF THOUGHT PROMPTS ====================
 
+    /**
+     * Build a chain-of-thought prompt for complex analysis.
+     * Uses step-by-step reasoning to analyze surveillance detections.
+     */
+    fun buildChainOfThoughtPrompt(
+        detection: Detection,
+        enrichedData: EnrichedDetectorData? = null,
+        privilegeMode: PrivilegeMode? = null
+    ): String {
+        val enrichedSection = enrichedData?.let { buildEnrichedDataSection(it) } ?: ""
+        val privilegeSection = privilegeMode?.let { "\n${FeasibilityData.getLlmPrivilegeModeContext(it)}\n" } ?: ""
+
+        val content = """You are a privacy security expert analyzing a detected surveillance device.
+
+Think through this step-by-step:
+
+STEP 1 - Identify the Device:
+What type of surveillance device is this? What is its primary purpose?
+
+STEP 2 - Assess Capabilities:
+What data can this device collect? How does it operate?
+
+STEP 3 - Evaluate Risk:
+Given the device type and signal strength, what is the actual privacy risk?
+
+STEP 4 - Consider Context:
+Based on the detection method and any enriched data, is this detection reliable?
+
+STEP 5 - Recommend Actions:
+What specific steps should the user take?
+
+=== DETECTION DATA ===
+Device Type: ${detection.deviceType.displayName}
+Protocol: ${detection.protocol.displayName}
+Detection Method: ${detection.detectionMethod.displayName}
+Signal: ${SignalLabels.describe(detection)}
+Threat Level: ${detection.threatLevel.displayName}
+Threat Score: ${detection.threatScore}/100
+${sanitize(detection.manufacturer)?.takeIf { it.isNotEmpty() }?.let { "Manufacturer: $it" } ?: ""}
+${sanitize(detection.deviceName)?.takeIf { it.isNotEmpty() }?.let { "Device Name: $it" } ?: ""}
+${sanitize(detection.ssid)?.takeIf { it.isNotEmpty() }?.let { "Network SSID: $it" } ?: ""}
+${sanitize(detection.matchedPatterns)?.takeIf { it.isNotEmpty() }?.let { "Matched Patterns: $it" } ?: ""}
+${DetectionContextLines.forPrompt(detection)}
+$enrichedSection
+$privilegeSection
+Provide your analysis following these steps."""
+
+        return wrapGemmaPrompt(content)
+    }
+
     // ==================== FEW-SHOT PROMPTS ====================
+
+    /**
+     * Build a few-shot prompt with examples for consistent output format.
+     */
+    fun buildFewShotPrompt(
+        detection: Detection,
+        enrichedData: EnrichedDetectorData? = null,
+        privilegeMode: PrivilegeMode? = null
+    ): String {
+        val enrichedSection = enrichedData?.let { buildEnrichedDataSection(it) } ?: ""
+        val privilegeSection = privilegeMode?.let { "\n${FeasibilityData.getLlmPrivilegeModeContext(it)}\n" } ?: ""
+
+        val content = """You are a surveillance detection expert. Analyze detected devices and provide clear, actionable guidance.
+
+=== EXAMPLE 1 ===
+Device: Flock Safety ALPR Camera
+Signal: Good (-55 dBm)
+Threat: HIGH
+
+Analysis:
+## Flock Safety ALPR Camera
+
+**What It Does:** This is a license plate recognition camera that photographs every vehicle passing by. It records your plate number, vehicle make/model, color, and timestamp.
+
+**Data Collected:**
+- License plate numbers
+- Vehicle descriptions
+- Time and location of each pass
+- Direction of travel
+
+**Privacy Risk:** HIGH - Your movements are being logged in a database that may be shared with law enforcement and retained for years.
+
+**Actions:**
+1. Be aware this intersection is monitored
+2. Consider alternate routes if privacy is a concern
+3. Check if your city has an ALPR policy you can review
+
+=== EXAMPLE 2 ===
+Device: IMSI Catcher (Cell Site Simulator)
+Signal: Strong (-45 dBm)
+Threat: CRITICAL
+Enriched: Downgraded 5G→2G (cipher unknown), IMSI Score 78%
+
+Analysis:
+## IMSI Catcher Detection
+
+**What It Does:** This is a cell site simulator (StingRay) that forces your phone to connect to it instead of a real tower. It can intercept calls, texts, and track your location.
+
+**Data Collected:**
+- Phone IMSI/IMEI identifiers
+- Call and text metadata
+- Real-time location
+- Potentially call/text content (on 2G)
+
+**Privacy Risk:** CRITICAL - Your phone was downgraded to 2G (cipher unknown). On 2G the phone cannot verify the tower and encryption can be weakened or switched off, so calls and texts could be intercepted; whether they were is not measured.
+
+**Actions:**
+1. IMMEDIATELY enable airplane mode
+2. Leave this area if possible
+3. Use end-to-end encrypted apps only (Signal, WhatsApp)
+4. Report to EFF or ACLU if you suspect targeting
+
+=== YOUR ANALYSIS ===
+Device: ${detection.deviceType.displayName}
+Signal: ${SignalLabels.describe(detection)}
+Threat: ${detection.threatLevel.displayName}
+${enrichedSection}
+$privilegeSection
+Provide your analysis in the same format as the examples above."""
+
+        return wrapGemmaPrompt(content)
+    }
 
     // ==================== STRUCTURED OUTPUT PROMPTS ====================
 
@@ -122,7 +246,161 @@ JSON response:"""
 
     // ==================== ENRICHED DETECTOR-SPECIFIC PROMPT DELEGATES ====================
 
+    /**
+     * Build an enriched prompt for cellular/IMSI catcher detections.
+     * Delegates to [EnrichedPromptTemplates].
+     */
+    fun buildCellularEnrichedPrompt(
+        detection: Detection,
+        analysis: CellularAnomalyAnalysis
+    ): String = EnrichedPromptTemplates.buildCellularEnrichedPrompt(detection, analysis)
+
+    /**
+     * Build an enriched prompt for GNSS spoofing/jamming detections.
+     * Delegates to [EnrichedPromptTemplates].
+     */
+    fun buildGnssEnrichedPrompt(
+        detection: Detection,
+        analysis: GnssAnomalyAnalysis
+    ): String = EnrichedPromptTemplates.buildGnssEnrichedPrompt(detection, analysis)
+
+    /**
+     * Build an enriched prompt for ultrasonic beacon detections.
+     * Delegates to [EnrichedPromptTemplates].
+     */
+    fun buildUltrasonicEnrichedPrompt(
+        detection: Detection,
+        analysis: BeaconAnalysis
+    ): String = EnrichedPromptTemplates.buildUltrasonicEnrichedPrompt(detection, analysis)
+
+    /**
+     * Build an enriched prompt for following WiFi network detections.
+     * Delegates to [EnrichedPromptTemplates].
+     */
+    fun buildWifiFollowingEnrichedPrompt(
+        detection: Detection,
+        analysis: FollowingNetworkAnalysis
+    ): String = EnrichedPromptTemplates.buildWifiFollowingEnrichedPrompt(detection, analysis)
+
+    /**
+     * Build a prompt for satellite/NTN detection analysis with enriched data.
+     * Delegates to [EnrichedPromptTemplates].
+     */
+    fun buildSatelliteEnrichedPrompt(
+        detection: Detection,
+        enrichedData: EnrichedDetectorData.Satellite
+    ): String = EnrichedPromptTemplates.buildSatelliteEnrichedPrompt(detection, enrichedData)
+
+    /**
+     * Build an enriched prompt for BLE device detections.
+     * Delegates to [EnrichedPromptTemplates].
+     */
+    fun buildBleEnrichedPrompt(
+        detection: Detection,
+        analysis: BleAnalysisData
+    ): String = EnrichedPromptTemplates.buildBleEnrichedPrompt(detection, analysis)
+
+    /** Build an enriched prompt for standard WiFi SSID/MAC pattern match detections.
+     * Delegates to [EnrichedPromptTemplates].
+     */
+    fun buildWifiSsidEnrichedPrompt(
+        detection: Detection,
+        enrichedData: EnrichedDetectorData.WifiSsidMatch
+    ): String = EnrichedPromptTemplates.buildWifiSsidEnrichedPrompt(detection, enrichedData)
+
+    /**
+     * Build an enriched prompt for RF environment anomaly detections.
+     * Delegates to [EnrichedPromptTemplates].
+     */
+    fun buildRfEnvironmentEnrichedPrompt(
+        detection: Detection,
+        enrichedData: EnrichedDetectorData.RfEnvironment
+    ): String = EnrichedPromptTemplates.buildRfEnvironmentEnrichedPrompt(detection, enrichedData)
+
     // ==================== USER-FRIENDLY EXPLANATION PROMPTS ====================
+
+    /**
+     * User explanation levels
+     */
+    enum class ExplanationLevel(val description: String) {
+        SIMPLE("For users with no technical knowledge"),
+        STANDARD("For general audience"),
+        TECHNICAL("For tech-savvy users")
+    }
+
+    /**
+     * Build a prompt for user-friendly explanations at different technical levels.
+     */
+    fun buildUserFriendlyPrompt(
+        detection: Detection,
+        enrichedData: EnrichedDetectorData? = null,
+        level: ExplanationLevel = ExplanationLevel.STANDARD
+    ): String {
+        val enrichedSection = enrichedData?.let { buildEnrichedDataSection(it) } ?: ""
+
+        val levelInstructions = when (level) {
+            ExplanationLevel.SIMPLE -> """
+Write for someone with NO technical knowledge.
+- Use simple, everyday words only
+- Short sentences (max 15 words each)
+- Use relatable analogies (like mail being read, being followed, etc.)
+- NO technical terms at all
+- Explain like you're talking to your grandmother"""
+
+            ExplanationLevel.STANDARD -> """
+Write for a general adult audience.
+- Clear, accessible language
+- Brief technical terms OK if explained
+- Balance detail with clarity
+- Focus on practical implications"""
+
+            ExplanationLevel.TECHNICAL -> """
+Write for a tech-savvy user.
+- Include technical details
+- Reference specific protocols/standards
+- Explain attack vectors and mechanisms
+- Provide detailed countermeasures"""
+        }
+
+        // Sanitize device name if we need to display it
+        val sanitizedDeviceName = sanitize(detection.deviceName)
+
+        val content = """You are explaining a surveillance detection to a user.
+
+$levelInstructions
+
+=== DETECTION ===
+Device: ${detection.deviceType.displayName}${if (sanitizedDeviceName.isNotEmpty()) " ($sanitizedDeviceName)" else ""}
+Type: ${detection.protocol.displayName}
+Threat: ${detection.threatLevel.displayName} (${detection.threatScore}/100)
+Signal: ${detection.signalStrength.displayName}
+${enrichedSection}
+
+Provide:
+1. HEADLINE: Maximum 5 words summarizing the situation
+2. WHAT'S HAPPENING: ${if (level == ExplanationLevel.SIMPLE) "2 short sentences" else "2-3 sentences"}
+3. WHY IT MATTERS: ${if (level == ExplanationLevel.SIMPLE) "1 sentence using an analogy" else "Privacy/safety implications"}
+4. WHAT TO DO: 3 numbered actions, ${if (level == ExplanationLevel.SIMPLE) "very simple steps" else "specific steps"}
+5. URGENCY: LOW, MEDIUM, HIGH, or IMMEDIATE
+
+Format exactly as:
+HEADLINE: [5 words max]
+
+WHAT'S HAPPENING:
+[explanation]
+
+WHY IT MATTERS:
+[implications]
+
+WHAT TO DO:
+1. [action]
+2. [action]
+3. [action]
+
+URGENCY: [level]"""
+
+        return wrapGemmaPrompt(content)
+    }
 
     // ==================== HELPER FUNCTIONS ====================
 
@@ -342,6 +620,15 @@ ${a.details.entries.joinToString("\n") { "  ${it.key}: ${it.value}" }}"""
 
     // ==================== PATTERN RECOGNITION PROMPT DELEGATES ====================
 
+    /**
+     * Build a prompt to analyze patterns across multiple detections.
+     * Delegates to [BatchPromptTemplates].
+     */
+    fun buildPatternRecognitionPrompt(
+        detections: List<Detection>,
+        timeWindowDescription: String
+    ): String = BatchPromptTemplates.buildPatternRecognitionPrompt(detections, timeWindowDescription)
+
     // ==================== ENTERPRISE DETECTION DESCRIPTION TYPES ====================
 
     /**
@@ -446,11 +733,77 @@ ${a.details.entries.joinToString("\n") { "  ${it.key}: ${it.value}" }}"""
 
     // ==================== SUMMARY PROMPT DELEGATES ====================
 
+    /**
+     * Build a prompt for daily/weekly surveillance summaries.
+     * Delegates to [BatchPromptTemplates].
+     */
+    fun buildSummaryPrompt(
+        detections: List<Detection>,
+        periodDescription: String,
+        previousPeriodComparison: String? = null
+    ): String = BatchPromptTemplates.buildSummaryPrompt(detections, periodDescription, previousPeriodComparison)
+
     // ==================== BATCH ANALYSIS PROMPT DELEGATES ====================
+
+    /**
+     * Build a batch analysis prompt for multiple similar detections.
+     * Delegates to [BatchPromptTemplates].
+     */
+    fun buildBatchAnalysisPrompt(batch: DetectionBatch): String =
+        BatchPromptTemplates.buildBatchAnalysisPrompt(batch)
+
+    /**
+     * Build a simplified batch prompt for very similar detections.
+     * Delegates to [BatchPromptTemplates].
+     */
+    fun buildSimplifiedBatchPrompt(batch: DetectionBatch): String =
+        BatchPromptTemplates.buildSimplifiedBatchPrompt(batch)
+
+    /**
+     * Build a batch prompt for tracking multiple potential trackers.
+     * Delegates to [BatchPromptTemplates].
+     */
+    fun buildTrackerBatchPrompt(batch: DetectionBatch): String =
+        BatchPromptTemplates.buildTrackerBatchPrompt(batch)
 
     // ==================== CROSS-DOMAIN CORRELATION PROMPT DELEGATES ====================
 
+    /**
+     * Build a prompt for IMSI Catcher + GNSS combo analysis.
+     * Delegates to [BatchPromptTemplates].
+     */
+    fun buildImsiCatcherComboPrompt(
+        cellularDetection: Detection,
+        gnssDetection: Detection,
+        timeDiffSeconds: Long,
+        encryptionDowngrade: Boolean
+    ): String = BatchPromptTemplates.buildImsiCatcherComboPrompt(
+        cellularDetection, gnssDetection, timeDiffSeconds, encryptionDowngrade
+    )
+
+    /**
+     * Build a prompt for multi-detection pattern analysis.
+     * Delegates to [BatchPromptTemplates].
+     */
+    fun buildMultiDetectionPatternPrompt(
+        detections: List<Detection>,
+        timeWindowDescription: String
+    ): String = BatchPromptTemplates.buildMultiDetectionPatternPrompt(detections, timeWindowDescription)
+
+    /**
+     * Build a prompt for requesting coordination likelihood score.
+     * Delegates to [BatchPromptTemplates].
+     */
+    fun buildCoordinationLikelihoodPrompt(
+        detections: List<Detection>,
+        spatialProximityMeters: Float?,
+        temporalWindowSeconds: Long
+    ): String = BatchPromptTemplates.buildCoordinationLikelihoodPrompt(
+        detections, spatialProximityMeters, temporalWindowSeconds
+    )
 }
+
+// Note: DetectionBatch is defined in DetectionBatcher.kt to avoid circular dependencies
 
 // ==================== PACKAGE-LEVEL HELPER FUNCTIONS ====================
 

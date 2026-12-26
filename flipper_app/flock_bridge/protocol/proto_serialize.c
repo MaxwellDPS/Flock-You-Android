@@ -24,6 +24,44 @@ static void write_header(uint8_t* buffer, uint8_t type, uint16_t payload_length)
 // WiFi Serialization
 // ============================================================================
 
+size_t flock_protocol_serialize_wifi_result(
+    const FlockWifiScanResult* result,
+    uint8_t* buffer,
+    size_t buffer_size) {
+
+    if (!result || !buffer) return 0;
+
+    uint8_t count_for_size = result->network_count;
+    if (count_for_size > MAX_WIFI_NETWORKS) {
+        count_for_size = MAX_WIFI_NETWORKS;
+    }
+    size_t payload_size = 5 + (count_for_size * sizeof(FlockWifiNetwork));
+    size_t total_size = HEADER_SIZE + payload_size;
+
+    if (buffer_size < total_size) return 0;
+
+    write_header(buffer, FlockMsgTypeWifiScanResult, payload_size);
+
+    uint8_t* p = buffer + HEADER_SIZE;
+
+    *p++ = (uint8_t)(result->timestamp & 0xFF);
+    *p++ = (uint8_t)((result->timestamp >> 8) & 0xFF);
+    *p++ = (uint8_t)((result->timestamp >> 16) & 0xFF);
+    *p++ = (uint8_t)((result->timestamp >> 24) & 0xFF);
+
+    uint8_t safe_count = result->network_count;
+    if (safe_count > MAX_WIFI_NETWORKS) {
+        safe_count = MAX_WIFI_NETWORKS;
+    }
+    *p++ = safe_count;
+
+    for (uint8_t i = 0; i < safe_count; i++) {
+        memcpy(p, &result->networks[i], sizeof(FlockWifiNetwork));
+        p += sizeof(FlockWifiNetwork);
+    }
+
+    return total_size;
+}
 
 // ============================================================================
 // Sub-GHz Serialization
@@ -196,16 +234,130 @@ size_t flock_protocol_serialize_wips_alert(
 // BLE Serialization
 // ============================================================================
 
+size_t flock_protocol_serialize_ble_result(
+    const FlockBleScanResult* result,
+    uint8_t* buffer,
+    size_t buffer_size) {
+
+    if (!result || !buffer) return 0;
+
+    uint8_t count_for_size = result->device_count;
+    if (count_for_size > MAX_BLE_DEVICES) {
+        count_for_size = MAX_BLE_DEVICES;
+    }
+    size_t payload_size = 5 + (count_for_size * sizeof(FlockBleDevice));
+    size_t total_size = HEADER_SIZE + payload_size;
+
+    if (buffer_size < total_size) return 0;
+
+    write_header(buffer, FlockMsgTypeBleScanResult, payload_size);
+
+    uint8_t* p = buffer + HEADER_SIZE;
+
+    *p++ = (uint8_t)(result->timestamp & 0xFF);
+    *p++ = (uint8_t)((result->timestamp >> 8) & 0xFF);
+    *p++ = (uint8_t)((result->timestamp >> 16) & 0xFF);
+    *p++ = (uint8_t)((result->timestamp >> 24) & 0xFF);
+
+    uint8_t safe_count = result->device_count;
+    if (safe_count > MAX_BLE_DEVICES) {
+        safe_count = MAX_BLE_DEVICES;
+    }
+    *p++ = safe_count;
+
+    for (uint8_t i = 0; i < safe_count; i++) {
+        memcpy(p, &result->devices[i], sizeof(FlockBleDevice));
+        p += sizeof(FlockBleDevice);
+    }
+
+    return total_size;
+}
 
 // ============================================================================
 // IR Serialization
 // ============================================================================
 
+size_t flock_protocol_serialize_ir_result(
+    const FlockIrScanResult* result,
+    uint8_t* buffer,
+    size_t buffer_size) {
+
+    if (!result || !buffer) return 0;
+
+    uint8_t count_for_size = result->detection_count;
+    if (count_for_size > MAX_IR_DETECTIONS) {
+        count_for_size = MAX_IR_DETECTIONS;
+    }
+    size_t payload_size = 5 + (count_for_size * sizeof(FlockIrDetection));
+    size_t total_size = HEADER_SIZE + payload_size;
+
+    if (buffer_size < total_size) return 0;
+
+    write_header(buffer, FlockMsgTypeIrScanResult, payload_size);
+
+    uint8_t* p = buffer + HEADER_SIZE;
+
+    *p++ = (uint8_t)(result->timestamp & 0xFF);
+    *p++ = (uint8_t)((result->timestamp >> 8) & 0xFF);
+    *p++ = (uint8_t)((result->timestamp >> 16) & 0xFF);
+    *p++ = (uint8_t)((result->timestamp >> 24) & 0xFF);
+
+    uint8_t safe_count = result->detection_count;
+    if (safe_count > MAX_IR_DETECTIONS) {
+        safe_count = MAX_IR_DETECTIONS;
+    }
+    *p++ = safe_count;
+
+    for (uint8_t i = 0; i < safe_count; i++) {
+        memcpy(p, &result->detections[i], sizeof(FlockIrDetection));
+        p += sizeof(FlockIrDetection);
+    }
+
+    return total_size;
+}
 
 // ============================================================================
 // NFC Serialization
 // ============================================================================
 
+size_t flock_protocol_serialize_nfc_result(
+    const FlockNfcScanResult* result,
+    uint8_t* buffer,
+    size_t buffer_size) {
+
+    if (!result || !buffer) return 0;
+
+    uint8_t count_for_size = result->detection_count;
+    if (count_for_size > MAX_NFC_DETECTIONS) {
+        count_for_size = MAX_NFC_DETECTIONS;
+    }
+    size_t payload_size = 5 + (count_for_size * sizeof(FlockNfcDetection));
+    size_t total_size = HEADER_SIZE + payload_size;
+
+    if (buffer_size < total_size) return 0;
+
+    write_header(buffer, FlockMsgTypeNfcScanResult, payload_size);
+
+    uint8_t* p = buffer + HEADER_SIZE;
+
+    *p++ = (uint8_t)(result->timestamp & 0xFF);
+    *p++ = (uint8_t)((result->timestamp >> 8) & 0xFF);
+    *p++ = (uint8_t)((result->timestamp >> 16) & 0xFF);
+    *p++ = (uint8_t)((result->timestamp >> 24) & 0xFF);
+
+    uint8_t safe_count = result->detection_count;
+    if (safe_count > MAX_NFC_DETECTIONS) {
+        safe_count = MAX_NFC_DETECTIONS;
+    }
+    *p++ = safe_count;
+
+    for (uint8_t i = 0; i < safe_count; i++) {
+        memcpy(p, &result->detections[i], sizeof(FlockNfcDetection));
+        p += sizeof(FlockNfcDetection);
+    }
+
+    return total_size;
+}
 
 // ============================================================================
 // Heartbeat & Error

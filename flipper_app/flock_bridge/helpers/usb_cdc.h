@@ -31,4 +31,27 @@
 // bool flock_usb_cdc_send(FlockUsbCdc* usb, const uint8_t* data, size_t length);
 // void flock_usb_cdc_set_callback(FlockUsbCdc* usb, ...);
 
+/**
+ * Pause USB CDC to allow IR scanning.
+ * Temporarily switches from dual CDC mode to single mode,
+ * freeing DMA/timer resources for the IR receiver.
+ * Returns true if paused successfully (or was already paused).
+ */
+bool flock_usb_cdc_pause(FlockUsbCdc* usb);
 
+/**
+ * Resume USB CDC after IR scanning.
+ * Restores dual CDC mode and resumes RX thread.
+ * Returns true if resumed successfully.
+ */
+bool flock_usb_cdc_resume(FlockUsbCdc* usb);
+
+/**
+ * Check if USB CDC is currently paused.
+ */
+bool flock_usb_cdc_is_paused(FlockUsbCdc* usb);
+
+/**
+ * Check if USB CDC is running (started and not paused).
+ */
+bool flock_usb_cdc_is_running(FlockUsbCdc* usb);

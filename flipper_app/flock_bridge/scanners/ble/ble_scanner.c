@@ -89,11 +89,34 @@ void ble_scanner_configure(BleScanner* scanner, const BleScannerConfig* config) 
 // kept so callers have one place that says so; nothing is started, no thread
 // is created and the BT link is never touched.
 
+bool ble_scanner_start(BleScanner* scanner) {
+    if (!scanner) return false;
+
+    FURI_LOG_W(TAG, "Internal BLE scan unavailable - advertisements need an external radio");
+    return false;
+}
+
+void ble_scanner_stop(BleScanner* scanner) {
+    UNUSED(scanner);
+}
 
 // ============================================================================
 // Status and Statistics
 // ============================================================================
 
+bool ble_scanner_is_running(BleScanner* scanner) {
+    // No internal scan exists, so nothing is ever running
+    UNUSED(scanner);
+    return false;
+}
+
+void ble_scanner_get_stats(BleScanner* scanner, BleScannerStats* stats) {
+    if (!scanner || !stats) return;
+
+    furi_mutex_acquire(scanner->mutex, FuriWaitForever);
+    memcpy(stats, &scanner->stats, sizeof(BleScannerStats));
+    furi_mutex_release(scanner->mutex);
+}
 
 // ============================================================================
 // External Radio BLE Data Handler

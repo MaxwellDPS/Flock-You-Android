@@ -472,6 +472,51 @@ class FlipperAlertManager @Inject constructor(
         }
     }
 
+    /**
+     * Clear all Flipper detection notifications.
+     */
+    fun clearAllNotifications() {
+        _activeNotificationIds.value.forEach { id ->
+            notificationManager.cancel(id)
+        }
+        notificationManager.cancel(NotificationIds.FLIPPER_DETECTION_SUMMARY)
+        _activeNotificationIds.value = emptySet()
+        Log.d(TAG, "Cleared all Flipper detection notifications")
+    }
+
+    /**
+     * Test haptic feedback with a specific pattern.
+     * Useful for settings UI to let users preview patterns.
+     */
+    fun testHapticPattern(pattern: FlipperHapticPattern) {
+        try {
+            val effect = VibrationEffect.createWaveform(pattern.pattern, -1)
+            vibrator.vibrate(effect)
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to test haptic pattern", e)
+        }
+    }
+
+    /**
+     * Test alert sound with a specific sound type.
+     */
+    fun testAlertSound(sound: FlipperAlertSound) {
+        if (sound == FlipperAlertSound.SILENT) return
+
+        try {
+            val soundUri = when (sound) {
+                FlipperAlertSound.SYSTEM_ALARM -> RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                FlipperAlertSound.SYSTEM_NOTIFICATION -> RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                FlipperAlertSound.SYSTEM_DEFAULT -> RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                FlipperAlertSound.SILENT -> return
+            }
+
+            val ringtone = RingtoneManager.getRingtone(context, soundUri)
+            ringtone?.play()
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to test alert sound", e)
+        }
+    }
 }
 
 /** Whether a Flipper alert of [level] vibrates in its own pattern: from MEDIUM up. */

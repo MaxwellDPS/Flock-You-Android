@@ -503,7 +503,14 @@ sealed class FlipperMessage {
 // ============================================================================
 
 object SubGhzFrequencies {
+    const val FREQ_315_MHZ = 315_000_000L
+    const val FREQ_433_MHZ = 433_920_000L
+    const val FREQ_868_MHZ = 868_350_000L
+    const val FREQ_915_MHZ = 915_000_000L
     const val FREQUENCY_TOLERANCE = 5_000_000L
+
+    fun isSubGhzRange(frequency: Long): Boolean =
+        frequency in 300_000_000L..928_000_000L
 
     fun formatFrequency(hz: Long): String = when {
         hz >= 1_000_000_000 -> String.format("%.3f GHz", hz / 1_000_000_000.0)

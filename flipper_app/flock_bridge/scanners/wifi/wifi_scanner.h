@@ -177,4 +177,45 @@ void wifi_scanner_handle_radio_data(
     const uint8_t* data,
     size_t len);
 
+/**
+ * Set scan channel (0 = channel hop).
+ */
+void wifi_scanner_set_channel(WifiScanner* scanner, uint8_t channel);
 
+/**
+ * Get current channel.
+ */
+uint8_t wifi_scanner_get_channel(WifiScanner* scanner);
+
+/**
+ * Get scanner statistics.
+ */
+void wifi_scanner_get_stats(WifiScanner* scanner, WifiScannerStats* stats);
+
+/**
+ * Get network count from last scan.
+ */
+uint8_t wifi_scanner_get_network_count(WifiScanner* scanner);
+
+/**
+ * Get network by index (0 to count-1).
+ */
+bool wifi_scanner_get_network(
+    WifiScanner* scanner,
+    uint8_t index,
+    WifiNetworkExtended* network);
+
+/**
+ * Clear network list.
+ */
+void wifi_scanner_clear_networks(WifiScanner* scanner);
+
+/**
+ * Get security type name.
+ */
+const char* wifi_scanner_get_security_name(WifiSecurityType type);
+
+/**
+ * Parse security type from ESP32 response.
+ */
+WifiSecurityType wifi_scanner_parse_security(uint8_t auth_mode);

@@ -246,4 +246,34 @@ void wifi_scanner_handle_scan_done(WifiScanner* scanner, const uint8_t* data, si
 // Security Type Utilities
 // ============================================================================
 
+const char* wifi_scanner_get_security_name(WifiSecurityType type) {
+    switch (type) {
+    case WifiSecurityOpen:           return "Open";
+    case WifiSecurityWEP:            return "WEP";
+    case WifiSecurityWPA:            return "WPA";
+    case WifiSecurityWPA2:           return "WPA2";
+    case WifiSecurityWPA3:           return "WPA3";
+    case WifiSecurityWPA2Enterprise: return "WPA2-Enterprise";
+    case WifiSecurityWPA3Enterprise: return "WPA3-Enterprise";
+    default:                         return "Unknown";
+    }
+}
 
+WifiSecurityType wifi_scanner_parse_security(uint8_t auth_mode) {
+    // `auth_mode` is the security byte of ExtWifiNetwork. The ESP32 firmware
+    // (convert_auth_mode() in flock_wifi_scanner.ino / flock_multiboard.ino)
+    // already translates wifi_auth_mode_t to WifiSecurityType before sending:
+    // 0 Open, 1 WEP, 2 WPA, 3 WPA2 (also WPA/WPA2 mixed), 4 WPA3 (also
+    // WPA2/WPA3 transition), 5 WPA2-Enterprise, 255 anything else. It never
+    // sends 6 today; it is accepted for a firmware that learns to.
+    switch (auth_mode) {
+    case 0: return WifiSecurityOpen;
+    case 1: return WifiSecurityWEP;
+    case 2: return WifiSecurityWPA;
+    case 3: return WifiSecurityWPA2;
+    case 4: return WifiSecurityWPA3;
+    case 5: return WifiSecurityWPA2Enterprise;
+    case 6: return WifiSecurityWPA3Enterprise;
+    default: return WifiSecurityUnknown;
+    }
+}

@@ -38,7 +38,8 @@ import com.flockyou.ui.components.sensor.sensorSectionHeader
 import com.flockyou.ui.theme.FlockTheme
 import kotlinx.coroutines.delay
 
-// The Flipper Zero part of the RF sensor screen (Rf.dc.html), as lazy items the screen places in its own list.
+// The Flipper Zero part of the RF sensor screen (Rf.dc.html), as lazy items. Used by FlipperTabRoute
+// (MainScreenTabRoutes.kt) and by the RF sensor screen, which places these items in its own list.
 //
 // Pieces: connection card (RfFlipperConnection.kt), sub-GHz activity (RfSubGhzActivity.kt), connecting / error
 // cards and device picker (MainScreenFlipperConnection.kt), device status (MainScreenFlipperStatus.kt),
@@ -128,6 +129,36 @@ internal fun rememberFlipperSensorTabState(
             subGhzActivityState = subGhz
         )
     }
+}
+
+/**
+ * The Flipper items (keys prefixed "flipper-") as one standalone list (FlipperTabRoute): connection, sub-GHz
+ * activity, device status and scans, tyre sensors, links, and in advanced mode the raw technical details. The RF
+ * sensor screen places the same pieces in its own order (RfDetectionScreen.kt).
+ */
+internal fun LazyListScope.flipperSensorItems(
+    state: FlipperSensorTabState,
+    advanced: Boolean,
+    onNavigateToActiveProbes: () -> Unit,
+    onNavigateToFlipperSettings: () -> Unit
+) {
+    flipperSensorItemsImpl(state, advanced, onNavigateToActiveProbes, onNavigateToFlipperSettings)
+}
+
+/** As [flipperSensorItems]; a null [onNavigateToFlipperSettings] leaves the settings link out. */
+internal fun LazyListScope.flipperSensorItemsImpl(
+    state: FlipperSensorTabState,
+    advanced: Boolean,
+    onNavigateToActiveProbes: () -> Unit,
+    onNavigateToFlipperSettings: (() -> Unit)?
+) {
+    flipperConnectionItems(state, onManage = onNavigateToFlipperSettings)
+    flipperSubGhzItems(state)
+    flipperDeviceItems(state, advanced)
+    sensorSection(key = "flipper-links", contentType = "flipper-links") {
+        FlipperLinks(onNavigateToActiveProbes, onNavigateToFlipperSettings)
+    }
+    if (advanced) flipperTechnicalItems(state)
 }
 
 /**

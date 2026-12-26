@@ -733,6 +733,43 @@ bool flock_bridge_send_data(FlockBridgeApp* app, const uint8_t* data, size_t len
     return flock_bridge_send_data_to(app, FlockConnectionNone, data, length);
 }
 
+const char* flock_bridge_get_connection_status(FlockBridgeApp* app) {
+    if (!app) return "Error";
+
+    if (app->usb_connected && app->bt_connected) {
+        return "USB + BT";
+    } else if (app->usb_connected) {
+        return "USB Connected";
+    } else if (app->bt_connected) {
+        return "BT Connected";
+    } else {
+        return "Disconnected";
+    }
+}
+
+void flock_bridge_set_connection_mode(FlockBridgeApp* app, FlockConnectionMode mode) {
+    if (!app) return;
+
+    furi_mutex_acquire(app->mutex, FuriWaitForever);
+    app->preferred_connection = mode;
+
+    // Update active connection mode based on availability
+    if (mode == FlockConnectionUsb && app->usb_connected) {
+        app->connection_mode = FlockConnectionUsb;
+    } else if (mode == FlockConnectionBluetooth && app->bt_connected) {
+        app->connection_mode = FlockConnectionBluetooth;
+    } else if (app->usb_connected) {
+        app->connection_mode = FlockConnectionUsb;
+    } else if (app->bt_connected) {
+        app->connection_mode = FlockConnectionBluetooth;
+    } else {
+        app->connection_mode = FlockConnectionNone;
+    }
+
+    furi_mutex_release(app->mutex);
+
+    FURI_LOG_I(TAG, "Connection mode set to: %d (active: %d)", mode, app->connection_mode);
+}
 
 // ============================================================================
 // USB CDC Pause/Resume for IR Scanning
@@ -745,4 +782,131 @@ bool flock_bridge_send_data(FlockBridgeApp* app, const uint8_t* data, size_t len
 // thread never takes, so the thread can be joined while it is held. usb->mutex
 // only guards the fields and callback pointers; the RX thread does take it.
 
+bool flock_usb_cdc_pause(FlockUsbCdc* usb) {
+    if (!usb) return false;
 
+    furi_mutex_acquire(usb->lifecycle_mutex, FuriWaitForever);
+
+    // Already paused or not running
+    if (usb->paused || !usb->running) {
+        furi_mutex_release(usb->lifecycle_mutex);
+        return true;
+    }
+
+    FURI_LOG_I(TAG, "Pausing USB CDC for IR scanning");
+
+    // Stop the RX thread
+    usb->running = false;
+
+    // Release semaphore to wake up the RX thread so it can exit
+    if (usb->rx_semaphore) {
+        furi_semaphore_release(usb->rx_semaphore);
+    }
+
+    // Wait for RX thread to stop (it may be inside a message handler)
+    if (usb->rx_thread) {
+        furi_thread_join(usb->rx_thread);
+        furi_thread_free(usb->rx_thread);
+        usb->rx_thread = NULL;
+    }
+
+    // Clear callbacks on channel 1
+    furi_hal_cdc_set_callbacks(FLOCK_CDC_CHANNEL, NULL, NULL);
+
+    // Switch back to single CDC mode to free up DMA/timer resources
+    // This releases the resources that conflict with IR
+    if (usb->usb_if_prev) {
+        // We already have the previous config saved
+        FURI_LOG_I(TAG, "Switching to single CDC mode (freeing resources)");
+        furi_hal_usb_set_config(&usb_cdc_single, NULL);
+        furi_delay_ms(50);
+    }
+
+    furi_mutex_acquire(usb->mutex, FuriWaitForever);
+    usb->paused = true;
+    usb->connected = false;
+    usb->dtr_seen = false;
+    bool was_reported = usb->reported_connected;
+    usb->reported_connected = false;
+    void (*callback)(void*, bool) = usb->state_callback;
+    void* ctx = usb->state_context;
+    furi_mutex_release(usb->mutex);
+
+    furi_mutex_release(usb->lifecycle_mutex);
+
+    // The RX thread is gone, so report the lost link from here
+    if (was_reported && callback) {
+        callback(ctx, false);
+    }
+
+    FURI_LOG_I(TAG, "USB CDC paused - IR scanner can now run");
+    return true;
+}
+
+bool flock_usb_cdc_resume(FlockUsbCdc* usb) {
+    if (!usb) return false;
+
+    furi_mutex_acquire(usb->lifecycle_mutex, FuriWaitForever);
+
+    // Not paused
+    if (!usb->paused) {
+        furi_mutex_release(usb->lifecycle_mutex);
+        return true;  // Already resumed
+    }
+
+    FURI_LOG_I(TAG, "Resuming USB CDC after IR scanning");
+
+    // Switch back to dual CDC mode
+    if (!furi_hal_usb_set_config(&usb_cdc_dual, NULL)) {
+        FURI_LOG_E(TAG, "Failed to restore dual CDC mode");
+        furi_mutex_acquire(usb->mutex, FuriWaitForever);
+        usb->paused = false;  // Mark as not paused to avoid stuck state
+        furi_mutex_release(usb->mutex);
+        furi_mutex_release(usb->lifecycle_mutex);
+        return false;
+    }
+
+    // Wait for USB re-enumeration
+    furi_delay_ms(100);
+    FURI_LOG_I(TAG, "Restored dual CDC mode");
+
+    usb_cdc_reset_tx_state(usb);
+
+    // Re-register callbacks on channel 1
+    furi_hal_cdc_set_callbacks(FLOCK_CDC_CHANNEL, &cdc_callbacks, usb);
+
+    // Restart RX thread
+    furi_mutex_acquire(usb->mutex, FuriWaitForever);
+    usb->running = true;
+    usb->paused = false;
+    furi_mutex_release(usb->mutex);
+    usb->rx_thread = furi_thread_alloc_ex("FlockUsbCdcRx", USB_CDC_RX_THREAD_STACK, usb_cdc_rx_thread, usb);
+    furi_thread_start(usb->rx_thread);
+
+    // The link counts as connected again once DTR is seen or data comes in
+
+    furi_mutex_release(usb->lifecycle_mutex);
+
+    FURI_LOG_I(TAG, "USB CDC resumed - IR scanner should stop");
+    return true;
+}
+
+bool flock_usb_cdc_is_paused(FlockUsbCdc* usb) {
+    if (!usb) return false;
+
+    furi_mutex_acquire(usb->mutex, FuriWaitForever);
+    bool paused = usb->paused;
+    furi_mutex_release(usb->mutex);
+
+    return paused;
+}
+
+bool flock_usb_cdc_is_running(FlockUsbCdc* usb) {
+    if (!usb) return false;
+
+    furi_mutex_acquire(usb->mutex, FuriWaitForever);
+    bool running = usb->running && !usb->paused;
+    furi_mutex_release(usb->mutex);
+
+    return running;
+}

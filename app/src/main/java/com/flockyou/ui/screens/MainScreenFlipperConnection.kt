@@ -18,11 +18,17 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.BluetoothSearching
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Error
+import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Usb
+import androidx.compose.material.icons.filled.UsbOff
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -32,6 +38,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -41,21 +48,31 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import com.flockyou.scanner.flipper.DiscoveredFlipperDevice
+import com.flockyou.scanner.flipper.FlipperClient
 import com.flockyou.scanner.flipper.FlipperConnectionState
 import com.flockyou.scanner.flipper.RecentFlipperDevice
+import com.flockyou.ui.components.KeyValueRow
 import com.flockyou.ui.components.LocalAdvancedMode
+import com.flockyou.ui.components.StatusChip
 import com.flockyou.ui.components.StatusTone
+import com.flockyou.ui.components.TechnicalDetailsSection
 import com.flockyou.ui.components.color
 import com.flockyou.ui.components.headingSemantics
 import com.flockyou.ui.components.mergeFirstSeenOrder
+import com.flockyou.ui.components.rememberPulse
+import com.flockyou.ui.components.rememberReducedMotion
+import com.flockyou.ui.components.sensor.diagnosticsTime
 import com.flockyou.ui.components.sensor.sensorRelativeTime
 import com.flockyou.ui.theme.FlockTheme
 import com.flockyou.ui.theme.tintedContainer
@@ -75,6 +92,150 @@ internal fun flipperConnectionStatusText(flipper: FlipperUiState): String {
             FlipperConnectionState.LAUNCHING_FAP -> "Launching Flock Bridge app..."
             FlipperConnectionState.ERROR -> flipper.lastError ?: "Connection error"
             FlipperConnectionState.DISCONNECTED -> "Not connected"
+        }
+    }
+}
+
+private fun FlipperUiState.connectionTone(): StatusTone = when {
+    autoReconnectState.isReconnecting -> StatusTone.WARNING
+    connectionState == FlipperConnectionState.READY -> StatusTone.ACTIVE
+    connectionState == FlipperConnectionState.ERROR -> StatusTone.ERROR
+    connectionState == FlipperConnectionState.DISCONNECTED -> StatusTone.INACTIVE
+    else -> StatusTone.INFO
+}
+
+/**
+ * Connection card: status line, connection type badge, and the action of the moment (cancel reconnect,
+ * disconnect, scan for devices, or a progress indicator). Technical details: link RSSI with bars, raw state and,
+ * in advanced mode, the auto-reconnect timing.
+ */
+@Composable
+internal fun FlipperConnectionStatusCard(
+    flipper: FlipperUiState,
+    onScanForDevices: () -> Unit,
+    onDisconnect: () -> Unit,
+    onCancelAutoReconnect: () -> Unit
+) {
+    val reconnect = flipper.autoReconnectState
+    val tone = flipper.connectionTone()
+    // Pulse only while reconnecting; read only in graphicsLayer, so the card does not recompose per frame.
+    val reconnectPulse = rememberPulse(active = reconnect.isReconnecting, periodMillis = 1600)
+    val reducedMotion = rememberReducedMotion()
+    val ready = flipper.connectionState == FlipperConnectionState.READY
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = FlockTheme.shapes.md,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(FlockTheme.spacing.lg),
+            verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = when {
+                        reconnect.isReconnecting -> Icons.Filled.Sync
+                        ready -> Icons.Filled.CheckCircle
+                        flipper.connectionState == FlipperConnectionState.ERROR -> Icons.Filled.Error
+                        flipper.connectionState == FlipperConnectionState.DISCONNECTED -> Icons.Filled.UsbOff
+                        else -> Icons.Filled.Sync
+                    },
+                    contentDescription = null,
+                    tint = tone.color(),
+                    modifier = Modifier
+                        .size(FlockTheme.sizes.iconLg)
+                        .graphicsLayer {
+                            if (reconnect.isReconnecting && !reducedMotion) {
+                                alpha = 0.3f + 0.7f * reconnectPulse.value
+                            }
+                        }
+                )
+                Spacer(Modifier.width(FlockTheme.spacing.md))
+                // "Flipper Zero, Connected via USB": the icon colour is spoken through the status line, which is a
+                // polite live region (it changes only with the connection state or the reconnect attempt).
+                val statusText = flipperConnectionStatusText(flipper)
+                Column(modifier = Modifier.weight(1f).semantics(mergeDescendants = true) {}) {
+                    Text(
+                        text = "Flipper Zero",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = statusText,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+                    )
+                }
+                if (ready) {
+                    StatusChip(
+                        label = flipper.connectionType.name,
+                        tone = StatusTone.ACTIVE,
+                        icon = if (flipper.connectionType == FlipperClient.ConnectionType.USB) {
+                            Icons.Filled.Usb
+                        } else {
+                            Icons.Filled.Bluetooth
+                        }
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                when {
+                    reconnect.isReconnecting -> OutlinedButton(
+                        onClick = onCancelAutoReconnect,
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
+                    ) {
+                        Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(FlockTheme.sizes.iconSm))
+                        Spacer(Modifier.width(FlockTheme.spacing.xs))
+                        Text("Cancel")
+                    }
+                    ready -> OutlinedButton(
+                        onClick = onDisconnect,
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
+                    ) {
+                        Icon(Icons.Filled.LinkOff, contentDescription = null, modifier = Modifier.size(FlockTheme.sizes.iconSm))
+                        Spacer(Modifier.width(FlockTheme.spacing.xs))
+                        Text("Disconnect")
+                    }
+                    flipper.connectionState == FlipperConnectionState.DISCONNECTED ||
+                        flipper.connectionState == FlipperConnectionState.ERROR -> Button(onClick = onScanForDevices) {
+                        Icon(Icons.Filled.Search, contentDescription = null, modifier = Modifier.size(FlockTheme.sizes.iconSm))
+                        Spacer(Modifier.width(FlockTheme.spacing.xs))
+                        Text("Scan for devices")
+                    }
+                    else -> CircularProgressIndicator(modifier = Modifier.size(FlockTheme.sizes.iconMd))
+                }
+            }
+
+            TechnicalDetailsSection { advanced ->
+                KeyValueRow(label = "Link", value = flipper.connectionType.name)
+                KeyValueRow(label = "State", value = flipper.connectionState.name)
+                KeyValueRow(label = "Bluetooth link") {
+                    if (flipper.connectionType == FlipperClient.ConnectionType.BLUETOOTH && ready) {
+                        FlipperSignalBars(rssi = flipper.connectionRssi)
+                    } else {
+                        Text(
+                            text = "Only for a Bluetooth connection",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                KeyValueRow(label = "Link RSSI", value = flipper.connectionRssi?.let { "$it dBm" })
+                KeyValueRow(label = "Last error", value = flipper.lastError, mono = false)
+                if (advanced) {
+                    KeyValueRow(label = "Auto-reconnecting", value = if (reconnect.isReconnecting) "Yes" else "No")
+                    KeyValueRow(label = "Reconnect attempt", value = "${reconnect.attemptNumber} of ${reconnect.maxAttempts}")
+                    KeyValueRow(label = "Last reconnect attempt", value = diagnosticsTime(reconnect.lastAttemptTimestamp))
+                    KeyValueRow(label = "Next attempt delay", value = "${reconnect.nextAttemptDelayMs} ms")
+                }
+            }
         }
     }
 }

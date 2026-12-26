@@ -330,6 +330,19 @@ class FlipperSettingsViewModel @Inject constructor(
         }
     }
 
+    fun connectViaBluetooth() {
+        viewModelScope.launch {
+            val savedAddress = settings.value.savedBluetoothAddress
+            if (savedAddress != null) {
+                enableForManualConnect()
+                flipperScannerManager.connectBluetooth(savedAddress)
+            } else {
+                // No saved device, show picker
+                showBluetoothDevicePicker()
+            }
+        }
+    }
+
     override fun onCleared() {
         super.onCleared()
         stopBleScan()

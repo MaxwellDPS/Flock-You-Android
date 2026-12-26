@@ -327,6 +327,20 @@ void external_radio_stop(ExternalRadioManager* manager);
  */
 bool external_radio_is_connected(ExternalRadioManager* manager);
 
+/**
+ * Get the connected radio type.
+ */
+ExternalRadioType external_radio_get_type(ExternalRadioManager* manager);
+
+/**
+ * Get the radio state.
+ */
+ExternalRadioState external_radio_get_state(ExternalRadioManager* manager);
+
+/**
+ * Get radio info (call after connected).
+ */
+bool external_radio_get_info(ExternalRadioManager* manager, ExtRadioInfo* info);
 
 /**
  * Get radio capabilities (EXT_RADIO_CAP_* only; the protocol version bits are
@@ -426,4 +440,12 @@ void external_radio_set_nrf24_callback(
     ExtRadioDataCallback callback,
     void* context);
 
+/**
+ * Get the radio type name.
+ */
+const char* external_radio_get_type_name(ExternalRadioType type);
 
+/**
+ * Calculate CRC8 for packet.
+ */
+uint8_t external_radio_calc_crc8(const uint8_t* data, size_t len);

@@ -319,6 +319,15 @@ class FlipperSettingsRepository @Inject constructor(
         }
     }
 
+    /**
+     * Clear all connection history.
+     */
+    suspend fun clearRecentDevices() {
+        context.flipperDataStore.edit { preferences ->
+            preferences.remove(PreferencesKeys.RECENT_DEVICES)
+        }
+    }
+
     private fun parseRecentDevice(entry: String): RecentFlipperDevice? {
         val parts = entry.split("|")
         if (parts.size < 4) return null

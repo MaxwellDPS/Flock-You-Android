@@ -115,4 +115,12 @@ class FlipperOnboardingRepository @Inject constructor(
         }
     }
 
+    /**
+     * Reset all onboarding state (for testing or user request).
+     */
+    suspend fun resetOnboarding() {
+        context.flipperOnboardingDataStore.edit { preferences ->
+            preferences.clear()
+        }
+    }
 }

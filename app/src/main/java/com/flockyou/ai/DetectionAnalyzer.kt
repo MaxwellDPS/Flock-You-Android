@@ -759,6 +759,19 @@ class DetectionAnalyzer @Inject constructor(
 
     // ==================== USER-FRIENDLY EXPLANATION ====================
 
+    // ==================== USER-FRIENDLY EXPLANATION ====================
+
+    /**
+     * Generate user-friendly explanation for a detection at the specified level.
+     * Available levels: SIMPLE (for non-technical users), STANDARD, TECHNICAL.
+     */
+    suspend fun generateUserFriendlyExplanation(
+        detection: Detection,
+        level: PromptTemplates.ExplanationLevel = PromptTemplates.ExplanationLevel.STANDARD
+    ): UserFriendlyExplanation {
+        return generateUserFriendlyExplanationInternal(detection, level, mediaPipeLlmClient)
+    }
+
     // ==================== MODEL DOWNLOAD & MANAGEMENT ====================
     // Download / import / delete / storage queries and the Gemini Nano diagnostics live in
     // DetectionAnalyzerModels.kt as extension functions on this class.

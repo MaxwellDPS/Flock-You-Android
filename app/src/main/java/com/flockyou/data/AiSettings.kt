@@ -37,6 +37,16 @@ enum class LlmEnginePreference(val id: String, val displayName: String, val desc
 }
 
 /**
+ * Prompt compression mode for LLM analysis.
+ * Compact prompts reduce token count by 50-70% for faster inference.
+ */
+enum class PromptCompressionMode(val id: String, val displayName: String, val description: String) {
+    AUTO("auto", "Auto", "Automatically select based on model size and device capability"),
+    VERBOSE("verbose", "Verbose", "Full detailed prompts for maximum quality (~1500+ tokens)"),
+    COMPACT("compact", "Compact", "Compressed prompts for faster inference (~400 tokens)")
+}
+
+/**
  * Which new detections get their AI analysis started the moment they are stored, by severity.
  * The rest keep the rule-based result they are stored with and are analysed by the periodic
  * background runs, most severe first.
@@ -502,6 +512,15 @@ data class ContextualInsights(
     val historicalContext: String? = null // e.g., "First seen 2 weeks ago"
 )
 
+data class SurveillanceHotspot(
+    val latitude: Double,
+    val longitude: Double,
+    val radiusMeters: Int,
+    val deviceCount: Int,
+    val threatLevel: String,
+    val dominantDeviceType: String
+)
+
 /**
  * Status of the AI model download/initialization.
  */
@@ -731,6 +750,13 @@ class AiSettingsRepository @Inject constructor(
     suspend fun setMaxTokens(tokens: Int) {
         // Same range as the default (1024), so the default is a value the setter accepts
         context.aiSettingsDataStore.edit { it[Keys.MAX_TOKENS] = tokens.coerceIn(MIN_MAX_TOKENS, MAX_MAX_TOKENS) }
+    }
+
+    suspend fun setPromptCompressionMode(mode: String) {
+        // Validate against known modes
+        val validModes = PromptCompressionMode.entries.map { it.id }
+        val safeMode = if (mode in validModes) mode else "auto"
+        context.aiSettingsDataStore.edit { it[Keys.PROMPT_COMPRESSION_MODE] = safeMode }
     }
 
     suspend fun clearSettings() {

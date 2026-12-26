@@ -346,6 +346,15 @@ void flock_bridge_link_state_changed(FlockBridgeApp* app, FlockConnectionMode li
  */
 void flock_bridge_link_frame_received(FlockBridgeApp* app, FlockConnectionMode link);
 
+/**
+ * Get the current connection status string
+ */
+const char* flock_bridge_get_connection_status(FlockBridgeApp* app);
+
+/**
+ * Switch connection mode
+ */
+void flock_bridge_set_connection_mode(FlockBridgeApp* app, FlockConnectionMode mode);
 
 // ============================================================================
 // USB CDC Functions

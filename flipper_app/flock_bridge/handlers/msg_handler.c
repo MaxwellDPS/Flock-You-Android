@@ -507,6 +507,9 @@ static void flock_bridge_process_rx(
     furi_mutex_release(app->dispatch_mutex);
 }
 
+void flock_bridge_data_received(void* context, uint8_t* data, size_t length) {
+    flock_bridge_process_rx(context, FlockConnectionNone, data, length);
+}
 
 void flock_bridge_usb_data_received(void* context, uint8_t* data, size_t length) {
     flock_bridge_process_rx(context, FlockConnectionUsb, data, length);

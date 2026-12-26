@@ -3,7 +3,11 @@ package com.flockyou.ai
 import com.flockyou.data.model.Detection
 import com.flockyou.data.model.ThreatLevel
 import com.flockyou.detection.profile.DeviceTypeProfileRegistry
+import com.flockyou.monitoring.GnssSatelliteMonitor.GnssAnomalyAnalysis
 import com.flockyou.privilege.PrivilegeMode
+import com.flockyou.service.CellularMonitor.CellularAnomalyAnalysis
+import com.flockyou.service.RogueWifiMonitor.FollowingNetworkAnalysis
+import com.flockyou.service.UltrasonicDetector.BeaconAnalysis
 
 /**
  * Compact prompt templates for LLM-based analysis.
@@ -19,10 +23,18 @@ import com.flockyou.privilege.PrivilegeMode
  *
  * Token estimates (vs PromptTemplates):
  * - compactAnalysisPrompt: ~400 tokens (vs ~1200)
+ * - compactFalsePositivePrompt: ~250 tokens (vs ~800)
+ * - compactSummaryPrompt: ~350 tokens (vs ~900)
  */
 object CompactPromptTemplates {
 
     // ==================== ABBREVIATION LEGEND ====================
+
+    /**
+     * Legend for abbreviations used in compact prompts.
+     * Placed at the start of prompts so LLM understands the shorthand.
+     */
+    private const val ABBREVIATION_LEGEND = """KEY: det=detection, dev=device, sig=signal, thr=threat, FP=false positive, enc=encryption, loc=location, conf=confidence"""
 
     // ==================== INPUT SANITIZATION ====================
 
@@ -143,21 +155,329 @@ JSON:"""
 
     // ==================== COMPACT FALSE POSITIVE PROMPT ====================
 
+    /**
+     * Compact false positive check prompt - ~250 tokens (target: <300)
+     */
+    fun compactFalsePositivePrompt(
+        detection: Detection,
+        enrichedData: EnrichedDetectorData? = null
+    ): String {
+        val enrichedSection = enrichedData?.let { buildCompactEnrichedSection(it) } ?: ""
+
+        val content = """$ABBREVIATION_LEGEND
+
+Is det likely FP? Respond JSON:
+{"fp_pct":0-100,"reasons":["reason1","reason2"],"is_benign":true/false,"explain":"why if benign"}
+
+DET:
+type=${detection.deviceType.displayName}
+proto=${detection.protocol.displayName}
+sig=${SignalLabels.compactValue(detection)}
+thr=${detection.threatLevel.displayName}(${detection.threatScore})
+seen=${detection.seenCount}
+$enrichedSection
+
+Common FPs:normal cell handoff,urban GPS multipath,neighbor wifi,device noise
+
+JSON:"""
+
+        return wrapGemmaPrompt(content)
+    }
+
     // ==================== COMPACT SUMMARY PROMPT ====================
+
+    /**
+     * Compact summary prompt - ~350 tokens (target: <400)
+     */
+    fun compactSummaryPrompt(
+        detections: List<Detection>,
+        periodDescription: String,
+        previousPeriodComparison: String? = null
+    ): String {
+        val byType = detections.groupBy { it.deviceType }
+            .mapValues { it.value.size }
+            .toList()
+            .sortedByDescending { it.second }
+            .take(5)
+            .joinToString(",") { "${it.first.displayName}:${it.second}" }
+
+        val byThreat = mapOf(
+            "C" to detections.count { it.threatLevel == ThreatLevel.CRITICAL },
+            "H" to detections.count { it.threatLevel == ThreatLevel.HIGH },
+            "M" to detections.count { it.threatLevel == ThreatLevel.MEDIUM },
+            "L" to detections.count { it.threatLevel == ThreatLevel.LOW }
+        ).filter { it.value > 0 }
+            .map { "${it.key}:${it.value}" }
+            .joinToString(",")
+
+        val content = """$ABBREVIATION_LEGEND
+
+Generate surveillance summary, respond JSON:
+{"headline":"1 sentence","findings":["point1","point2","point3"],"trend":"UP|DOWN|STABLE","hotspots":"locations or none","actions":["action1","action2"]}
+
+PERIOD:$periodDescription
+TOTAL:${detections.size}
+${previousPeriodComparison?.let { "VS_PREV:$it" } ?: ""}
+BY_TYPE:$byType
+BY_THR:$byThreat(C=critical,H=high,M=medium,L=low)
+
+JSON:"""
+
+        return wrapGemmaPrompt(content)
+    }
 
     // ==================== COMPACT CELLULAR/IMSI PROMPT ====================
 
+    /**
+     * Compact IMSI catcher analysis prompt - ~350 tokens
+     */
+    fun compactCellularPrompt(
+        detection: Detection,
+        analysis: CellularAnomalyAnalysis
+    ): String {
+        val content = """$ABBREVIATION_LEGEND
+
+IMSI catcher det analysis. Respond JSON:
+{"is_imsi":true/false,"conf":0-100,"explain":"1-2 sentences","data_risk":["type1","type2"],"action":"what to do"}
+
+CELL_DATA:
+imsi_score=${analysis.imsiCatcherScore}%
+gen_chain=${analysis.encryptionDowngradeChain.joinToString(">")}
+gen_down=${analysis.encryptionDowngraded}
+move=${analysis.movementType.displayName}@${String.format("%.1f", analysis.speedKmh)}kmh
+impossible_speed=${analysis.impossibleSpeed}
+cell_trust=${analysis.cellTrustScore}%
+sig_spike=${analysis.signalSpikeDetected}
+down+spike=${analysis.downgradeWithSignalSpike}
+down+new_tower=${analysis.downgradeWithNewTower}
+lac_tac_changed=${analysis.lacTacChanged}
+operator_changed=${analysis.operatorChanged}
+roaming=${analysis.isRoaming}
+fp_pct=${String.format("%.0f", analysis.falsePositiveLikelihood)}%
+normal_handoff=${analysis.isLikelyNormalHandoff}
+5g_beam=${analysis.isLikely5gBeamSteering}
+
+RULES:fp_pct>50=likely NOT imsi catcher
+
+JSON:"""
+
+        return wrapGemmaPrompt(content)
+    }
+
     // ==================== COMPACT GNSS PROMPT ====================
+
+    /**
+     * Compact GNSS spoofing/jamming prompt - ~300 tokens
+     */
+    fun compactGnssPrompt(
+        detection: Detection,
+        analysis: GnssAnomalyAnalysis
+    ): String {
+        val content = """$ABBREVIATION_LEGEND
+
+GPS anomaly analysis. Respond JSON:
+{"is_attack":true/false,"type":"SPOOF|JAM|NONE","conf":0-100,"trust_gps":true/false,"explain":"1-2 sentences","action":"what to do"}
+
+GNSS_DATA:
+spoof_pct=${String.format("%.0f", analysis.spoofingLikelihood)}%
+jam_pct=${String.format("%.0f", analysis.jammingLikelihood)}%
+cn0=${String.format("%.1f", analysis.currentCn0Mean)}dB
+cn0_uniform=${analysis.cn0TooUniform}
+low_elev_high_sig=${analysis.lowElevHighSignalCount}
+geom_score=${String.format("%.0f", analysis.geometryScore * 100)}%
+missing_const=${analysis.missingConstellations.joinToString(",") { it.code }}
+fp_pct=${String.format("%.0f", analysis.falsePositiveLikelihood)}%
+urban_multipath=${analysis.isLikelyUrbanMultipath}
+indoor=${analysis.isLikelyIndoorSignalLoss}
+
+RULES:fp_pct>50=likely normal GPS
+
+JSON:"""
+
+        return wrapGemmaPrompt(content)
+    }
 
     // ==================== COMPACT ULTRASONIC PROMPT ====================
 
+    /**
+     * Compact ultrasonic beacon prompt - ~280 tokens
+     */
+    fun compactUltrasonicPrompt(
+        detection: Detection,
+        analysis: BeaconAnalysis
+    ): String {
+        val content = """$ABBREVIATION_LEGEND
+
+Near-ultrasonic carrier det (measured tone; not decoded; source unidentified). Respond JSON:
+{"is_tracking":true/false,"source":"unidentified","conf":0-100,"following":${analysis.followingUser},"explain":"1-2 sentences","action":"what to do"}
+
+BEACON_DATA:
+freq=${analysis.frequencyHz}Hz
+kind=${analysis.signalType.displayName}
+modulation=${analysis.modulationPatternType ?: "none"}
+on_ms=${analysis.measuredActiveMs}
+duty=${String.format("%.0f", analysis.dutyCycle * 100)}%
+snr=${String.format("%.1f", analysis.snrDb)}dB
+following=${analysis.followingUser}
+locs=${analysis.locationsDetected}
+persist=${String.format("%.0f", analysis.persistenceScore * 100)}%
+fp_pct=${String.format("%.0f", analysis.falsePositiveLikelihood)}%
+ambient_noise=${analysis.isLikelyAmbientNoise}
+
+RULES:fp_pct>50=likely noise not beacon;never name a company
+
+JSON:"""
+
+        return wrapGemmaPrompt(content)
+    }
+
     // ==================== COMPACT WIFI FOLLOWING PROMPT ====================
+
+    /**
+     * Compact WiFi following network prompt - ~300 tokens
+     */
+    fun compactWifiFollowingPrompt(
+        detection: Detection,
+        analysis: FollowingNetworkAnalysis
+    ): String {
+        val content = """$ABBREVIATION_LEGEND
+
+WiFi network following user? Respond JSON:
+{"is_following":true/false,"conf":0-100,"dev_type":"vehicle|foot|fixed|unknown","safety_concern":true/false,"explain":"1-2 sentences","action":"what to do"}
+
+WIFI_DATA:
+ssid=${sanitize(detection.ssid, 32).ifEmpty { "hidden" }}
+sightings=${analysis.sightingCount}
+locations=${analysis.distinctLocations}
+follow_conf=${String.format("%.0f", analysis.followingConfidence)}%
+path_corr=${String.format("%.0f", analysis.pathCorrelation * 100)}%
+reappeared_elsewhere=${analysis.reappearedElsewhere}
+vehicle=${analysis.vehicleMounted}
+foot_surv=${analysis.possibleFootSurveillance}
+fp_pct=${String.format("%.0f", analysis.falsePositiveLikelihood)}%
+neighbor=${analysis.isLikelyNeighborNetwork}
+commuter=${analysis.isLikelyCommuterDevice}
+
+RULES:fp_pct>50=likely coincidence
+
+JSON:"""
+
+        return wrapGemmaPrompt(content)
+    }
 
     // ==================== COMPACT PATTERN RECOGNITION PROMPT ====================
 
+    /**
+     * Compact pattern recognition prompt - ~400 tokens
+     */
+    fun compactPatternPrompt(
+        detections: List<Detection>,
+        timeWindowDescription: String
+    ): String {
+        val detectionList = detections.take(8).mapIndexed { i, d ->
+            "${i + 1}:${d.deviceType.displayName},${d.threatLevel.displayName},${SignalLabels.compactValue(d)}"
+        }.joinToString(";")
+
+        val content = """$ABBREVIATION_LEGEND
+
+Find patterns in dets. Respond JSON:
+{"patterns":[{"type":"COORD|FOLLOW|TIME|GEO|ESCALATE|MULTI","dets":[1,2],"conf":"LOW|MED|HIGH","what":"meaning","action":"response"}],"no_patterns":true/false}
+
+WINDOW:$timeWindowDescription
+COUNT:${detections.size}
+DETS:$detectionList
+
+PATTERN_TYPES:
+COORD=multiple devs working together
+FOLLOW=devs appearing where user goes
+TIME=devs activating same times
+GEO=cluster in small area
+ESCALATE=threat increasing
+MULTI=different det types same area
+
+JSON:"""
+
+        return wrapGemmaPrompt(content)
+    }
+
     // ==================== COMPACT USER EXPLANATION PROMPT ====================
 
+    /**
+     * Compact user-friendly explanation prompt - ~250 tokens
+     */
+    fun compactUserExplanationPrompt(
+        detection: Detection,
+        level: PromptTemplates.ExplanationLevel = PromptTemplates.ExplanationLevel.SIMPLE
+    ): String {
+        val levelInstr = when (level) {
+            PromptTemplates.ExplanationLevel.SIMPLE -> "simple words,short sentences,analogies"
+            PromptTemplates.ExplanationLevel.STANDARD -> "clear language,brief tech terms ok"
+            PromptTemplates.ExplanationLevel.TECHNICAL -> "include tech details,protocols,mechanisms"
+        }
+
+        val content = """$ABBREVIATION_LEGEND
+
+Explain det to user($levelInstr). Respond:
+HEADLINE:5 words max
+HAPPENING:1-2 sentences
+MATTERS:why care
+DO:
+1.action
+2.action
+3.action
+URGENCY:LOW|MED|HIGH|IMMEDIATE
+
+DET:
+${detection.deviceType.displayName}
+${detection.protocol.displayName}
+${detection.threatLevel.displayName}(${detection.threatScore}/100)
+${detection.signalStrength.displayName}"""
+
+        return wrapGemmaPrompt(content)
+    }
+
     // ==================== COMPACT BLE PROMPT ====================
+
+    /**
+     * Compact BLE analysis prompt - ~350 tokens
+     */
+    fun compactBlePrompt(
+        detection: Detection,
+        analysis: BleAnalysisData
+    ): String {
+        val trackerInfo = if (analysis.isTrackerDevice) {
+            "follow=${analysis.isFollowingUser},locs=${analysis.distinctLocationCount},dur=${analysis.durationMinutes}min,susp=${analysis.suspicionScore}/100,possess=${analysis.isPossessionSignal}"
+        } else ""
+
+        val spamInfo = if (analysis.isBleSpam) {
+            "spam=${analysis.spamType},events=${analysis.spamEventsCount},rate=${String.format("%.1f", analysis.spamEventsPerSecond)}/s"
+        } else ""
+
+        val content = """$ABBREVIATION_LEGEND
+
+BLE dev analysis. Respond JSON:
+{"is_threat":true/false,"dev_type":"${analysis.deviceCategory.displayName}","conf":0-100,"fp_pct":0-100,"explain":"1-2 sentences","action":"what to do"}
+
+BLE_DATA:
+name=${sanitize(analysis.deviceName) ?: "unknown"}
+mac=${sanitize(analysis.macAddress)}
+cat=${analysis.deviceCategory.displayName}
+sig=${analysis.rssi}dBm
+adv_rate=${String.format("%.1f", analysis.advertisingRate)}pps
+connect=${analysis.isConnectable}
+${analysis.estimatedDistanceMeters?.let { "dist=${String.format("%.1f", it)}m" } ?: ""}
+${if (trackerInfo.isNotEmpty()) "TRACKER:$trackerInfo" else ""}
+${if (spamInfo.isNotEmpty()) "SPAM:$spamInfo" else ""}
+fp_pct=${String.format("%.0f", analysis.falsePositiveLikelihood)}%
+consumer=${analysis.isLikelyConsumerDevice}
+passing=${analysis.isPassingBy}
+
+RULES:fp_pct>50=likely benign BLE dev
+
+JSON:"""
+
+        return wrapGemmaPrompt(content)
+    }
 
     // ==================== HELPER FUNCTIONS ====================
 
@@ -215,3 +535,11 @@ JSON:"""
     ): Int = DescriptionGenerator.estimateFalsePositiveLikelihood(detection, enrichedData)
 }
 
+/**
+ * Mode for prompt generation.
+ */
+enum class PromptMode(val displayName: String, val description: String) {
+    VERBOSE("Verbose", "Full detailed prompts for maximum quality (~1500+ tokens)"),
+    COMPACT("Compact", "Compressed prompts for faster inference (~400 tokens)"),
+    AUTO("Auto", "Automatically select based on model and settings")
+}

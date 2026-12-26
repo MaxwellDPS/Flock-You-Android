@@ -129,6 +129,13 @@ void flock_wips_engine_free(FlockWipsEngine* engine) {
 // Configuration
 // ============================================================================
 
+void flock_wips_engine_configure(FlockWipsEngine* engine, const WipsConfig* config) {
+    if (!engine || !config) return;
+
+    furi_mutex_acquire(engine->mutex, FuriWaitForever);
+    memcpy(&engine->config, config, sizeof(WipsConfig));
+    furi_mutex_release(engine->mutex);
+}
 
 void flock_wips_engine_set_callback(
     FlockWipsEngine* engine,
@@ -147,6 +154,47 @@ void flock_wips_engine_set_callback(
 // Analysis Entry Point
 // ============================================================================
 
+uint8_t flock_wips_engine_analyze(
+    FlockWipsEngine* engine,
+    const FlockWifiScanResult* scan_result) {
+
+    if (!engine || !scan_result) return 0;
+
+    furi_mutex_acquire(engine->mutex, FuriWaitForever);
+
+    uint8_t alert_count = 0;
+
+    // Clamp network_count to prevent buffer overflows
+    uint8_t safe_network_count = scan_result->network_count;
+    if (safe_network_count > MAX_WIFI_NETWORKS) {
+        safe_network_count = MAX_WIFI_NETWORKS;
+    }
+
+    for (uint8_t i = 0; i < safe_network_count; i++) {
+        const FlockWifiNetwork* net = &scan_result->networks[i];
+
+        // Handle hidden networks (empty SSID)
+        if (net->ssid[0] == '\0') {
+            alert_count += wips_detect_hidden_strong(engine, net);
+            continue;
+        }
+
+        // Run detection algorithms (evil twin compares against networks seen
+        // so far, so it runs before this network is recorded)
+        alert_count += wips_detect_evil_twin(engine, net);
+        alert_count += wips_detect_weak_encryption(engine, net);
+        alert_count += wips_detect_suspicious_open(engine, net);
+
+        // Karma: one BSSID advertising / answering for several SSIDs
+        wips_record_bssid_ssid(engine, net->bssid, net->ssid);
+
+        // Update known networks database
+        wips_update_known_networks(engine, net, furi_get_tick());
+    }
+
+    furi_mutex_release(engine->mutex);
+    return alert_count;
+}
 
 uint8_t flock_wips_engine_analyze_network(
     FlockWipsEngine* engine,
@@ -253,4 +301,29 @@ void flock_wips_engine_record_probe_response(
 // State Management
 // ============================================================================
 
+void flock_wips_engine_reset(FlockWipsEngine* engine) {
+    if (!engine) return;
 
+    furi_mutex_acquire(engine->mutex, FuriWaitForever);
+
+    engine->known_network_count = 0;
+    engine->deauth_record_head = 0;
+    engine->probe_response_head = 0;
+    engine->alert_record_head = 0;
+
+    memset(engine->known_networks, 0, sizeof(engine->known_networks));
+    memset(engine->deauth_records, 0, sizeof(engine->deauth_records));
+    memset(engine->probe_responses, 0, sizeof(engine->probe_responses));
+    memset(engine->alert_records, 0, sizeof(engine->alert_records));
+    memset(&engine->stats, 0, sizeof(engine->stats));
+
+    furi_mutex_release(engine->mutex);
+}
+
+void flock_wips_engine_get_stats(FlockWipsEngine* engine, WipsStats* stats) {
+    if (!engine || !stats) return;
+
+    furi_mutex_acquire(engine->mutex, FuriWaitForever);
+    memcpy(stats, &engine->stats, sizeof(WipsStats));
+    furi_mutex_release(engine->mutex);
+}

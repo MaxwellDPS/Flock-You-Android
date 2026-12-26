@@ -8,6 +8,9 @@ import com.flockyou.data.model.DetectionProtocol
 import com.flockyou.data.model.DeviceType
 import com.flockyou.data.model.SignalStrength
 import com.flockyou.data.model.ThreatLevel
+import com.flockyou.service.RogueWifiMonitor.FollowingNetworkAnalysis
+import com.flockyou.service.RogueWifiMonitor.SignalTrend
+import com.flockyou.service.RogueWifiMonitor.TimePattern
 import io.mockk.every
 import io.mockk.mockkStatic
 import io.mockk.unmockkStatic
@@ -68,8 +71,32 @@ class PromptAddressLabelTest {
         threatScore = 55
     )
 
+    private fun following() = FollowingNetworkAnalysis(
+        sightingCount = 4,
+        distinctLocations = 3,
+        avgTimeBetweenSightingsMs = 600_000L,
+        timePattern = TimePattern.RANDOM,
+        trackingDurationMs = 3_600_000L,
+        pathCorrelation = 0.5f,
+        totalDistanceTraveledMeters = 1_000.0,
+        signalConsistency = 0.5f,
+        signalTrend = SignalTrend.STABLE,
+        avgSignalStrength = -65,
+        signalVariance = 2f,
+        likelyMobile = true,
+        vehicleMounted = false,
+        possibleFootSurveillance = false,
+        followingConfidence = 60f,
+        followingDurationMs = 3_600_000L,
+        riskIndicators = emptyList()
+    )
+
     private fun allOutputs(d: Detection): List<String> = listOf(
-        DescriptionGenerator.generateEnterpriseDescription(d).technicalDetails
+        DescriptionGenerator.generateEnterpriseDescription(d).technicalDetails,
+        EnrichedPromptTemplates.buildWifiFollowingEnrichedPrompt(d, following()),
+        BatchPromptTemplates.buildTrackerBatchPrompt(
+            DetectionBatch(listOf(d), groupKey = "g", priority = 1, batchId = "b", createdAt = 0L)
+        )
     )
 
     @Test

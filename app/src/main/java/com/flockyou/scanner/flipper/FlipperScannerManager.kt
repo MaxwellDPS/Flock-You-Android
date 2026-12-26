@@ -5,7 +5,7 @@ import android.hardware.usb.UsbDevice
 import android.util.Log
 import com.flockyou.data.model.Detection
 import com.flockyou.data.model.SurveillancePattern
-import com.flockyou.data.model.DetectionPatterns
+import com.flockyou.data.patterns.PatternUpdateService
 import com.flockyou.detection.tpms.TpmsMonitor
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.*
@@ -25,6 +25,7 @@ class FlipperScannerManager @Inject constructor(
     /** Every detection goes through here: the scanning service's detection processing. */
     private val detectionSink: FlipperDetectionSink,
     private val settingsRepository: FlipperSettingsRepository,
+    private val patternUpdateService: PatternUpdateService,
     /** TPMS tail detection: fed with decoded Sub-GHz frames, also read by the Flipper tab. */
     val tpmsMonitor: TpmsMonitor,
     /**
@@ -261,7 +262,8 @@ class FlipperScannerManager @Inject constructor(
 
                         // Auto-start scanning if not already running
                         if (!_isRunning.value) {
-                            val patterns = DetectionPatterns.allPatterns
+                            // Load surveillance patterns from PatternUpdateService
+                            val patterns = patternUpdateService.getAllPatterns()
                             Log.i(TAG, "Auto-starting Flipper scanning with ${patterns.size} patterns")
                             startScanning(patterns)
                         }
@@ -553,6 +555,13 @@ class FlipperScannerManager @Inject constructor(
         updateScanSchedulerStatus()
         tpmsMonitor.setScanning(false)
         Log.i(TAG, "Flipper scanning stopped")
+    }
+
+    /**
+     * Update surveillance patterns for threat detection
+     */
+    fun updatePatterns(patterns: List<SurveillancePattern>) {
+        surveillancePatterns = patterns
     }
 
     /**

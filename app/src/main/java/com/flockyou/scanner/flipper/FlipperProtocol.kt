@@ -177,7 +177,28 @@ object FlipperProtocol {
         return createHeader(MSG_WIFI_PROBE_TX, payload.position()) + payload.array()
     }
 
+    /**
+     * BlueForce Handshake: Enable active BLE scanning to force SCAN_RSP.
+     * Reveals device model/unit ID from body cams and holsters.
+     * @param activeMode true to enable active scanning
+     */
+    fun createBleActiveScanRequest(activeMode: Boolean = true): ByteArray {
+        val payload = ByteBuffer.allocate(1).order(ByteOrder.LITTLE_ENDIAN)
+        payload.put(if (activeMode) 1.toByte() else 0.toByte())
+        return createHeader(MSG_BLE_ACTIVE_SCAN, 1) + payload.array()
+    }
+
     // --- Infrastructure & Utilities ---
+
+    /**
+     * Zigbee Knocker: Send Zigbee beacon request to map smart meter mesh.
+     * @param channel Zigbee channel (11-26), 0 for channel hop
+     */
+    fun createZigbeeBeaconRequest(channel: Int = 0): ByteArray {
+        val payload = ByteBuffer.allocate(1).order(ByteOrder.LITTLE_ENDIAN)
+        payload.put(channel.coerceIn(0, 26).toByte())
+        return createHeader(MSG_ZIGBEE_BEACON_TX, 1) + payload.array()
+    }
 
     /**
      * Ghost Car: Pulse GPIO coil at resonant frequency to spoof inductive loop.
@@ -233,7 +254,49 @@ object FlipperProtocol {
         return createHeader(MSG_WIEGAND_REPLAY_TX, 9) + payload.array()
     }
 
+    /**
+     * MagSpoof: Emulate magstripe via electromagnetic pulses.
+     * @param track1 Track 1 data (max 79 chars, alphanumeric)
+     * @param track2 Track 2 data (max 40 chars, numeric)
+     */
+    fun createMagSpoofRequest(track1: String?, track2: String?): ByteArray {
+        val t1Bytes = (track1?.take(79) ?: "").toByteArray(Charsets.US_ASCII)
+        val t2Bytes = (track2?.take(40) ?: "").toByteArray(Charsets.US_ASCII)
+        val payload = ByteBuffer.allocate(2 + t1Bytes.size + t2Bytes.size).order(ByteOrder.LITTLE_ENDIAN)
+        payload.put(t1Bytes.size.toByte())
+        payload.put(t1Bytes)
+        payload.put(t2Bytes.size.toByte())
+        payload.put(t2Bytes)
+        return createHeader(MSG_MAGSPOOF_TX, payload.position()) + payload.array()
+    }
+
+    /**
+     * Master Key: Emulate iButton/Dallas 1-Wire key.
+     * @param keyId 8-byte key ID (DS1990A format)
+     */
+    fun createIButtonEmulateRequest(keyId: ByteArray): ByteArray {
+        require(keyId.size == 8) { "iButton key ID must be 8 bytes" }
+        val payload = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN)
+        payload.put(keyId)
+        return createHeader(MSG_IBUTTON_EMULATE, 8) + payload.array()
+    }
+
     // --- Digital Peripherals ---
+
+    /**
+     * MouseJacker: Inject keystrokes into vulnerable wireless HID dongle.
+     * @param address 5-byte NRF24 address of target dongle
+     * @param keystrokes HID keycodes to inject
+     */
+    fun createNrf24InjectRequest(address: ByteArray, keystrokes: ByteArray): ByteArray {
+        require(address.size == 5) { "NRF24 address must be 5 bytes" }
+        val ksLen = keystrokes.size.coerceAtMost(64)
+        val payload = ByteBuffer.allocate(6 + ksLen).order(ByteOrder.LITTLE_ENDIAN)
+        payload.put(address)
+        payload.put(ksLen.toByte())
+        payload.put(keystrokes, 0, ksLen)
+        return createHeader(MSG_NRF24_INJECT_TX, payload.position()) + payload.array()
+    }
 
     // ========================================================================
     // Passive Scan Configuration
@@ -885,47 +948,5 @@ object FlipperProtocol {
         if (data.size < HEADER_SIZE) return false
         val expected = getExpectedMessageSize(data)
         return expected > 0 && data.size >= expected
-    }
-
-    /**
-     * MagSpoof: Emulate magstripe via electromagnetic pulses.
-     * @param track1 Track 1 data (max 79 chars, alphanumeric)
-     * @param track2 Track 2 data (max 40 chars, numeric)
-     */
-    fun createMagSpoofRequest(track1: String?, track2: String?): ByteArray {
-        val t1Bytes = (track1?.take(79) ?: "").toByteArray(Charsets.US_ASCII)
-        val t2Bytes = (track2?.take(40) ?: "").toByteArray(Charsets.US_ASCII)
-        val payload = ByteBuffer.allocate(2 + t1Bytes.size + t2Bytes.size).order(ByteOrder.LITTLE_ENDIAN)
-        payload.put(t1Bytes.size.toByte())
-        payload.put(t1Bytes)
-        payload.put(t2Bytes.size.toByte())
-        payload.put(t2Bytes)
-        return createHeader(MSG_MAGSPOOF_TX, payload.position()) + payload.array()
-    }
-
-    /**
-     * Master Key: Emulate iButton/Dallas 1-Wire key.
-     * @param keyId 8-byte key ID (DS1990A format)
-     */
-    fun createIButtonEmulateRequest(keyId: ByteArray): ByteArray {
-        require(keyId.size == 8) { "iButton key ID must be 8 bytes" }
-        val payload = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN)
-        payload.put(keyId)
-        return createHeader(MSG_IBUTTON_EMULATE, 8) + payload.array()
-    }
-
-    /**
-     * MouseJacker: Inject keystrokes into vulnerable wireless HID dongle.
-     * @param address 5-byte NRF24 address of target dongle
-     * @param keystrokes HID keycodes to inject
-     */
-    fun createNrf24InjectRequest(address: ByteArray, keystrokes: ByteArray): ByteArray {
-        require(address.size == 5) { "NRF24 address must be 5 bytes" }
-        val ksLen = keystrokes.size.coerceAtMost(64)
-        val payload = ByteBuffer.allocate(6 + ksLen).order(ByteOrder.LITTLE_ENDIAN)
-        payload.put(address)
-        payload.put(ksLen.toByte())
-        payload.put(keystrokes, 0, ksLen)
-        return createHeader(MSG_NRF24_INJECT_TX, payload.position()) + payload.array()
     }
 }

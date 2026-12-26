@@ -9,7 +9,9 @@ import android.widget.Toast
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewModelScope
 import com.flockyou.config.OemFeatureFlags
+import com.flockyou.data.FlipperViewMode
 import com.flockyou.scanner.flipper.FlipperClient
+import com.flockyou.scanner.flipper.FlipperConnectionPreference
 import com.flockyou.scanner.flipper.FlipperConnectionState
 import com.flockyou.scanner.flipper.FlipperSettings
 import com.flockyou.scanner.flipper.autoConnectOrder
@@ -122,6 +124,14 @@ fun MainViewModel.onFlipperTabEntered() {
 // ========== Flipper Zero Connection ==========
 
 /**
+ * Connect to Flipper Zero using preferred method from settings.
+ */
+fun MainViewModel.connectFlipper() {
+    enableFlipperForManualConnect()
+    flipperScannerManager.connect()
+}
+
+/**
  * A connect the user asked for by hand (Flipper tab, device picker, wizard) switches the
  * Flipper integration on. Startup and plug-in auto-connect need that switch, and it is only
  * shown on the settings screen: without this, someone who set the Flipper up from the tab
@@ -231,6 +241,27 @@ fun MainViewModel.cancelFlipperAutoReconnect() {
 }
 
 /**
+ * Get signal strength level (0-4) for current connection.
+ */
+fun MainViewModel.getFlipperSignalLevel(): Int {
+    return flipperScannerManager.getSignalLevel()
+}
+
+/**
+ * Pause Flipper scanning (keeps connection alive).
+ */
+fun MainViewModel.pauseFlipperScanning() {
+    flipperScannerManager.pauseScanning()
+}
+
+/**
+ * Resume Flipper scanning.
+ */
+fun MainViewModel.resumeFlipperScanning() {
+    flipperScannerManager.resumeScanning()
+}
+
+/**
  * Toggle Flipper pause/resume state.
  */
 fun MainViewModel.toggleFlipperPause() {
@@ -240,11 +271,56 @@ fun MainViewModel.toggleFlipperPause() {
 // ========== Flipper UI Settings ==========
 
 /**
+ * Set Flipper tab view mode (Detailed or Summary).
+ */
+fun MainViewModel.setFlipperViewMode(mode: FlipperViewMode) {
+    viewModelScope.launch {
+        flipperUiSettingsRepository.setViewMode(mode)
+    }
+}
+
+/**
+ * Toggle Flipper status card expanded state.
+ */
+fun MainViewModel.setFlipperStatusCardExpanded(expanded: Boolean) {
+    viewModelScope.launch {
+        flipperUiSettingsRepository.setStatusCardExpanded(expanded)
+    }
+}
+
+/**
+ * Toggle Flipper scheduler card expanded state.
+ */
+fun MainViewModel.setFlipperSchedulerCardExpanded(expanded: Boolean) {
+    viewModelScope.launch {
+        flipperUiSettingsRepository.setSchedulerCardExpanded(expanded)
+    }
+}
+
+/**
  * Toggle Flipper stats card expanded state.
  */
 fun MainViewModel.setFlipperStatsCardExpanded(expanded: Boolean) {
     viewModelScope.launch {
         flipperUiSettingsRepository.setStatsCardExpanded(expanded)
+    }
+}
+
+/**
+ * Toggle Flipper capabilities card expanded state.
+ */
+fun MainViewModel.setFlipperCapabilitiesCardExpanded(expanded: Boolean) {
+    viewModelScope.launch {
+        flipperUiSettingsRepository.setCapabilitiesCardExpanded(expanded)
+    }
+}
+
+/**
+ * Toggle Flipper advanced card expanded state.
+ */
+fun MainViewModel.setFlipperAdvancedCardExpanded(expanded: Boolean) {
+    viewModelScope.launch {
+        flipperUiSettingsRepository.setAdvancedCardExpanded(expanded)
     }
 }
 
@@ -311,6 +387,15 @@ fun MainViewModel.incrementFlipperTabVisitCount() {
     }
 }
 
+/**
+ * Reset Flipper onboarding state (for testing).
+ */
+fun MainViewModel.resetFlipperOnboarding() {
+    viewModelScope.launch {
+        flipperOnboardingRepository.resetOnboarding()
+    }
+}
+
 // ========== Flipper Settings (consolidated from FlipperSettingsViewModel) ==========
 
 /**
@@ -327,3 +412,110 @@ fun MainViewModel.setFlipperEnabled(enabled: Boolean) {
     }
 }
 
+/**
+ * Set auto-connect via USB.
+ */
+fun MainViewModel.setFlipperAutoConnectUsb(enabled: Boolean) {
+    viewModelScope.launch {
+        flipperSettingsRepository.setAutoConnectUsb(enabled)
+    }
+}
+
+/**
+ * Set auto-connect via Bluetooth.
+ */
+fun MainViewModel.setFlipperAutoConnectBluetooth(enabled: Boolean) {
+    viewModelScope.launch {
+        flipperSettingsRepository.setAutoConnectBluetooth(enabled)
+    }
+}
+
+/**
+ * Set preferred connection method.
+ */
+fun MainViewModel.setFlipperPreferredConnection(preference: FlipperConnectionPreference) {
+    viewModelScope.launch {
+        flipperSettingsRepository.setPreferredConnection(preference)
+    }
+}
+
+/**
+ * Enable/disable WiFi scanning via Flipper.
+ */
+fun MainViewModel.setFlipperEnableWifiScanning(enabled: Boolean) {
+    viewModelScope.launch {
+        flipperSettingsRepository.setEnableWifiScanning(enabled)
+    }
+}
+
+/**
+ * Enable/disable Sub-GHz scanning via Flipper.
+ */
+fun MainViewModel.setFlipperEnableSubGhzScanning(enabled: Boolean) {
+    viewModelScope.launch {
+        flipperSettingsRepository.setEnableSubGhzScanning(enabled)
+    }
+}
+
+/**
+ * Enable/disable BLE scanning via Flipper.
+ */
+fun MainViewModel.setFlipperEnableBleScanning(enabled: Boolean) {
+    viewModelScope.launch {
+        flipperSettingsRepository.setEnableBleScanning(enabled)
+    }
+}
+
+/**
+ * Enable/disable IR scanning via Flipper.
+ */
+fun MainViewModel.setFlipperEnableIrScanning(enabled: Boolean) {
+    viewModelScope.launch {
+        flipperSettingsRepository.setEnableIrScanning(enabled)
+    }
+}
+
+/**
+ * Enable/disable NFC scanning via Flipper.
+ */
+fun MainViewModel.setFlipperEnableNfcScanning(enabled: Boolean) {
+    viewModelScope.launch {
+        flipperSettingsRepository.setEnableNfcScanning(enabled)
+    }
+}
+
+/**
+ * Enable/disable WIPS (Wireless Intrusion Prevention System).
+ */
+fun MainViewModel.setFlipperWipsEnabled(enabled: Boolean) {
+    viewModelScope.launch {
+        flipperSettingsRepository.setWipsEnabled(enabled)
+    }
+}
+
+/**
+ * Enable/disable Evil Twin detection.
+ */
+fun MainViewModel.setFlipperWipsEvilTwinDetection(enabled: Boolean) {
+    viewModelScope.launch {
+        flipperSettingsRepository.setWipsEvilTwinDetection(enabled)
+    }
+}
+
+/**
+ * Enable/disable Deauth attack detection.
+ */
+fun MainViewModel.setFlipperWipsDeauthDetection(enabled: Boolean) {
+    viewModelScope.launch {
+        flipperSettingsRepository.setWipsDeauthDetection(enabled)
+    }
+}
+
+/**
+ * Enable/disable Karma attack detection.
+ */
+fun MainViewModel.setFlipperWipsKarmaDetection(enabled: Boolean) {
+    viewModelScope.launch {
+        flipperSettingsRepository.setWipsKarmaDetection(enabled)
+    }
+}

@@ -483,6 +483,14 @@ class UnwantedTrackingDetector(private val clock: () -> Long = System::currentTi
     }
 
     /**
+     * Clear all alerts
+     */
+    fun clearAlerts() {
+        alertHistory.clear()
+        _alerts.value = emptyList()
+    }
+
+    /**
      * Forget devices last seen before [cutoff], and alerts raised before it. The size-triggered
      * cleanup above only runs with more than [MAX_TRACKED_DEVICES] devices, so without this a
      * device heard once was kept for as long as the process lived.
