@@ -190,6 +190,7 @@ private val RF_GROUPS = patternGroups(
         RfPattern.SUBGHZ_SIGNAL,
         RfPattern.SUBGHZ_REPLAY,
         RfPattern.SUBGHZ_FOLLOWING,
+        RfPattern.STEADY_CARRIER,
         RfPattern.TPMS_FOLLOWING,
         RfPattern.HIDDEN_TRANSMITTER
     ),

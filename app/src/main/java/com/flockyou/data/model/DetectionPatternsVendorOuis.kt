@@ -27,6 +27,11 @@ private class OuiGroup(
     val prefixes: List<String>
 )
 
+private const val PTZ_MAKER = "Address of a maker of steerable (PTZ) cameras (IEEE OUI) - usually conference room or studio equipment"
+private const val BIOMETRIC_MAKER = "Address of a maker of face, fingerprint and card terminals for doors (IEEE OUI) - the product is not known"
+private const val COUNTS_PHONES = "Address of a maker of travel-time readers, which recognise passing phones by their Bluetooth or Wi-Fi address (IEEE OUI)"
+private const val ROAD_MAKER = "Address of a maker of traffic sensors and signal equipment (IEEE OUI) - the product is not known"
+
 private val vendorOuiGroups = listOf(
     // ==================== Enterprise / IP surveillance cameras ====================
     // "Hangzhou Hikvision Digital Technology Co.,Ltd." (84) + "Prama Hikvision India Private Limited" (2)
@@ -113,6 +118,52 @@ private val vendorOuiGroups = listOf(
         "Bosch Security Systems camera / security equipment (IEEE OUI)",
         listOf("00:01:31", "00:04:63")
     ),
+
+    // ==================== Thermal and steerable cameras (maker only: LOW) ====================
+    // "FLIR Systems", "FLIR Systems Inc" - thermal cameras of every kind; not FLIR Radiation (00:13:56)
+    OuiGroup(
+        "FLIR", DeviceType.THERMAL_CAMERA, 35,
+        "FLIR hardware (IEEE OUI) - names the maker of thermal cameras, not the product",
+        listOf("00:40:7F", "00:1B:D8")
+    ),
+    // "IRay Technology Co., Ltd." (Yantai), maker of InfiRay optics and thermal modules. Not "iRay Technology
+    // Company Limited" (E0:79:C4, Shanghai), an X-ray detector maker
+    OuiGroup(
+        "IRay (InfiRay)", DeviceType.THERMAL_CAMERA, 35,
+        "IRay hardware (IEEE OUI) - names a maker of thermal cameras and modules, not the product",
+        listOf("64:5E:2C", "90:74:9D")
+    ),
+    // "Avonic", "Vaddio", "Lumens Digital Optics Inc.", "ValueHD Corporation", "Minrray Industry Co.,Ltd ": makers of
+    // remote-controlled cameras, mostly for meeting rooms, lecture halls and studios. LOW: the maker only, and
+    // several also make other video equipment
+    OuiGroup("Avonic", DeviceType.PTZ_CAMERA, 35, PTZ_MAKER, listOf("98:14:D2")),
+    OuiGroup("Vaddio", DeviceType.PTZ_CAMERA, 35, PTZ_MAKER, listOf("E0:F3:79")),
+    OuiGroup("Lumens", DeviceType.PTZ_CAMERA, 35, PTZ_MAKER, listOf("DC:E2:AC")),
+    OuiGroup("ValueHD", DeviceType.PTZ_CAMERA, 35, PTZ_MAKER, listOf("D4:E0:8E")),
+    OuiGroup("Minrray", DeviceType.PTZ_CAMERA, 35, PTZ_MAKER, listOf("E4:77:D4")),
+
+    // ==================== Face recognition and traffic (maker only: LOW) ====================
+    // "Suprema Inc.", "IDEMIA PUBLIC SECURITY FRANCE", "Anviz Biometric Tech. Co., Ltd.", "CLOUDWALK TECHNOLOGY
+    // CO.,LTD", "Cognitec Systems GmbH". The first three also make fingerprint and card readers. Not Akuvox and
+    // 2N: mostly intercoms without face recognition
+    OuiGroup("Suprema", DeviceType.FACIAL_RECOGNITION, 35, BIOMETRIC_MAKER, listOf("00:17:FC")),
+    OuiGroup("IDEMIA", DeviceType.FACIAL_RECOGNITION, 35, BIOMETRIC_MAKER, listOf("00:24:AE")),
+    OuiGroup("Anviz", DeviceType.FACIAL_RECOGNITION, 35, BIOMETRIC_MAKER, listOf("00:22:CA")),
+    OuiGroup("CloudWalk", DeviceType.FACIAL_RECOGNITION, 35, BIOMETRIC_MAKER, listOf("00:63:DE")),
+    OuiGroup("Cognitec", DeviceType.FACIAL_RECOGNITION, 35, BIOMETRIC_MAKER, listOf("3C:35:56")),
+    // "TrafficCast International", "BLIP Systems": travel-time readers that recognise passing phones by their
+    // Bluetooth or Wi-Fi address. "Miovision Technologies Incorporated", "Wavetronix", "NoTraffic", "Image Sensing
+    // Systems, Inc.", "Iteris, Inc.", "Econolite Control Products, Inc.", "Carmanah Signs": radar and video
+    // sensors, signal controllers and signs. Not "Sensys Traffic AB" (another company than Sensys Networks)
+    OuiGroup("TrafficCast (BlueTOAD)", DeviceType.TRAFFIC_SENSOR, 35, COUNTS_PHONES, listOf("50:0E:6D")),
+    OuiGroup("BLIP Systems (BlipTrack)", DeviceType.TRAFFIC_SENSOR, 35, COUNTS_PHONES, listOf("00:0E:A5")),
+    OuiGroup("Miovision", DeviceType.TRAFFIC_SENSOR, 35, ROAD_MAKER, listOf("84:F6:FA")),
+    OuiGroup("Wavetronix", DeviceType.TRAFFIC_SENSOR, 35, ROAD_MAKER, listOf("1C:C1:1A")),
+    OuiGroup("NoTraffic", DeviceType.TRAFFIC_SENSOR, 35, ROAD_MAKER, listOf("44:6D:05")),
+    OuiGroup("Image Sensing Systems (Autoscope)", DeviceType.TRAFFIC_SENSOR, 35, ROAD_MAKER, listOf("00:17:20")),
+    OuiGroup("Iteris", DeviceType.TRAFFIC_SENSOR, 35, ROAD_MAKER, listOf("00:14:7B")),
+    OuiGroup("Econolite", DeviceType.TRAFFIC_SENSOR, 35, ROAD_MAKER, listOf("00:04:81")),
+    OuiGroup("Carmanah Signs", DeviceType.TRAFFIC_SENSOR, 35, ROAD_MAKER, listOf("50:C0:06")),
 
     // ==================== ALPR vendors other than Flock ====================
     // "Tattile SRL" - Italian ANPR/ALPR and traffic camera maker

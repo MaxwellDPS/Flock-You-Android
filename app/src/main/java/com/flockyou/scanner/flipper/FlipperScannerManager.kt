@@ -55,6 +55,7 @@ class FlipperScannerManager @Inject constructor(
     private val detectionAdapter = FlipperDetectionAdapter()
     // Fed from the single message collector only
     private val floorJammingDetector = SubGhzFloorJammingDetector()
+    private val steadyCarrierDetector = SubGhzSteadyCarrierDetector()
     // Both read and written only by the coroutine that collects the Flipper's messages
     private val heldCarrierEpisodes = HeldCarrierEpisodeTracker()
 
@@ -630,6 +631,11 @@ class FlipperScannerManager @Inject constructor(
                 if (floor != null && acceptsResults(FlipperScanType.SUB_GHZ)) {
                     floorJammingDetector.onReading(floor, timestamp)?.let { verdict ->
                         val detection = SubGhzFloorJamming.toDetection(verdict, timestamp)
+                        storeQueue.enqueue { saveDetection(detection) }
+                    }
+                    // One frequency only, for minutes: a possible listening device (SubGhzSteadyCarrier.kt)
+                    steadyCarrierDetector.onReading(floor, timestamp)?.let { carrier ->
+                        val detection = SubGhzSteadyCarrier.toDetection(carrier, timestamp)
                         storeQueue.enqueue { saveDetection(detection) }
                     }
                 }

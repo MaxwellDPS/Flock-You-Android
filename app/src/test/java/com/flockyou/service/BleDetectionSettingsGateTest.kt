@@ -44,7 +44,11 @@ class BleDetectionSettingsGateTest {
         BlePattern.GRAYKEY to setOf(DeviceType.GRAYKEY_DEVICE),
         BlePattern.SMART_GLASSES to setOf(DeviceType.SMART_GLASSES),
         BlePattern.DRONE_NAME to setOf(DeviceType.DRONE),
-        BlePattern.GENERIC_SURVEILLANCE to setOf(DeviceType.UNKNOWN_SURVEILLANCE),
+        BlePattern.THERMAL_NIGHT_VISION to setOf(DeviceType.THERMAL_CAMERA, DeviceType.NIGHT_VISION),
+        BlePattern.GENERIC_SURVEILLANCE to setOf(
+            DeviceType.UNKNOWN_SURVEILLANCE, DeviceType.FACIAL_RECOGNITION, DeviceType.PTZ_CAMERA
+        ),
+        BlePattern.TRAFFIC_SENSOR to setOf(DeviceType.TRAFFIC_SENSOR),
         BlePattern.CONSUMER_TRACKERS to BleDetectionHandler.CONSUMER_TRACKER_TYPES,
         BlePattern.BLE_SPAM to setOf(DeviceType.FLIPPER_ZERO_SPAM),
         BlePattern.HACKING_TOOLS to BleDetectionHandler.HACKING_TOOL_TYPES,
