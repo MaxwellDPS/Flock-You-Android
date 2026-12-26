@@ -121,8 +121,5 @@ class GnssAgcTracker {
         return Evidence(maxDrop, band, fresh, responsive)
     }
 
-    /** True when any band has ever delivered a sample this session. */
-    val hasAnySample: Boolean get() = bands.isNotEmpty()
-
     fun reset() = bands.clear()
 }

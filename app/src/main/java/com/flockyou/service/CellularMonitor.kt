@@ -7,7 +7,6 @@ import android.annotation.SuppressLint
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
-import android.os.Build
 import android.os.SystemClock
 import android.telephony.*
 import android.util.Log
@@ -189,8 +188,6 @@ class CellularMonitor(
             "T-Mobile", "Metro", "Sprint", "T-Mobile USA" // These carriers hand off more frequently
         )
 
-        // 5G-specific thresholds - 5G has more frequent handoffs due to smaller cells and beam management
-        private const val NR_5G_STATIONARY_HANDOFF_GRACE_PERIOD_MS = 120_000L // 2 minutes grace period for new 5G cells
         internal const val NR_5G_MINIMUM_IMSI_SCORE_TO_REPORT = 40 // Higher threshold for 5G (was implicit 0)
     }
     
@@ -512,11 +509,6 @@ class CellularMonitor(
         signalDbm = signalStrength, networkType = networkType
     )
 
-    data class LocationSnapshot(
-        val timestamp: Long,
-        val latitude: Double,
-        val longitude: Double
-    )
     
     data class TrustedCellInfo(
         val cellId: String, // the trust key (CellTrust.key), not the bare cell ID

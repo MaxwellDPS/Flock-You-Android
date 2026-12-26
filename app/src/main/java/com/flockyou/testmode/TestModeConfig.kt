@@ -44,19 +44,6 @@ data class TestModeConfig(
     }
 
     /**
-     * Check if test mode is actively running a scenario
-     */
-    fun isActivelyRunning(): Boolean = enabled && activeScenarioId != null
-
-    /**
-     * Create a copy with the scenario activated
-     */
-    fun withScenario(scenarioId: String): TestModeConfig = copy(
-        enabled = true,
-        activeScenarioId = scenarioId
-    )
-
-    /**
      * Create a copy with test mode stopped
      */
     fun stopped(): TestModeConfig = copy(

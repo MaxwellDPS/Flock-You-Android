@@ -6,14 +6,11 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.os.Build
-import android.os.PowerManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.flockyou.MainActivity
 import com.flockyou.R
-import com.flockyou.privilege.PrivilegeMode
-import com.flockyou.privilege.PrivilegeModeDetector
 import com.flockyou.util.NotificationChannelIds
 import com.flockyou.util.NotificationIds
 
@@ -39,27 +36,6 @@ internal object BackgroundRestartSupport {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true
         return try {
             (context.getSystemService(Context.ALARM_SERVICE) as AlarmManager).canScheduleExactAlarms()
-        } catch (e: Exception) {
-            false
-        }
-    }
-
-    /**
-     * Whether the app may start a foreground service from the background whatever triggered
-     * it: always before Android 12, otherwise when exempt from battery optimisation or running
-     * as the platform-signed OEM build.
-     */
-    fun hasStandingFgsStartExemption(context: Context): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true
-        val ignoringBatteryOptimisations = try {
-            (context.getSystemService(Context.POWER_SERVICE) as PowerManager)
-                .isIgnoringBatteryOptimizations(context.packageName)
-        } catch (e: Exception) {
-            false
-        }
-        if (ignoringBatteryOptimisations) return true
-        return try {
-            PrivilegeModeDetector.detect(context) is PrivilegeMode.OEM
         } catch (e: Exception) {
             false
         }

@@ -11,7 +11,6 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -33,74 +32,20 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.coroutines.coroutineContext
 import kotlin.math.*
-import com.flockyou.detection.DetectionRegistry
 import com.flockyou.privilege.PrivilegeMode
 import com.flockyou.privilege.PrivilegeModeDetector
-
-/**
- * Result type for progressive analysis pipeline.
- * Allows UI to show immediate rule-based results while LLM analysis runs in background.
- *
- * Usage:
- * ```
- * detectionAnalyzer.analyzeProgressively(detection).collect { result ->
- *     when (result) {
- *         is ProgressiveAnalysisResult.RuleBasedResult -> showQuickResult(result.analysis)
- *         is ProgressiveAnalysisResult.LlmResult -> showFinalResult(result.analysis)
- *         is ProgressiveAnalysisResult.Error -> showError(result.error, result.fallbackAnalysis)
- *     }
- * }
- * ```
- */
-sealed class ProgressiveAnalysisResult {
-    /**
-     * Quick rule-based analysis result (< 10ms).
-     * Provides instant feedback while LLM analysis runs in background.
-     *
-     * @property analysis The quick analysis result
-     * @property isComplete False - indicates more detailed analysis is coming
-     */
-    data class RuleBasedResult(
-        val analysis: AiAnalysisResult,
-        val isComplete: Boolean = false
-    ) : ProgressiveAnalysisResult()
-
-    /**
-     * Full LLM analysis result.
-     * This is the final, detailed analysis from the on-device LLM.
-     *
-     * @property analysis The comprehensive LLM analysis result
-     * @property isComplete True - this is the final result
-     */
-    data class LlmResult(
-        val analysis: AiAnalysisResult,
-        val isComplete: Boolean = true
-    ) : ProgressiveAnalysisResult()
-
-    /**
-     * Error during analysis with optional fallback.
-     *
-     * @property error Description of what went wrong
-     * @property fallbackAnalysis Rule-based analysis to show if LLM fails
-     */
-    data class Error(
-        val error: String,
-        val fallbackAnalysis: AiAnalysisResult?
-    ) : ProgressiveAnalysisResult()
-}
 
 /**
  * AI-powered detection analyzer using LOCAL ON-DEVICE LLM inference only.
  * No data is ever sent to cloud services - all analysis happens on the device.
  *
  * Features:
- * 1. Multiple selectable on-device LLM models (GGUF format via llama.cpp)
+ * 1. Multiple selectable on-device LLM models (MediaPipe and LiteRT-LM)
  * 2. Pixel NPU support for Gemini Nano
  * 3. Comprehensive rule-based analysis for all 50+ device types
  * 4. Contextual analysis (location patterns, time correlation, clustering)
  * 5. Structured output parsing for programmatic use
  * 6. Confidence adjusted by the user's verdicts (AnalysisFeedbackTracker)
- * 7. Progressive analysis pipeline for instant user feedback
  */
 @Singleton
 class DetectionAnalyzer @Inject constructor(
@@ -113,9 +58,7 @@ class DetectionAnalyzer @Inject constructor(
     internal val mediaPipeLlmClient: MediaPipeLlmClient,
     private val falsePositiveAnalyzer: FalsePositiveAnalyzer,
     internal val llmEngineManager: LlmEngineManager,
-    private val detectionRegistry: DetectionRegistry,
     private val feedbackTracker: AnalysisFeedbackTracker,
-    private val ruleBasedAnalyzer: RuleBasedAnalyzer,
     private val enrichedDataCache: EnrichedDataCache,
     internal val torAwareHttpClient: com.flockyou.network.TorAwareHttpClient
 ) {
@@ -239,11 +182,6 @@ class DetectionAnalyzer @Inject constructor(
      * Get device capabilities for UI
      */
     fun getDeviceCapabilities(): DeviceCapabilities = deviceInfo
-
-    /**
-     * Get current inference configuration for model calls
-     */
-    fun getInferenceConfig(): InferenceConfig = currentInferenceConfig
 
     /**
      * Initialize the selected AI model for inference.
@@ -712,184 +650,7 @@ class DetectionAnalyzer @Inject constructor(
 
     // ==================== PROGRESSIVE ANALYSIS ====================
 
-    /**
-     * Analyze a detection progressively, providing instant feedback while LLM analysis runs.
-     *
-     * This method implements a progressive analysis pipeline:
-     * 1. Check cache first - instant return if there's a valid cached result
-     * 2. Emit rule-based result immediately (< 10ms) for instant user feedback
-     * 3. Launch LLM analysis in background
-     * 4. Emit LLM result when complete (replaces rule-based result in UI)
-     *
-     * @param detection The detection to analyze
-     * @param enrichedData The detector's enriched data, if the caller fetched it (see [analyzeDetection])
-     * @return Flow of progressive analysis results
-     */
-    fun analyzeProgressively(
-        detection: Detection,
-        enrichedData: EnrichedDetectorData? = null
-    ): Flow<ProgressiveAnalysisResult> = flow {
-        val startTime = System.currentTimeMillis()
-        Log.i(TAG, "=== analyzeProgressively START for ${detection.id} (${detection.deviceType}) ===")
-
-        // Load settings once for the entire pipeline
-        val settings = aiSettingsRepository.settings.first()
-
-        // Step 1: Check cache first (instant return if hit)
-        // (skipped when AI analysis is disabled, so a stale LLM result is not shown)
-        if (enrichedData != null) enrichedDataCache.put(detection.id, enrichedData)
-        val cachedResult = if (settings.enabled && settings.analyzeDetections) {
-            tryGetCachedResult(detection, settings, enrichedDataCache.get(detection.id) != null)
-        } else null
-        if (cachedResult != null) {
-            Log.d(TAG, "Cache hit for progressive analysis - returning cached LLM result")
-            emit(ProgressiveAnalysisResult.LlmResult(
-                analysis = cachedResult.copy(
-                    processingTimeMs = System.currentTimeMillis() - startTime
-                ),
-                isComplete = true
-            ))
-            return@flow
-        }
-
-        // Step 2: Emit rule-based result immediately for instant user feedback
-        Log.d(TAG, "Emitting quick rule-based result...")
-        val ruleBasedStartTime = System.currentTimeMillis()
-        val quickResult = ruleBasedAnalyzer.analyzeQuick(detection)
-        val ruleBasedTime = System.currentTimeMillis() - ruleBasedStartTime
-        Log.d(TAG, "Rule-based analysis completed in ${ruleBasedTime}ms")
-
-        emit(ProgressiveAnalysisResult.RuleBasedResult(
-            analysis = quickResult.copy(
-                processingTimeMs = ruleBasedTime,
-                modelUsed = "rule-based-progressive"
-            ),
-            isComplete = false
-        ))
-
-        // Step 3: Check if AI analysis is enabled
-        if (!settings.enabled || !settings.analyzeDetections) {
-            Log.d(TAG, "AI analysis disabled - rule-based result is final")
-            // Re-emit as complete since no LLM analysis will follow
-            emit(ProgressiveAnalysisResult.RuleBasedResult(
-                analysis = quickResult.copy(
-                    processingTimeMs = System.currentTimeMillis() - startTime,
-                    modelUsed = "rule-based"
-                ),
-                isComplete = true
-            ))
-            return@flow
-        }
-
-        // Step 4: Check if we should use rule-based only model
-        val modelFromSettings = AiModel.fromId(settings.selectedModel)
-        if (modelFromSettings == AiModel.RULE_BASED) {
-            Log.d(TAG, "Rule-based model selected - rule-based result is final")
-            emit(ProgressiveAnalysisResult.RuleBasedResult(
-                analysis = quickResult.copy(
-                    processingTimeMs = System.currentTimeMillis() - startTime,
-                    modelUsed = "rule-based"
-                ),
-                isComplete = true
-            ))
-            return@flow
-        }
-
-        // Step 5: Launch LLM analysis
-        Log.d(TAG, "Starting LLM analysis in background...")
-        try {
-            val llmResult = withContext(Dispatchers.IO) {
-                analyzeDetection(detection, enrichedData)
-            }
-
-            if (llmResult.success) {
-                Log.i(TAG, "LLM analysis completed successfully in ${llmResult.processingTimeMs}ms")
-                emit(ProgressiveAnalysisResult.LlmResult(
-                    analysis = llmResult.copy(
-                        processingTimeMs = System.currentTimeMillis() - startTime
-                    ),
-                    isComplete = true
-                ))
-            } else {
-                // LLM failed - emit error with rule-based fallback
-                Log.w(TAG, "LLM analysis failed: ${llmResult.error}")
-                emit(ProgressiveAnalysisResult.Error(
-                    error = llmResult.error ?: "LLM analysis failed",
-                    fallbackAnalysis = quickResult.copy(
-                        processingTimeMs = System.currentTimeMillis() - startTime,
-                        modelUsed = "rule-based-fallback"
-                    )
-                ))
-            }
-        } catch (e: CancellationException) {
-            Log.d(TAG, "Progressive analysis cancelled")
-            emit(ProgressiveAnalysisResult.Error(
-                error = "Analysis cancelled",
-                fallbackAnalysis = quickResult
-            ))
-            throw e // Re-throw cancellation
-        } catch (e: Exception) {
-            Log.e(TAG, "Error during LLM analysis", e)
-            emit(ProgressiveAnalysisResult.Error(
-                error = e.message ?: "Unknown error during analysis",
-                fallbackAnalysis = quickResult.copy(
-                    processingTimeMs = System.currentTimeMillis() - startTime,
-                    modelUsed = "rule-based-error-fallback"
-                )
-            ))
-        }
-    }
-
-    /**
-     * Try to get a cached result for the detection.
-     * Returns null if no valid cache entry exists.
-     */
-    private suspend fun tryGetCachedResult(
-        detection: Detection,
-        settings: AiSettings,
-        hasEnriched: Boolean
-    ): AiAnalysisResult? {
-        // Try fast-path cache first
-        val fastPathResult = tryFastPathCache(detection, fastPathCache, cacheStats, currentModel.id, hasEnriched)
-        if (fastPathResult != null) {
-            // Hit statistics are already recorded inside tryFastPathCache
-            return fastPathResult
-        }
-
-        // Try exact cache
-        val cacheKey = analysisCacheKey(detection, settings, hasEnriched)
-        val cached = cacheMutex.withLock {
-            val entry = analysisCache[cacheKey]
-            if (entry != null && System.currentTimeMillis() - entry.timestamp < entry.expiryMs) {
-                entry.result
-            } else null
-        }
-
-        if (cached != null) {
-            cacheStats.hits++
-            return cached
-        }
-
-        // Try semantic similarity cache for similar detections
-        val similarCached = findSimilarCachedResult(detection, analysisCache, cacheStats, semanticCacheEnabled)
-        if (similarCached != null) {
-            // Statistics already tracked in findSimilarCachedResult
-            return similarCached
-        }
-
-        cacheStats.misses++
-        return null
-    }
-
     // ==================== FALSE POSITIVE ====================
-
-    /**
-     * Check a single detection for false positive likelihood.
-     * Returns the FP result with banner message if applicable.
-     */
-    suspend fun checkForFalsePositive(detection: Detection): FalsePositiveResult {
-        return falsePositiveAnalyzer.analyzeForFalsePositive(detection)
-    }
 
     /**
      * Filter a list of detections, removing likely false positives.
@@ -907,21 +668,6 @@ class DetectionAnalyzer @Inject constructor(
             threshold = confidenceThreshold
         )
     }
-
-    /**
-     * Batch analyze detections for false positives.
-     * Returns a map of detection ID to FP result.
-     */
-    suspend fun batchCheckFalsePositives(
-        detections: List<Detection>
-    ): Map<String, FalsePositiveResult> {
-        return falsePositiveAnalyzer.analyzeMultiple(detections)
-    }
-
-    /**
-     * Get the false positive analyzer for direct access if needed.
-     */
-    fun getFalsePositiveAnalyzer(): FalsePositiveAnalyzer = falsePositiveAnalyzer
 
     // ==================== ANALYSIS GENERATION ====================
 
@@ -992,10 +738,10 @@ class DetectionAnalyzer @Inject constructor(
                                 append(contextLines.joinToString("\n"))
                             }
                         },
-                        structuredData = buildStructuredData(detection, contextualInsights, detectionRegistry)
+                        structuredData = buildStructuredData(detection, contextualInsights)
                     )
                 } else {
-                    llmResult.copy(structuredData = buildStructuredData(detection, null, detectionRegistry))
+                    llmResult.copy(structuredData = buildStructuredData(detection, null))
                 }
             }
 
@@ -1006,23 +752,12 @@ class DetectionAnalyzer @Inject constructor(
         }
 
         // Use comprehensive rule-based analysis as fallback
-        return generateRuleBasedAnalysis(detection, contextualInsights, detectionRegistry, enrichedData)
+        return generateRuleBasedAnalysis(detection, contextualInsights, enrichedData)
     }
 
     // ==================== CROSS-DETECTION PATTERN RECOGNITION ====================
 
-    /**
-     * Analyze patterns across multiple detections to identify coordinated surveillance,
-     * following patterns, timing correlations, and geographic clustering.
-     *
-     * @param timeWindowMs Time window to consider (default: 1 hour)
-     * @return List of identified patterns with confidence scores
-     */
-    suspend fun analyzePatterns(
-        timeWindowMs: Long = 3600000L // 1 hour default
-    ): List<PatternInsight> {
-        return analyzeDetectionPatterns(timeWindowMs, detectionRepository, mediaPipeLlmClient)
-    }
+    // ==================== USER-FRIENDLY EXPLANATION ====================
 
     // ==================== USER-FRIENDLY EXPLANATION ====================
 
@@ -1034,7 +769,7 @@ class DetectionAnalyzer @Inject constructor(
         detection: Detection,
         level: PromptTemplates.ExplanationLevel = PromptTemplates.ExplanationLevel.STANDARD
     ): UserFriendlyExplanation {
-        return generateUserFriendlyExplanationInternal(detection, level, mediaPipeLlmClient, detectionRegistry)
+        return generateUserFriendlyExplanationInternal(detection, level, mediaPipeLlmClient)
     }
 
     // ==================== MODEL DOWNLOAD & MANAGEMENT ====================
@@ -1103,127 +838,12 @@ class DetectionAnalyzer @Inject constructor(
 
     // ==================== CACHE API ====================
 
-    fun clearCache() {
-        analysisCache.clear()
-        fastPathCache.clear()
-        cacheStats.reset()
-        Log.d(TAG, "All caches cleared")
-    }
-
     suspend fun isAvailable(): Boolean {
         val settings = aiSettingsRepository.settings.first()
         return settings.enabled
     }
 
-    /**
-     * Get current cache statistics for monitoring.
-     */
-    fun getCacheStats(): CacheStats = cacheStats.copy()
-
-    /**
-     * Reset cache statistics.
-     */
-    fun resetCacheStats() {
-        cacheStats.reset()
-    }
-
     // ==================== MODEL WARM-UP ====================
-
-    /**
-     * Warm up the LLM model with a simple query to reduce first-inference latency.
-     * Call this after model initialization for better user experience.
-     */
-    suspend fun warmUpModel(): Boolean = withContext(Dispatchers.IO) {
-        Log.d(TAG, "Starting model warm-up...")
-
-        if (currentModel == AiModel.GEMINI_NANO && geminiNanoClient.isReady()) {
-            // Gemini Nano doesn't need warm-up (always ready via AICore)
-            Log.d(TAG, "Gemini Nano ready (no warm-up needed)")
-            return@withContext true
-        }
-
-        if (!mediaPipeLlmClient.isReady()) {
-            Log.w(TAG, "MediaPipe LLM not ready for warm-up")
-            return@withContext false
-        }
-
-        try {
-            val warmupPrompt = """<start_of_turn>user
-What is an IMSI catcher? Reply in one sentence.
-<end_of_turn>
-<start_of_turn>model
-"""
-            val startTime = System.currentTimeMillis()
-            val response = mediaPipeLlmClient.generateResponse(warmupPrompt)
-            val duration = System.currentTimeMillis() - startTime
-
-            if (response != null) {
-                Log.i(TAG, "Model warm-up completed in ${duration}ms")
-                return@withContext true
-            } else {
-                Log.w(TAG, "Model warm-up returned null response")
-                return@withContext false
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.e(TAG, "Model warm-up failed: ${e.message}")
-            return@withContext false
-        }
-    }
-
-    /**
-     * Warm up the analysis cache with pre-populated common patterns.
-     * Call this during app startup to improve cache hit rates for common device types.
-     * This method:
-     * 1. Pre-populates the fast-path cache with analysis for common benign devices
-     * 2. Optionally warms up the LLM model
-     */
-    suspend fun warmUpCache(): Unit = withContext(Dispatchers.IO) {
-        Log.i(TAG, "Starting cache warm-up...")
-        val startTime = System.currentTimeMillis()
-
-        try {
-            // Pre-populate common patterns
-            prepopulateCommonPatterns(fastPathCache, currentModel.id)
-
-            // Also warm up the model if needed
-            warmUpModel()
-
-            val duration = System.currentTimeMillis() - startTime
-            Log.i(TAG, "Cache warm-up completed in ${duration}ms. Fast-path cache size: ${fastPathCache.size}")
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.e(TAG, "Cache warm-up failed: ${e.message}")
-        }
-    }
-
-    /**
-     * Check if the model is warmed up and ready for fast inference.
-     */
-    fun isModelWarmedUp(): Boolean {
-        return when {
-            currentModel == AiModel.GEMINI_NANO -> geminiNanoClient.isReady()
-            currentModel == AiModel.RULE_BASED -> true
-            else -> mediaPipeLlmClient.isReady()
-        }
-    }
-
-    /**
-     * Get estimated inference time based on model and device capabilities.
-     */
-    fun getEstimatedInferenceTimeMs(): Long {
-        return when (currentModel) {
-            AiModel.GEMINI_NANO -> 500L  // NPU accelerated
-            AiModel.RULE_BASED -> 10L    // No LLM, instant
-            else -> if (deviceInfo.hasNpu || deviceInfo.availableRamMb > 8000) {
-                2000L  // Good hardware
-            } else {
-                5000L  // Standard hardware
-            }
-        }
-    }
 
     // ==================== CLEANUP ====================
 

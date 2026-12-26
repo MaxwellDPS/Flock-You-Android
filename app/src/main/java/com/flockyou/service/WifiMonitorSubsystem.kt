@@ -63,9 +63,6 @@ internal object WifiMonitorGate {
         nowMs < heldForActionUntilMs && heldForActionUntilMs - nowMs <= ACTION_HOLD_MAX_MS
 }
 
-/** Text of the pattern line added to a detection that came from a station sighting. */
-internal const val MONITOR_STATION_PATTERN = "Seen as a WiFi client device (monitor mode)"
-
 private const val MONITOR_TAG = "WifiMonitorSubsystem"
 
 /** Start or stop capture to match the user's switch, the WiFi switch and the scan state. */

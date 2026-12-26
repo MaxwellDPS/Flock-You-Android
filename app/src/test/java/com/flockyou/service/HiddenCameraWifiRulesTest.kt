@@ -125,13 +125,9 @@ class HiddenCameraWifiRulesTest {
     fun `the Verifone prefix is not a DJI drone signature`() {
         assertTrue(registry().getValue("60C798").contains("Verifone"))
         val source = listOf("src/main/java", "app/src/main/java").map(::File).first { it.exists() }
-        for (path in listOf(
-            "com/flockyou/data/model/DetectionPatternsRfProfiles.kt",
-            "com/flockyou/service/RfSignalAnalyzer.kt"
-        )) {
-            val uses = File(source, path).readLines().filter { it.contains("60:C7:98") && !it.trim().startsWith("//") }
-            assertTrue("$path still uses 60:C7:98: $uses", uses.isEmpty())
-        }
+        val path = "com/flockyou/service/RfSignalAnalyzer.kt"
+        val uses = File(source, path).readLines().filter { it.contains("60:C7:98") && !it.trim().startsWith("//") }
+        assertTrue("$path still uses 60:C7:98: $uses", uses.isEmpty())
     }
 
     @Test

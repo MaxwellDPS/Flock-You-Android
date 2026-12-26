@@ -156,13 +156,6 @@ class EnrichedDataCache @Inject constructor(
     }
 
     /**
-     * Store BLE analysis data for a detection.
-     */
-    fun putBle(detectionId: String, analysis: BleAnalysisData) {
-        put(detectionId, EnrichedDetectorData.Ble(analysis))
-    }
-
-    /**
      * Store satellite/NTN enriched data for a detection.
      */
     fun putSatellite(
@@ -234,48 +227,6 @@ class EnrichedDataCache @Inject constructor(
         if (expiredCount > 0) {
             Log.d(TAG, "Cleaned up $expiredCount expired entries, current size: ${cache.size}")
         }
-    }
-
-    /**
-     * Get statistics about the cache.
-     */
-    fun getStats(): CacheStats {
-        val now = System.currentTimeMillis()
-        var expiredCount = 0
-        var cellularCount = 0
-        var gnssCount = 0
-        var ultrasonicCount = 0
-        var wifiCount = 0
-        var satelliteCount = 0
-        var bleCount = 0
-        var rfCount = 0
-
-        cache.values.forEach { entry ->
-            if (entry.isExpired()) expiredCount++
-            when (entry.data) {
-                is EnrichedDetectorData.Cellular -> cellularCount++
-                is EnrichedDetectorData.Gnss -> gnssCount++
-                is EnrichedDetectorData.Ultrasonic -> ultrasonicCount++
-                is EnrichedDetectorData.WifiFollowing -> wifiCount++
-                is EnrichedDetectorData.WifiSsidMatch -> wifiCount++
-                is EnrichedDetectorData.Satellite -> satelliteCount++
-                is EnrichedDetectorData.Ble -> bleCount++
-                is EnrichedDetectorData.RfEnvironment -> rfCount++
-                else -> {}
-            }
-        }
-
-        return CacheStats(
-            totalEntries = cache.size,
-            expiredEntries = expiredCount,
-            cellularEntries = cellularCount,
-            gnssEntries = gnssCount,
-            ultrasonicEntries = ultrasonicCount,
-            wifiEntries = wifiCount,
-            satelliteEntries = satelliteCount,
-            bleEntries = bleCount,
-            rfEntries = rfCount
-        )
     }
 
     data class CacheStats(

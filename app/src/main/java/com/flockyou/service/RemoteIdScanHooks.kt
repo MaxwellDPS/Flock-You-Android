@@ -71,9 +71,7 @@ internal suspend fun ScanningService.processRemoteIdBle(result: ScanResult): Boo
 }
 
 /**
- * The byte-level half of Bluetooth Remote ID reception, shared by the platform scan above and
- * by sources that deliver raw advertisements (`processRemoteIdBleAdvertisement` in
- * WifiRawFrameDetections.kt).
+ * The byte-level half of Bluetooth Remote ID reception.
  *
  * @param serviceData service data of UUID 0xFFFA, the bytes after the UUID
  * @return true when it was a Remote ID broadcast and has been handled

@@ -4,7 +4,6 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.telephony.TelephonyManager
-import android.util.Log
 import com.flockyou.data.NukeSettingsRepository
 import com.flockyou.security.NukeManager
 import dagger.hilt.android.AndroidEntryPoint
@@ -35,11 +34,6 @@ import javax.inject.Inject
 class SimStateReceiver : BroadcastReceiver() {
 
     companion object {
-        private const val TAG = "SimStateReceiver"
-        private const val PREFS_NAME = "sim_state_prefs"
-        private const val KEY_SIM_WAS_PRESENT = "sim_was_present"
-        private const val KEY_LAST_SIM_STATE = "last_sim_state"
-
         const val ACTION_SIM_STATE_CHANGED = "android.intent.action.SIM_STATE_CHANGED"
 
         /** See [SimRemovalHandler.recordBaseline]. */
@@ -69,31 +63,4 @@ class SimStateReceiver : BroadcastReceiver() {
         }
     }
 
-    /**
-     * Initialize SIM state tracking - call this on app startup.
-     */
-    fun initializeSimState(context: Context) {
-        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-
-        try {
-            val telephonyManager = context.getSystemService(Context.TELEPHONY_SERVICE) as TelephonyManager
-            val currentState = telephonyManager.simState
-
-            // If SIM is ready now, record that it was present
-            if (currentState == TelephonyManager.SIM_STATE_READY) {
-                prefs.edit()
-                    .putBoolean(KEY_SIM_WAS_PRESENT, true)
-                    .putInt(KEY_LAST_SIM_STATE, currentState)
-                    .apply()
-                Log.d(TAG, "Initialized: SIM is present")
-            } else {
-                prefs.edit()
-                    .putInt(KEY_LAST_SIM_STATE, currentState)
-                    .apply()
-                Log.d(TAG, "Initialized: SIM state = $currentState")
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to initialize SIM state", e)
-        }
-    }
 }

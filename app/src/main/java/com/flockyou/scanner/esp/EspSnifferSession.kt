@@ -96,7 +96,6 @@ class EspSnifferSession(
         private set
     @Volatile var lastStats: EspStats? = null
         private set
-    val rejectedPackets: Long get() = decoder.rejected
     /** START sent again because the board had stopped capturing on its own. */
     var restarts: Int = 0
         private set

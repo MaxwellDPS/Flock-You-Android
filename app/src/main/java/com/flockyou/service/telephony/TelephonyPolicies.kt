@@ -87,7 +87,6 @@ object TwoGLockoutPolicy {
 
     const val MIN_MINUTES = 5
     const val MAX_MINUTES = 24 * 60
-    const val DEFAULT_MINUTES = 30
 }
 
 /**

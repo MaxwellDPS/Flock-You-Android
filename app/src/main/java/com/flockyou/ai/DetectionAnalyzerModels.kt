@@ -535,13 +535,6 @@ suspend fun DetectionAnalyzer.importModel(
 }
 
 /**
- * Get the path to the models directory for manual placement.
- */
-fun DetectionAnalyzer.getModelsDirectory(): File {
-    return context.getDir("ai_models", Context.MODE_PRIVATE)
-}
-
-/**
  * Cancel an ongoing model download.
  */
 fun DetectionAnalyzer.cancelDownload() {
@@ -683,13 +676,6 @@ suspend fun DetectionAnalyzer.onAiDisabled() {
  */
 suspend fun DetectionAnalyzer.getGeminiNanoDiagnostics(): GeminiNanoDiagnostics {
     return geminiNanoClient.getDiagnostics()
-}
-
-/**
- * Get the current Gemini Nano status.
- */
-fun DetectionAnalyzer.getGeminiNanoStatus(): GeminiNanoStatus {
-    return geminiNanoClient.getStatus()
 }
 
 /**

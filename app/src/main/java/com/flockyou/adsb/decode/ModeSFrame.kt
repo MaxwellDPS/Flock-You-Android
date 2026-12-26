@@ -64,9 +64,6 @@ class ModeSFrame private constructor(private val data: ByteArray) {
         const val SHORT_BITS = 56
         const val LONG_BITS = 112
 
-        /** Frame length in bits for a downlink format: DF 16 and above are long. */
-        fun lengthForFormat(downlinkFormat: Int): Int = if (downlinkFormat >= 16) LONG_BITS else SHORT_BITS
-
         /** Builds a frame from 7 or 14 bytes. */
         fun of(bytes: ByteArray): ModeSFrame {
             require(bytes.size == SHORT_BITS / 8 || bytes.size == LONG_BITS / 8) { "${bytes.size} bytes" }

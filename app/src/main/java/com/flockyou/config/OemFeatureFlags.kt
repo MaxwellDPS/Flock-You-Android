@@ -221,28 +221,4 @@ object OemFeatureFlags {
         if (!DIRECT_BOOT_SCAN_ENABLED) add("Direct Boot Capture")
     }
 
-    /**
-     * Returns true if all features are enabled.
-     */
-    fun allFeaturesEnabled(): Boolean = getDisabledFeatures().isEmpty()
-
-    /**
-     * Returns a debug string showing all feature states.
-     */
-    fun toDebugString(): String = buildString {
-        appendLine("OEM Feature Flags:")
-        appendLine("  Flipper Zero: $FLIPPER_ZERO_ENABLED")
-        appendLine("  Ultrasonic Detection: $ULTRASONIC_DETECTION_ENABLED")
-        appendLine("  Android Auto: $ANDROID_AUTO_ENABLED")
-        appendLine("  Nuke: $NUKE_ENABLED")
-        appendLine("  AI: $AI_ENABLED")
-        appendLine("  Tor: $TOR_ENABLED")
-        appendLine("  Map: $MAP_ENABLED")
-        appendLine("  Shannon Diagnostics: $SHANNON_DIAG_ENABLED")
-        appendLine("  WiFi Monitor Mode: $WIFI_MONITOR_ENABLED")
-        appendLine("  ESP32 USB Sniffer: $ESP32_SNIFFER_ENABLED")
-        appendLine("  Aircraft Receiver: $ADSB_ENABLED")
-        appendLine("  Self Update: $SELF_UPDATE_ENABLED")
-        appendLine("  Direct Boot Capture: $DIRECT_BOOT_SCAN_ENABLED")
-    }
 }

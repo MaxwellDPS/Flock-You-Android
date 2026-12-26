@@ -3,7 +3,6 @@ package com.flockyou.ui.components
 import android.provider.Settings
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -81,35 +80,3 @@ fun rememberPulse(
     return anim.asState()
 }
 
-/**
- * A sweep angle in degrees that loops linearly 0 -> 360 every [periodMillis] while [active] and
- * the user has not turned animations off. When inactive (or reduced motion) it snaps to 0f and
- * the animation coroutine ends.
- *
- * Rule: read `.value` ONLY inside `Modifier.graphicsLayer { }`, `drawBehind { }` or a Canvas
- * draw lambda, never in composition or in size/padding modifiers.
- */
-@Composable
-fun rememberSweepDegrees(
-    active: Boolean,
-    periodMillis: Int = FlockTheme.motion.sweep
-): State<Float> {
-    val reduced = rememberReducedMotion()
-    val anim = remember { Animatable(0f) }
-    LaunchedEffect(active, reduced, periodMillis) {
-        if (!active || reduced) {
-            anim.snapTo(0f)
-            return@LaunchedEffect
-        }
-        val period = periodMillis.coerceAtLeast(1)
-        while (true) {
-            // Continue from wherever the sweep is (e.g. after a re-key) at constant speed.
-            val start = anim.value % 360f
-            anim.snapTo(start)
-            val remaining = (period * (1f - start / 360f)).toInt().coerceAtLeast(1)
-            anim.animateTo(360f, tween(durationMillis = remaining, easing = LinearEasing))
-            anim.snapTo(0f)
-        }
-    }
-    return anim.asState()
-}

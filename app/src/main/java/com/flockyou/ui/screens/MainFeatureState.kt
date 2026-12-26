@@ -1,7 +1,6 @@
 package com.flockyou.ui.screens
 
 import androidx.compose.runtime.Immutable
-import com.flockyou.ai.correlation.CorrelatedThreat
 import com.flockyou.baseline.BaselineAssessment
 import com.flockyou.data.AiAnalysisResult
 import com.flockyou.data.model.Detection
@@ -65,7 +64,7 @@ data class ScanStatusUiState(
 data class HomeModuleCounts(
     val cellularAnomalyCount: Int = 0,
     val rogueWifiAnomalyCount: Int = 0,
-    /** Mode-aware, as [MainViewModel.getFilteredRfAnomalies]: advanced-only anomalies count only in advanced mode. */
+    /** Mode-aware: advanced-only anomalies count only in advanced mode. */
     val rfAnomalyCount: Int = 0,
     val ultrasonicBeaconCount: Int = 0,
     val satelliteAnomalyCount: Int = 0
@@ -164,7 +163,6 @@ data class CellularUiState(
     val isScanning: Boolean = false,
     val cellStatus: CellularMonitor.CellStatus? = null,
     val cellularStatus: SubsystemStatus = SubsystemStatus.Idle,
-    /** = getFilteredCellularAnomalies */
     val anomalies: List<CellularMonitor.CellularAnomaly> = emptyList(),
     val seenCellTowers: List<CellularMonitor.SeenCellTower> = emptyList(),
     val cellularEvents: List<CellularMonitor.CellularEvent> = emptyList(),
@@ -190,7 +188,6 @@ data class SatelliteUiState(
     val isScanning: Boolean = false,
     val satelliteState: SatelliteMonitor.SatelliteConnectionState? = null,
     val satelliteStatus: SubsystemStatus = SubsystemStatus.Idle,
-    /** = getFilteredSatelliteAnomalies */
     val anomalies: List<SatelliteMonitor.SatelliteAnomaly> = emptyList(),
     val history: List<SatelliteMonitor.SatelliteConnectionEvent> = emptyList(),
     /** 24 buckets of connection events, severity = worst anomaly in the hour. */
@@ -210,7 +207,6 @@ data class GnssUiState(
     val gnssStatus: GnssSatelliteMonitor.GnssEnvironmentStatus? = null,
     /** Stable order: constellation, then svid. Never re-sorted by signal. */
     val satellites: List<GnssSatelliteMonitor.SatelliteInfo> = emptyList(),
-    /** = getFilteredGnssAnomalies */
     val anomalies: List<GnssSatelliteMonitor.GnssAnomaly> = emptyList(),
     val events: List<GnssSatelliteMonitor.GnssEvent> = emptyList(),
     val measurements: GnssSatelliteMonitor.GnssMeasurementData? = null,
@@ -233,7 +229,6 @@ data class WifiSecurityUiState(
     val isScanning: Boolean = false,
     val wifiStatus: SubsystemStatus = SubsystemStatus.Idle,
     val rogueWifiStatus: RogueWifiMonitor.WifiEnvironmentStatus? = null,
-    /** = getFilteredRogueWifiAnomalies */
     val anomalies: List<RogueWifiMonitor.WifiAnomaly> = emptyList(),
     val suspiciousNetworks: List<RogueWifiMonitor.SuspiciousNetwork> = emptyList(),
     /** Read by WifiThrottleStatusSection. */
@@ -256,7 +251,6 @@ data class WifiSecurityUiState(
 data class RfUiState(
     val isScanning: Boolean = false,
     val rfStatus: RfSignalAnalyzer.RfEnvironmentStatus? = null,
-    /** = getFilteredRfAnomaliesWithFp (mode-aware). */
     val anomalies: List<RfSignalAnalyzer.RfAnomaly> = emptyList(),
     val detectedDrones: List<RfSignalAnalyzer.DroneInfo> = emptyList(),
     /** RfDetectionScreen reads the mode it filtered with. */
@@ -279,7 +273,6 @@ data class RfUiState(
 data class UltrasonicUiState(
     val isScanning: Boolean = false,
     val status: UltrasonicDetector.UltrasonicStatus? = null,
-    /** = getFilteredUltrasonicAnomalies */
     val anomalies: List<UltrasonicDetector.UltrasonicAnomaly> = emptyList(),
     val beacons: List<UltrasonicDetector.BeaconDetection> = emptyList(),
     /** Ultrasonic timeline, unfiltered. */

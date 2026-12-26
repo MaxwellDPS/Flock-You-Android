@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Search
@@ -43,8 +42,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -201,36 +198,6 @@ fun AlertCustomizationScreen(
                 .fillMaxSize()
                 .padding(paddingValues)
         )
-    }
-}
-
-/**
- * Full-screen dialog form of [AlertCustomizationScreen], for callers that have no navigation route yet.
- * Same content.
- */
-@Composable
-fun AlertCustomizationDialog(
-    onDismiss: () -> Unit,
-    viewModel: AlertCustomizationViewModel = hiltViewModel()
-) {
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                FlockTopBar(
-                    title = "Alerts by device type",
-                    actions = {
-                        IconButton(onClick = onDismiss) {
-                            Icon(Icons.Default.Close, contentDescription = "Close alerts by device type")
-                        }
-                    }
-                )
-                // The content draws its confirmations inside this dialog window, above the list.
-                AlertCustomizationContent(viewModel = viewModel, modifier = Modifier.fillMaxSize())
-            }
-        }
     }
 }
 

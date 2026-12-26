@@ -752,10 +752,6 @@ class AiSettingsRepository @Inject constructor(
         context.aiSettingsDataStore.edit { it[Keys.MAX_TOKENS] = tokens.coerceIn(MIN_MAX_TOKENS, MAX_MAX_TOKENS) }
     }
 
-    suspend fun setTemperature(tenths: Int) {
-        context.aiSettingsDataStore.edit { it[Keys.TEMPERATURE_TENTHS] = tenths.coerceIn(0, 10) }
-    }
-
     suspend fun setPromptCompressionMode(mode: String) {
         // Validate against known modes
         val validModes = PromptCompressionMode.entries.map { it.id }
@@ -766,51 +762,4 @@ class AiSettingsRepository @Inject constructor(
     suspend fun clearSettings() {
         context.aiSettingsDataStore.edit { it.clear() }
     }
-}
-
-/**
- * Progressive analysis result for streaming analysis pipeline.
- * Enables instant feedback with rule-based analysis while LLM runs in background.
- *
- * Flow:
- * 1. RuleBasedResult emitted immediately (< 10ms) - provides instant feedback
- * 2. LlmResult emitted when LLM completes (1-10s) - provides enhanced analysis
- * 3. Error emitted if something fails - includes fallback analysis when available
- */
-sealed class ProgressiveAnalysisResult {
-    /**
-     * Quick rule-based analysis result.
-     * Provides instant feedback based on pattern matching and device type profiles.
-     *
-     * @param analysis The rule-based analysis result
-     * @param isComplete True if this is the final result (no LLM analysis coming)
-     */
-    data class RuleBasedResult(
-        val analysis: AiAnalysisResult,
-        val isComplete: Boolean = false
-    ) : ProgressiveAnalysisResult()
-
-    /**
-     * Full LLM-enhanced analysis result.
-     * Provides comprehensive analysis with contextual understanding.
-     *
-     * @param analysis The LLM-enhanced analysis result
-     * @param isComplete Always true for LLM results
-     */
-    data class LlmResult(
-        val analysis: AiAnalysisResult,
-        val isComplete: Boolean = true
-    ) : ProgressiveAnalysisResult()
-
-    /**
-     * Error during analysis.
-     * May include a fallback analysis from rule-based system.
-     *
-     * @param error Error message describing what went wrong
-     * @param fallbackAnalysis Optional rule-based analysis as fallback
-     */
-    data class Error(
-        val error: String,
-        val fallbackAnalysis: AiAnalysisResult?
-    ) : ProgressiveAnalysisResult()
 }

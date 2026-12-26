@@ -35,7 +35,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import com.flockyou.data.model.ThreatLevel
 import com.flockyou.service.UltrasonicDetector
 import com.flockyou.ui.components.LocalAdvancedMode
@@ -399,17 +398,6 @@ private val ULTRASONIC_USES = listOf(
     Icons.Filled.Campaign to "Link online and offline activity",
     Icons.Filled.Fingerprint to "Audio fingerprinting"
 )
-
-/** A carrier's measured signal label, in its tone. */
-@Composable
-internal fun UltrasonicSourceText(source: String) {
-    Text(
-        text = source,
-        style = MaterialTheme.typography.bodySmall,
-        fontWeight = FontWeight.Medium,
-        color = ultrasonicSourceTone(source).color()
-    )
-}
 
 /** "1 beacon" / "3 beacons". */
 internal fun ultrasonicCountLabel(count: Int, noun: String): String =

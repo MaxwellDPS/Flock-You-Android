@@ -269,19 +269,6 @@ object EvidenceContainer {
         return filled
     }
 
-    private fun skipFully(input: InputStream, count: Long) {
-        var remaining = count
-        while (remaining > 0) {
-            val skipped = input.skip(remaining)
-            if (skipped <= 0) {
-                if (input.read() < 0) throw EOFException("The file ended early")
-                remaining--
-            } else {
-                remaining -= skipped
-            }
-        }
-    }
-
     /**
      * [container] holds at least the beginning of a container that is [totalLength] bytes
      * long (all of it when the container is in memory).

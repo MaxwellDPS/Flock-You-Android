@@ -100,12 +100,6 @@
     private *** bleScanCallback;
     private *** wifiScanReceiver;
 }
--keepclassmembers class com.flockyou.scanner.standard.StandardBluetoothScanner {
-    private *** scanCallbackImpl;
-}
--keepclassmembers class com.flockyou.scanner.system.SystemBluetoothScanner {
-    private *** scanCallbackImpl;
-}
 -keepclassmembers class com.flockyou.scanner.flipper.FlipperBluetoothClient {
     private *** scanCallback;
     private *** gattCallback;
@@ -188,14 +182,8 @@
 # SCANNER PACKAGE - All scanner implementations
 # ============================================================
 # Scanner interfaces and base classes
--keep class com.flockyou.scanner.ScannerInterfaces { *; }
--keep class com.flockyou.scanner.ScannerInterfaces$* { *; }
--keep class com.flockyou.scanner.ScannerFactory { *; }
--keep class com.flockyou.scanner.ScannerFactory$* { *; }
 -keep class com.flockyou.scanner.ScannerModeHelper { *; }
 
-# Standard API scanners
--keep class com.flockyou.scanner.standard.** { *; }
 
 # System-level scanners (privileged)
 -keep class com.flockyou.scanner.system.** { *; }
@@ -234,8 +222,6 @@
 }
 -keep enum com.flockyou.scanner.flipper.WifiSecurityType { *; }
 -keep enum com.flockyou.scanner.flipper.SubGhzModulation { *; }
--keep enum com.flockyou.scanner.flipper.BleDeviceType { *; }
--keep enum com.flockyou.scanner.flipper.IrProtocol { *; }
 -keep enum com.flockyou.scanner.flipper.NfcType { *; }
 -keep enum com.flockyou.scanner.flipper.FlipperConnectionState { *; }
 -keep enum com.flockyou.scanner.flipper.FlipperConnectionPreference { *; }
@@ -290,8 +276,6 @@
 # Detection Handler inner classes and callbacks
 -keep class com.flockyou.detection.handler.*$* { *; }
 -keep class com.flockyou.detection.framework.*$* { *; }
--keep class com.flockyou.detection.config.DetectionConfig { *; }
--keep class com.flockyou.detection.config.DetectionConfig$* { *; }
 
 # Detection enums
 -keepclassmembers enum com.flockyou.detection.** {
@@ -312,20 +296,14 @@
 # AI Correlation Analysis subpackage
 -keep class com.flockyou.ai.correlation.** { *; }
 -keepclassmembers class com.flockyou.ai.correlation.** { *; }
--keep class com.flockyou.ai.correlation.CorrelatedThreatAnalysis$* { *; }
 -keep class com.flockyou.ai.correlation.CrossDomainAnalyzer$* { *; }
 
 # AI sealed classes and their subclasses
--keep class com.flockyou.ai.ProgressiveAnalysisResult { *; }
--keep class com.flockyou.ai.ProgressiveAnalysisResult$* { *; }
--keep class com.flockyou.ai.AiAnalysisResult { *; }
--keep class com.flockyou.ai.AiAnalysisResult$* { *; }
 -keep class com.flockyou.ai.LlmEngineManager$* { *; }
+-keep class com.flockyou.ai.LlmOutputParser$* { *; }
 -keep class com.flockyou.ai.MediaPipeLlmClient$* { *; }
 -keep class com.flockyou.ai.GeminiNanoClient$* { *; }
 -keep class com.flockyou.ai.DetectionAnalyzer$* { *; }
--keep class com.flockyou.ai.RuleBasedAnalyzer$* { *; }
--keep class com.flockyou.ai.LlmOutputParser$* { *; }
 
 # AI enums
 -keepclassmembers enum com.flockyou.ai.** {
@@ -382,11 +360,6 @@
 # CONFIG CLASSES
 # ============================================================
 -keep class com.flockyou.config.** { *; }
-
-# ============================================================
-# DOMAIN/USE CASES
-# ============================================================
--keep class com.flockyou.domain.** { *; }
 
 # ============================================================
 # UTILITY CLASSES
@@ -772,11 +745,6 @@
 -keep class com.flockyou.ai.correlation.CorrelationMetadata$* { *; }
 -keep class com.flockyou.ai.correlation.** { *; }
 
-# Pattern import/export DTOs (private nested classes parsed by Gson)
--keep class com.flockyou.data.patterns.PatternUpdateService$PatternExportDto { *; }
--keep class com.flockyou.data.patterns.PatternUpdateService$PatternDto { *; }
--keep class com.flockyou.data.patterns.PatternUpdateService$* { *; }
-
 # Place profiles / baselines: stored as Gson JSON (PlaceBaselineCodec); Gson needs the field
 # names and the synthetic no-arg constructors that keep defaults for missing fields
 -keep class com.flockyou.baseline.Place { *; }
@@ -837,3 +805,8 @@
     public static int d(...);
     public static int i(...);
 }
+
+# Pattern import/export DTOs (private nested classes parsed by Gson)
+-keep class com.flockyou.data.patterns.PatternUpdateService$PatternExportDto { *; }
+-keep class com.flockyou.data.patterns.PatternUpdateService$PatternDto { *; }
+-keep class com.flockyou.data.patterns.PatternUpdateService$* { *; }

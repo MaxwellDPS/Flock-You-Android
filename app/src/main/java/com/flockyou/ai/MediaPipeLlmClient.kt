@@ -229,14 +229,6 @@ class MediaPipeLlmClient @Inject constructor(
     }
 
     /**
-     * Get the currently active backend
-     */
-    fun getActiveBackend(): String = currentBackend?.name ?: "NONE"
-
-    /** Name of the runtime the loaded model runs on ("MediaPipe" or "LiteRT-LM"), or null. */
-    fun getActiveRuntimeName(): String? = llmInference?.kind?.displayName
-
-    /**
      * Initialize the LLM with a specific model file.
      * The model file must be a MediaPipe .task / .bin file or a LiteRT-LM .litertlm file.
      */

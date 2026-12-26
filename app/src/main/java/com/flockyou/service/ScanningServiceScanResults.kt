@@ -445,13 +445,3 @@ internal fun ScanningService.formatRawBleData(
     return if (hexParts.isNotEmpty()) hexParts.joinToString("|") else null
 }
 
-/**
- * Format raw BLE data from pre-extracted manufacturer data map.
- */
-internal fun ScanningService.formatRawBleDataFromMap(manufacturerData: Map<Int, String>): String? {
-    if (manufacturerData.isEmpty()) return null
-
-    return manufacturerData.entries.joinToString("|") { (id, data) ->
-        "%04X".format(id) + data
-    }
-}

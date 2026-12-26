@@ -3,7 +3,6 @@ package com.flockyou.service
 import android.util.Log
 import com.flockyou.capture.CaptureTaps
 import com.flockyou.data.WifiPattern
-import com.flockyou.detection.remoteid.RemoteIdAdvertisement
 import com.flockyou.scanner.monitor.MonitorBatch
 import com.flockyou.scanner.monitor.RawFrameDetectors
 
@@ -78,26 +77,3 @@ internal suspend fun ScanningService.processRawFrameFindings(batch: MonitorBatch
     }
 }
 
-/**
- * Remote ID from the raw bytes of a Bluetooth advertisement (the AD structures as they were
- * on air), for a frame source that is not the Android BLE scanner. Same toggle, parser and
- * tracker as [processRemoteIdBle].
- *
- * @param address transmitter address of the advertisement
- * @param rssi signal in dBm, null when the source reports none
- * @param isLegacy true for Bluetooth 4 legacy advertising, false for Bluetooth 5 extended;
- *   null = decide by length (a legacy advertisement holds at most 31 bytes)
- * @return true when the advertisement was a Remote ID broadcast and has been handled
- */
-internal suspend fun ScanningService.processRemoteIdBleAdvertisement(
-    advertisement: ByteArray,
-    address: String,
-    rssi: Int?,
-    isLegacy: Boolean? = null
-): Boolean {
-    val serviceData = RemoteIdAdvertisement.serviceData(advertisement) ?: return false
-    return processRemoteIdBleServiceData(
-        serviceData, address, rssi,
-        isLegacy ?: (advertisement.size <= RemoteIdAdvertisement.LEGACY_ADVERTISEMENT_MAX_BYTES)
-    )
-}

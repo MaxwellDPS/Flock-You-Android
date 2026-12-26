@@ -1278,47 +1278,6 @@ class DetectionAnalyzerTest {
     }
 
     // ============================================================================
-    // 18. ProgressiveAnalysisResult Sealed Class
-    // ============================================================================
-
-    @Test
-    fun `ProgressiveAnalysisResult RuleBasedResult has isComplete false by default`() {
-        val result = ProgressiveAnalysisResult.RuleBasedResult(
-            analysis = AiAnalysisResult(success = true)
-        )
-        assertFalse("RuleBasedResult should not be complete by default", result.isComplete)
-    }
-
-    @Test
-    fun `ProgressiveAnalysisResult LlmResult has isComplete true by default`() {
-        val result = ProgressiveAnalysisResult.LlmResult(
-            analysis = AiAnalysisResult(success = true)
-        )
-        assertTrue("LlmResult should be complete by default", result.isComplete)
-    }
-
-    @Test
-    fun `ProgressiveAnalysisResult Error contains fallback analysis`() {
-        val fallback = AiAnalysisResult(success = true, analysis = "fallback")
-        val result = ProgressiveAnalysisResult.Error(
-            error = "LLM failed",
-            fallbackAnalysis = fallback
-        )
-        assertEquals("LLM failed", result.error)
-        assertNotNull("Should have fallback analysis", result.fallbackAnalysis)
-        assertEquals("fallback", result.fallbackAnalysis!!.analysis)
-    }
-
-    @Test
-    fun `ProgressiveAnalysisResult Error can have null fallback`() {
-        val result = ProgressiveAnalysisResult.Error(
-            error = "Total failure",
-            fallbackAnalysis = null
-        )
-        assertNull("Fallback can be null", result.fallbackAnalysis)
-    }
-
-    // ============================================================================
     // 19. Prepopulate Common Patterns - prepopulateCommonPatterns()
     // ============================================================================
 

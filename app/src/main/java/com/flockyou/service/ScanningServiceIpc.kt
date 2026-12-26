@@ -74,7 +74,6 @@ object ScanningServiceIpc {
     // Bundle keys for state data
     const val KEY_IS_SCANNING = "is_scanning"
     const val KEY_DETECTION_COUNT = "detection_count"
-    const val KEY_HIGH_THREAT_COUNT = "high_threat_count"
     const val KEY_SCAN_STATUS = "scan_status"
     const val KEY_BLE_STATUS = "ble_status"
     const val KEY_WIFI_STATUS = "wifi_status"
@@ -173,10 +172,6 @@ object ScanningServiceIpc {
     // Service -> client: Home flags (mic FGS refused, DB available, high-activity devices,
     // Shannon diag status). Payload keys are ServiceFlagsCodec.KEY_*; codec in ServiceFlags.kt.
     const val MSG_SERVICE_FLAGS = 138
-    const val KEY_SERVICE_FLAGS_MIC_REFUSED = ServiceFlagsCodec.KEY_MIC_FOREGROUND_REFUSED
-    const val KEY_SERVICE_FLAGS_DATABASE_AVAILABLE = ServiceFlagsCodec.KEY_DATABASE_AVAILABLE
-    const val KEY_SERVICE_FLAGS_HIGH_ACTIVITY = ServiceFlagsCodec.KEY_HIGH_ACTIVITY_DEVICES
-    const val KEY_SERVICE_FLAGS_SHANNON_STATUS = ServiceFlagsCodec.KEY_SHANNON_DIAG_STATUS
     // Service -> client: Shannon SDM anomalies (bounded, newest first) + decoder statistics
     const val MSG_SHANNON_DATA = 139
     const val KEY_SHANNON_ANOMALIES_JSON = "shannon_anomalies_json"

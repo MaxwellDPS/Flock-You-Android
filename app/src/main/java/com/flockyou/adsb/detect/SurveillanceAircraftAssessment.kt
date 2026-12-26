@@ -5,9 +5,6 @@ import com.flockyou.data.model.ThreatLevel
 import com.flockyou.detection.ThreatScoring
 import com.flockyou.detection.config.DetectionConstants.Adsb
 
-/** The surveillance-aircraft signals, each with its own settings toggle (RfPattern.AIRCRAFT_*). */
-enum class AircraftSignal { WATCH_LIST, LE_REGISTRY, ORBIT, SPEED_ENFORCEMENT, EMERGENCY_SQUAWK }
-
 /** Transponder codes reserved for emergencies (ICAO Annex 10 Vol IV, 2.1.4.2). */
 enum class EmergencySquawk(val code: String, val meaning: String) {
     UNLAWFUL_INTERFERENCE("7500", "unlawful interference"),

@@ -63,13 +63,6 @@ internal fun lockTimeoutLabel(seconds: Int): String = when {
     else -> "$seconds s"
 }
 
-internal fun lockMethodLabel(method: LockMethod): String = when (method) {
-    LockMethod.NONE -> "None"
-    LockMethod.PIN -> "PIN"
-    LockMethod.BIOMETRIC -> "Biometric"
-    LockMethod.PIN_OR_BIOMETRIC -> "PIN or Biometric"
-}
-
 /**
  * "Lock" group: the app lock master switch.
  *

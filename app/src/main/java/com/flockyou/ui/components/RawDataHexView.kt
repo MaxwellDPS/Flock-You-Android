@@ -20,8 +20,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
-import com.flockyou.data.model.Detection
-import com.flockyou.detection.remoteid.RemoteIdSnapshot
 import com.flockyou.ui.theme.FlockTheme
 import com.flockyou.ui.theme.FlockYouTheme
 
@@ -169,42 +167,6 @@ internal fun rawDataContentDescription(rawData: String, byteCount: Int?): String
     null -> "Raw data, not hex bytes, ${rawData.length} characters"
     1 -> "Raw data, 1 byte"
     else -> "Raw data, $byteCount bytes"
-}
-
-/**
- * True when [rawData] should be shown as a hex dump on the detection detail screen: present, not blank and not a
- * Remote ID snapshot (`REMOTE_ID:` + JSON, which has its own detail section). Unparseable non-hex strings still
- * count: [RawDataHexView] shows them verbatim.
- */
-fun shouldShowRawDataHex(rawData: String?): Boolean =
-    !rawData.isNullOrBlank() && !rawData.startsWith(RemoteIdSnapshot.RAW_DATA_PREFIX)
-
-/**
- * Detection-level entry point for the detail screen's advanced "Technical details" section: renders
- * [Detection.rawData] as a hex dump under a "Raw data" label, or nothing when [shouldShowRawDataHex] is false.
- *
- * Phase 2 acceptance item (advanced-data-manifest): the detection detail screen must call this inside its
- * advanced Technical details section so the hex/ASCII frame of the old DetectionCard stays reachable.
- */
-@Composable
-fun DetectionRawDataHex(
-    detection: Detection,
-    modifier: Modifier = Modifier
-) {
-    val rawData = detection.rawData
-    if (rawData == null || !shouldShowRawDataHex(rawData)) return
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xxs)
-    ) {
-        Text(
-            text = "Raw data",
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.headingSemantics()
-        )
-        RawDataHexView(rawData = rawData)
-    }
 }
 
 // ==================== PREVIEWS ====================

@@ -161,7 +161,4 @@ class ScanCaptureViewModel @Inject constructor(
         }
     }
 
-    fun clearNotice() {
-        _notice.value = null
-    }
 }

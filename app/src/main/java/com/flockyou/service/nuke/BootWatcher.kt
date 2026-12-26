@@ -7,12 +7,10 @@ import android.util.Log
 import com.flockyou.BuildConfig
 import com.flockyou.data.NukeSettingsRepository
 import com.flockyou.security.NukeManager
-import com.flockyou.security.NukeTriggerSource
 import com.flockyou.worker.NukeWorker
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -49,24 +47,6 @@ class BootWatcher : BroadcastReceiver() {
             Log.d(TAG, "Initialized boot watcher at uptime: $currentBoot")
         }
 
-        /**
-         * Get the current suspicious boot count.
-         */
-        fun getSuspiciousBootCount(context: Context): Int {
-            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            return prefs.getInt(KEY_SUSPICIOUS_COUNT, 0)
-        }
-
-        /**
-         * Reset the suspicious boot count.
-         */
-        fun resetSuspiciousBootCount(context: Context) {
-            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            prefs.edit()
-                .putInt(KEY_SUSPICIOUS_COUNT, 0)
-                .apply()
-            Log.d(TAG, "Reset suspicious boot count")
-        }
     }
 
     @Inject

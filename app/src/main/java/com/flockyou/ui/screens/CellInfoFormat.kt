@@ -2,7 +2,6 @@ package com.flockyou.ui.screens
 
 import androidx.compose.runtime.Immutable
 import com.flockyou.service.cellinfo.CellDetail
-import com.flockyou.service.cellinfo.SimCellInfo
 import com.flockyou.service.SubsystemStatus
 import com.flockyou.shannon.ShannonSeverity
 import com.flockyou.data.model.ThreatLevel
@@ -445,8 +444,6 @@ internal fun simTitleOf(sim: CellProps): String {
     }
     return (listOf(head) + tags).joinToString(" · ")
 }
-
-fun simTitle(sim: SimCellInfo): String = simTitleOf(cellPropsOf(sim))
 
 /** Header rows of a SIM section: carrier, roaming, data / voice network type and the NSA (5G) override. */
 internal fun simHeaderFields(sim: CellProps, advanced: Boolean): List<CellField> {

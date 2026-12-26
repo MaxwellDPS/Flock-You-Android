@@ -557,7 +557,6 @@ dependencies {
     
     // Coroutines
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.7.3")
     
     // JSON
     implementation("com.google.code.gson:gson:2.10.1")
@@ -570,9 +569,8 @@ dependencies {
     // Guava for ListenableFuture (needed by WorkManager awaits)
     implementation("com.google.guava:guava:32.1.3-android")
 
-    // OkHttp for HTTP downloads with TLS support
+    // OkHttp for HTTP downloads
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
-    implementation("com.squareup.okhttp3:okhttp-tls:4.12.0")
 
     // USB Serial for Flipper Zero USB CDC communication
     implementation("com.github.mik3y:usb-serial-for-android:3.7.0")
@@ -612,7 +610,6 @@ dependencies {
     testImplementation("org.mockito.kotlin:mockito-kotlin:5.2.1")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.7.3")
     testImplementation("app.cash.turbine:turbine:1.0.0")
-    testImplementation("androidx.arch.core:core-testing:2.2.0")
     testImplementation("io.mockk:mockk:1.13.8")
     
     // Testing - Instrumented Tests
