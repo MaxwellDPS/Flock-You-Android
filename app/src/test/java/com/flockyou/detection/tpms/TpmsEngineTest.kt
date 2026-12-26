@@ -1,6 +1,7 @@
 package com.flockyou.detection.tpms
 
 import com.flockyou.data.model.DetectionMethod
+import com.flockyou.data.model.Detection
 import com.flockyou.data.model.DetectionProtocol
 import com.flockyou.data.model.DeviceType
 import com.flockyou.data.model.ThreatLevel
@@ -267,8 +268,11 @@ class TpmsEngineTest {
         val learned = TpmsDetectionFactory.learned("F0000001", t0)
         val keys = listOf(a, b, passing, learned).map { it.macAddress }
         assertEquals(4, keys.toSet().size)
-        assertNull(dedup.findMatch(b, listOf(a, passing, learned)))
-        assertNull(dedup.findMatch(passing, listOf(a, b, learned)))
+        // The repository's fallback: candidates pass canFuzzyMerge before findMatch sees them
+        fun fallback(row: Detection, others: List<Detection>) =
+            dedup.findMatch(row, others.filter { DetectionUpsertPolicy.canFuzzyMerge(row, it) })
+        assertNull(fallback(b, listOf(a, passing, learned)))
+        assertNull(fallback(passing, listOf(a, b, learned)))
     }
 
     @Test
