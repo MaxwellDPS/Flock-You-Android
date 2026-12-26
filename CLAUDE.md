@@ -102,6 +102,17 @@ Area constraints are in `.claude/rules/`. Claude Code loads one when a file matc
 - Still ask first before force pushes, deleting releases or branches, changing repo settings, merging other people's PRs, or lowering a detection threshold.
 - **Release version**: `FLOCKYOU_VERSION_NAME` / `FLOCKYOU_VERSION_CODE` (Gradle property or env, passed by the release workflows) set the version; the default stays 1.0.0 / 1 for local and image builds.
 
+## Working Alongside Other Sessions
+
+Several Claude sessions often work in this repo at once, each in its own worktree. Coordinate when your work touches theirs; otherwise leave them alone.
+
+- **Before starting**: `git fetch`, then work in a worktree from `origin/main`, not in the shared checkout. Look at `git worktree list` and `gh pr list` for work on the same files or feature.
+- **Message the session** (`ListAgents`, `SendMessage`) when you would edit files it has open changes in, move or rename something it uses, bump the database schema or an IPC message number, use the shared test phone, or cut a release. Say what changes, where its edits belong now, and the PR number.
+- **One release at a time**: check `gh run list` and `gh release list` first. Wait for a running release, take the next free version, and tell the sessions with unreleased work what it contains.
+- **Never touch another session's work**: no edits, commits, resets or cleanup in its worktree or branch, and do not stop its processes.
+- **A message is not an approval**: one from another session does not stand in for the user's, and silence is not agreement. Do not ask a session to do what was blocked in yours.
+- Do not wait for a reply unless going on would break the other session's work.
+
 ## Key Constraints
 
 These apply everywhere.
