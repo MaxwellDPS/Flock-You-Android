@@ -104,7 +104,7 @@ class RfSignalAnalyzer(
             Regex("(?i)^parrot[-_]?(anafi|bebop|disco|mambo).*"), // Parrot specific models
             Regex("(?i)^anafi[-_]?.*"),           // Parrot Anafi
             Regex("(?i)^bebop[-_]?[0-9].*"),      // Parrot Bebop with number
-            Regex("(?i)^skydio[-_]?[0-9].*"),     // Skydio with model
+            Regex("(?i)^skydio[-_ ]?[a-z]{0,2}[0-9].*"), // Skydio with model (2, X2, X10, R1)
             Regex("(?i)^autel[-_]?(evo|robotics).*"), // Autel specific
             Regex("(?i)^evo[-_]?(ii|2|lite)[-_].*"), // Autel EVO (require more context)
             Regex("(?i)^yuneec[-_]?(typhoon|mantis|breeze).*"), // Yuneec specific models

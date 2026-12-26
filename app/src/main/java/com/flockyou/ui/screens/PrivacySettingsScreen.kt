@@ -47,6 +47,7 @@ import com.flockyou.data.PrivacySettingsRepository
 import com.flockyou.data.RetentionPeriod
 import com.flockyou.data.repository.DetectionRepository
 import com.flockyou.data.repository.EphemeralDetectionRepository
+import com.flockyou.data.torControlsShown
 import com.flockyou.ui.components.ConfirmDialog
 import com.flockyou.ui.components.FlockTopBar
 import com.flockyou.ui.components.LocalAdvancedMode
@@ -133,6 +134,9 @@ fun PrivacySettingsScreen(
         }
     }
 
+    val networkSettings by viewModel.networkSettings.collectAsStateWithLifecycle()
+    val torShown = torControlsShown(OemFeatureFlags.TOR_ENABLED, networkSettings.useTorProxy)
+
     Scaffold(
         topBar = { FlockTopBar(title = "Data and retention", onBack = onNavigateBack) }
     ) { paddingValues ->
@@ -182,7 +186,7 @@ fun PrivacySettingsScreen(
                 )
             }
 
-            if (OemFeatureFlags.TOR_ENABLED) {
+            if (torShown) {
                 item(key = PrivacyItem.NETWORK, contentType = PrivacyItem.NETWORK) {
                     NetworkPrivacySection(viewModel = viewModel)
                 }
@@ -305,7 +309,7 @@ private fun PrivacyConfirmDialog(
         PendingConfirm.EPHEMERAL_OFF -> ConfirmDialog(
             title = "Turn off ephemeral mode?",
             message = "Everything currently held in memory (detections, cell tower history, remembered " +
-                "networks, tyre sensors) is deleted, not saved. New detections are saved to the " +
+                "networks, tyre sensors, devices learned in this mode) is deleted, not saved. New detections are saved to the " +
                 "encrypted database again.",
             confirmLabel = "Clear and turn off",
             onConfirm = onConfirm,

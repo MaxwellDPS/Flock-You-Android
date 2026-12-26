@@ -29,7 +29,7 @@ Compile-time flags set in `gradle.properties`; they apply to the `oem` flavor on
 | `OEM_FEATURE_ANDROID_AUTO_ENABLED` | Android Auto car UI |
 | `OEM_FEATURE_NUKE_ENABLED` | Emergency data wipe (duress PIN, dead man's switch) |
 | `OEM_FEATURE_AI_ENABLED` | On-device LLM analysis |
-| `OEM_FEATURE_TOR_ENABLED` | Tor network routing |
+| `OEM_FEATURE_TOR_ENABLED` | Whether the Tor switch is offered. The stored switch alone decides about routing, and it stays visible while it is on (`torControlsShown`) |
 | `OEM_FEATURE_MAP_ENABLED` | Map display and geolocation |
 | `OEM_FEATURE_ADSB_ENABLED` | Aircraft receiver pages and subsystem |
 | `OEM_FEATURE_SELF_UPDATE_ENABLED` | App updates page, daily check and installer (`update/`; feed from `URL_APP_UPDATES`, see `docs/SELF_UPDATE.md`). The flag is for OEM builds; sideload always has the updater, reading the GitHub releases of `URL_GITHUB_REPO` (`GitHubReleases.kt`), and system never has it |

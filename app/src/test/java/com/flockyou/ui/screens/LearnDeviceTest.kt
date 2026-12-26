@@ -46,6 +46,7 @@ class LearnDeviceTest {
         assertEquals(LearnDeviceResult.LEARNED_ADDRESS_ONLY, learnedResultFor(row("C4:11:22:33:44:55")))
         assertEquals(LearnDeviceResult.LEARNED, learnedResultFor(row("C4:11:22:33:44:55", name = "Tag")))
         assertEquals(LearnDeviceResult.LEARNED, learnedResultFor(row("00:11:22:33:44:55")))
+        assertEquals(LearnDeviceResult.LEARNED_FOR_SESSION, learnedResultFor(row("00:11:22:33:44:55"), session = true))
     }
 
     @Test

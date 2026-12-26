@@ -127,8 +127,15 @@ class SettingsViewModel @Inject constructor(
     suspend fun removeLearnedSignature(signatureId: String): Boolean {
         if (!serviceConnection.removeLearnedSignature(signatureId)) return false
         val store = com.flockyou.detection.handler.LearnedSignatureStore(application)
-        return awaitSignatures({ store.load() }) { saved -> saved.none { it.id == signatureId } }
+        return awaitSignatures({ store.load() + sessionLearnedDevices.value }) { saved ->
+            saved.none { it.id == signatureId }
+        }
     }
+
+    /** Devices learned in ephemeral mode: only in the scanning service's memory, never saved. */
+    val sessionLearnedDevices: StateFlow<List<com.flockyou.detection.handler.LearnedSignature>> =
+        serviceConnection.serviceFlags.map { it.sessionLearnedDevices }
+            .stateIn(viewModelScope, SharingStarted.Eagerly, serviceConnection.serviceFlags.value.sessionLearnedDevices)
 
     init {
         // Orbot status, refreshed every 5 s like MainViewModel did. Polls only while a screen

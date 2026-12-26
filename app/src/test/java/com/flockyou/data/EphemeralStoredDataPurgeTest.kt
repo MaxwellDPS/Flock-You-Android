@@ -38,6 +38,7 @@ class EphemeralStoredDataPurgeTest {
     private val detections = mockk<DetectionRepository>(relaxed = true)
     private val cellularDao = mockk<CellularDao>(relaxed = true)
     private var integrityCleared = 0
+    private var learnedCleared = 0
     private var probeWipes = 0
     private var trackerMemoryWipes = 0
     private lateinit var filesDir: File
@@ -65,6 +66,7 @@ class EphemeralStoredDataPurgeTest {
         filesDir = filesDir,
         cacheDir = cacheDir,
         clearIntegrityEvents = { integrityCleared++ },
+        clearLearnedDevices = { learnedCleared++ },
         wipeProbeRuns = { probeWipes++ },
         wipeTrackerMemory = { trackerMemoryWipes++ }
     )
@@ -95,6 +97,7 @@ class EphemeralStoredDataPurgeTest {
         coVerify(exactly = 1) { cellularDao.deleteAllTrustedCells() }
         coVerify(exactly = 1) { cellularDao.deleteAllCellularEvents() }
         assertEquals(1, integrityCleared)
+        assertEquals(1, learnedCleared)
         // The tracker sightings the scanning process and the Flipper link hold in memory
         assertEquals(1, trackerMemoryWipes)
         files.forEach { assertFalse("${it.name} is deleted", it.exists()) }
@@ -123,6 +126,7 @@ class EphemeralStoredDataPurgeTest {
             filesDir = filesDir,
             cacheDir = cacheDir,
             clearIntegrityEvents = { integrityCleared++ },
+            clearLearnedDevices = { learnedCleared++ },
             wipeProbeRuns = { probeWipes++ }
         )
 
@@ -141,6 +145,7 @@ class EphemeralStoredDataPurgeTest {
             filesDir = filesDir,
             cacheDir = cacheDir,
             clearIntegrityEvents = { integrityCleared++ },
+            clearLearnedDevices = { learnedCleared++ },
             wipeProbeRuns = {
                 probeWipes++
                 probeWipes++

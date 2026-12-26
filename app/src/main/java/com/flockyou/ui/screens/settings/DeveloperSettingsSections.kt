@@ -126,16 +126,19 @@ private val LEARNED_SIGNATURE_KNOWN_KEYS = setOf(
 
 /**
  * The learned signatures persisted by the scanning process (`LearnedSignatureStore`, a multi-process
- * DataStore), newest first. Read on [Dispatchers.IO]; an unreadable store yields an empty list.
+ * DataStore) and those of an ephemeral session ([session], in memory only), newest first. Read on [Dispatchers.IO]; an unreadable store yields an empty list.
  */
-internal suspend fun loadLearnedSignatureRows(context: Context): List<LearnedSignatureRow> =
+internal suspend fun loadLearnedSignatureRows(
+    context: Context,
+    session: List<LearnedSignature> = emptyList()
+): List<LearnedSignatureRow> =
     withContext(Dispatchers.IO) {
         val loaded = try {
             LearnedSignatureStore(context.applicationContext).load()
         } catch (e: Exception) {
             emptyList()
         }
-        loaded.sortedByDescending { it.learnedAt }.map { signature ->
+        (session + loaded).distinctBy { it.id }.sortedByDescending { it.learnedAt }.map { signature ->
             LearnedSignatureRow(
                 signature = signature,
                 extraFields = flattenRawFields(signature).excludingKeys(LEARNED_SIGNATURE_KNOWN_KEYS)
@@ -160,7 +163,7 @@ internal fun LearnedSignaturesHeader(count: Int?, onReload: () -> Unit) {
             text = when (count) {
                 null -> "Loading the saved signatures…"
                 0 -> "No learned signatures are saved. Add one with \"Learn this device\" in the menu of a Bluetooth or Wi-Fi detection."
-                else -> "Saved by the scanning service. Each one is matched against every scan."
+                else -> "Matched against every scan. In ephemeral mode they are kept for the session only."
             },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant

@@ -29,6 +29,7 @@ import com.flockyou.data.RuleSettingsRepository
 import com.flockyou.data.SecuritySettings
 import com.flockyou.data.SecuritySettingsRepository
 import com.flockyou.data.model.DetectionPatterns
+import com.flockyou.data.torControlsShown
 import com.flockyou.privilege.PrivilegeMode
 import com.flockyou.privilege.PrivilegeModeDetector
 import com.flockyou.scanner.flipper.FlipperClient
@@ -205,7 +206,7 @@ class SettingsHubViewModel @Inject constructor(
     private val privacyPart: Flow<PrivacyPart> = combine(
         if (OemFeatureFlags.NUKE_ENABLED) nukeSettingsRepository.settings else flowOf(NukeSettings()),
         privacySettingsRepository.settings,
-        if (OemFeatureFlags.TOR_ENABLED) networkSettingsRepository.settings.map { it.useTorProxy } else flowOf(false),
+        networkSettingsRepository.settings.map { it.useTorProxy },
         combine(
             if (OemFeatureFlags.ESP32_SNIFFER_ENABLED) espSnifferSettingsRepository.settings.map { it.enabled } else flowOf(false),
             adsbSummary
@@ -292,7 +293,7 @@ class SettingsHubViewModel @Inject constructor(
                 duressPinSet = p.nuke.duressPinHash.isNotBlank(),
                 retention = p.privacy.retentionPeriod,
                 ephemeralMode = p.privacy.ephemeralModeEnabled,
-                torAvailable = OemFeatureFlags.TOR_ENABLED,
+                torAvailable = torControlsShown(OemFeatureFlags.TOR_ENABLED, p.tor),
                 torEnabled = p.tor,
                 flipperState = d.flipperState,
                 flipperLink = d.flipperLink.takeIf {

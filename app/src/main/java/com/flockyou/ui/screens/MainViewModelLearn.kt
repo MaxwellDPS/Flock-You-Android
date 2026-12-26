@@ -13,8 +13,9 @@ import kotlinx.coroutines.delay
 /*
  * "Learn this device" on the detection detail: the scanning service saves the device's signature
  * (LearnedSignatureHandler) and rates the device HIGH from its next sighting: a new row alerts, a
- * lower row is raised and alerts once, a row that is already HIGH does not alert again. The service refuses in
- * ephemeral mode; the result shown comes from the saved list, not from the request being sent.
+ * lower row is raised and alerts once, a row that is already HIGH does not alert again. In ephemeral mode the
+ * service keeps the signature in memory for the session. The result shown comes from the service's list, not
+ * from the request being sent.
  */
 
 /** Outcome of [learnDevice], with the text shown to the user. */
@@ -23,7 +24,9 @@ internal enum class LearnDeviceResult(val message: String) {
     LEARNED_ADDRESS_ONLY(
         "Device learned, but it can change its address and sends no name, so it may not be recognised later."
     ),
-    PRIVATE_MODE("Not learned: ephemeral mode keeps nothing on this phone."),
+    LEARNED_FOR_SESSION(
+        "Device learned for this session only. Ephemeral mode forgets it when you switch the mode off or the app restarts."
+    ),
     SERVICE_NOT_RUNNING("Not learned: the scanning service is not running. Start scanning and try again."),
     NOT_SAVED("Not learned: the scanning service did not save it. Try again.")
 }
@@ -35,23 +38,32 @@ internal fun canLearnDevice(detection: Detection, isOwnDevice: Boolean): Boolean
         DetectionAddress.isDeviceAddress(detection.macAddress)
 
 /** What a saved signature of [detection] is good for: a rotating address without a name cannot be matched later. */
-internal fun learnedResultFor(detection: Detection): LearnDeviceResult {
+internal fun learnedResultFor(detection: Detection, session: Boolean = false): LearnDeviceResult {
     val address = DetectionAddress.deviceAddressOrNull(detection.macAddress).orEmpty()
     val addressOnly = detection.protocol == DetectionProtocol.BLUETOOTH_LE &&
         detection.deviceName.isNullOrBlank() && isPossiblyRandomBleAddress(address)
-    return if (addressOnly) LearnDeviceResult.LEARNED_ADDRESS_ONLY else LearnDeviceResult.LEARNED
+    return when {
+        addressOnly -> LearnDeviceResult.LEARNED_ADDRESS_ONLY
+        session -> LearnDeviceResult.LEARNED_FOR_SESSION
+        else -> LearnDeviceResult.LEARNED
+    }
 }
 
 internal suspend fun MainViewModel.learnDevice(context: Context, detection: Detection): LearnDeviceResult {
-    if (ephemeralModeActive) return LearnDeviceResult.PRIVATE_MODE
+    val session = ephemeralModeActive
     val askedAt = System.currentTimeMillis()
     if (!serviceConnection.learnDeviceSignature(detection.id)) return LearnDeviceResult.SERVICE_NOT_RUNNING
     val address = DetectionAddress.deviceAddressOrNull(detection.macAddress)
     val store = LearnedSignatureStore(context)
-    val saved = awaitSignatures({ store.load() }) { list ->
+    val saved = awaitSignatures({
+        if (session) serviceConnection.serviceFlags.value.sessionLearnedDevices else store.load()
+    }) { list ->
         list.any { it.id == address && it.learnedAt >= askedAt }
     }
-    return if (saved) learnedResultFor(detection) else LearnDeviceResult.NOT_SAVED
+    return when {
+        !saved -> LearnDeviceResult.NOT_SAVED
+        else -> learnedResultFor(detection, session)
+    }
 }
 
 /**
