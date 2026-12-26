@@ -518,6 +518,22 @@ class NukeManager @Inject constructor(
         }
     }
 
+    /** Observed data kept in files outside the database. @return true if none of it is left */
+    internal fun wipeObservationFiles(filesDir: File, secureWipe: Boolean, passes: Int): Boolean {
+        val joined = File(filesDir, com.flockyou.service.JoinedNetworkStore.FILE_NAME)
+        val files = listOf(
+            joined,
+            File(joined.path + ".tmp"),
+            File(joined.path + com.flockyou.service.JoinedNetworkStore.KEY_FILE_SUFFIX)
+        )
+        var ok = SecureFileWiper.deleteDirectory(
+            File(filesDir, com.flockyou.data.EphemeralStoredDataPurge.TPMS_DIR), secureWipe, passes
+        )
+        for (file in files) ok = SecureFileWiper.deleteFile(file, secureWipe, passes) && ok
+        if (!ok) Log.e(TAG, "Failed to delete an observation file")
+        return ok
+    }
+
     /**
      * Wipe the SQLCipher encrypted database.
      * Includes verification that database is properly closed before deletion.
@@ -537,6 +553,9 @@ class NukeManager @Inject constructor(
 
             // Scan captures are recorded scan data: they go with the detections
             com.flockyou.capture.CaptureStore.wipeAll(context)
+            // So are the tyre sensors heard and the fingerprints of joined networks, which are
+            // files of their own: the settings wipe covers them only when it is switched on
+            val observationFilesDeleted = wipeObservationFiles(context.filesDir, secureWipe, passes)
 
             // First, try to close the database properly with verification
             var closedSuccessfully = false
@@ -573,7 +592,7 @@ class NukeManager @Inject constructor(
             val databasesDir = context.getDatabasePath(DATABASE_NAME).parentFile
             val databaseFiles = databasesDir?.walkTopDown()?.filter { it.isFile }?.toList() ?: emptyList()
 
-            var success = probeRunsFenced
+            var success = probeRunsFenced && observationFilesDeleted
             var filesDeleted = 0
             var filesFailed = 0
 

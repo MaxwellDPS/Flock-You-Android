@@ -98,6 +98,8 @@ class TpmsMonitor @Inject constructor(
     val state: StateFlow<TpmsUiState> = _state.asStateFlow()
 
     init {
+        // A wipe that starts elsewhere (screen lock, quick wipe tile) deletes the file only
+        TpmsHistoryWipeSignal.register(context) { forgetObserved() }
         scope.launch {
             detectionSettingsRepository.settings.collect { s ->
                 // Like every Flipper finding: attaching the Flipper is the opt-in and the
@@ -237,14 +239,21 @@ class TpmsMonitor @Inject constructor(
     /** Forget every observed sensor and the learned baseline (manual marks included). */
     fun clearAll() {
         scope.launch {
-            mutex.withLock {
-                engine.clear()
-                store.delete()
-                framesReceived = 0
-                publish()
-            }
+            dropObserved()
             ownVehicleRepository.clear()
         }
+    }
+
+    /** Forget every observed sensor, in memory and on disk. The user's own-sensor marks stay. */
+    fun forgetObserved() {
+        scope.launch { dropObserved() }
+    }
+
+    private suspend fun dropObserved() = mutex.withLock {
+        engine.clear()
+        store.delete()
+        framesReceived = 0
+        publish()
     }
 
     // ---- under mutex ----

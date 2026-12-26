@@ -104,7 +104,7 @@ internal fun RetentionGroup(
         }
         if (settings.autoPurgeOnScreenLock) {
             SettingsInlineNote(
-                text = "All detection history will be permanently deleted every time your screen locks.",
+                text = "All detection history, saved places, your own-device marks, learned devices and recorded scan captures will be permanently deleted every time your screen locks.",
                 tone = SettingsNoteTone.ERROR
             )
         }

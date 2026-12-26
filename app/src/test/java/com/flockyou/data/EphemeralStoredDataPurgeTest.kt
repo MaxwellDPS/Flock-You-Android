@@ -40,6 +40,7 @@ class EphemeralStoredDataPurgeTest {
     private var integrityCleared = 0
     private var probeWipes = 0
     private var trackerMemoryWipes = 0
+    private var tyreSensorFileAtSignal: Boolean? = null
     private lateinit var filesDir: File
     private lateinit var cacheDir: File
 
@@ -66,7 +67,11 @@ class EphemeralStoredDataPurgeTest {
         cacheDir = cacheDir,
         clearIntegrityEvents = { integrityCleared++ },
         wipeProbeRuns = { probeWipes++ },
-        wipeTrackerMemory = { trackerMemoryWipes++ }
+        wipeTrackerMemory = { trackerMemoryWipes++ },
+        wipeTyreSensorMemory = {
+            tyreSensorFileAtSignal =
+                File(File(filesDir, EphemeralStoredDataPurge.TPMS_DIR), TpmsStateStore.FILE_NAME).exists()
+        }
     )
 
     private fun seedFiles(): List<File> {
@@ -97,6 +102,8 @@ class EphemeralStoredDataPurgeTest {
         assertEquals(1, integrityCleared)
         // The tracker sightings the scanning process and the Flipper link hold in memory
         assertEquals(1, trackerMemoryWipes)
+        // The tyre sensor monitor is told after its file is gone, or it would save the history again
+        assertEquals(false, tyreSensorFileAtSignal)
         files.forEach { assertFalse("${it.name} is deleted", it.exists()) }
         assertTrue("files that hold no observed data are left alone", unrelated.exists())
     }

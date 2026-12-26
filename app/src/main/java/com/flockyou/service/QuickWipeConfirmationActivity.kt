@@ -48,6 +48,12 @@ class QuickWipeConfirmationActivity : ComponentActivity() {
     @Inject
     lateinit var placeBaselineRepository: com.flockyou.data.PlaceBaselineRepository
 
+    @Inject
+    lateinit var tpmsOwnVehicleRepository: com.flockyou.data.TpmsOwnVehicleRepository
+
+    @Inject
+    lateinit var analysisFeedbackTracker: com.flockyou.ai.AnalysisFeedbackTracker
+
     // IPC connection to the scanning service
     private lateinit var serviceConnection: ScanningServiceConnection
 
@@ -98,19 +104,21 @@ class QuickWipeConfirmationActivity : ComponentActivity() {
             try {
                 // Fences active probes and clears their durable and session records along with
                 // the other stored observations. Every stored step runs even after a failure.
-                val storedFailures = com.flockyou.data.EphemeralStoredDataPurge.purge(
+                val failures = com.flockyou.data.EphemeralStoredDataPurge.purge(
                     applicationContext,
                     detectionRepository
-                )
+                ).toMutableList()
                 // The own-device list holds the user's own MACs/SSIDs: wipe it too
                 ownDeviceRepository.clear()
                 // Saved places (coordinates) and their learned baselines
                 placeBaselineRepository.clearAll()
 
-                // Recorded scan captures (debug feature) hold raw scan data as well
-                com.flockyou.capture.CaptureControlRepository(applicationContext).wipeCaptures()
-                // WiFi presence check: pending request and pacing marks
-                com.flockyou.scanner.probes.ActiveConfirmControlRepository(applicationContext).wipe()
+                // Own tyre sensors, learned devices, scan captures, presence check state
+                failures += com.flockyou.data.QuickWipe.run(
+                    com.flockyou.data.QuickWipe.recordedDataSteps(
+                        applicationContext, tpmsOwnVehicleRepository, analysisFeedbackTracker
+                    )
+                )
                 // Plaintext export copies left in the cache for the share sheet
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                     com.flockyou.export.ExportShareFiles.wipe(cacheDir)
@@ -134,8 +142,8 @@ class QuickWipeConfirmationActivity : ComponentActivity() {
                 }
 
                 Log.i(TAG, "Quick Wipe steps finished")
-                if (storedFailures.isNotEmpty()) {
-                    Log.e(TAG, "Quick Wipe incomplete: ${storedFailures.joinToString(", ")}")
+                if (failures.isNotEmpty()) {
+                    Log.e(TAG, "Quick Wipe incomplete: ${failures.joinToString(", ")}")
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
