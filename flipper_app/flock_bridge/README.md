@@ -33,7 +33,7 @@ Flock Bridge is a sophisticated Flipper Zero FAP (Flipper Application Package) t
 
 ### Passive Detection
 - **Sub-GHz Scanner** (10 hop frequencies, 300-925 MHz) - RF signal detection with protocol identification, jamming and noise-floor reports
-- **BLE Scanner** (2.4 GHz) - Bluetooth Low Energy device tracking and tracker detection
+- **BLE Scanner** (2.4 GHz) - Bluetooth Low Energy device tracking and tracker detection via external ESP32
 - **WiFi Scanner** (2.4/5 GHz) - Network discovery via external ESP32
 - **IR Scanner** - Infrared signal capture and replay detection
 - **NFC Scanner** (13.56 MHz) - Card and tag detection with type identification
@@ -112,7 +112,7 @@ make install
 | Mode | Interface | Best For |
 |------|-----------|----------|
 | USB CDC | USB-C cable | Desktop/laptop connection, fastest data rates |
-| Bluetooth | BT Serial | Mobile connection. Started at launch; the internal BLE scanner is off by default because the internal radio serves BT Serial |
+| Bluetooth | BT Serial | Mobile connection. Started at launch; the internal radio cannot scan for BLE devices, so BLE scanning needs an external board |
 
 ---
 
@@ -130,7 +130,7 @@ make install
 ├──────────┬──────────┬──────────┬──────────┬────────────────┤
 │ Sub-GHz  │   BLE    │   WiFi   │    IR    │      NFC       │
 │ Scanner  │ Scanner  │ Scanner  │ Scanner  │    Scanner     │
-│ (CC1101) │(Internal)│ (ESP32)  │(Internal)│   (Internal)   │
+│ (CC1101) │ (ESP32)  │ (ESP32)  │(Internal)│   (Internal)   │
 ├──────────┴──────────┴──────────┴──────────┴────────────────┤
 │                    WIPS Engine                               │
 │            (WiFi threat detection & analysis)                │
@@ -150,7 +150,10 @@ flock_bridge/
 │   ├── msg_handler.c        # Protocol message routing
 │   ├── detection_callbacks.c# Scanner result callbacks
 │   ├── settings.c           # Configuration persistence
+│   ├── hw_arbiter.c         # Keeps probes and listeners off the same hardware
+│   ├── passive/             # Passive listeners (0x20-0x22, 0x26, 0x27)
 │   └── probes/              # Active probe implementations
+│       ├── runtime/         # Probe worker and v2 envelope
 │       ├── subghz/          # Sub-GHz replay
 │       ├── ble/             # BLE active scan
 │       ├── wifi/            # WiFi probe TX
@@ -296,16 +299,15 @@ Detects Bluetooth Low Energy devices and trackers.
 - Fake AirPods popups
 - Android FastPair spam
 - Windows Swift Pair spam
-- BLE DoS attacks
 
 **Features:**
-- Following detection (tracks devices over time)
+- Following detection (repeated sightings within a time window; the Flipper has no position, so a device that stays nearby counts too)
 - RSSI-based proximity estimation
 - Device name resolution
 - Service UUID logging
 
 **Limitations:**
-The internal Flipper BLE can only do RF test mode (RSSI detection). Full advertisement parsing requires external ESP32/nRF24 hardware.
+There is no internal BLE scan: the Flipper SDK offers none to apps, and the radio's RF test mode cannot receive advertisements (`scanners/ble/ble_scanner.c`). Advertisements come from an external ESP32 board.
 
 ### WiFi Scanner (External ESP32)
 
@@ -321,8 +323,6 @@ Requires external ESP32 module connected via UART.
 - Signal strength (RSSI)
 - Security type (Open, WEP, WPA, WPA2, WPA3, Enterprise)
 - Hidden network detection
-- Protected Management Frames (PMF) support
-- Client count estimation
 
 **Advanced Features:**
 - Deauthentication frame detection
@@ -429,11 +429,18 @@ Every transmitting probe (`0x0E` to `0x18`) is refused unless active probes are 
 Flipper itself: **Settings > Active Probes**. Arming lasts 5 minutes and cannot be done over
 USB or Bluetooth. A probe sent while not armed gets an Error (`0xFF`) with code `0x04` and the
 text `Active probes not armed (Flipper: Settings > Active Probes)`. A single probe command is
-limited to 5000 ms of output.
+limited to 5000 ms of output, and after a probe that ran longer than 250 ms the next one is
+refused (code `0x04`) until as much time again has passed. Losing the arm, or the link to the
+phone, stops a running probe. The one exception to the arm is BLE Active Scan with mode 0
+(back to passive), which only ends transmissions.
 
-A probe that was carried out is answered with a Heartbeat (`0x00`); a refused or failed one
-with an Error (`0xFF`): one error-code byte followed by up to 64 bytes of text. Error codes:
-`0x01` invalid message, `0x02` not implemented, `0x03` hardware failure, `0x04` busy, `0x05`
+The commands below are the direct form. The phone can also send them in the correlated
+envelope (`0x23`-`0x25`, answered with `0x43` / `0x44`), see
+[ACTIVE_PROBES_PROTOCOL.md](../../docs/ACTIVE_PROBES_PROTOCOL.md).
+
+A direct probe that was carried out is answered with Probe Done (`0x42`, payload: the probe's
+message type); a refused or failed one with an Error (`0xFF`): one error-code byte followed by up to 64
+bytes of text. Error codes: `0x01` invalid message, `0x02` not implemented, `0x03` hardware failure, `0x04` busy, `0x05`
 timeout, `0x06` invalid parameter.
 
 Multi-byte integers in the payloads are little-endian. Layouts are those read by
@@ -447,6 +454,9 @@ the handler together accept.
 Payload: [duration_ms u16]
 - Duration: 100-5000 ms (anything else is rejected)
 ```
+
+In the envelope, schema 2 adds listening for tyre sensors before and after the carrier
+(8-byte body, `FlockLfProbeV2Payload`).
 
 ### IR Strobe / Opticom (`0x0F`)
 Traffic light preemption signal testing.
@@ -463,7 +473,7 @@ Send WiFi probe requests via external ESP32.
 
 ```
 Payload: [ssid_len u8][ssid...]
-- SSID: up to 32 bytes (a longer length is cut to 32)
+- SSID: up to 32 bytes (a longer length is rejected)
 - Requires a connected external ESP32
 ```
 
@@ -475,8 +485,8 @@ Payload: [mode u8]
 - Mode: 0 = passive, 1 = active
 - With an external radio that reports BLE scan capability, the command is passed to it.
 - Without one, the internal radio cannot scan actively: mode 1 is answered with an Error
-  (not implemented, "Active BLE scan needs an external radio"); mode 0 is answered with a
-  Heartbeat and changes nothing.
+  (not implemented, "Active BLE scan needs an external radio with BLE"); mode 0 is answered
+  with Probe Done and changes nothing.
 ```
 
 ### Zigbee Beacon (`0x12`)
@@ -484,10 +494,10 @@ Transmit Zigbee beacons for mesh mapping.
 
 ```
 Payload: [channel u8]
-- Channel: 11-26 (Zigbee), 0 = hop; any other value is treated as 0
+- Channel: 11-26 (Zigbee), 0 = hop; any other value is rejected
 - With an external radio that reports Zigbee capability, the command is passed to it.
-- Without one, the internal CC1101 sends three 500 us OOK bursts at 868.3 MHz. This is not
-  an IEEE 802.15.4 frame and 2.4 GHz Zigbee devices do not receive it.
+- Without one, the probe is refused with an Error (not implemented). The firmware in
+  esp32_firmware/ does not report that capability.
 ```
 
 ### GPIO Pulse / Ghost Car (`0x13`)
@@ -497,7 +507,8 @@ Inductive loop sensor spoofing.
 Payload: [frequency_hz u32][duration_ms u16][pulse_count u16]
 - Frequency: 1-500000 Hz (20-150 kHz typical)
 - Duration: 10-5000 ms, otherwise rejected
-- Pulse count: 1-20, otherwise rejected
+- Pulse count: 1-20, or 0 to pulse for the whole duration; more than 20 is rejected
+- A duration shorter than one period is rejected
 ```
 
 ### Sub-GHz Replay (`0x14`)
@@ -519,7 +530,7 @@ Access control card replay.
 ```
 Payload: [facility_code u32][card_number u32][bit_length u8]
 - Bit length 26 (8-bit facility, 16-bit card) or 34 (16-bit facility, 16-bit card);
-  any other length is rejected
+  any other length, or a value too large for its field, is rejected
 ```
 
 ### MagSpoof (`0x16`)
@@ -569,11 +580,11 @@ Alerts the engine raises (`helpers/wips_detectors.c`):
 
 | Threat | Severity | Description |
 |--------|----------|-------------|
-| Evil Twin | HIGH or LOW | Same SSID, different BSSID |
-| Deauth Flood | CRITICAL | DoS via deauthentication frames |
-| Karma Attack | HIGH | AP responding to all probes |
+| Evil Twin | HIGH or LOW | Same SSID on another BSSID with different security (HIGH) or another vendor's address (LOW) |
+| Deauth Flood | CRITICAL, or HIGH below the flood threshold | Deauthentication frames observed |
+| Karma Attack | HIGH | One BSSID answering for 3 or more different SSIDs |
 | Hidden + Strong | MEDIUM | Suspicious hidden network |
-| Weak Encryption | LOW | WEP or legacy WPA |
+| Weak Encryption | LOW | WEP |
 | Suspicious Open | MEDIUM | Potential honeypot |
 
 The protocol also defines alert types for Rogue AP, MAC Spoofing, Signal Anomaly, Beacon
@@ -593,7 +604,7 @@ config.detect_weak_encryption = true;
 config.detect_suspicious_open = true;
 config.hidden_strong_rssi_threshold = -55; // dBm
 config.deauth_detection_window_ms = 5000;  // ms
-config.deauth_threshold_count = 10;
+config.deauth_threshold_count = 5;         // frames observed
 ```
 
 ---
@@ -631,7 +642,7 @@ cd flipper_app/esp32_firmware
 | **GINTBN Multi-Board** | UART | WiFi + Sub-GHz + nRF24 (all-in-one) |
 | ESP32-WROOM/WROVER | UART | WiFi scanning, BLE extended |
 | ESP32-C5 | UART | WiFi scanning on 2.4 and 5 GHz, BLE extended |
-| ESP8266 | UART | WiFi scanning (limited) |
+| ESP8266 | UART | Radio type known to the protocol; no firmware for it in this repository |
 | CC1101 | SPI (via ESP32) | Extended Sub-GHz |
 | nRF24L01+ | SPI (via ESP32) | 2.4 GHz sniffer/injection |
 
@@ -690,7 +701,7 @@ USB port.
 
 What differs from the classic ESP32:
 
-- Network scans cover both bands and take about 10 s. Scans run in the
+- Network scans cover both bands and take about 12 s. Scans run in the
   background, so pings and commands are answered while one is in progress.
 - The deauth monitor (it can also report probe requests, which Flock Bridge does not ask for) hops 2.4 GHz channels 1-13 and the 5 GHz channels
   36, 40, 44, 48, 149, 153, 157, 161 and 165. It can be parked on any one 5 GHz
@@ -800,7 +811,11 @@ The firmware reports capabilities based on detected hardware:
 | nRF24 Inject | `0x200` | 2.4GHz packet injection |
 | nRF24 MouseJack | `0x400` | Wireless keyboard attack |
 | Zigbee | `0x800` | Zigbee scan / beacon |
+| WiFi 5 GHz | `0x1000` | 5 GHz scanning (ESP32 chips that support it) |
 | nRF24 Promiscuous | `0x2000` | Promiscuous device sweep (firmware 2.4.0+) |
+
+The firmware in `esp32_firmware/` never reports WiFi Deauth, WiFi Inject, Sub-GHz TX, BLE
+Advertise, nRF24 MouseJack or Zigbee.
 
 ### Protocol
 
@@ -841,8 +856,8 @@ The external radio manager auto-detects connected hardware via heartbeat.
 - **Payload Length:** Little-endian, max 500 bytes
 - **Payload:** Type-specific data. Multi-byte integers are little-endian
 
-There is no checksum and no start marker. The Flipper drops a message whose version is not 1
-or whose type it does not know, and answers a declared payload length over 500 with an Error.
+There is no checksum and no start marker. When the version is not 1 or the type is unknown, the
+Flipper drops one byte and looks for the next valid header, and answers a declared payload length over 500 with an Error.
 The same framing is implemented in the app (`scanner/flipper/FlipperProtocol.kt`) and in
 `tests/flock_protocol.py`.
 
@@ -868,19 +883,24 @@ The same framing is implemented in the app (`scanner/flipper/FlipperProtocol.kt`
 | 0x20 | Sub-GHz Config (listener profile) | App → Flipper |
 | 0x21 | IR Config (Opticom strobe listener on/off) | App → Flipper |
 | 0x22 | NRF24 Config (promiscuous sniffer on/off) | App → Flipper |
+| 0x23 | Probe Request | App → Flipper |
+| 0x24 | Probe Chunk | App → Flipper |
+| 0x25 | Probe Cancel | App → Flipper |
 | 0x26 | GPIO Loop Measure (on/off, window) | App → Flipper |
 | 0x27 | NFC-V Config (ISO 15693 UID reporting on/off) | App → Flipper |
 | 0x40 | Sub-GHz Scan Status | Flipper → App |
 | 0x41 | Sub-GHz Decoded Frame | Flipper → App |
 | 0x42 | Probe Done | Flipper → App |
+| 0x43 | Probe Result | Flipper → App |
+| 0x44 | Probe Observation | Flipper → App |
 | 0x45 | Loop Measurement | Flipper → App |
 | 0x46 | Passive Status | Flipper → App |
 | 0x47 | Sub-GHz Activity | Flipper → App |
 | 0x48 | NRF24 Device | Flipper → App |
 | 0xFF | Error Response | Flipper → App |
 
-`0x23`-`0x25` and `0x43`-`0x44` are not passive listener messages: they are reserved for the
-active-probe envelope messages (probe request, chunk, result, observation).
+`0x23`-`0x25` and `0x43`-`0x44` are not passive listener messages: they are the correlated
+active-probe envelope ([ACTIVE_PROBES_PROTOCOL.md](../../docs/ACTIVE_PROBES_PROTOCOL.md)).
 
 The five passive configuration messages (`0x20`-`0x22`, `0x26`, `0x27`) start or stop a
 listener. Each is answered with exactly one Passive Status (`0x46`):
@@ -889,7 +909,7 @@ listener. Each is answered with exactly one Passive Status (`0x46`):
 6 invalid request. All listeners are stopped when the phone disconnects (both USB and
 Bluetooth gone) and when the app exits.
 
-Two Flipper → App messages carry optional tails after their original payload
+Two Flipper → App Sub-GHz messages carry optional tails after their original payload
 (`protocol/flock_protocol.h`, written in `protocol/proto_serialize.c`). No message type was
 added for them. A reader that predates a tail ignores it; a reader that knows it treats a
 missing, short or other-version tail as "unknown".
@@ -936,6 +956,10 @@ struct {
 }
 ```
 
+A 19-byte tail follows these 23 bytes (`FlockProbeStatusTail`): probe schema version, implemented
+probes, protocol version and capabilities of the external board, and whether probes are armed and
+for how long.
+
 ---
 
 ## Configuration
@@ -954,6 +978,7 @@ struct FlockRadioSettings {
     bool enable_wifi;
     bool enable_ir;
     bool enable_nfc;
+    bool background_wifi_active_policy;  // Background WiFi active TX, off by default
 };
 ```
 
@@ -964,7 +989,7 @@ Defaults before any saved settings are loaded (`flock_bridge.c`):
 | Scanner | Default State | Default source | RSSI Threshold |
 |---------|---------------|----------------|----------------|
 | Sub-GHz | Enabled | Internal | -90 dBm |
-| BLE | Disabled | External (the internal BLE radio serves BT Serial) | -85 dBm |
+| BLE | Disabled | External (there is no internal BLE scan) | -85 dBm |
 | WiFi | Disabled | External | -90 dBm |
 | IR | Disabled | - | N/A |
 | NFC | Disabled | - | N/A |
@@ -974,10 +999,9 @@ Defaults before any saved settings are loaded (`flock_bridge.c`):
 | Parameter | Value |
 |-----------|-------|
 | Sub-GHz hop interval | 1000 ms (scheduler default 2500 ms, overridden in `flock_bridge.c`) |
-| BLE scan duration | 2000 ms |
-| BLE scan interval | 5000 ms |
+| BLE scan interval | 10000 ms (scheduler default 5000 ms, overridden in `flock_bridge.c`) |
 | WiFi scan interval | 10000 ms |
-| IR scan burst / interval | 3000 ms / 10000 ms |
+| IR scan | Continuous while enabled |
 | Scheduler tick | 100 ms |
 | Memory cleanup | 60000 ms |
 
@@ -1076,6 +1100,8 @@ make test-coverage
 tests/
 ├── unit/                    # Unit tests
 │   ├── test_protocol.py     # Protocol encoding/decoding
+│   ├── test_probe_*_c.py    # Host tests of the active-probe envelope, worker and results
+│   ├── test_subghz_*, test_tpms_decoders.* # Host tests of profiles, activity and decoders
 │   ├── test_passive_logic.c # Host test: strobe detector, loop arithmetic, ESB frames
 │   ├── test_passive_logic.py # Builds and runs it with the host C compiler
 │   ├── test_subghz_identity.c/.py # Host test of the transmitter identity
@@ -1083,7 +1109,7 @@ tests/
 ├── e2e/                     # End-to-end tests
 │   ├── test_fap_communication.py # Real device communication
 │   └── test_subghz_ble.py   # Sub-GHz and BLE scanners
-├── fixtures/sample_data.py  # Sample data
+├── fixtures/                # Sample data, recorded Sub-GHz pulses
 ├── flock_protocol.py        # Python implementation of the protocol
 ├── flipper_connection.py    # USB CDC connection handler
 ├── run_tests.py             # Test runner
@@ -1112,14 +1138,18 @@ flock_bridge/
 │   ├── msg_handler.c           # Protocol message routing
 │   ├── detection_callbacks.c   # Scanner result handling
 │   ├── settings.c              # Configuration persistence
+│   ├── hw_arbiter.c/.h         # Hardware shared by probes and listeners
+│   ├── passive/                # Passive listeners, one file per radio
 │   └── probes/                 # Active probes by type
 │       ├── probes.h            # Probe declarations
+│       ├── runtime/            # Probe worker, v2 envelope
 │       ├── subghz/replay.c
 │       ├── subghz/subghz_tx.c
 │       ├── ble/scan.c
 │       ├── wifi/probe.c
 │       ├── ir/strobe.c
 │       ├── lf/probe.c
+│       ├── lf/tire_schedule.c/.h
 │       ├── zigbee/beacon.c
 │       ├── nrf24/inject.c
 │       ├── gpio/pulse.c
@@ -1141,6 +1171,10 @@ flock_bridge/
 │   │   ├── subghz_scanner.h
 │   │   ├── subghz_decoder.c
 │   │   ├── subghz_identity.c/.h  # Transmitter identity hash
+│   │   ├── subghz_profiles.c/.h  # Listener profiles
+│   │   ├── subghz_activity.c/.h  # Activity windows
+│   │   ├── subghz_activity_stats.c/.h
+│   │   ├── protocols/            # Own decoders and radio presets
 │   │   └── subghz_internal.h
 │   ├── ble/                    # BLE scanner
 │   │   ├── ble_scanner.c
@@ -1154,7 +1188,8 @@ flock_bridge/
 │   │   └── wifi_deauth_detect.c
 │   ├── ir/                     # IR scanner
 │   │   ├── ir_scanner.c
-│   │   └── ir_scanner.h
+│   │   ├── ir_scanner.h
+│   │   └── ir_strobe_detect.c/.h # Opticom strobe rates
 │   └── nfc/                    # NFC scanner
 │       ├── nfc_scanner.c
 │       └── nfc_scanner.h
@@ -1167,13 +1202,15 @@ flock_bridge/
 │   ├── wips_engine_internal.h
 │   ├── external_radio.c/.h     # External module manager
 │   ├── external_radio_protocol.c
+│   ├── probe_wifi_policy.h     # When background WiFi scans may transmit
 │   └── external_radio_internal.h
 │
 ├── protocol/
 │   ├── flock_protocol.h        # Protocol definitions
 │   ├── proto_serialize.c       # Message encoding
 │   ├── proto_parse.c           # Message decoding
-│   └── proto_parse_probes.c    # Probe payload parsing
+│   ├── proto_parse_probes.c    # Probe payload parsing
+│   └── proto_probe_envelope.c  # v2 probe envelope
 │
 ├── scenes/
 │   ├── scenes.h                # Scene declarations

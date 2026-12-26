@@ -49,7 +49,7 @@ Many surveillance detection apps use simplistic scoring that leads to poor user 
 | Level / score consistency | `ThreatScoring.scoreBand()`, `alignScore()`, `reconcile()` | Applied by the repositories on every write and by the alert path. |
 | Impact factors | `detection/ImpactFactors.kt` | Used by `AlertPrecisionPolicy` (loud or quiet alerts) and shown in the UI. They do not enter any stored score. |
 
-The protocol handlers and monitors (cellular, GNSS, satellite, ultrasonic, RF, rogue WiFi, tracker analysis) set their own scores and levels: a per-pattern constant for BLE / WiFi signature matches, the IMSI-catcher score for cellular (with the downgrade and corroboration floors of `service/CellularScoring.kt`), the confidence mapped to 95 / 75 / 50 / 25 for GNSS, the anomaly type's base score with the monitor's confidence as level for WiFi, RF and ultrasonic anomalies, and a severity base plus context bonuses for satellite. `ThreatScoring.reconcile` then keeps the score inside the band of its level on every write. Details are in the per-protocol documents. Sections 2 to 5 and 7 below describe what the `ThreatScoring` code computes when it is called.
+The protocol handlers and monitors (cellular, GNSS, satellite, ultrasonic, RF, rogue WiFi, tracker analysis) set their own scores and levels: a per-pattern constant for BLE / WiFi signature matches, the IMSI-catcher score for cellular (with the downgrade and corroboration floors of `service/CellularScoring.kt`), the confidence mapped to 95 / 75 / 50 / 25 for GNSS, the anomaly type's base score with the monitor's confidence as level for WiFi, RF and ultrasonic anomalies, and a severity base plus context bonuses for satellite. `ThreatScoring.reconcile` then keeps the score inside the band of its level on every write. Details are in the per-protocol documents. Sections 2 and 3 below describe `ImpactFactors` and `ThreatScoring`.
 
 ---
 
@@ -126,6 +126,7 @@ graph TD
 | Device Type | Impact | Reason |
 |-------------|--------|--------|
 | `STINGRAY_IMSI` | 2.0 | Intercepts all cellular communications |
+| `CELLULAR_ANOMALY` | 2.0 | Cell change, switching or neighbourhood finding below HIGH |
 | `CELLEBRITE_FORENSICS` | 2.0 | Full device extraction capability |
 | `GRAYKEY_DEVICE` | 2.0 | Bypasses device encryption |
 | `MAN_IN_MIDDLE` | 2.0 | Intercepts all network traffic |
@@ -135,6 +136,7 @@ graph TD
 |-------------|--------|--------|
 | `GNSS_SPOOFER` | 1.8 | Can cause physical harm via misdirection |
 | `GNSS_JAMMER` | 1.8 | Denies navigation capability |
+| `GNSS_ANOMALY` | 1.8 | GNSS observation that is not graded as an attack |
 | `RF_JAMMER` | 1.8 | Denies all wireless communications |
 | `WIFI_PINEAPPLE` | 1.8 | Network attack platform |
 | `ROGUE_AP` | 1.7 | Credential theft capability |
@@ -158,6 +160,7 @@ graph TD
 | Device Type | Impact | Reason |
 |-------------|--------|--------|
 | `AIRTAG` | 1.5 | Stalking/tracking concern |
+| `APPLE_FIND_MY_DEVICE` | 1.5 | Stalking/tracking concern |
 | `TILE_TRACKER` | 1.5 | Stalking/tracking concern |
 | `SAMSUNG_SMARTTAG` | 1.5 | Stalking/tracking concern |
 | `GENERIC_BLE_TRACKER` | 1.5 | Stalking/tracking concern |
@@ -165,6 +168,7 @@ graph TD
 | `SURVEILLANCE_VAN` | 1.5 | Mobile surveillance platform |
 | `VEHICLE_TPMS` | 1.5 | Vehicle that keeps reappearing along the user's route (physical following) |
 | `DRONE` | 1.4 | Aerial surveillance capability |
+| `SURVEILLANCE_AIRCRAFT` | 1.4 | Aerial surveillance capability |
 
 #### Moderate Impact (1.2-1.3)
 | Device Type | Impact | Reason |
@@ -195,6 +199,7 @@ graph TD
 | `THERMAL_CAMERA` | 1.0 | Specialized imaging |
 | `NIGHT_VISION` | 1.0 | Specialized imaging |
 | `ULTRASONIC_BEACON` | 1.0 | Cross-device tracking |
+| `ULTRASONIC_JAMMER` | 1.0 | Blocks sound recording |
 | `SATELLITE_NTN` | 1.0 | Satellite communications |
 | `UNKNOWN_SURVEILLANCE` | 1.0 | Unclassified surveillance device |
 | `PENGUIN_SURVEILLANCE` | 1.0 | Known surveillance vendor |
@@ -379,7 +384,7 @@ graph LR
 - Single cell change while stationary (normal optimization)
 - Brief ultrasonic detection (could be TV ad beacon)
 - Weak signal detection at edge of range
-- Consumer device with slightly unusual characteristics
+- Neighbor's Ring doorbell or an Amazon Sidewalk device
 
 **User guidance**: Log for future reference. Watch for patterns over time.
 
@@ -390,10 +395,8 @@ graph LR
 **What it means**: Detection is interesting for awareness but not a security concern.
 
 **Examples**:
-- Neighbor's Ring doorbell
 - Retail Bluetooth beacon
-- Known Amazon Sidewalk bridge
-- Normal cellular handoff
+- Sub-GHz remote or sensor that belongs to the place
 
 **User guidance**: No action needed. Informational only.
 
@@ -427,7 +430,7 @@ flowchart TD
     style J fill:#c8e6c9
 ```
 
-The loop above describes how the project tunes its constants between releases; it is not an in-app learning mechanism. Marking a detection as a false positive or confirming it as a threat in the app updates that stored detection only. Scores and impact factors are compile-time constants.
+The loop above describes how the project tunes its constants between releases; it is not an in-app learning mechanism. Marking a detection as a false positive or confirming it as a threat in the app updates that stored detection only; with "Feedback Learning" on, verdicts on a device type also move the confidence shown with an AI analysis (`ai/AnalysisFeedbackTracker.kt`), never a level or score. Scores and impact factors are compile-time constants.
 
 ### How Thresholds Were Determined
 
@@ -465,13 +468,15 @@ Thresholds may be adjusted based on:
 
 ### False Positive vs False Negative Balance
 
+> The rule in force is `.claude/rules/detections.md`; where the paragraph below differs, that one applies.
+
 The current calibration prioritizes **reducing false positives** at the cost of potentially missing some real threats. This decision was made because:
 
 - False positives erode user trust faster than missed detections build it
 - Users can increase sensitivity if they prefer more alerts
 - Most users are not under active targeted surveillance
 
-**If you are a high-risk individual**, consider the Paranoid protection preset (all patterns enabled, more sensitive thresholds) and accepting more false positives.
+**If you are a high-risk individual**, consider the Paranoid protection preset (all patterns except the opt-in WiFi Aware Remote ID, more sensitive thresholds) and accepting more false positives.
 
 ### Environmental Sensitivity
 
@@ -479,7 +484,7 @@ The system may produce different results in different environments:
 
 | Environment | Effect | Mitigation |
 |-------------|--------|------------|
-| Urban canyon | More GNSS false positives | Multipath penalty applied |
+| Urban canyon | More GNSS false positives | Multipath pattern off by default; a spoofing report needs a sustained run of frames |
 | Dense WiFi | More WiFi false positives | Consumer device recognition |
 | Indoor | Weaker signals, more variability | Signal strength adjustments |
 | Moving | More cell changes | Movement context considered |
@@ -513,6 +518,7 @@ To add a new device type:
 2. Add impact factor in `detection/ImpactFactors.kt` (`ImpactFactorsTest` fails for a `DeviceType` without an entry)
 3. Add detection method to `DetectionMethod` enum if needed
 4. Update relevant handler to detect the new type
+5. Add the profile, plain wording and advice; the full list is in [docs/dev/adding-detections.md](../dev/adding-detections.md)
 
 ### Calibrating Impact Factors
 

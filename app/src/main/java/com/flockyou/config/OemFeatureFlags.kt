@@ -34,7 +34,7 @@ import com.flockyou.BuildConfig
  * ## Flavor Defaults
  *
  * - sideload: All features enabled (standard Play Store / APK install)
- * - system: All features enabled (system privileged app)
+ * - system: as sideload, without the self-updater (system privileged app)
  * - oem: Configurable via gradle.properties (defaults to all enabled)
  *
  * ## Features

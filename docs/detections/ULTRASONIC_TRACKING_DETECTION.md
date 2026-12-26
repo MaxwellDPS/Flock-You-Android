@@ -72,7 +72,7 @@ sequenceDiagram
 - FTC and New Jersey AG reached $2.2 million settlement
 - Established precedent that covert viewing data collection is deceptive
 
-**2018: Alphonso Investigation**
+**2017: Alphonso Investigation**
 - New York Times investigation revealed Alphonso SDK in 1,000+ apps including children's games
 - Apps like "Honey Quest" and "Pool 3D" were found to be listening for TV audio fingerprints
 - Led to increased FTC scrutiny of TV attribution services
@@ -140,7 +140,7 @@ const val ULTRASONIC_BUILTIN_HIGH_HZ = 22_000
 const val ULTRASONIC_MIN_BAND_HZ = 500
 ```
 
-The frequency-range sliders (`UltrasonicThresholds.frequencyRangeStart`, default 18,000, and `frequencyRangeEnd`, default 22,000) shift these edges by the slider's distance from its default: low = 17,500 + (start - 18,000), high = 22,000 + (end - 22,000), high capped at Nyquist, and the band never narrower than 500 Hz. At 48 kHz capture the upper edge can therefore be raised to 24 kHz; at 44.1 kHz it stops at 22,050 Hz. Changing the band resets the noise floor and the learnt per-bucket floor.
+The frequency-range sliders (`UltrasonicThresholds.frequencyRangeStart`, default 18,000, and `frequencyRangeEnd`, default 22,000) shift these edges by the slider's distance from its default: low = 17,500 + (start - 18,000), high = 22,000 + (end - 22,000), high capped at Nyquist, and the band never narrower than 500 Hz. The upper slider ends at 22,000 Hz, so in the app the upper edge can only be lowered, not raised. Changing the band resets the noise floor and the learnt per-bucket floor.
 
 ### Beacon Frequency Spectrum
 
@@ -153,7 +153,7 @@ Each 4096-sample frame is analysed by `UltrasonicSpectrum.analyze` (`service/Ult
 1. A **Hann window** is applied so a strong tone does not leak into every other bin.
 2. **Every DFT bin** in the analysed band is evaluated (each with a Goertzel recurrence), not just a fixed grid of frequencies. Levels are in **dBFS**: a full-scale sine reads 0 dB regardless of frame length.
 3. Bins are grouped into **100 Hz buckets**; the strongest bin of each bucket is kept, and its frequency is refined by parabolic interpolation so the real tone frequency can be tracked. Its **prominence** (how far it stands above the median bin of its own bucket) tells a tone (prominence >= 15 dB, `TONAL_PROMINENCE_DB`) from noise filling the bucket.
-4. The **median bin level** across the band is the noise-floor estimate. The median ignores the few bins a beacon occupies, so the floor follows the room, not the signal. The detector smooths it (90% previous, 10% new) after seeding it from the first frame. Silent and clipped frames do not move it.
+4. The **median bin level** across the band is the noise-floor estimate. The median ignores the few bins a beacon occupies, so the floor follows the room, not the signal. The detector smooths it (90% previous, 10% new) after a warm-up of 10 frames in which the quietest median is used. Silent and clipped frames do not move it.
 5. **Per-bucket floor** (`UltrasonicMicResponse`): phone microphones roll off toward the top of the band, so each bucket's floor is learnt as an offset from the band median (learn rate 0.02 per frame, capped at ±12 dB). Buckets whose strongest bin is a tone, and buckets within 300 Hz of a tone in the same frame, are not learnt from. The offsets are kept in memory only and reset when the band, audio source or sample rate changes.
 
 A bucket counts as on in a frame when its peak is more than the detection threshold above its own floor (band floor + learnt offset). Leakage of one tone into the neighbouring bucket is removed before tracking.
@@ -169,7 +169,7 @@ const val BUCKET_HZ = 100
 
 - **Audio source**: tried in the order UNPROCESSED (only if the device reports `PROPERTY_SUPPORT_AUDIO_SOURCE_UNPROCESSED`), VOICE_RECOGNITION, MIC, each at 48 kHz then 44.1 kHz. The configuration that worked last time is tried first.
 - **Bin width**: `sampleRate / FFT_SIZE`, about 11.7 Hz at 48 kHz and 10.8 Hz at 44.1 kHz.
-- **Scan timing**: a 5 s scan every 20 s by default (`ultrasonicScanDurationSeconds` / `ultrasonicScanIntervalSeconds` in `data/ScanSettings.kt`; limited to 3-15 s and 15-120 s). Frames are read back to back. The microphone listens only in these windows, so a single short burst that falls between two scans is missed.
+- **Scan timing**: a 5 s scan followed by a 20 s pause by default (`ultrasonicScanDurationSeconds` / `ultrasonicScanIntervalSeconds` in `data/ScanSettings.kt`; limited to 3-15 s and 15-120 s). Frames are read back to back. The microphone listens only in these windows, so a single short burst that falls between two scans is missed.
 - **Capture health** (`UltrasonicCapture.ScanHealth`), judged per scan:
   - **SILENT**: at least 90% of frames are all zeros (Android has muted the microphone for the app). The scan is not analysed and the status says so.
   - **CLIPPING**: at least 50% of frames clip (at least 0.1% of samples at or above 32,760). Clipped frames are skipped; the rest of the scan is analysed and the issue is shown.
@@ -239,8 +239,8 @@ Ultrasonic "recording blockers" drive transducers hard, usually above 24 kHz. `U
 
 - Per frame it compares the median level of the **top band** (22 kHz to Nyquist - 200 Hz) with a **reference band** (18-21 kHz).
 - A frame carries the signature when the top band stands at least 20 dB above the reference beyond this device's learnt tilt (the tilt is capped at 10 dB so learning cannot hide a jammer, and the contrast must be at least 6 dB in any case).
-- A scan carries it when at least 80% of at least 20 analysed frames do. It is reported after **2 scans in a row**.
-- A steady rise of the 1-8 kHz audible band by at least 10 dB over its earlier level (frame-to-frame spread at most 4 dB) corroborates it. The report is **LOW** without corroboration and **MEDIUM** with it, so it never alerts by itself.
+- A scan carries it when at least 80% of at least 20 analysed frames do. It is reported after **2 such scans** in one episode; an episode ends after 3 scans without the signature.
+- A steady rise of the 1-8 kHz audible band by at least 10 dB over its earlier level (frame-to-frame spread at most 4 dB) corroborates it when it is measured in 2 of those scans. Without an earlier level, as when scanning starts next to a running jammer, it cannot corroborate. The report is **LOW** without corroboration and **MEDIUM** with it, so it never alerts by itself.
 - It is a signature, not an identification: any strong emitter that fills 22-24 kHz looks the same. An emitter wholly above the capture band, or one strong enough to clip the microphone (shown as a capture issue), is not seen.
 
 Reported as "Possible Microphone Jammer" (device type `ULTRASONIC_JAMMER`, method `ULTRASONIC_MIC_JAMMER`), toggled by the Microphone Jammer Signature pattern.
@@ -270,7 +270,7 @@ The systems below are background on how ultrasonic tracking has been deployed. *
 
 **History & Status**:
 - Found in 1,000+ apps including children's games
-- New York Times investigation in 2017-2018
+- New York Times investigation in December 2017
 
 **Apps Found In**: Games like "Honey Quest", "Pool 3D", and various utility apps
 
@@ -811,12 +811,12 @@ Even after app uninstall, collected data persists with data brokers.
 
 - **Android 9+**: Background apps have limited microphone access; when Android mutes the microphone for the app (privacy switch, another app holding the input, background restriction) the capture is all zeros, which the detector reports as "delivering silence" instead of a clean scan
 - **Foreground Service Required**: Continuous monitoring requires foreground service
-- **Battery Impact**: The duty cycle (5 s every 20 s by default) limits but does not remove the battery cost
+- **Battery Impact**: The duty cycle (a 5 s scan, then a 20 s pause by default) limits but does not remove the battery cost
 
 ### Frequencies Outside Detection Range
 
 - **Below 17.5 kHz**: Not monitored with the default frequency-range setting
-- **Above 22 kHz**: Not analysed with default settings; at 48 kHz capture the upper edge can be raised to 24 kHz, at 44.1 kHz the limit is 22,050 Hz
+- **Above 22 kHz**: Not analysed for beacons; the upper frequency slider ends at 22 kHz
 - **Above 24 kHz**: Never captured; the jammer check sees only what spills into 22-24 kHz
 
 ### Encrypted/Obfuscated Beacons

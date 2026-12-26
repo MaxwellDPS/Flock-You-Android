@@ -329,8 +329,8 @@ enum class ProtectionPreset(
      */
     fun getEnableRfDetection(): Boolean = when (this) {
         // The switch starts the WiFi-scan analyser (jamming indicator, drone WiFi, camera
-        // clusters) and the tyre-sensor watch. No hardware is needed for the first; it is
-        // off below PARANOID because inference from WiFi scans is false-alarm prone.
+        // clusters). No hardware is needed; it is off below PARANOID because inference from
+        // WiFi scans is false-alarm prone. Tyre sensors have their own toggle (TPMS_FOLLOWING).
         ESSENTIAL -> false
         BALANCED -> false
         PARANOID -> true    // Enable everything

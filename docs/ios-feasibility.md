@@ -45,13 +45,13 @@ The last row matters most. On Android the project escapes limits by moving up pr
 - AirTag / Find My separated-mode adverts are visible to third-party apps (AirGuard ships on iOS). Apple's own unwanted-tracking alerts already cover AirTags and, through the Apple/Google DULT spec, many third-party trackers. Flock-You would add Tile (no auto-alert), cheap clones and the non-tracker categories.
 
 **What does not**
-- **No MAC addresses.** The OUI prefix table (`DetectionPatterns.kt` MacPrefix) cannot be used, and neither can the locally-administered-bit check (`BleAddressTracker.kt`). Body cams and police gear matched only by OUI are missed.
+- **No MAC addresses.** The OUI prefix tables (`DetectionPatternsIdentityTables.kt`, `DetectionPatternsVendorOuis.kt`) cannot be used, and neither can the locally-administered-bit check (`BleAddressTracker.kt`). Body cams and police gear matched only by OUI are missed.
 - The `identifier` changes whenever the device's resolvable private address rotates, so "same device seen at 3 locations" must rely on **payload fingerprinting**, which `TrackerSignature.kt` already does.
 - iBeacon frames are removed from CoreBluetooth results (CoreLocation handles them, and only for UUIDs you name in advance).
 - **Background:** scans must name service UUIDs, duplicates are coalesced, scan responses are not read, and the rate is throttled. Per Apple DTS, iOS 26 lets a **Live Activity** keep scanning without those limits, but not on a locked screen with the display off. Tracker following detection in the background is therefore weak. The phone in your pocket is exactly where it matters.
 - Classic Bluetooth discovery is not available at all.
 
-**Verdict:** foreground BLE ~70% of Android sideload. Background ~20%.
+**Verdict:** foreground BLE ~60% of Android sideload. Background ~20%.
 
 ### 2.2 WiFi: not feasible on the phone
 
@@ -73,7 +73,7 @@ The last row matters most. On Android the project escapes limits by moving up pr
 
 - CoreLocation returns a fused position: `horizontalAccuracy`, `speed`, `course`, `timestamp`. It has no satellite list, C/N0, AGC or constellation data.
 - `CLLocation.sourceInformation` (iOS 15+) flags `isSimulatedBySoftware` and `isProducedByAccessory`. That catches developer-tool and accessory spoofing, not RF spoofing.
-- Possible heuristics: impossible jumps checked against CoreMotion (accelerometer/pedometer say stationary, yet the position moved km), GPS time against the network-synced system clock, and accuracy collapse in the open as a jamming hint. All are weaker than the C/N0 uniformity test in `GnssDetectionHandler`.
+- Possible heuristics: impossible jumps checked against CoreMotion (accelerometer/pedometer say stationary, yet the position moved km), GPS time against the network-synced system clock, and accuracy collapse in the open as a jamming hint. All are weaker than the C/N0 uniformity test in `GnssCn0Flatness`.
 - External option: a u-blox M10/F9 on the ESP32 provides C/N0 per satellite, AGC/jamming indicators and **built-in spoofing detection** (`UBX-NAV-STATUS spoofDetState`, `UBX-SEC-SIG`) (§3.4).
 
 ### 2.5 Ultrasonic: feasible
@@ -113,7 +113,7 @@ iOS has satellite features (Emergency SOS, Messages, Find My via satellite) and 
 
 1. It does what iOS will not: WiFi monitor mode, real BLE MACs, sub-GHz, raw GNSS and cell data.
 2. **Background survival.** An app with the `bluetooth-central` background mode that holds a *connected* peripheral is woken for every GATT notification, even when suspended, and state restoration relaunches it after the system kills it. The ESP32 does the scanning and pushes compact detection events, and the phone wakes only to score and alert. That reverses the iOS background problem.
-3. It reuses existing work. `flipper_app/esp32_firmware/` already speaks a framed binary protocol (`[0xAA][LEN_H][LEN_L][CMD][PAYLOAD][CRC8]`) with WiFi scan/monitor commands, CC1101 sub-GHz and capability bits. That protocol can travel over a BLE NUS characteristic instead of UART.
+3. It reuses existing work. `flipper_app/esp32_firmware/` already speaks a framed binary protocol (`[0xAA][LEN_H][LEN_L][CMD][PAYLOAD][XOR checksum]`) with WiFi scan/monitor commands, CC1101 sub-GHz and capability bits. That protocol can travel over a BLE NUS characteristic instead of UART.
 
 ### 3.2 What the ESP32 can sense
 
@@ -123,10 +123,10 @@ iOS has satellite features (Emergency SOS, Messages, Find My via satellite) and 
 | 5 GHz WiFi | **ESP32-C5** only | same | Already targeted in both firmwares |
 | Deauth/disassoc frames | any | deauth-rate detection | Promiscuous mgmt filter |
 | Probe requests | any | following-device, Pineapple/Karma detection | |
-| BLE adverts **with MAC** | ESP32, S3, C3, C5, C6 | **OUI matching, LAA bit, address-rotation tracking**: everything iOS hides | Firmware gap: today the multiboard firmware NACKs `CMD_BLE_SCAN_START` because the ESP32's own BLE is unused. Add NimBLE observer scanning |
-| Sub-GHz 300–928 MHz | CC1101 over SPI | `RfDetectionHandler` | Already in `flock_multiboard.ino` |
+| BLE adverts **with MAC** | ESP32, S3, C3, C5, C6 | **OUI matching, LAA bit, address-rotation tracking**: everything iOS hides | Already in both firmwares: `CMD_BLE_SCAN_START` runs a passive scan (`flock_ble_scan.h`) |
+| Sub-GHz 300–928 MHz | CC1101 over SPI | `FlipperSubGhzClassifier` | Already in `flock_multiboard.ino` |
 | 2.4 GHz raw (non-WiFi/BLE) | nRF24L01+ | drone/jammer energy | Already present |
-| GNSS raw | u-blox M10 over UART | `GnssDetectionHandler` C/N0 uniformity, jamming, plus u-blox spoof flags | ~$15 module; keep its antenna clear |
+| GNSS raw | u-blox M10 over UART | `detection/gnss/` C/N0 uniformity, jamming, plus u-blox spoof flags | ~$15 module; keep its antenna clear |
 | Cellular | Quectel EG25/BG95, SIMCom SIM7600 | `CellularMonitor*` scoring | `AT+QENG="servingcell"` / `"neighbourcell"` give cell ID, TAC, EARFCN, PCI, RSRP. It reports what the *module* camps on, not the phone. A fake cell shows up only if the module would also attach. Needs a SIM (or emergency-only camping, **verify**) |
 | Ultrasonic | I2S MEMS mic (e.g. ICS-43434 @ 48 kHz+) | `UltrasonicDetector` | Optional; the phone mic is usually enough |
 
@@ -230,7 +230,7 @@ Alternative: a separate Swift app, with the pattern DB exported as JSON at build
 ## 8. Recommended next steps
 
 1. Spike: a minimal SwiftUI app, CoreBluetooth foreground scan, `BleNamePatterns` exported as JSON, and the AirTag/Tile/Flipper-spam checks. Measure what's lost without MACs.
-2. Firmware: add NimBLE observer scanning to the ESP32 firmwares (fill the `CMD_BLE_SCAN_START` gap) and a BLE NUS transport for the existing frame protocol.
+2. Firmware: add a BLE NUS transport for the existing frame protocol (`CMD_BLE_SCAN_START` is already implemented).
 3. Test background guard mode: puck notifications waking a suspended app over hours, and state restoration after the app is killed.
 4. Decide KMP vs a separate Swift app after the spike.
 5. SDR: Pi Zero 2 W USB-gadget prototype running rtl_433 + an energy detector, sending JSON events.

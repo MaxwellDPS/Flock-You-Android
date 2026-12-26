@@ -23,7 +23,7 @@ When adding a new detection, update these files **in order**:
 4. **Pattern files** - Add detection patterns: `SsidPatterns.kt` (SSID), `BleNamePatterns.kt` (BLE name), `DetectionPatternsIdentityTables.kt` / `DetectionPatternsVendorOuis.kt` (MAC OUI), `VendorBleSignatures.kt` (BLE company ID / service UUID)
 5. **DeviceTypeInfoEntries.kt** - Add `DeviceTypeInfo` entry with description and context
 6. **Handler File** - Add detection logic to appropriate handler (if needed)
-7. **Handler File** - Add LLM prompt generation for the new device type
+7. **Profile and wording** - Add a `DeviceTypeProfile` in `detection/profile/` (LLM context comes from here; handlers build no prompts), a title and meaning in `ai/PlainWords.kt`, a branch in `ai/ThreatAdvice.kt` and, for a tracker, an entry in `TRACKER_DEVICE_TYPES` (`locate/LocateGuidance.kt`)
 8. **ThemeExtensions.kt** - Add icon mapping (if custom icon needed)
 9. **Tests** - Add unit tests for pattern matching and scoring
 10. **Documentation** - Update relevant docs
@@ -34,7 +34,7 @@ When adding a new detection, update these files **in order**:
 
 ## Detection Architecture Overview
 
-Flock-You uses a **handler-based architecture** where each detection protocol (WiFi, BLE, Cellular, etc.) has a dedicated handler responsible for analyzing scan data and producing detections.
+BLE, WiFi, cellular and satellite have a handler class in `detection/handler/`; GNSS, ultrasonic and RF detections are produced by their monitors. There is no common handler interface.
 
 ### Core Components
 
@@ -47,7 +47,7 @@ Flock-You uses a **handler-based architecture** where each detection protocol (W
 | VendorBleSignatures.kt | BLE company ID / 16-bit service UUID signatures | `app/src/main/java/com/flockyou/data/model/` |
 | DeviceTypeInfoEntries.kt | Per-device-type descriptions | `app/src/main/java/com/flockyou/data/model/` |
 | ImpactFactors.kt | Impact factor table (single source for all device types) | `app/src/main/java/com/flockyou/detection/` |
-| ThreatScoring.kt | Scoring system - confidence, severity (impact factors delegate to ImpactFactors.kt) | `app/src/main/java/com/flockyou/detection/` |
+| ThreatScoring.kt | Severity bands, level/score consistency (impact factors delegate to ImpactFactors.kt) | `app/src/main/java/com/flockyou/detection/` |
 | WifiDetectionHandler.kt | WiFi AP scanning | `app/src/main/java/com/flockyou/detection/handler/` |
 | BleDetectionHandler.kt | Bluetooth LE devices | `app/src/main/java/com/flockyou/detection/handler/` |
 | CellularDetectionHandler.kt | Cell tower anomalies | `app/src/main/java/com/flockyou/detection/handler/` |
@@ -169,7 +169,7 @@ VendorBleSignature(
 ),
 ```
 
-### Step 4: Add Device Type Info (For LLM Context)
+### Step 4: Add Device Type Info (Shown to the User)
 
 **File:** `app/src/main/java/com/flockyou/data/model/DeviceTypeInfoEntries.kt` - add a branch to the `when` in `DeviceTypeInfoEntries.getInfo()`.
 
@@ -299,12 +299,13 @@ fun `impact factor exists for YOUR_NEW_DEVICE`() {
 - [ ] `ImpactFactors.kt` - Impact factor in the `factors` map
 - [ ] `SsidPatterns.kt` / `BleNamePatterns.kt` / `DetectionPatternsIdentityTables.kt` / `VendorBleSignatures.kt` - Pattern(s) added
 - [ ] `DeviceTypeInfoEntries.kt` - `DeviceTypeInfo` entry added
+- [ ] `detection/profile/`, `ai/PlainWords.kt`, `ai/ThreatAdvice.kt` - profile, plain wording, advice
 
 ### Conditional Changes
 - [ ] `Detection.kt` - `DetectionMethod` enum (if new method)
 - [ ] Handler file - Custom detection logic (if needed)
 - [ ] `ThemeExtensions.kt` - Custom icon (if emoji insufficient)
-- [ ] `data/DetectionSettings.kt` pattern enum and `data/ProtectionPreset.kt` - if the detection needs its own settings toggle. Add a toggle only when a live check is controlled by it (map it in `service/DetectionSettingsGate.kt`); toggles that no check read were removed
+- [ ] `data/DetectionSettings.kt` pattern enum and `data/ProtectionPreset.kt` - if the detection needs its own settings toggle. Add a toggle only when a live check is controlled by it (map it in `service/DetectionSettingsGate.kt`, or in the handler for cellular and satellite); toggles that no check read were removed
 
 ### Quality Checks
 - [ ] Pattern regex tested with positive and negative cases

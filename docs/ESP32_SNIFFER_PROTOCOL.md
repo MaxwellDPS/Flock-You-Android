@@ -127,11 +127,11 @@ dwell (50 ms per frequency) and the nRF24 series (16 sweeps per record) are fixe
 | 0x1F | STATS | see below, once per second while capturing |
 
 `caps` is a comma-separated list of: `wifi`, `ble`, `ble_ext`, `ieee154`, `subghz`, `nrf24`.
-The firmware always lists `wifi` and `ble`; `subghz` and `nrf24` only when the module answered
-at start-up. `fw` is at most 24 characters and `chip` at most 16 (the firmware sends its
-version, currently `0.1.0`, and the ESP-IDF target name such as `esp32c5`). The app does not
+The firmware always lists `wifi`; `ble` only when the Bluetooth controller started; `subghz` and
+`nrf24` only when the module answered at start-up. `fw` is at most 24 characters and `chip` at most 16 (the firmware sends its
+version, `SNIFFER_FW_VERSION` in `esp32_sniffer/main/sniffer.h`, and the ESP-IDF target name such as `esp32c5`). The app does not
 accept a board whose HELLO_RSP has no `proto` (the reply is not recognised as a sniffer, and
-the session ends as rejected after 6 s), a `proto` other than 1, or anything but an explicit
+after 6 s the device is treated as not a sniffer), a `proto` other than 1, or anything but an explicit
 `tx=0` (a missing `tx` counts as "may transmit").
 
 ACK status: `0` ok, `1` bad argument, `2` unsupported, `3` busy, `4` internal error. The
@@ -255,8 +255,9 @@ anything else can be): deauthentication, disassociation, ACK, HELLO_RSP, STATS.
 - A board is an untrusted input, like the air: whatever answers HELLO can make the app show
   detections. Rows that come from a board alone say so ("Heard by the USB sniffer board").
 - One board: WiFi and BLE share it. Two boards: the one with the most WiFi bands does WiFi,
-  the other does BLE. 802.15.4 never runs on the board doing WiFi; it goes to the first other
-  board that supports it. CC1101 and nRF24 modules run on whichever board has them. A board
+  the other does BLE. 802.15.4 goes to the first board that supports it and is not doing WiFi;
+  it shares the WiFi board only when the user switches on "Zigbee on a shared board" (off by
+  default). CC1101 and nRF24 modules run on whichever board has them. A board
   with no role stands by (`EspBoardRoles`).
 - What the app puts in START (`EspCaptureConfig`, `EspBoardRoles`): `snaplen=512` always
   (not the firmware default 256); `dwell_ms=200` on a WiFi-only board, `250` otherwise; an

@@ -1,6 +1,6 @@
 # Active probes PR2: runs, observations, evidence, and Tire Kicker
 
-Status: normative for PR2. PR1 remains in force except where this document explicitly extends it. PR2 is an incremental vertical slice, not the completion of every catalog row. It adds the run model, Room schema 14, the coordinator/executor boundary, real Flipper execution through that boundary, working history/detail/export and privacy lifecycle, and typed Tire Kicker inputs with bounded TPMS evidence. It does not claim that Direct-USB Zigbee, phone presence, or all input-starved probes are now runnable.
+Status: normative for PR2. PR1 remains in force except where this document explicitly extends it. PR2 is an incremental vertical slice, not the completion of every catalog row. It adds the run model, Room schema 14, the coordinator/executor boundary, real Flipper execution through that boundary, working history/detail/export and privacy lifecycle, and typed Tire Kicker inputs with bounded TPMS evidence. It does not claim that Direct-USB Zigbee, phone presence, or all input-starved probes are now runnable. The schema numbers below are those of PR2; later features have raised `SCHEMA_VERSION` further.
 
 All timestamps ending in `Ms` are signed Kotlin `Long` wall-clock milliseconds unless explicitly called firmware uptime. Firmware uptime is unsigned, wraps modulo 2^32, and is not wall time. Persist enum **names**, never ordinals. UUIDs are random local UUID strings; they are not wire operation IDs. No run or export path adds a network request or telemetry.
 
@@ -206,7 +206,7 @@ There is deliberately no FK to `detections` and no uniqueness on `(wireOperation
 
 For schema-version tooling, enable Room schema export and check in the pre-change 13 schema plus generated 14 schema. Add an Android `MigrationTestHelper` test that builds a real v13 database with representative existing rows, applies `MIGRATION_13_14`, and runs Room validation at 14. Assert old data survives, exact columns/nullability/PK/FK/indices exist, a run and observation round-trip, cascade deletion, and no `Detection` FK. Add real DAO tests for terminal conditional updates, dedupe, bounds and purge. Compile AndroidTest in CI; if no device/emulator is attached, explicitly record **compiled, not executed**, rather than calling it an executed migration test. The existing JVM migration-path registry tests are necessary but not sufficient.
 
-If 13.json was not previously exported, capture it from the unmodified pre-change schema, not from a hand-invented approximate model. `exportSchema=true`, `room.schemaLocation`, `room-testing:2.6.1` and ProGuard/R8 serialization rules, if any become necessary, belong to this slice.
+If 13.json was not previously exported, capture it from the unmodified pre-change schema, not from a hand-invented approximate model. `exportSchema=true`, `room.schemaLocation`, `room-testing` (same version as Room) and ProGuard/R8 serialization rules, if any become necessary, belong to this slice.
 
 ## 3. Repository and session/privacy contract
 
@@ -342,14 +342,14 @@ Legacy two-byte parsing remains compatible indefinitely. The existing legacy par
 For each selected frequency, in stable mask order 315 then 433.92:
 
 1. Park/pause the scheduler's existing Sub-GHz scanner through `flock_probe_subghz_radio_acquire` and retain ownership until all receive/tune/worker cleanup finishes. Restore its prior mode/frequency/preset through existing release paths on every exit.
-2. Start a dedicated receiver using the same actual `subghz_environment` / built-in `subghz_protocol_registry` / `SubGhzScanner.decoded_callback` infrastructure. Do not create a weather-sensor-to-TPMS fiction from the local enum ID alone.
+2. Start a dedicated receiver using the same actual `subghz_environment` / installed protocol registry (built-in protocols merged with the app's own decoders) / `SubGhzScanner.decoded_callback` infrastructure. Do not create a weather-sensor-to-TPMS fiction from the local enum ID alone.
 3. Run the bounded baseline window, retune safely when no frame transition can be truncated, stop/join before changing executor phase, and emit its window record plus each decoded event. Then perform the next baseline.
 4. Start the LF carrier; emit `RF_OUTPUT START` only after the hardware start path succeeds. Stop in bounded cancel/disarm/deadline slices, emit output STOP with the true stop reason, and always reset pins.
 5. Run each bounded post window in the same order, emitting decoded events before its window record. Stop all receive activity, release ownership, then emit terminal `COMPLETED`/refusal/cancel/timeout/interrupted. No observation follows terminal.
 
 A failed frequency tune/receiver allocation yields bounded `UNKNOWN` evidence and, if LF output is still possible, does not pretend the run failed at TX. Cancellation stops both current listen and LF output cooperatively; the full operation remains within 9000 ms including cleanup. Listen and decode callbacks are in the active phase only; a late callback is associated with its captured phase/scanner generation or dropped, never guessed into post.
 
-Decoder truth is checked against the actual installed registry and receiver/preset support. Stock may lack a TPMS decoder; report `NO_TPMS_DECODER` when that is positively determined and `COVERAGE_UNKNOWN` when it cannot enumerate/prove coverage. `NO_RESPONSE` is emitted only for a completed covered window with an available compatible decoder and zero valid relevant decodes. Any received decoder text is passed unchanged to the real `TpmsFrameParser` on the phone; a parser miss leaves raw `UNKNOWN`, not a made-up sensor ID.
+Decoder truth is checked against the actual installed registry and receiver/preset support. Stock may lack a TPMS decoder (the app adds Ford and Toyota ones); report `NO_TPMS_DECODER` when that is positively determined and `COVERAGE_UNKNOWN` when it cannot enumerate/prove coverage. `NO_RESPONSE` is emitted only for a completed covered window with an available compatible decoder and zero valid relevant decodes. Any received decoder text is passed unchanged to the real `TpmsFrameParser` on the phone; a parser miss leaves raw `UNKNOWN`, not a made-up sensor ID.
 
 ### 5.4 New observation bodies
 

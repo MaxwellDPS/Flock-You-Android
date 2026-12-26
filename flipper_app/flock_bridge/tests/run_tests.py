@@ -9,7 +9,7 @@ Usage:
     python run_tests.py unit
 
     # Run e2e tests (Flipper required)
-    python run_tests.py e2e --flipper-required
+    python run_tests.py e2e
 
     # Run all tests with coverage
     python run_tests.py all --coverage

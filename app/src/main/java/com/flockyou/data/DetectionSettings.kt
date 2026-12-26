@@ -182,7 +182,7 @@ enum class RfPattern(val displayName: String, val description: String, val defau
     // were stored under it; hidden transmitters have their own switch (STEADY_CARRIER).
     HIDDEN_TRANSMITTER("Infrared Signals (Flipper)", "Stores infrared remote-control signals decoded by a Flipper Zero", true),
     TPMS_FOLLOWING("Vehicle Following (TPMS)", "Flags a vehicle whose tyre pressure sensor ID keeps reappearing along your route (needs Flipper Zero)", true),
-    INTERFERENCE("WiFi Environment Change", "Flags a sudden change in the number or strength of nearby WiFi networks", false),
+    INTERFERENCE("WiFi Environment Change", "Flags a sudden loss of strength across nearby WiFi networks", false),
     SUBGHZ_SIGNAL("Sub-GHz Signals (Flipper)", "Stores sub-GHz transmissions decoded by a Flipper Zero: remotes, sensors, repeated codes and undecoded carriers", true),
     SUBGHZ_FOLLOWING("Sub-GHz Transmitter Following (Flipper)", "Flags a decoded remote or sensor that a Flipper Zero received at three or more of your places. A transmitter you carry yourself gives the same pattern", true),
     // Its own switch, so turning off routine decoded-signal storage (SUBGHZ_SIGNAL, which the
@@ -331,7 +331,7 @@ data class DetectionSettings(
     val enableBleDetection: Boolean = true,
     val enableWifiDetection: Boolean = true,
     val enableGnssDetection: Boolean = false,          // Disabled by default - high false positive rate
-    val enableRfDetection: Boolean = false,           // Disabled by default - requires Flipper Zero or system privileges
+    val enableRfDetection: Boolean = false,           // Disabled by default - WiFi-scan inference, prone to false alarms; no hardware needed
     val enableUltrasonicDetection: Boolean = false,   // Disabled by default - privacy consent required
     // enableHiddenNetworkRfAnomaly was removed: nothing read it. The hidden-network check is
     // switched by the HIDDEN_NETWORK pattern toggle; a stored value is ignored.

@@ -258,9 +258,9 @@ fun isDowngradeTo2g(previousNetworkType: Int, currentNetworkType: Int): Boolean 
     generation(previousNetworkType) >= 3 && generation(currentNetworkType) == 2
 ```
 
-`analyzeForAnomaliesImproved` checks this right after the suspicious network ID, and evaluates it even during the global anomaly cooldown (the transition is seen only once). It is subject to the same 3 second per-type limit as every other type (section 7.4).
+`analyzeForAnomaliesImproved` checks this right after the suspicious network ID, and evaluates it even during the global anomaly cooldown (the transition is seen only once). It has no per-type limit in the monitor (section 7.4). A repeated change to the same 2G cell within 24 hours refreshes the existing report instead of raising a new one, unless it comes with another radio channel, a new sign or a higher level (`DowngradeReports`, `service/CellularDowngradeReports.kt`).
 
-**Score.** The reported score is the IMSI catcher score (section 4.1) plus the points of any place-based rule that already holds (section 2.12), never below 50 (`CellularScoring.downgradeScore`, `DOWNGRADE_SCORE_FLOOR`). A downgrade to 2G is therefore always at least MEDIUM and is stored as a detection. The downgrade itself scores 60 (30 for the step, 25 for being on 2G, 5 for the generation change: MEDIUM); onto a cell with trust below 30% it scores 75, and 85 while standing still (HIGH). CRITICAL needs a further indicator: a very strong signal, a test-equipment area code or cell ID, a same-technology signal spike, impossible movement or a network change.
+**Score.** The reported score is the IMSI catcher score (section 4.1) plus the points of any place-based rule that already holds (section 2.12), never below 50 (`CellularScoring.downgradeScore`, `DOWNGRADE_SCORE_FLOOR`). A downgrade to 2G is therefore always at least MEDIUM and is stored as a detection. The downgrade itself scores 60 (30 for the step, 25 for being on 2G, 5 for the generation change: MEDIUM); onto a cell with trust below 30% it scores 75, and 85 while standing still (HIGH). CRITICAL needs a further indicator: a test-equipment area code or cell ID, impossible movement, a network change or a place-based rule that already holds. A very strong signal does not count on 2G (GSM and CDMA have no such threshold, section 2.5), and a signal spike only within the CDMA family.
 
 **Additional factors** (behaviour score; they set the report's confidence, section 4.5):
 - Downgrade with a same-technology signal spike: +15 points
@@ -440,7 +440,7 @@ private val quickReturnThresholdMs = 60_000L    // 1 minute quick return
 - Same-carrier 5G-to-5G handoff: -5 points
 - Impossible movement speed: +25 points (+30 when the user is moving)
 
-"Stationary" here means the movement type is Stationary or Walking and a location fix newer than 30 seconds backs it up; without a fresh fix the user is not treated as stationary. The stationary scoring applies only when the new cell is untrusted (trust below 60%), and counts as one corroborating indicator (section 4.1). A same-carrier 5G handoff is not reported at all on carriers with aggressive handoffs (T-Mobile, Metro, Sprint) or when the IMSI catcher score is below 40.
+"Stationary" here means the movement type is Stationary or Walking and a location fix newer than 30 seconds backs it up, with a speed measured between two different fixes; without that the user is not treated as stationary. The stationary scoring applies only when the new cell is untrusted (trust below 60%), and counts as one corroborating indicator (section 4.1). A same-carrier 5G handoff is not reported at all on carriers with aggressive handoffs (T-Mobile, Metro, Sprint) or when the IMSI catcher score is below 40.
 
 ### 2.7 Rapid Cell Switching
 
@@ -459,11 +459,13 @@ internal const val RAPID_SWITCH_COUNT_DRIVING = 12 // per minute while moving
 
 The count must exceed the threshold (more than 5, or more than 12, cell changes in the last 60 seconds). When movement is unknown the stricter stationary threshold is used.
 
-These are the values with the sliders at their defaults. The "Rapid Switch (Stationary)" and "Rapid Switch (Moving)" sliders in Detection Settings (`CellularThresholds`, defaults 3 while stationary and 8 while moving) scale the built-in 5 and 12 proportionally through `ThresholdMapping.cellular` (`CellularMonitor.applyThresholds`): the slider defaults map onto 5 and 12, they are not the limits themselves.
+These are the values with the sliders at their defaults. The "Rapid Switch (Stationary)" and "Rapid Switch (Moving)" sliders in Settings > Protection > Cellular (`CellularThresholds`, defaults 3 while stationary and 8 while moving) scale the built-in 5 and 12 proportionally through `ThresholdMapping.cellular` (`CellularMonitor.applyThresholds`): the slider defaults map onto 5 and 12, they are not the limits themselves.
 
 **Scoring:**
 - Exceeds threshold: base 20 points in the behaviour score
 - Exceeds threshold while stationary: +25 additional points and one corroborating indicator
+
+Reports for the same cell within 5 minutes update one row; a more severe one gets its own (`RapidSwitchEpisodes`).
 
 ### 2.8 Unknown Cell in Familiar Area
 
@@ -504,19 +506,19 @@ The 5 sightings are the default of the "Trusted Cell Threshold" slider (`Cellula
 | `MODEM_NULL_CIPHER` | `CELL_MODEM_NULL_CIPHER` | 80 | Modem-reported security algorithm (no encryption or a broken cipher); `ModemSecurityEvents.kt` |
 | `IDENTIFIER_DISCLOSURE` | `CELL_IDENTIFIER_DISCLOSURE` | 40 | Modem-reported IMSI/IMEI sent unencrypted, judged against recent registration state (`RegistrationStateTracker.kt`) |
 | `REGISTRATION_REJECT` | `CELL_REGISTRATION_REJECT` | 40 | NAS reject causes from `onRegistrationFailed`, classified in `TelephonyRejectCauses.kt` |
-| `CELL_BARRING_ANOMALY` | `CELL_BARRING_ANOMALY` | 20 | Serving cell bars normal services; LOW, or MEDIUM when corroborated by another anomaly |
+| `CELL_BARRING_ANOMALY` | `CELL_BARRING_ANOMALY` | 20 | Serving cell bars normal services; LOW on a cell that is not trusted, MEDIUM when corroborated by another anomaly; a trusted cell without corroboration is only a timeline note |
 | `NETWORK_SCAN_FINDING` | `CELL_NETWORK_SCAN_FINDING` | 25 | Result of the follow-up network scan (below) |
 | `SUSPICIOUS_EMERGENCY_ALERT` | `CELL_FAKE_EMERGENCY_ALERT` | 50 | Contextual plausibility check of received cell-broadcast alerts (`EmergencyAlertMonitor.kt`) |
 
 The displayed score for these types is derived from the severity: CRITICAL 95, HIGH 80, MEDIUM 60, LOW 35, INFO 15.
 
-**Network scan after an anomaly (`OemNetworkScanner.kt`).** When an anomaly of HIGH or CRITICAL severity is raised (heuristic or privileged), a one-shot `TelephonyManager.requestNetworkScan` is run, at most once every 10 minutes with a 90 second timeout. The result only corroborates the triggering anomaly: test network identifiers on the air (MCC 001, 999 or 000), or a 2G cell louder than every LTE/5G cell (constants: strong signal -70 dBm, dominance margin 10 dB).
+**Network scan after an anomaly (`OemNetworkScanner.kt`).** When an anomaly of HIGH or CRITICAL severity is raised (heuristic or privileged), a one-shot `TelephonyManager.requestNetworkScan` is run, at most once every 10 minutes with a 90 second timeout. The result only corroborates the triggering anomaly: test network identifiers on the air (MCC 001, 999 or 000), a strong serving cell (-70 dBm or more) with no neighbours from its own network, a serving network that is missing from the scan, or a 2G cell at least 10 dB louder than every LTE/5G cell. A test network is HIGH, two or more factors MEDIUM, one LOW.
 
 **Temporary 2G lockout (`TwoGLockout.kt`).** Opt-in, off by default (`auto2gLockoutEnabled`). When enabled, 2G is switched off for a limited time (default 30 minutes, 5 minutes to 24 hours) after a downgrade to 2G or registration reject of MEDIUM severity or higher, a modem null-cipher report of HIGH or higher, or any other HIGH+ anomaly while on 2G. The previous setting is saved before the change and restored afterwards, including after a process death or reboot (`TwoGLockoutRevertWorker.kt`). 2G is never removed if that would leave no allowed cellular technology.
 
 ### 2.10 Shannon Modem Diagnostics (OEM Only)
 
-`shannon/ShannonDiagMonitor.kt` reads the Samsung Shannon modem diagnostic interface (`/dev/umts_dm0`, SDM framing) on devices where `ShannonCapabilityDetector` finds it accessible (Shannon modems in Tensor Pixels and Exynos devices; needs root or an OEM SELinux policy). It starts an SDM session limited to signalling records and converts security-relevant messages into detections with `DetectionSource.SHANNON_SDM`. It does not run when cellular monitoring is disabled or when the `SHANNON_DIAG_ENABLED` feature flag is off. Everything is decoded on the device; nothing is sent anywhere.
+`shannon/ShannonDiagMonitor.kt` reads the Samsung Shannon modem diagnostic interface (`/dev/umts_dm0`, SDM framing) on devices where `ShannonCapabilityDetector` finds it accessible (Shannon modems in Tensor Pixels and Exynos devices; needs an OEM image that lets the app read and write the node). It starts an SDM session limited to signalling records and converts security-relevant messages into detections with `DetectionSource.SHANNON_SDM`. It does not run when cellular monitoring or the user's modem diagnostics switch (`enableShannonDiagnostics`) is off, or when the `SHANNON_DIAG_ENABLED` feature flag is off. Everything is decoded on the device; nothing is sent anywhere.
 
 This is the only source in the app that sees the signalling messages themselves. The other methods in this chapter infer an attack from what Android reports about the serving cell.
 
@@ -540,25 +542,25 @@ RRC messages are ASN.1 unaligned PER. `UperDecoder` is a small schema-driven dec
 
 | What the modem saw | Shannon anomaly | Severity, confidence |
 |---|---|---|
-| Null cipher (EEA0 / NEA0 / A5/0) in a security mode command: NAS, 4G or 5G radio link (RRC), or the security configuration of a 4G handover | `NULL_CIPHER` | CRITICAL, 1.0 |
+| Null cipher (EEA0 / NEA0 / A5/0) in a security mode command: NAS, 4G or 5G radio link (RRC), the security configuration of a 4G handover, or the 4G link to a second base station (dual connectivity) | `NULL_CIPHER` | CRITICAL, 1.0 |
 | Null integrity (EIA0 / NIA0) with a real cipher, same places | `NULL_INTEGRITY` | HIGH, 0.9 |
 | IMSI requested in a message with a NAS security header (after authentication) | `IMSI_PAGING` | CRITICAL, 0.95 |
-| IMSI requested in a plain message on 2G/3G, or on 4G with no secured connection following within 15 s, or followed by a second request, a null cipher, a reject or a redirect to 2G | `IMSI_PAGING` | CRITICAL, 0.85 |
+| IMSI requested in a plain message on 2G/3G, or on 4G with no secured connection following within 15 s (longer when the modem's stream pauses, see below), or followed by a second request, a null cipher, a reject or a redirect to 2G | `IMSI_PAGING` | CRITICAL, 0.85 |
 | IMSI requested in a plain message on 4G, and the phone's own security mode complete follows within 15 s | `IMSI_PAGING` | LOW, 0.9 |
-| IMSI requested and, within 30 s, the connection refused or ended (attach / TAU / service / location updating reject, network detach). Reported in addition to the request. Attach reject cause #8 is left out: that is what a SIM without service gets | `IMSI_PAGING` | HIGH, 0.9 |
+| IMSI requested and, within 30 s, the connection refused or ended (attach / TAU / service / location updating reject, network detach). Reported in addition to the request. Attach reject cause #8 is left out: that is what a SIM without service gets | `IMSI_PAGING` | HIGH, 0.9; LOW, 0.9 on 4G when the tower's network is not the home network of a SIM in the phone |
 | IMEI / IMEISV requested on 4G or 5G before security was set up | `DEVICE_IDENTITY_REQUEST` | LOW, 0.9 |
 | 4G connection released with a redirect to 2G, or 4G handover / cell change order to 2G | `FORCED_2G` | HIGH, 0.85; MEDIUM, 0.85 when the phone itself asked for voice-call fallback up to 20 s before (Extended Service Request), or a handover carries the fallback indicator |
-| 4G cell broadcasts a reselection priority for 2G that is not below its own (SIB3 against SIB7) | `LEGACY_PRIORITY` | HIGH, 0.85 |
-| Same for 3G (SIB3 against SIB6) | `LEGACY_PRIORITY` | MEDIUM, 0.8 |
+| 4G cell broadcasts a reselection priority for 2G (SIB7) that is not below the highest it gives any 4G frequency (its own in SIB3, others in SIB5) | `LEGACY_PRIORITY` | HIGH, 0.85 |
+| Same for 3G (SIB6) | `LEGACY_PRIORITY` | MEDIUM, 0.8 |
 | 4G cell's SIB1 schedules no SIB3 at all | `NO_RESELECTION_INFO` | LOW, 0.7 |
 | Silent SMS (type 0) | `SILENT_SMS` | HIGH, 0.85 |
 | Authentication request with an all-zero or repeating RAND / AUTN | `AUTH_ANOMALY` | MEDIUM, 0.6 |
 
 A reject or detach with no IMSI request before it is not an anomaly here; the same causes reach the app through `onRegistrationFailed` and are rated there (section 2.9).
 
-**The one lowered case.** A plain IMSI request on 4G is what a real network sends when it cannot resolve the phone's temporary identity: after long flight mode, a SIM swap, a change of network. It is rated LOW instead of CRITICAL only when the phone's own SECURITY MODE COMPLETE follows within 15 seconds. The phone sends that message only after it has checked the network's integrity code with the key derived from its SIM, which a fake base station does not have. Nothing the network sends can lower the rating. The alert is held until the outcome is known, at most 15 seconds. What stays possible, and is reported LOW rather than hidden, is a relay that passes the phone's authentication through to the real network; no observer of signalling alone can tell that apart.
+**The lowered IMSI request.** A plain IMSI request on 4G is what a real network sends when it cannot resolve the phone's temporary identity: after long flight mode, a SIM swap, a change of network. It is rated LOW instead of CRITICAL only when the phone's own SECURITY MODE COMPLETE follows within 15 seconds on the same connection (no new registration and no cell change in between). The phone sends that message only after it has checked the network's integrity code with the key derived from its SIM, which a fake base station does not have. Nothing the network sends can lower the rating. The alert is held until the outcome is known: 15 seconds, or up to 60 seconds when the modem's stream goes silent in that time (`OUTCOME_HOLD_MS`, `MAX_HOLD_MS`). What stays possible, and is reported LOW rather than hidden, is a relay that passes the phone's authentication through to the real network; no observer of signalling alone can tell that apart.
 
-**Broadcast rules.** Reselection priorities (TS 36.304, 5.2.4.1) tell idle phones which technology to prefer, higher wins. Real networks rank 4G above 2G and 3G. A cell that does not is moving phones down without sending any message addressed to them, which the downgrade checks that watch for a redirect do not see. System information is broadcast to everyone, so these two rules say something about the cell and not about what was done to this phone; they are reported once per cell and technology.
+**Broadcast rules.** Reselection priorities (TS 36.304, 5.2.4.1) tell idle phones which technology to prefer, higher wins. Real networks rank 4G above 2G and 3G. 2G or 3G ranked above the cell's own frequency but below another 4G frequency is not reported: idle phones then go to that 4G layer. When SIB1 announces a SIB5, the rule waits up to 20 seconds for it. A cell that ranks 2G or 3G at the top is moving phones down without sending any message addressed to them, which the downgrade checks that watch for a redirect do not see. System information is broadcast to everyone, so these two rules say something about the cell and not about what was done to this phone; they are reported once per cell and technology.
 
 #### Mapping to detections
 
@@ -570,15 +572,15 @@ A reject or detach with no IMSI request before it is not an anomaly here; the sa
 | `FORCED_2G`, `LEGACY_PRIORITY`, `NO_RESELECTION_INFO` | `SDM_FORCED_2G_DETECTED` | `SDM_FORCED_2G` |
 | `AUTH_ANOMALY` | `SDM_AUTHENTICATION_ANOMALY` | `SDM_AUTH_ANOMALY` |
 
-The threat score is the anomaly's confidence multiplied by 95 (CRITICAL), 85 (HIGH), 65 (MEDIUM) or 45 (LOW).
+The threat score is the anomaly's confidence multiplied by 95 (CRITICAL), 85 (HIGH), 65 (MEDIUM) or 45 (LOW). The stored threat level follows from that score, so it can be lower than the rule's severity: CRITICAL at 0.85 gives 80 and is stored HIGH, MEDIUM at 0.6 gives 39 and is stored LOW.
 
-In advanced mode the cellular screen lists the last decoded signalling messages with the rules' verdict on each, including the ones that were not an anomaly and why.
+In advanced mode the Cell info page lists the last decoded signalling messages with the rules' verdict on each, including the ones that were not an anomaly and why.
 
 #### Limits
 
 - **Only one 5G radio-link (RRC) message is read:** the security mode command, which gives the cipher and integrity algorithm of the 5G radio link. The record layout (common item `0x08`) is not documented anywhere; it was worked out from records of one modem (Exynos 5400) on one network and is described in `NrRrcParser`. 5G system information, release and handover messages are not decoded. 5G NAS is decoded.
 - **Messages are timed by arrival.** The modem buffers records and the session is polled, so a message can reach the rules up to about 10 seconds after it was sent. The 15 s and 30 s windows above are measured on arrival times.
-- **Radio-link drops are not seen as such.** A catcher that takes the IMSI and simply stops transmitting produces no further message; the held IMSI request is then reported at its full rating when the 15 seconds run out.
+- **Radio-link drops are not seen as such.** A catcher that takes the IMSI and simply stops transmitting produces no further message; the held IMSI request is then reported at its full rating when the hold time runs out (15 to 60 seconds, see above).
 - **No SIB3** is weak evidence on its own and has only been checked against one real network (no false alert). Read it together with an identity request or a downgrade.
 - **Confirmed on a real network so far:** 5G standalone and 4G attach with normal ciphers (no alert), 4G RRC record layout, system-information decoding. The attack-side rules are covered by unit tests with encoded messages, not by a real catcher.
 
@@ -652,7 +654,7 @@ use only public telephony APIs and run on every build flavor. The rules are in
 
 ## 3. Known Device Signatures
 
-The following IMSI catcher devices are described in the codebase (comments in `CellularMonitor.kt`, the `STINGRAY_IMSI` entry in `data/model/DeviceTypeInfoEntries.kt`) as context for the user and the AI analysis. **The app does not identify a device model**: every cellular detection uses device type `STINGRAY_IMSI`. The signatures below matter only through the rules that exist: LAC 0-10 / TAC 0-5 and round or sequential cell IDs (IMSI score terms, sections 2.3-2.4), a forced step to 2G (section 2.1), and an unusually strong signal for the technology (section 2.5).
+The following IMSI catcher devices are described in the codebase (comments in `CellularMonitor.kt`, the `STINGRAY_IMSI` entry in `data/model/DeviceTypeInfoEntries.kt`) as context for the user and the AI analysis. **The app does not identify a device model**: a cellular detection has device type `STINGRAY_IMSI`, or `CELLULAR_ANOMALY` for an observation below HIGH (section 4.3). The signatures below matter only through the rules that exist: LAC 0-10 / TAC 0-5 and round or sequential cell IDs (IMSI score terms, sections 2.3-2.4), a forced step to 2G (section 2.1), and an unusually strong signal for the technology (section 2.5).
 
 ### IMSI Catcher Device Comparison
 
@@ -983,7 +985,7 @@ fun severityForScore(score: Int): ThreatLevel = when {
 
 The floors and caps of section 4.1 are applied before this mapping: a suspicious network ID is always CRITICAL, a downgrade to 2G at least MEDIUM, and the weak rules of sections 2.11-2.12 alone never more than MEDIUM.
 
-**Which anomalies are stored as detections.** `CellularDetectionHandler.evaluate()` first applies the cellular master switch and the anomaly's pattern toggle, then stores HIGH and CRITICAL anomalies, and MEDIUM anomalies whose IMSI score is at least 30 (privileged-source MEDIUM anomalies are always stored). LOW and INFO anomalies stay in the cellular timeline and anomaly list but are not stored as detections. Pattern toggles (all on by default): "Downgrade to 2G" (`ENCRYPTION_DOWNGRADE`), `SUSPICIOUS_NETWORK_ID`, `UNKNOWN_CELL_TOWER` (unknown cell in a familiar area, stationary cell change, impossible-speed cell change), `RAPID_CELL_SWITCHING`, `SIGNAL_SPIKE`, `LAC_TAC_ANOMALY`, `NEIGHBOUR_LIST_COLLAPSE`, `TIMING_ADVANCE_NEAR_ZERO`, `CELL_NEIGHBOURHOOD_ANOMALY`, `TIMING_ADVANCE_MISMATCH`, and the `SDM_*` patterns of section 2.10. Privileged-source anomalies are switched in `OemCellularSettings` instead. A stored detection passes the report rate limit last (section 7.4). All cellular detections use device type `STINGRAY_IMSI`.
+**Which anomalies are stored as detections.** `CellularDetectionHandler.evaluate()` first applies the cellular master switch and the anomaly's pattern toggle, then stores HIGH and CRITICAL anomalies, and MEDIUM anomalies whose IMSI score is at least 30 (privileged-source MEDIUM anomalies are always stored). LOW and INFO anomalies stay in the cellular timeline and anomaly list but are not stored as detections. Pattern toggles (all on by default): "Downgrade to 2G" (`ENCRYPTION_DOWNGRADE`), `SUSPICIOUS_NETWORK_ID`, `UNKNOWN_CELL_TOWER` (unknown cell in a familiar area, stationary cell change, impossible-speed cell change), `RAPID_CELL_SWITCHING`, `SIGNAL_SPIKE`, `LAC_TAC_ANOMALY`, `NEIGHBOUR_LIST_COLLAPSE`, `TIMING_ADVANCE_NEAR_ZERO`, `CELL_NEIGHBOURHOOD_ANOMALY`, `TIMING_ADVANCE_MISMATCH`, and the `SDM_*` patterns of section 2.10. Privileged-source anomalies are switched in `OemCellularSettings` instead. A stored detection passes the report rate limit last (section 7.4). Observations below HIGH (cell change, rapid switching, signal, LAC/TAC, neighbour collapse, place rules, timing advance mismatch) have device type `CELLULAR_ANOMALY`; everything else, and any cellular detection at HIGH or above, is `STINGRAY_IMSI` (`ObservationDeviceTypes`).
 
 ### 4.4 Severity Level Meanings
 
@@ -1008,7 +1010,7 @@ enum class AnomalyConfidence(val displayName: String, val minFactors: Int) {
 
 ```
 
-Confidence is assigned from the reported score: CRITICAL at 90+, HIGH at 70+, MEDIUM at 50+, otherwise LOW. A suspicious network ID is always CRITICAL confidence. A downgrade to 2G is CRITICAL when the IMSI score is 70+ or the behaviour score is 100+, HIGH when the IMSI score is 50+ or the behaviour score is 85+, and MEDIUM otherwise.
+Confidence is assigned from the reported score: CRITICAL at 90+, HIGH at 70+, MEDIUM at 50+, otherwise LOW. A suspicious network ID is always CRITICAL confidence. A downgrade to 2G is CRITICAL when the reported score is 90+ or the behaviour score is 100+, HIGH when the reported score is 70+ or the behaviour score is 85+, and MEDIUM otherwise.
 
 ---
 
@@ -1329,13 +1331,12 @@ flowchart TB
 // From CellularMonitor.kt - rate limits of the monitor's own anomaly list
 internal const val MIN_ANOMALY_INTERVAL_MS = 3_000L      // between anomalies of the same type
 internal const val GLOBAL_ANOMALY_COOLDOWN_MS = 1_500L   // between low-priority anomalies of any type
-internal const val EDGE_TRIGGERED_ANOMALY_INTERVAL_MS = 10_000L // downgrades: min(3 s, 10 s) = 3 s
 
 // Location staleness affects movement analysis
 private const val LOCATION_STALENESS_THRESHOLD_MS = 30_000L // 30 seconds
 ```
 
-The limits are kept per SIM (section 8.4). Suspicious network IDs and downgrades to 2G are evaluated even during the global cooldown. `updateScanTiming()` no longer changes these limits; it sets the cell info poll interval (section 8.4). `CellularDetectionHandler` applies a second per-detection-method limit (`CellularReportRateLimiter` in `CellularDetectionPolicy.kt`, the "Anomaly Cooldown" setting `minAnomalyIntervalMs`, default 60 seconds, on the monotonic clock). Downgrades to 2G, suspicious network IDs, privileged-source anomalies and anything more severe than the last report of the same method bypass it. `STATIONARY_CELL_CHANGE`, `CELL_TOWER_CHANGE` and `UNKNOWN_CELL_FAMILIAR_AREA` share one window (`CELL_TOWER_CHANGE`). An anomaly held back by this limit is deferred, not discarded: it is evaluated again on the next emission of the anomaly list.
+The limits are kept per SIM (section 8.4). Suspicious network IDs and downgrades to 2G are evaluated even during the global cooldown and have no per-type limit (`anomalyTypeIntervalMs`). `updateScanTiming()` no longer changes these limits; it sets the cell info poll interval (section 8.4). `CellularDetectionHandler` applies a second per-detection-method limit (`CellularReportRateLimiter` in `CellularDetectionPolicy.kt`, the "Anomaly Cooldown" setting `minAnomalyIntervalMs`, default 60 seconds, on the monotonic clock). Downgrades to 2G, suspicious network IDs, privileged-source anomalies and anything more severe than the last report of the same method bypass it. `STATIONARY_CELL_CHANGE`, `CELL_TOWER_CHANGE` and `UNKNOWN_CELL_FAMILIAR_AREA` share one window (`CELL_TOWER_CHANGE`). An anomaly held back by this limit is deferred, not discarded: it is evaluated again on the next emission of the anomaly list or by a retry timer.
 
 ---
 
@@ -1511,7 +1512,7 @@ The level is `CellSignalStrength.getDbm()`, which is a different quantity per te
 
 ### 8.5 Test Mode
 
-`testmode/scanner/CellularTestFeed.kt` feeds a scenario's serving cell through a separate, real `CellularMonitor` running as a replay session (no telephony listener, no cell info request, nothing read from or written to the cellular tables), after three snapshots of an ordinary 4G cell of the same network, so a 2G scenario is seen as a downgrade. Its anomalies go through `CellularDetectionHandler.evaluateAnomaly`: the monitor's analysis decides whether there is an anomaly and the handler's settings, severity gate and rate limit decide whether it becomes a detection.
+`testmode/scanner/CellularTestFeed.kt` feeds a scenario's serving cell through a separate, real `CellularMonitor` running as a replay session (no telephony listener, no cell info request, nothing read from or written to the cellular tables), after three snapshots of an ordinary 4G cell of the same network, so a 2G scenario is seen as a downgrade. A signal-spike scenario starts from a weaker cell of its own technology instead, and a rapid-switching scenario hops between made-up cells. Its anomalies go through `CellularDetectionHandler.evaluateAnomaly`: the monitor's analysis decides whether there is an anomaly and the handler's settings, severity gate and rate limit decide whether it becomes a detection.
 
 ---
 

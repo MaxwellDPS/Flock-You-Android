@@ -46,10 +46,12 @@ The decrypted payload is an ordinary ZIP archive with flat file names:
 |------|---------|
 | `README.txt` | What the bundle is and how to read it |
 | `metadata.json` | Creation time, app version and build type, privilege mode and what this install could observe (for example whether it saw real or randomized MAC addresses), phone model and Android version, the selection used, and the privacy choices applied (location precision, whether notes were included) |
-| `detections.json` | Every stored field of each selected detection, including the raw advertisement/frame data, the user's note and the user's "confirmed threat" mark. One JSON array, oldest record first, written without line breaks (it can be tens of megabytes; `python3 -m json.tool detections.json` indents it). Every record has the same fields; a field without a value is `null` |
+| `detections.json` | The stored fields of each selected detection, including the raw advertisement/frame data, the user's note and the user's "confirmed threat" mark. One JSON array, oldest record first, written without line breaks (it can be tens of megabytes; `python3 -m json.tool detections.json` indents it). Every record has the same fields; a field without a value is `null`. `macAddress` holds only a hardware address: an internal row key is written as `null` |
 | `timeline.csv` | First-seen and last-seen events of the selected detections in time order |
 | `report.html` | Readable summary with counts, a trace of detection points and possible followers. Self-contained: no scripts, loads nothing from the network |
 | `manifest.json` | Listed last. Size and SHA-256 of every other file |
+
+A bundle exported from the active-probe run history uses the same container and manifest with other members: `README.txt`, `metadata.json`, `probe-run.json`, `probe-observations.json`, `linked-detections.json`, `report.html`, `redaction.json`.
 
 `manifest.json`:
 
@@ -78,4 +80,4 @@ The app does not write a bundle that a reader would refuse: when the selected de
 
 ## Limits of the data
 
-The app keeps one record per device: first-seen time, last-seen time, sighting count, and the signal strength and position of the most recent sighting. It keeps no per-sighting history and no GPS track. With "store location with detections" switched off in the app's privacy settings, bundles carry no coordinates at all.
+A bundle holds one record per detection: first-seen time, last-seen time, sighting count, the signal strength and position of the most recent sighting, and the position of the first one. It contains no per-sighting history and no GPS track; the sighting tables the app keeps for cells, trackers and WiFi networks are never exported. With "store location with detections" switched off in the app's privacy settings, bundles carry no coordinates at all.

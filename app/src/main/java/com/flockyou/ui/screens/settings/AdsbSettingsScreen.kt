@@ -212,8 +212,8 @@ internal fun AdsbSettingsContent(
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
-                            "Receive only: the phone never transmits for this, and no aircraft data leaves the device. " +
-                                "Nothing is looked up online.",
+                            "Receive only: the phone never transmits for this, and nothing is looked up online " +
+                                "unless you tap \"Load picture\", which sends that aircraft's address to public aircraft sites.",
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }

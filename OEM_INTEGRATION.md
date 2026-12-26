@@ -69,7 +69,7 @@ Notes:
 - SatelliteManager listeners (modem state, NTN signal strength, provisioning, enablement) via `SATELLITE_COMMUNICATION`; a live satellite modem link reported by the platform is treated as authoritative
 - WiFi scanning in deep doze: while the device is idle `WifiManager.startScan()` is refused for every caller, so a privileged install that holds `NETWORK_SETTINGS` scans through the `android.net.wifi.WifiScanner` system API instead (`scanner/system/WifiScannerIdleBridge.kt`, policy in `service/WifiIdleScanPolicy.kt`, at most one scan per 30 s). Without that grant (sideload, or a priv-app that is not platform-signed) WiFi scanning pauses until idle ends
 - Real-time modem access via Shannon diagnostics (`OEM_FEATURE_SHANNON_DIAG_ENABLED`): experimental. The image must give the platform app domain read **and write** access to `/dev/umts_dm0` (own SELinux type for the node, matching rules for the vendor modem services, node mode `0666`). On a Pixel 9 Pro XL NAS messages are decoded when the vendor `dmd` daemon is stopped; no SDM anomaly rule has fired on a device yet (see `oem/SHANNON_INTEGRATION.md`)
-- WiFi monitor-mode capture (`OEM_FEATURE_WIFI_MONITOR_ENABLED`): raw 802.11 frames from a sniffer daemon the image must ship, over the local socket `/dev/socket/chaos_wifi_monitor`. No Android permission is involved (the image's SELinux policy decides which app domains may connect); without the daemon the app reports "not available on this system image" and keeps normal WiFi scanning. The capture switch has no settings UI yet: the OEM manifest overlay adds `com.flockyou.monitor.WifiMonitorShellReceiver` (action `com.flockyou.SET_WIFI_MONITOR`, guarded by `android.permission.DUMP`) to set it from `adb shell`. The same daemon carries the one transmit feature, the WiFi presence check, behind the active-probe authorization. Contract: `docs/WIFI_MONITOR_DAEMON.md`
+- WiFi monitor-mode capture (`OEM_FEATURE_WIFI_MONITOR_ENABLED`): raw 802.11 frames from a sniffer daemon the image must ship, over the local socket `/dev/socket/chaos_wifi_monitor`. No Android permission is involved (the image's SELinux policy decides which app domains may connect); without the daemon the app reports "not available on this system image" and keeps normal WiFi scanning. The capture switch is on the Wi-Fi sensor page (Settings > Protection) and is on by default; capture takes the WiFi chip only while WiFi is not connected. The OEM manifest overlay also adds `com.flockyou.monitor.WifiMonitorShellReceiver` (action `com.flockyou.SET_WIFI_MONITOR`, guarded by `android.permission.DUMP`) to set it from `adb shell`. The same daemon carries the one transmit feature, the WiFi presence check, behind the active-probe authorization. Contract: `docs/WIFI_MONITOR_DAEMON.md`
 - Process persistence: **opt-in**. `android:persistent` is declared only by the OEM manifest overlay and only when built with `-POEM_PERSISTENT_PROCESS=true` (default `false`). The app reports "Persistent Process" only when the installed app really carries `FLAG_PERSISTENT`. Without it, the Doze exemption in `sysconfig-flockyou.xml` is what keeps the scanning service from being throttled
 - Restart and throttling of the scanner (OEM build): the scanning service runs as a foreground service in the `:scanning` process. It comes back through the boot receiver, the sticky service restart, a one-minute heartbeat alarm, a watchdog alarm and a JobScheduler job; the restart budget (10 attempts per 30 minutes) always refills, so the watchdog never gives up for good. The main process also watches the `:scanning` process (`service/OemScanSupervisor.kt`) and requests a restart the moment it dies. With `-POEM_PERSISTENT_PROCESS=true` that binding ranks the scanning process next to the persistent main process, which protects it from low-memory kills. Battery-adaptive scanning (slower scans, ultrasonic and RF off on a low battery) is **off by default** on the OEM build; the user can turn it on. What the app cannot do for itself and the image has to provide: the `allow-in-power-save` entry, and not restricting the package in any image-specific battery or background policy. A user force-stop ends scanning until the app is opened again unless the process is persistent. Before the first unlock after a reboot nothing runs (see direct boot below)
 - Pre-unlock (direct boot) BLE capture: **skeleton, disabled** (`OEM_FEATURE_DIRECT_BOOT_SCAN_ENABLED=false`). See "Direct boot capture" below before enabling
@@ -97,7 +97,7 @@ Also in the allowlist but not privileged: `READ_CELL_BROADCASTS` is a runtime (d
 
 `INTERACT_ACROSS_USERS`, `MANAGE_USERS` and `PACKAGE_USAGE_STATS` are **no longer requested** (no code used them); remove them from any allowlist copied from an older release.
 
-All of these are declared in `app/src/main/AndroidManifest.xml`; there is no separate system-flavor manifest. `app/src/oem/AndroidManifest.xml` adds no permissions: it holds the `android:persistent` attribute, the direct-boot receiver and the WiFi-monitor shell receiver.
+All of these are declared in `app/src/main/AndroidManifest.xml`; there is no separate system-flavor manifest. `app/src/oem/AndroidManifest.xml` adds two permissions for the self-updater, `REQUEST_INSTALL_PACKAGES` and `UPDATE_PACKAGES_WITHOUT_USER_ACTION` (neither is privileged, so neither is in the allowlist), and holds the `android:persistent` attribute, the direct-boot receiver, the WiFi-monitor shell receiver and `AppUpdateReceiver`.
 
 `scripts/check-privapp-allowlist.py` compares the allowlist with the manifest.
 
@@ -105,7 +105,7 @@ The code that uses `MODIFY_PHONE_STATE`, `READ_PRIVILEGED_PHONE_STATE`, `READ_PR
 
 ### OEM feature flags
 
-Set in `gradle.properties` or with `-P` on the command line; they affect the `oem` flavor only. The `sideload` and `system` flavors have fixed values: every feature on, except Shannon diagnostics, WiFi monitor mode and direct-boot capture, which are off. At runtime the values are read through `config/OemFeatureFlags.kt`.
+Set in `gradle.properties` or with `-P` on the command line; they affect the `oem` flavor only. The `sideload` and `system` flavors have fixed values: every feature on, except Shannon diagnostics, WiFi monitor mode and direct-boot capture, which are off, and the self-updater, which is off in `system`. At runtime the values are read through `config/OemFeatureFlags.kt`.
 
 | Flag | Default | When `false` |
 |------|---------|--------------|
@@ -115,10 +115,12 @@ Set in `gradle.properties` or with `-P` on the command line; they affect the `oe
 | `OEM_FEATURE_NUKE_ENABLED` | true | Emergency Wipe settings entry and route removed; `UsbWatchdogReceiver`, `SimStateReceiver`, `SimStateRelayReceiver`, `NetworkIsolationReceiver`, `BootWatcher` built `android:enabled="false"` |
 | `OEM_FEATURE_AI_ENABLED` | true | AI settings entry and route removed |
 | `OEM_FEATURE_TOR_ENABLED` | true | Tor / Orbot settings section removed |
-| `OEM_FEATURE_MAP_ENABLED` | true | Map and known-cameras routes removed |
+| `OEM_FEATURE_MAP_ENABLED` | true | Map, Drones and known-cameras routes removed |
 | `OEM_FEATURE_SHANNON_DIAG_ENABLED` | true | Shannon diagnostic monitor not created; `/dev/umts_dm0` is never opened |
 | `OEM_FEATURE_WIFI_MONITOR_ENABLED` | true | No monitor-mode capture and no WiFi presence check; `WifiMonitorShellReceiver` built `android:enabled="false"` |
 | `OEM_FEATURE_ESP32_SNIFFER_ENABLED` | true | ESP32 USB sniffer settings entry removed and its subsystem not started |
+| `OEM_FEATURE_ADSB_ENABLED` | true | Aircraft receiver pages removed and its subsystem not started; the RTL-SDR native library is left out of the APK |
+| `OEM_FEATURE_SELF_UPDATE_ENABLED` | true | App updates page removed, no update check; `AppUpdateReceiver` built `android:enabled="false"` |
 | `OEM_FEATURE_DIRECT_BOOT_SCAN_ENABLED` | **false** | Direct-boot receiver built `android:enabled="false"` |
 | `OEM_PERSISTENT_PROCESS` | **false** | `android:persistent="false"` |
 
@@ -567,12 +569,17 @@ The app keeps a local, encrypted database (`data/repository/Database.kt`):
 
 | Table | What's Stored | Removed by |
 |-------|---------------|------------|
-| `detections` | Detected devices, signal, time; GPS position when "store location" is on (default on; off in OEM builds) | Retention (4 hours, 1, 3, 7 or 30 days; default 3 days), clear, wipe |
+| `detections` | Detected devices, signal, time; GPS position when "store location" is on (default on in every build) | Retention (4 hours, 1, 3, 7 or 30 days; default 3 days), clear, wipe |
 | `drone_flights` | Remote ID flight tracks, operator position | Retention, clear, wipe |
 | `cell_sightings` | Serving cell, signal, timing advance, your position (if "store location" is on); up to 500 per cell / 20,000 total | Retention, clear, wipe |
+| `tracker_sightings` | Sightings of Bluetooth trackers, your position (if "store location" is on); at most 24 hours | Retention, clear, wipe |
+| `wifi_place_sightings` | Access points and the places you heard them (only while "store location" is on); at most 30 days | Retention, clear, wipe |
+| `aircraft_sightings` | Aircraft the receiver heard; no positions | Retention, clear, wipe |
+| `detector_readings` | The detector's measurements behind a detection; no coordinates | With its detection |
+| `probe_runs`, `probe_observations` | Active-probe runs and what they observed | Retention; Quick Wipe, ephemeral mode, Emergency Wipe |
 | `seen_cell_towers` | Cell ID, LAC/TAC, MCC/MNC, operator, signal range, first/last seen, position (if "store location" is on) | Retention, clear, wipe |
 | `cellular_events` | Cellular timeline and anomalies, position (if "store location" is on) | Retention, clear, wipe |
-| `trusted_cells` | Per-cell sighting counts (a cell is trusted from 5 sightings), with up to 10 positions each, **stored whatever the "store location" setting says** | Not by retention; Quick Wipe, clearing cellular history, ephemeral mode, Emergency Wipe |
+| `trusted_cells` | Per-cell sighting counts (a cell is trusted from 5 sightings and 24 hours after it was first seen), with up to 10 positions each, **stored whatever the "store location" setting says** | Not by retention; Quick Wipe, clearing cellular history, ephemeral mode, Emergency Wipe |
 | `own_devices` | Devices the user marked as their own | Not by retention; Quick Wipe, Emergency Wipe |
 
 Further on-disk stores outside the database (remembered WiFi network fingerprints, tyre-sensor history, device-integrity events, saved places, scan captures, cached map tiles) are listed in `data/EphemeralStoredDataPurge.kt`. Ultrasonic, satellite and RF analysis history is held in memory by the service only.
@@ -652,7 +659,7 @@ Why it doesn't solve the problem:
 | **Manual purge before risk** (Quick Wipe tile / action) | Yes | Requires user action |
 | **Auto-purge on screen lock** | Privacy setting, default off | Loses history on every lock |
 | **Duress PIN / emergency wipe** (Emergency Wipe settings, `OEM_FEATURE_NUKE_ENABLED`) | Yes | Complex UX, legal implications |
-| **No location storage** ("store location", off by default in OEM builds) | Yes; trusted-cell positions are still kept | Reduced detection capability |
+| **No location storage** ("store location", on by default) | Yes; trusted-cell positions are still kept | Reduced detection capability |
 | **Ephemeral mode** (detections kept in RAM only) | Privacy setting, default off | No persistence across service restarts |
 | **Remote wipe** | Not implemented | — |
 
@@ -694,9 +701,9 @@ Audit: Regular log review
 
 ### Privacy Controls (current behaviour)
 
-- **Ephemeral mode** (`data/PrivacySettings.kt`, off by default): detections are kept in RAM only and lost when the service restarts. Switching it on deletes the stored data listed in `data/EphemeralStoredDataPurge.kt` (detections, drone flights, cell tower history, WiFi network fingerprints, tyre-sensor history, device-integrity events, export copies); every writer of those stores checks the flag. Settings, saved places, scan captures, own-device marks and cached map tiles are kept.
-- **Store location with detections** (default on for sideload/system, off for OEM): when off, positions are stripped from detections, cell sightings, seen towers and cellular events. Trusted-cell positions are kept regardless (they are the baseline for familiar-area scoring).
-- **Retention**: 4 hours, 1, 3, 7 or 30 days; default 3 days in every flavor (`RetentionPeriod`). Applies to detections, drone flights, cell sightings, cellular events and seen towers.
+- **Ephemeral mode** (`data/PrivacySettings.kt`, off by default): detections are kept in RAM only and lost when the service restarts. Switching it on deletes the stored data listed in `data/EphemeralStoredDataPurge.kt` (detections, drone flights, cell tower history, WiFi network fingerprints, tyre-sensor history, active-probe runs, device-integrity events, export copies); every writer of those stores checks the flag. Settings, saved places, scan captures, own-device marks and cached map tiles are kept.
+- **Store location with detections** (default on in every build): when off, positions are stripped from detections, cell sightings, seen towers and cellular events. Trusted-cell positions are kept regardless (they are the baseline for familiar-area scoring).
+- **Retention**: 4 hours, 1, 3, 7 or 30 days; default 3 days in every flavor (`RetentionPeriod`). Applies to detections, drone flights, cell, tracker, WiFi place and aircraft sightings, cellular events, seen towers and active-probe runs.
 - **Emergency Wipe** (`data/NukeSettings.kt`, off by default): wipes the database, settings and cache, with a 3-pass overwrite by default. Triggers: duress PIN on the app lock screen (`security/DuressAuthenticator.kt`, optionally showing an empty app afterwards), USB data/ADB connection, failed app-unlock attempts, dead-man switch, network isolation, SIM removal, rapid reboots, geofenced danger zones.
 
 ### Transparency Summary

@@ -19,22 +19,18 @@ Two kinds of test are used:
 graph. A whole screen that calls `hiltViewModel()` is hosted in `createAndroidComposeRule<HiltTestActivity>()`
 instead (see `app/src/androidTest/README.md`); none of the classes below needs that.
 
-Test counts are the `@Test` methods of each class, counted in the source.
-
 ## Files
 
-| File | Class | Tests | Kind | Subject |
-|------|-------|------:|------|---------|
-| `ui/MainScreenE2ETest.kt` | `MainScreenE2ETest` | 17 | stateless | `FlockBottomBar` / `MainTab`: destinations, Map flag, stable test tags, selection, Detections badge |
-| `ui/screens/MainScreenTest.kt` | `MainScreenTest` | 22 | app-level | Shell navigation, Detections -> detail flow, row tags, filter sheet, search, Service health under Settings > System |
-| `ui/screens/DetectionsScreenTest.kt` | `DetectionsScreenTest` | 16 | stateless | `DetectionsList` (body of `DetectionsScreen`) |
-| `ui/screens/DetectionDetailScreenTest.kt` | `DetectionDetailScreenTest` | 17 | stateless | `DetectionDetailScreen` (content of `DetectionDetailRoute`) |
-| `ui/screens/NearbyDevicesScreenTest.kt` | `NearbyDevicesScreenTest` | 11 | app-level | Segments, Hold list, clear confirmation |
-| `ui/screens/NearbyDevicesScreenTest.kt` | `NearbyDeviceRowTest` | 9 | stateless | Raw fields of one device |
-| `ui/screens/MapScreenTest.kt` | `MapScreenTest` | 15 | app-level | Chrome, controls, title menu, filter sheet, empty states, Legend chip |
-| `ui/screens/MapScreenTest.kt` | `MapSheetTest` | 10 | stateless (Hilt for `MapViewModel`) | Marker sheet |
-
-Total: 117 tests in 8 classes.
+| File | Class | Kind | Subject |
+|------|-------|------|---------|
+| `ui/MainScreenE2ETest.kt` | `MainScreenE2ETest` | stateless | `FlockBottomBar` / `MainTab`: destinations, Map flag, stable test tags, selection, Detections badge |
+| `ui/screens/MainScreenTest.kt` | `MainScreenTest` | app-level | Shell navigation, Detections -> detail flow, row tags, filter sheet, search, Service health under Settings > System |
+| `ui/screens/DetectionsScreenTest.kt` | `DetectionsScreenTest` | stateless | `DetectionsList` (body of `DetectionsScreen`), stacks, `LinkedPatternsAction` |
+| `ui/screens/DetectionDetailScreenTest.kt` | `DetectionDetailScreenTest` | stateless | `DetectionDetailScreen` (content of `DetectionDetailRoute`) |
+| `ui/screens/NearbyDevicesScreenTest.kt` | `NearbyDevicesScreenTest` | app-level | Segments, Hold list, clear confirmation |
+| `ui/screens/NearbyDevicesScreenTest.kt` | `NearbyDeviceRowTest` | stateless | Raw fields of one device |
+| `ui/screens/MapScreenTest.kt` | `MapScreenTest` | app-level | Chrome, controls, title menu, filter sheet, empty states, Legend chip |
+| `ui/screens/MapScreenTest.kt` | `MapSheetTest` | stateless (Hilt for `MapViewModel`) | Marker sheet |
 
 ## Required coverage and where it lives
 
@@ -48,7 +44,7 @@ Total: 117 tests in 8 classes.
 | Detection row opens the detail on the FIRST tap, simple and advanced | `DetectionsScreenTest.simpleMode_firstTapOpensDetail`, `advancedMode_firstTapOpensDetail`, `longList_lastRowOpensOnFirstTap`; `MainScreenTest.detections_firstTapOpensDetail_simpleMode` / `_advancedMode` |
 | Advanced detail keeps "Technical details" collapsed by default; once opened it shows the detection id and MAC | `DetectionDetailScreenTest.advancedMode_technicalDetailsStartCollapsed`, `advancedMode_technicalDetailsRenderDetectionId`, `advancedMode_technicalDetailsRenderMacAddress` |
 | Simple detail keeps technical details collapsed | `DetectionDetailScreenTest.simpleMode_technicalDetailsStayCollapsed`, `simpleMode_locationTimelineSectionIsCollapsed`; and still reachable: `simpleMode_technicalDetailsStayReachable` |
-| Nearby advanced shows the extra segments | `NearbyDevicesScreenTest.advancedMode_showsExtraSegments`, `advancedMode_canOpenEveryExtraSegment` |
+| Nearby advanced shows the extra segments (stale: GNSS / Audio / Sat moved to the sensor screens; advanced Nearby now links to them) | `NearbyDevicesScreenTest.advancedMode_showsExtraSegments`, `advancedMode_canOpenEveryExtraSegment` wait for segments that no longer exist |
 | Nearby advanced shows raw fields (service UUIDs, manufacturer data) | `NearbyDeviceRowTest.advancedMode_showsServiceUuids`, `advancedMode_showsManufacturerData`, `advancedMode_showsRawAdvertisingFields` |
 | Nearby simple mode has no GNSS segment | `NearbyDevicesScreenTest.simpleMode_hidesGnssAudioSatSegments` |
 | Map marker tap opens one sheet with "Open details" | `MapSheetTest.markerTap_opensOneSheetWithOpenDetails`, `openDetails_passesIdAndDismisses`, `anotherMarker_replacesTheSheet` |
@@ -57,14 +53,14 @@ Total: 117 tests in 8 classes.
 ### Other coverage
 
 - Detections list: advanced rows carry the identifier and RSSI (`advancedMode_rowShowsIdentifierAndRssi`),
-  the raw type name and a per-row "Technical details" section; simple rows do not. Day group headers,
+  and a per-row "Technical details" section (the raw type name is only in there); simple rows do not. Day group headers,
   loading, no-detections and filtered-empty states ("Clear Filters"), swipe actions through their
   accessibility actions (`Mark reviewed`, `Mark false positive`).
 - Detection detail: top bar title / Back / Share, More actions (Delete, Export JSON, advanced-only
   "Analyze with AI" and "Prioritize enrichment"), "It's fine" / "Concerning" bottom bar and its disabled state,
   detections with null fields.
-- Nearby: Bluetooth default segment, segment switching, an advanced segment falls back to Bluetooth
-  when advanced mode is switched off, Hold list freeze, clear confirmation dialog, row expansion,
+- Nearby: Bluetooth default segment, segment switching, fallback to Bluetooth when advanced mode is
+  switched off (stale, uses the removed GNSS segment), Hold list freeze, clear confirmation dialog, row expansion,
   simple-mode technical details (address and UUIDs, no manufacturer data).
 - Map: title pill and Filters (`topBar_showsTitleAndFilterButton`), map controls Zoom in / Zoom out / Show everything /
   Go to my location (`mapControls_areShown`, `mapControlsDoNotCrash`), title menu with Time range and Route sweep

@@ -286,9 +286,9 @@ sequenceDiagram
 Two independent paths, both using the phone's own radios:
 
 1. **Remote ID reception** (`detection/remoteid/`, `service/RemoteIdScanHooks.kt`): the app parses ASTM F3411 / OpenDroneID messages from Bluetooth advertisements (service data of 16-bit UUID 0xFFFA, legacy and extended), from the vendor element of WiFi beacons (Android 11+ only, where scan results expose beacon elements) and, opt-in, from WiFi Aware. Transports are merged into one detection per drone with method `DRONE_REMOTE_ID`. The flight track is then judged relative to the phone: approaching (`DRONE_INTERCEPT`, score 80), circling (`DRONE_CIRCLING`, 85) and following (`DRONE_FOLLOWING`, 88). Remote ID data is unauthenticated and can be wrong or forged.
-2. **WiFi drone signatures** (`RfSignalAnalyzer.checkForDrones`, part of RF analysis, off by default): a drone OUI match is reported at once (HIGH); an SSID-only match needs 2 sightings (MEDIUM). Reported as `RF_DRONE`, at most once per 5 minutes.
+2. **WiFi drone signatures** (`RfSignalAnalyzer.checkForDrones`, part of RF analysis, off by default): a drone OUI match is reported at once (announced and broadcast as HIGH); an SSID-only match needs 2 sightings (MEDIUM). The stored `RF_DRONE` row is a WiFi row at MEDIUM in both cases (`rfDroneToDetection` in `service/RfAnomalyDetections.kt`). At most one drone report per 3 minutes; a drone not seen for 5 minutes leaves the live list.
 
-**Live banner and Drones map.** While a drone's Remote ID is being received, a banner is shown above every screen ("Drone nearby", with its ID, distance and height, or its flight pattern); it opens the Drones map and can be hidden until the next drone appears. The Drones map (also under Home > More) shows the drones in the air now, the recorded flights and the phone's own position (the last known fix, read while the screen is open and not stored). Each drone has a card with what it broadcasts and what follows from it: distance and direction from the phone, height or altitude, speed, heading, climb rate, operator / take-off position, signal, declared aircraft type, status, ID type, operator ID and how it is received (`detection/remoteid/DroneInfo.kt`). A flight is recorded while scanning runs and a drone sends its position: one point a second, a gap of 5 minutes starts a new flight, at most 2,000 points per flight (a longer flight is thinned, not cut) and 500 flights. A recorded flight can be replayed on the map (play / pause, 10 seconds back and forward, position slider, 1× to 60×), with the fastest speed and the greatest distance from the operator of the whole flight; height is as broadcast (for a drone that sends no height, its altitude is shown and labelled as altitude), speed and course are computed from the positions. Flights hold the drone's own broadcast positions and the operator / take-off position only, never the phone's. Positions received before a wipe or while ephemeral mode was on are not recorded afterwards. Flights are stored in the encrypted database, deleted with the detection history (clear, retention period, wipe) or one at a time, and not recorded in ephemeral mode (`detection/remoteid/DroneFlightRecorder.kt`, `DroneFlightReplay.kt`, `data/repository/DroneFlight.kt`).
+**Live banner and Drones map.** While a drone's Remote ID is being received, a banner is shown above every screen ("Drone nearby", with its ID, distance and height, or its flight pattern); it opens the Drones map and can be hidden until the next drone appears. The Drones map (also under Home > More) shows the drones in the air now, the recorded flights and the phone's own position (the last known fix, read while the screen is open and not stored). Each drone has a card with what it broadcasts and what follows from it: distance and direction from the phone, height or altitude, speed, heading, climb rate, operator / take-off position, signal, declared aircraft type, status, ID type, operator ID and how it is received (`detection/remoteid/DroneInfo.kt`). A flight is recorded while scanning runs and a drone sends its position: one point a second, a gap of 5 minutes starts a new flight (a drone with a broadcast ID that was lost in the air and is received again within 45 minutes continues its flight), a flight needs at least 2 positions, at most 2,000 points per flight (a longer flight is thinned, not cut) and 500 flights. A recorded flight can be replayed on the map (play / pause, 10 seconds back and forward, position slider, 1× to 60×), with the fastest speed and the greatest distance from the operator of the whole flight; height is as broadcast (for a drone that sends no height, its altitude is shown and labelled as altitude), speed and course are computed from the positions. Flights hold the drone's own broadcast positions and the operator / take-off position only, never the phone's. Positions received before a wipe or while ephemeral mode was on are not recorded afterwards. Flights are stored in the encrypted database, deleted with the detection history (clear, retention period, wipe) or one at a time, and not recorded in ephemeral mode (`detection/remoteid/DroneFlightRecorder.kt`, `DroneFlightReplay.kt`, `data/repository/DroneFlight.kt`).
 
 A drone that does not broadcast Remote ID and has no recognisable WiFi signature is **not** detected. The app does not raise a "no Remote ID" alert: it cannot see a drone that transmits nothing it can parse. The "No Remote ID Detected" branch of the diagram above describes what an observer can conclude, not an app alert.
 
@@ -300,7 +300,8 @@ DJI is the dominant consumer drone manufacturer. Their drones broadcast Remote I
 - **Control Frequencies**: 2.4 GHz and 5.8 GHz
 - **Control Protocol**: OcuSync 2.0/3.0 (proprietary)
 - **Remote ID Broadcast**: WiFi Beacon
-- **WiFi SSID Patterns**: `(?i)^mavic[-_]?(pro|air|mini|[0-9]).*`, `(?i)^dji[-_].+` (no BLE name is matched for drones)
+- **WiFi SSID Patterns**: `(?i)^mavic[-_]?(pro|air|mini|[0-9]).*`, `(?i)^dji[-_].+`
+- **BLE Name Patterns**: drone names such as DJI, Mavic, Phantom, Parrot, Autel, Evo and Skydio are matched at MEDIUM (`data/model/BleNamePatterns.kt`, switch `BlePattern.DRONE_NAME`)
 - **MAC OUI Prefixes**: 60:60:1F, 34:D2:62, 48:1C:B9 and seven more DJI prefixes (`DRONE_OUI_MAKERS` in `service/RfSignalAnalyzer.kt`; 60:C7:98 was removed from the profile and from the WiFi drone check in `RfSignalAnalyzer`: the IEEE registry assigns it to Verifone)
 - **Typical Range**: Up to 10km (OcuSync 3.0)
 
@@ -420,10 +421,10 @@ stateDiagram-v2
 
 ### How the App Detects Jamming
 
-- **WiFi environment** (`RfSignalAnalyzer.checkForJammer`): after a baseline of at least 10 scans with 5+ networks, a scan looks jammed when the network count falls to one third of the baseline or less **and** either no networks remain, or strong stable networks vanished abruptly (at least 2 networks at -70 dBm or better seen in 3 consecutive scans, and at least a third of such networks; `RfJammerEvidence.kt`), or the average signal fell by the jammer threshold (25 dB, `JAMMER_SIGNAL_DROP_THRESHOLD`, when the "Jammer Detection Threshold" slider is at its default value of 30; each dB on the slider moves the drop by one dB, so the slider value is not the drop itself). Three consecutive such scans are reported as `RF_JAMMER` at MEDIUM, five at HIGH. The baseline follows normal readings, and 20 low readings in a row are adopted as the new normal so a rural road does not alert forever. One report per anomaly type per 3 minutes.
-- **USB sniffer board energy readings** (`scanner/esp/EspRfEnergyDetector.kt`): with an ESP32 sniffer board that has a CC1101 or nRF24 module, a sub-GHz frequency (315, 433.92, 868.35, 915 MHz) held for 10 s at -65 dBm or more and 20 dB above its learned level, or 80% of the 2.4 GHz channels showing a strong carrier for 10 s, is reported. One held sub-GHz frequency is MEDIUM (score 60); several at once or the whole 2.4 GHz band is HIGH (score 85).
-- **Flipper Zero held carrier** (firmware `scanners/subghz/subghz_decoder.c`, app `scanner/flipper/FlipperSubGhzClassifier.kt`): the firmware reports jamming when the RSSI on the current hop frequency stays above -50 dBm for more than 1000 ms with no frame decoded (not while an activity listener profile runs). The app groups these reports into episodes (`scanner/flipper/SubGhzHeldCarrier.kt`; reports less than 10 minutes apart are one episode) and stores one `RF_JAMMER` row per episode (`subghz_jam_ep_<start>`). The first report is MEDIUM: one carrier on one frequency for a second is also what a handheld PMR / LPD433 radio, 868 MHz headphones or a baby monitor produce. It becomes HIGH when the carrier is held on 3 or more hop frequencies (a broadband jammer, within one rotation) or reported 3 or more times over at least 60 s (a narrowband jammer). Only a HIGH held carrier counts as a jammed band in the cross-radio jamming correlation. Older firmware without the signal-type byte is recognised by the protocol name `JAMMING`.
-- **Flipper Zero noise floor** (`scanner/flipper/SubGhzFloorJamming.kt`): the Flipper sends the lowest RSSI of each hop visit. A frequency counts as raised when its floor is at least 10 dB above the median of its last 12 readings (before it has 3 readings: at or above -70 dBm), from at least 5 samples, with no frame decoded. When 3 or more frequencies are raised at once (readings at most 90 s old: two worst-case rotations plus a margin), the condition is reported as `RF_JAMMER` at MEDIUM after 20 s and HIGH after 60 s; a 15 s gap is tolerated. A link that starts with the floor already at or above -70 dBm on 6 or more frequencies with no baseline yet is reported LOW after 60 s (a jammed area and a noisy spot look alike before anything is learnt). After 30 minutes the raised level is taken into the baseline. One row per episode (`subghz_floor_jam_<start>`; runs less than 10 minutes apart are one episode). The time windows come from the firmware's hop timing (`SubGhzHopTiming`: 1 s per visit, at most 4 s with deferrals, 10 frequencies, 4 presets), which `SubGhzFirmwareParityTest` checks against the firmware sources. A single strong transmitter never raises three frequencies; a broadband noise source next to the Flipper does, and cannot be told apart. The thresholds have not been checked against a real jammer.
+- **WiFi environment** (`RfSignalAnalyzer.checkForJammer`): after a baseline of at least 10 scans with 5+ networks, a scan looks jammed when the network count falls to one third of the baseline or less **and** either no networks remain, or strong stable networks vanished abruptly (at least 2 networks at -70 dBm or better seen in 3 consecutive scans, and at least a third of such networks; `RfJammerEvidence.kt`), or the average signal fell by the jammer threshold (25 dB, `JAMMER_SIGNAL_DROP_THRESHOLD`, when the "Jammer Detection Threshold" slider is at its default value of 30; each dB on the slider moves the drop by one dB, so the slider value is not the drop itself). The baseline networks must belong to at least 3 access points and the vanished strong ones to at least 2, and the vanished-networks evidence is ignored at 5 m/s or faster. Three consecutive such scans are reported as `RF_JAMMER` at MEDIUM, five at HIGH; one level lower (LOW, then MEDIUM) when the phone has moved since the baseline. The baseline follows normal readings, and 20 low readings in a row are adopted as the new normal so a rural road does not alert forever. The comparison starts afresh after a 10 minute pause or when the receiver changes (phone scans or monitor mode; `RfScanContinuity`). One report per anomaly type per 3 minutes, except that a confirmation follows at once.
+- **USB sniffer board energy readings** (`scanner/esp/EspRfEnergyDetector.kt`): with an ESP32 sniffer board that has a CC1101 or nRF24 module, a sub-GHz frequency (315, 433.92, 868.35, 915 MHz) held for 10 s at -65 dBm or more and 20 dB above its learned level (without a learned level, the absolute level alone), or 80% of the 2.4 GHz channels showing a strong carrier for 10 s, is reported. One held sub-GHz frequency is MEDIUM (score 60); several at once or the whole 2.4 GHz band is HIGH (score 85).
+- **Flipper Zero held carrier** (firmware `scanners/subghz/subghz_decoder.c`, app `scanner/flipper/FlipperSubGhzClassifier.kt`): the firmware reports jamming when the RSSI on the current hop frequency stays above -50 dBm for more than 1000 ms with no frame decoded (not while an activity listener profile runs). The app groups these reports into episodes (`scanner/flipper/SubGhzHeldCarrier.kt`; reports less than 10 minutes apart are one episode) and stores one `RF_JAMMER` row per episode (`subghz_jam_ep_<start>`). The first report is MEDIUM: one carrier on one frequency for a second is also what a handheld PMR / LPD433 radio, 868 MHz headphones or a baby monitor produce. It becomes HIGH when the carrier is held on 3 or more hop frequencies (a broadband jammer, within one rotation) or reported 3 or more times over at least 60 s (a narrowband jammer); both rules count the reports of the last 104 s, and a HIGH once reached stays for the episode. Only a HIGH held carrier counts as a jammed band in the cross-radio jamming correlation. Older firmware without the signal-type byte is recognised by the protocol name `JAMMING`.
+- **Flipper Zero noise floor** (`scanner/flipper/SubGhzFloorJamming.kt`): the Flipper sends the lowest RSSI of each hop visit. A frequency counts as raised when its floor is at least 10 dB above the median of its last 12 readings (a frequency and preset with fewer than 3 readings does not count as raised; readings are dropped after 30 minutes without a new one), from at least 5 samples, with no frame decoded. When 3 or more frequencies are raised at once (readings at most 90 s old: two worst-case rotations plus a margin), the condition is reported as `RF_JAMMER` at MEDIUM after 20 s and HIGH after 60 s; a 15 s gap is tolerated. A link that starts with the floor already at or above -70 dBm on 6 or more frequencies with no baseline yet is reported LOW after 60 s (a jammed area and a noisy spot look alike before anything is learnt). After 30 minutes the raised level is taken into the baseline. One row per episode (`subghz_floor_jam_<start>`; runs less than 10 minutes apart are one episode). The time windows come from the firmware's hop timing (`SubGhzHopTiming`: 1 s per visit, at most 4 s with deferrals, 10 frequencies, 4 presets), which `SubGhzFirmwareParityTest` checks against the firmware sources. A single strong transmitter never raises three frequencies; a broadband noise source next to the Flipper does, and cannot be told apart. The thresholds have not been checked against a real jammer.
 - **Cross-receiver correlation** (`ai/correlation/BroadbandJammingRule.kt`): one `BROADBAND_JAMMING` finding when jamming evidence from different receivers falls within 5 minutes. Bands: sub-GHz (Flipper or sniffer-board `RF_JAMMER`), WiFi (any other `RF_JAMMER`, or a HIGH WiFi channel-reservation flood) and GNSS (`GNSS_JAMMING`). Supporting evidence: GNSS signal loss, a push down to 2G (encryption downgrade, SDM forced 2G) or neighbour cells disappearing, and channel reservations below flood rate. It needs two bands, or one band plus support; it is HIGH with two or more bands, with GNSS plus support, or with two kinds of support, otherwise MEDIUM, and never raises the level above HIGH by itself.
 - **GNSS jamming** is detected by the GNSS monitor, not here (see GNSS_SPOOFING_DETECTION.md). The app has no cellular-jammer detector; the cellular and GPS frequency tables below are background.
 
@@ -675,9 +676,9 @@ sequenceDiagram
 
 #### Axon Body 3/4
 - **Manufacturer**: Axon Enterprise
-- **WiFi SSID Patterns**: `(?i)^axon[_-]?(body|signal).*`, `(?i)^ab[234].*`
-- **BLE Name Patterns**: `(?i)^axon.*`, `(?i)^(body|flex)[_-]?[234].*`
-- **Threat Score**: 80
+- **WiFi SSID Patterns**: `(?i)^(axon[_-]?(body|flex)|(body|flex)[_-]?[234](?![0-9])).*`, `(?i)^axon[_-]?.*`
+- **BLE Name Patterns**: `(?i)^axon[_-]?.*`, `(?i)^(body|flex)[_ -]?[234](?![0-9]).*`, `(?i)^ab[234][_-]?.*`
+- **Threat Score**: 80-85; without an Axon address or identifier, the plain `axon` SSID and the `body` / `flex` / `ab` Bluetooth names are MEDIUM (50) (`WifiNameOnlyRules.kt`, `BleNameOnlyRules.kt`)
 
 **Capabilities**:
 - HD video recording
@@ -701,13 +702,13 @@ Activated rate: 20-50 packets per second
 
 #### Motorola Si500/V300/V500
 - **Manufacturer**: Motorola Solutions
-- **WiFi SSID Patterns**: `(?i)^(moto|si)[_-]?500.*`, `(?i)^v[35]00.*`
-- **BLE Name Patterns**: `(?i)^(si|v)[0-9]+.*`
+- **WiFi SSID Patterns**: `(?i)^moto[_-]?(body|cam|radio|apx).*`, `(?i)^v[_-]?[35]00[_-]?.*`
+- **BLE Name Patterns**: `(?i)^(moto|si)[_-]?[v][_-]?[0-9]+.*`
 - **Data Uploaded To**: CommandCentral Vault
 
 #### WatchGuard 4RE (In-Car Video)
 - **Manufacturer**: Motorola Solutions (WatchGuard)
-- **WiFi SSID Patterns**: `(?i)^watchguard.*`, `(?i)^4re.*`
+- **WiFi SSID Patterns**: `(?i)^watchguard[_-]?.*` (there is no `4re` pattern)
 - **Capabilities**: Multiple camera angles, body camera integration, automatic trigger on lights/siren
 
 ### In-Car Video Systems
@@ -724,9 +725,9 @@ Detection indicators include WiFi access points in patrol vehicles for data uplo
 
 #### Flock Safety
 - **WiFi SSID Patterns**: `(?i)^flock.*`, `(?i)^falcon.*`, `(?i)^sparrow.*`, `(?i)^condor.*`
-- **BLE Name Patterns**: `(?i)^flock.*`
+- **BLE Name Patterns**: Flock, Falcon and Penguin names (`data/model/BleNamePatterns.kt`)
 - **MAC OUI Prefixes**: 50:29:4D (field-observed on Flock cameras; IEEE registrant is Nanjing IoT Sensor Technology), B4:1E:52 (Flock Safety's own IEEE assignment). 86:25:19 is no longer matched: it is a locally administered address whose universal form belongs to Samsung, and it was flagging phone hotspots
-- **Threat Score**: 95
+- **Threat Score**: `Flock-` plus six hex digits 75 (95 when they are the end of the network's own address, 90 on Flock Safety's address block); other names from the patterns above 40 or less on the name alone; address prefix alone 90 (B4:1E:52) or 70 (50:29:4D)
 
 **Capabilities**:
 - License plate capture (up to 100 mph)
@@ -739,12 +740,12 @@ Detection indicators include WiFi access points in patrol vehicles for data uplo
 **Data Retention**: 30 days standard (may vary by jurisdiction)
 
 #### Vigilant (Motorola Solutions)
-- **WiFi SSID Patterns**: `(?i)^vigilant.*`
+- **WiFi SSID Patterns**: `(?i)^vigilant[_-]?.*` (MEDIUM on the name alone unless a product word such as ALPR or LPR follows)
 - **Data Uploaded To**: Vigilant LEARN database
 - **Capabilities**: Mobile and fixed ALPR, real-time plate lookups
 
 #### ELSAG (Leonardo DRS)
-- **WiFi SSID Patterns**: `(?i)^elsag.*`
+- **WiFi SSID Patterns**: `(?i)^elsag([ _-].*)?$`
 - **Capabilities**: Mobile ALPR on patrol vehicles, fixed position cameras
 
 ### Police Vehicle Detection
@@ -753,16 +754,16 @@ Emergency vehicles can be detected via their lighting system's Bluetooth connect
 
 **Whelen Engineering Equipment**:
 - **BLE Patterns**: `(?i)^cencom[_-]?.*`, `(?i)^wecan[_-]?.*`, `(?i)^whelen[_-]?.*`
-- **Threat Score**: 85-90
+- **Threat Score**: 85-90 (other Whelen product names 75-80)
 - **Indicates**: Police/emergency vehicle nearby
 
 **Federal Signal Equipment**:
 - **BLE Patterns**: `(?i)^federal[_-]?signal.*`, `(?i)^(valor|integrity|allegiant)[_-]?.*`
-- **Threat Score**: 80-85
+- **Threat Score**: 85; the plain words valor / integrity / allegiant alone are MEDIUM (50)
 
 **Code 3 / SoundOff Signal**:
 - **BLE Patterns**: `(?i)^code[_-]?3.*`, `(?i)^soundoff[_-]?.*`
-- **Threat Score**: 80
+- **Threat Score**: 80 (SoundOff); a Code 3 name alone is MEDIUM (50)
 
 ---
 
@@ -814,7 +815,7 @@ flowchart TD
 Ring doorbells present significant privacy considerations due to Amazon's law enforcement partnerships.
 
 **WiFi SSID Patterns**: `(?i)^ring[_-]?(doorbell|cam|setup|stick).*`
-**MAC OUI Prefixes**: 44:73:D6, 18:B4:30, 0C:47:C9
+**MAC OUI Prefixes**: the IEEE prefixes of Ring LLC, for example 00:B4:63, 18:7F:88, 24:2B:D6 (`data/model/DetectionPatternsVendorOuis.kt`; score 35)
 **Cloud Dependency**: Mandatory
 **Threat Score**: 40
 
@@ -900,7 +901,7 @@ The system identifies devices through multiple BLE characteristics:
 
 2. **Service UUIDs**: Specific BLE services advertised by devices
    - Raven gunshot detectors expose specific services (0x180A, 0x3100, 0x3200, etc.)
-   - Apple AirTags use Find My network service (7DFC9000)
+   - Apple Find My network service (7DFC9000); on its own it is reported as an Apple Find My device, not as an AirTag
    - Samsung SmartTag uses FD5A
 
 3. **Manufacturer Data**: BLE advertisement manufacturer-specific data
@@ -918,8 +919,9 @@ WiFi detection uses multiple methods:
 
 2. **MAC Address Prefix (OUI) Lookup**: First 3 octets identify manufacturer
    - 50:29:4D (IEEE: Nanjing IoT Sensor Technology) - field-observed on Flock cameras
-   - Sierra Wireless (00:0E:8E) - used in police vehicles
+   - Sierra Wireless (00:14:3E, 00:A0:D5) - used in police vehicles
    - Cradlepoint (00:30:44) - used in mobile surveillance
+   - A fleet-router prefix alone is scored LOW
 
 3. **Hidden AP Detection**: Networks not broadcasting SSID but responding to probes
 
@@ -932,18 +934,18 @@ RF analysis is **disabled by default** (`enableRfDetection = false` in `data/Det
 | Possible jammer | `RF_JAMMER` / `RF_JAMMER` | See section 4 | 85 |
 | Drone | `RF_DRONE` / `DRONE` | Drone OUI or SSID pattern (section 3) | 70 |
 | Surveillance area | `RF_SURVEILLANCE_AREA` / `SURVEILLANCE_INFRASTRUCTURE` | 8+ surveillance-camera WiFi networks in one scan (HIGH at 15+) | 65 |
-| Signal interference | `RF_INTERFERENCE` / `RF_INTERFERENCE` | Average signal changed by more than 20 dB for 3 consecutive scans (LOW; pattern off by default) | 55 |
-| Unusual activity (hidden networks) | `RF_UNUSUAL_ACTIVITY` / `RF_ANOMALY` | Only with the Hidden WiFi Networks pattern on (off by default): more than 40 networks, over 40% hidden, and at least 15 hidden with the default slider | 50 |
+| Signal interference | `RF_INTERFERENCE` / `RF_INTERFERENCE` | Networks heard in both older and recent scans (at least 5) weakened by more than 20 dB on average for 3 scans in a row while the phone stayed put (LOW; pattern off by default) | 55 |
+| Unusual activity (hidden networks) | `RF_UNUSUAL_ACTIVITY` / `RF_ANOMALY` | Only with the Hidden WiFi Networks pattern on (off by default): more than 40 networks, over 40% hidden, and at least 15 hidden with the default slider, 3 scans in a row and below 5 m/s (LOW; MEDIUM at most when some have a camera maker's address) | 50 |
 
-No spectrum is measured: every row is an inference from WiFi scan results. Apart from the drone row (a real WiFi network, stored under WIFI with its RSSI), the rows are stored under protocol RF with no RSSI (`service/RfAnomalyDetections.kt`). The threat level comes from the confidence assigned by each check; the same anomaly type is reported at most once per 3 minutes. The jammer and hidden-network sliders map to these thresholds through `detection/config/ThresholdMapping.kt`; default sliders reproduce the built-in values.
+No spectrum is measured: every row is an inference from WiFi scan results. Apart from the drone row (a real WiFi network, stored under WIFI with its RSSI), the rows are stored under protocol RF with no RSSI (`service/RfAnomalyDetections.kt`). The threat level comes from the confidence assigned by each check; the same anomaly type is reported at most once per 3 minutes (a jamming confirmation excepted), and the camera-cluster, interference and hidden-network findings keep one row per place. The jammer and hidden-network sliders map to these thresholds through `detection/config/ThresholdMapping.kt`; default sliders reproduce the built-in values.
 
-RF pattern toggles (`RfPattern` in `data/DetectionSettings.kt`): on by default are Jamming Indicators, Drone WiFi, Camera WiFi Cluster, Infrared Signals (Flipper), Vehicle Following (TPMS), Sub-GHz Signals (Flipper), Sub-GHz Transmitter Following (Flipper), Hidden Transmitters (Flipper, `STEADY_CARRIER`) and Repeated Sub-GHz Codes (Flipper, `SUBGHZ_REPLAY`); Hidden WiFi Networks and WiFi Environment Change are off. ESSENTIAL keeps only Jamming Indicators, Drone WiFi, Repeated Sub-GHz Codes and Hidden Transmitters; PARANOID turns all on.
+RF pattern toggles (`RfPattern` in `data/DetectionSettings.kt`): on by default are Jamming Indicators, Drone WiFi, Camera WiFi Cluster, Infrared Signals (Flipper), Vehicle Following (TPMS), Sub-GHz Signals (Flipper), Sub-GHz Transmitter Following (Flipper), Hidden Transmitters (Flipper, `STEADY_CARRIER`) and Repeated Sub-GHz Codes (Flipper, `SUBGHZ_REPLAY`); Hidden WiFi Networks and WiFi Environment Change are off. The ADS-B aircraft toggles are in the same list: all on except Aircraft Emergency Codes. ESSENTIAL keeps only Jamming Indicators, Drone WiFi, Repeated Sub-GHz Codes, Hidden Transmitters, Aircraft on Your Watch List and Law-Enforcement Aircraft; PARANOID turns all on.
 
 The RF master switch (`enableRfDetection`) governs only the WiFi-derived analysis above. Flipper findings (sub-GHz signals, replays, jamming, TPMS, infrared) are opted into by attaching the Flipper and follow their own pattern toggles (`DetectionSettingsGate.allows`); TPMS following no longer needs the master switch. A WiFi-inferred jamming episode ("suspected", then "confirmed") is one row (`rf_jammer_episode_<id>`), raised by the confirmation (`service/RfAnomalyRows.kt`). The removed settings `subGhzFrequencies`, `enableHiddenNetworkRfAnomaly`, `RfProtocolConfig` and the Flipper sub-GHz scan interval did nothing (the firmware has its own hop list and hops continuously); stored or imported values are ignored.
 
 Additional inputs:
 
-- **Flipper Zero** (`scanner/flipper/`): the Flipper hops 10 frequencies (315, 433.92, 868.35, 915, 300, 390, 418, 426, 445, 925 MHz, 1 s each, up to 4 s while a frame or carrier is being received) continuously; the phone does not request scans. The link runs in the main process (`FlipperLinkService.kt` keeps it alive without the UI); each detection is sent to the scanning service (`FlipperDetectionIngest.kt` → `service/FlipperIngest.kt`), which applies the pattern toggles, location, storage, recurrence and the RF broadcast. Delivery is idempotent (`service/FlipperIngestExchange.kt`): each request carries an id and a deadline, the service answers "accepted" at once and never processes an id twice, and refuses a request past its deadline; with no answer by the deadline plus 2 s the main process gates and stores the detection itself. Stores run off the Flipper message reader, in order, through a bounded queue that never drops (`scanner/flipper/FlipperStoreQueue.kt`, 1,000 entries). Sub-GHz records become (`FlipperSubGhzClassifier.kt`): `RF_SUBGHZ_SIGNAL` (decoded frame LOW; external-board undecoded carrier LOW; no decoder matched MEDIUM, HIGH above -50 dBm in a short-range-device band), `RF_SUBGHZ_REPLAY` (same code in 3+ transmissions within a minute; MEDIUM for rolling codes, else LOW; a code is rolling when the firmware flags it, which covers unnumbered dynamic decoders such as StarLine or Somfy, or by the app's table of numbered protocols; own toggle `SUBGHZ_REPLAY`) and the jamming rows of section 4. Infrared frames are stored as `IR_SIGNAL` (LOW). These rows are gated by the RF pattern toggles only, not by the RF master switch. Decoded tyre-pressure sensor frames feed TPMS following detection.
+- **Flipper Zero** (`scanner/flipper/`): the Flipper hops 10 frequencies (315, 433.92, 868.35, 915, 300, 390, 418, 426, 445, 925 MHz, 1 s each, up to 4 s while a frame or carrier is being received) continuously; the phone does not request scans. The link runs in the main process (`FlipperLinkService.kt` keeps it alive without the UI); each detection is sent to the scanning service (`FlipperDetectionIngest.kt` → `service/FlipperIngest.kt`), which applies the pattern toggles, location, storage, recurrence and the RF broadcast. Delivery is idempotent (`service/FlipperIngestExchange.kt`): each request carries an id and a deadline, the service answers "accepted" at once and never processes an id twice, and refuses a request past its deadline; with no answer by the deadline plus 2 s the main process gates and stores the detection itself. Stores run off the Flipper message reader, in order, through a bounded queue that never drops (`scanner/flipper/FlipperStoreQueue.kt`, 1,000 entries). Sub-GHz records become (`FlipperSubGhzClassifier.kt`): `RF_SUBGHZ_SIGNAL` (decoded frame LOW; external-board undecoded carrier LOW; no decoder matched LOW), `RF_SUBGHZ_REPLAY` (same code in 3+ transmissions within a minute; MEDIUM for rolling codes, else LOW; a code is rolling when the firmware flags it, which covers unnumbered dynamic decoders such as StarLine or Somfy, or by the app's table of numbered protocols; own toggle `SUBGHZ_REPLAY`) and the jamming rows of section 4. Infrared frames are stored as `IR_SIGNAL` (LOW). These rows are gated by the RF pattern toggles only, not by the RF master switch. Decoded tyre-pressure sensor frames feed TPMS following detection.
 - **Hidden transmitters** (`scanner/flipper/SubGhzSteadyCarrier.kt`): a frequency whose floor stays at least 20 dB above the median of the other hop frequencies for 5 minutes (7 or more readings, no decoded frame, at most two such frequencies at once) is reported as `RF_STEADY_CARRIER`, LOW, or MEDIUM when most readings are -60 dBm or stronger. Never higher: baby monitors, wireless headphones and microphones and noisy chargers look the same. Only the ten hop frequencies are heard; devices on other frequencies, burst or voice-activated ones and those using the cellular network, Wi-Fi or Bluetooth are missed. The thresholds were not checked against a real device.
 - **Sub-GHz transmitter recurrence** (`service/SubGhzIdentityRecurrence.kt`): the firmware sends a 64-bit FNV-1a hash of the decoder name plus a stable field (serial / ID, else the fixed part of a rolling code, else the whole key of a static code of 24 bits or more), never the code; tyre sensors get none. The service counts places and encounters per hash in memory only (at most 500 identities, cleared with the history). Seen at 3 or more places, and not from a weak field (a value below 0x10000, judged from the value rather than its printed width, so a zero-padded 8-bit sensor ID is weak), it is reported as `RF_SUBGHZ_FOLLOWING`, at most MEDIUM: a transmitter you carry yourself gives the same pattern. Seen at one place only, on 3 or more separate encounters or on 2 or more days, its LOW `RF_SUBGHZ_SIGNAL` row is lowered to INFO.
 - **TPMS vehicle following** (`detection/tpms/`): a tyre sensor ID seen at 3 places at least 500 m and 5 minutes apart, or re-encountered after 30 minutes of silence somewhere else, is reported as `RF_TPMS_FOLLOWING` (device type `VEHICLE_TPMS`). Evidence is kept for 14 days; sensors of the user's own vehicle are learned and excluded. Plain sightings are stored as INFO.

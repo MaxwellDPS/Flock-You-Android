@@ -17,7 +17,7 @@ fun DetectionSettings.quietedTrackerTypes(): Set<DeviceType> = buildSet {
 
 /**
  * "Quiet trackers": one switch per brand ([DetectionSettings.quietAirTags], [DetectionSettings.quietTiles],
- * [DetectionSettings.quietSmartTags]), all off by default.
+ * [DetectionSettings.quietSmartTags], and [DetectionSettings.quietOtherTrackers], see below), all off by default.
  *
  * In a city the phone passes consumer trackers all day: on keys, bags, bikes and luggage of
  * strangers. Each one is a detection row and an alert, and none of them says anything about

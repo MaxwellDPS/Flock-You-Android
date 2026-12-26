@@ -1,5 +1,7 @@
 # Advanced-mode data manifest
 
+> **Status: snapshot from before the UI rework (December 2026).** "Today" and every file:line below mean the old UI, much of which was replaced. The superset rule still holds; code comments and tests cite the section numbers, so do not renumber them.
+
 This manifest lists every piece of data the app shows today, and every model field it collects but never shows, sorted into the screens of `docs/ui-rework-plan.md` "Target structure". It merges four read-only inventories: main screen, sensor screens, system screens, and models.
 
 **The rule: advanced mode is a superset.** Every row below must appear in advanced mode (the last column is YES on every row). Simple mode may hide or collapse a row. A rewrite that leaves out a row has lost data.

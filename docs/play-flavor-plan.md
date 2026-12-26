@@ -4,6 +4,10 @@ Status: **draft for Max to read. Nothing here is built.** Written 2026-12-11 fro
 main `f21d7eb` (v0.0.14), Google's policy pages as read that day, and input from the sessions
 working on the app core, the WiFi monitor / USB sniffer work, and the UI rework.
 
+Changed since then (2026-12-25): the build uses AGP 8.13.2, Gradle 8.14.9 and Kotlin 2.3.21, `NOTICE.md`
+names `play-services-location`, and release APKs carry the Flipper app and ESP32 firmware binaries.
+The text below was not rewritten.
+
 Policy text changes often. Every policy statement below has a source link; re-read the linked
 page before acting on it. Statements marked *(judgement)* are opinions, not checked facts.
 

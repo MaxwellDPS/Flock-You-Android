@@ -111,8 +111,8 @@ internal class DetectionDetailActions(
  *
  * Order: what it is (hero, key facts), "What to do", "Why we think so", where, "What your phone picked up", AI
  * analysis, Remote ID / UWB / reliability; in advanced mode also "Why it was flagged" (score factors), "Evidence"
- * and the rule-based insight. Then the "Location, timeline and raw data" expander (collapsed in simple mode, expanded in
- * advanced), then "Technical details" (raw columns + hex + every Detection field, heuristics and score
+ * and the rule-based insight. Then the "Location, timeline and raw data" expander (collapsed by default in
+ * both modes), then "Technical details" (raw columns + hex + every Detection field, heuristics and score
  * breakdown, enriched data with every key). Every section of the old detail sheet is present.
  *
  * @param detection the shown detection (the route only calls this once it is found).

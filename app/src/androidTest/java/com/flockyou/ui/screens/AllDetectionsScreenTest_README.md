@@ -11,8 +11,6 @@ counts, Raven service UUIDs, stored heuristic rules). There is no heuristic rule
 stored but never evaluated, so the editor was replaced by a notice and the stored rules are listed (and can be
 deleted) in Technical details.
 
-The class has **47** `@Test` methods (counted in the source).
-
 ## Setup
 
 The screen gets `RuleSettingsViewModel` from `hiltViewModel()`, so it is hosted in the debug-only

@@ -47,7 +47,7 @@
 
     <!-- Satellite modem access for NTN/Starlink detection (SatelliteManager, Android 14+).
          "android.permission.ACCESS_SATELLITE" does not exist in AOSP; the real permission is
-         SATELLITE_COMMUNICATION (role|signature|privileged), so only OEM/platform builds get it. -->
+         SATELLITE_COMMUNICATION (role|signature|privileged), so only OEM/platform builds and system builds on the privapp allowlist get it. -->
     <uses-permission android:name="android.permission.SATELLITE_COMMUNICATION"
         tools:ignore="ProtectedPermissions" />
 

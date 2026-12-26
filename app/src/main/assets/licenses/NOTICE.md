@@ -144,13 +144,15 @@ of each rule names its source.
 
 ## Firmware built from this repository
 
-For the ESP32 boards the repository and its releases contain *sources* only
-(`esp32_sniffer/`, `flipper_app/esp32_firmware/`), written for this project; no ESP32 firmware
-binary is shipped.
+For the ESP32 boards the repository contains *sources* only (`esp32_sniffer/`,
+`flipper_app/esp32_firmware/`), written for this project. Release APKs built by CI also contain
+firmware binaries built from `esp32_sniffer/` at the commit being released
+(`assets/esp_firmware/`, `scripts/build-esp-firmware-bundle.sh`), which the app can write to a
+board. No binary of `flipper_app/esp32_firmware/` is shipped.
 
-The Flipper Zero application is the exception. No built package is tracked in the repository,
-but release APKs built by CI contain one, `assets/flipper/flock_bridge.fap`, for in-app
-installation: the release workflows build it with `ufbt` from `flipper_app/flock_bridge/` at
+The Flipper Zero application is handled the same way. No built package is tracked in the
+repository, but release APKs built by CI contain one, `assets/flipper/flock_bridge.fap`, which
+the app can save to a file to copy to the Flipper: the release workflows build it with `ufbt` from `flipper_app/flock_bridge/` at
 the commit being released (Gradle task `bundleFlipperFap`) and fail if the APK does not
 contain that build. Only release variants run that task, and it is skipped when `ufbt` is not
 installed or `SKIP_FLIPPER_BUILD=true`: debug APKs built by CI and any APK built from a fresh

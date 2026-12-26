@@ -1,5 +1,7 @@
 # UI work already on main (as of origin/main 586c419)
 
+> **Status: history.** Build log of the UI rework, which is merged. File names, schema versions and open items are as of each phase; for the current UI see `docs/dev/navigation.md` and `docs/dev/file-map-ui.md`.
+
 Build on this; do not redo it.
 
 ## Design system (merged)

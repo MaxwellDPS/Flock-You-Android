@@ -1,5 +1,7 @@
 # Active probes: red-team field-ops implementation
 
+Status: plan, partly built, see [PR1](ACTIVE_PROBES_PR1.md) and [PR2](ACTIVE_PROBES_PR2.md); the [inventory](active-probes-inventory.md) lists what is still missing. The text below is the original plan.
+
 ## Context
 
 The catalog has 32 probes, but only six Flipper probes can currently be sent and one phone-side presence check can run. Several sends are hard-coded or always refused, five firmware handlers have no app input path, two transmitting rows are catalog-only, and success generally means only `ProbeDone`, not an observed effect. This epic will make all **14 non-passive probes** (10 Flipper active, 3 physical, 1 phone-side) usable, honest, configurable, and auditable for authorized red-team field operations.

@@ -6,12 +6,12 @@ Three product flavors (`sideload`, `system`, `oem`; flavor dimension `installMod
 
 | Capability | Sideload | System | OEM |
 |------------|----------|--------|-----|
-| WiFi Throttle Bypass | No (4 scans/2 min) | Yes (`setScanThrottleEnabled` hidden API) | Yes |
-| Real MAC Addresses | No (randomized) | Yes (if `PEERS_MAC_ADDRESS` granted) | Yes |
+| WiFi Throttle Bypass | No (4 scans/2 min) | Only if `NETWORK_SETTINGS` is granted (a signature permission, so normally not) | Yes (`setScanThrottleEnabled` hidden API) |
+| Real MAC Addresses | No (randomized) | Reported if `PEERS_MAC_ADDRESS` is granted | Always reported; no scanning code uses the permission |
 | Continuous BLE Scan | No (25s scan, 5s cooldown) | Yes (60s scan, 1s cooldown) | Yes |
-| IMEI/IMSI Access | No | No | Yes (`READ_PRIVILEGED_PHONE_STATE`) |
+| IMEI/IMSI Access (permission only; the app reads neither) | No | No | Yes (`READ_PRIVILEGED_PHONE_STATE`) |
 | Persistent Process | No | No | Only when built with `-POEM_PERSISTENT_PROCESS=true` (off by default) |
-| WiFi Scan Interval | 30s | 10s | 10s |
+| WiFi Scan Interval | 30s | 30s (10s with the throttle bypass) | 10s |
 | Permissions | Runtime requests | Pre-granted via whitelist | Platform-signed |
 
 ## Scanners
@@ -40,6 +40,6 @@ Compile-time flags set in `gradle.properties`; they apply to the `oem` flavor on
 
 ## OEM Build Configuration
 
-OEM package name configurable: `OEM_PACKAGE_NAME` in `gradle.properties`. Network URLs (GitHub, AI model downloads, map tiles, Tor check, IP lookup, OUI database) are also OEM-overridable via `gradle.properties`. `OEM_PERSISTENT_PROCESS` (default `false`) sets `android:persistent` for the OEM build.
+OEM package name configurable: `OEM_PACKAGE_NAME` in `gradle.properties`. Network URLs (GitHub, AI model downloads, map tiles, Tor check, OUI database, app update feed) are also OEM-overridable via `gradle.properties`. `OEM_PERSISTENT_PROCESS` (default `false`) sets `android:persistent` for the OEM build.
 
 OEM system integration files generated via: `./gradlew generateOemSystemFiles` (outputs `privapp-permissions-<package>.xml`, `default-permissions-<package>.xml`, `sysconfig-<package>.xml` and `setup-oem-integration.sh` to `app/build/generated/oem/`).

@@ -1,6 +1,6 @@
 # UI rework plan
 
-Status: proposal, 2026-12-10. Designs: "Flock-You UI rework" canvas (claude.ai, built on the Flock You design system).
+Status: built (phases 0 to 6, December 2026); kept as history. Problems and file references below describe the app before the rework. The current UI is in `docs/dev/navigation.md` and `docs/dev/file-map-ui.md`. Proposed 2026-12-10. Designs: "Flock-You UI rework" canvas (claude.ai, built on the Flock You design system).
 
 ## Why the app feels janky
 

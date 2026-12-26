@@ -12,14 +12,14 @@ What exists in the app (`app/src/main/java/com/flockyou/shannon/`, OEM flavor on
 |---|---|
 | Phase 2/3 capture of `/dev/umts_dm0` | Implemented inside the app's scanning service in Kotlin (`ShannonDiagMonitor.kt`). There is no native daemon, no JNI bridge, no init service, no GSMTAP output and no Unix socket |
 | SCAT parser port (2.1) | Partly: SDM framing (`sdm/SdmFrameParser.kt`), session commands (`sdm/SdmCommands.kt`), signalling records (`sdm/SdmSignaling.kt`), and a NAS decoder limited to the messages below (`sdm/NasMessageParser.kt`, `sdm/NasPduLocator.kt`). No PHY, PDCP or L2 parsing; RRC only as listed below |
-| Events decoded | Identity Request (IMSI; IMEI / IMEISV when sent without a NAS security header), Security Mode Command with a null cipher or null integrity, Authentication Request with malformed RAND/AUTN (LTE EMM, 5G NAS, GSM MM / RR ciphering mode command), silent SMS (Type 0) in LTE Downlink NAS Transport. Attach / TAU / registration / service / location updating reject and network-initiated detach / deregistration are parsed and are an anomaly only within 30 s after an IMSI request. A plain LTE IMSI request is held up to 15 s and reported LOW when the phone's own Security Mode Complete follows (the network proved it holds the SIM key), at its full rating otherwise. Advanced mode shows each decoded message with the verdict (Cell info > Modem diagnostics > Signalling log). Rules and ratings: `ShannonAnomalyRules.kt` |
+| Events decoded | Identity Request (IMSI; IMEI / IMEISV when sent without a NAS security header), Security Mode Command with a null cipher or null integrity, Authentication Request with malformed RAND/AUTN (LTE EMM, 5G NAS, GSM MM / RR ciphering mode command), silent SMS (Type 0) in LTE Downlink NAS Transport. Attach / TAU / registration / service / location updating reject and network-initiated detach / deregistration are parsed and are an anomaly only within 30 s after an IMSI request (LOW on LTE when the tower is not of the SIM's home network). A plain LTE IMSI request is held up to 15 s and reported LOW when the phone's own Security Mode Complete follows (the network proved it holds the SIM key), at its full rating otherwise. Advanced mode shows each decoded message with the verdict (Cell info > Modem diagnostics > Signalling log). Rules and ratings: `ShannonAnomalyRules.kt` |
 | RRC events, forced-2G redirect | Yes for LTE; for 5G the security mode command only. LTE RRC records (item 2/0x52) are requested. `sdm/LteRrcParser.kt` reads RRCConnectionRelease with a redirect to GERAN and the RRC SecurityModeCommand bit by bit. `sdm/LteRrcSysInfo.kt` uses a schema-driven unaligned PER decoder (`sdm/UperDecoder.kt`, schema generated from the TS 36.331 ASN.1 by `tools/rrc_schema/gen_rrc_schema.py`) for: reselection priorities in system information (2G in SIB7 or 3G in SIB6 ranked at or above the cell's own SIB3 priority), SIB1 that schedules no SIB3, the security algorithms of a handover (`securityConfigHO` in RRCConnectionReconfiguration), and handover / cell change order to GERAN (MobilityFromEUTRACommand). 5G RRC (1/0x08): only the SecurityModeCommand is read (`sdm/NrRrcParser.kt`). SCAT has no parser for that record; its layout (segment count, segment index, counter, channel, direction, length, RRC bytes) was worked out from records sampled on an Exynos 5400 and is described in `NrRrcParser`. The records are still counted and sampled (`sdm/RecordSampler.kt`; `nrRrcKinds`, `nrRrcFirst` and the `SDM nrRrc shapes` lines in logcat). Not decoded: paging, and every other 5G RRC message. The LTE record layout is SCAT's and was confirmed on an Exynos 5400 on a live network (December 2026): the statistics line prints `rrcKinds` (records by channel/direction) and `rrcFirst` (first five bytes of each kind) |
 | AT interface `/dev/umts_router` (2.4) | Not implemented |
 | SIPC interception, RIL shim (3.3) | Not implemented |
 | SELinux for a `shannon_diag` daemon domain (3.1), init service (3.2) | Not applicable to what was built. The app itself needs read and write access to the node; an example policy is in `oem/sepolicy/flockyou_shannon.te` (own type for the node, read and write for the platform app domains; the per-device parts are described in `oem/SHANNON_INTEGRATION.md`) |
 | Phase 4 listeners | `service/telephony/OemSecurityCallback.java` registers for security-algorithm and identifier-disclosure callbacks on privileged installs; the framework API names are assumed and not verified against SDK stubs (see the class comment) |
 
-How the reader works: it opens the node read-write, writes an SDM start sequence that selects only NAS signalling items, waits with `poll()`, treats an empty read as "no data yet", restarts a session that stopped answering (after about 70 s), and retries faults with backoff for as long as it runs. It is started only when the capability check finds read and write access to the node; a node that is readable but not writable is reported as "Access denied". If that check passes and the read-write open is still refused, it listens read-only and reports "no write access".
+How the reader works: it opens the node read-write, writes an SDM start sequence that selects only NAS and RRC signalling items, waits with `poll()`, treats an empty read as "no data yet", restarts a session that stopped answering (after about 70 s), and retries faults with backoff for as long as it runs. It is started only when the capability check finds read and write access to the node; a node that is readable but not writable is reported as "Access denied". If that check passes and the read-write open is still refused, it listens read-only and reports "no write access".
 
 Device status (Pixel 9 Pro XL, Exynos 5400, ChaOS userdebug build, app v0.1.1-oem, December 2026; node `crw-rw-rw- system:system`, SELinux type `chaos_shannon_diag_device`): the session starts and the modem streams. With the vendor DM daemon (`dmd`) stopped: 14.1 MB / 16,858 frames in the first 60 s, about 315 KB/s afterwards, 431,215 frames in 15 minutes with none rejected, of which 8 LTE NAS and 8 NR NAS messages and 4 events were decoded, no anomaly; the stream continued across an airplane-mode cycle. With `dmd` running the node gives each frame to only one reader, so the two split the stream: 6.5 MB / 5,083 frames at 60 s, 15.1 MB / 13,512 frames at 181 s (about 83 KB/s), no corrupt frame, 4 reads lost to the other reader. The app then sees roughly a third to a half of the frames and can miss NAS messages; NAS decoding was not measured in that state. The app therefore stops `dmd` while it monitors where the image allows it (`ShannonModemLogDaemon.kt`). The scanning process used 23–25% of one CPU core while reading the full stream and about 20% with Shannon off (60 s samples), so reading costs about 3–5% of a core; the 20% baseline is the rest of scanning. The zero bytes seen with v0.0.16 came from its start sequence, not from `dmd`.
 
@@ -306,7 +306,7 @@ As planned, a native daemon (as built, the Kotlin class `ShannonDiagMonitor` in 
 3. Extracts control plane messages (NAS, RRC)
 4. Generates structured events for the detection pipeline
 
-The pseudo-code below is the pre-implementation sketch. The real types are `NasSignalingEvent`, `ShannonAnomaly` and `ShannonAnomalyType` in `shannon/`, and the detection methods are `SDM_NULL_CIPHER_DETECTED`, `SDM_IMSI_PAGING_DETECTED`, `SDM_SILENT_SMS_DETECTED`, `SDM_FORCED_2G_DETECTED` and `SDM_AUTHENTICATION_ANOMALY` (confidence 1.0 for a null cipher, 0.85 for an IMSI request and a silent SMS, 0.6 for an authentication anomaly).
+The pseudo-code below is the pre-implementation sketch. The real types are `NasSignalingEvent`, `ShannonAnomaly` and `ShannonAnomalyType` in `shannon/`, and the detection methods are `SDM_NULL_CIPHER_DETECTED`, `SDM_IMSI_PAGING_DETECTED`, `SDM_SILENT_SMS_DETECTED`, `SDM_FORCED_2G_DETECTED` and `SDM_AUTHENTICATION_ANOMALY` (ratings: `ShannonAnomalyRules.kt`).
 
 ```kotlin
 // Pseudo-code for the Shannon diagnostic interface
@@ -628,8 +628,8 @@ val hasCipherNotifications = try {
 
 Samsung's SDM diagnostic protocol needs a session to be started before the modem sends anything, and the start packet carries a magic value.
 
-**What the code does** (`shannon/sdm/SdmCommands.kt`, from SCAT's `sdmcmd.py` and `samsungparser.py` `init_diag`):
-- The control start packet carries the fixed value `0x41414141` (taken from SCAT's `start_magic`), sent big-endian. In this app it is a constant, not derived from the device
+**What the code does** (`shannon/sdm/SdmCommands.kt`, from SCAT's `sdmcmd.py` and `samsungparser.py` `init_diag`, corrected to a trace of the vendor daemon):
+- The control start packet carries the fixed bytes `00 6F 6F 47`, as the vendor daemon sends them (SCAT's `start_magic` is `0x41414141`). In this app it is a constant, not derived from the device
 - The same start sequence is needed for on-device access. The original plan assumed that reading `/dev/umts_dm0` directly needed no session start; that was wrong: the modem sends nothing on the node until a client writes the start commands
 - Consequence: read access is not enough. The node has to be writable for the app (see `oem/SHANNON_INTEGRATION.md`)
 
@@ -646,13 +646,13 @@ SCAT is the most mature open-source tool for Shannon diagnostic parsing. The int
 **Pros**: No Python dependency, better performance, tighter integration
 **Cons**: Significant development effort, must track SCAT updates manually
 
-This is the option that was taken, in Kotlin rather than C and for the NAS signalling records only:
+This is the option that was taken, in Kotlin rather than C and for the NAS and LTE RRC signalling records only:
 1. `sdmcmd.py` (packet layout, header, commands) → `shannon/sdm/SdmFrameParser.kt`, `SdmCommands.kt`
 2. `samsungparser.py` (`init_diag` / `stop_diag`) → `SdmCommands.startSequence()` / `stopSequence()`
-3. `sdmlteparser.py` (LTE NAS EMM record) and `sdmcommonparser.py` (2G/3G and 5G NAS signalling records) → `shannon/sdm/SdmSignaling.kt`
+3. `sdmlteparser.py` (LTE NAS EMM and RRC records) and `sdmcommonparser.py` (2G/3G and 5G NAS signalling records) → `shannon/sdm/SdmSignaling.kt`
 4. NAS message decoding → `shannon/sdm/NasMessageParser.kt`, `NasPduLocator.kt` (not from SCAT)
 
-Not ported: PHY, RRC, PDCP, EDGE, HSPA, IP and trace parsers.
+Not ported: PHY, PDCP, EDGE, HSPA, IP and trace parsers.
 
 ### Option B: Embed SCAT via Chaquopy or Subprocess
 
@@ -717,7 +717,7 @@ Shannon modem diagnostic access exposes sensitive cellular signaling data. On a 
 
 1. **All captured data stays on-device.** No diagnostic data should ever leave the device. This is consistent with Flock-You's zero-cloud architecture.
 
-2. **Minimize captured data.** Only parse and retain signaling events relevant to surveillance detection. Discard raw SDM frames after analysis. Do not log full NAS messages that may contain user plane data. (As built: only NAS signalling items are selected, the TCP/IP dump is switched off, SIP records are dropped unread, and raw frames are not stored.)
+2. **Minimize captured data.** Only parse and retain signaling events relevant to surveillance detection. Discard raw SDM frames after analysis. Do not log full NAS messages that may contain user plane data. (As built: only NAS and RRC signalling items are selected, the TCP/IP dump is switched off, SIP records are dropped unread, and raw frames are not stored.)
 
 3. **Protect the diagnostic daemon.** The `shannon_diag` SELinux domain should be tightly constrained (see Phase 3). Access to `/dev/umts_dm0` should not grant broader system access. (As built there is no daemon: the app's own domain gets the access. The example rule for `platform_app` covers every platform-signed app; `oem/sepolicy/flockyou_shannon.te` says so and contains no dedicated-domain alternative.)
 

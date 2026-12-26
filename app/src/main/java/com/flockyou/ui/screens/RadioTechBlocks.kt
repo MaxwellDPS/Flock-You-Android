@@ -10,8 +10,7 @@ import com.flockyou.ui.components.viz.TechStat
 import com.flockyou.ui.components.viz.TechTone
 
 /*
- * Small pure helpers shared by the cellular, Wi-Fi, Bluetooth and TPMS technical panels (see
- * CellularTechModel.kt, WifiTechModel.kt, BluetoothTechModel.kt, TpmsTechModel.kt): signal gauges that fall back to
+ * Small pure helpers shared by the cellular, Wi-Fi, Bluetooth and TPMS technical panels: signal gauges that fall back to
  * a tile when the value is missing, and band presets for the LTE / NR quality measurements.
  */
 

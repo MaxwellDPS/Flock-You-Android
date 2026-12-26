@@ -1,5 +1,7 @@
 # CLAUDE.md
 
+> **Superseded; do not follow.** Old corrected copy of CLAUDE.md from the UI rework (December 2026). The current file is `CLAUDE.md` in the repository root, with `docs/dev/` and `.claude/rules/`.
+
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
 ## Project Overview

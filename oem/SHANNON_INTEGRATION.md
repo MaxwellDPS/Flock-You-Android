@@ -2,15 +2,16 @@
 
 ## Overview
 
-Flock-You can read NAS (layer-3) signalling from Samsung Shannon modems via the
+Flock-You can read NAS (layer-3) and RRC signalling from Samsung Shannon modems via the
 SDM (Samsung Diagnostic Monitor) interface at `/dev/umts_dm0`. The app starts a
-diagnostic session limited to NAS signalling items and decodes the messages
+diagnostic session limited to NAS and RRC signalling items and decodes the messages
 itself, so findings come from the signalling exchange rather than from heuristic
-inference. RRC is not requested and not decoded.
+inference. RRC is decoded in part: the LTE messages behind the detections below, and for 5G
+only the security mode command.
 
 Code: `app/src/main/java/com/flockyou/shannon/` (`ShannonDiagMonitor.kt`,
 `ShannonCapabilityDetector.kt`, `ShannonModemIdentity.kt`, `ShannonReconnectPolicy.kt`,
-`ShannonStatusReport.kt`, `sdm/`).
+`ShannonStatusReport.kt`, `ShannonAnomalyRules.kt`, `sdm/`).
 
 **Status: experimental.** The wire format follows SCAT and the parsers are unit
 tested, and on the one device tested so far (Pixel 9 Pro XL, app v0.1.1-oem) NAS messages
@@ -198,10 +199,10 @@ warning level, so release builds keep them (info and debug lines are stripped fr
 release builds):
 
 ```
-SDM session started (NAS signalling items only)
-SDM session open 60s: access=READ_WRITE sessionStarted=true bytes=0 frames=0 corrupt=0 emptyReads=0
+SDM session started (NAS and LTE RRC signalling items only)
+SDM session open 60s: access=READ_WRITE sessionStarted=true bytes=0 frames=0 corrupt=0 emptyReads=0 refreshes=0
 First modem data on this session: <n> bytes, head=<first 16 bytes as hex>
-SDM stats: bytes=... frames=... rejected=... lteNas=... nrNas=... gsmUmts=... events=... anomalies=...
+SDM stats: bytes=... frames=... rejected=... lteNas=... nrNas=... gsmUmts=... lteRrc=... (RRC counters) events=... anomalies=... lastNasAgeS=... types=...
 SDM session ended: <cause> (access=..., sessionStarted=..., bytes=...)
 ```
 
@@ -211,8 +212,8 @@ SDM session ended: <cause> (access=..., sessionStarted=..., bytes=...)
   took the frame).
 - `First modem data` appears once per session, with the frame header bytes
   (a frame starts with `7f`).
-- `SDM stats` appears with the first decoded frame and then at most every 15 minutes,
-  and only once at least one frame was decoded or rejected.
+- `SDM stats` appears with the first decoded frame and then with every `SDM session open`
+  line, once at least one frame was decoded or rejected.
 
 States, as shown in the Service Health row. The reason for a non-capturing state is also
 logged once under the same tag and reported once as an error of the detector named
@@ -243,18 +244,22 @@ node needed)", "Available".
 
 | Detection | Confidence | Severity | Description |
 |-----------|-----------|----------|-------------|
-| Null Cipher | 100% | CRITICAL | Security Mode Command selecting a null cipher (e.g. EEA0) |
-| IMSI Paging | 85% | CRITICAL | Identity Request asking for the IMSI instead of TMSI/GUTI |
+| Null Cipher | 100% | CRITICAL | NAS or RRC Security Mode Command, or an LTE handover, selecting a null cipher (e.g. EEA0) |
+| Null Integrity | 90% | HIGH | The same messages selecting null integrity protection |
+| IMSI Paging | 85–95% | CRITICAL | Identity Request asking for the IMSI instead of TMSI/GUTI. LOW when the network proves right after a plain LTE request that it holds the SIM key. A second finding, HIGH, when the network refuses or ends the connection within 30 s (LOW on LTE when the tower is not of the SIM's home network) |
+| Device Identity Request | 90% | LOW | Identity Request asking for the IMEI / IMEISV before encryption (LTE, 5G) |
 | Silent SMS | 85% | HIGH | Type 0 SMS (TP-PID 0x40) in LTE Downlink NAS Transport |
+| Forced 2G | 85% | HIGH | LTE connection released with a redirect to 2G, or handed over to it; MEDIUM for a voice-call fallback |
+| Legacy Priority | 80–85% | HIGH (2G) / MEDIUM (3G) | LTE cell broadcasting a 2G or 3G reselection priority at or above its own |
+| No Reselection Info | 70% | LOW | LTE cell that schedules no reselection information (SIB3) |
 | Auth Anomaly | 60% | MEDIUM | Authentication Request with malformed RAND/AUTN |
 
-Forced 2G redirect is **not** detected on this path: it is an RRC procedure, and RRC is
-neither requested from the modem nor decoded. The `SDM_FORCED_2G` pattern and anomaly
-type exist but nothing produces them. Downgrades to 2G are still detected by the
-normal cellular monitor from the serving-cell technology.
+The exact rules and ratings are in `ShannonAnomalyRules.kt`. The forced-2G, legacy-priority and
+no-reselection rows read LTE RRC and share the `SDM_FORCED_2G` toggle. Downgrades to 2G are also
+detected by the normal cellular monitor from the serving-cell technology.
 
 Each finding becomes a cellular detection (detection methods `SDM_NULL_CIPHER_DETECTED`,
-`SDM_IMSI_PAGING_DETECTED`, `SDM_SILENT_SMS_DETECTED`, `SDM_AUTHENTICATION_ANOMALY`),
+`SDM_IMSI_PAGING_DETECTED`, `SDM_SILENT_SMS_DETECTED`, `SDM_FORCED_2G_DETECTED`, `SDM_AUTHENTICATION_ANOMALY`),
 subject to the matching `SDM_*` toggles in the cellular detection settings, and, when
 automation broadcasts are enabled, a `com.flockyou.SHANNON_SDM_ANOMALY` broadcast.
 
@@ -369,12 +374,14 @@ Records the app selects and decodes (group / command):
 | Group | Command | Content |
 |-------|---------|---------|
 | `0x02` (LTE) | `0x5A` | LTE NAS EMM message |
+| `0x02` (LTE) | `0x52` | LTE RRC message (`LteRrcParser.kt`, `LteRrcSysInfo.kt`) |
 | `0x01` (common) | `0x09` | 5G NR NAS signalling |
+| `0x01` (common) | `0x08` | 5G NR RRC (`NrRrcParser.kt`; not in SCAT) |
 | `0x01` (common) | `0x03` | 2G/3G layer-3 signalling (MM, GSM RR) |
 | `0x01` (common) | `0x06` | The same, split into chunks |
 
-Session start (`SdmCommands.startSequence()`, group `0x00` control): control start with
-the magic `0x41414141`, update period, deselect all items in the common / LTE / EDGE /
-HSPA / CDMA groups, select the four items above, stop traces and ILM, switch the TCP/IP
-dump off. No user-plane traffic is requested. On stop the app sends control stop and
+Session start (`SdmCommands.startSequence()`, group `0x00` control): control stop, control
+start with the bytes `00 6F 6F 47` (the vendor daemon's value; SCAT uses `0x41414141`),
+update period, one item selection each for the common / LTE / HSPA / EDGE / CDMA groups
+with only the items above switched on, stop traces and ILM, switch the TCP/IP dump off. No user-plane traffic is requested. On stop the app sends control stop and
 closes the node.

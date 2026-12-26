@@ -4,7 +4,7 @@
 
 The `StateUpdateIntegrationTest.kt` file contains comprehensive E2E tests for state management and real-time updates in the Flock You Android app. These tests validate the entire data flow from the service layer through IPC to the ViewModel and UI.
 
-The class has 33 `@Test` methods (counted in the source). It renders no Compose UI itself: it uses `HiltAndroidRule`, launches `MainActivity` with `ActivityScenario` and takes the real `MainViewModel` from the activity's `ViewModelStore` (a `@HiltViewModel` cannot be field-injected). In the app the screens get `MainViewModel` from the `Route.Main` back-stack entry and collect feature slices of `uiState`; these tests observe `uiState` directly. Screen-level UI tests are listed in `app/src/androidTest/README.md` ("UI and screen tests").
+It renders no Compose UI itself: it uses `HiltAndroidRule`, launches `MainActivity` with `ActivityScenario` and takes the real `MainViewModel` from the activity's `ViewModelStore` (a `@HiltViewModel` cannot be field-injected). In the app the screens get `MainViewModel` from the `Route.Main` back-stack entry and collect feature slices of `uiState`; these tests observe `uiState` directly. Screen-level UI tests are listed in `app/src/androidTest/README.md` ("UI and screen tests").
 
 ## Architecture Tested
 
@@ -126,7 +126,7 @@ The tests validate the robust IPC pattern:
 2. IPC handler processes messages off main thread
 3. StateFlows updated atomically
 4. ViewModel consolidates flows
-5. UI observes single uiState flow
+5. The tests observe `uiState`; the screens collect feature slices built from it
 
 ## Testing Approach
 

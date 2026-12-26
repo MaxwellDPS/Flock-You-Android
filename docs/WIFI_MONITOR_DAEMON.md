@@ -60,15 +60,20 @@ be a passing fault) and `unsupported` from the second failure in a row until the
 ## Start
 
 ```
-C: START channels=2412,2437,2462,5180 dwell_ms=250 snaplen=2048
+C: START channels=2412,2437,2462,5180 dwell_ms=500 snaplen=2048
 S: OK
 S: <pcap stream, until the connection closes>
 ```
 
 - `channels`: centre frequencies in MHz, 20 MHz width. Empty (`channels=`) means the
   daemon's default hop list: 2.4 GHz channels 1-13 and every 20 MHz 5 GHz channel 36-165.
-  The app sends the empty list.
-- `dwell_ms`: time per channel, 50..5000.
+  The app never sends the empty list. It sends its own hop plan (`MonitorHopPlan`: four
+  rounds over the busy channels, then one over every channel; a channel listed more than
+  once is visited more often, at most 64 entries), or one frequency (2437 or 5180) when the
+  user picked a single channel.
+- `dwell_ms`: time per channel, 50..5000. The app sends 500 by default; the user can choose
+  250, 500, 1000 or 2000. A changed dwell or channel setting closes the session and starts
+  a new one.
 - `snaplen`: bytes kept per frame including the radiotap header, 128..4096.
   The app sends 2048 so beacons and probe responses arrive whole: with 256, long beacons
   lost their RSN element and trailing vendor elements. A beacon that is still cut off and
@@ -116,7 +121,8 @@ treat a closed connection as `STOP`.
 
 ## When the app captures
 
-The user's switch ("Raw frame capture") only allows capture. With it on, and scanning and
+The user's switch ("Raw Wi-Fi frame capture (monitor mode)", on by default and in no
+preset) only allows capture. With it on, and scanning and
 WiFi scanning on in the app (`WifiMonitorAutoPolicy`, `service/WifiMonitorAutoMode.kt`):
 
 - **Enter**: WiFi has not been connected (off, or on without a network) for 30 s without a
@@ -166,7 +172,8 @@ phone without WiFi.
 
 ## Switching it on for a test
 
-Until the settings screen has the switch, the OEM build takes it from the adb shell:
+The switch is in Settings > Protection > Wi-Fi (OEM builds with
+`OEM_FEATURE_WIFI_MONITOR_ENABLED`). For a test it can also be set from the adb shell:
 
 ```
 adb shell am broadcast -a com.flockyou.SET_WIFI_MONITOR --ez enabled true -p com.flockyou
@@ -227,7 +234,7 @@ present (sends one WiFi frame)". The app sends one frame to that device's addres
   request, with settings read fresh, and again after `HELLO` directly before `ACTION`): the
   build has `OEM_FEATURE_WIFI_MONITOR_ENABLED`; scanning is running; active probes are
   switched on; the Digital probe category is on; an authorization note with a timestamp
-  exists and has not expired; a per-probe consent list, if one is recorded, names
+  exists, passes its integrity check and has not expired; a per-probe consent list, if one is recorded, names
   `wifi_presence_check`; with a geofence, a location fix at most 2 minutes old lies inside
   it (no fix = refused); the daemon said `action=1`.
 - **One frame per tap**: no retry on `acked=0`, on `ERR` or on a lost connection. A request

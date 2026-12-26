@@ -13,8 +13,8 @@
 >   `screens/DetectionDetailRoute.kt` + `DetectionDetailScreen.kt`, with the header
 >   (`DetectionDetailHeader.kt`, the threat header of 1.2), "Why it was flagged", evidence, analysis, the timeline
 >   (`components/DetectionTimeline.kt`), related detections (`components/RelatedDetections.kt`), "Location, timeline
->   and raw data" (collapsible, `components/CollapsibleSection.kt`), Technical details in advanced mode, and the
->   sticky Safe / Threat bar (`DetectionDetailBottomBar.kt`, the action bar of this plan). User notes are kept.
+>   and raw data" (collapsible, `components/ExpandableSection.kt`), Technical details, and the
+>   sticky "It's fine" / "Concerning" bar (`DetectionDetailBottomBar.kt`, the action bar of this plan). User notes are kept.
 > - **Sensor screens** (pushed from the Home sensor tiles): one template, `components/sensor/SensorScreen.kt`, for
 >   Cellular, Wi-Fi, Bluetooth LE, Satellite + GNSS, Ultrasonic and RF (with Flipper Zero).
 >

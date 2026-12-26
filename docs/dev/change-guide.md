@@ -9,7 +9,7 @@
 
 **Adding UI components?**
 - Theme helpers (colors, icons): `ui/components/ThemeExtensions.kt`
-- Scanning status indicators: `ui/components/StatusComponents.kt`
+- Status indicators: `StatusChip` in `ui/components/SeverityComponents.kt`; wording and tone of a subsystem status in `SubsystemStatusPresentation.kt`
 - Detection list row: `ui/components/DetectionRow.kt` (+ `DetectionRowModel.kt`); labelled values: `KeyValueRow.kt`; advanced-only data: `TechnicalDetailsSection.kt` + `RawFieldsSection.kt`
 - Swipe behavior: `ui/components/SwipeableDetectionRow.kt`; filter chips: `FilterChipMenu.kt`; segmented counts: `CountSegmentedRow.kt`; bottom bar: `ui/navigation/FlockBottomBar.kt`
 - Accessibility: `ui/components/Accessibility.kt` (`headingSemantics`, `accessibleClickable`, `accessibleToggleable`, `stateDescriptionSemantics`, `expandableSemantics`, `minTouchTarget`, `swipeActionsSemantics`, spoken signal / level / count text); test tags for benchmarks and UI tests: `UiTestTags.kt`
@@ -51,7 +51,7 @@
 - AI analysis/debug: `ui/screens/MainViewModelDebug.kt`
 
 **Changing service behavior?**
-- Service lifecycle/scan loop: `service/ScanningService.kt`
+- Service lifecycle, IPC message handling, start/stop of scanning: `service/ScanningService.kt`
 - IPC broadcasting: `service/ScanningServiceBroadcaster.kt`
 - Subsystem start/stop: `service/SubsystemManager.kt`
 - Detection processing/alerts: `service/DetectionProcessor.kt`
@@ -76,4 +76,4 @@
 **Changing Shannon modem diagnostics?** -> `shannon/`, `oem/SHANNON_INTEGRATION.md`
 **Shannon on/off?** -> user switch `DetectionSettings.enableShannonDiagnostics` (default on, in no preset; Protection > Cellular, shown only when `ShannonSwitchPolicy.switchVisible`). `startShannonDiagMonitoring` asks `ShannonSwitchPolicy.decide` every time; switched off reads `ShannonStatusReport.State.USER_OFF` / `SubsystemStatus.Disabled`. The service does not open the node before the switch has been read from DataStore.
 **Changing what Quiet trackers hides?** -> `data/QuietTrackerPolicy.kt` (rule), `service/QuietTrackerGate.kt` (alert gate)
-**Adding device info for LLM context?** -> `data/model/DeviceTypeInfoEntries.kt`
+**Adding device info for LLM context?** -> `detection/profile/` (`DeviceTypeProfile`); text the user reads -> `data/model/DeviceTypeInfoEntries.kt`

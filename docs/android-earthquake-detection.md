@@ -1,5 +1,7 @@
 # Android Earthquake Detection and Alerting: Technical Reference
 
+> **Status (2026-12-25):** Background research only. Flock-You has no earthquake detection or earthquake alert code; its check for spoofed emergency alerts is described in [wea-cmas-sib-android.md](wea-cmas-sib-android.md).
+
 ## 1. Architecture Overview
 
 Google's Android Earthquake Alerts System (AEAS) is a dual-path earthquake early warning platform combining two distinct detection sources:
@@ -166,7 +168,7 @@ MESSAGE_ID_CMAS_ALERT_CHILD_ABDUCTION_EMERGENCY     = 0x111B  // 4379
 MESSAGE_ID_CMAS_ALERT_REQUIRED_MONTHLY_TEST         = 0x111C  // 4380
 MESSAGE_ID_CMAS_ALERT_EXERCISE                      = 0x111D  // 4381
 MESSAGE_ID_CMAS_ALERT_OPERATOR_DEFINED_USE          = 0x111E  // 4382
-MESSAGE_ID_CMAS_GEO_FENCING_TRIGGER                 = 0x1130  // 4440
+MESSAGE_ID_CMAS_GEO_FENCING_TRIGGER                 = 0x1130  // 4400
 
 // PWS range boundaries
 MESSAGE_ID_PWS_FIRST_IDENTIFIER = 0x1100  // 4352

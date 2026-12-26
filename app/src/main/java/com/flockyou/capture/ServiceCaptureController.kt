@@ -265,7 +265,7 @@ internal class ServiceCaptureController(private val service: ScanningService) {
             val detail = if (options.redacted) "Identifiers are hashed" else "NOT redacted: contains MAC addresses and SSIDs"
             val notification = NotificationCompat.Builder(service, ScanningService.CHANNEL_ID)
                 .setContentTitle("Recording scan capture")
-                .setContentText("$detail. Stop it in Settings > Test Mode.")
+                .setContentText("$detail. Stop it in Settings > Developer > Test mode.")
                 .setSmallIcon(R.drawable.ic_radar)
                 .setContentIntent(openApp)
                 .setOngoing(true)

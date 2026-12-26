@@ -87,7 +87,7 @@ Common literal to token map:
 | Waiting | `LoadingState(message)` | a bare `CircularProgressIndicator` |
 | Confirm an action | `ConfirmDialog(title, message, confirmLabel, onConfirm, onDismiss, destructive)` | a hand-built `AlertDialog` with "OK" |
 | Threat score text | `ThreatScoreText(score, level)` | `Text("$score/100", color = ...)` |
-| Collapsible block (older screens) | `CollapsibleSection` / `CollapsibleCard`; new screens use `ExpandableSection` | a local expand state + chevron |
+| Collapsible block (older screens) | `CollapsibleSection`; new screens use `ExpandableSection` | a local expand state + chevron |
 
 Every list or data screen handles **empty, loading and error** explicitly.
 
@@ -174,10 +174,12 @@ Update its preview card in the same change, then run `python3 scripts/design_tok
 | `DetectionDetailScreen`, `DetectionDetailHeader`, `DetectionDetailBottomBar` | `pattern-detection-detail.html` |
 | `NearbyDevicesScreen`, `NearbyDeviceRow` | `pattern-nearby.html` |
 | `DronesScreen`, `DronesPanels`, `DroneReplayPanel` | `pattern-drones-map.html` |
-| Aircraft map layer and sheet (planned `AdsbLiveMapLayer`, `MapAdsbLayer`; the cards are the design target) | `pattern-aircraft-map.html`, `pattern-aircraft-sheet.html` |
-| Aircraft receiver settings page and status (planned) | `pattern-aircraft-receiver.html` |
+| Aircraft map layer and sheet (`AdsbLiveMapLayer`, `MapAdsbLayer`, `MapAdsbSheet`) | `pattern-aircraft-map.html`, `pattern-aircraft-sheet.html` |
+| `AdsbSettingsScreen` | `pattern-aircraft-receiver.html` |
+| `DetectionAircraftSection` | `pattern-aircraft-detection.html` |
+| `AdsbWatchListScreen`, `LeRegistryCard` | `pattern-aircraft-watch-list.html` |
 | `FindingCard` | `component-finding-card.html` |
-| `StatusChip` / `StatusTone`, `SubsystemIndicator`, `StatusCard`, `SignalIndicator`, `SubsystemStatus.presentation()` | `component-status-indicators.html` |
+| `StatusChip` / `StatusTone`, `SignalIndicator`, `SubsystemStatus.presentation()` | `component-status-indicators.html` |
 | `KeyValueRow` | `component-key-value-row.html` |
 | `ExpandableSection`, `TechnicalDetailsSection` | `component-expandable-section.html` |
 | `RawFieldsSection` | `component-raw-fields.html` |
@@ -188,14 +190,13 @@ Update its preview card in the same change, then run `python3 scripts/design_tok
 | `SettingsRow`, `SwitchRow`, `SettingsGroup` | `component-settings-rows.html` |
 | `SettingsNavRow`, `PresetOptionCard`, `SensorSettingsRow`, `SettingsLinkRow`, `SensitivitySlider`, `SettingsSearchField`, `SettingsFooter`, `SensorHardwareCard` | `component-settings-rows-v2.html` |
 | `SettingsHubScreen`, `SettingsHubSummary`, `SettingsSearchResults` | `pattern-settings.html` |
-| `ProtectionScreen`, `ProtectionSections`, `ProtectionSensorScreen`, `DetectionCategoryCard` | `pattern-protection.html` |
+| `ProtectionScreen`, `ProtectionSections`, `ProtectionSensorScreen` | `pattern-protection.html` |
 | `OnboardingScreen`, `OnboardingStepLayout`, `OnboardingTechnicalDetails`, `BatteryOptimizationScreen` | `pattern-onboarding.html` |
 | `EmergencyAlertScreen` | `pattern-alert.html` |
 | `LockScreenContent`, `PinDots`, `NumberPad` | `pattern-lock.html` |
 | `EmptyStateView`, `ErrorState`, `LoadingState` | `component-feedback-states.html` |
 | `ConfirmDialog` | `component-dialogs.html` |
-| `ThreatHeader` | `component-threat-header.html` |
-| `LinkedPatternCard`, `FalsePositiveBanner` | `component-banners.html` |
+| `LinkedPatternCard` | `component-banners.html` |
 | `SliderRow` | `component-sliders-toggles.html` |
 
 ## 8. Before you finish

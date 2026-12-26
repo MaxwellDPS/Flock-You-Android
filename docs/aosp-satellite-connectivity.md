@@ -330,8 +330,11 @@ n255 and n256 support: 5, 10, 15, 20 MHz (Rel-17) and 30 MHz (Rel-18), with subc
 
 | Band | NRARFCN Range |
 |------|--------------|
-| L-band (n253-n255) | 422000-434000 |
-| S-band (n256) | 434001-440000 |
+| L-band downlink (n253, n255) | 303600-311800 |
+| S-band downlink (n256) | 434000-440000 |
+| S-band downlink (n254) | 496700-500000 |
+
+These are the ranges the app uses (`SatelliteMonitor.NTNBands`).
 
 **Important:** Starlink D2D does **not** use NR-NTN NRARFCN values because it uses standard LTE (not NR-NTN). Only true 3GPP NTN connections (Skylo NB-IoT NTN, future NR-NTN services) use the dedicated NTN band NRARFCN ranges. Some devices may not expose NRARFCN for NB-IoT NTN connections at all, as NB-IoT uses EARFCN rather than NRARFCN.
 
@@ -496,6 +499,8 @@ All vendor implementations surface through standard Android `SatelliteManager` a
 | NRARFCN/EARFCN inspection | Yes (with `READ_PHONE_STATE`) | Yes | Yes |
 
 ### Signal Characteristics for Anomaly Detection
+
+Background only: the app has no satellite RSRP, round-trip-time or timing-advance rule, and uses NR-ARFCN only to check the band of a link already taken as satellite, never to recognise one. What runs is in [SATELLITE_NTN_DETECTION.md](detections/SATELLITE_NTN_DETECTION.md).
 
 - Starlink D2D RSRP: median **-121 dBm** (24 dB weaker than terrestrial -97 dBm)
 - If a "satellite" connection shows RSRP stronger than -100 dBm, it is likely spoofed or a false detection

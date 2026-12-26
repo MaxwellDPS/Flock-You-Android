@@ -9,52 +9,51 @@ The test suite validates all critical functionality required for production depl
 - **OEM Readiness**: Build variants, branding, configuration, white-labeling
 - **Security Features**: Nuke/wipe, duress PIN, failed auth, secure memory
 - **Privacy Features**: Ephemeral mode, data retention, location controls
-- **Detection System**: All protocols (WiFi, Cellular, BLE, Ultrasonic, Satellite, RF)
+- **Detection System**: Storage, queries and enum coverage for WiFi, Cellular, BLE, Ultrasonic, Satellite and RF (GNSS is not covered here)
 - **Data Management**: Encryption, export, repositories, integrity
 - **UI Journeys**: Navigation, authentication, user flows
 - **Service Lifecycle**: Background operation, receivers, workers
 
 ## Test Structure
 
-Number of `@Test` methods per class in brackets.
-
 ```
 androidTest/
 ├── java/com/flockyou/
 │   ├── HiltTestRunner.kt                  # Instrumentation runner (HiltTestApplication)
-│   ├── ai/LlmE2ETest.kt                   # [29] LLM engines and analysis
-│   ├── data/DataManagementE2ETest.kt      # [16] Database, repositories
-│   ├── detection/DetectionSystemE2ETest.kt # [26] All detection protocols & methods
-│   ├── edge/ErrorHandlingE2ETest.kt       # [28] Error handling and edge cases
+│   ├── ai/LlmE2ETest.kt                   # LLM engines and analysis
+│   ├── data/DataManagementE2ETest.kt      # Database, repositories
+│   ├── data/repository/                   # Room on device: ProbeRunDaoTest, ProbeRunMigrationTest, TrackerAndWifiPlaceMigrationTest
+│   ├── detection/DetectionSystemE2ETest.kt # All detection protocols & methods
+│   ├── edge/ErrorHandlingE2ETest.kt       # Error handling and edge cases
 │   ├── integration/
-│   │   ├── DetectionFlowE2ETest.kt        # [19] Detection flow end to end
-│   │   └── SecurityFlowE2ETest.kt         # [20] Security flow end to end
-│   ├── nuke/NukeTriggersE2ETest.kt        # [32] Nuke triggers
+│   │   ├── DetectionFlowE2ETest.kt        # Detection flow end to end
+│   │   └── SecurityFlowE2ETest.kt         # Security flow end to end
+│   ├── nuke/NukeTriggersE2ETest.kt        # Nuke triggers
 │   ├── oem/                               # OEM readiness, see oem/README.md
-│   │   ├── OemBrandingE2ETest.kt          # [21]
-│   │   ├── OemBuildVariantsE2ETest.kt     # [26]
-│   │   ├── OemConfigurationE2ETest.kt     # [29]
-│   │   ├── OemFeatureTogglesE2ETest.kt    # [29]
-│   │   ├── OemReadinessE2ETest.kt         # [31]
-│   │   └── OemResourceIsolationE2ETest.kt # [30]
-│   ├── privacy/PrivacyFeaturesE2ETest.kt  # [28] Ephemeral mode, retention, consent
+│   │   ├── OemBrandingE2ETest.kt
+│   │   ├── OemBuildVariantsE2ETest.kt
+│   │   ├── OemConfigurationE2ETest.kt
+│   │   ├── OemFeatureTogglesE2ETest.kt
+│   │   ├── OemReadinessE2ETest.kt
+│   │   └── OemResourceIsolationE2ETest.kt
+│   ├── privacy/PrivacyFeaturesE2ETest.kt  # Ephemeral mode, retention, consent
 │   ├── security/
-│   │   ├── AppLockE2ETest.kt              # [38]
-│   │   ├── FailedAuthE2ETest.kt           # [21]
-│   │   └── SecurityFeaturesE2ETest.kt     # [29] Nuke, duress PIN, secure memory
+│   │   ├── AppLockE2ETest.kt
+│   │   ├── FailedAuthE2ETest.kt
+│   │   └── SecurityFeaturesE2ETest.kt     # Nuke, duress PIN, secure memory
 │   ├── service/
-│   │   ├── QuickWipeE2ETest.kt            # [13]
-│   │   └── ScanningServiceE2ETest.kt      # [11]
+│   │   ├── QuickWipeE2ETest.kt
+│   │   └── ScanningServiceE2ETest.kt
 │   ├── ui/                                # UI tests, see "UI and screen tests" below
-│   │   ├── LockScreenE2ETest.kt           # [15]
-│   │   ├── MainScreenE2ETest.kt           # [17]
-│   │   ├── NavigationE2ETest.kt           # [14]
-│   │   ├── SettingsScreenE2ETest.kt       # [15]
-│   │   ├── StateUpdateIntegrationTest.kt  # [33] see ui/STATE_UPDATE_TESTS_README.md
-│   │   └── screens/                       # screen tests (13 classes in 11 files)
+│   │   ├── LockScreenE2ETest.kt
+│   │   ├── MainScreenE2ETest.kt
+│   │   ├── NavigationE2ETest.kt
+│   │   ├── SettingsScreenE2ETest.kt
+│   │   ├── StateUpdateIntegrationTest.kt  # see ui/STATE_UPDATE_TESTS_README.md
+│   │   └── screens/                       # screen tests
 │   ├── worker/
-│   │   ├── DataRetentionWorkerE2ETest.kt  # [10]
-│   │   └── DeadManSwitchWorkerE2ETest.kt  # [19]
+│   │   ├── DataRetentionWorkerE2ETest.kt
+│   │   └── DeadManSwitchWorkerE2ETest.kt
 │   └── utils/
 │       ├── MockNukeRule.kt                # Rule that replaces the nuke with a mock
 │       ├── TestDataFactory.kt             # Test data generation
@@ -149,27 +148,30 @@ use the same tags, so do not rename them.
 
 ### UI test classes
 
-| Class (file under `java/com/flockyou/`) | Tests | Host | Subject |
-|---|---:|---|---|
-| `ui.MainScreenE2ETest` (`ui/MainScreenE2ETest.kt`) | 17 | `createComposeRule` | `FlockBottomBar` / `MainTab`: destinations, Map flag, test tags, selection, Detections badge |
-| `ui.NavigationE2ETest` (`ui/NavigationE2ETest.kt`) | 14 | `MainActivity` | Bottom-bar tabs and the Settings hub rows, Back |
-| `ui.SettingsScreenE2ETest` (`ui/SettingsScreenE2ETest.kt`) | 15 | `MainActivity` | Settings hub > Privacy and security: App lock, Data and retention, Emergency wipe |
-| `ui.LockScreenE2ETest` (`ui/LockScreenE2ETest.kt`) | 15 | `createComposeRule` (+ Hilt) | Lock screen: PIN dots, pad, errors, lockout, biometrics |
-| `ui.StateUpdateIntegrationTest` (`ui/StateUpdateIntegrationTest.kt`) | 33 | Hilt, no compose rule | `MainViewModel` state flows, IPC, detection and Flipper flows |
-| `ui.screens.MainScreenTest` | 22 | `MainActivity` | App shell: tabs, Detections -> detail, filter sheet, search, Service health under Settings > System |
-| `ui.screens.DetectionsScreenTest` | 16 | `createComposeRule` | `DetectionsList`: first tap opens the detail, advanced row fields, swipe actions as accessibility actions |
-| `ui.screens.DetectionDetailScreenTest` | 19 | `createComposeRule` | `DetectionDetailScreen`: Technical details in simple and advanced mode, menus, "It's fine" / "Concerning" bar |
-| `ui.screens.NearbyDevicesScreenTest` (`NearbyDevicesScreenTest.kt`) | 11 | `MainActivity` | Nearby segments, Hold list, clear confirmation |
-| `ui.screens.NearbyDeviceRowTest` (`NearbyDevicesScreenTest.kt`) | 9 | `createComposeRule` | `NearbyDeviceRow` raw fields |
-| `ui.screens.MapScreenTest` (`MapScreenTest.kt`) | 15 | `MainActivity` | Map chrome, filter sheet, empty states, Legend chip |
-| `ui.screens.MapSheetTest` (`MapScreenTest.kt`) | 10 | `createComposeRule` (+ Hilt) | The one marker sheet with "Open details" |
-| `ui.screens.AllDetectionsScreenTest` | 47 | `HiltTestActivity` | Detection rules: patterns, categories, custom rules, advanced Technical details (stored heuristic rules) |
-| `ui.screens.DetectionSettingsScreenTest` | 22 | `HiltTestActivity` | Settings > Protection and a sensor page (patterns, thresholds) |
-| `ui.screens.RfDetectionScreenTest` (`RfDetectionScreenTest.kt`) | 11 | `HiltTestActivity` | RF sensor screen, idle / empty states |
-| `ui.screens.RfFlaggedSignalsTest` (`RfDetectionScreenTest.kt`) | 16 | `createComposeRule` | RF "Flagged signals" rows, banners, hero, `rfAnalysisLists` |
-| `ui.screens.FlipperSettingsScreenTest` | 54 | `HiltTestActivity` | Flipper Zero settings |
-| `ui.screens.AiSettingsScreenTest` | 45 | `MainActivity` | AI settings |
-| `ui.screens.NotificationSettingsScreenTest` | 42 | `MainActivity` | Notification settings |
+| Class (file under `java/com/flockyou/`) | Host | Subject |
+|---|---|---|
+| `ui.MainScreenE2ETest` (`ui/MainScreenE2ETest.kt`) | `createComposeRule` | `FlockBottomBar` / `MainTab`: destinations, Map flag, test tags, selection, Detections badge |
+| `ui.NavigationE2ETest` (`ui/NavigationE2ETest.kt`) | `MainActivity` | Bottom-bar tabs and the Settings hub rows, Back |
+| `ui.SettingsScreenE2ETest` (`ui/SettingsScreenE2ETest.kt`) | `MainActivity` | Settings hub > Privacy and security: App lock, Data and retention, Emergency wipe |
+| `ui.LockScreenE2ETest` (`ui/LockScreenE2ETest.kt`) | `createComposeRule` (+ Hilt) | Lock screen: PIN dots, pad, errors, lockout, biometrics |
+| `ui.StateUpdateIntegrationTest` (`ui/StateUpdateIntegrationTest.kt`) | Hilt, no compose rule | `MainViewModel` state flows, IPC, detection and Flipper flows |
+| `ui.screens.MainScreenTest` | `MainActivity` | App shell: tabs, Detections -> detail, filter sheet, search, Service health under Settings > System |
+| `ui.screens.DetectionsScreenTest` | `createComposeRule` | `DetectionsList`: first tap opens the detail, stacks, advanced row fields, swipe actions as accessibility actions; the Linked patterns button |
+| `ui.screens.DetectionDetailScreenTest` | `createComposeRule` | `DetectionDetailScreen`: Technical details in simple and advanced mode, menus, "It's fine" / "Concerning" bar |
+| `ui.screens.NearbyDevicesScreenTest` (`NearbyDevicesScreenTest.kt`) | `MainActivity` | Nearby segments, Hold list, clear confirmation. The three tests of advanced GNSS / Audio / Sat segments are stale: those segments moved to the sensor screens |
+| `ui.screens.NearbyDeviceRowTest` (`NearbyDevicesScreenTest.kt`) | `createComposeRule` | `NearbyDeviceRow` raw fields |
+| `ui.screens.MapScreenTest` (`MapScreenTest.kt`) | `MainActivity` | Map chrome, filter sheet, empty states, Legend chip |
+| `ui.screens.MapSheetTest` (`MapScreenTest.kt`) | `createComposeRule` (+ Hilt) | The one marker sheet with "Open details" |
+| `ui.screens.AllDetectionsScreenTest` | `HiltTestActivity` | Detection rules: patterns, categories, custom rules, advanced Technical details (stored heuristic rules) |
+| `ui.screens.DetectionSettingsScreenTest` | `HiltTestActivity` | Settings > Protection and a sensor page (patterns, thresholds) |
+| `ui.screens.RfDetectionScreenTest` (`RfDetectionScreenTest.kt`) | `HiltTestActivity` | RF sensor screen, idle / empty states |
+| `ui.screens.RfFlaggedSignalsTest` (`RfDetectionScreenTest.kt`) | `createComposeRule` | RF "Flagged signals" rows, banners, hero, `rfAnalysisLists` |
+| `ui.screens.FlipperSettingsScreenTest` | `HiltTestActivity` | Flipper Zero settings |
+| `ui.screens.AiSettingsScreenTest` | `MainActivity` | AI settings |
+| `ui.screens.NotificationSettingsScreenTest` | `MainActivity` | Notification settings |
+| `ui.screens.LinkedPatternsScreenTest` | `createComposeRule` | Linked patterns page: open, dismiss, restore, empty state |
+| `ui.screens.PeriodSummaryScreenTest` | `createComposeRule` | Summary page: figures, AI overview only on request |
+| `ui.screens.ActiveProbeRunNavigationTest` | `createComposeRule` | Active-probe run history and run detail navigation |
 
 More detail: `ui/screens/MAINSCREEN_TEST_COVERAGE.md` (requirement-to-test map for the tabs, list, detail, Nearby and
 Map), `ui/screens/RUN_MAINSCREEN_TESTS.md` (commands), `ui/screens/AllDetectionsScreenTest_README.md`,
@@ -213,16 +215,16 @@ The sections below cover five of the suites (`OemReadinessE2ETest`, `SecurityFea
 - ✓ All app name variants exist (standard, system, OEM)
 - ✓ Build mode description strings are defined
 - ✓ Theme colors and resources are configurable
-- ✓ No hardcoded brand references outside resources
+- ✓ Package name is `com.flockyou`, or the configured `OEM_PACKAGE_NAME` in an OEM build
 
 **Configuration Externalization**
-- ✓ Privacy settings have OEM-aware defaults
+- ✗ Location storage default per build: the test still expects OFF in system / OEM builds, but the default is ON in every build (`PrivacySettings.kt`)
 - ✓ Retention periods are flexible
 - ✓ Notification settings are customizable
 - ✓ All strings are externalizable
 
 **White-Label Completeness**
-- ✓ No hardcoded API keys
+- No hardcoded API keys (documents the requirement; the assertion cannot fail)
 - ✓ Manifest uses placeholders
 - ✓ Icon resources are customizable
 - ✓ No shared external storage
@@ -234,7 +236,7 @@ The sections below cover five of the suites (`OemReadinessE2ETest`, `SecurityFea
 
 **Deployment Flexibility**
 - ✓ Supports Android API 26-34
-- ✓ Direct boot aware components
+- ✗ Direct boot aware receiver: the main receivers are deliberately not direct boot aware, and the OEM `DirectBootReceiver` is disabled by default (`OEM_FEATURE_DIRECT_BOOT_SCAN_ENABLED`)
 - ✓ Proper permission declarations
 
 ### 2. Security Features Tests (SecurityFeaturesE2ETest)
@@ -285,7 +287,7 @@ The sections below cover five of the suites (`OemReadinessE2ETest`, `SecurityFea
 - ✓ Can be enabled
 - ✓ Stores detections in RAM only
 - ✓ Detections cleared on clearAll
-- ✓ Detections lost on service restart
+- ✓ Detections lost on service restart (simulated with `clearAll`)
 
 **Data Retention**
 - ✓ Multiple retention periods available
@@ -295,7 +297,7 @@ The sections below cover five of the suites (`OemReadinessE2ETest`, `SecurityFea
 - ✓ Deletes old detections
 
 **Location Storage**
-- ✓ Default depends on build type
+- ✓ Setting exists (the default is ON in every build)
 - ✓ Can be disabled
 - ✓ Creates detections without location when disabled
 - ✓ Stores location when enabled
@@ -325,7 +327,7 @@ The sections below cover five of the suites (`OemReadinessE2ETest`, `SecurityFea
 ### 4. Detection System Tests (DetectionSystemE2ETest)
 
 **Protocol Coverage**
-- ✓ All protocols supported (WiFi, BLE, Cellular, Audio, RF, Satellite)
+- ✓ Protocols exist (WiFi, BLE, Cellular, Audio, RF, Satellite; GNSS is not asserted)
 - ✓ Valid display names and icons
 
 **WiFi Detection**
@@ -379,7 +381,7 @@ The sections below cover five of the suites (`OemReadinessE2ETest`, `SecurityFea
 ### 5. Data Management Tests (DataManagementE2ETest)
 
 **Database Encryption**
-- ✓ Uses SQLCipher encryption
+- ✓ Database file has the encrypted name
 - ✓ Database is not plain text
 - ✓ Can store and retrieve encrypted data
 
@@ -467,7 +469,7 @@ The test suite uses:
 
 ## Best Practices
 
-1. **Isolation**: Each test starts with clean state (`TestHelpers.clearAppData`)
+1. **Isolation**: Start each test with clean state (`TestHelpers.clearAppData`)
 2. **Cleanup**: Tests clean up after themselves in `@After` methods
 3. **Deterministic**: Tests don't rely on timing or external state
 4. **Documented**: Each test has clear name indicating what it validates
@@ -508,7 +510,7 @@ test:
     - ./gradlew connectedOemDebugAndroidTest
   artifacts:
     reports:
-      junit: app/build/test-results/connected*/TEST-*.xml
+      junit: app/build/outputs/androidTest-results/connected/**/TEST-*.xml
 ```
 
 ## Contributing

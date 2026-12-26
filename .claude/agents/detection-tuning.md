@@ -99,7 +99,7 @@ Analyze each section systematically:
 | Anomaly Type | Normal Causes | Attack Indicators |
 |--------------|---------------|-------------------|
 | MULTIPATH_SEVERE | Urban canyon, indoor, near water, parking garage | All constellations affected equally, no environmental explanation |
-| SIGNAL_UNIFORMITY | Very open sky (rare) | Variance < 0.5 with diverse elevations |
+| SIGNAL_UNIFORMITY | Very open sky (rare) | C/N0 spread of 1.5 dB or less (2.5 dB: near-flat) with no elevation slope, across 30° or more of elevation (`GnssCn0Flatness`) |
 | JAMMING_DETECTED | Near military base, prison (legal jammers) | Random location + signal loss |
 | CLOCK_ANOMALY | Device issues, long time without fix | Sudden jump + position shift |
 
@@ -143,9 +143,7 @@ ELSE IF weak_variable_signal:
 
 | Frequency Range | Likely Source | Action |
 |-----------------|---------------|--------|
-| 17.5-18.5 kHz | SilverPush, Alphonso (ad tracking) | Check if watching TV with ads |
-| 19-20 kHz | Shopkick, retail beacons | Check if in retail store |
-| 20-21.5 kHz | Samba TV, smart TV ACR | Check if smart TV is on |
+| 17.5-22 kHz, coded or repeating | A beacon; the frequency does not identify the vendor, so name none | Check for a TV with ads, a smart TV or a retail store |
 | Variable/unstable | Environmental noise | Likely false positive |
 
 **Cross-location tracking is CRITICAL:**
@@ -158,10 +156,10 @@ ELSE IF weak_variable_signal:
 
 ### Where the Thresholds Live (check before proposing a change)
 
-- **User sliders are applied to the detectors.** `ServiceSettingsCollectors.kt` calls `applyThresholds(...)` on `BleDetectionHandler`, `WifiDetectionHandler`, `RogueWifiMonitor`, `CellularMonitor`, `GnssSatelliteMonitor`, `RfSignalAnalyzer` and `UltrasonicDetector`; `detection/config/ThresholdMapping.kt` maps slider values onto the built-in constants. A slider default is not always the detector's limit: the cellular rapid-switch sliders default to 3 (stationary) and 8 (moving) and map onto the monitor's built-in 5 and 12 changes per minute; the RF jammer slider default 30 maps onto a 25 dB drop.
-- **GNSS, ultrasonic and RF detections come from the monitors** (`monitoring/GnssSatelliteMonitor.kt`, `service/UltrasonicDetector.kt`, `service/RfSignalAnalyzer.kt`). `GnssDetectionHandler`, `UltrasonicDetectionHandler` and `RfDetectionHandler` are not on the live path; tuning a constant there changes nothing.
+- **User sliders are applied to the detectors.** `ServiceSettingsCollectors.kt` calls `applyThresholds(...)` on `BleDetectionHandler`, `WifiDetectionHandler`, `RogueWifiMonitor`, `CellularMonitor`, `GnssSatelliteMonitor`, `RfSignalAnalyzer`, `UltrasonicDetector` and `SatelliteMonitor`; `detection/config/ThresholdMapping.kt` maps slider values onto the built-in constants. A slider default is not always the detector's limit: the cellular rapid-switch sliders default to 3 (stationary) and 8 (moving) and map onto the monitor's built-in 5 and 12 changes per minute; the RF jammer slider default 30 maps onto a 25 dB drop.
+- **GNSS, ultrasonic and RF detections come from the monitors** (`monitoring/GnssSatelliteMonitor.kt`, `service/UltrasonicDetector.kt`, `service/RfSignalAnalyzer.kt`). There are no handler classes for these protocols.
 - **Stored scores do not use likelihood x impact x confidence.** Each detector sets its own score and level and `ThreatScoring.reconcile` keeps the score inside the band of the level; impact factors only steer loud or quiet alerts and the UI breakdown.
-- **A settings toggle exists only where a live check reads it** (`service/DetectionSettingsGate.kt`). An anomaly type with no toggle is reported whenever its protocol is on.
+- **A settings toggle exists only where a live check reads it** (`service/DetectionSettingsGate.kt`; cellular and satellite in their handlers). An anomaly type with no toggle is reported whenever its protocol is on.
 
 ### When to INCREASE Sensitivity (Lower Thresholds)
 
@@ -171,7 +169,7 @@ ELSE IF weak_variable_signal:
 
 ### When to DECREASE Sensitivity (Raise Thresholds)
 
-ONLY when:
+ONLY when (and as `.claude/rules/detections.md` section 8 requires: owner's approval and its comment form):
 1. **Clear environmental explanation exists** - User confirms parking garage (multipath), train (cell switching)
 2. **Technical evidence contradicts detection** - 32 satellites but "jamming detected" (impossible)
 3. **User confirms benign source** - "That's my neighbor's Ring doorbell"

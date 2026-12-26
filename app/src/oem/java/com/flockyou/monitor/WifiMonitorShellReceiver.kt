@@ -13,8 +13,8 @@ import kotlinx.coroutines.launch
 import javax.inject.Inject
 
 /**
- * Switches WiFi monitor-mode capture on or off from the adb shell, for testing an image
- * before the settings screen has the switch:
+ * Switches WiFi monitor-mode capture on or off from the adb shell, for testing an image.
+ * The same switch is in Settings > Protection > Wi-Fi:
  *
  * ```
  * adb shell am broadcast -a com.flockyou.SET_WIFI_MONITOR --ez enabled true -p com.flockyou

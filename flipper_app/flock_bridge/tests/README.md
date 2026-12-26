@@ -6,7 +6,7 @@ Comprehensive end-to-end testing framework for the Flock Bridge Flipper Applicat
 
 This test suite includes:
 
-- **Unit Tests**: Protocol encoding/decoding tests that run without hardware
+- **Unit Tests**: Protocol encoding/decoding tests, and host tests that compile the firmware's C sources, all without hardware
 - **E2E Tests**: Full communication tests that require a connected Flipper Zero
 - **Stress Tests**: Load and reliability testing
 - **Security Tests**: Input validation and error handling tests
@@ -25,6 +25,8 @@ pip install -r requirements.txt
 ```bash
 python run_tests.py unit
 ```
+
+The host tests need a C compiler available as `cc` (some tests also accept another one named in `CC`).
 
 ### Run E2E Tests (Flipper Required)
 
@@ -61,10 +63,16 @@ tests/
 ├── flipper_connection.py   # USB CDC connection handler
 ├── test_dual_cdc.py        # Standalone USB CDC check (not collected by pytest; `make test-cdc`)
 ├── fixtures/
-│   └── sample_data.py      # Sample test data
+│   ├── sample_data.py      # Sample test data
+│   └── subghz/             # Pulse recordings for the decoder tests (`*.pulses`)
 ├── unit/
 │   ├── __init__.py
-│   └── test_protocol.py    # Protocol unit tests
+│   ├── test_protocol.py    # Protocol unit tests
+│   ├── test_*.c            # C test programs built by the .py file of the same name
+│   ├── test_*_c.py         # Tests that build firmware C sources directly
+│   ├── test_golden_frames.py, test_passive_logic.py, test_subghz_*.py, test_tpms_decoders.py
+│   ├── subghz_host.py      # Builds the Sub-GHz profile and activity sources for the host
+│   └── host/               # Host harness and SDK stub headers
 └── e2e/
     ├── __init__.py
     ├── test_fap_communication.py  # E2E communication tests
@@ -125,7 +133,7 @@ The same tests can be run from `flipper_app/flock_bridge/` with `make test` (uni
 
 ### Unit Tests (`tests/unit/`)
 
-Protocol tests that verify encoding/decoding without hardware:
+Protocol tests that verify encoding/decoding without hardware (`test_protocol.py`):
 
 - `TestFlockMessageHeader`: Header pack/unpack
 - `TestFlockProtocolMessages`: Message creation/parsing
@@ -133,10 +141,16 @@ Protocol tests that verify encoding/decoding without hardware:
 - `TestFlockWifiNetwork`: WiFi data structures
 - `TestFlockSubGhzDetection`: Sub-GHz data structures
 - `TestFlockSubGhzDecoded`: Decoded Sub-GHz frame message (0x41)
+- `TestPassiveMessages`: Passive listener messages (0x20-0x22, 0x26, 0x27, 0x45-0x48)
 - `TestFlockNfcDetection`: NFC data structures
 - `TestFlockMessageBuffer`: Stream buffer processing
 - `TestFlockWipsAlert`: WIPS alert structure
 - `TestParseResults`: Result message parsing
+- `TestProbeEnvelope`: Correlated active-probe envelope (0x23-0x25, 0x43, 0x44)
+
+The other files in `unit/` compile the firmware's own C code with the host compiler: golden
+frames, passive listener logic, probe envelope / worker / results, WiFi transmit policy, tyre
+schedule, Sub-GHz profiles, activity, identity and decoders.
 
 ### E2E Tests (`tests/e2e/`)
 

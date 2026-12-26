@@ -81,14 +81,14 @@ The system detects the following categories of WiFi-based threats:
 
 | Category | Description | Threat Level |
 |----------|-------------|--------------|
-| **ALPR Cameras** | Automated License Plate Readers (Flock Safety, Vigilant, etc.) | High |
+| **ALPR Cameras** | Automated License Plate Readers (Flock Safety, Vigilant, etc.) | Low-Critical (Critical only when the address agrees with the name) |
 | **Police Technology** | Body cameras, radios, in-car systems (Axon, Motorola) | Medium-High |
 | **Forensics Devices** | Phone extraction tools (Cellebrite UFED, GrayKey) | Critical |
-| **Rogue Access Points** | Evil twin, Karma attacks, WiFi Pineapple | Critical |
+| **Rogue Access Points** | Evil twin, Karma attacks, WiFi Pineapple | Low-High (a Pineapple's factory name: Critical) |
 | **Forced Disconnects** | The phone's own link dropped repeatedly, or dropped and rejoined a copy of its network | Low-Critical |
-| **Hidden Cameras** | Covert surveillance cameras in private spaces | High |
-| **Surveillance Vans** | Mobile surveillance units with hotspots | High |
-| **Following Networks** | Devices that track your movement across locations | Critical |
+| **Hidden Cameras** | Covert surveillance cameras in private spaces | Low-High |
+| **Surveillance Vans** | Mobile surveillance units with hotspots | Low-High |
+| **Following Networks** | Devices that track your movement across locations | Medium-Critical |
 
 ### Why This Matters
 
@@ -103,6 +103,7 @@ The system detects the following categories of WiFi-based threats:
 All paths are relative to `app/src/main/java/com/flockyou/`.
 
 - `detection/handler/WifiDetectionHandler.kt` - SSID pattern and MAC prefix matching, emergency-vehicle router names (`VehicleWifiRules`) and the user's watch list; produces `EnrichedDetectorData.WifiSsidMatch` for a match. Behaviour over time is not decided here: the scanning service feeds the same scan to `RogueWifiMonitor`
+- `detection/handler/WifiNameOnlyRules.kt` - Names that are also ordinary words, and Flock names: which score they get with and without the maker's address
 - `detection/handler/WifiApMobilityTracker.kt` - Where fleet-router BSSIDs were heard recently, to tell a moving router from a fixed one
 - `service/RogueWifiMonitor.kt` - Anomaly types, state, constants and tables, `anomalyToDetection`, `applyThresholds`
 - `service/RogueWifiEvilTwinDetection.kt`, `service/RogueWifiBssidSiblings.kt` - Evil twin evaluation, same-radio BSSID grouping, mesh exclusion
@@ -163,12 +164,24 @@ sequenceDiagram
 
 ```kotlin
 // From SsidPatterns.kt
-"(?i)^flock[_-]?.*"      // Primary Flock pattern
+"(?i)^flock-[0-9a-f]{6}$" // Setup network of a Flock camera (FLOCK_HEX_SSID)
+"(?i)^flock[_-]?.*"      // Any other name starting with "Flock"
 "(?i)^fs[_-](?=.*\\d).+" // FS prefix variant (must contain a digit)
 "(?i)^falcon[_-]?.*"     // Falcon camera model
 "(?i)^sparrow[_-]?.*"    // Sparrow compact model
 "(?i)^condor[_-]?.*"     // Condor multi-lane model
 ```
+
+The name alone is not enough for a high score, because most of these are ordinary words (`WifiNameOnlyRules`):
+
+| Match | Score |
+|---|---:|
+| `Flock-` and six hex digits that are the end of the network's own address | 95 |
+| Any of these names on a Flock address block (`B4:1E:52`, `50:29:4D`) | 90 |
+| `Flock-` and six hex digits that do not match the address | 75 |
+| `fs_...` name on another address | 50 |
+| Other `flock...`, `falcon`, `sparrow` or `condor` name | 40 (35 on a randomized address) |
+| Exactly "Flock" on an Espressif address (decoy of the ESP32 Marauder tool) | 20 |
 
 #### What Flock Cameras Collect
 
@@ -602,7 +615,12 @@ The detector (`evaluateEvilTwin` in `RogueWifiEvilTwinDetection.kt`) looks at al
 6. Skips likely mesh networks (an open/WEP access point next to a protected one, or a late one with a vendor prefix the established ones do not use, is never excused as a mesh node), and sets of 3 or more access points each seen at most twice
 7. Compares the strongest and weakest measured signal: the difference must exceed the base threshold plus 5 (20 dB), or plus 15 (30 dB) when there are 3 or more device groups. A late newcomer is reported without that gap when its vendor is new to the name (no established access point uses its prefix, the phone has not joined the name through that vendor before, and its information elements do not match an established one) or when it is received at least 15 dB stronger than every established access point. A late same-prefix node that strong also counts as an outsider in the mesh check of step 6
 
-With a late arrival, the suspect is a late access point of a new vendor prefix, else the newest late one. HIGH (85) when it has a vendor prefix the established access points do not use, or its WPS manufacturer differs (see [Information elements](#information-elements)), and it is received stronger than the established ones, either at or above the "strong signal" slider (default -50 dBm) or on the same channel as an established access point; otherwise MEDIUM (65), also for a same-prefix node that is much stronger. Without any arrival order (all first seen together) it is reported only while an access point has been seen fewer than 5 times: MEDIUM (60) when two addresses are near copies, otherwise LOW (35), because a router with another vendor's extender looks the same.
+With a late arrival, the suspect is a late access point of a new vendor prefix, else the newest late one. HIGH (85) when it has a vendor prefix the established access points do not use, or its WPS manufacturer differs (see [Information elements](#information-elements)), and it is received stronger than the established ones, either at or above the "strong signal" slider (default -50 dBm) or on the same channel as an established access point; otherwise MEDIUM (65), also for a same-prefix node that is much stronger. Without any arrival order (all first seen together) it is reported only while an access point has been seen fewer than 5 times: MEDIUM (60) when two addresses are near copies, otherwise LOW (35), because a router with another vendor's extender looks the same. While the phone has been in the current place for less than 2 minutes, a late arrival below HIGH and a copied address without a security downgrade are LOW (35): when passing through, the order of first sightings says little.
+
+The rating is then limited by whether the network matters to this phone and whether the suspect could lure it (`twinRating`). "Received stronger" in the rules above means by at least 6 dB (`TWIN_STRONGER_MARGIN_DB`):
+- **A network the phone was never seen joining**: never HIGH. A security downgrade or copied address is at most MEDIUM and a late arrival LOW; access points first seen together, names shared by design and a suspect weaker than -75 dBm (`TWIN_MIN_LURE_RSSI`) are not reported
+- **A network the phone has joined**: every finding is kept, but HIGH becomes MEDIUM when the suspect is weaker than -75 dBm
+- When joined networks are not being remembered, nothing is lowered
 
 #### Detection Criteria
 
@@ -649,7 +667,7 @@ The app does not compare the names against the user's saved networks.
 "(?i)^(pineapple|hak5|wifi[_-]?pineapple).*"
 ```
 
-Common tool for Karma attacks - detected via SSID pattern.
+Common tool for Karma attacks - detected via SSID pattern. Only the factory form (`Pineapple_` and four hex digits) keeps the pattern's score of 90; any other matching name is MEDIUM (50), because "Pineapple Cafe" matches too.
 
 ### Deauth Attack Detection
 
@@ -671,7 +689,7 @@ Every CONNECTED to DISCONNECTED edge of the phone's link is recorded with the li
 |---|---|---:|
 | 3+ drops | LOW | 35 |
 | 3+ drops at -75 dBm or better, or 5+ drops | MEDIUM | 55 |
-| 3+ drops at good signal and an evil twin of the same name in the last 10 minutes, or deauthentication frames counted for this network by a raw-frame receiver | HIGH | 75 |
+| 3+ drops at good signal and an evil twin of the same name, itself rated MEDIUM or higher, in the last 10 minutes, or deauthentication frames counted for this network by a raw-frame receiver | HIGH | 75 |
 
 #### Forced Reconnection
 
@@ -685,7 +703,7 @@ A drop followed within 2 minutes by rejoining the same SSID is checked by `WifiR
 | New access point's vendor prefix differs | 10 |
 | New access point's hardware profile differs (information elements, same band) | 10 |
 | Link dropped at -75 dBm or better | 15 |
-| Evil twin of this name reported in the last 10 minutes | 25 |
+| Evil twin of this name reported at MEDIUM or higher in the last 10 minutes | 25 |
 | Deauthentication frames for this network counted by a raw-frame receiver | 30 |
 | 3 or more drops in the last minute | 10 |
 
@@ -701,7 +719,7 @@ const val MIN_FRAMES = 10   // reported
 const val HIGH_FRAMES = 64  // high confidence
 ```
 
-10 or more deauthentication frames for one BSSID within 10 seconds are reported as a deauth flood (MEDIUM confidence), 64 or more as HIGH confidence. Retransmissions are not counted. The report lists how many frames were addressed to every device, how many devices were targeted individually, and the reason codes.
+10 or more deauthentication or disassociation frames for one BSSID are reported as a deauth flood (MEDIUM confidence), 64 or more as HIGH confidence. Frames arrive in 10-second batches and two consecutive batches are added up, so the count covers up to 20 seconds. Retransmissions are not counted. The report lists how many frames were addressed to every device, how many devices were targeted individually, and the reason codes.
 
 #### Attack Pattern
 
@@ -799,12 +817,13 @@ This is the full set, `HIDDEN_CAMERA_OUIS` in `RogueWifiMonitor.kt`. Every entry
 
 // Generic camera naming
 "(?i)^(hd|ip|wifi)?[-_]?cam(era)?[-_]?[0-9a-f]*$"
-"(?i)^(spy|nanny|hidden|covert|mini|pinhole)[-_]?cam.*"
+"(?i)^(spy|nanny|hidden|covert|mini|pinhole)[-_]?cam$NOT_ANOTHER_WORD.*"  // not "MiniCampus"
 
 // Brand-specific defaults
 "(?i)^(yi|wyze|blink|ring|arlo|nest|eufy)([-_ ].*)?$"   // brand as a whole token
-"(?i)^(ezviz|hikvision|hik)[-_]?.*"
-"(?i)^(dahua.*|(dh|ipc)([-_ ].*|[0-9].*)?)$"
+"(?i)^((ezviz|hikvision).*|hik([-_ ].*|[0-9].*)?)$"
+"(?i)^(dahua.*|ipc([-_ ].*|[0-9].*)?)$"
+"(?i)^dh[-_ ]?((ipc|nvr|xvr|dvr|hac|sd).*|(?=([a-z]*[0-9]){4})[0-9a-z]{4,})$"  // product word or serial number
 
 // Common default SSID formats
 "(?i)^ipc[-_]?[0-9a-f]{6,}$"       // IPCamera defaults
@@ -821,10 +840,14 @@ This is an excerpt of `HIDDEN_CAMERA_SSID_PATTERNS`. A match on these tables or 
 |---|---|---:|
 | Camera-maker OUI only | LOW | 35 |
 | Generic setup-mode or smart-home name only (`GENERIC_SSID_PATTERNS`: `setup-...`, `config-...`, `direct-...`, `device-setup` / `iot-setup`, `smartlife-...`, `tuya...`, `usb-...` / `adapter-...` / `hub-...`, `p2p-...`, `ring` / `nest`) | LOW | 35 |
-| Camera name (a generic name counts as one only on a camera-maker OUI) | MEDIUM | 55 |
-| Camera name and camera-maker OUI | MEDIUM | 65 |
+| Consumer home-camera brand name (`arlo`, `blink`, `wyze`, `eufy`, `yi`), recorded as a home camera | LOW | 35 |
+| Descriptive name without any digit ("Security Cam"), or a camera-like name the same maker's hardware sends on two bands | LOW | 35 |
+| Any other camera name | MEDIUM | 55 |
+| Any name in these tables on a camera-maker OUI | MEDIUM | 65 |
 
-It is never HIGH, so it does not notify (the service notifies for HIGH and CRITICAL WiFi anomalies only); it is stored and shown in the history. The same network and rating is reported at most once per 30 minutes. A network that the signature database already matches (SSID pattern or MAC prefix in `DetectionPatterns`) is not reported a second time by the monitor: `WifiDetectionHandler` stores it from the SSID patterns in `SsidPatterns.kt` (device type `HIDDEN_CAMERA`, method `SSID_PATTERN`):
+Not reported: a `setup-...` name on the address of an ISP gateway or a Google home device (`GATEWAY_SETUP_OUIS`), and names of appliances or businesses that share a brand word ("eufy RoboVac", "Blink Fitness") unless on a camera-maker OUI.
+
+It is never HIGH, so it does not notify (the service notifies for HIGH and CRITICAL WiFi anomalies only); it is stored and shown in the history. A device (the bands of one router or the nodes of one mesh count as one) is reported at most once per 30 minutes, sooner only with a higher rating. A network that the signature database already matches (SSID pattern or MAC prefix in `DetectionPatterns`) is not reported a second time by the monitor: `WifiDetectionHandler` stores it from the SSID patterns in `SsidPatterns.kt` (device type `HIDDEN_CAMERA`, method `SSID_PATTERN`):
 
 ```kotlin
 "(?i)^(ipc|ipcam|ip[_-]?cam(era)?)[_-]?[0-9a-f]*$"       // score 70
@@ -843,7 +866,7 @@ An access point can say what it is in its WPS element (see [Information Elements
 | Declares itself a camera: WPS device category Camera, or a WPS string containing the word camera (`IP Camera`, `IPC`, `WebCam`, `CCTV`) | MEDIUM | 60 |
 | Digital still camera category, a camera maker named in a WPS string, or a vendor element registered to a camera maker | LOW | 35 |
 
-It is not reported when the network name already made it a camera finding, and it is reported at most once per 30 minutes per access point and rating. Like the other hidden-camera ratings it is never HIGH. These are the device's own claims; a device can send any description.
+It is not reported when the network name already made it a MEDIUM camera finding, and it is reported at most once per 30 minutes per device, sooner only with a higher rating. Like the other hidden-camera ratings it is never HIGH. These are the device's own claims; a device can send any description.
 
 ### Airbnb/Hotel Context
 
@@ -885,13 +908,16 @@ const val EPISODE_GAP_MS = 5 * 60_000L
 The evidence for one access point is its sightings of the last hour plus its remembered places from before (see [Place Memory](#place-memory)). A network is analysed once it has the minimum number of sightings (3 by default). It is reported (`WifiFollowingScorer.shouldReport`) only when all of these hold:
 - the user travelled at least `minTrackingDistanceMeters` while it was seen
 - following confidence is at least 60
-- it was seen at 3 or more distinct locations (100 m apart), or at 2 when it reappeared elsewhere: lost for more than 5 minutes and next heard at least 500 m away
-- two of its sightings are at least 500 m apart (a fixed access point is not heard that far)
+- it was seen at 3 or more distinct locations (100 m apart), or at 2 when it reappeared elsewhere: lost for more than 5 minutes and next heard at least 500 m away, at a place where it had not been heard before (a gap under 6 hours that the user drove through does not count)
+- two of its sightings are at least 500 m apart after subtracting both position errors (a fixed access point is not heard that far)
 - false-positive likelihood is not above 70 while confidence is below 80
+- when it was heard at vehicle speed, it outlasts a shared road (`outlastsSharedRoad`): 30 minutes together, there again after a stop, or 3 turns taken with the user
 
-A network with a factory car-hotspot name (`MBUX`, `myGMC`, `Kia_...`, `Hotspot...` and similar, `CAR_HOTSPOT_SSID_PATTERNS`) is held back until it has stayed with the user for 30 minutes or disappeared and come back: a car in the same traffic shares the user's path by construction. Access points the phone has joined are skipped (the user's own travel router, car or tethering peer); what a joined network does is covered by the joined-network checks. A reported network is re-reported at most every 10 minutes, which refreshes the stored row.
+A position counts as a place only when it can carry the evidence (`trustedPlaces`): two or more sightings there, one fix accurate to 25 m, or another sighting within 150 m.
 
-The reported confidence level follows the following-confidence score: 85+ CRITICAL, 70+ HIGH, 55+ MEDIUM, otherwise LOW.
+A network with a factory car-hotspot name (`MBUX`, `myGMC`, `Kia_...`, `Hotspot...` and similar, `CAR_HOTSPOT_SSID_PATTERNS`) is held back until it has stayed with the user for 30 minutes (heard through at least half of that time) or disappeared and come back: a car in the same traffic shares the user's path by construction. Access points the phone has joined are skipped (the user's own travel router, car or tethering peer); what a joined network does is covered by the joined-network checks. A reported network is re-reported at most every 10 minutes, or at once at a higher rating, which refreshes the stored row.
+
+The reported confidence level follows the following-confidence score: 85+ CRITICAL, 70+ HIGH, otherwise MEDIUM (nothing below 60 is reported). CRITICAL is held at HIGH while all the evidence comes from one unbroken ride or from a fast road.
 
 #### Place Memory
 
@@ -907,7 +933,7 @@ The `FollowingNetworkAnalysis` data class computes:
 |--------|-------------|
 | `sightingCount` | Number of times network detected |
 | `distinctLocations` | Different locations where seen |
-| `pathCorrelation` | How closely network follows user (0-1) |
+| `pathCorrelation` | Share of the travelled distance during which the network stayed in range (0-1) |
 | `totalDistanceTraveledMeters` | Distance user traveled while followed |
 | `signalTrend` | STABLE, APPROACHING, DEPARTING, ERRATIC |
 | `vehicleMounted` | Movement suggests vehicle |
@@ -942,11 +968,11 @@ The `FollowingNetworkAnalysis` data class computes:
 
 A name alone never gives HIGH (`VanVerdict.supportedBeyondName`, `RogueWifiVehicleRules.kt`). HIGH, which is also the level that notifies, needs something besides the network name:
 - a fleet-router vendor MAC;
-- the access point seen at points at least 1000 m apart (`MOBILE_MIN_SPREAD_M`), from the recent sightings or the stored place memory, meaning it travels with the user;
+- the access point seen at points at least 1000 m (`MOBILE_MIN_SPREAD_M`) and 5 minutes apart, from the recent sightings or the stored place memory, and for longer than a shared road explains (30 minutes, a stop, or 3 turns), meaning it travels with the user;
 - recurring places: heard at 2 or more places at least 1000 m apart on occasions at least 6 hours apart (`recurringPlaces`, from the place memory, so this holds across days);
 - arrived and stayed, together with a fleet-router default name: the phone had been in one place for at least 10 minutes before the access point appeared, it has stayed at least 10 minutes, and it was seen 3 or more times at -75 dBm or better (`arrivalEvidence`).
 
-A bland numbered name whose only support is that it arrived and stayed is MEDIUM (score 55): a neighbour's car hotspot does the same every evening. A vendor default SSID on its own is MEDIUM and stored without a notification, because the same routers sit in shops, buses and kiosks. A bland numbered name on its own, or a fleet-router vendor OUI on its own, is recorded at LOW: score 35 for a name only (30 on a randomized MAC), 40 for a fleet-router OUI only. Police / fire / EMS agency names, and a vehicle-grade router default name on its maker's MAC, are reported by `WifiDetectionHandler` as emergency vehicles (`emergencyVehicleVerdict`); the latter is not also reported as a van. (In v0.0.16 only, a vendor default SSID alone was HIGH and notified; v0.0.17 corrected that.)
+A bland numbered name whose only support is that it arrived and stayed is MEDIUM (score 55): a neighbour's car hotspot does the same every evening. A vendor default SSID on its own is MEDIUM and stored without a notification, because the same routers sit in shops, buses and kiosks. A bland numbered name on its own, or a fleet-router vendor OUI on its own, is recorded at LOW: score 35 for a name only (30 on a randomized MAC or on the address of a car-infotainment maker), 40 for a fleet-router OUI only. The factory names of fixed-site router models (Cradlepoint IBR200 / IBR600 and AER) are LOW (40) even on the maker's MAC, unless movement, recurring places or arrival supports them. A network the phone has joined is not reported as a van. Police / fire / EMS agency names, and a vehicle-grade router default name on its maker's MAC, are reported by `WifiDetectionHandler` as emergency vehicles (`emergencyVehicleVerdict`); the latter is not also reported as a van. An agency name is HIGH (75) with a fleet-router MAC or 1000 m of movement, MEDIUM (50) on the name alone and LOW (35) on a randomized MAC; department acronyms ("SDFD", "OPD 3484") count only on a fleet-router MAC. The vehicle-grade router default name is MEDIUM (55), since buses and commercial fleets carry the same models, and HIGH (75) when it travels with the user. (In v0.0.16 only, a vendor default SSID alone was HIGH and notified; v0.0.17 corrected that.)
 
 ### Signal Mapping
 
@@ -977,7 +1003,7 @@ flowchart TD
     RATE -->|"Yes"| DROP
     RATE -->|"No"| SSID_CHECK{"SSID matches<br/>a pattern?"}
 
-    SSID_CHECK -->|"Yes"| SSID_SCORE["Score = pattern threatScore<br/>Method SSID_PATTERN"]
+    SSID_CHECK -->|"Yes"| SSID_SCORE["Score = pattern threatScore,<br/>lower for a name-only match<br/>Method SSID_PATTERN"]
     SSID_CHECK -->|"No"| OUI_CHECK{"MAC OUI in<br/>database?"}
 
     OUI_CHECK -->|"Yes"| OUI_SCORE["Score = OUI threatScore<br/>(fleet-router OUI alone: 40)<br/>Method MAC_PREFIX"]
@@ -1004,18 +1030,18 @@ flowchart TD
     style INFO fill:#74c0fc,color:#000
 ```
 
-The first matching SSID pattern decides the score; SSID and OUI scores are not added together, and signal strength does not change the score. Whether and how a stored detection alerts is decided afterwards by the alert policy (see [Threat Scoring Framework](THREAT_SCORING_FRAMEWORK.md)).
+The first matching SSID pattern decides the score, with these exceptions: an agency name or vehicle-grade router backed by its address or by movement is used before the table, `WifiNameOnlyRules` sets the score of names that are also ordinary words, and such a name-only match gives way to a higher-scoring MAC prefix match. SSID and OUI scores are not added together, and signal strength does not change the score. Whether and how a stored detection alerts is decided afterwards by the alert policy (see [Threat Scoring Framework](THREAT_SCORING_FRAMEWORK.md)).
 
 ### How WiFi Threats Are Scored
 
-Each detection pattern has a base threat score (0-100). A pattern match takes that score unchanged, and the threat level is derived from it by `scoreToThreatLevel` (`data/model/Detection.kt`).
+Each detection pattern has a base threat score (0-100). A pattern match takes that score, except for the names judged by `WifiNameOnlyRules` (Flock names, see section 2, and `apx`, `v300` / `v500`, `vigilant`, `watchguard`, `axon`, `evidence`, `stingray`, `hailstorm` / `kingstorm` / `queenstorm`, `harris` / `xg` with digits, `penguin`, `pineapple` / `hak5`): on another maker's address the name alone gives at most 50 (MEDIUM), and 35 on a randomized address for `apx` and `v300` / `v500`. The threat level is derived from the score by `scoreToThreatLevel` (`data/model/Detection.kt`).
 
 ```kotlin
 // Example from SsidPatterns.kt
 DetectionPattern(
-    pattern = "(?i)^flock[_-]?.*",
+    pattern = FLOCK_HEX_SSID,  // "(?i)^flock-[0-9a-f]{6}$"
     deviceType = DeviceType.FLOCK_SAFETY_CAMERA,
-    threatScore = 95,  // CRITICAL
+    threatScore = 75,  // HIGH; 95 when the digits are the end of the address
     ...
 )
 ```
@@ -1024,10 +1050,10 @@ DetectionPattern(
 
 | Score Range | Threat Level | Examples |
 |-------------|--------------|----------|
-| 90-100 | CRITICAL | StingRay (100), Cellebrite / GrayKey (95), Flock (95), WiFi Pineapple (90) |
-| 70-89 | HIGH | Axon equipment (85), Vigilant (85), generic ALPR (80), body cameras (80), spy / disguised camera names (80-85) |
-| 50-69 | MEDIUM | Generic IP camera names (65-70), retail analytics (50) |
-| 30-49 | LOW | Smart home cameras (35-40), uncorroborated vehicle names or fleet-router OUIs (30-40), access point of a camera maker or with a generic setup-mode name (35) |
+| 90-100 | CRITICAL | Cellebrite / GrayKey (95), Flock setup network matching its address (95), StingRay name on a Harris address (100), WiFi Pineapple factory name (90) |
+| 70-89 | HIGH | Axon name on an Axon address (85), Vigilant with a plate-reader word (85), Flock hex name not matching its address (75), generic ALPR (80), body cameras (80), generic IP camera names (70), spy / disguised camera names (80-85) |
+| 50-69 | MEDIUM | P2P camera names (65), names that are also ordinary words (50), retail analytics (50) |
+| 30-49 | LOW | Smart home cameras (35-40), other names starting with "Flock" (35-40), uncorroborated vehicle names or fleet-router OUIs (30-40), access point of a camera maker or with a generic setup-mode name (35) |
 | 0-29 | INFO | Devices probing for a surveillance network name (20) |
 
 Anomalies from `RogueWifiMonitor` (evil twin, forced disconnects and reconnection, deauth flood, karma, following network, surveillance van, hidden camera, strong open network) take their level from the anomaly's confidence (LOW / MEDIUM / HIGH / CRITICAL map to the same threat levels), not from a pattern score. Their score is the one the rule sets, else the anomaly type's base score.
@@ -1084,7 +1110,7 @@ Indicators are combined in these places:
 - A late-arriving evil twin together with a different hardware profile or vendor prefix and a stronger signal
 - Joined-network checks, where the score is the sum of the indicator types active at the same time
 
-An SSID pattern match and a MAC prefix match on the same access point are not added together: the SSID match is used.
+An SSID pattern match and a MAC prefix match on the same access point are not added together: the SSID match is used, unless it is a name-only match and the MAC prefix scores higher.
 
 ### Raw-Frame Detections
 
@@ -1093,24 +1119,25 @@ The platform WiFi scan only lists access points. When raw 802.11 frames are avai
 | Detection | Rule | Result |
 |-----------|------|--------|
 | Karma responder | One BSSID answers probe requests for 3+ names in 60 s (8+ high) | `WIFI_KARMA_ATTACK`, MEDIUM / HIGH |
-| Inconsistent access point | One BSSID advertised with two security settings, two names or on two channels, each heard more than once at overlapping times within 120 s | `WIFI_EVIL_TWIN`; HIGH for the security conflict, MEDIUM for two names or two channels |
-| Deauth flood | 10+ deauthentication frames for one BSSID in 10 s (64+ high) | `WIFI_DEAUTH_ATTACK`, MEDIUM / HIGH |
+| Inconsistent access point | One BSSID advertised both open and encrypted, under two names or on two 2.4 GHz channels, each heard more than once at overlapping times within 120 s | `WIFI_EVIL_TWIN`; HIGH for the security conflict, MEDIUM for two names or two channels |
+| Deauth flood | 10+ deauthentication frames for one BSSID in two consecutive 10 s batches (64+ high) | `WIFI_DEAUTH_ATTACK`, MEDIUM / HIGH |
 | Long RTS/CTS reservations | 20+ RTS/CTS frames on one channel in 10 s that each reserve 30 ms or more (100+ high) | `WIFI_CHANNEL_RESERVATION_FLOOD`, MEDIUM (score 60) "Long channel reservations" / HIGH (score 80) "WiFi channel jamming" |
 | Probe-request match | A nearby device asks by name for a network matching a surveillance SSID pattern | `WIFI_PROBE_REQUEST_MATCH`, one row per kind of equipment; LOW (35) when the pattern score is 85+, otherwise INFO (20) |
+| Flock camera as a WiFi client | A client with a Flock Safety address prefix (`FlockStationDetector`) | `PROBE_REQUEST`, one row per strength and area of about 1 km: registered Flock prefix HIGH (85); listed prefix with the camera's own probe request MEDIUM (65); firmware default prefix MEDIUM (55); community-listed prefix LOW (35). Probing without pause adds a few points, never a level |
 | Hidden-name reveal | The name of a hidden network is filled in from captured frames | The ordinary SSID rules then apply to it |
 | Drone Remote ID | Remote ID in beacons and NAN frames | Handled as drone Remote ID detections |
 
-The asking device's address is not stored for probe-request matches. At most 4 new kinds are reported within 10 minutes and an existing row is refreshed at most once per 60 s. The RTS/CTS and probe-request detections have their own toggles (`WifiPattern.CHANNEL_RESERVATION_FLOOD`, `WifiPattern.PROBE_REQUEST_MATCH`).
+The device's address is not stored for probe-request matches and Flock clients. At most 4 new kinds are reported within 10 minutes and an existing row is refreshed at most once per 60 s. The RTS/CTS and probe-request detections have their own toggles (`WifiPattern.CHANNEL_RESERVATION_FLOOD`, `WifiPattern.PROBE_REQUEST_MATCH`).
 
 ### Joined-Network Checks
 
-`JoinedNetworkAnalyzer` watches the network the phone is connected to (toggle `WifiPattern.JOINED_NETWORK_MITM`) and reports `WIFI_NETWORK_MITM`, `WIFI_GATEWAY_CHANGE`, `WIFI_DNS_TAMPERING`, `WIFI_SECURITY_DOWNGRADE` and `WIFI_LINK_STATE_ANOMALY`. A move to access point hardware of a vendor not seen before on the network (`ROAM_TO_NEW_VENDOR`, `KNOWN_NAME_NEW_VENDOR`) with unchanged security is reported as `ACCESS_POINT_CHANGE`, stored as `WIFI_ROGUE_AP`. The first sight of a network is never an alert; a later difference from the remembered network is. A single category of evidence cannot reach CRITICAL.
+`JoinedNetworkAnalyzer` watches the network the phone is connected to (toggle `WifiPattern.JOINED_NETWORK_MITM`) and reports `WIFI_NETWORK_MITM`, `WIFI_GATEWAY_CHANGE`, `WIFI_DNS_TAMPERING`, `WIFI_SECURITY_DOWNGRADE` and `WIFI_LINK_STATE_ANOMALY`. A move to access point hardware of a vendor not seen before on the network (`ROAM_TO_NEW_VENDOR`) with unchanged security is reported as `ACCESS_POINT_CHANGE`, stored as `WIFI_ROGUE_AP`. Joining a known name on another vendor's hardware (`KNOWN_NAME_NEW_VENDOR`) is too weak to be reported alone and only adds to other indicators. Two or more kinds of evidence together are reported as `WIFI_NETWORK_MITM`. The first sight of a network is never an alert; a later difference from the remembered network is. A single category of evidence cannot reach CRITICAL.
 
 The remembered networks are in an app-private JSON file (`JoinedNetworkStore`), keyed by SHA-256 hashes, not readable names. A joined access point is keyed by an HMAC-SHA256 of its address under a random per-install key kept in a second file (`.key`, deleted with the store), because a plain hash of a MAC address can be reversed for a known vendor prefix; unkeyed entries of older versions are dropped. Besides the per-network fingerprint it keeps entries per network name and per access point the phone has joined. The joined access points exempt the user's own networks from following detection across restarts, and give forced reconnection its "never joined before". Nothing is written to disk in ephemeral mode.
 
 ### Your Own Networks
 
-A WiFi detection marked as your own device is matched by BSSID, or by exact SSID only when the detection has no usable address. Another access point using the same name is therefore not treated as yours. Behavioural detections (evil twin, deauth, forced disconnect, karma, rogue AP, following, surveillance van, channel reservation flood and the joined-network findings) are never suppressed by the own-device mark (`OwnDeviceMatcher` in `data/repository/OwnDevice.kt`).
+A WiFi detection marked as your own device is matched by BSSID, or by exact SSID only when the detection has no usable address. Another access point using the same name is therefore not treated as yours. Behavioural detections (evil twin, deauth, forced disconnect, karma, rogue AP, surveillance van, channel reservation flood and the joined-network findings) are never suppressed by the own-device mark (`OwnDeviceMatcher` in `data/repository/OwnDevice.kt`). A following report is suppressed only for the exact BSSID that was marked, or for a hotspot name the user marked as theirs from a following report on a randomized BSSID.
 
 ---
 
