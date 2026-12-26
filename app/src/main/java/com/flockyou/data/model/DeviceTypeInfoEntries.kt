@@ -448,7 +448,7 @@ internal object DeviceTypeInfoEntries {
             DeviceType.DRONE -> DetectionPatterns.DeviceTypeInfo(
                 name = "Drone/UAV",
                 shortDescription = "Unmanned Aerial Vehicle",
-                fullDescription = "A drone detected via its WiFi control signal or its Remote ID broadcast. Drones can carry cameras " +
+                fullDescription = "A drone detected via its WiFi control signal, its Bluetooth name or its Remote ID broadcast. Drones can carry cameras " +
                     "and other sensors for aerial surveillance. For a Remote ID drone the app follows the broadcast flight " +
                     "track and reports when it approaches, circles or follows this phone's position; those positions are " +
                     "what the drone says about itself and are not authenticated.",

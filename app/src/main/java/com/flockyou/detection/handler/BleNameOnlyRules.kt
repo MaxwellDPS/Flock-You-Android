@@ -4,6 +4,7 @@ import com.flockyou.data.model.DetectionPattern
 import com.flockyou.data.model.DetectionPatterns
 import com.flockyou.data.model.VendorBleSignatures
 import com.flockyou.detection.config.DetectionConstants
+import com.flockyou.service.RfSignalAnalyzer
 
 /**
  * Bluetooth name patterns whose name is also an ordinary word, a surname or a common product name,
@@ -69,6 +70,9 @@ internal object BleNameOnlyRules {
     // "Digital Ally, Inc.", IEEE assets/oui.csv
     private val DIGITAL_ALLY = Maker(ouis = setOf("00:23:BD"))
 
+    // DJI: the IEEE address blocks the Wi-Fi drone check uses (RfSignalAnalyzer.DRONE_OUI_MAKERS)
+    private val DJI = Maker(ouis = RfSignalAnalyzer.DRONE_OUI_MAKERS.filterValues { it == "DJI" }.keys)
+
     /** No address block or Bluetooth ID of the maker is known. */
     private val UNKNOWN = Maker()
 
@@ -92,7 +96,10 @@ internal object BleNameOnlyRules {
         "(?i)^(valor|integrity|allegiant)[_-]?.*" to Rule(UNKNOWN),
         "(?i)^code[_-]?3.*" to Rule(UNKNOWN),
         "(?i)^(chameleon|chameleomini|chamaleon).*" to
-            Rule(UNKNOWN, Regex("(?i)^(chameleomini|cham[ae]leon[ _-]?(mini|tiny|ultra|lite)).*"))
+            Rule(UNKNOWN, Regex("(?i)^(chameleomini|cham[ae]leon[ _-]?(mini|tiny|ultra|lite)).*")),
+        // Drone names that are also phones, headsets and cars. New patterns, so nothing is lowered.
+        "(?i)^phantom[ _-]?[1-4](?![0-9]).*" to Rule(DJI),
+        "(?i)^evo[ _-]?(ii|2|lite|nano|max)(?![a-z0-9]).*" to Rule(UNKNOWN)
     )
 
     /** The table patterns judged here; a test checks that each is still in the table word for word. */

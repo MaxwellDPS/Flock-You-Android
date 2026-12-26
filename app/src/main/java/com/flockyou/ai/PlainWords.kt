@@ -68,7 +68,13 @@ internal object PlainWords {
     fun meaning(detection: Detection): String =
         methodMeaning(detection.detectionMethod) ?: if (isNamedLikeCellEquipment(detection)) {
             "The name of this Wi-Fi network is also the name of a fake cell tower product. Nothing else points to one, and ordinary networks use such names too."
+        } else if (isDroneByNameOnly(detection)) {
+            "The Bluetooth name of this device is that of a drone or its controller. It may be switched on without flying."
         } else typeMeaning(detection.deviceType)
+
+    /** Known from a Bluetooth name: nothing says that it is in the air. */
+    private fun isDroneByNameOnly(detection: Detection) =
+        detection.deviceType == DeviceType.DRONE && detection.detectionMethod == DetectionMethod.BLE_DEVICE_NAME
 
     /** A network name only: nothing was measured about the cell connection. */
     private fun isNamedLikeCellEquipment(detection: Detection) =

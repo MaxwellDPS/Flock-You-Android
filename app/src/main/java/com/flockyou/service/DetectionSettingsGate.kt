@@ -15,6 +15,7 @@ import com.flockyou.data.model.DetectionMethod
 import com.flockyou.data.model.DetectionProtocol
 import com.flockyou.data.model.DeviceType
 import com.flockyou.detection.handler.BleDetectionHandler
+import com.flockyou.detection.remoteid.DroneFlightPattern
 
 /**
  * Applies the user's pattern toggles (Detection settings) and built-in category toggles
@@ -57,7 +58,10 @@ object DetectionSettingsGate {
 
     /** The pattern toggle that controls [detection], or null when none does. */
     fun patternFor(detection: Detection): Enum<*>? = when (detection.protocol) {
-        DetectionProtocol.BLUETOOTH_LE -> blePattern(detection.deviceType)
+        // Remote ID rows are gated where the frame is received (RemoteIdScanHooks), not by the
+        // switch for drones known by name only
+        DetectionProtocol.BLUETOOTH_LE ->
+            if (DroneFlightPattern.isRemoteIdMethod(detection.detectionMethod)) null else blePattern(detection.deviceType)
         // A drone maker's network found by the RF analyser is a WiFi row with an RF method:
         // it follows the RF "Drone WiFi" toggle that switches that check. (A WiFi "Drone
         // WiFi" toggle used to exist as well; nothing on the WiFi side produced drone rows.)
@@ -98,6 +102,7 @@ object DetectionSettingsGate {
         DeviceType.CELLEBRITE_FORENSICS -> BlePattern.CELLEBRITE
         DeviceType.GRAYKEY_DEVICE -> BlePattern.GRAYKEY
         DeviceType.SMART_GLASSES -> BlePattern.SMART_GLASSES
+        DeviceType.DRONE -> BlePattern.DRONE_NAME
         DeviceType.UNKNOWN_SURVEILLANCE -> BlePattern.GENERIC_SURVEILLANCE
         DeviceType.FLIPPER_ZERO_SPAM -> BlePattern.BLE_SPAM
         DeviceType.BODY_CAMERA, DeviceType.POLICE_RADIO, DeviceType.POLICE_VEHICLE, DeviceType.FLEET_VEHICLE ->
@@ -113,7 +118,7 @@ object DetectionSettingsGate {
         // Remote ID is gated per transport where the frame is received (RemoteIdScanHooks):
         // one drone is a single detection that may be fed by Bluetooth and WiFi alike
         // (the flight-pattern methods of the same row are gated in RemoteIdFlightAlerts.kt)
-        if (com.flockyou.detection.remoteid.DroneFlightPattern.isRemoteIdMethod(d.detectionMethod)) return null
+        if (DroneFlightPattern.isRemoteIdMethod(d.detectionMethod)) return null
         if (d.detectionMethod == DetectionMethod.WIFI_SURVEILLANCE_VAN) return WifiPattern.SURVEILLANCE_VAN
         if (d.detectionMethod in JOINED_NETWORK_METHODS) return WifiPattern.JOINED_NETWORK_MITM
         // Raw-frame findings (service/WifiRawFrameDetections.kt)
