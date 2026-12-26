@@ -1,0 +1,41 @@
+---
+paths:
+  - "app/src/main/java/com/flockyou/detection/**"
+  - "app/src/main/java/com/flockyou/monitoring/**"
+  - "app/src/main/java/com/flockyou/data/model/**"
+  - "app/src/main/java/com/flockyou/data/QuietTrackerPolicy.kt"
+  - "app/src/main/java/com/flockyou/data/DetectionSettings.kt"
+  - "app/src/main/java/com/flockyou/data/ProtectionPreset.kt"
+  - "app/src/main/java/com/flockyou/data/repository/Detection*.kt"
+  - "app/src/main/java/com/flockyou/ai/**"
+  - "app/src/main/java/com/flockyou/scanner/flipper/**"
+  - "app/src/main/java/com/flockyou/service/RogueWifi*.kt"
+  - "app/src/main/java/com/flockyou/service/Rf*.kt"
+  - "app/src/main/java/com/flockyou/service/Ultrasonic*.kt"
+  - "app/src/main/java/com/flockyou/service/DetectionProcessor.kt"
+  - "app/src/main/java/com/flockyou/service/AlertPrecisionPolicy.kt"
+  - "app/src/main/java/com/flockyou/service/OwnDevice*.kt"
+  - "app/src/main/java/com/flockyou/service/QuietTrackerGate.kt"
+  - "app/src/main/java/com/flockyou/service/PlaceBaseline*.kt"
+  - "app/src/main/java/com/flockyou/service/KnownCameraHooks.kt"
+  - "app/src/main/java/com/flockyou/service/SignaturePackMatcher.kt"
+  - "app/src/main/java/com/flockyou/service/ScanningServiceScanResults.kt"
+---
+
+# Detection rows: identity, merging, special cases
+
+- **A new `DeviceType`** also needs a `DeviceTypeProfile` (enforced by `DeviceTypeProfileRegistryTest`), a branch in `ai/ThreatAdvice.kt` and, for a tracker, an entry in `TrackerLocate.TRACKER_DEVICE_TYPES`.
+- **BLE identity**: BLE rows merge on exact address only (`detection/framework/BleIdentityPolicy.kt`). Never merge BLE detections across addresses by type, name, manufacturer or UUID. The one exception is an unconfirmed Axon-style burst (`UnconfirmedBurstEpisodes`, `BleSignatureChecks.kt`): a rotated address with the same advert shape continues the episode's row. Address-rotation links live only in `detection/framework/TrackerFollowingLedger.kt`, which is also the one source of "N distinct locations" for tracker rows and the Following card.
+- **Own devices**: a name or SSID key must never make a device "mine" for tracking alerts; only an exact address does (`service/OwnDeviceTrackingGate.kt`). Attack detections cannot be marked.
+- **One weak indicator is not a high score**: a lone fleet-router OUI, a generic vehicle-style SSID or a bare toll brand name is recorded LOW and keeps its old score only with corroboration (`service/RogueWifiVehicleRules.kt`). Which alerts are posted quietly is decided in `service/AlertPrecisionPolicy.kt`; CRITICAL, behavioural and impact >= 1.5 detections are never quiet.
+- **Vendor IDs are not product IDs**: score vendor-only Bluetooth signatures (e.g. Meta, which also covers Quest) below product-specific ones, and require the full Sidewalk frame layout rather than the UUID or company ID alone.
+- **Police / emergency vehicles**: an agency or vehicle-system SSID ("CALFIRE_AVL", "CITYFD_EMS", MDT, sheriff...) is `POLICE_VEHICLE` (`VehicleWifiRules.emergencyVehicleVerdict`): HIGH with a fleet-router vendor MAC or movement, MEDIUM / LOW on the name alone. A vehicle-grade router's factory SSID (Cradlepoint IBR900 / IBR1100 / IBR1700 / R1900, Sierra MP70) on its maker's MAC is also `POLICE_VEHICLE` at HIGH, described as a fleet vehicle router with the operator unknown; other fleet-router default names keep the fleet / surveillance-van path.
+- **Car hotspots are not followers**: a network with a car-infotainment name (`WifiFollowingScorer.CAR_HOTSPOT_SSID_PATTERNS`) is reported as following only after 30 minutes with the user or when it disappears for 5+ minutes and comes back. Its sightings are kept meanwhile. Other networks are unchanged.
+- **Distinct places need the fix accuracy and real motion**: `DistinctPlaces` (tracker following) adds the horizontal accuracy of both fixes (each capped at 100 m) to the 50 m radius, and while the significant-motion sensor (`detection/framework/DeviceMotionMonitor.kt`) has not fired since the last counted place a new place needs 500 m. A stationary phone is therefore never "followed". Pass accuracy and last-motion time with every sighting (`BleDetectionContext.locationAccuracyMeters` / `lastMotionAtMs`, `TrackerFollowingLedger.record`); a sighting without them is judged from positions alone.
+- **matchedPatterns**: never split it on commas. Non-UI code uses `MatchedPatterns.parse` / `merge` (`data/model/MatchedPatterns.kt`); the UI goes through `splitMatchedPatterns()` (`ui/components/MatchedPatterns.kt`). A newer line of the same kind replaces the older one.
+- **Re-sightings refresh the row**: a subsystem collector that finds a stored row must update last seen, seen count and the latest analysis text (`recordSubsystemResighting`, `recordWifiAnomalyResighting`), never drop the sighting.
+- **Quiet trackers**: a held-back alert is released by a following pattern or by the row's own escalation, never by a co-presence correlation (tracker network, spatial cluster, timing, coordinated surveillance); see `data/QuietTrackerPolicy.kt`.
+- **Quiet trackers** (`DetectionSettings.quietAirTags` / `quietTiles` / `quietSmartTags`, per brand, all off by default; switches in Settings > Protection, Bluetooth LE row (`QuietTrackersSetting`); rule in `data/QuietTrackerPolicy.kt`, service gate in `service/QuietTrackerGate.kt`): only remove the alert and the History row of an ordinary `AIRTAG` / `TILE_TRACKER` / `SAMSUNG_SMARTTAG`; detection, storage, sighting history, following ledger, correlation and the automation broadcast are unchanged. Never applies to behavioural/following, HIGH or above, user-confirmed detections, or members of a correlation that counts (every correlation except a tracker-network / spatial-cluster / timing one made only of ordinary consumer trackers); these exceptions are fixed, do not make them configurable. Generic and unknown trackers are never covered. The AirTag switch covers the whole Find My family (`AIRTAG` and `APPLE_FIND_MY_DEVICE`: AirPods, third-party Find My tags, offline Apple devices) by definition (`quietedTrackerTypes`). A "Tracker Network" / "Spatial Clustering" pattern card whose members are all ordinary trackers of quieted brands is hidden with them (`QuietTrackerPolicy.isQuietedCard`, applied in `MainFeatureFlows.buildDetectionList`; display only, never another correlation type, never without the "Show" row on screen). A list that hides rows must use `QuietTrackerPolicy.visible` and show `QuietTrackersHiddenRow`; do not hide on a screen with no "Show" control. Nearby (`MainViewModelQuietTrackers.kt`: a seen device is hidden only when no detection of its address is loud) and the Map (`MapViewModel.quietState`) hide with a "Show" row; Android Auto does not hide.
+- **Test data never alerts**: `handleDetection` stores test and replay detections without alerting or feeding `CrossDomainAnalyzer`. They are recognised only by the marker at the start of `matchedPatterns` (`DetectionUpsertPolicy.isTestMode`). Never match `[TEST_MODE` elsewhere in that field: device names, SSIDs and pack or rule labels end up in it.
+- **Advisories and alert shaping do not change detection**: known-camera advisories are always INFO and skip `handleDetection`; dataset corroboration only raises a score, never above HIGH; place baselines only silence or drop a notification and never for CRITICAL, cellular, forensics, behavioural or escalating detections (`PlaceBaselinePolicy.neverSuppressReason`). Signature packs only add patterns after built-ins and custom rules.
+- **GNSS network-position cross-check is passive only**: `GnssNetworkFixSource` (`monitoring/GnssAuxSources.kt`) listens on `PASSIVE_PROVIDER` and keeps network-provider fixes other apps caused; never request network location or call `getLastKnownLocation` for it (that would make the phone ask a location service).

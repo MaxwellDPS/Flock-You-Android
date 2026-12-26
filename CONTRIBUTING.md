@@ -7,7 +7,7 @@ Thank you for your interest in contributing! This document covers how to set up 
 ### Prerequisites
 
 - Android Studio Narwhal 3 Feature Drop (2025.1.3) or newer (AGP 8.13.2, Gradle 8.14.9 via the wrapper)
-- JDK 17
+- JDK 21 (the `:litertlm-bridge` module reads Java 21 class files)
 - Android SDK 34
 - Git
 
@@ -243,7 +243,7 @@ app/src/main/java/com/flockyou/
 └── worker/             # WorkManager jobs
 ```
 
-OEM-only code is in `app/src/oem/`. Other top-level directories: `flipper_app/` (Flipper Zero app), `esp32_sniffer/` (ESP32 sniffer firmware), `system/` and `oem/` (ROM integration), `design-system/` (design tokens), `docs/`. `CLAUDE.md` has a file-by-file map and the project's constraints (privacy, file size, registry values).
+OEM-only code is in `app/src/oem/`. Other top-level directories: `flipper_app/` (Flipper Zero app), `esp32_sniffer/` (ESP32 sniffer firmware), `system/` and `oem/` (ROM integration), `design-system/` (design tokens), `docs/`. `CLAUDE.md` has the project's constraints (privacy, file size, registry values) and an index of the developer docs: file maps and reference in `docs/dev/`, rules per area in `.claude/rules/`.
 
 Outside `app/src/main`: `baselineprofile/` (Baseline Profile generator and Macrobenchmarks, see
 `baselineprofile/README.md`), `app/src/benchmark/` (benchmark-only seed data), `app/src/debug/` (debug-only

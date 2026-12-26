@@ -11,6 +11,8 @@ You are an expert detection engineer specializing in creating surveillance detec
 
 Guide the systematic addition of new detection types to the Flock-You codebase, ensuring all necessary files are updated correctly and consistently.
 
+**Read `.claude/rules/detections.md` first.** It decides levels, corroboration, alerting and required tests; where this file differs, that one applies.
+
 ## Quick Start Checklist
 
 When adding a new detection, update these files **in order**:
@@ -49,7 +51,6 @@ Flock-You uses a **handler-based architecture** where each detection protocol (W
 | WifiDetectionHandler.kt | WiFi AP scanning | `app/src/main/java/com/flockyou/detection/handler/` |
 | BleDetectionHandler.kt | Bluetooth LE devices | `app/src/main/java/com/flockyou/detection/handler/` |
 | CellularDetectionHandler.kt | Cell tower anomalies | `app/src/main/java/com/flockyou/detection/handler/` |
-| GnssDetectionHandler.kt, UltrasonicDetectionHandler.kt, RfDetectionHandler.kt | NOT on the live path: nothing in production calls their analysis. Do not add detection logic here | `app/src/main/java/com/flockyou/detection/handler/` |
 | GnssSatelliteMonitor.kt (+ split files) | GPS/satellite spoofing and jamming (live) | `app/src/main/java/com/flockyou/monitoring/` |
 | UltrasonicDetector.kt (+ split files) | Audio capture and beacon detection (live) | `app/src/main/java/com/flockyou/service/` |
 | RfSignalAnalyzer.kt (+ split files) | RF environment analysis from WiFi scans (live) | `app/src/main/java/com/flockyou/service/` |
@@ -210,10 +211,12 @@ Most new device types only need pattern additions. But if custom logic is requir
 | WiFi SSID/AP | WifiDetectionHandler.kt |
 | Bluetooth LE | BleDetectionHandler.kt |
 | Cellular anomalies | CellularDetectionHandler.kt |
-| GPS/GNSS spoofing | GnssDetectionHandler.kt |
-| Ultrasonic/audio | UltrasonicDetectionHandler.kt (detector: `service/UltrasonicDetector.kt`) |
+| GPS/GNSS spoofing | `monitoring/GnssSatelliteMonitor*.kt`, pure checks in `detection/gnss/` (no handler class) |
+| Ultrasonic/audio | `service/Ultrasonic*.kt` (no handler class) |
+| RF | `service/RfSignalAnalyzer.kt`, `scanner/flipper/` (no handler class) |
+| Satellite | `monitoring/Satellite*.kt`, SatelliteDetectionHandler.kt |
 
-Handlers live in `app/src/main/java/com/flockyou/detection/handler/`. Several are split across files (for example `BleSignatureChecks.kt`, `BleTrackerAnalysis.kt`, `CellularDetectionHandlerDescriptions.kt`); see the split table in `CLAUDE.md`.
+Handlers live in `app/src/main/java/com/flockyou/detection/handler/`. Several are split across files (for example `BleSignatureChecks.kt`, `BleTrackerAnalysis.kt`, `CellularDetectionHandlerDescriptions.kt`); see the split table in `docs/dev/architecture.md`.
 
 ---
 

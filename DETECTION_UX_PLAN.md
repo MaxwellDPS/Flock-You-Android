@@ -18,7 +18,7 @@
 > - **Sensor screens** (pushed from the Home sensor tiles): one template, `components/sensor/SensorScreen.kt`, for
 >   Cellular, Wi-Fi, Bluetooth LE, Satellite + GNSS, Ultrasonic and RF (with Flipper Zero).
 >
-> The current file map is in `CLAUDE.md` (UI Screens, UI Components).
+> The current file map is in `docs/dev/file-map-ui.md`.
 
 ## Overview
 Comprehensive UX improvements for the Flock-You detection info page to enhance usability, information hierarchy, and user engagement.
