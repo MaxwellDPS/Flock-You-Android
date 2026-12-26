@@ -38,7 +38,9 @@ class RouteTest {
         // Self-update page (OEM builds)
         "app_updates",
         // Linked patterns overview
-        "linked_patterns"
+        "linked_patterns",
+        // Summary of a period
+        "period_summary"
     )
 
     /** Routes in scripts/capture_screenshots.sh (SCREENS map), kept in sync below. */
@@ -151,7 +153,7 @@ class RouteTest {
 
     @Test
     fun `objects lists every argument-less destination with Phase 2 and 3 routes appended`() {
-        assertEquals(48, Route.objects.size)
+        assertEquals(49, Route.objects.size)
         assertEquals(
             listOf(
                 Route.Home, Route.Detections, Route.Cellular, Route.Flipper,
@@ -163,9 +165,10 @@ class RouteTest {
             listOf(
                 Route.Protection, Route.Automation, Route.BackgroundScanning, Route.Developer,
                 Route.EspSniffer, Route.AdsbReceiver, Route.AlertCustomization, Route.Drones,
-                Route.AdsbWatchList, Route.AdsbHistory, Route.AppUpdates, Route.LinkedPatterns
+                Route.AdsbWatchList, Route.AdsbHistory, Route.AppUpdates, Route.LinkedPatterns,
+                Route.PeriodSummary
             ),
-            Route.objects.takeLast(12)
+            Route.objects.takeLast(13)
         )
         assertEquals(Route.Main, Route.objects.first())
         assertEquals(Route.TestMode, Route.objects[26])

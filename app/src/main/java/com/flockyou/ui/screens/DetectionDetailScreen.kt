@@ -100,7 +100,9 @@ internal class DetectionDetailActions(
     /** Opens the map's live drone layer; non-null only for Remote ID drones when the map is built in. */
     val onOpenDroneMap: (() -> Unit)? = null,
     /** Opens the phone's mobile network settings; offered for cell detections. */
-    val onOpenNetworkSettings: (() -> Unit)? = null
+    val onOpenNetworkSettings: (() -> Unit)? = null,
+    /** "Explain this" section, drawn by the route (it has a view model); null when AI is compiled out. */
+    val explanation: (@Composable () -> Unit)? = null
 )
 
 /**
@@ -354,6 +356,7 @@ private fun DetectionDetailBody(
         detailItem("stats") { PlainStatsSection(model.plain.stats) }
         detailItem("what") { PlainStepsSection(model.plain.steps, stepActions(detection, state, actions)) }
         detailItem("plain_why") { PlainWhySection(model.plain, detection.threatLevel) }
+        actions.explanation?.let { explanation -> detailItem("explain") { explanation() } }
         // What a tracker tag's own broadcast says (owner near, battery, ...): TagFactsSection.kt
         tagModel?.let { tag -> detailItem("tag") { TagFactsSection(tag) } }
         // Following detections: the places and times are the evidence, so they show the track

@@ -512,15 +512,6 @@ data class ContextualInsights(
     val historicalContext: String? = null // e.g., "First seen 2 weeks ago"
 )
 
-data class SurveillanceHotspot(
-    val latitude: Double,
-    val longitude: Double,
-    val radiusMeters: Int,
-    val deviceCount: Int,
-    val threatLevel: String,
-    val dominantDeviceType: String
-)
-
 /**
  * Status of the AI model download/initialization.
  */

@@ -154,6 +154,9 @@ sealed interface Route {
     /** Every linked pattern: active, dismissed, and how many are hidden by the quiet-tracker switches. */
     @Serializable data object LinkedPatterns : Route
 
+    /** What was detected in the last 24 hours, 7 or 30 days, in short. */
+    @Serializable data object PeriodSummary : Route
+
     /**
      * One linked pattern. [id] is the correlation id (a type prefix and a hash of the member ids, no
      * address or name); it must pass [DeepLink.isValidId].
@@ -234,7 +237,8 @@ sealed interface Route {
             Home, Detections, Cellular, Flipper,
             Bluetooth, Gnss, CellInfo, CellTimeline, ActiveProbeHistory,
             Protection, Automation, BackgroundScanning, Developer, EspSniffer, AdsbReceiver,
-            AlertCustomization, Drones, AdsbWatchList, AdsbHistory, AppUpdates, LinkedPatterns
+            AlertCustomization, Drones, AdsbWatchList, AdsbHistory, AppUpdates, LinkedPatterns,
+            PeriodSummary
         )
 
         private val byLegacyName: kotlin.collections.Map<String, Route> by lazy {
@@ -354,6 +358,7 @@ val Route.legacyName: String
         Route.Drones -> "drones"
         Route.AppUpdates -> "app_updates"
         Route.LinkedPatterns -> "linked_patterns"
+        Route.PeriodSummary -> "period_summary"
         is Route.LinkedPattern ->
             "${Route.LINKED_PATTERN_NAME}?${Route.LINKED_PATTERN_ARG_ID}=${Route.encode(id)}"
         is Route.ProtectionSensor ->

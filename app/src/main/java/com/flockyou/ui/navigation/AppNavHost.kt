@@ -56,6 +56,7 @@ import com.flockyou.ui.screens.NukeSettingsScreen
 import com.flockyou.ui.screens.PlacesScreen
 import com.flockyou.ui.screens.PrivacySettingsScreen
 import com.flockyou.ui.screens.RfDetectionScreen
+import com.flockyou.ui.screens.PeriodSummaryScreen
 import com.flockyou.ui.screens.RouteSweepScreen
 import com.flockyou.ui.screens.SatelliteDetectionScreen
 import com.flockyou.ui.screens.SecuritySettingsScreen
@@ -358,6 +359,13 @@ private fun AppNavGraph(
                 viewModel = navController.mainViewModel(it),
                 onNavigateBack = { navController.popBackGuarded() },
                 onOpenPattern = { id -> navController.openPattern(id) }
+            )
+        }
+        composable<Route.PeriodSummary> {
+            PeriodSummaryScreen(
+                viewModel = navController.mainViewModel(it),
+                onNavigateBack = { navController.popBackGuarded() },
+                onOpenDetection = { id -> navController.navigateSingleTop(Route.DetectionDetail(id)) }
             )
         }
         composable<Route.LinkedPattern> {

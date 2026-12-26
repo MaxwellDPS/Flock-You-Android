@@ -110,6 +110,7 @@ Type-safe navigation-compose 2.8. Destinations are the sealed `Route` in `ui/nav
 |---|---|---|
 | Tab graph `Route.Main` (legacy `main`) | `Home` (start), `Detections`, `Nearby`, `Map` | Nested graph, drawn inside `MainTabsScaffold` with `FlockBottomBar` (`MainTab` enum, `enabledMainTabs()`); `Route.isTabDestination` is true for the four tabs only. Tab switches save and restore each tab's state (`popUpTo<Route.Home> { saveState = true }`); Detections carries the "needs review" badge (`MainViewModel.detectionsBadgeCount`) |
 | Pushed | `DetectionDetail(id)`, every settings / sensor screen | Full screen above the tabs, no bottom bar |
+| Summary | `PeriodSummary` | Pushed from Home > More. Shares the `Route.Main` `MainViewModel`; period and AI overview are in its own `PeriodSummaryViewModel` |
 | Drones map | `Drones` (`MAP_ENABLED`) | Pushed from the live drone banner (`MainTabsScaffold`, shown above every screen but this one while Remote ID is received) and from Home > More |
 | Sensor screens (`SensorScreen` template) | `Cellular`, `WifiSecurity`, `Bluetooth`, `SatelliteDetection` + `Gnss` (same screen, opened on its GNSS tab), `UltrasonicDetection` (`ULTRASONIC_DETECTION_ENABLED`), `RfDetection`; `Flipper` (`FLIPPER_ZERO_ENABLED`) opens the RF screen on its Flipper tab | Pushed from the Home sensor tiles. All share `MainViewModel` and collect only their slice |
 | Settings (`ui/screens/settings/`) | Hub `Settings` (search, groups Protection / Alerts / Privacy and security / Devices and AI / System, footer). Pages: `Protection` (legacy `protection`) -> `ProtectionSensor(sensor)` (`protection_sensor?sensor=`, ids in `ProtectionSensors`, checked by `Route.isValidProtectionSensor`), `AllDetections` (Detection rules), `Notifications`, `AlertCustomization` (`alert_customization`), `Automation` (`automation`), `SurfaceSettings`, `Places`, `KnownCameras`, `Security` (App lock), `NukeSettings` (Emergency wipe), `Privacy` (Data and retention), `DeviceIntegrity`, `FlipperSettings`, `EspSniffer` (`esp_sniffer`, `ESP32_SNIFFER_ENABLED`), `ActiveProbes`, `AiSettings`, `BugSweep`, `BackgroundScanning` (`background_scanning`), `ServiceHealth`, `Developer` (`developer`); `SignaturePacks` from Detection rules ("Packs"), `TestMode` from Developer | `DetectionSettings` (`detection_settings`) is an alias: it opens `ProtectionScreen`. Hub rows whose route is compiled out are left out (`Route.isEnabled()`). `Developer` and `EspSniffer` share the `Route.Main` `MainViewModel` |
@@ -121,7 +122,7 @@ Every route in `ui/navigation/Route.kt`, with its `legacyName`:
 | Group | `Route` (`legacyName`) |
 |---|---|
 | Tab graph | `Main` (`main`), `Home` (`home`), `Detections` (`detections`), `Nearby` (`nearby`), `Map` (`map`) |
-| Detail and tools | `DetectionDetail(id)` (`detection_detail?id=`), `TrackerLocate(mac, name, type)` (`tracker_locate?mac=&name=&type=`), `RouteSweep` (`route_sweep`), `EvidenceBundle` (`evidence_bundle`), `BugSweep` (`bug_sweep`) |
+| Detail and tools | `DetectionDetail(id)` (`detection_detail?id=`), `TrackerLocate(mac, name, type)` (`tracker_locate?mac=&name=&type=`), `RouteSweep` (`route_sweep`), `EvidenceBundle` (`evidence_bundle`), `BugSweep` (`bug_sweep`), `PeriodSummary` (`period_summary`) |
 | Sensor screens | `Cellular` (`cellular`), `WifiSecurity` (`wifi_security`), `Bluetooth` (`bluetooth`), `SatelliteDetection` (`satellite_detection`), `Gnss` (`gnss`), `UltrasonicDetection` (`ultrasonic_detection`), `RfDetection` (`rf_detection`), `Flipper` (`flipper`) |
 | Cell history | `CellInfo` (`cell_info`), `CellTimeline` (`cell_timeline`), `CellTower(cellId)` (`cell_tower?id=`) |
 | Settings: hub, Protection | `Settings` (`settings`), `Protection` (`protection`), `DetectionSettings` (`detection_settings`, opens Protection), `ProtectionSensor(sensor)` (`protection_sensor?sensor=`), `AllDetections` (`all_detections`), `SignaturePacks` (`signature_packs`) |
@@ -223,10 +224,12 @@ All paths relative to `app/src/main/java/com/flockyou/`.
 | `ai/AnalysisHelpers.kt` | 633 | Contextual insight gathering, threat summary generation, detection history analysis |
 | `ai/PromptTemplates.kt` | 698 | Single-detection LLM prompts, data classes (ContextualInsights, FalsePositiveAnalysisResult, etc.) |
 | `ai/EnrichedPromptTemplates.kt` | 771 | Detector-specific prompts; not used by the live analysis, reached only through `PromptTemplates` / `PromptSelector` |
-| `ai/BatchPromptTemplates.kt` | 517 | Multi-detection prompts: pattern recognition, daily summaries, batches |
-| `ai/LlmOutputParser.kt` | 920 | Parses LLM replies for summaries, plain-language explanations and patterns |
-| `ai/SurveillanceSummarizer.kt` + `PromptSelector.kt` + `DetectionBatcher.kt` | 563 + 268 + 541 | Groundwork for AI summaries of a period and plain-language explanations (`DetectionAnalyzer.generateUserFriendlyExplanation`); no screen calls them yet, do not remove them as dead code |
+| `ai/BatchPromptTemplates.kt` | 517 | Multi-detection prompts: pattern recognition, batches |
+| `ai/LlmOutputParser.kt` | 920 | Parses LLM replies for plain-language explanations and patterns |
+| `ai/PromptSelector.kt` + `DetectionBatcher.kt` | ~250 + 541 | Choice between full and compact prompts ("Explain this"); batching of detections, groundwork without a caller yet: do not remove it as dead code |
 | `ai/DescriptionGenerator.kt` | 961 | Rule-based (non-LLM) enterprise-grade detection descriptions: WHAT, WHY, CONFIDENCE, ACTION, CONTEXT |
+| `ai/PeriodSummary.kt` + `SurveillanceSummarizer.kt` | ~230 + 20 | Summary of the last 24 hours, 7 or 30 days: every figure is counted from the stored rows (`PeriodSummaryBuilder`, pure); the optional overview by the local model gets counts and type names only, and is dropped when it holds a number that is not among them (`SummaryOverview`) |
+| `ai/UserExplanation.kt` | ~80 | "Explain this" text at three levels: the app's own text, and what of a model's reply is used (never its title, never instructions) |
 | `ai/GeminiNanoClient.kt` | 1,054 | Gemini Nano integration: ML Kit AICore, session management, response streaming |
 | `ai/LlmEngineManager.kt` | 1,015 | Engine selection and fallback: AUTO mode, capability detection, engine lifecycle |
 | `ai/MediaPipeLlmClient.kt` | ~770 | Local-model client (engine `LlmEngine.MEDIAPIPE`): crash tracking, GPU fallback, timeouts. The runtime is chosen by file extension |
@@ -340,7 +343,7 @@ All paths below are under `ui/screens/` unless they start with `ui/`.
 
 | File | Lines | Description |
 |------|------:|-------------|
-| `HomeScreen.kt` | 276 | Home tab: hero, "Needs attention", sensor grid, "More" group (Flipper, Bug sweep, Route sweep), technical details; collects only `homeState` |
+| `HomeScreen.kt` | 276 | Home tab: hero, "Needs attention", sensor grid, "More" group (Summary, Flipper, Bug sweep, Route sweep, Drones, Aircraft history), technical details; collects only `homeState` |
 | `HomeStatusHero.kt` | 476 | Status hero: headline, severity chips, last pass, system items (scan error, mic, DB, battery, Shannon, high activity), scan control |
 | `HomeSensorGrid.kt` | 493 | `homeSensorTiles()` (design order, OEM flags drop tiles, Paused kept) + grid; each tile pushes its sensor route |
 | `HomeTechnicalDetails.kt` | 251 | Advanced Home: scan status, every subsystem status + raw fields, recent errors, battery, `ServiceFlags`, raw `HomeUiState` fallback |
@@ -369,6 +372,7 @@ All paths below are under `ui/screens/` unless they start with `ui/`.
 | `DetectionHeuristics.kt` | 26 | Heuristic labels (signal confidence, persistence) drawn by the "Threat score" technical group |
 | `DetectionLocationSection.kt` | 261 | Mini map (private tiles) and coordinates |
 | `DetectionDeviceInfoSections.kt` | 326 | About / capabilities / privacy concerns / recommendations, Remote ID, UWB, reliability note, Locate, details |
+| `DetectionExplanationSection.kt` | ~180 | "Explain this": explanation on request at Simple / More detail / Technical, with a line saying whether AI or the app wrote it; own small ViewModel |
 | `DetectionAnalysisSection.kt` | 485 | FP verdict and category, AI analysis text, analysis and tips |
 | `DetectionRawTechnicalSection.kt` | 126 | Every raw `Detection` column (nulls shown) + raw hex dump |
 | `DetectionShareExport.kt` | 130 | Share text and JSON export of a detection |
@@ -466,6 +470,7 @@ All paths below are under `ui/screens/` unless they start with `ui/`.
 |------|------:|-------------|
 | `TrackerLocateScreen.kt` | 858 | Locate a BLE tracker (`Route.TrackerLocate`): RSSI gauge, rotation follower, play sound |
 | `BugSweepScreen.kt` + `BugSweepMagnetTab.kt` + `BugSweepIrTab.kt` | 229 + 464 + 370 | Bug sweep (`Route.BugSweep`): magnetometer sweep and IR camera spotter tabs |
+| `PeriodSummaryScreen.kt` + `PeriodSummaryViewModel.kt` | ~330 + 110 | Summary of a period (`Route.PeriodSummary`, from Home > More): counted figures, detections to look at first, AI overview on request |
 | `RouteSweepScreen.kt` + `RouteSweepTrace.kt` | 485 + 85 | Route sweep report (`Route.RouteSweep`, from the Map and Detections menus); trace drawn from coordinates only, no tiles |
 | `EvidenceBundleScreen.kt` | 585 | Evidence bundle export / import (`Route.EvidenceBundle`, from Route sweep) |
 | `onboarding/OnboardingScreen.kt` | 555 | Permission onboarding flow: welcome, one step per permission group (system dialog in context, background location last and only after foreground, microphone only with Ultrasonic on), essentials check, "Open settings" after a permanent denial |
@@ -893,7 +898,7 @@ Sightings before a cell tower is trusted (`trustedCellThreshold`) are floored at
 - Spatial Clustering (HIGH): 3+ devices within 200m
 - Broadband Jamming (MEDIUM/HIGH, never above HIGH; `BroadbandJammingRule.kt`): jamming in two of sub-GHz / WiFi / GNSS, or one plus supporting evidence, within 5 min. A GNSS loss without interference evidence (`GNSS_SIGNAL_LOSS`), a 2G downgrade and a neighbour collapse are supporting only, never a band. A Flipper held carrier is a band only once HIGH (a single MEDIUM carrier is a handheld radio as often as a jammer); the noise-floor row from MEDIUM
 
-**Prompt system**: `PromptTemplates.buildStructuredOutputPrompt` for Gemini Nano (with the detector's enriched data), `CompactPromptTemplates.compactAnalysisPrompt` for local models. The enriched, batch, summary and explanation prompts are groundwork for planned features. `DescriptionGenerator` provides rule-based fallback descriptions. Input sanitization strips prompt injection markers like `<start_of_turn>`, `[INST]`.
+**Prompt system**: `PromptTemplates.buildStructuredOutputPrompt` for Gemini Nano (with the detector's enriched data), `CompactPromptTemplates.compactAnalysisPrompt` for local models. The "Explain this" prompt comes from `PromptSelector.getUserExplanationPrompt` (full or compact), the overview prompt of a period from `SummaryOverview`. The enriched and batch prompts have no caller yet. `DescriptionGenerator` provides rule-based fallback descriptions. Input sanitization strips prompt injection markers like `<start_of_turn>`, `[INST]`.
 
 ### Debug & Test Mode (`testmode/`)
 

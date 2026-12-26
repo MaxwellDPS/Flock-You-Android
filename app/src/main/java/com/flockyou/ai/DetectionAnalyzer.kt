@@ -762,15 +762,36 @@ class DetectionAnalyzer @Inject constructor(
     // ==================== USER-FRIENDLY EXPLANATION ====================
 
     /**
-     * Generate user-friendly explanation for a detection at the specified level.
-     * Available levels: SIMPLE (for non-technical users), STANDARD, TECHNICAL.
+     * Explains [detection] at the given [level] with the on-device model, or with the app's own text when
+     * AI is off, no model is loaded or its reply is unusable.
+     *
+     * @param enrichedData the detector's readings; loaded from the store when null
      */
     suspend fun generateUserFriendlyExplanation(
         detection: Detection,
-        level: PromptTemplates.ExplanationLevel = PromptTemplates.ExplanationLevel.STANDARD
-    ): UserFriendlyExplanation {
-        return generateUserFriendlyExplanationInternal(detection, level, mediaPipeLlmClient)
+        level: PromptTemplates.ExplanationLevel = PromptTemplates.ExplanationLevel.SIMPLE,
+        enrichedData: EnrichedDetectorData? = null
+    ): UserFriendlyExplanation = withContext(Dispatchers.Default) {
+        val readings = enrichedData ?: enrichedDataCache.load(detection.id)
+        val response = generateText { settings, model ->
+            PromptSelector.getUserExplanationPrompt(detection, readings, level, settings, model)
+        }
+        UserExplanations.fromResponse(response, detection, level)
     }
+
+    /**
+     * Free text from the selected on-device model, loading it when needed. Null when AI analysis is
+     * switched off, the rule-based engine is selected, or no engine returned text.
+     */
+    internal suspend fun generateText(buildPrompt: (AiSettings, AiModel) -> String): String? =
+        withContext(Dispatchers.IO) {
+            val settings = aiSettingsRepository.settings.first()
+            if (!settings.enabled || !settings.analyzeDetections) return@withContext null
+            if (AiModel.fromId(settings.selectedModel) == AiModel.RULE_BASED) return@withContext null
+            if (!isModelLoaded) initializeModel()
+            if (!llmEngineManager.isGenerationAvailable()) return@withContext null
+            llmEngineManager.generateResponse(buildPrompt(settings, currentModel))
+        }
 
     // ==================== MODEL DOWNLOAD & MANAGEMENT ====================
     // Download / import / delete / storage queries and the Gemini Nano diagnostics live in
