@@ -161,17 +161,7 @@ FlockNfcScanner* flock_nfc_scanner_get_instance(void);
  * dedupe key, so each tag is reported once per presence like other cards.
  */
 void flock_nfc_scanner_set_nfcv_uid(FlockNfcScanner* scanner, bool enable);
-bool flock_nfc_scanner_get_nfcv_uid(FlockNfcScanner* scanner);
 
-/**
- * Get scanner statistics.
- */
-void flock_nfc_scanner_get_stats(FlockNfcScanner* scanner, FlockNfcScannerStats* stats);
-
-/**
- * Identify card type from SAK and ATQA.
- */
-FlockNfcCardType flock_nfc_scanner_identify_card(uint8_t sak, const uint8_t* atqa, uint8_t uid_len);
 
 /**
  * Get card type name.

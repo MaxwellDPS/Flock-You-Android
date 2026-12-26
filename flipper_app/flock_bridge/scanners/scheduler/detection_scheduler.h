@@ -265,22 +265,12 @@ void detection_scheduler_get_stats(
     DetectionScheduler* scheduler,
     SchedulerStats* stats);
 
-/**
- * Get current scan slot.
- */
-ScanSlotType detection_scheduler_get_current_slot(DetectionScheduler* scheduler);
 
 /**
  * Get current Sub-GHz frequency.
  */
 uint32_t detection_scheduler_get_current_frequency(DetectionScheduler* scheduler);
 
-/**
- * Force switch to a specific Sub-GHz frequency.
- */
-void detection_scheduler_set_frequency(
-    DetectionScheduler* scheduler,
-    uint32_t frequency);
 
 /**
  * Sub-GHz listener profile.
@@ -316,8 +306,6 @@ SubGhzProfileSetResult detection_scheduler_set_subghz_profile(
 /** Back to default hopping. Safe to call when no profile is set. */
 void detection_scheduler_clear_subghz_profile(DetectionScheduler* scheduler);
 
-/** probe_type of the profile that is set, or FlockSubGhzProbeStop (0xFF) for none. */
-uint8_t detection_scheduler_get_subghz_profile_type(DetectionScheduler* scheduler);
 
 /**
  * Pause/resume specific scan types.
@@ -327,8 +315,6 @@ uint8_t detection_scheduler_get_subghz_profile_type(DetectionScheduler* schedule
  * holding a lock that a scanner's detection callback takes (e.g. app->mutex).
  */
 void detection_scheduler_pause_subghz(DetectionScheduler* scheduler, bool pause);
-void detection_scheduler_pause_ble(DetectionScheduler* scheduler, bool pause);
-void detection_scheduler_pause_wifi(DetectionScheduler* scheduler, bool pause);
 void detection_scheduler_pause_ir(DetectionScheduler* scheduler, bool pause);
 
 /**
@@ -352,15 +338,6 @@ void detection_scheduler_set_external_radio(
     DetectionScheduler* scheduler,
     ExternalRadioManager* radio_manager);
 
-/**
- * Check if external radio is available.
- */
-bool detection_scheduler_has_external_radio(DetectionScheduler* scheduler);
-
-/**
- * Get external radio capabilities.
- */
-uint32_t detection_scheduler_get_external_capabilities(DetectionScheduler* scheduler);
 
 /**
  * Update radio source settings at runtime.
@@ -369,17 +346,6 @@ void detection_scheduler_set_radio_sources(
     DetectionScheduler* scheduler,
     const RadioSourceSettings* settings);
 
-/**
- * Get current radio source settings.
- */
-void detection_scheduler_get_radio_sources(
-    DetectionScheduler* scheduler,
-    RadioSourceSettings* settings);
-
-/**
- * Get radio source mode name.
- */
-const char* detection_scheduler_get_source_name(RadioSourceMode mode);
 
 /**
  * Deprecated no-op, kept so existing callers build. The scheduler no longer

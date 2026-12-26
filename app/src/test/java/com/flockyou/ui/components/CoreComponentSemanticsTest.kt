@@ -14,7 +14,7 @@ import org.junit.Test
 
 /**
  * Pure description builders behind the TalkBack semantics of the shared components (DetectionRow, SensorTile,
- * SubsystemIndicator, KeyValueRow, CountSegmentedRow, swipe actions, filter badges).
+ * KeyValueRow, CountSegmentedRow, swipe actions).
  */
 class CoreComponentSemanticsTest {
 
@@ -130,7 +130,7 @@ class CoreComponentSemanticsTest {
         assertTrue(swipeAccessibilityActions(swipeEnabled = false, onMarkReviewed = {}, onMarkFalsePositive = {}).isEmpty())
     }
 
-    // ---- SensorTile / SubsystemIndicator -----------------------------------------------------
+    // ---- SensorTile --------------------------------------------------------------------------
 
     @Test
     fun `sensor tile reads paused state with its reason`() {

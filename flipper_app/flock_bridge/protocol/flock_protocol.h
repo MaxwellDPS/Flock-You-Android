@@ -626,14 +626,6 @@ typedef struct __attribute__((packed)) {
 // Function Prototypes - Serialization
 // ============================================================================
 
-/**
- * Serialize a WiFi scan result into a buffer.
- * Returns the number of bytes written, or 0 on error.
- */
-size_t flock_protocol_serialize_wifi_result(
-    const FlockWifiScanResult* result,
-    uint8_t* buffer,
-    size_t buffer_size);
 
 /**
  * Serialize a Sub-GHz scan result into a buffer.
@@ -703,32 +695,6 @@ size_t flock_protocol_serialize_wips_alert(
     uint8_t* buffer,
     size_t buffer_size);
 
-/**
- * Serialize a BLE scan result into a buffer.
- * Returns the number of bytes written, or 0 on error.
- */
-size_t flock_protocol_serialize_ble_result(
-    const FlockBleScanResult* result,
-    uint8_t* buffer,
-    size_t buffer_size);
-
-/**
- * Serialize an IR scan result into a buffer.
- * Returns the number of bytes written, or 0 on error.
- */
-size_t flock_protocol_serialize_ir_result(
-    const FlockIrScanResult* result,
-    uint8_t* buffer,
-    size_t buffer_size);
-
-/**
- * Serialize an NFC scan result into a buffer.
- * Returns the number of bytes written, or 0 on error.
- */
-size_t flock_protocol_serialize_nfc_result(
-    const FlockNfcScanResult* result,
-    uint8_t* buffer,
-    size_t buffer_size);
 
 /**
  * Create a heartbeat response.
@@ -784,17 +750,10 @@ size_t flock_protocol_create_probe_observation(
 size_t flock_protocol_create_rf_output_event_data(
     uint8_t event, uint32_t frequency_hz, uint16_t planned_duration_ms, uint8_t stop_reason,
     uint8_t* data, size_t data_size);
-bool flock_protocol_parse_rf_output_event_data(
-    const uint8_t* data, size_t data_size, uint8_t* event, uint32_t* frequency_hz,
-    uint16_t* planned_duration_ms, uint8_t* stop_reason);
 
 size_t flock_protocol_create_tpms_listen_window_data(
     uint8_t phase, uint8_t window_status, uint32_t frequency_hz, uint16_t actual_duration_ms,
     uint8_t emitted_decoder_frames, uint16_t preset_mask, uint8_t* data, size_t data_size);
-bool flock_protocol_parse_tpms_listen_window_data(
-    const uint8_t* data, size_t data_size, uint8_t* phase, uint8_t* window_status,
-    uint32_t* frequency_hz, uint16_t* actual_duration_ms, uint8_t* emitted_decoder_frames,
-    uint16_t* preset_mask);
 
 // ============================================================================
 // Lightweight Single-Detection Serializers (stack-friendly)
@@ -947,31 +906,6 @@ bool flock_protocol_parse_header(
     size_t length,
     FlockMessageHeader* header);
 
-/**
- * Get the message type from a received buffer.
- * Returns the message type, or 0xFF on error.
- */
-FlockMessageType flock_protocol_get_message_type(
-    const uint8_t* buffer,
-    size_t length);
-
-/**
- * Parse a WiFi scan request.
- * Currently no payload, just validates header.
- */
-bool flock_protocol_parse_wifi_scan_request(
-    const uint8_t* buffer,
-    size_t length);
-
-/**
- * Parse a Sub-GHz scan request.
- * Extracts frequency range if provided.
- */
-bool flock_protocol_parse_subghz_scan_request(
-    const uint8_t* buffer,
-    size_t length,
-    uint32_t* frequency_start,
-    uint32_t* frequency_end);
 
 // ============================================================================
 // Active Probe Parsing Functions

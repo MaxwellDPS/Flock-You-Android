@@ -241,29 +241,6 @@ bool external_radio_is_connected(ExternalRadioManager* manager) {
     return manager->state == ExternalRadioStateConnected;
 }
 
-ExternalRadioType external_radio_get_type(ExternalRadioManager* manager) {
-    if (!manager) return ExternalRadioNone;
-    return manager->detected_type;
-}
-
-ExternalRadioState external_radio_get_state(ExternalRadioManager* manager) {
-    if (!manager) return ExternalRadioStateDisconnected;
-    return manager->state;
-}
-
-bool external_radio_get_info(ExternalRadioManager* manager, ExtRadioInfo* info) {
-    if (!manager || !info) return false;
-    if (manager->state != ExternalRadioStateConnected) return false;
-
-    // radio_info is rewritten by the worker on every (re)connect
-    furi_mutex_acquire(manager->mutex, FuriWaitForever);
-    bool valid = manager->info_valid;
-    if (valid) {
-        memcpy(info, &manager->radio_info, sizeof(ExtRadioInfo));
-    }
-    furi_mutex_release(manager->mutex);
-    return valid;
-}
 
 uint32_t external_radio_get_capabilities(ExternalRadioManager* manager) {
     if (!manager) return 0;

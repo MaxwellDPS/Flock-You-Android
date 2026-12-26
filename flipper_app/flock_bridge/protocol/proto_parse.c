@@ -28,74 +28,11 @@ bool flock_protocol_parse_header(
     return header->version == FLOCK_PROTOCOL_VERSION;
 }
 
-FlockMessageType flock_protocol_get_message_type(
-    const uint8_t* buffer,
-    size_t length) {
-
-    FlockMessageHeader header;
-    if (!flock_protocol_parse_header(buffer, length, &header)) {
-        return FlockMsgTypeError;
-    }
-    return (FlockMessageType)header.type;
-}
 
 // ============================================================================
 // Scan Request Parsing
 // ============================================================================
 
-bool flock_protocol_parse_wifi_scan_request(
-    const uint8_t* buffer,
-    size_t length) {
-
-    FlockMessageHeader header;
-    if (!flock_protocol_parse_header(buffer, length, &header)) {
-        return false;
-    }
-    // Never read past this frame: bound inner lengths by payload_length too
-    length = flock_protocol_frame_length(&header, length);
-    return header.type == FlockMsgTypeWifiScanRequest;
-}
-
-bool flock_protocol_parse_subghz_scan_request(
-    const uint8_t* buffer,
-    size_t length,
-    uint32_t* frequency_start,
-    uint32_t* frequency_end) {
-
-    FlockMessageHeader header;
-    if (!flock_protocol_parse_header(buffer, length, &header)) {
-        return false;
-    }
-    // Never read past this frame: bound inner lengths by payload_length too
-    length = flock_protocol_frame_length(&header, length);
-
-    if (header.type != FlockMsgTypeSubGhzScanRequest) {
-        return false;
-    }
-
-    if (header.payload_length >= 8 && length >= HEADER_SIZE + 8) {
-        const uint8_t* p = buffer + HEADER_SIZE;
-
-        if (frequency_start) {
-            *frequency_start = (uint32_t)p[0] |
-                              ((uint32_t)p[1] << 8) |
-                              ((uint32_t)p[2] << 16) |
-                              ((uint32_t)p[3] << 24);
-        }
-
-        if (frequency_end) {
-            *frequency_end = (uint32_t)p[4] |
-                            ((uint32_t)p[5] << 8) |
-                            ((uint32_t)p[6] << 16) |
-                            ((uint32_t)p[7] << 24);
-        }
-    } else {
-        if (frequency_start) *frequency_start = 300000000;
-        if (frequency_end) *frequency_end = 928000000;
-    }
-
-    return true;
-}
 
 // ============================================================================
 // Wireless Probe Parsing - WiFi, BLE

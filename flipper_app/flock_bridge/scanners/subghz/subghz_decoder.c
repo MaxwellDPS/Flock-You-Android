@@ -13,41 +13,8 @@
 #include "protocols/flock_subghz_decoders.h"
 
 // ============================================================================
-// Protocol Name Table
-// ============================================================================
-
-static const char* PROTOCOL_NAMES[] = {
-    [SubGhzProtoUnknown] = "Unknown",
-    [SubGhzProtoKeeloq] = "KeeLoq",
-    [SubGhzProtoPrinceton] = "Princeton",
-    [SubGhzProtoNiceFlo] = "Nice Flo",
-    [SubGhzProtoNiceFlorS] = "Nice FlorS",
-    [SubGhzProtoCame] = "CAME",
-    [SubGhzProtoCameTwee] = "CAME Twee",
-    [SubGhzProtoFaacSlh] = "FAAC SLH",
-    [SubGhzProtoGateTx] = "GateTX",
-    [SubGhzProtoHormann] = "Hormann",
-    [SubGhzProtoLinear] = "Linear",
-    [SubGhzProtoMegacode] = "Megacode",
-    [SubGhzProtoSecuritPlus] = "Security+",
-    [SubGhzProtoHoltek] = "Holtek",
-    [SubGhzProtoChamberlain] = "Chamberlain",
-    [SubGhzProtoTPMS] = "TPMS",
-    [SubGhzProtoOregon] = "Unknown", // Reserved id: no decoder
-    [SubGhzProtoAcurite] = "Acurite",
-    [SubGhzProtoLaCrosse] = "LaCrosse",
-};
-
-// ============================================================================
 // Protocol Identification
 // ============================================================================
-
-const char* subghz_decoder_get_protocol_name(SubGhzProtocolId proto_id) {
-    if (proto_id < sizeof(PROTOCOL_NAMES) / sizeof(PROTOCOL_NAMES[0])) {
-        return PROTOCOL_NAMES[proto_id];
-    }
-    return "Unknown";
-}
 
 // Decoder name -> SubGhzProtocolId. The names are those of the decoders the
 // receiver really has: the SDK registry (API 88.2; read from the SDK's
@@ -98,10 +65,6 @@ SubGhzProtocolId subghz_decoder_identify_protocol(const char* name) {
 // Signal Analysis Helpers
 // ============================================================================
 
-uint32_t subghz_decoder_compute_signal_hash(uint32_t frequency, uint8_t modulation, uint16_t duration) {
-    // Simple hash combining signal characteristics
-    return (frequency / 1000) ^ ((uint32_t)modulation << 16) ^ ((uint32_t)duration << 8);
-}
 
 // ============================================================================
 // Replay Attack Detection

@@ -185,10 +185,6 @@ int8_t subghz_scanner_get_rssi(SubGhzScanner* scanner);
  */
 uint32_t subghz_scanner_get_detection_count(SubGhzScanner* scanner);
 
-/**
- * Get protocol name from ID.
- */
-const char* subghz_scanner_get_protocol_name(SubGhzProtocolId proto_id);
 
 /**
  * Reset decoder state to clear accumulated buffers.
@@ -196,12 +192,6 @@ const char* subghz_scanner_get_protocol_name(SubGhzProtocolId proto_id);
  */
 void subghz_scanner_reset_decoder(SubGhzScanner* scanner);
 
-/**
- * Recreate the receiver to completely free all internal memory.
- * This is more aggressive than reset - frees and reallocates the receiver.
- * Use for periodic memory cleanup during long-running sessions.
- */
-void subghz_scanner_recreate_receiver(SubGhzScanner* scanner);
 
 // ============================================================================
 // Preset Management

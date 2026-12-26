@@ -140,32 +140,6 @@ struct IrScanner {
 };
 
 // ============================================================================
-// Protocol Names
-// ============================================================================
-
-static const char* PROTOCOL_NAMES[] = {
-    [IrProtoUnknown] = "Unknown",
-    [IrProtoNEC] = "NEC",
-    [IrProtoNECext] = "NECext",
-    [IrProtoSamsung32] = "Samsung32",
-    [IrProtoRC5] = "RC5",
-    [IrProtoRC5X] = "RC5X",
-    [IrProtoRC6] = "RC6",
-    [IrProtoSIRC] = "SIRC",
-    [IrProtoSIRC15] = "SIRC15",
-    [IrProtoSIRC20] = "SIRC20",
-    [IrProtoKaseikyo] = "Kaseikyo",
-    [IrProtoRCA] = "RCA",
-};
-
-const char* ir_scanner_get_protocol_name(IrProtocolId proto_id) {
-    if (proto_id < sizeof(PROTOCOL_NAMES) / sizeof(PROTOCOL_NAMES[0])) {
-        return PROTOCOL_NAMES[proto_id];
-    }
-    return "Unknown";
-}
-
-// ============================================================================
 // Helper Functions
 // ============================================================================
 
@@ -683,15 +657,4 @@ void ir_scanner_set_opticom(IrScanner* scanner, bool enable) {
     scanner->opticom_enabled = enable;
 }
 
-bool ir_scanner_get_opticom(IrScanner* scanner) {
-    if (!scanner) return false;
-    return scanner->opticom_enabled;
-}
 
-void ir_scanner_get_stats(IrScanner* scanner, IrScannerStats* stats) {
-    if (!scanner || !stats) return;
-
-    furi_mutex_acquire(scanner->mutex, FuriWaitForever);
-    memcpy(stats, &scanner->stats, sizeof(IrScannerStats));
-    furi_mutex_release(scanner->mutex);
-}

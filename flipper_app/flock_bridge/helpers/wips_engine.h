@@ -59,10 +59,6 @@ FlockWipsEngine* flock_wips_engine_alloc(void);
  */
 void flock_wips_engine_free(FlockWipsEngine* engine);
 
-/**
- * Configure the WIPS engine.
- */
-void flock_wips_engine_configure(FlockWipsEngine* engine, const WipsConfig* config);
 
 /**
  * Set the alert callback.
@@ -72,13 +68,6 @@ void flock_wips_engine_set_callback(
     WipsAlertCallback callback,
     void* context);
 
-/**
- * Analyze a WiFi scan result for threats.
- * Returns the number of alerts generated.
- */
-uint8_t flock_wips_engine_analyze(
-    FlockWipsEngine* engine,
-    const FlockWifiScanResult* scan_result);
 
 /**
  * Analyze one WiFi network as it is reported (scanners deliver networks one
@@ -125,10 +114,6 @@ void flock_wips_engine_record_probe_response(
     const uint8_t* bssid,
     const char* ssid);
 
-/**
- * Clear all learned network state.
- */
-void flock_wips_engine_reset(FlockWipsEngine* engine);
 
 /**
  * Get statistics about WIPS detections.
@@ -141,4 +126,3 @@ typedef struct {
     uint32_t total_alerts;
 } WipsStats;
 
-void flock_wips_engine_get_stats(FlockWipsEngine* engine, WipsStats* stats);

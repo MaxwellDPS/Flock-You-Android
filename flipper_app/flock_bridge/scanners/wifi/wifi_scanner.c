@@ -313,55 +313,9 @@ bool wifi_scanner_is_running(WifiScanner* scanner) {
 // Public API - Channel Control
 // ============================================================================
 
-void wifi_scanner_set_channel(WifiScanner* scanner, uint8_t channel) {
-    if (!scanner) return;
-
-    furi_mutex_acquire(scanner->mutex, FuriWaitForever);
-    scanner->config.channel = channel;
-    furi_mutex_release(scanner->mutex);
-}
-
-uint8_t wifi_scanner_get_channel(WifiScanner* scanner) {
-    if (!scanner) return 0;
-    return scanner->current_channel;
-}
 
 // ============================================================================
 // Public API - Statistics and Network Access
 // ============================================================================
 
-void wifi_scanner_get_stats(WifiScanner* scanner, WifiScannerStats* stats) {
-    if (!scanner || !stats) return;
 
-    furi_mutex_acquire(scanner->mutex, FuriWaitForever);
-    memcpy(stats, &scanner->stats, sizeof(WifiScannerStats));
-    furi_mutex_release(scanner->mutex);
-}
-
-uint8_t wifi_scanner_get_network_count(WifiScanner* scanner) {
-    if (!scanner) return 0;
-    return scanner->network_count;
-}
-
-bool wifi_scanner_get_network(
-    WifiScanner* scanner,
-    uint8_t index,
-    WifiNetworkExtended* network) {
-
-    if (!scanner || !network || index >= scanner->network_count) return false;
-
-    furi_mutex_acquire(scanner->mutex, FuriWaitForever);
-    memcpy(network, &scanner->networks[index], sizeof(WifiNetworkExtended));
-    furi_mutex_release(scanner->mutex);
-
-    return true;
-}
-
-void wifi_scanner_clear_networks(WifiScanner* scanner) {
-    if (!scanner) return;
-
-    furi_mutex_acquire(scanner->mutex, FuriWaitForever);
-    scanner->network_count = 0;
-    memset(scanner->networks, 0, sizeof(scanner->networks));
-    furi_mutex_release(scanner->mutex);
-}

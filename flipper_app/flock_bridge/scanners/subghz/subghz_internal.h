@@ -179,20 +179,12 @@ struct SubGhzScanner {
 // Decoder Functions (subghz_decoder.c)
 // ============================================================================
 
-/**
- * Get protocol name from ID.
- */
-const char* subghz_decoder_get_protocol_name(SubGhzProtocolId proto_id);
 
 /**
  * Identify protocol ID from protocol name string.
  */
 SubGhzProtocolId subghz_decoder_identify_protocol(const char* name);
 
-/**
- * Compute a hash for signal characteristics (for replay detection).
- */
-uint32_t subghz_decoder_compute_signal_hash(uint32_t frequency, uint8_t modulation, uint16_t duration);
 
 /**
  * Compute a replay-detection hash over the decoded protocol data string

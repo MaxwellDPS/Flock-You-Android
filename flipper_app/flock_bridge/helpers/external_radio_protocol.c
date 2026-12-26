@@ -804,23 +804,4 @@ void external_radio_set_data_callback(
     furi_mutex_release(manager->mutex);
 }
 
-const char* external_radio_get_type_name(ExternalRadioType type) {
-    switch (type) {
-    case ExternalRadioESP32: return "ESP32";
-    case ExternalRadioESP8266: return "ESP8266";
-    case ExternalRadioCC1101: return "CC1101";
-    case ExternalRadioNRF24: return "nRF24L01+";
-    case ExternalRadioCC2500: return "CC2500";
-    case ExternalRadioSX1276: return "SX1276/LoRa";
-    case ExternalRadioMultiBoard: return "Multi-board";
-    default: return "Unknown";
-    }
-}
 
-uint8_t external_radio_calc_crc8(const uint8_t* data, size_t len) {
-    uint8_t crc = 0;
-    for (size_t i = 0; i < len; i++) {
-        crc ^= data[i];
-    }
-    return crc;
-}

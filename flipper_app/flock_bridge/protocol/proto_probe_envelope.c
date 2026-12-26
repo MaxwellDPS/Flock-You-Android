@@ -6,10 +6,6 @@ static uint16_t read_u16(const uint8_t* p) {
     return (uint16_t)p[0] | ((uint16_t)p[1] << 8);
 }
 
-static uint32_t read_u32(const uint8_t* p) {
-    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
-           ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
-}
 
 static void write_u16(uint8_t* p, uint16_t value) {
     p[0] = value & 0xff;
@@ -152,20 +148,6 @@ size_t flock_protocol_create_rf_output_event_data(
     return 8;
 }
 
-bool flock_protocol_parse_rf_output_event_data(
-    const uint8_t* data, size_t data_size, uint8_t* event, uint32_t* frequency_hz,
-    uint16_t* planned_duration_ms, uint8_t* stop_reason) {
-    if (!data || data_size != 8 || !event || !frequency_hz || !planned_duration_ms || !stop_reason) {
-        return false;
-    }
-    if ((data[0] != FlockProbeRfOutputStart && data[0] != FlockProbeRfOutputStop) ||
-        data[7] > FlockProbeRfStopHardwareError) return false;
-    *event = data[0];
-    *frequency_hz = read_u32(data + 1);
-    *planned_duration_ms = read_u16(data + 5);
-    *stop_reason = data[7];
-    return true;
-}
 
 size_t flock_protocol_create_tpms_listen_window_data(
     uint8_t phase, uint8_t window_status, uint32_t frequency_hz, uint16_t actual_duration_ms,
@@ -183,20 +165,3 @@ size_t flock_protocol_create_tpms_listen_window_data(
     return 11;
 }
 
-bool flock_protocol_parse_tpms_listen_window_data(
-    const uint8_t* data, size_t data_size, uint8_t* phase, uint8_t* window_status,
-    uint32_t* frequency_hz, uint16_t* actual_duration_ms, uint8_t* emitted_decoder_frames,
-    uint16_t* preset_mask) {
-    if (!data || data_size != 11 || !phase || !window_status || !frequency_hz ||
-        !actual_duration_ms || !emitted_decoder_frames || !preset_mask) return false;
-    if ((data[0] != FlockProbeTpmsPhasePre && data[0] != FlockProbeTpmsPhasePost) ||
-        data[1] < FlockProbeTpmsWindowComplete ||
-        data[1] > FlockProbeTpmsWindowCoverageUnknown) return false;
-    *phase = data[0];
-    *window_status = data[1];
-    *frequency_hz = read_u32(data + 2);
-    *actual_duration_ms = read_u16(data + 6);
-    *emitted_decoder_frames = data[8];
-    *preset_mask = read_u16(data + 9);
-    return true;
-}

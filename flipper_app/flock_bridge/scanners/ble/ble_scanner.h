@@ -129,26 +129,6 @@ void ble_scanner_configure(
  */
 bool ble_scanner_internal_supported(void);
 
-/**
- * Start an internal scan. Not available: always returns false and starts
- * nothing (see ble_scanner_internal_supported()).
- */
-bool ble_scanner_start(BleScanner* scanner);
-
-/**
- * Stop an internal scan (no-op, nothing can be running).
- */
-void ble_scanner_stop(BleScanner* scanner);
-
-/**
- * Check if an internal scan is running (always false).
- */
-bool ble_scanner_is_running(BleScanner* scanner);
-
-/**
- * Get scan statistics.
- */
-void ble_scanner_get_stats(BleScanner* scanner, BleScannerStats* stats);
 
 /**
  * Check if a device is a known tracker type.
