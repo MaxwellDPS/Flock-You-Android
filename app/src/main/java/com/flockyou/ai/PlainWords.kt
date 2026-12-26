@@ -220,7 +220,7 @@ internal object PlainWords {
         DeviceType.BLUETOOTH_BEACON -> "Bluetooth beacon nearby"
         DeviceType.RETAIL_TRACKER -> "Store tracking beacon nearby"
         DeviceType.CROWD_ANALYTICS -> "People counter nearby"
-        DeviceType.FACIAL_RECOGNITION,
+        DeviceType.FACIAL_RECOGNITION -> "Possible face recognition terminal nearby"
         DeviceType.CLEARVIEW_AI -> "Face recognition system nearby"
         DeviceType.SPEED_CAMERA -> "Speed camera nearby"
         DeviceType.RED_LIGHT_CAMERA -> "Red light camera nearby"
@@ -316,7 +316,7 @@ internal object PlainWords {
         DeviceType.BLUETOOTH_BEACON,
         DeviceType.RETAIL_TRACKER -> "Shops and venues use these so that apps can tell where you are inside. It does nothing unless an app on your phone listens for it."
         DeviceType.CROWD_ANALYTICS -> "This counts people by noticing their phones. It usually does not know who you are."
-        DeviceType.FACIAL_RECOGNITION,
+        DeviceType.FACIAL_RECOGNITION -> "This looks like a door terminal of a maker of face recognition. It may also only read cards or fingerprints."
         DeviceType.CLEARVIEW_AI -> "This system may match faces on camera to names."
         DeviceType.SPEED_CAMERA,
         DeviceType.RED_LIGHT_CAMERA -> "This camera photographs cars that break a traffic rule. It does not access your phone."

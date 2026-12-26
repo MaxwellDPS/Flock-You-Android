@@ -80,11 +80,11 @@ object DetectionPatterns {
     // ==================== SSID Patterns ====================
     // Primary detection method - Flock cameras advertise specific SSIDs
     // Pattern data extracted to SsidPatterns.kt for maintainability
-    val ssidPatterns: List<DetectionPattern> get() = SsidPatterns.entries
+    val ssidPatterns: List<DetectionPattern> = SsidPatterns.entries + OpticsSignatures.ssidEntries + RoadsideSignatures.ssidEntries
 
     // ==================== BLE Device Name Patterns ====================
     // Pattern data extracted to BleNamePatterns.kt for maintainability
-    val bleNamePatterns: List<DetectionPattern> get() = BleNamePatterns.entries
+    val bleNamePatterns: List<DetectionPattern> = BleNamePatterns.entries + OpticsSignatures.bleNameEntries + RoadsideSignatures.bleNameEntries
 
     // ==================== Raven Service UUIDs ====================
     // Based on GainSec research - raven_configurations.json

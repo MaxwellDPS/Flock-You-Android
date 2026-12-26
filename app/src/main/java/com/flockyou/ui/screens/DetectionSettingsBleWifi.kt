@@ -84,7 +84,7 @@ internal fun msToMinutes(ms: Long): Int = (ms / 60_000.0).roundToInt()
 /** Device list of the BLE sensor; every [BlePattern] value is listed (leftovers go to "Other"). */
 private val BLE_PATTERN_GROUPS: List<PatternGroup<BlePattern>> = patternGroups(
     BlePattern.values(),
-    "Cameras and plate readers" to listOf(BlePattern.FLOCK_SAFETY_ALPR, BlePattern.OTHER_ALPR, BlePattern.SMART_GLASSES),
+    "Cameras and plate readers" to listOf(BlePattern.FLOCK_SAFETY_ALPR, BlePattern.OTHER_ALPR, BlePattern.SMART_GLASSES, BlePattern.THERMAL_NIGHT_VISION, BlePattern.TRAFFIC_SENSOR),
     "Gunshot and audio sensors" to listOf(BlePattern.FLOCK_RAVEN, BlePattern.SHOTSPOTTER),
     "Trackers and attacks" to listOf(BlePattern.CONSUMER_TRACKERS, BlePattern.BLE_SPAM, BlePattern.HACKING_TOOLS),
     "Police and body cams" to listOf(
