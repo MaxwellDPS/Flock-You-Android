@@ -435,7 +435,21 @@ data class FlipperStatusResponse(
     val hasProbeStatusTail: Boolean = false,
     /** Phone wall-clock receipt/snapshot time; not firmware uptime. */
     val receivedAtMs: Long? = null
-)
+) {
+    companion object {
+        /** External radio protocol this app expects: external_radio.h EXT_RADIO_PROTOCOL_VERSION_EXPECTED. */
+        const val EXTERNAL_PROTOCOL_VERSION_EXPECTED = 1
+    }
+}
+
+/**
+ * The ESP32 board on the Flipper runs firmware older than expected. False while that is unknown:
+ * an older Flock Bridge does not report it, and version and capabilities are both 0 until the
+ * board has described itself (old board firmware reports version 0 with its capabilities).
+ */
+val FlipperStatusResponse.externalRadioFirmwareOutdated: Boolean
+    get() = hasProbeStatusTail && wifiBoardConnected && externalCapabilities != 0u &&
+        externalProtocolVersion < FlipperStatusResponse.EXTERNAL_PROTOCOL_VERSION_EXPECTED
 
 // ============================================================================
 // Connection State

@@ -754,8 +754,6 @@ class FlipperBluetoothClient(private val context: Context) {
         }
     }
 
-    suspend fun requestWifiScan(): Boolean = send(FlipperProtocol.createWifiScanRequest())
-    suspend fun requestSubGhzScan(freqStart: Long, freqEnd: Long): Boolean = send(FlipperProtocol.createSubGhzScanRequest(freqStart, freqEnd))
     suspend fun requestStatus(): FlipperStatusResponse? {
         _flipperStatus.value = null
         send(FlipperProtocol.createStatusRequest())

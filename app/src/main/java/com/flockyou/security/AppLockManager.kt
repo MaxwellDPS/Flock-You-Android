@@ -24,6 +24,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.security.MessageDigest
@@ -78,7 +80,6 @@ class AppLockManager @Inject constructor(
         private const val KEY_LOCKOUT_DURATION = "lockout_duration"
         private const val KEY_LOCKOUT_BOOT_COUNT = "lockout_boot_count"
         private const val KEY_SECURITY_LEVEL = "security_level"
-        private const val KEY_BIOMETRIC_KEY_ALIAS = "flockyou_biometric_key"
 
         // Default lockout parameters
         const val DEFAULT_MAX_FAILED_ATTEMPTS = 5
@@ -707,6 +708,16 @@ class AppLockManager @Inject constructor(
     }
 
     /**
+     * The app asks for a PIN, so failed unlocks are counted and a duress PIN can be entered.
+     * False with the lock off, without a PIN, or with biometrics only.
+     */
+    fun pinLockActive(): Flow<Boolean> = securitySettingsRepository.settings.map { settings ->
+        settings.appLockEnabled &&
+            (settings.lockMethod == LockMethod.PIN || settings.lockMethod == LockMethod.PIN_OR_BIOMETRIC) &&
+            isPinSet()
+    }.flowOn(Dispatchers.IO)
+
+    /**
      * Number of device boots, used to tell whether an elapsedRealtime value was
      * recorded during the current boot. Returns -1 if unavailable.
      */
@@ -857,29 +868,6 @@ class AppLockManager @Inject constructor(
     fun getRemainingAttempts(): Int {
         val failed = getFailedAttempts()
         return (_lockoutConfig.maxFailedAttempts - failed).coerceAtLeast(0)
-    }
-
-    /**
-     * Create a biometric-bound key for enhanced security.
-     *
-     * @return true if the key was created successfully
-     */
-    fun setupBiometricKey(): Boolean {
-        return try {
-            secureKeyManager.createBiometricBoundKey(KEY_BIOMETRIC_KEY_ALIAS)
-            Log.i(TAG, "Biometric-bound key created")
-            true
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to create biometric-bound key", e)
-            false
-        }
-    }
-
-    /**
-     * Check if biometric authentication is available and set up.
-     */
-    fun isBiometricKeySetup(): Boolean {
-        return secureKeyManager.keyExists(KEY_BIOMETRIC_KEY_ALIAS)
     }
 
     /**

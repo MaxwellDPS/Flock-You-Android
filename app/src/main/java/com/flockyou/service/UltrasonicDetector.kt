@@ -535,6 +535,9 @@ class UltrasonicDetector(
         // Release audio resources
         releaseAudioRecord()
 
+        // The last scan's reading is not the current state any more
+        _status.value = null
+
         addTimelineEvent(
             type = UltrasonicEventType.MONITORING_STOPPED,
             title = "Ultrasonic Detection Stopped",

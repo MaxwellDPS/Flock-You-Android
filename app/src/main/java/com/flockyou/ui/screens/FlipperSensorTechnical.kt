@@ -22,7 +22,6 @@ import com.flockyou.ui.components.sensor.SensorSectionHeaderRow
 import com.flockyou.ui.components.sensor.diagnosticsTime
 import com.flockyou.ui.components.sensor.sensorSection
 import com.flockyou.ui.components.sensor.sensorSectionHeader
-import com.flockyou.ui.components.viz.TechGroupView
 import com.flockyou.ui.theme.FlockTheme
 
 // Advanced-only raw state of the Flipper section, below the screen's Technical details: every field of the
@@ -89,7 +88,7 @@ internal fun LazyListScope.flipperTechnicalItems(state: FlipperSensorTabState) {
         }
     }
     sensorSection(key = "flipper-tech-scheduler", contentType = "flipper-tech-raw") {
-        RawFieldsSection(obj = state.flipper.scanSchedulerStatus, title = "Scan scheduler", initiallyExpanded = false)
+        RawFieldsSection(obj = state.flipper.scanSchedulerStatus, title = "Scan results", initiallyExpanded = false)
     }
     sensorSection(key = "flipper-tech-reconnect", contentType = "flipper-tech-raw") {
         val reconnect = state.flipper.autoReconnectState
@@ -114,12 +113,6 @@ internal fun LazyListScope.flipperTechnicalItems(state: FlipperSensorTabState) {
     }
     sensorSection(key = "flipper-tech-ui-settings", contentType = "flipper-tech-raw") {
         RawFieldsSection(obj = state.uiSettings, title = "Flipper UI settings", initiallyExpanded = false)
-    }
-    sensorSection(key = "flipper-tech-install", contentType = "flipper-tech-raw") {
-        val isInstalling = state.isInstalling
-        val progress = state.installProgress
-        val group = remember(isInstalling, progress) { flipperInstallTechGroup(isInstalling, progress) }
-        TechGroupView(group)
     }
 }
 

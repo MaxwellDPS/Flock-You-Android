@@ -15,7 +15,6 @@ import com.flockyou.worker.NukeWorker
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -82,8 +81,7 @@ class UsbWatchdogReceiver : BroadcastReceiver() {
 
         when (intent.action) {
             ACTION_CHECK_USB,
-            UsbManager.ACTION_USB_ACCESSORY_ATTACHED,
-            Intent.ACTION_POWER_CONNECTED -> {
+            UsbManager.ACTION_USB_ACCESSORY_ATTACHED -> {
                 // Use goAsync() to allow async work in BroadcastReceiver
                 // This keeps the receiver alive until we call pendingResult.finish()
                 val pendingResult = goAsync()

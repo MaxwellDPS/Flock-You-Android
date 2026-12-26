@@ -247,7 +247,8 @@ fun DetectionsScreen(
                 modifier = Modifier.padding(bottom = FlockTheme.spacing.xs),
                 quietedTrackerCount = listState.quietedTrackerCount,
                 showQuietedTrackers = listState.showQuietedTrackers,
-                onToggleShowQuietedTrackers = { viewModel.toggleShowQuietedTrackers() }
+                onToggleShowQuietedTrackers = { viewModel.toggleShowQuietedTrackers() },
+                onFpThresholdChange = { viewModel.setFpFilterThreshold(it) }
             )
             memoryCapNote(held = viewModel.memoryHeldDetections(), dropped = memoryDropped)?.let { note ->
                 Text(

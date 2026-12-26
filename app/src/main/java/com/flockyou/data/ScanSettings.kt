@@ -23,8 +23,6 @@ enum class BatteryAdaptiveMode(
     val intervalMultiplier: Float,
     /** Multiplier for scan durations (lower = shorter scans) */
     val durationMultiplier: Float,
-    /** Whether to disable non-essential subsystems (ultrasonic, RF) */
-    val disableNonEssential: Boolean,
     /** Battery threshold below which this mode activates (for AUTO mode) */
     val batteryThreshold: Int
 ) {
@@ -32,40 +30,36 @@ enum class BatteryAdaptiveMode(
     PERFORMANCE(
         id = "performance",
         displayName = "Performance",
-        description = "Maximum scan frequency for best detection. High battery usage.",
+        description = "Scans most often and longest, for the best detection. Uses the most battery.",
         intervalMultiplier = 0.5f,  // More aggressive scanning
         durationMultiplier = 1.3f,
-        disableNonEssential = false,
         batteryThreshold = 0
     ),
     /** Balanced scanning - default behavior */
     BALANCED(
         id = "balanced",
         displayName = "Balanced",
-        description = "Good detection with moderate battery usage. Recommended for most users.",
+        description = "Your Wi-Fi interval and Bluetooth duration as set.",
         intervalMultiplier = 1.0f,
         durationMultiplier = 1.0f,
-        disableNonEssential = false,
         batteryThreshold = 50
     ),
     /** Reduced scanning to preserve battery */
     BATTERY_SAVER(
         id = "battery_saver",
         displayName = "Battery Saver",
-        description = "Reduced scan frequency to extend battery life. Disables ultrasonic and RF.",
+        description = "Longer pauses between Wi-Fi scans and shorter Bluetooth scans. Other sensors are unchanged.",
         intervalMultiplier = 1.5f,
         durationMultiplier = 0.7f,
-        disableNonEssential = true,
         batteryThreshold = 30
     ),
     /** Minimal scanning for critical battery */
     MINIMAL(
         id = "minimal",
         displayName = "Minimal",
-        description = "Essential BLE/WiFi only with extended intervals. For critical battery.",
+        description = "Longest pauses and shortest Bluetooth scans; short sightings can be missed. Other sensors are unchanged.",
         intervalMultiplier = 2.5f,
         durationMultiplier = 0.5f,
-        disableNonEssential = true,
         batteryThreshold = 15
     );
 
@@ -108,7 +102,7 @@ data class ScanSettings(
     val cellularScanIntervalSeconds: Int = 3,    // Reduced from 5s for more frequent scanning
     // Battery-adaptive mode settings
     val batteryAdaptiveMode: String = "balanced",
-    // When true, scanning slows down (and ultrasonic / RF switch off) as the battery drains.
+    // When true, WiFi and BLE scanning slows down as the battery drains; other sensors are unchanged.
     // Off by default on the OEM build, whose scanner is meant to run unthrottled.
     val autoBatteryAdaptive: Boolean = DEFAULT_AUTO_BATTERY_ADAPTIVE
 ) {
@@ -142,13 +136,6 @@ data class ScanSettings(
     fun getEffectiveBleDuration(batteryPercent: Int): Int {
         val mode = getEffectiveMode(batteryPercent)
         return (bleScanDurationSeconds * mode.durationMultiplier).toInt().coerceIn(5, 30)
-    }
-
-    /**
-     * Check if non-essential subsystems should be disabled for current battery mode.
-     */
-    fun shouldDisableNonEssential(batteryPercent: Int): Boolean {
-        return getEffectiveMode(batteryPercent).disableNonEssential
     }
 }
 

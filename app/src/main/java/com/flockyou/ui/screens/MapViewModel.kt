@@ -14,6 +14,7 @@ import com.flockyou.data.DetectionSettingsRepository
 import com.flockyou.data.QuietTrackerPolicy
 import com.flockyou.data.quietedTrackerTypes
 import com.flockyou.service.ScanningServiceConnection
+import com.flockyou.service.SubsystemStatus
 import com.flockyou.ui.components.lastSeenAt
 import dagger.hilt.android.lifecycle.HiltViewModel
 import com.flockyou.detection.remoteid.RemoteIdSnapshot
@@ -40,13 +41,31 @@ data class MapUiState(
     val filterActiveOnly: Boolean = false
 )
 
-/** GPS status chip on the map. */
+/** Location status chip on the map. */
 enum class MapGpsStatus {
-    ACTIVE, SEARCHING, DISABLED
+    /** The scanning service has a position fix. */
+    ACTIVE,
+    /** Scanning, no fix yet. */
+    SEARCHING,
+    /** No location permission, location switched off, or no provider. */
+    DISABLED,
+    /** Not scanning, so nothing asks for a position. */
+    NOT_SCANNING
 }
 
 /**
- * Everything the map chrome (status chip, count, empty states) needs, computed
+ * Chip state from the location status the scanning service reports, not from the rows on the map: stored
+ * detections have positions while location is off, and a new install has none with a good fix.
+ */
+internal fun mapGpsStatus(location: SubsystemStatus, scanning: Boolean): MapGpsStatus = when (location) {
+    is SubsystemStatus.PermissionDenied, is SubsystemStatus.Error, SubsystemStatus.Disabled -> MapGpsStatus.DISABLED
+    SubsystemStatus.Active -> if (scanning) MapGpsStatus.ACTIVE else MapGpsStatus.NOT_SCANNING
+    SubsystemStatus.Idle, is SubsystemStatus.Paused ->
+        if (scanning) MapGpsStatus.SEARCHING else MapGpsStatus.NOT_SCANNING
+}
+
+/**
+ * Everything the map chrome (count, empty states) needs, computed
  * off the main thread so the screen does no list work in composition.
  */
 @Immutable
@@ -57,7 +76,6 @@ data class MapLocationSummary(
     val locationCount: Int = 0,
     /** Detections before filtering; non-zero with [filteredCount] 0 means filters hide all. */
     val unfilteredCount: Int = 0,
-    val gpsStatus: MapGpsStatus = MapGpsStatus.SEARCHING,
     /** Position of the most recent filtered detection. */
     val latestLatitude: Double? = null,
     val latestLongitude: Double? = null,
@@ -268,7 +286,19 @@ class MapViewModel @Inject constructor(
             initialValue = MAP_VIEW_NAME
         )
 
-    /** Status chip, count and empty states inputs. */
+    /** Location status chip ([mapGpsStatus]). */
+    val gpsStatus: StateFlow<MapGpsStatus> = combine(
+        serviceConnection.locationStatus,
+        serviceConnection.isScanning
+    ) { location, scanning -> mapGpsStatus(SubsystemStatus.fromIpcString(location), scanning) }
+        .distinctUntilChanged()
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = MapGpsStatus.NOT_SCANNING
+        )
+
+    /** Count and empty states inputs. */
     val locationSummary: StateFlow<MapLocationSummary> = combine(
         detectionsWithLocation,
         _uiState.map { it.allDetectionsWithLocation.size }.distinctUntilChanged()
@@ -569,16 +599,10 @@ class MapViewModel @Inject constructor(
                 if (top == null || mapSheetOrder.compare(d, top) < 0) top = d
             }
         }
-        val status = when {
-            locationCount > 0 -> MapGpsStatus.ACTIVE
-            filtered.isEmpty() -> MapGpsStatus.SEARCHING
-            else -> MapGpsStatus.DISABLED
-        }
         return MapLocationSummary(
             filteredCount = filtered.size,
             locationCount = locationCount,
             unfilteredCount = unfilteredCount,
-            gpsStatus = status,
             latestLatitude = latest?.latitude,
             latestLongitude = latest?.longitude,
             highestThreat = top?.threatLevel,

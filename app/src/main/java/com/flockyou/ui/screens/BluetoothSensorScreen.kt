@@ -53,7 +53,7 @@ import kotlinx.coroutines.flow.update
  * last 24 hours, then seen tracker devices with locate), "Bugs and tools" (every other BLE detection: BLE spam,
  * Flipper, body cameras...), the stats grid, a link to Nearby, "What this sensor watches" and "Technical details"
  * (collapsed by default in both modes). Advanced mode adds the 24 h strip, the nearby device
- * preview and the BLE sensor diagnostics. When the 24 h list is cut to [BLE_DETECTIONS_24H_CAP], a link after
+ * preview and the BLE sensor diagnostics. When the 24 h list is cut (trackers never are), a link after
  * "Bugs and tools" opens the Detections tab filtered to Bluetooth LE, so every detection stays one tap away. Cards live in BluetoothSensorSections.kt and BluetoothSensorTechnical.kt.
  */
 
@@ -125,6 +125,7 @@ fun BluetoothSensorScreen(
         onOpenDetections?.let { open ->
             {
                 viewModel._uiState.update { it.copy(filterProtocols = setOf(DetectionProtocol.BLUETOOTH_LE)) }
+                viewModel.selectDetectionsTab(DetectionsTab.ALL)
                 open()
             }
         }
@@ -243,7 +244,7 @@ private fun LazyListScope.bleBugsAndTools(
         key = "bugs-header",
         title = if (advanced) {
             "Bugs and tools (${model.otherDetections.size} of " +
-                "${bleDetectionCountLabel(model.state.bleDetections24h.size)} detections, 24 h)"
+                "${bleDetectionCount24h(model.state)} detections, 24 h)"
         } else {
             "Bugs and tools"
         }
@@ -337,19 +338,18 @@ private fun countBleDetections24h(state: MainUiState, now: Long): Int {
 }
 
 /**
- * "All Bluetooth detections": shown when the 24 h list was cut to [BLE_DETECTIONS_24H_CAP] (or the uncapped count is
- * above the rows shown). Opens Detections filtered to Bluetooth LE.
+ * "All Bluetooth detections": shown when the 24 h list was cut ([capBleDetectionsKeepingTrackers]). Opens Detections filtered to Bluetooth LE.
  */
 private fun LazyListScope.bleAllDetectionsLink(shown: Int, total: Int, onOpenAll: (() -> Unit)?) {
     if (onOpenAll == null) return
-    if (shown < BLE_DETECTIONS_24H_CAP && total <= shown) return
-    val more = (total - shown).coerceAtLeast(0)
+    if (shown < BLE_DETECTIONS_24H_CAP || total <= shown) return
+    val more = total - shown
     sensorSection(key = "ble-all-detections", contentType = "ble-link") {
         SensorLinkRow(
             icon = Icons.AutoMirrored.Filled.List,
             title = "All Bluetooth detections",
-            subtitle = if (more > 0) "$more more in Detections" else "See every Bluetooth detection in Detections",
-            trailing = maxOf(total, shown).toString(),
+            subtitle = "$more more in Detections",
+            trailing = total.toString(),
             onClick = onOpenAll,
             modifier = Modifier.clickActionLabel(label = "Open Detections", onClick = onOpenAll)
         )

@@ -29,7 +29,6 @@ import com.flockyou.detection.tpms.TpmsSensorView
 import com.flockyou.detection.tpms.TpmsUiState
 import com.flockyou.scanner.flipper.FlipperConnectionState
 import com.flockyou.scanner.flipper.FlipperOnboardingSettings
-import com.flockyou.scanner.flipper.FlipperScanType
 import com.flockyou.scanner.flipper.FlipperSettings
 import com.flockyou.ui.components.ConfirmDialog
 import com.flockyou.ui.components.StatusTone
@@ -44,7 +43,7 @@ import kotlinx.coroutines.delay
 //
 // Pieces: connection card (RfFlipperConnection.kt), sub-GHz activity (RfSubGhzActivity.kt), connecting / error
 // cards and device picker (MainScreenFlipperConnection.kt), device status (MainScreenFlipperStatus.kt),
-// scan scheduler (MainScreenFlipperScanControls.kt), FAP install and empty states
+// scan results card (MainScreenFlipperScanControls.kt), FAP install help and empty states
 // (MainScreenFlipperTab.kt), tyre sensors (TpmsSensorsCard.kt), raw fields (FlipperSensorTechnical.kt).
 
 /** Rows of the tyre sensor list shown before "Show all" in simple mode. */
@@ -62,8 +61,6 @@ internal class FlipperSensorTabState(
     flipperUiSettings: State<FlipperUiSettings>,
     flipperOnboardingSettings: State<FlipperOnboardingSettings>,
     flipperSettings: State<FlipperSettings>,
-    flipperIsInstalling: State<Boolean>,
-    flipperInstallProgress: State<String?>,
     showFlipperSetupWizard: State<Boolean>,
     tpmsState: State<TpmsUiState>,
     subGhzActivityState: State<SubGhzActivity>
@@ -72,8 +69,6 @@ internal class FlipperSensorTabState(
     val uiSettings: FlipperUiSettings by flipperUiSettings
     val onboardingSettings: FlipperOnboardingSettings by flipperOnboardingSettings
     val settings: FlipperSettings by flipperSettings
-    val isInstalling: Boolean by flipperIsInstalling
-    val installProgress: String? by flipperInstallProgress
     val showSetupWizard: Boolean by showFlipperSetupWizard
     val tpms: TpmsUiState by tpmsState
     /** Per-band sub-GHz readings folded from the live scanner status (RfSubGhzActivity.kt). */
@@ -82,11 +77,6 @@ internal class FlipperSensorTabState(
     /** The connection state alone, so the item list is rebuilt only when it changes. */
     val connectionState: FlipperConnectionState by derivedStateOf { flipperState.value.connectionState }
     val hasEverConnected: Boolean by derivedStateOf { flipperOnboardingSettings.value.hasEverConnected }
-    val showFapCard: Boolean by derivedStateOf {
-        flipperState.value.connectionState == FlipperConnectionState.READY ||
-            flipperIsInstalling.value || flipperInstallProgress.value != null
-    }
-
     /** The sensor list as the monitor ordered it, and its collapsed slice (taken here, not in composition). */
     val tpmsSensors: List<TpmsSensorView> by derivedStateOf { tpmsState.value.sensors }
     val tpmsCollapsed: List<TpmsSensorView> by derivedStateOf { tpmsState.value.sensors.take(TPMS_COLLAPSED_ROWS) }
@@ -102,8 +92,6 @@ internal class FlipperSensorTabState(
     fun disconnect() = viewModel.disconnectFlipper()
     fun cancelAutoReconnect() = viewModel.cancelFlipperAutoReconnect()
     fun togglePause() = viewModel.toggleFlipperPause()
-    fun manualScan(type: FlipperScanType) { viewModel.triggerFlipperManualScan(type) }
-    fun installFap() = viewModel.installFapToFlipper()
     fun openSetupWizard() = viewModel.openFlipperSetupWizard()
     fun setStatsExpanded(expanded: Boolean) = viewModel.setFlipperStatsCardExpanded(expanded)
 }
@@ -122,8 +110,6 @@ internal fun rememberFlipperSensorTabState(
     val uiSettings = viewModel.flipperUiSettings.collectAsStateWithLifecycle()
     val onboarding = viewModel.flipperOnboardingSettings.collectAsStateWithLifecycle()
     val settings = viewModel.flipperSettings.collectAsStateWithLifecycle()
-    val installing = viewModel.flipperIsInstalling.collectAsStateWithLifecycle()
-    val progress = viewModel.flipperInstallProgress.collectAsStateWithLifecycle()
     val wizard = viewModel.showFlipperSetupWizard.collectAsStateWithLifecycle()
     val tpms = viewModel.flipperScannerManager.tpmsMonitor.state.collectAsStateWithLifecycle()
     val subGhzFlow = remember(viewModel) { subGhzActivityFlow(viewModel.flipperSubGhzScanStatus) }
@@ -138,8 +124,6 @@ internal fun rememberFlipperSensorTabState(
             flipperUiSettings = uiSettings,
             flipperOnboardingSettings = onboarding,
             flipperSettings = settings,
-            flipperIsInstalling = installing,
-            flipperInstallProgress = progress,
             showFlipperSetupWizard = wizard,
             tpmsState = tpms,
             subGhzActivityState = subGhz
@@ -179,7 +163,7 @@ internal fun LazyListScope.flipperSensorItemsImpl(
 
 /**
  * "Flipper Zero" section: header, the connection card, the state-specific card (connecting / error / disconnected
- * empty state) and the FAP install card.
+ * empty state) and the install help card.
  */
 internal fun LazyListScope.flipperConnectionItems(state: FlipperSensorTabState, onManage: (() -> Unit)?) {
     val connection = state.connectionState
@@ -216,16 +200,7 @@ internal fun LazyListScope.flipperConnectionItems(state: FlipperSensorTabState, 
         }
     }
 
-    if (state.showFapCard) {
-        sensorSection(key = "flipper-fap", contentType = "flipper-fap") {
-            FlipperFapInstallCard(
-                isInstalling = state.isInstalling,
-                installProgress = state.installProgress,
-                canInstall = state.connectionState == FlipperConnectionState.READY,
-                onInstall = state::installFap
-            )
-        }
-    }
+    sensorSection(key = "flipper-fap", contentType = "flipper-fap") { FlipperFapInstallCard() }
 }
 
 /** "Sub-GHz activity": one bar per band from the Flipper's live scanner status. */
@@ -236,7 +211,8 @@ internal fun LazyListScope.flipperSubGhzItems(state: FlipperSensorTabState) {
         val emptyText = when {
             state.connectionState != FlipperConnectionState.READY ->
                 "Connect a Flipper Zero to see activity on the sub-GHz bands."
-            !state.flipper.scanSchedulerStatus.subGhzScanActive && !activity.hasData -> "Sub-GHz scanning is off."
+            !state.flipper.scanSchedulerStatus.subGhzScanActive && !activity.hasData ->
+                "Sub-GHz results are paused or switched off."
             !activity.hasData -> "Waiting for the first sub-GHz reading."
             else -> null
         }
@@ -244,7 +220,7 @@ internal fun LazyListScope.flipperSubGhzItems(state: FlipperSensorTabState) {
     }
 }
 
-/** "Flipper scans" (device status and scan scheduler, while connected) and the tyre sensors. */
+/** "Flipper scans" (device status and scan results, while connected) and the tyre sensors. */
 internal fun LazyListScope.flipperDeviceItems(state: FlipperSensorTabState, advanced: Boolean) {
     if (state.connectionState == FlipperConnectionState.READY) {
         sensorSectionHeader(key = "flipper-scans-header", title = "Flipper scans")
@@ -262,8 +238,7 @@ internal fun LazyListScope.flipperDeviceItems(state: FlipperSensorTabState, adva
         sensorSection(key = "flipper-scheduler", contentType = "flipper-scheduler") {
             FlipperSchedulerCard(
                 scheduler = state.flipper.scanSchedulerStatus,
-                onTogglePause = state::togglePause,
-                onTriggerManualScan = state::manualScan
+                onTogglePause = state::togglePause
             )
         }
     }
@@ -402,17 +377,17 @@ internal fun flipperStatusText(level: FlipperStatusLevel, flipper: FlipperUiStat
     FlipperStatusLevel.CONNECTING -> "Connecting..."
     FlipperStatusLevel.SCAN_ERROR -> "Scan Error"
     FlipperStatusLevel.LOW_BATTERY -> "Low Battery (${flipper.status?.batteryPercent ?: 0}%)"
-    FlipperStatusLevel.PAUSED -> "Scanning Paused"
+    FlipperStatusLevel.PAUSED -> "Results Paused"
     FlipperStatusLevel.ACTIVE -> "All Systems Active"
 }
 
-/** Number of periodic scan loops (Wi-Fi, Sub-GHz, BLE) that are active. */
+/** How many of the main scan kinds (Wi-Fi, Sub-GHz, BLE) have their results kept. */
 internal fun flipperActiveLoopCount(flipper: FlipperUiState): Int {
     val s = flipper.scanSchedulerStatus
     return listOf(s.wifiScanActive, s.subGhzScanActive, s.bleScanActive).count { it }
 }
 
-/** Current time in milliseconds, updated every [periodMs] while composed (for "12 s ago" and cooldown labels). */
+/** Current time in milliseconds, updated every [periodMs] while composed (for "12 s ago" labels). */
 @Composable
 internal fun rememberTickingNow(periodMs: Long = 1_000L): Long {
     val now by produceState(initialValue = System.currentTimeMillis(), periodMs) {

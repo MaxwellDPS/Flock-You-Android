@@ -124,6 +124,19 @@ class GnssSatelliteMonitorSessionTest {
     }
 
     @Test
+    fun `stop clears the live readings`() {
+        feedOutdoor()
+        setMonitoring(true)
+        assertTrue(monitor.gnssStatus.value != null && monitor.satellites.value.isNotEmpty())
+
+        monitor.stopMonitoring()
+
+        assertEquals(null, monitor.gnssStatus.value)
+        assertTrue(monitor.satellites.value.isEmpty())
+        assertEquals(null, monitor.measurements.value)
+    }
+
+    @Test
     fun `start clears session history too`() {
         feedOutdoor()
         // Registration fails in a unit test (no platform), but the reset runs first

@@ -2,6 +2,7 @@ package com.flockyou.ui.screens
 
 import com.flockyou.data.DangerZone
 import com.flockyou.data.NukeSettings
+import com.flockyou.security.AppLockManager
 import com.flockyou.ui.components.RawField
 import com.flockyou.ui.components.flattenRawFields
 import java.util.Locale
@@ -31,38 +32,75 @@ object NukeArmingPolicy {
     const val LABEL_REBOOT = "Rapid reboot"
     const val LABEL_GEOFENCE = "Danger zones"
     const val LABEL_DURESS = "Duress PIN"
+    private const val NEEDS_PIN_LOCK = "needs App lock with a PIN"
 
     /**
      * Labels of the triggers that are switched on and fully configured, i.e. that would fire once armed, in screen
      * order. A trigger that is switched on but cannot fire (danger zones with no enabled zone, duress PIN not set,
-     * USB with neither condition selected) is listed by [incompleteTriggers] instead.
+     * USB with neither condition selected, an unlock trigger without a PIN lock) is listed by [incompleteTriggers]
+     * instead.
+     *
+     * @param pinLock the app asks for a PIN ([com.flockyou.security.AppLockManager.pinLockActive]). Failed unlocks and
+     *   the duress PIN are only ever seen there.
      */
-    fun enabledTriggerLabels(s: NukeSettings): List<String> = buildList {
+    fun enabledTriggerLabels(s: NukeSettings, pinLock: Boolean): List<String> = buildList {
         if (s.usbTriggerEnabled && usbConfigured(s)) add(LABEL_USB)
-        if (s.failedAuthTriggerEnabled) add(LABEL_FAILED_AUTH)
+        if (s.failedAuthTriggerEnabled && pinLock && failedAuthReachable(s)) add(LABEL_FAILED_AUTH)
         if (s.deadManSwitchEnabled) add(LABEL_DEAD_MAN)
         if (s.networkIsolationTriggerEnabled) add(LABEL_NETWORK)
         if (s.simRemovalTriggerEnabled) add(LABEL_SIM)
         if (s.rapidRebootTriggerEnabled) add(LABEL_REBOOT)
         if (s.geofenceTriggerEnabled && enabledZoneCount(s) > 0) add(LABEL_GEOFENCE)
-        if (s.duressPinEnabled && duressPinSet(s)) add(LABEL_DURESS)
+        if (s.duressPinEnabled && duressPinSet(s) && pinLock) add(LABEL_DURESS)
     }
 
     /** Triggers that are switched on but cannot fire yet, each with what is missing. */
-    fun incompleteTriggers(s: NukeSettings): List<String> = buildList {
+    fun incompleteTriggers(s: NukeSettings, pinLock: Boolean): List<String> = buildList {
         if (s.usbTriggerEnabled && !usbConfigured(s)) {
             add("$LABEL_USB: choose data connection and / or ADB")
         }
+        if (s.failedAuthTriggerEnabled) {
+            if (!pinLock) {
+                add("$LABEL_FAILED_AUTH: $NEEDS_PIN_LOCK")
+            } else if (!failedAuthReachable(s)) {
+                add(
+                    "$LABEL_FAILED_AUTH: lockouts allow at most ${maxFailedUnlocksWithin(s.failedAuthResetHours)} " +
+                        "attempts before the counter resets. Lower the threshold or extend the reset time"
+                )
+            }
+        }
         if (s.geofenceTriggerEnabled && enabledZoneCount(s) == 0) add("$LABEL_GEOFENCE: no zone is switched on")
-        if (s.duressPinEnabled && !duressPinSet(s)) add("$LABEL_DURESS: no PIN set")
+        if (s.duressPinEnabled) {
+            if (!duressPinSet(s)) add("$LABEL_DURESS: no PIN set") else if (!pinLock) add("$LABEL_DURESS: $NEEDS_PIN_LOCK")
+        }
     }
 
     /** True when at least one trigger would fire once armed. */
-    fun canArm(s: NukeSettings): Boolean = enabledTriggerLabels(s).isNotEmpty()
+    fun canArm(s: NukeSettings, pinLock: Boolean): Boolean = enabledTriggerLabels(s, pinLock).isNotEmpty()
+
+    private fun failedAuthReachable(s: NukeSettings): Boolean =
+        s.failedAuthThreshold <= maxFailedUnlocksWithin(s.failedAuthResetHours)
+
+    /**
+     * Most failed unlocks that can be counted before the counter resets: from the fifth on, each one is followed by a
+     * lockout that doubles up to an hour (AppLockManager), and attempts during a lockout do not count.
+     */
+    fun maxFailedUnlocksWithin(resetHours: Int): Int {
+        val windowMs = resetHours * 3_600_000L
+        var attempts = AppLockManager.DEFAULT_MAX_FAILED_ATTEMPTS
+        var lockoutMs = AppLockManager.DEFAULT_LOCKOUT_DURATION_MS
+        var nextAttemptAt = lockoutMs
+        while (nextAttemptAt <= windowMs) {
+            attempts++
+            lockoutMs = minOf(lockoutMs * 2, AppLockManager.DEFAULT_MAX_LOCKOUT_DURATION_MS)
+            nextAttemptAt += lockoutMs
+        }
+        return attempts
+    }
 
     /** Why arming is not possible, or null when it is. */
-    fun armBlockedReason(s: NukeSettings): String? =
-        if (canArm(s)) null else "Switch on and configure at least one trigger below before arming."
+    fun armBlockedReason(s: NukeSettings, pinLock: Boolean): String? =
+        if (canArm(s, pinLock)) null else "Switch on and configure at least one trigger below before arming."
 
     /** Plain-language summary of what a wipe deletes, for the arm confirmation. */
     fun wipeScope(s: NukeSettings): String {
@@ -81,8 +119,8 @@ object NukeArmingPolicy {
     }
 
     /** Message of the "Arm emergency wipe?" confirmation: the triggers that become live and the wipe scope. */
-    fun armConfirmationMessage(s: NukeSettings): String {
-        val triggers = enabledTriggerLabels(s).joinToString(separator = "\n") { "- $it" }
+    fun armConfirmationMessage(s: NukeSettings, pinLock: Boolean): String {
+        val triggers = enabledTriggerLabels(s, pinLock).joinToString(separator = "\n") { "- $it" }
         return "These triggers become active immediately:\n$triggers\n\n${wipeScope(s)}\n\n" +
             "A triggered wipe permanently deletes app data and cannot be undone."
     }

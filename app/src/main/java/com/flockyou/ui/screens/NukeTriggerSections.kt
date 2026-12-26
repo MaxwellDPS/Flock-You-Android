@@ -345,8 +345,8 @@ internal fun RapidRebootTriggerSection(settings: NukeSettings, update: NukeUpdat
         enabled = settings.rapidRebootTriggerEnabled,
         onEnabledChange = { v -> update { setRapidRebootTriggerEnabled(v) } },
         whenOnText = "Data wiped if the device reboots ${settings.rapidRebootCount} times in " +
-            "${settings.rapidRebootWindowMinutes} minutes. Detects boot-loop forensic attacks. Only reboots " +
-            "while armed count.",
+            "${settings.rapidRebootWindowMinutes} minutes. Only reboots while armed count, and " +
+            "only once the phone has been unlocked after the reboot.",
         whenOffText = "Multiple rapid reboots will not trigger a wipe. Forensic tools may exploit boot sequences."
     ) {
         SliderRow(
@@ -391,7 +391,8 @@ internal fun GeofenceTriggerSection(
         onEnabledChange = { v -> update { setGeofenceTriggerEnabled(v) } },
         whenOnText = "Data wiped when entering " +
             (if (zoneCount > 0) "$zoneCount configured danger zone${if (zoneCount > 1) "s" else ""}" else "configured danger zones") +
-            ". Protects at known hostile locations.",
+            ". Protects at known hostile locations. Leaving the zone during the delay does not stop the wipe; " +
+            "disarming does.",
         whenOffText = "Location-based triggers disabled. The device can be taken anywhere without automatic wipe."
     ) {
         SliderRow(

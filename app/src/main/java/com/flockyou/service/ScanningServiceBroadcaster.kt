@@ -182,7 +182,8 @@ private fun seenWifiNetworksBundle(truncated: Boolean) = Bundle().apply {
 }
 
 private fun cellularBundle(truncated: Boolean) = Bundle().apply {
-    ScanningServiceState.cellStatus.value?.let { putString(ScanningServiceIpc.KEY_CELL_STATUS_JSON, toJson(it)) }
+    // Always sent: JSON "null" clears the client's copy when the detector is stopped
+    putString(ScanningServiceIpc.KEY_CELL_STATUS_JSON, SensorIpcPayloads.snapshotJson(ScanningServiceState.cellStatus.value))
     putString(ScanningServiceIpc.KEY_SEEN_TOWERS_JSON,
         boundedListJson(ScanningServiceState.seenCellTowers.value, truncated, IpcPayloadLimits.newestBy { it.lastSeen }, maxChars = THIRD))
     putString(ScanningServiceIpc.KEY_CELLULAR_ANOMALIES_JSON,
@@ -203,7 +204,8 @@ private fun satelliteBundle(truncated: Boolean) = Bundle().apply {
 }
 
 private fun rogueWifiBundle(truncated: Boolean) = Bundle().apply {
-    ScanningServiceState.rogueWifiStatus.value?.let { putString(ScanningServiceIpc.KEY_ROGUE_WIFI_STATUS_JSON, toJson(it)) }
+    // Always sent: JSON "null" clears the client's copy when the detector is stopped
+    putString(ScanningServiceIpc.KEY_ROGUE_WIFI_STATUS_JSON, SensorIpcPayloads.snapshotJson(ScanningServiceState.rogueWifiStatus.value))
     putString(ScanningServiceIpc.KEY_ROGUE_WIFI_ANOMALIES_JSON,
         boundedListJson(ScanningServiceState.rogueWifiAnomalies.value, truncated, IpcPayloadLimits.tail(), maxChars = THIRD))
     putString(ScanningServiceIpc.KEY_SUSPICIOUS_NETWORKS_JSON,
@@ -213,7 +215,8 @@ private fun rogueWifiBundle(truncated: Boolean) = Bundle().apply {
 }
 
 private fun rfBundle(truncated: Boolean) = Bundle().apply {
-    ScanningServiceState.rfStatus.value?.let { putString(ScanningServiceIpc.KEY_RF_STATUS_JSON, toJson(it)) }
+    // Always sent: JSON "null" clears the client's copy when the detector is stopped
+    putString(ScanningServiceIpc.KEY_RF_STATUS_JSON, SensorIpcPayloads.snapshotJson(ScanningServiceState.rfStatus.value))
     putString(ScanningServiceIpc.KEY_RF_ANOMALIES_JSON,
         boundedListJson(ScanningServiceState.rfAnomalies.value, truncated, IpcPayloadLimits.tail(), maxChars = THIRD))
     putString(ScanningServiceIpc.KEY_DETECTED_DRONES_JSON,
@@ -223,7 +226,8 @@ private fun rfBundle(truncated: Boolean) = Bundle().apply {
 }
 
 private fun ultrasonicBundle(truncated: Boolean) = Bundle().apply {
-    ScanningServiceState.ultrasonicStatus.value?.let { putString(ScanningServiceIpc.KEY_ULTRASONIC_STATUS_JSON, toJson(it)) }
+    // Always sent: JSON "null" clears the client's copy when the detector is stopped
+    putString(ScanningServiceIpc.KEY_ULTRASONIC_STATUS_JSON, SensorIpcPayloads.snapshotJson(ScanningServiceState.ultrasonicStatus.value))
     putString(ScanningServiceIpc.KEY_ULTRASONIC_ANOMALIES_JSON,
         boundedListJson(ScanningServiceState.ultrasonicAnomalies.value, truncated, IpcPayloadLimits.tail(), maxChars = THIRD))
     putString(ScanningServiceIpc.KEY_ULTRASONIC_BEACONS_JSON,
@@ -233,7 +237,8 @@ private fun ultrasonicBundle(truncated: Boolean) = Bundle().apply {
 }
 
 private fun gnssBundle(truncated: Boolean) = Bundle().apply {
-    ScanningServiceState.gnssStatus.value?.let { putString(ScanningServiceIpc.KEY_GNSS_STATUS_JSON, toJson(it)) }
+    // Always sent: JSON "null" clears the client's copy when the detector is stopped
+    putString(ScanningServiceIpc.KEY_GNSS_STATUS_JSON, SensorIpcPayloads.snapshotJson(ScanningServiceState.gnssStatus.value))
     putString(ScanningServiceIpc.KEY_GNSS_SATELLITES_JSON,
         boundedListJson(ScanningServiceState.gnssSatellites.value, truncated, IpcPayloadLimits.head(), maxChars = THIRD))
     putString(ScanningServiceIpc.KEY_GNSS_ANOMALIES_JSON,
@@ -241,8 +246,9 @@ private fun gnssBundle(truncated: Boolean) = Bundle().apply {
     putString(ScanningServiceIpc.KEY_GNSS_EVENTS_JSON,
         boundedListJson(ScanningServiceState.gnssEvents.value, truncated, IpcPayloadLimits.head(), maxChars = THIRD))
     // Raw measurements are a snapshot object, not a growing list; dropped when truncating
-    if (!truncated) {
-        ScanningServiceState.gnssMeasurements.value?.let { putString(ScanningServiceIpc.KEY_GNSS_MEASUREMENTS_JSON, toJson(it)) }
+    val measurements = ScanningServiceState.gnssMeasurements.value
+    if (!truncated || measurements == null) {
+        putString(ScanningServiceIpc.KEY_GNSS_MEASUREMENTS_JSON, SensorIpcPayloads.snapshotJson(measurements))
     }
 }
 
@@ -369,7 +375,6 @@ internal fun ScanningService.sendAllDataToClient(client: Messenger, request: Bun
         statsMsg.data = Bundle().apply {
             putString(ScanningServiceIpc.KEY_SCAN_STATS_JSON, toJson(ScanningServiceState.scanStats.value))
             putString(ScanningServiceIpc.KEY_SCAN_CONFIG_JSON, toJson(ScanningServiceState.currentSettings.value))
-            putBoolean(ScanningServiceIpc.KEY_LEARNING_MODE_ENABLED, ScanningServiceState.learningModeEnabled.value)
         }
         client.send(statsMsg)
 
@@ -396,15 +401,9 @@ internal fun ScanningService.sendAllDataToClient(client: Messenger, request: Bun
  */
 internal fun ScanningService.sendThreadingDataToClient(client: Messenger) {
     try {
-        val systemState = threadingMonitor.systemState.value
-        val scannerStates = threadingMonitor.scannerStates.value
-        val alerts = threadingMonitor.threadingAlerts.value
-
         val msg = Message.obtain(null, ScanningServiceIpc.MSG_THREADING_DATA)
         msg.data = Bundle().apply {
-            putString(ScanningServiceIpc.KEY_THREADING_SYSTEM_STATE_JSON, ScanningServiceIpc.gson.toJson(systemState))
-            putString(ScanningServiceIpc.KEY_THREADING_SCANNER_STATES_JSON, ScanningServiceIpc.gson.toJson(scannerStates))
-            putString(ScanningServiceIpc.KEY_THREADING_ALERTS_JSON, ScanningServiceIpc.gson.toJson(alerts))
+            putString(ScanningServiceIpc.KEY_THREADING_SYSTEM_STATE_JSON, SensorIpcPayloads.snapshotJson(threadingMonitor.systemState.value))
         }
         client.send(msg)
     } catch (e: RemoteException) {
@@ -662,13 +661,11 @@ internal fun ScanningService.broadcastScanStats() {
     if (pushClients().isEmpty()) return
     val json = ScanningServiceIpc.gson.toJson(ScanningServiceState.scanStats.value)
     val configJson = ScanningServiceIpc.gson.toJson(ScanningServiceState.currentSettings.value)
-    val learningMode = ScanningServiceState.learningModeEnabled.value
     broadcastToClients {
         Message.obtain(null, ScanningServiceIpc.MSG_SCAN_STATS).apply {
             data = Bundle().apply {
                 putString(ScanningServiceIpc.KEY_SCAN_STATS_JSON, json)
                 putString(ScanningServiceIpc.KEY_SCAN_CONFIG_JSON, configJson)
-                putBoolean(ScanningServiceIpc.KEY_LEARNING_MODE_ENABLED, learningMode)
             }
         }
     }
@@ -802,14 +799,10 @@ internal fun ScanningService.broadcastDetectorHealth() {
 internal fun ScanningService.broadcastThreadingData() {
     if (pushClients().isEmpty()) return
     val systemStateJson = ScanningServiceIpc.gson.toJson(threadingMonitor.systemState.value)
-    val scannerStatesJson = ScanningServiceIpc.gson.toJson(threadingMonitor.scannerStates.value)
-    val alertsJson = ScanningServiceIpc.gson.toJson(threadingMonitor.threadingAlerts.value)
     broadcastToClients {
         Message.obtain(null, ScanningServiceIpc.MSG_THREADING_DATA).apply {
             data = Bundle().apply {
                 putString(ScanningServiceIpc.KEY_THREADING_SYSTEM_STATE_JSON, systemStateJson)
-                putString(ScanningServiceIpc.KEY_THREADING_SCANNER_STATES_JSON, scannerStatesJson)
-                putString(ScanningServiceIpc.KEY_THREADING_ALERTS_JSON, alertsJson)
             }
         }
     }

@@ -42,6 +42,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -58,6 +59,7 @@ import com.flockyou.data.NukeSettings
 import com.flockyou.data.NukeSettingsRepository
 import com.flockyou.security.AppLockManager
 import com.flockyou.security.DuressAuthenticator
+import com.flockyou.service.nuke.NukeTriggerMonitor
 import com.flockyou.ui.components.ConfirmDialog
 import com.flockyou.ui.components.FlockTopBar
 import com.flockyou.ui.components.KeyValueRow
@@ -94,11 +96,23 @@ fun NukeSettingsScreen(
     val update: NukeUpdate = remember(nukeSettingsRepository, scope) {
         { block -> scope.launch { nukeSettingsRepository.block() } }
     }
+    val context = LocalContext.current
+    // Arming or switching the trigger on while already offline starts its timer now, not at the next network change
+    val updateNetwork: NukeUpdate = remember(nukeSettingsRepository, scope, context) {
+        { block ->
+            scope.launch {
+                nukeSettingsRepository.block()
+                NukeTriggerMonitor.recheckNetwork(context)
+            }
+        }
+    }
+    val pinLockFlow = remember(appLockManager) { appLockManager.pinLockActive() }
+    val pinLock by pinLockFlow.collectAsStateWithLifecycle(initialValue = false)
 
     // Parsed once per change of the stored value, not on every recomposition
     val zones = remember(settings.dangerZonesJson) { settings.getDangerZones() }
-    val enabledTriggers = remember(settings) { NukeArmingPolicy.enabledTriggerLabels(settings) }
-    val incompleteTriggers = remember(settings) { NukeArmingPolicy.incompleteTriggers(settings) }
+    val enabledTriggers = remember(settings, pinLock) { NukeArmingPolicy.enabledTriggerLabels(settings, pinLock) }
+    val incompleteTriggers = remember(settings, pinLock) { NukeArmingPolicy.incompleteTriggers(settings, pinLock) }
 
     var showDuressPinDialog by remember { mutableStateOf(false) }
     var showRemoveDuressConfirm by remember { mutableStateOf(false) }
@@ -152,9 +166,9 @@ fun NukeSettingsScreen(
                         armed = settings.nukeEnabled,
                         enabledTriggers = enabledTriggers,
                         incompleteTriggers = incompleteTriggers,
-                        blockedReason = NukeArmingPolicy.armBlockedReason(settings),
+                        blockedReason = NukeArmingPolicy.armBlockedReason(settings, pinLock),
                         onArm = { showArmConfirmDialog = true },
-                        onDisarm = { update { setNukeEnabled(false) } }
+                        onDisarm = { updateNetwork { setNukeEnabled(false) } }
                     )
                 }
                 item(key = "banner", contentType = "banner") {
@@ -163,7 +177,7 @@ fun NukeSettingsScreen(
                 item(key = "usb", contentType = "trigger") { UsbTriggerSection(settings, update) }
                 item(key = "auth", contentType = "trigger") { FailedAuthTriggerSection(settings, update) }
                 item(key = "deadman", contentType = "trigger") { DeadManTriggerSection(settings, update) }
-                item(key = "network", contentType = "trigger") { NetworkIsolationTriggerSection(settings, update) }
+                item(key = "network", contentType = "trigger") { NetworkIsolationTriggerSection(settings, updateNetwork) }
                 item(key = "sim", contentType = "trigger") { SimRemovalTriggerSection(settings, update) }
                 item(key = "reboot", contentType = "trigger") { RapidRebootTriggerSection(settings, update) }
                 item(key = "geofence", contentType = "trigger") {
@@ -188,7 +202,7 @@ fun NukeSettingsScreen(
                     )
                 }
                 item(key = "wipe", contentType = "wipe") { WipeOptionsSection(settings, update) }
-                item(key = "technical", contentType = "technical") { NukeTechnicalDetails(settings, zones) }
+                item(key = "technical", contentType = "technical") { NukeTechnicalDetails(settings, zones, pinLock) }
                 item(key = "bottom", contentType = "spacer") { Spacer(modifier = Modifier.height(FlockTheme.spacing.xxl)) }
             }
         }
@@ -197,14 +211,14 @@ fun NukeSettingsScreen(
     if (showArmConfirmDialog) {
         ConfirmDialog(
             title = "Arm emergency wipe?",
-            message = NukeArmingPolicy.armConfirmationMessage(settings),
+            message = NukeArmingPolicy.armConfirmationMessage(settings, pinLock),
             confirmLabel = "Arm",
             destructive = true,
             icon = Icons.Filled.Warning,
-            confirmEnabled = NukeArmingPolicy.canArm(settings),
+            confirmEnabled = NukeArmingPolicy.canArm(settings, pinLock),
             onConfirm = {
                 showArmConfirmDialog = false
-                if (NukeArmingPolicy.canArm(settings)) update { setNukeEnabled(true) }
+                if (NukeArmingPolicy.canArm(settings, pinLock)) updateNetwork { setNukeEnabled(true) }
             },
             onDismiss = { showArmConfirmDialog = false }
         )
@@ -395,10 +409,10 @@ private fun StateBanner(armed: Boolean) {
  * danger zones JSON is shown parsed (NukeArmingPolicy.technicalFields).
  */
 @Composable
-private fun NukeTechnicalDetails(settings: NukeSettings, zones: List<DangerZone>) {
+private fun NukeTechnicalDetails(settings: NukeSettings, zones: List<DangerZone>, pinLock: Boolean) {
     TechnicalDetailsSection(visibleInSimpleMode = false) {
         KeyValueRow(label = "Armed (nukeEnabled)", value = settings.nukeEnabled.toString())
-        KeyValueRow(label = "Can arm", value = NukeArmingPolicy.canArm(settings).toString())
+        KeyValueRow(label = "Can arm", value = NukeArmingPolicy.canArm(settings, pinLock).toString())
         KeyValueRow(label = "Any trigger enabled", value = settings.hasAnyTriggerEnabled().toString())
         KeyValueRow(label = "Danger zones", value = zones.size.toString())
         KeyValueRow(label = "Duress PIN", value = if (settings.duressPinHash.isNotBlank()) "set" else "not set")
@@ -528,7 +542,7 @@ private fun ArmCardPreviewContent() {
             onDisarm = {}
         )
         StateBanner(armed = true)
-        NukeTechnicalDetails(NukeSettings(duressPinHash = "secret"), emptyList())
+        NukeTechnicalDetails(NukeSettings(duressPinHash = "secret"), emptyList(), pinLock = true)
     }
 }
 

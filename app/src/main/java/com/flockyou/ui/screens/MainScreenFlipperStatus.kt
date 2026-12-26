@@ -15,6 +15,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
@@ -23,6 +24,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import com.flockyou.scanner.flipper.FlipperStatusResponse
+import com.flockyou.scanner.flipper.externalRadioFirmwareOutdated
 import com.flockyou.ui.components.ExpandableSection
 import com.flockyou.ui.components.KeyValueRow
 import com.flockyou.ui.components.SectionHeader
@@ -138,6 +140,15 @@ internal fun FlipperDeviceStatusCard(
                     CapabilityChip("BLE", status.bleReady)
                     CapabilityChip("IR", status.irReady)
                     CapabilityChip("NFC", status.nfcReady)
+                }
+                if (status.externalRadioFirmwareOutdated) {
+                    StatusChip(label = "WiFi board firmware outdated", tone = StatusTone.WARNING, icon = Icons.Filled.Warning)
+                    Text(
+                        text = "The ESP32 on the Flipper runs older firmware than this app expects, so deauth alerts " +
+                            "and BLE scanning may be missing. Flash the ESP32 firmware that comes with Flock Bridge.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
 

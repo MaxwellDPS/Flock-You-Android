@@ -130,45 +130,7 @@ object FlipperProtocol {
 
     fun createHeartbeat(): ByteArray = createHeader(MSG_HEARTBEAT, 0)
 
-    fun createWifiScanRequest(): ByteArray = createHeader(MSG_WIFI_SCAN_REQUEST, 0)
-
-    /**
-     * Create a Sub-GHz scan request with frequency range.
-     * Frequencies are stored as unsigned 32-bit integers in the protocol.
-     * Valid range: 0 to 4,294,967,295 Hz (0 to ~4.3 GHz)
-     *
-     * @throws IllegalArgumentException if frequency is out of valid range
-     */
-    fun createSubGhzScanRequest(
-        frequencyStart: Long = 300_000_000L,
-        frequencyEnd: Long = 928_000_000L
-    ): ByteArray {
-        // Validate frequency range fits in unsigned 32-bit integer
-        val maxFrequency = 0xFFFFFFFFL // 4,294,967,295 Hz
-        require(frequencyStart in 0..maxFrequency) {
-            "frequencyStart must be between 0 and $maxFrequency Hz, got $frequencyStart"
-        }
-        require(frequencyEnd in 0..maxFrequency) {
-            "frequencyEnd must be between 0 and $maxFrequency Hz, got $frequencyEnd"
-        }
-        require(frequencyStart <= frequencyEnd) {
-            "frequencyStart ($frequencyStart) must be <= frequencyEnd ($frequencyEnd)"
-        }
-
-        val payload = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN)
-        // Store as unsigned 32-bit by masking with 0xFFFFFFFF
-        payload.putInt((frequencyStart and 0xFFFFFFFFL).toInt())
-        payload.putInt((frequencyEnd and 0xFFFFFFFFL).toInt())
-        return createHeader(MSG_SUBGHZ_SCAN_REQUEST, 8) + payload.array()
-    }
-
     fun createStatusRequest(): ByteArray = createHeader(MSG_STATUS_REQUEST, 0)
-
-    fun createBleScanRequest(): ByteArray = createHeader(MSG_BLE_SCAN_REQUEST, 0)
-
-    fun createIrScanRequest(): ByteArray = createHeader(MSG_IR_SCAN_REQUEST, 0)
-
-    fun createNfcScanRequest(): ByteArray = createHeader(MSG_NFC_SCAN_REQUEST, 0)
 
     // ========================================================================
     // Active Probe Request Creation

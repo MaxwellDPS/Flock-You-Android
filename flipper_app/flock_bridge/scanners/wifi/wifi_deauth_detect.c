@@ -4,7 +4,6 @@
  * This module handles parsing and processing of WiFi frames received from
  * the ESP32 external radio. It includes:
  * - Network beacon/probe response handling
- * - Probe request monitoring
  * - Deauth attack detection (for WIPS)
  *
  * This file is part of the wifi_scanner module. The public API remains
@@ -141,47 +140,6 @@ void wifi_scanner_handle_network(
                 net->base.rssi, net->base.channel, net->base.security);
         }
     }
-}
-
-// ============================================================================
-// Probe Request Handler
-// ============================================================================
-
-void wifi_scanner_handle_probe(
-    WifiScanner* scanner,
-    const uint8_t* data,
-    size_t len) {
-
-    if (!scanner || !data) return;
-
-    // Parse probe request from ESP32
-    if (len < sizeof(ExtWifiProbe)) {
-        FURI_LOG_W(TAG, "Probe frame too short: %zu bytes", len);
-        return;
-    }
-
-    const ExtWifiProbe* ext_probe = (const ExtWifiProbe*)data;
-
-    // Store in circular buffer
-    WifiProbeRequest* probe = &scanner->probes[scanner->probe_head];
-    memcpy(probe->sta_mac, ext_probe->sta_mac, 6);
-    strncpy(probe->target_ssid, ext_probe->ssid, 32);
-    probe->target_ssid[32] = '\0';
-    probe->rssi = ext_probe->rssi;
-    probe->channel = ext_probe->channel;
-    probe->timestamp = furi_get_tick();
-
-    scanner->probe_head = (scanner->probe_head + 1) % MAX_PROBES;
-    scanner->stats.probes_captured++;
-
-    // Callback
-    if (scanner->config.probe_callback) {
-        scanner->config.probe_callback(probe, scanner->config.callback_context);
-    }
-
-    FURI_LOG_D(TAG, "Probe: %02X:%02X:%02X -> %s",
-        probe->sta_mac[3], probe->sta_mac[4], probe->sta_mac[5],
-        probe->target_ssid[0] ? probe->target_ssid : "<broadcast>");
 }
 
 // ============================================================================

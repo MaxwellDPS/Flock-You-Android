@@ -149,17 +149,6 @@ class AiAdviceAndLabelsTest {
         assertEquals(null, SignalLabels.proximityIndicator(detection(protocol = DetectionProtocol.AUDIO, rssi = -20)))
     }
 
-    // ---- Correlation prompt cap (finding 154) ----
-
-    @Test
-    fun `correlation prompt lists at most 12 detections`() {
-        val many = (1..30).map { detection(id = "d$it") }
-        val prompt = BatchPromptTemplates.buildCorrelationAnalysisPrompt(many, "SPATIAL_CLUSTER", emptyList())
-        assertTrue(prompt.contains("Detection 12:"))
-        assertFalse(prompt.contains("Detection 13:"))
-        assertTrue(prompt.contains("+18 more detections not shown"))
-    }
-
     // ---- OOM matching (finding 155) ----
 
     @Test

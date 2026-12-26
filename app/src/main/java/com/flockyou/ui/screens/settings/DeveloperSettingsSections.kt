@@ -14,15 +14,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.tooling.preview.Preview
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.flockyou.R
 import com.flockyou.config.OemFeatureFlags
 import com.flockyou.data.ScanSettings
@@ -47,7 +46,6 @@ import com.flockyou.ui.theme.FlockYouTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
@@ -145,32 +143,9 @@ internal suspend fun loadLearnedSignatureRows(context: Context): List<LearnedSig
         }
     }
 
-/**
- * Header of the learned-signatures list.
- *
- * [learningModeEnabled] is the scanning service's learning-mode switch
- * (`ScanningServiceState.learningModeEnabled`, which lives in the `:scanning` process). Pass the IPC-backed
- * flow (e.g. `ScanningServiceConnection` / `SettingsViewModel.learningModeEnabled`); it is collected here, so
- * only while this header is composed. `null` (no flow, or no status received yet) renders
- * "Not reported by the scanning service".
- */
+/** Header of the learned-signatures list. */
 @Composable
-internal fun LearnedSignaturesHeader(
-    count: Int?,
-    onReload: () -> Unit,
-    learningModeEnabled: Flow<Boolean?>? = null
-) {
-    val learningMode: Boolean? = if (learningModeEnabled != null) {
-        val state by learningModeEnabled.collectAsStateWithLifecycle(initialValue = null)
-        state
-    } else {
-        null
-    }
-    LearnedSignaturesHeaderContent(count = count, onReload = onReload, learningMode = learningMode)
-}
-
-@Composable
-private fun LearnedSignaturesHeaderContent(count: Int?, onReload: () -> Unit, learningMode: Boolean?) {
+internal fun LearnedSignaturesHeader(count: Int?, onReload: () -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.xxs)) {
         SectionHeader(
             title = if (count == null) "Learned signatures" else "Learned signatures ($count)",
@@ -181,20 +156,10 @@ private fun LearnedSignaturesHeaderContent(count: Int?, onReload: () -> Unit, le
                 ) { Text("Reload") }
             }
         )
-        KeyValueRow(
-            label = "Learning mode",
-            value = when (learningMode) {
-                true -> "On"
-                false -> "Off"
-                null -> "Not reported by the scanning service"
-            },
-            mono = false,
-            copyable = false
-        )
         Text(
             text = when (count) {
                 null -> "Loading the saved signatures…"
-                0 -> "No learned signatures are saved."
+                0 -> "No learned signatures are saved. Add one with \"Learn this device\" in the menu of a Bluetooth or Wi-Fi detection."
                 else -> "Saved by the scanning service. Each one is matched against every scan."
             },
             style = MaterialTheme.typography.bodySmall,
@@ -204,7 +169,7 @@ private fun LearnedSignaturesHeaderContent(count: Int?, onReload: () -> Unit, le
 }
 
 @Composable
-internal fun LearnedSignatureCard(row: LearnedSignatureRow, modifier: Modifier = Modifier) {
+internal fun LearnedSignatureCard(row: LearnedSignatureRow, onRemove: () -> Unit, modifier: Modifier = Modifier) {
     val signature = row.signature
     val dateFormat = remember { SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()) }
     Card(
@@ -245,6 +210,12 @@ internal fun LearnedSignatureCard(row: LearnedSignatureRow, modifier: Modifier =
             if (row.extraFields.isNotEmpty()) {
                 RawFieldsSection(fields = row.extraFields, title = "Other fields")
             }
+            TextButton(
+                onClick = onRemove,
+                modifier = Modifier
+                    .align(Alignment.End)
+                    .semantics { contentDescription = "Remove learned signature ${signature.name ?: "without a name"}" }
+            ) { Text("Remove") }
         }
     }
 }
@@ -470,7 +441,7 @@ private fun LearnedSignatureCardPreview() {
             modifier = Modifier.padding(FlockTheme.spacing.lg),
             verticalArrangement = Arrangement.spacedBy(FlockTheme.spacing.md)
         ) {
-            LearnedSignaturesHeader(count = 1, onReload = {}, learningModeEnabled = flowOf(false))
+            LearnedSignaturesHeader(count = 1, onReload = {})
             LearnedSignatureCard(
                 LearnedSignatureRow(
                     signature = LearnedSignature(
@@ -483,7 +454,8 @@ private fun LearnedSignatureCardPreview() {
                         learnedAt = 1_733_000_000_000L
                     ),
                     extraFields = emptyList()
-                )
+                ),
+                onRemove = {}
             )
         }
     }

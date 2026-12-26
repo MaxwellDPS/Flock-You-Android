@@ -17,7 +17,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
@@ -340,9 +339,7 @@ internal val HTTPS_MAPNIK: OnlineTileSourceBase by lazy {
     }
 }
 
-/**
- * GPS Status Indicator component
- */
+/** Location status chip of the map ([MapGpsStatus]). */
 @Composable
 internal fun GpsStatusIndicator(
     status: MapGpsStatus,
@@ -362,7 +359,12 @@ internal fun GpsStatusIndicator(
         MapGpsStatus.DISABLED -> Triple(
             FlockTheme.colors.statusError,
             Icons.Default.GpsOff,
-            "Disabled"
+            "Location off"
+        )
+        MapGpsStatus.NOT_SCANNING -> Triple(
+            FlockTheme.colors.statusInactive,
+            Icons.Default.GpsOff,
+            "Not scanning"
         )
     }
 

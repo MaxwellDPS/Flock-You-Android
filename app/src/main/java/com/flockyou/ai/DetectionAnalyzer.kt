@@ -4,11 +4,8 @@ import android.app.ActivityManager
 import android.content.Context
 import android.os.Build
 import android.util.Log
-import com.flockyou.R
 import com.flockyou.data.*
 import com.flockyou.data.model.Detection
-import com.flockyou.data.model.DeviceType
-import com.flockyou.data.model.ThreatLevel
 import com.flockyou.data.repository.DetectionRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
@@ -29,8 +26,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import java.io.File
-import java.util.ArrayDeque
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
@@ -38,15 +33,7 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.coroutines.coroutineContext
 import kotlin.math.*
-import com.flockyou.data.model.DetectionMethod
-import com.flockyou.data.model.DetectionProtocol
 import com.flockyou.detection.DetectionRegistry
-import com.flockyou.detection.profile.DeviceTypeProfile as CentralizedProfile
-import com.flockyou.detection.profile.DeviceTypeProfileRegistry
-import com.flockyou.detection.profile.PrivacyImpact
-import com.flockyou.detection.profile.Recommendation
-import com.flockyou.detection.profile.RecommendationUrgency
-import com.flockyou.detection.handler.DeviceTypeProfile as HandlerProfile
 import com.flockyou.privilege.PrivilegeMode
 import com.flockyou.privilege.PrivilegeModeDetector
 
@@ -111,10 +98,9 @@ sealed class ProgressiveAnalysisResult {
  * 2. Pixel NPU support for Gemini Nano
  * 3. Comprehensive rule-based analysis for all 50+ device types
  * 4. Contextual analysis (location patterns, time correlation, clustering)
- * 5. Batch analysis for surveillance density mapping
- * 6. Structured output parsing for programmatic use
- * 7. Analysis feedback tracking for learning
- * 8. Progressive analysis pipeline for instant user feedback
+ * 5. Structured output parsing for programmatic use
+ * 6. Confidence adjusted by the user's verdicts (AnalysisFeedbackTracker)
+ * 7. Progressive analysis pipeline for instant user feedback
  */
 @Singleton
 class DetectionAnalyzer @Inject constructor(
@@ -135,7 +121,6 @@ class DetectionAnalyzer @Inject constructor(
 ) {
     companion object {
         private const val TAG = "DetectionAnalyzer"
-        private const val MAX_FEEDBACK_HISTORY_SIZE = 500
         private const val DEGRADED_RESULT_CACHE_MS = 60_000L // rule-based fallback while an LLM is loaded
     }
 
@@ -160,10 +145,6 @@ class DetectionAnalyzer @Inject constructor(
 
     // Semantic cache settings
     private val semanticCacheEnabled = true
-
-    // Efficient feedback storage with O(1) removal from front
-    private val feedbackHistory = ArrayDeque<AnalysisFeedback>(MAX_FEEDBACK_HISTORY_SIZE)
-    private val feedbackMutex = Mutex()
 
     // In-flight model download, so cancelDownload() can abort it.
     // (The HTTP client itself comes from TorAwareHttpClient - see DetectionAnalyzerModels.kt.)
@@ -195,8 +176,7 @@ class DetectionAnalyzer @Inject constructor(
     private var currentInferenceConfig: InferenceConfig = InferenceConfig(
         maxTokens = 1024,  // Increased to handle larger prompts (input + output combined)
         temperature = 0.7f,
-        useGpuAcceleration = true,
-        useNpuAcceleration = true
+        useGpuAcceleration = true
     )
 
     // Current analysis job for cancellation support
@@ -318,8 +298,7 @@ class DetectionAnalyzer @Inject constructor(
                 Log.d(TAG, "Initializing model: ${currentModel.displayName} (${currentModel.id})")
                 Log.d(TAG, "Inference config: maxTokens=${currentInferenceConfig.maxTokens}, " +
                     "temp=${currentInferenceConfig.temperature}, " +
-                    "gpu=${currentInferenceConfig.useGpuAcceleration}, " +
-                    "npu=${currentInferenceConfig.useNpuAcceleration}")
+                    "gpu=${currentInferenceConfig.useGpuAcceleration}")
 
                 // Use LlmEngineManager for smart fallback chain initialization
                 val initialized = llmEngineManager.initialize(modelFromSettings, settings)
@@ -490,6 +469,21 @@ class DetectionAnalyzer @Inject constructor(
         detection: Detection,
         enrichedData: EnrichedDetectorData? = null,
         history: List<Detection>? = null
+    ): AiAnalysisResult {
+        val result = analyzeWithoutFeedback(detection, enrichedData, history)
+        // After the caches, which hold the unadjusted answer: a verdict given or undone since
+        // then counts at once, and one detection's cached answer never carries it to another
+        return if (result.success && aiSettingsRepository.settings.first().trackAnalysisFeedback) {
+            feedbackTracker.adjust(result, detection, history)
+        } else {
+            result
+        }
+    }
+
+    private suspend fun analyzeWithoutFeedback(
+        detection: Detection,
+        enrichedData: EnrichedDetectorData?,
+        history: List<Detection>?
     ): AiAnalysisResult = withContext(Dispatchers.IO) {
         val startTime = System.currentTimeMillis()
         Log.i(TAG, "=== analyzeDetection START ===")
@@ -636,15 +630,8 @@ class DetectionAnalyzer @Inject constructor(
                 falsePositiveAnalyzer.analyzeForFalsePositive(detection, contextInfo)
             } else null
 
-            // Apply feedback-based adjustments if enabled
-            val feedbackAdjustedResult = if (settings.trackAnalysisFeedback) {
-                adjustAnalysisWithFeedback(result, detection, feedbackTracker)
-            } else {
-                result
-            }
-
             val processingTime = System.currentTimeMillis() - startTime
-            val finalResult = feedbackAdjustedResult.copy(
+            val finalResult = result.copy(
                 processingTimeMs = processingTime,
                 isFalsePositive = fpResult?.isFalsePositive ?: false,
                 falsePositiveConfidence = fpResult?.confidence ?: 0f,
@@ -894,62 +881,7 @@ class DetectionAnalyzer @Inject constructor(
         return null
     }
 
-    // ==================== FEEDBACK & FALSE POSITIVE ====================
-
-    /**
-     * Record user feedback for a detection analysis.
-     * Call this when users take actions on detections to improve future analysis.
-     *
-     * @param detection The detection the user interacted with
-     * @param action The type of action taken (DISMISSED, INVESTIGATED, MARKED_FALSE_POSITIVE, etc.)
-     * @param analysis Optional analysis result if one was shown
-     */
-    suspend fun recordUserFeedback(
-        detection: Detection,
-        action: UserAction,
-        analysis: AiAnalysisResult? = null
-    ) {
-        try {
-            feedbackTracker.recordFeedback(detection, action, analysis)
-            Log.d(TAG, "Recorded user feedback: $action for ${detection.deviceType}")
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.e(TAG, "Error recording user feedback", e)
-        }
-    }
-
-    /**
-     * Get the confidence adjustment factor for a device type based on feedback history.
-     * Returns a multiplier (0.5-1.2) to apply to confidence scores.
-     *
-     * @param deviceType The device type to check
-     * @return Confidence multiplier
-     */
-    suspend fun getConfidenceAdjustmentForDeviceType(deviceType: DeviceType): Float {
-        return feedbackTracker.getConfidenceAdjustment(deviceType)
-    }
-
-    /**
-     * Get aggregated feedback statistics for a device type.
-     * Useful for displaying historical accuracy in UI.
-     *
-     * @param deviceType The device type to get stats for
-     * @return Flow of FeedbackStats
-     */
-    fun getFeedbackStatsForDeviceType(deviceType: DeviceType) =
-        feedbackTracker.getFeedbackStats(deviceType)
-
-    /**
-     * Get overall accuracy statistics across all device types.
-     * Useful for displaying in settings/about screen.
-     */
-    suspend fun getOverallAccuracyStats() = feedbackTracker.getOverallAccuracyStats()
-
-    /**
-     * Get the feedback tracker for direct access if needed.
-     */
-    fun getFeedbackTracker(): AnalysisFeedbackTracker = feedbackTracker
+    // ==================== FALSE POSITIVE ====================
 
     /**
      * Check a single detection for false positive likelihood.
@@ -1103,53 +1035,6 @@ class DetectionAnalyzer @Inject constructor(
         level: PromptTemplates.ExplanationLevel = PromptTemplates.ExplanationLevel.STANDARD
     ): UserFriendlyExplanation {
         return generateUserFriendlyExplanationInternal(detection, level, mediaPipeLlmClient, detectionRegistry)
-    }
-
-    // ==================== BATCH ANALYSIS ====================
-
-    /**
-     * Batch analysis for surveillance density mapping.
-     */
-    suspend fun performBatchAnalysis(
-        detections: List<Detection>
-    ): BatchAnalysisResult {
-        return performBatchAnalysisInternal(detections, aiSettingsRepository)
-    }
-
-    // ==================== THREAT ASSESSMENT ====================
-
-    /**
-     * Generate threat assessment for environment.
-     */
-    suspend fun generateThreatAssessment(
-        detections: List<Detection>,
-        criticalCount: Int,
-        highCount: Int,
-        mediumCount: Int,
-        lowCount: Int
-    ): AiAnalysisResult {
-        return generateThreatAssessmentInternal(
-            detections, criticalCount, highCount, mediumCount, lowCount,
-            aiSettingsRepository, currentModel.id
-        ) { _isAnalyzing.value = it }
-    }
-
-    // ==================== FEEDBACK RECORDING ====================
-
-    /**
-     * Record user feedback for analysis improvement.
-     * Uses ArrayDeque for O(1) removal from front during pruning.
-     */
-    suspend fun recordFeedback(feedback: AnalysisFeedback) {
-        feedbackMutex.withLock {
-            feedbackHistory.addLast(feedback)
-            // Efficient O(1) pruning with ArrayDeque
-            while (feedbackHistory.size > MAX_FEEDBACK_HISTORY_SIZE) {
-                feedbackHistory.removeFirst()
-            }
-        }
-        // In production, this could update local preference weights
-        Log.d(TAG, "Recorded feedback: ${feedback.feedbackType} for ${feedback.detectionId}")
     }
 
     // ==================== MODEL DOWNLOAD & MANAGEMENT ====================
@@ -1355,9 +1240,6 @@ What is an IMSI catcher? Reply in one sentence.
         }
         fastPathCache.clear()
         cacheStats.reset()
-        feedbackMutex.withLock {
-            feedbackHistory.clear()
-        }
         llmEngineManager.cleanup()
         isModelLoaded = false
         geminiNanoInitialized = false
@@ -1373,7 +1255,6 @@ What is an IMSI catcher? Reply in one sentence.
         falsePositiveAnalyzer.clearLazyInitCallback()
         analysisCache.clear()
         fastPathCache.clear()
-        feedbackHistory.clear()
         llmEngineManager.cleanupSync()
         isModelLoaded = false
         geminiNanoInitialized = false

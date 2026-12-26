@@ -35,23 +35,45 @@ class NukeArmingPolicyTest {
     @Test
     fun `no trigger cannot be armed`() {
         val s = NukeSettings()
-        assertEquals(emptyList<String>(), NukeArmingPolicy.enabledTriggerLabels(s))
-        assertFalse(NukeArmingPolicy.canArm(s))
-        assertNotNull(NukeArmingPolicy.armBlockedReason(s))
+        assertEquals(emptyList<String>(), NukeArmingPolicy.enabledTriggerLabels(s, pinLock = true))
+        assertFalse(NukeArmingPolicy.canArm(s, pinLock = true))
+        assertNotNull(NukeArmingPolicy.armBlockedReason(s, pinLock = true))
     }
 
     @Test
     fun `one trigger can be armed and is listed`() {
         val s = NukeSettings(deadManSwitchEnabled = true)
-        assertEquals(listOf(NukeArmingPolicy.LABEL_DEAD_MAN), NukeArmingPolicy.enabledTriggerLabels(s))
-        assertTrue(NukeArmingPolicy.canArm(s))
-        assertNull(NukeArmingPolicy.armBlockedReason(s))
+        assertEquals(listOf(NukeArmingPolicy.LABEL_DEAD_MAN), NukeArmingPolicy.enabledTriggerLabels(s, pinLock = true))
+        assertTrue(NukeArmingPolicy.canArm(s, pinLock = true))
+        assertNull(NukeArmingPolicy.armBlockedReason(s, pinLock = true))
     }
 
     @Test
     fun `configuring does not depend on being armed`() {
         // A trigger set up while disarmed counts for arming; nukeEnabled is the result of arming, not a precondition
-        assertTrue(NukeArmingPolicy.canArm(NukeSettings(nukeEnabled = false, usbTriggerEnabled = true)))
+        assertTrue(NukeArmingPolicy.canArm(NukeSettings(nukeEnabled = false, usbTriggerEnabled = true), pinLock = true))
+    }
+
+    @Test
+    fun `unlock triggers cannot be the reason to arm without a PIN lock`() {
+        val s = NukeSettings(failedAuthTriggerEnabled = true, duressPinEnabled = true, duressPinHash = "aA==", duressPinSalt = "aA==")
+        assertFalse(NukeArmingPolicy.canArm(s, pinLock = false))
+        assertEquals(2, NukeArmingPolicy.incompleteTriggers(s, pinLock = false).size)
+        assertTrue(NukeArmingPolicy.incompleteTriggers(s, pinLock = false).all { it.contains("App lock with a PIN") })
+        assertTrue(NukeArmingPolicy.canArm(s, pinLock = true))
+    }
+
+    @Test
+    fun `a failed unlock threshold that lockouts never allow is reported`() {
+        // 30 s doubling to 1 h: the 11th attempt is possible after 31.5 minutes, the 12th after 63.5
+        assertEquals(11, NukeArmingPolicy.maxFailedUnlocksWithin(1))
+        val s = NukeSettings(failedAuthTriggerEnabled = true, failedAuthThreshold = 12, failedAuthResetHours = 1)
+        assertFalse(NukeArmingPolicy.canArm(s, pinLock = true))
+        assertTrue(NukeArmingPolicy.incompleteTriggers(s, pinLock = true).single().contains("at most 11"))
+        assertTrue(NukeArmingPolicy.canArm(s.copy(failedAuthThreshold = 11), pinLock = true))
+        // The defaults, and every threshold with the longest reset time, can be reached
+        assertTrue(NukeArmingPolicy.canArm(NukeSettings(failedAuthTriggerEnabled = true), pinLock = true))
+        assertTrue(NukeArmingPolicy.maxFailedUnlocksWithin(168) >= 50)
     }
 
     @Test
@@ -67,10 +89,10 @@ class NukeArmingPolicyTest {
                 NukeArmingPolicy.LABEL_GEOFENCE,
                 NukeArmingPolicy.LABEL_DURESS
             ),
-            NukeArmingPolicy.enabledTriggerLabels(allTriggers)
+            NukeArmingPolicy.enabledTriggerLabels(allTriggers, pinLock = true)
         )
-        assertTrue(NukeArmingPolicy.canArm(allTriggers))
-        assertEquals(emptyList<String>(), NukeArmingPolicy.incompleteTriggers(allTriggers))
+        assertTrue(NukeArmingPolicy.canArm(allTriggers, pinLock = true))
+        assertEquals(emptyList<String>(), NukeArmingPolicy.incompleteTriggers(allTriggers, pinLock = true))
     }
 
     @Test
@@ -83,13 +105,13 @@ class NukeArmingPolicyTest {
             usbTriggerOnDataConnection = false,
             usbTriggerOnAdbConnection = false
         )
-        assertFalse(NukeArmingPolicy.canArm(s))
-        assertEquals(3, NukeArmingPolicy.incompleteTriggers(s).size)
+        assertFalse(NukeArmingPolicy.canArm(s, pinLock = true))
+        assertEquals(3, NukeArmingPolicy.incompleteTriggers(s, pinLock = true).size)
     }
 
     @Test
     fun `arm confirmation lists triggers and wipe scope`() {
-        val message = NukeArmingPolicy.armConfirmationMessage(NukeSettings(simRemovalTriggerEnabled = true))
+        val message = NukeArmingPolicy.armConfirmationMessage(NukeSettings(simRemovalTriggerEnabled = true), pinLock = true)
         assertTrue(message.contains(NukeArmingPolicy.LABEL_SIM))
         assertTrue(message.contains("detection database"))
         assertTrue(message.contains("overwritten 3 times"))

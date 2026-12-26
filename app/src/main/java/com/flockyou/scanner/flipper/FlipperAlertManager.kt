@@ -5,7 +5,6 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.RingtoneManager
 import android.os.Build
@@ -42,7 +41,7 @@ import javax.inject.Singleton
  * Manages alerts, notifications, haptic feedback, and sounds for Flipper Zero detections.
  *
  * Features:
- * - Configurable haptic feedback with severity-based vibration patterns
+ * - Haptic feedback with severity-based vibration patterns (from MEDIUM up)
  * - Detection severity-based alert sounds
  * - Quick action buttons in notifications (View Details, Dismiss, Mark False Positive)
  * - Respects system sound/vibration settings (silent mode, DND)
@@ -51,7 +50,6 @@ import javax.inject.Singleton
 @Singleton
 class FlipperAlertManager @Inject constructor(
     @ApplicationContext private val context: Context,
-    private val settingsRepository: FlipperSettingsRepository,
     private val notificationSettingsRepository: NotificationSettingsRepository
 ) {
     companion object {
@@ -67,9 +65,6 @@ class FlipperAlertManager @Inject constructor(
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-
-    // Cached settings for quick access
-    private var currentSettings = FlipperSettings()
 
     // Track active notifications for grouping
     private val _activeNotificationIds = MutableStateFlow<Set<Int>>(emptySet())
@@ -96,13 +91,6 @@ class FlipperAlertManager @Inject constructor(
     init {
         // Create notification channels
         createNotificationChannels()
-
-        // Observe settings changes
-        scope.launch {
-            settingsRepository.settings.collect { settings ->
-                currentSettings = settings
-            }
-        }
     }
 
     /**
@@ -141,7 +129,7 @@ class FlipperAlertManager @Inject constructor(
 
     /**
      * Handle a new detection from Flipper Zero.
-     * Triggers haptic feedback, plays sound, and shows notification based on settings.
+     * Triggers haptic feedback, plays sound, and shows the notification.
      *
      * @param detection The detection to alert about
      * @param isNew True if this is a newly discovered device, false if it's an update
@@ -150,7 +138,6 @@ class FlipperAlertManager @Inject constructor(
         if (!isNew) return // Only alert on new detections
 
         scope.launch {
-            val settings = settingsRepository.settings.first()
             val notifSettings = try {
                 notificationSettingsRepository.settings.first()
             } catch (e: Exception) {
@@ -160,7 +147,7 @@ class FlipperAlertManager @Inject constructor(
 
             // The app-wide notification policy (master switch, per-level toggles, per-device
             // overrides, Do Not Disturb, quiet hours) applies to Flipper detections exactly
-            // as to every other detection; the Flipper settings below can only narrow it.
+            // as to every other detection; the fixed rules below can only narrow it.
             val decision = AlertPolicy.decide(
                 settings = notifSettings,
                 threatLevel = detection.threatLevel,
@@ -181,23 +168,18 @@ class FlipperAlertManager @Inject constructor(
 
             // Trigger haptic feedback (never for a silenced alert)
             if (!decision.silent && decision.vibrate &&
-                settings.hapticFeedbackEnabled && shouldHapticForSeverity(level, settings)
+                flipperHapticFor(level)
             ) {
                 triggerHapticFeedback(level)
             }
 
             // Play alert sound (never for a silenced alert, or with sound turned off)
             var playedOwnSound = false
-            if (!decision.silent && notifSettings.sound &&
-                settings.alertSoundsEnabled && !isSilentMode(settings)
-            ) {
-                playedOwnSound = playAlertSound(level, settings)
+            if (!decision.silent && notifSettings.sound && !isSilentMode()) {
+                playedOwnSound = playAlertSound(level)
             }
 
-            // Show notification
-            if (settings.notificationsEnabled) {
-                showDetectionNotification(detection, settings, decision, notifSettings, playedOwnSound)
-            }
+            showDetectionNotification(detection, decision, notifSettings, playedOwnSound)
         }
     }
 
@@ -209,19 +191,6 @@ class FlipperAlertManager @Inject constructor(
                 filter != NotificationManager.INTERRUPTION_FILTER_UNKNOWN
         } catch (e: Exception) {
             false
-        }
-    }
-
-    /**
-     * Check if haptic feedback should trigger for the given severity level.
-     */
-    private fun shouldHapticForSeverity(threatLevel: ThreatLevel, settings: FlipperSettings): Boolean {
-        return when (threatLevel) {
-            ThreatLevel.CRITICAL -> settings.hapticForCriticalSeverity
-            ThreatLevel.HIGH -> settings.hapticForHighSeverity
-            ThreatLevel.MEDIUM -> settings.hapticForMediumSeverity
-            ThreatLevel.LOW -> settings.hapticForLowSeverity
-            ThreatLevel.INFO -> false // No haptic for INFO level
         }
     }
 
@@ -258,9 +227,7 @@ class FlipperAlertManager @Inject constructor(
     /**
      * Check if the device is in silent or vibrate mode.
      */
-    private fun isSilentMode(settings: FlipperSettings): Boolean {
-        if (!settings.respectSilentMode) return false
-
+    private fun isSilentMode(): Boolean {
         return when (audioManager.ringerMode) {
             AudioManager.RINGER_MODE_SILENT,
             AudioManager.RINGER_MODE_VIBRATE -> true
@@ -272,14 +239,8 @@ class FlipperAlertManager @Inject constructor(
      * Play alert sound based on severity level.
      */
     /** @return true if a sound was started. */
-    private fun playAlertSound(threatLevel: ThreatLevel, settings: FlipperSettings): Boolean {
-        val soundSetting = when (threatLevel) {
-            ThreatLevel.CRITICAL -> settings.soundForCriticalSeverity
-            ThreatLevel.HIGH -> settings.soundForHighSeverity
-            ThreatLevel.MEDIUM -> settings.soundForMediumSeverity
-            ThreatLevel.LOW -> settings.soundForLowSeverity
-            ThreatLevel.INFO -> FlipperAlertSound.SILENT
-        }
+    private fun playAlertSound(threatLevel: ThreatLevel): Boolean {
+        val soundSetting = flipperSoundFor(threatLevel)
 
         if (soundSetting == FlipperAlertSound.SILENT) return false
 
@@ -309,7 +270,6 @@ class FlipperAlertManager @Inject constructor(
      */
     private fun showDetectionNotification(
         detection: Detection,
-        settings: FlipperSettings,
         decision: AlertDecision,
         notifSettings: NotificationSettings,
         playedOwnSound: Boolean
@@ -352,67 +312,60 @@ class FlipperAlertManager @Inject constructor(
             // No channel sound when silenced, with sound off, or when the Flipper sound played
             .setSilent(decision.silent || !notifSettings.sound || playedOwnSound)
 
-        // Add quick actions if enabled
-        if (settings.showQuickActions) {
-            // View Details action
-            val viewIntent = Intent(context, MainActivity::class.java).apply {
-                action = ACTION_VIEW_DETECTION
-                putExtra(EXTRA_DETECTION_ID, detection.id)
-            }
-            val viewPendingIntent = PendingIntent.getActivity(
-                context,
-                detection.id.hashCode() + 1,
-                viewIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-            builder.addAction(
-                R.drawable.ic_radar,
-                "View Details",
-                viewPendingIntent
-            )
-
-            // Dismiss action (marks as reviewed)
-            val dismissIntent = Intent(ACTION_DISMISS_DETECTION).apply {
-                setPackage(context.packageName)
-                putExtra(EXTRA_DETECTION_ID, detection.id)
-            }
-            val dismissPendingIntent = PendingIntent.getBroadcast(
-                context,
-                detection.id.hashCode() + 2,
-                dismissIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-            builder.addAction(
-                R.drawable.ic_warning,
-                "Dismiss",
-                dismissPendingIntent
-            )
-
-            // Mark False Positive action
-            val fpIntent = Intent(ACTION_MARK_FALSE_POSITIVE).apply {
-                setPackage(context.packageName)
-                putExtra(EXTRA_DETECTION_ID, detection.id)
-            }
-            val fpPendingIntent = PendingIntent.getBroadcast(
-                context,
-                detection.id.hashCode() + 3,
-                fpIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-            builder.addAction(
-                R.drawable.ic_warning,
-                "False Positive",
-                fpPendingIntent
-            )
+        // Quick actions
+        // View Details action
+        val viewIntent = Intent(context, MainActivity::class.java).apply {
+            action = ACTION_VIEW_DETECTION
+            putExtra(EXTRA_DETECTION_ID, detection.id)
         }
+        val viewPendingIntent = PendingIntent.getActivity(
+            context,
+            detection.id.hashCode() + 1,
+            viewIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        builder.addAction(
+            R.drawable.ic_radar,
+            "View Details",
+            viewPendingIntent
+        )
 
-        // Apply grouping if enabled
-        if (settings.groupNotifications) {
-            builder.setGroup(NotificationGroupKeys.FLIPPER_DETECTIONS)
-
-            // Update group summary if needed
-            updateGroupSummary(visibility)
+        // Dismiss action (marks as reviewed)
+        val dismissIntent = Intent(ACTION_DISMISS_DETECTION).apply {
+            setPackage(context.packageName)
+            putExtra(EXTRA_DETECTION_ID, detection.id)
         }
+        val dismissPendingIntent = PendingIntent.getBroadcast(
+            context,
+            detection.id.hashCode() + 2,
+            dismissIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        builder.addAction(
+            R.drawable.ic_warning,
+            "Dismiss",
+            dismissPendingIntent
+        )
+
+        // Mark False Positive action
+        val fpIntent = Intent(ACTION_MARK_FALSE_POSITIVE).apply {
+            setPackage(context.packageName)
+            putExtra(EXTRA_DETECTION_ID, detection.id)
+        }
+        val fpPendingIntent = PendingIntent.getBroadcast(
+            context,
+            detection.id.hashCode() + 3,
+            fpIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        builder.addAction(
+            R.drawable.ic_warning,
+            "False Positive",
+            fpPendingIntent
+        )
+
+        builder.setGroup(NotificationGroupKeys.FLIPPER_DETECTIONS)
+        updateGroupSummary(visibility)
 
         val notificationId = NotificationIds.FLIPPER_DETECTION_BASE + (detection.id.hashCode() and 0x7FFFFFFF) % 999
 
@@ -564,4 +517,15 @@ class FlipperAlertManager @Inject constructor(
             Log.e(TAG, "Failed to test alert sound", e)
         }
     }
+}
+
+/** Whether a Flipper alert of [level] vibrates in its own pattern: from MEDIUM up. */
+internal fun flipperHapticFor(level: ThreatLevel): Boolean = level.severity >= ThreatLevel.MEDIUM.severity
+
+/** The sound a Flipper alert of [level] plays, before silent mode and the app's sound switch. */
+internal fun flipperSoundFor(level: ThreatLevel): FlipperAlertSound = when (level) {
+    ThreatLevel.CRITICAL -> FlipperAlertSound.SYSTEM_ALARM
+    ThreatLevel.HIGH -> FlipperAlertSound.SYSTEM_DEFAULT
+    ThreatLevel.MEDIUM -> FlipperAlertSound.SYSTEM_NOTIFICATION
+    ThreatLevel.LOW, ThreatLevel.INFO -> FlipperAlertSound.SILENT
 }

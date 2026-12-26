@@ -1,6 +1,5 @@
 package com.flockyou.ui.screens
 
-import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -9,7 +8,6 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.flockyou.monitoring.ScannerThreadingMonitor
 import com.flockyou.service.CellularMonitor
 import com.flockyou.service.DetectorHealthStatus
 import com.flockyou.service.SubsystemStatus
@@ -32,7 +30,7 @@ import com.flockyou.shannon.ShannonDiagStatistics
 // Advanced-only "Technical details" of the Cellular sensor screen, as visual groups: the serving cell (identity,
 // trust gauge, signal gauges), the Shannon modem diag status (always a row, with its payload) and counters, the
 // debug-export counts, then every field of the serving cell, the statistics and the cell info report (folded), and
-// the sensor diagnostics (detector health and scanner threading). Hidden in simple mode.
+// the sensor diagnostics (detector health). Hidden in simple mode.
 
 /**
  * The advanced Technical details card. [cellular] is the slice the screen already collects; the 1 Hz
@@ -249,22 +247,12 @@ private fun cellularCountsGroups(cellular: CellularUiState): List<TechGroup> = l
 
 // endregion
 
-/** Detector health and scanner threading of the cellular sensor. Collects the 1 Hz health slice. */
+/** Detector health of the cellular sensor. Collects the 1 Hz health slice. */
 @Composable
 private fun CellularDiagnostics(viewModel: MainViewModel, cellularStatus: SubsystemStatus) {
     val health by viewModel.sensorHealthState.collectAsStateWithLifecycle()
-    val detector = health.detectorHealth[DetectorHealthStatus.DETECTOR_CELLULAR]
-    val scanner = health.threadingScannerStates[ScannerThreadingMonitor.SCANNER_CELLULAR]
-    val detectorThread = health.threadingScannerStates[ScannerThreadingMonitor.DETECTOR_CELLULAR]
-    Column {
-        SensorDiagnosticsSection(
-            subsystemStatus = cellularStatus,
-            detectorHealth = detector,
-            scannerState = scanner ?: detectorThread
-        )
-        if (scanner != null && detectorThread != null) {
-            // Both a scanner and a detector thread are tracked: show the second one as well.
-            SensorDiagnosticsSection(subsystemStatus = null, detectorHealth = null, scannerState = detectorThread)
-        }
-    }
+    SensorDiagnosticsSection(
+        subsystemStatus = cellularStatus,
+        detectorHealth = health.detectorHealth[DetectorHealthStatus.DETECTOR_CELLULAR]
+    )
 }

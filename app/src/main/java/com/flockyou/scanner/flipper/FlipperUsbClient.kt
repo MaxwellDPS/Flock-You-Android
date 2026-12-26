@@ -593,26 +593,6 @@ class FlipperUsbClient(private val context: Context) : AutoCloseable {
         }
     }
 
-    fun requestWifiScan(): Boolean {
-        Log.d(TAG, "Sending WiFi scan request")
-        return send(FlipperProtocol.createWifiScanRequest())
-    }
-    fun requestSubGhzScan(freqStart: Long = 300_000_000L, freqEnd: Long = 928_000_000L): Boolean {
-        Log.d(TAG, "Sending Sub-GHz scan request")
-        return send(FlipperProtocol.createSubGhzScanRequest(freqStart, freqEnd))
-    }
-    fun requestBleScan(): Boolean {
-        Log.d(TAG, "Sending BLE scan request")
-        return send(FlipperProtocol.createBleScanRequest())
-    }
-    fun requestIrScan(): Boolean {
-        Log.d(TAG, "Sending IR scan request")
-        return send(FlipperProtocol.createIrScanRequest())
-    }
-    fun requestNfcScan(): Boolean {
-        Log.d(TAG, "Sending NFC scan request")
-        return send(FlipperProtocol.createNfcScanRequest())
-    }
     fun requestStatus(): Boolean {
         Log.d(TAG, "Sending status request")
         return send(FlipperProtocol.createStatusRequest())

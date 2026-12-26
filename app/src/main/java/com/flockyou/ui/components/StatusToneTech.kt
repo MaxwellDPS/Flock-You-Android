@@ -18,20 +18,6 @@ internal fun StatusTone.asTechTone(): TechTone = when (this) {
 }
 
 internal object DiagBands {
-    /** A 0-100 success rate: below 80 % failing, 80-95 % shaky, above healthy (the old warning cut was 80 %). */
-    val successRate: List<TechBand> = listOf(
-        TechBand(0f, 80f, TechTone.HIGH, "Failing"),
-        TechBand(80f, 95f, TechTone.MEDIUM, "Shaky"),
-        TechBand(95f, 100f, TechTone.GOOD, "Healthy")
-    )
-
-    /** Threading health score 0-100 (the dashboard's cuts: under 60 poor, under 80 fair). */
-    val healthScore: List<TechBand> = listOf(
-        TechBand(0f, 60f, TechTone.HIGH, "Poor"),
-        TechBand(60f, 80f, TechTone.MEDIUM, "Fair"),
-        TechBand(80f, 100f, TechTone.GOOD, "Healthy")
-    )
-
     /** Share of a memory limit in use, 0-100. */
     val memoryUse: List<TechBand> = listOf(
         TechBand(0f, 70f, TechTone.GOOD, "OK"),

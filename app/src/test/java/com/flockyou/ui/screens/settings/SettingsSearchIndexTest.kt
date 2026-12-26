@@ -40,6 +40,14 @@ class SettingsSearchIndexTest {
     }
 
     @Test
+    fun `battery saver finds the battery-adaptive setting`() {
+        val hit = search("battery-adaptive").first()
+        assertEquals("background_battery_adaptive", hit.id)
+        assertEquals(Route.BackgroundScanning, hit.route)
+        assertTrue(search("battery saver").any { it.id == "background_battery_adaptive" })
+    }
+
+    @Test
     fun `airtag goes to Protection`() {
         assertEquals(Route.Protection, search("airtag").first().route)
         assertEquals(Route.Protection, search("AirTag").first().route)

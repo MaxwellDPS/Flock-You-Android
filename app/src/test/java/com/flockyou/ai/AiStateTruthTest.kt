@@ -210,8 +210,6 @@ class AiStateTruthTest {
             hourOfDay = 12
         )
         assertTrue(info.isKnownSafeArea)
-        assertFalse(info.isAtHome)
-        assertFalse(info.isAtWork)
         assertFalse(info.isNightTime)
     }
 

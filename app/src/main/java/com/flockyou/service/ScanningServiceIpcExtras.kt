@@ -16,7 +16,8 @@ import kotlinx.coroutines.launch
  *   in-memory list
  * - MSG_UPDATE_EPHEMERAL_DETECTION / MSG_DELETE_EPHEMERAL_DETECTION: the in-memory detection
  *   list lives in the service process, so the UI cannot edit it directly.
- * - MSG_LEARN_DEVICE_SIGNATURE: learned signatures are matched in the service process.
+ * - MSG_LEARN_DEVICE_SIGNATURE / MSG_REMOVE_LEARNED_SIGNATURE: learned signatures are matched in
+ *   the service process.
  * - MSG_ADSB_REQUEST_USB_PERMISSION: the aircraft receiver's USB stick is opened by the
  *   service, so the permission dialog is asked for there (AdsbSubsystem.kt).
  */
@@ -116,6 +117,11 @@ internal fun ScanningService.handleDetectionIpcMessage(msg: Message): Boolean {
             }
             true
         }
+        ScanningServiceIpc.MSG_REMOVE_LEARNED_SIGNATURE -> {
+            val id = data?.getString(ScanningServiceIpc.KEY_SIGNATURE_ID)
+            if (!id.isNullOrEmpty()) learnedSignatureHandler.removeSignature(id)
+            true
+        }
         else -> false
     }
 }
@@ -135,17 +141,32 @@ private fun ScanningService.launchDetectionCommand(what: String, block: suspend 
 /**
  * Learn a signature from a stored detection (in-memory list first, then the database).
  * Only BLE and WiFi detections carry something a signature can be built from.
+ *
+ * Nothing is learned in ephemeral mode: a signature is an observed address kept on disk. The stored
+ * setting is read here; when it cannot be read nothing is written.
  */
 private suspend fun ScanningService.learnSignatureFromDetection(detectionId: String) {
+    val ephemeral = try {
+        privacySettingsRepository.settings.first().ephemeralModeEnabled
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        true
+    }
+    if (ephemeral) {
+        Log.i(TAG, "Signature not learned: ephemeral mode")
+        return
+    }
     val detection = ephemeralRepository.getDetectionById(detectionId)
         ?: if (ScanningServiceState.isDatabaseAvailable.value) repository.getDetectionById(detectionId) else null
     if (detection == null) {
         Log.w(TAG, "Cannot learn signature: detection $detectionId not found")
         return
     }
-    val mac = detection.macAddress
-    if (mac.isNullOrBlank()) {
-        Log.w(TAG, "Cannot learn signature: detection $detectionId has no MAC address")
+    // Some rows keep a key of their own in this column: that is no device to recognise
+    val mac = com.flockyou.data.model.DetectionAddress.deviceAddressOrNull(detection.macAddress)
+    if (mac == null) {
+        Log.w(TAG, "Cannot learn signature: detection $detectionId has no device address")
         return
     }
     when (detection.protocol) {

@@ -10,7 +10,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
-import com.flockyou.monitoring.ScannerThreadingMonitor
 import com.flockyou.service.DetectorHealthStatus
 import com.flockyou.service.SubsystemStatus
 import com.flockyou.ui.components.ProvideAdvancedMode
@@ -21,19 +20,12 @@ import com.flockyou.ui.components.UiTimeFormat
 import com.flockyou.ui.components.viz.TechGroups
 import com.flockyou.ui.theme.FlockTheme
 import com.flockyou.ui.theme.FlockYouTheme
-import java.util.Locale
 
 private const val DIAG_TIME_PATTERN = "MMM d, HH:mm:ss"
 
 /** Absolute time for diagnostics, or null (em dash) for 0 / null. Pure, for tests. */
 internal fun diagnosticsTime(epochMillis: Long?): String? =
     epochMillis?.takeIf { it > 0 }?.let { UiTimeFormat.format(it, DIAG_TIME_PATTERN) }
-
-/** "97.5%" from a 0..1 rate. */
-internal fun diagnosticsPercent(rate: Double): String = String.format(Locale.US, "%.1f%%", rate * 100.0)
-
-/** "12.3 ms". */
-internal fun diagnosticsMillis(ms: Double): String = String.format(Locale.US, "%.1f ms", ms)
 
 /**
  * Advanced-only "Sensor diagnostics" section of a sensor screen (the per-sensor slice of the service health
@@ -44,18 +36,15 @@ internal fun diagnosticsMillis(ms: Double): String = String.format(Locale.US, "%
  *   [SubsystemStatus.Paused] reason, which is always visible).
  * - [detectorHealth]: running / healthy flags, failure and restart counts, last success / restart / error times and
  *   the last error.
- * - [scannerState]: success rate on its bands, stalled (+ for how long) / active, executions (+ per minute), average /
- *   min / max execution time, queue depth, threads, last error.
  * - [extra] rows supplied by the screen.
  *
- * Then a folded [RawFieldsSection] for each object, so every field (including ones without a bespoke block above,
- * such as recent errors and thread names) stays reachable.
+ * Then a folded [RawFieldsSection] for each object, so every field (including ones without a bespoke block above)
+ * stays reachable.
  */
 @Composable
 fun SensorDiagnosticsSection(
     subsystemStatus: SubsystemStatus?,
     detectorHealth: DetectorHealthStatus?,
-    scannerState: ScannerThreadingMonitor.ScannerThreadState?,
     extra: List<RawField> = emptyList(),
     modifier: Modifier = Modifier
 ) {
@@ -64,8 +53,8 @@ fun SensorDiagnosticsSection(
         title = "Sensor diagnostics",
         visibleInSimpleMode = false
     ) { _ ->
-        val groups = remember(subsystemStatus, detectorHealth, scannerState, extra) {
-            sensorDiagnosticsTechGroups(subsystemStatus, detectorHealth, scannerState, extra)
+        val groups = remember(subsystemStatus, detectorHealth, extra) {
+            sensorDiagnosticsTechGroups(subsystemStatus, detectorHealth, extra)
         }
         TechGroups(groups)
 
@@ -80,7 +69,6 @@ fun SensorDiagnosticsSection(
             RawFieldsSection(fields = statusFields, title = "Status · all fields", initiallyExpanded = false)
         }
         if (detectorHealth != null) RawFieldsSection(obj = detectorHealth, title = "Detector · all fields", initiallyExpanded = false)
-        if (scannerState != null) RawFieldsSection(obj = scannerState, title = "Scanner · all fields", initiallyExpanded = false)
     }
 }
 
@@ -105,14 +93,6 @@ private fun DiagnosticsGallery() {
                 lastError = "Scan throttled",
                 lastErrorTime = now - 90_000,
                 restartCount = 2
-            ),
-            scannerState = ScannerThreadingMonitor.ScannerThreadState(
-                scannerId = "wifi",
-                totalExecutions = 1204,
-                executionsPerMinute = 2.0,
-                successRate = 0.975,
-                avgExecutionTimeMs = 12.3,
-                threadNames = listOf("wifi-scan-1")
             ),
             extra = listOf(RawField("throttleWindow", "4 scans / 2 min"))
         )

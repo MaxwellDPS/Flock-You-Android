@@ -73,7 +73,8 @@ object ProbeCatalog {
         type = ProbeType.ACTIVE,
         hardware = ProbeHardware.BLE,
         targetSystem = "Body Cams / Holsters",
-        mechanism = "Send SCAN_REQ to force Model Name/Unit ID in SCAN_RSP",
+        mechanism = "Send SCAN_REQ so nearby BLE devices answer. Answers show up as ordinary Bluetooth " +
+            "devices; no model name or unit ID is read from them",
         requiresConsent = true,
         consentWarning = "Active BLE scanning is detectable. Use only for authorized testing."
     )
@@ -105,7 +106,8 @@ object ProbeCatalog {
         type = ProbeType.ACTIVE,
         hardware = ProbeHardware.WIFI,
         targetSystem = "Police Laptops",
-        mechanism = "Broadcast Probe Requests for fleet SSIDs to force hidden MDTs to decloak",
+        mechanism = "Broadcast Probe Requests for the fleet SSID NETMOTION. Replies are not captured, so " +
+            "a finished run only means the request was sent",
         requiresConsent = true,
         consentWarning = "Broadcasting probe requests may trigger network security alerts."
     )
@@ -185,7 +187,8 @@ object ProbeCatalog {
         type = ProbeType.ACTIVE,
         hardware = ProbeHardware.WIFI, // 2.4GHz via ESP32
         targetSystem = "Smart Meters (AMI)",
-        mechanism = "Send Beacon Request to map mesh network density & orphan nodes",
+        mechanism = "Would send a Zigbee Beacon Request. Not possible with any supported ESP32 board: " +
+            "none has a Zigbee (802.15.4) radio the Flipper app can use",
         requiresConsent = true,
         consentWarning = "Active Zigbee probing may disrupt smart home devices. Use in controlled environments only."
     )
@@ -367,7 +370,7 @@ object ProbeCatalog {
         type = ProbeType.PHYSICAL,
         hardware = ProbeHardware.ONEWIRE,
         targetSystem = "iButton / Dallas",
-        mechanism = "Clone/Emulate DS1990A keys for heavy equipment/POS access",
+        mechanism = "Would emulate a DS1990A key. Not implemented: Flock Bridge has no iButton emulation",
         requiresConsent = true,
         consentWarning = "iButton cloning requires authorization from the asset owner."
     )

@@ -1,7 +1,6 @@
 package com.flockyou.auto
 
 import android.content.Intent
-import android.net.Uri
 import android.util.Log
 import androidx.car.app.CarContext
 import androidx.car.app.CarToast
@@ -15,6 +14,7 @@ import androidx.car.app.model.Template
 import androidx.core.graphics.drawable.IconCompat
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
+import com.flockyou.MainActivity
 import com.flockyou.R
 import com.flockyou.data.model.Detection
 import com.flockyou.data.model.ThreatLevel
@@ -445,15 +445,13 @@ class AutoMainScreen(carContext: CarContext) : Screen(carContext) {
         // Attempt to open the main app for detailed information
         // The user should only interact with this when safely parked
         try {
-            val intent = Intent(Intent.ACTION_VIEW).apply {
-                data = Uri.parse("flockyou://detections")
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK
-            }
+            val intent = Intent(carContext, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             carContext.startActivity(intent)
             Log.d(TAG, "Successfully launched details activity")
         } catch (e: Exception) {
             Log.w(TAG, "Could not open details activity", e)
-            // If deep link fails, the toast message is sufficient
+            // Android may refuse a start from the background; the toast is sufficient then
         }
     }
 

@@ -58,18 +58,6 @@ typedef struct {
 } WifiNetworkExtended;
 
 // ============================================================================
-// Probe Request Info
-// ============================================================================
-
-typedef struct {
-    uint8_t sta_mac[6];         // Station MAC
-    char target_ssid[33];       // SSID being probed for
-    int8_t rssi;
-    uint8_t channel;
-    uint32_t timestamp;
-} WifiProbeRequest;
-
-// ============================================================================
 // Deauth Frame Info (for WIPS)
 // ============================================================================
 
@@ -93,10 +81,6 @@ typedef bool (*WifiNetworkCallback)(
     const WifiNetworkExtended* network,
     void* context);
 
-typedef void (*WifiProbeCallback)(
-    const WifiProbeRequest* probe,
-    void* context);
-
 typedef void (*WifiDeauthDetectionCallback)(
     const WifiDeauthDetection* deauth,
     void* context);
@@ -112,14 +96,12 @@ typedef void (*WifiScanCompleteCallback)(
 typedef struct {
     WifiScanMode scan_mode;
     bool detect_hidden;         // Try to detect hidden networks
-    bool monitor_probes;        // Monitor probe requests
     bool detect_deauths;        // Detect deauth attacks (for WIPS)
     uint8_t channel;            // 0 = channel hop, 1-14 = fixed channel
     uint32_t dwell_time_ms;     // Time per channel when hopping (default: 100ms)
     int8_t rssi_threshold;      // Minimum RSSI to report (default: -90 dBm)
 
     WifiNetworkCallback network_callback;
-    WifiProbeCallback probe_callback;
     WifiDeauthDetectionCallback deauth_callback;
     WifiScanCompleteCallback complete_callback;
     void* callback_context;
@@ -134,7 +116,6 @@ typedef struct {
     uint32_t networks_found;
     uint32_t unique_networks;
     uint32_t hidden_networks;
-    uint32_t probes_captured;
     uint32_t deauths_detected;
     uint32_t channels_scanned;
 } WifiScannerStats;

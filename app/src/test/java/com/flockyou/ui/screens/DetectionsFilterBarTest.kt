@@ -98,6 +98,13 @@ class DetectionsFilterBarTest {
     }
 
     @Test
+    fun `threshold menu offers the default and labels the score`() {
+        assertTrue(DetectionFilterUiState().fpFilterThreshold in FP_THRESHOLD_OPTIONS)
+        assertTrue(FP_THRESHOLD_OPTIONS.all { it > 0f && it < 1f })
+        assertEquals("Hide at 0.60 or more", fpThresholdOptionLabel(0.6f))
+    }
+
+    @Test
     fun `threat level summary names one or two levels, counts more`() {
         assertNull(threatLevelChipSummary(emptySet()))
         assertEquals("HIGH", threatLevelChipSummary(setOf(ThreatLevel.HIGH)))

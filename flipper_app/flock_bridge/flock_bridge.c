@@ -200,7 +200,6 @@ static void flock_bridge_configure_scheduler(FlockBridgeApp* app) {
         .ble_detect_trackers = true,
         .wifi_scan_interval_ms = 10000,
         .wifi_channel = 0,
-        .wifi_monitor_probes = true,
         .wifi_detect_deauths = true,
         .subghz_callback = on_subghz_detection,
         .subghz_status_callback = on_subghz_scan_status,

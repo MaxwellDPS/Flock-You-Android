@@ -23,7 +23,6 @@ import com.flockyou.detection.handler.BleDetectionResult
 import com.flockyou.worker.BackgroundAnalysisWorker
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.launch
 
 /**
  * Detection result handling and database storage for ScanningService.
@@ -677,6 +676,13 @@ internal fun ScanningService.sendDetectionNotification(
 
 // ==================== Automation Broadcasts ====================
 
+/** Position extras of an automation broadcast; nothing without a complete position. */
+internal fun Intent.putPosition(latitude: Double?, longitude: Double?) {
+    if (latitude == null || longitude == null) return
+    putExtra(com.flockyou.data.BroadcastSettings.EXTRA_LATITUDE, latitude)
+    putExtra(com.flockyou.data.BroadcastSettings.EXTRA_LONGITUDE, longitude)
+}
+
 /**
  * Send a broadcast for a detection event to automation apps (Tasker, Automate, etc.)
  */
@@ -685,7 +691,7 @@ internal fun ScanningService.sendDetectionBroadcast(detection: Detection) {
     if (!settings.enabled || !settings.broadcastOnDetection) return
 
     // Check minimum threat level
-    if (!meetsMinThreatLevel(detection.threatLevel, settings.minThreatLevel)) return
+    if (!meetsMinThreatLevel(detection.threatLevel.name, settings.minThreatLevel)) return
 
     val intent = Intent(com.flockyou.data.BroadcastSettings.ACTION_DETECTION).apply {
         putExtra(com.flockyou.data.BroadcastSettings.EXTRA_DETECTION_ID, detection.id)
@@ -703,10 +709,7 @@ internal fun ScanningService.sendDetectionBroadcast(detection: Detection) {
         putExtra(com.flockyou.data.BroadcastSettings.EXTRA_TIMESTAMP, detection.timestamp)
         putExtra(com.flockyou.data.BroadcastSettings.EXTRA_MANUFACTURER, detection.manufacturer)
 
-        if (settings.includeLocation) {
-            detection.latitude?.let { putExtra(com.flockyou.data.BroadcastSettings.EXTRA_LATITUDE, it) }
-            detection.longitude?.let { putExtra(com.flockyou.data.BroadcastSettings.EXTRA_LONGITUDE, it) }
-        }
+        if (settings.includeLocation) putPosition(detection.latitude, detection.longitude)
 
         // Allow explicit receivers
         setPackage(settings.targetPackageOrNull)
@@ -722,12 +725,14 @@ internal fun ScanningService.sendDetectionBroadcast(detection: Detection) {
 internal fun ScanningService.sendCellularAnomalyBroadcast(anomaly: CellularMonitor.CellularAnomaly) {
     val settings = currentBroadcastSettings
     if (!settings.enabled || !settings.broadcastOnCellularAnomaly) return
+    if (!meetsMinThreatLevel(anomaly.severity.name, settings.minThreatLevel)) return
 
     val intent = Intent(com.flockyou.data.BroadcastSettings.ACTION_CELLULAR_ANOMALY).apply {
         putExtra(com.flockyou.data.BroadcastSettings.EXTRA_ANOMALY_TYPE, anomaly.type.name)
         putExtra(com.flockyou.data.BroadcastSettings.EXTRA_ANOMALY_DESCRIPTION, anomaly.description)
         putExtra(com.flockyou.data.BroadcastSettings.EXTRA_THREAT_LEVEL, anomaly.severity.name)
         putExtra(com.flockyou.data.BroadcastSettings.EXTRA_TIMESTAMP, anomaly.timestamp)
+        if (settings.includeLocation) putPosition(anomaly.latitude, anomaly.longitude)
         setPackage(settings.targetPackageOrNull)
     }
 
@@ -743,13 +748,16 @@ internal fun ScanningService.sendCellularAnomalyBroadcast(anomaly: CellularMonit
 internal fun ScanningService.broadcastShannonAnomaly(anomaly: com.flockyou.shannon.ShannonAnomaly) {
     val settings = currentBroadcastSettings
     if (!settings.enabled || !settings.broadcastOnCellularAnomaly) return
+    if (!meetsMinThreatLevel(anomaly.severity.name, settings.minThreatLevel)) return
 
-    val intent = Intent("com.flockyou.SHANNON_SDM_ANOMALY").apply {
+    val intent = Intent(com.flockyou.data.BroadcastSettings.ACTION_SHANNON_SDM_ANOMALY).apply {
         putExtra(com.flockyou.data.BroadcastSettings.EXTRA_ANOMALY_TYPE, anomaly.type.name)
         putExtra(com.flockyou.data.BroadcastSettings.EXTRA_ANOMALY_DESCRIPTION, anomaly.description)
         putExtra(com.flockyou.data.BroadcastSettings.EXTRA_THREAT_LEVEL, anomaly.severity.name)
         putExtra(com.flockyou.data.BroadcastSettings.EXTRA_TIMESTAMP, anomaly.timestamp)
         putExtra("confidence", anomaly.confidence)
+        // The anomaly has no position of its own: where the phone is now
+        if (settings.includeLocation) currentLocation?.let { putPosition(it.latitude, it.longitude) }
         setPackage(settings.targetPackageOrNull)
     }
 
@@ -763,12 +771,15 @@ internal fun ScanningService.broadcastShannonAnomaly(anomaly: com.flockyou.shann
 internal fun ScanningService.sendSatelliteAnomalyBroadcast(anomaly: com.flockyou.monitoring.SatelliteMonitor.SatelliteAnomaly) {
     val settings = currentBroadcastSettings
     if (!settings.enabled || !settings.broadcastOnSatelliteAnomaly) return
+    if (!meetsMinThreatLevel(anomaly.severity.name, settings.minThreatLevel)) return
 
     val intent = Intent(com.flockyou.data.BroadcastSettings.ACTION_SATELLITE_ANOMALY).apply {
         putExtra(com.flockyou.data.BroadcastSettings.EXTRA_ANOMALY_TYPE, anomaly.type.name)
         putExtra(com.flockyou.data.BroadcastSettings.EXTRA_ANOMALY_DESCRIPTION, anomaly.description)
         putExtra(com.flockyou.data.BroadcastSettings.EXTRA_THREAT_LEVEL, anomaly.severity.name)
         putExtra(com.flockyou.data.BroadcastSettings.EXTRA_TIMESTAMP, anomaly.timestamp)
+        // The anomaly has no position of its own: where the phone is now
+        if (settings.includeLocation) currentLocation?.let { putPosition(it.latitude, it.longitude) }
         setPackage(settings.targetPackageOrNull)
     }
 
@@ -782,6 +793,7 @@ internal fun ScanningService.sendSatelliteAnomalyBroadcast(anomaly: com.flockyou
 internal fun ScanningService.sendWifiAnomalyBroadcast(anomaly: RogueWifiMonitor.WifiAnomaly) {
     val settings = currentBroadcastSettings
     if (!settings.enabled || !settings.broadcastOnWifiAnomaly) return
+    if (!meetsMinThreatLevel(anomaly.severity.name, settings.minThreatLevel)) return
 
     val intent = Intent(com.flockyou.data.BroadcastSettings.ACTION_WIFI_ANOMALY).apply {
         putExtra(com.flockyou.data.BroadcastSettings.EXTRA_ANOMALY_TYPE, anomaly.type.name)
@@ -790,6 +802,7 @@ internal fun ScanningService.sendWifiAnomalyBroadcast(anomaly: RogueWifiMonitor.
         putExtra(com.flockyou.data.BroadcastSettings.EXTRA_TIMESTAMP, anomaly.timestamp)
         putExtra(com.flockyou.data.BroadcastSettings.EXTRA_SSID, anomaly.ssid)
         putExtra(com.flockyou.data.BroadcastSettings.EXTRA_MAC_ADDRESS, anomaly.bssid)
+        if (settings.includeLocation) putPosition(anomaly.latitude, anomaly.longitude)
         setPackage(settings.targetPackageOrNull)
     }
 
@@ -803,12 +816,14 @@ internal fun ScanningService.sendWifiAnomalyBroadcast(anomaly: RogueWifiMonitor.
 internal fun ScanningService.sendRfAnomalyBroadcast(anomaly: RfSignalAnalyzer.RfAnomaly) {
     val settings = currentBroadcastSettings
     if (!settings.enabled || !settings.broadcastOnRfAnomaly) return
+    if (!meetsMinThreatLevel(anomaly.severity.name, settings.minThreatLevel)) return
 
     val intent = Intent(com.flockyou.data.BroadcastSettings.ACTION_RF_ANOMALY).apply {
         putExtra(com.flockyou.data.BroadcastSettings.EXTRA_ANOMALY_TYPE, anomaly.type.name)
         putExtra(com.flockyou.data.BroadcastSettings.EXTRA_ANOMALY_DESCRIPTION, anomaly.description)
         putExtra(com.flockyou.data.BroadcastSettings.EXTRA_THREAT_LEVEL, anomaly.severity.name)
         putExtra(com.flockyou.data.BroadcastSettings.EXTRA_TIMESTAMP, anomaly.timestamp)
+        if (settings.includeLocation) putPosition(anomaly.latitude, anomaly.longitude)
         setPackage(settings.targetPackageOrNull)
     }
 
@@ -822,12 +837,14 @@ internal fun ScanningService.sendRfAnomalyBroadcast(anomaly: RfSignalAnalyzer.Rf
 internal fun ScanningService.sendUltrasonicAnomalyBroadcast(anomaly: UltrasonicDetector.UltrasonicAnomaly) {
     val settings = currentBroadcastSettings
     if (!settings.enabled || !settings.broadcastOnUltrasonic) return
+    if (!meetsMinThreatLevel(anomaly.severity.name, settings.minThreatLevel)) return
 
     val intent = Intent(com.flockyou.data.BroadcastSettings.ACTION_ULTRASONIC).apply {
         putExtra(com.flockyou.data.BroadcastSettings.EXTRA_ANOMALY_TYPE, anomaly.type.name)
         putExtra(com.flockyou.data.BroadcastSettings.EXTRA_ANOMALY_DESCRIPTION, anomaly.description)
         putExtra(com.flockyou.data.BroadcastSettings.EXTRA_THREAT_LEVEL, anomaly.severity.name)
         putExtra(com.flockyou.data.BroadcastSettings.EXTRA_TIMESTAMP, anomaly.timestamp)
+        if (settings.includeLocation) putPosition(anomaly.latitude, anomaly.longitude)
         setPackage(settings.targetPackageOrNull)
     }
 
@@ -841,6 +858,7 @@ internal fun ScanningService.sendUltrasonicAnomalyBroadcast(anomaly: UltrasonicD
 internal fun ScanningService.sendGnssAnomalyBroadcast(anomaly: com.flockyou.monitoring.GnssSatelliteMonitor.GnssAnomaly) {
     val settings = currentBroadcastSettings
     if (!settings.enabled || !settings.broadcastOnGnssAnomaly) return
+    if (!meetsMinThreatLevel(anomaly.severity.name, settings.minThreatLevel)) return
 
     val intent = Intent(com.flockyou.data.BroadcastSettings.ACTION_GNSS_ANOMALY).apply {
         putExtra(com.flockyou.data.BroadcastSettings.EXTRA_ANOMALY_TYPE, anomaly.type.name)
@@ -850,10 +868,7 @@ internal fun ScanningService.sendGnssAnomalyBroadcast(anomaly: com.flockyou.moni
         putExtra("technical_details", anomaly.technicalDetails)
         putExtra("affected_constellations", anomaly.affectedConstellations.joinToString(",") { it.code })
         putExtra("confidence", anomaly.confidence.name)
-        if (settings.includeLocation) {
-            anomaly.latitude?.let { putExtra(com.flockyou.data.BroadcastSettings.EXTRA_LATITUDE, it) }
-            anomaly.longitude?.let { putExtra(com.flockyou.data.BroadcastSettings.EXTRA_LONGITUDE, it) }
-        }
+        if (settings.includeLocation) putPosition(anomaly.latitude, anomaly.longitude)
         setPackage(settings.targetPackageOrNull)
     }
 
@@ -864,9 +879,9 @@ internal fun ScanningService.sendGnssAnomalyBroadcast(anomaly: com.flockyou.moni
 /**
  * Check if a threat level meets the minimum threshold
  */
-internal fun meetsMinThreatLevel(actual: ThreatLevel, minimum: String): Boolean {
+internal fun meetsMinThreatLevel(actual: String, minimum: String): Boolean {
     val levels = listOf("INFO", "LOW", "MEDIUM", "HIGH", "CRITICAL")
-    val actualIndex = levels.indexOf(actual.name)
+    val actualIndex = levels.indexOf(actual)
     val minIndex = levels.indexOf(minimum)
     return actualIndex >= minIndex
 }
@@ -1009,45 +1024,6 @@ internal suspend fun ScanningService.processSatelliteWithHandler(
 }
 
 // ==================== LLM Warm-up ====================
-
-/**
- * Warm up the LLM engine in the background.
- * This pre-initializes the engine and runs a simple test inference to ensure
- * the first real FP analysis is fast.
- *
- * Runs asynchronously in serviceScope so it doesn't block scanning startup.
- * Failures are logged but don't crash the service - we fall back to rule-based.
- */
-internal fun ScanningService.warmUpLlmEngine() {
-    serviceScope.launch {
-        try {
-            Log.i(TAG, "Starting LLM warm-up in background...")
-            val startTime = System.currentTimeMillis()
-
-            // Check if LLM engine is available
-            val activeEngine = llmEngineManager.activeEngine.value
-            if (activeEngine == com.flockyou.ai.LlmEngine.RULE_BASED) {
-                Log.d(TAG, "LLM warm-up skipped - using rule-based engine only")
-                return@launch
-            }
-
-            // Run a simple test prompt to warm up the model
-            // This forces the model to load into memory and JIT compile
-            val warmupPrompt = "Classify: Is a device named 'TestDevice' a surveillance device? Answer YES or NO."
-            val response = llmEngineManager.generateResponse(warmupPrompt)
-
-            val elapsed = System.currentTimeMillis() - startTime
-            if (response != null) {
-                Log.i(TAG, "LLM warm-up completed in ${elapsed}ms (engine: ${llmEngineManager.activeEngine.value})")
-            } else {
-                Log.w(TAG, "LLM warm-up completed but returned null response (engine may fall back to rule-based)")
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "LLM warm-up failed (will use rule-based FP analysis): ${e.message}")
-            // Don't rethrow - warm-up failure is not critical
-        }
-    }
-}
 
 // ==================== Cross-Domain Correlation Alerts ====================
 

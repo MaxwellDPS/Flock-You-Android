@@ -233,36 +233,6 @@ class FlipperClient(private val context: Context) {
 
     fun isConnected(): Boolean = _connectionState.value == FlipperConnectionState.READY
 
-    fun requestWifiScan(): Boolean = when (_connectionType.value) {
-        ConnectionType.BLUETOOTH -> { scope.launch { bleClient?.requestWifiScan() }; true }
-        ConnectionType.USB -> usbClient?.requestWifiScan() ?: false
-        ConnectionType.NONE -> false
-    }
-
-    fun requestSubGhzScan(freqStart: Long = 300_000_000L, freqEnd: Long = 928_000_000L): Boolean = when (_connectionType.value) {
-        ConnectionType.BLUETOOTH -> { scope.launch { bleClient?.requestSubGhzScan(freqStart, freqEnd) }; true }
-        ConnectionType.USB -> usbClient?.requestSubGhzScan(freqStart, freqEnd) ?: false
-        ConnectionType.NONE -> false
-    }
-
-    fun requestBleScan(): Boolean = when (_connectionType.value) {
-        ConnectionType.BLUETOOTH -> bleClient?.send(FlipperProtocol.createBleScanRequest()) ?: false
-        ConnectionType.USB -> usbClient?.requestBleScan() ?: false
-        ConnectionType.NONE -> false
-    }
-
-    fun requestIrScan(): Boolean = when (_connectionType.value) {
-        ConnectionType.BLUETOOTH -> bleClient?.send(FlipperProtocol.createIrScanRequest()) ?: false
-        ConnectionType.USB -> usbClient?.requestIrScan() ?: false
-        ConnectionType.NONE -> false
-    }
-
-    fun requestNfcScan(): Boolean = when (_connectionType.value) {
-        ConnectionType.BLUETOOTH -> bleClient?.send(FlipperProtocol.createNfcScanRequest()) ?: false
-        ConnectionType.USB -> usbClient?.requestNfcScan() ?: false
-        ConnectionType.NONE -> false
-    }
-
     fun requestStatus(): Boolean = when (_connectionType.value) {
         ConnectionType.BLUETOOTH -> { scope.launch { bleClient?.requestStatus() }; true }
         ConnectionType.USB -> usbClient?.requestStatus() ?: false
