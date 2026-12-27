@@ -418,6 +418,42 @@ object VehicleWifiRules {
     /** The same router seen travelling with the user (HIGH band: alerts). */
     const val VEHICLE_ROUTER_TRAVELLING_SCORE = 75
 
+    /**
+     * The same router heard again at one spot on a later day, and never anywhere else (LOW band).
+     *
+     * Detection-lowering change (MEDIUM 55 -> LOW 40), justification: approved by the owner on
+     * 2026-12-26. One drive (Sacramento - Bakersfield, one phone) stored 61 MEDIUM rows from 43
+     * such routers. 28 of the 43 had been heard on drives five and six days before, every one
+     * within 1.5 km of the same spot: roadside equipment, not vehicles (inferred, not visited).
+     * Still reported: the router is stored at LOW with the reason; the first pass is MEDIUM; an
+     * agency name, and a router that travels with the user, are HIGH as before.
+     * Can be missed: an unmarked police car whose router keeps its factory name and that is
+     * parked at the same spot on both days is stored at LOW.
+     */
+    const val VEHICLE_ROUTER_FIXED_SITE_SCORE = 40
+
+    /** A later day: at least this long after the earlier sighting (a daily commute is about 24 h). */
+    const val FIXED_SITE_MIN_AGE_MS = 20 * 60 * 60_000L
+
+    const val FIXED_SITE_FACTOR = "Heard near this same spot on an earlier day and nowhere else: " +
+        "probably fixed roadside equipment (a vehicle parked here both times looks the same)"
+
+    /**
+     * Whether the remembered [places] of an access point show one fixed site: heard near
+     * ([latitude], [longitude]) at least [FIXED_SITE_MIN_AGE_MS] ago, and at no place
+     * [MOBILE_MIN_SPREAD_M] or more from here. The phone's position is what is known, and on a
+     * freeway the same router is first heard up to about a kilometre apart, so the limit is the
+     * distance from which an access point counts as having travelled. An unknown position is
+     * no evidence.
+     */
+    fun isFixedSite(places: List<PlaceVisit>, latitude: Double?, longitude: Double?, now: Long): Boolean {
+        if (latitude == null || longitude == null) return false
+        val allNear = places.all {
+            PlaceBaselinePolicy.distanceMeters(it.latitude, it.longitude, latitude, longitude) < MOBILE_MIN_SPREAD_M
+        }
+        return allNear && places.any { now - it.firstSeen >= FIXED_SITE_MIN_AGE_MS }
+    }
+
     fun isVehicleGradeRouterSsid(ssid: String): Boolean =
         VEHICLE_GRADE_ROUTER_SSID_PATTERNS.any { it.matches(ssid) }
 
@@ -478,9 +514,13 @@ object VehicleWifiRules {
      * HIGH when it travels with the user beyond a shared road ([SHARED_ROAD_FACTOR]). An
      * agency name keeps its level on the distance alone. Callers that have the sightings must
      * pass it.
+     *
+     * [fixedSite] ([isFixedSite]) lowers only a vehicle-grade router without an agency name that
+     * does not travel with the user.
      */
     fun emergencyVehicleVerdict(
-        ssid: String, bssid: String, spreadMeters: Double, outlastsSharedRoad: Boolean = true
+        ssid: String, bssid: String, spreadMeters: Double, outlastsSharedRoad: Boolean = true,
+        fixedSite: Boolean = false
     ): EmergencyVehicleVerdict? {
         if (!isEmergencyAgencySsid(ssid, bssid)) {
             // No agency name, but a vehicle-grade router on its maker's MAC is a vehicle. Who
@@ -490,13 +530,18 @@ object VehicleWifiRules {
             val travelling = farApart && outlastsSharedRoad
             return EmergencyVehicleVerdict(
                 corroborated = true,
-                threatScore = if (travelling) VEHICLE_ROUTER_TRAVELLING_SCORE else VEHICLE_ROUTER_SCORE,
+                threatScore = when {
+                    travelling -> VEHICLE_ROUTER_TRAVELLING_SCORE
+                    fixedSite -> VEHICLE_ROUTER_FIXED_SITE_SCORE
+                    else -> VEHICLE_ROUTER_SCORE
+                },
                 factors = listOfNotNull(
                     "Factory SSID of a vehicle-grade fleet router",
                     "Fleet router vendor MAC (${DetectionPatterns.matchMacPrefix(bssid)?.manufacturer})",
                     "Operator unknown: these routers are fitted to police, fire, EMS and transit vehicles",
                     if (travelling) "Seen over ${spreadMeters.toInt()} m - travelling with you" else null,
-                    if (farApart && !travelling) SHARED_ROAD_FACTOR else null
+                    if (farApart && !travelling) SHARED_ROAD_FACTOR else null,
+                    if (fixedSite && !travelling) FIXED_SITE_FACTOR else null
                 ),
                 agencyNamed = false
             )

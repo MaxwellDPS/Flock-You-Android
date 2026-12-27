@@ -304,6 +304,7 @@ private suspend fun ScanningService.processSupplementalAccessPoints(
     if (accessPoints.isEmpty()) return
     val location = currentLocation
     val matched = HashSet<String>()
+    loadVehicleRouterPlaces(accessPoints.map { it.ssid to it.bssid })
     for (ap in accessPoints) {
         val rssi = WifiRssi.storedValue(ap.signalDbm)
         learnedSignatureHandler.takeIf { it.hasSignatures() }?.processWifiNetwork(
