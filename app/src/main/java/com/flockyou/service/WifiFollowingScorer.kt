@@ -1,5 +1,6 @@
 package com.flockyou.service
 
+import com.flockyou.service.RogueWifiMonitor.AnomalyConfidence
 import com.flockyou.service.RogueWifiMonitor.FollowingNetworkAnalysis
 import com.flockyou.service.RogueWifiMonitor.NetworkSighting
 import com.flockyou.service.RogueWifiMonitor.SignalTrend
@@ -539,6 +540,48 @@ object WifiFollowingScorer {
         oneRideCapApplies(sightings) -> ONE_RIDE_CAP_FACTOR
         fastRoadCapApplies(sightings) -> FAST_ROAD_CAP_FACTOR
         else -> null
+    }
+
+    /** A car's Wi-Fi Direct group ("DIRECT-xy-Car_..."). Used for the level only, never to hold a report back. */
+    private val CAR_WIFI_DIRECT_SSID = Regex("(?i)^direct-[a-z0-9]{2}-car([ _-].*)?$")
+
+    /** Factor added when [carInTrafficCapApplies] lowered a report to MEDIUM. */
+    const val CAR_IN_TRAFFIC_CAP_FACTOR = "Named like a car's own hotspot and heard on one fast road only: probably " +
+        "a car in the same traffic. Rated higher if it stays an hour, through one of your stops or through 3 turns"
+
+    /**
+     * Whether a following report about a car's own hotspot is held at MEDIUM.
+     *
+     * Detection-lowering change (HIGH -> MEDIUM, nothing is dropped), justification: approved by
+     * the owner on 2026-12-26. On one freeway drive that day (one phone) two such networks,
+     * "myChevrolet" and a "DIRECT-xy-Car" group, were rated HIGH after 30 minutes; the owner
+     * confirmed that neither was the car they were in. Thirty minutes in the same traffic is
+     * ordinary on a freeway.
+     * Still reported: the network is stored at MEDIUM and rated HIGH again as soon as it stays an
+     * hour, through a stop or through 3 turns, is heard on foot or on another trip
+     * ([fastRoadCapApplies], [oneRideCapApplies]). A strong, steady signal ([analysis]) is
+     * never lowered: that transmitter is in or right beside the user's car. Every other name
+     * is rated as before.
+     * Can be missed: a car that tails the user on a freeway for 30 to 60 minutes without a stop
+     * or turns, with a factory hotspot name (or one chosen to look like it), is MEDIUM only.
+     */
+    fun carInTrafficCapApplies(
+        ssid: String?, analysis: FollowingNetworkAnalysis, sightings: List<NetworkSighting>
+    ): Boolean {
+        if (ssid.isNullOrEmpty() || !(isCarHotspotSsid(ssid) || CAR_WIFI_DIRECT_SSID.matches(ssid))) return false
+        if (analysis.isLikelyMobileHotspot) return false
+        return oneRideCapApplies(sightings) && fastRoadCapApplies(sightings)
+    }
+
+    /** The level of a following report scored [scored], and the reason when it is held below that. */
+    fun cappedConfidence(
+        scored: AnomalyConfidence, ssid: String?, analysis: FollowingNetworkAnalysis, sightings: List<NetworkSighting>
+    ): Pair<AnomalyConfidence, String?> {
+        if (scored.ordinal > AnomalyConfidence.MEDIUM.ordinal && carInTrafficCapApplies(ssid, analysis, sightings)) {
+            return AnomalyConfidence.MEDIUM to CAR_IN_TRAFFIC_CAP_FACTOR
+        }
+        val factor = if (scored == AnomalyConfidence.CRITICAL) criticalCapFactor(sightings) else null
+        return if (factor != null) AnomalyConfidence.HIGH to factor else scored to null
     }
 
     /**
