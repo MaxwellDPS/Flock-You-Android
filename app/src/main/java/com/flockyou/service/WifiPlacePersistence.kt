@@ -168,6 +168,28 @@ internal fun ScanningService.syncWifiPlaceMemory(monitor: RogueWifiMonitor, resu
     }
 }
 
+/**
+ * Before the signature handler rates vehicle-grade routers: load where they were heard on
+ * earlier days. [syncWifiPlaceMemory] loads after the scan, which is too late for a router
+ * passed on a freeway: it is often heard in one scan only. [networks] is name to address.
+ */
+internal suspend fun ScanningService.loadVehicleRouterPlaces(networks: List<Pair<String, String>>) {
+    val monitor = rogueWifiMonitor ?: return
+    if (!wifiPlaceStorageAllowed) return
+    val bssids = networks.filter { (ssid, bssid) -> VehicleWifiRules.isVehicleRouterOnVendorMac(ssid, bssid) }
+        .map { it.second.uppercase() }.distinct()
+    if (monitor.placeMemory.unhydrated(bssids).isEmpty()) return
+    val now = System.currentTimeMillis()
+    try {
+        wifiPlaceStore(monitor).sync(bssids, now, now - wifiPlaceRetentionMs()) { wifiPlaceStorageAllowed }
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        // Without history the router keeps its first-pass level
+        Log.e(TAG, "Failed to load vehicle router places", e)
+    }
+}
+
 /** The store of [monitor]'s place memory; one per monitor instance. */
 internal fun ScanningService.wifiPlaceStore(monitor: RogueWifiMonitor): WifiPlaceStore =
     monitor.placeStore ?: synchronized(monitor) {

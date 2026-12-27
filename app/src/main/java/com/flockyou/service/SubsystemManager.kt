@@ -431,6 +431,7 @@ internal fun ScanningService.startRogueWifiMonitoring() {
     // Fleet-router matches of the WiFi handler use the monitor's place memory as movement evidence
     wifiDetectionHandler.placeSpreadProvider = { bssid -> rogueWifiMonitor?.placeSpreadMeters(bssid) ?: 0.0 }
     wifiDetectionHandler.vehicleTravelProvider = { ssid, bssid -> rogueWifiMonitor?.vehicleRouterTravels(ssid, bssid) }
+    wifiDetectionHandler.placeVisitsProvider = { bssid -> rogueWifiMonitor?.placeMemory?.visits(bssid.uppercase()).orEmpty() }
     // Network-layer checks of the joined network; reports through rogueWifiMonitor's anomalies
     startJoinedNetworkMonitoring()
 

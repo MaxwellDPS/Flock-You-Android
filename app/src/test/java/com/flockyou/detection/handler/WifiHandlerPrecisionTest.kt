@@ -115,6 +115,32 @@ class WifiHandlerPrecisionTest {
         assertEquals(ThreatLevel.HIGH, detection.threatLevel)
     }
 
+    @Test
+    fun `vehicle router default name is MEDIUM on the first pass and LOW at the same spot days later`() {
+        val bssid = "00:30:44:5A:6B:7C"
+        val now = System.currentTimeMillis()
+        val day = 24 * 60 * 60_000L
+        fun visit(lat: Double, at: Long) = com.flockyou.service.VehicleWifiRules.PlaceVisit(lat, -117.10, at, at)
+        fun rated(lat: Double? = 32.70) = handler.handlePatternMatching(context("IBR900-b7c", bssid, lat = lat, timestamp = now))!!.detection
+
+        handler.placeVisitsProvider = { listOf(visit(32.70, now)) }
+        assertEquals(ThreatLevel.MEDIUM, rated().threatLevel)
+
+        handler.placeVisitsProvider = { listOf(visit(32.70, now), visit(32.704, now - 5 * day)) }
+        val fixed = rated()
+        assertEquals(DeviceType.POLICE_VEHICLE, fixed.deviceType)
+        assertEquals(ThreatLevel.LOW, fixed.threatLevel)
+        assertTrue(fixed.matchedPatterns!!.contains("probably fixed roadside equipment"))
+        // Position unknown: no evidence of a fixed site
+        assertEquals(ThreatLevel.MEDIUM, rated(lat = null).threatLevel)
+
+        // Also heard 11 km away: a vehicle
+        handler.placeVisitsProvider = { listOf(visit(32.70, now - 5 * day), visit(32.80, now - 2 * day)) }
+        assertEquals(ThreatLevel.MEDIUM, rated().threatLevel)
+        handler.placeVisitsProvider = { error("place memory unavailable") }
+        assertEquals(ThreatLevel.MEDIUM, rated().threatLevel)
+    }
+
     // ==================== Toll reader ====================
 
     @Test

@@ -367,6 +367,8 @@ internal suspend fun ScanningService.processWifiResults(
     // Process all scan results through WifiDetectionHandler
     serviceScope.launch {
         try {
+            @Suppress("DEPRECATION")
+            loadVehicleRouterPlaces(results.mapNotNull { r -> r.BSSID?.let { (r.SSID ?: "") to it } })
             val detections = wifiDetectionHandler.processData(results)
 
             // Store enriched WiFi SSID/MAC match data for LLM analysis

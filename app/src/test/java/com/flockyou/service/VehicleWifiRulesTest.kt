@@ -397,6 +397,50 @@ class VehicleWifiRulesTest {
         }
     }
 
+    // ==================== Fixed site ====================
+
+    private val siteNow = 1_800_000_000_000L
+    private val siteHour = 60 * 60_000L
+
+    /** One remembered place [metersNorth] of (37.0, -120.0), first heard [hoursAgo]. */
+    private fun siteVisit(metersNorth: Double, hoursAgo: Long) = VehicleWifiRules.PlaceVisit(
+        37.0 + metersNorth / 111_195.0, -120.0, siteNow - hoursAgo * siteHour, siteNow - hoursAgo * siteHour
+    )
+
+    private fun fixedSite(vararg places: VehicleWifiRules.PlaceVisit) =
+        VehicleWifiRules.isFixedSite(places.toList(), 37.0, -120.0, siteNow)
+
+    @Test
+    fun `fixed site needs an earlier day at the same spot and no other place`() {
+        assertTrue(fixedSite(siteVisit(0.0, 0), siteVisit(400.0, 120)))
+        assertFalse("first pass", fixedSite(siteVisit(0.0, 0)))
+        assertFalse("nothing remembered", fixedSite())
+        assertFalse("also heard elsewhere", fixedSite(siteVisit(0.0, 0), siteVisit(400.0, 120), siteVisit(9_000.0, 60)))
+        assertFalse(VehicleWifiRules.isFixedSite(listOf(siteVisit(0.0, 120)), null, null, siteNow))
+    }
+
+    @Test
+    fun `fixed site limits`() {
+        assertFalse(fixedSite(siteVisit(0.0, 19)))
+        assertTrue(fixedSite(siteVisit(0.0, 20)))
+        assertTrue(fixedSite(siteVisit(990.0, 48)))
+        assertFalse(fixedSite(siteVisit(1_010.0, 48)))
+    }
+
+    @Test
+    fun `fixed site lowers only a factory name that does not travel`() {
+        val fixed = VehicleWifiRules.emergencyVehicleVerdict("IBR900-0f3", cradlepointMac, 0.0, fixedSite = true)!!
+        assertEquals(VehicleWifiRules.VEHICLE_ROUTER_FIXED_SITE_SCORE, fixed.threatScore)
+        assertTrue(fixed.factors.contains(VehicleWifiRules.FIXED_SITE_FACTOR))
+        val first = VehicleWifiRules.emergencyVehicleVerdict("IBR900-0f3", cradlepointMac, 0.0)!!
+        assertEquals(VehicleWifiRules.VEHICLE_ROUTER_SCORE, first.threatScore)
+        val travelling = VehicleWifiRules.emergencyVehicleVerdict("IBR900-0f3", cradlepointMac, 1500.0, fixedSite = true)!!
+        assertEquals(VehicleWifiRules.VEHICLE_ROUTER_TRAVELLING_SCORE, travelling.threatScore)
+        assertFalse(travelling.factors.contains(VehicleWifiRules.FIXED_SITE_FACTOR))
+        val agency = VehicleWifiRules.emergencyVehicleVerdict("TCFD Engine 25", cradlepointMac, 0.0, fixedSite = true)!!
+        assertEquals(VehicleWifiRules.EMERGENCY_VEHICLE_CORROBORATED_SCORE, agency.threatScore)
+    }
+
     // ==================== Shared road ====================
 
     @Test

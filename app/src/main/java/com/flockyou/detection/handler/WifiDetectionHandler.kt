@@ -138,6 +138,24 @@ class WifiDetectionHandler @Inject constructor(
     @Volatile
     var vehicleTravelProvider: ((String, String) -> Boolean?)? = null
 
+    /**
+     * The remembered places of an access point (address), over days and restarts, from the same
+     * place memory. Null until the service has set it.
+     */
+    @Volatile
+    var placeVisitsProvider: ((String) -> List<VehicleWifiRules.PlaceVisit>)? = null
+
+    /** See [VehicleWifiRules.isFixedSite]; false when nothing is remembered. */
+    private fun isFixedSiteRouter(context: WifiDetectionContext): Boolean {
+        if (!VehicleWifiRules.isVehicleRouterOnVendorMac(context.ssid, context.bssid)) return false
+        val places = try {
+            placeVisitsProvider?.invoke(context.bssid).orEmpty()
+        } catch (e: Exception) {
+            emptyList()
+        }
+        return VehicleWifiRules.isFixedSite(places, context.latitude, context.longitude, context.timestamp)
+    }
+
     /** See [VehicleWifiRules.SHARED_ROAD_FACTOR]; the handler's own sightings decide when the monitor cannot say. */
     private fun vehicleOutlastsSharedRoad(context: WifiDetectionContext): Boolean {
         // Only fleet-router addresses are rated by it: spare the lookups for every other network
@@ -398,7 +416,8 @@ class WifiDetectionHandler @Inject constructor(
         // wins over the pattern table; a name-only one is used when no table pattern matches.
         val emergency = VehicleWifiRules.emergencyVehicleVerdict(
             context.ssid, context.bssid, vehicleSpreadMeters(context.bssid, context.timestamp),
-            outlastsSharedRoad = vehicleOutlastsSharedRoad(context)
+            outlastsSharedRoad = vehicleOutlastsSharedRoad(context),
+            fixedSite = isFixedSiteRouter(context)
         )
         val tablePattern = DetectionPatterns.matchSsidPattern(context.ssid)
         val useEmergency = emergency != null && (emergency.corroborated || tablePattern == null)
