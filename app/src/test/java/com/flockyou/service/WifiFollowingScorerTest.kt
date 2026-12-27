@@ -1,5 +1,6 @@
 package com.flockyou.service
 
+import com.flockyou.service.RogueWifiMonitor.AnomalyConfidence
 import com.flockyou.service.RogueWifiMonitor.NetworkSighting
 import com.flockyou.service.RogueWifiMonitor.TimePattern
 import org.junit.Assert.assertEquals
@@ -529,6 +530,51 @@ class WifiFollowingScorerTest {
 
         // On the next day's ride as well
         assertNull(WifiFollowingScorer.criticalCapFactor(ride + rideWithTurns(t0 + day, 30)))
+    }
+
+    // ==================== Car hotspots in freeway traffic ====================
+
+    private fun level(ssid: String?, sightings: List<NetworkSighting>, scored: AnomalyConfidence = AnomalyConfidence.CRITICAL) =
+        WifiFollowingScorer.cappedConfidence(scored, ssid, WifiFollowingScorer.analyze(sightings, trackingDurationMs), sightings)
+
+    @Test
+    fun `car hotspot in the same freeway traffic is reported at MEDIUM`() {
+        val traffic = freeway(t0, 40)
+        for (ssid in listOf("myChevrolet", "DIRECT-XY-Car_1234", "DIRECT-a1-CAR")) {
+            for (scored in listOf(AnomalyConfidence.HIGH, AnomalyConfidence.CRITICAL)) {
+                assertEquals(ssid, AnomalyConfidence.MEDIUM to WifiFollowingScorer.CAR_IN_TRAFFIC_CAP_FACTOR, level(ssid, traffic, scored))
+            }
+            assertTrue(
+                "still reported",
+                WifiFollowingScorer.shouldReport(WifiFollowingScorer.analyze(traffic, trackingDurationMs), minDistance, ssid, traffic)
+            )
+        }
+    }
+
+    @Test
+    fun `other names in the same traffic keep HIGH`() {
+        for (ssid in listOf("garage-ap", "", null, "DIRECT-91-HP OfficeJet", "DIRECT-xy-Carol")) {
+            assertEquals("$ssid", AnomalyConfidence.HIGH, level(ssid, freeway(t0, 40)).first)
+        }
+    }
+
+    @Test
+    fun `car hotspot that does what traffic does not is HIGH or more`() {
+        assertEquals("an hour", AnomalyConfidence.HIGH, level("myChevrolet", freeway(t0, 61)).first)
+        assertEquals("turns", AnomalyConfidence.HIGH, level("myChevrolet", rideWithTurns(t0, 40)).first)
+
+        val before = freeway(t0, 31)
+        val end = before.last()
+        val stop = (1..48).map { at(end.timestamp + it * 15_000L, end.latitude, accuracy = 5f, rssi = -70) }
+        val after = freeway(stop.last().timestamp + 15_000L, 10, fromLat = end.latitude + 0.004)
+        assertEquals("a stop", AnomalyConfidence.CRITICAL, level("myChevrolet", before + stop + after).first)
+        assertEquals("another day", AnomalyConfidence.CRITICAL, level("myChevrolet", before + rideWithTurns(t0 + day, 30)).first)
+    }
+
+    @Test
+    fun `car hotspot name with a strong steady signal is not lowered to MEDIUM`() {
+        val inTheCar = (0..160).map { i -> at(t0 + i * 15_000L, 40.0 + i * 0.00405, accuracy = 5f, rssi = -40) }
+        assertEquals(AnomalyConfidence.HIGH, level("myChevrolet", inTheCar).first)
     }
 
     // ==================== Vehicle routers ====================

@@ -400,9 +400,9 @@ internal fun RogueWifiMonitor.checkForFollowingNetworks(currentBssids: Set<Strin
             }
             // A network heard on one ride only, or a co-traveller on a fast road, stays at HIGH
             // (still an alert) until it does what the user's own vehicle or traffic does not;
-            // justification at WifiFollowingScorer.oneRideCapApplies and fastRoadCapApplies
-            val capFactor = if (scored == AnomalyConfidence.CRITICAL) WifiFollowingScorer.criticalCapFactor(evidence) else null
-            val confidence = if (capFactor != null) AnomalyConfidence.HIGH else scored
+            // justification at WifiFollowingScorer.oneRideCapApplies and fastRoadCapApplies. A car's
+            // own hotspot in the same freeway traffic stays at MEDIUM (carInTrafficCapApplies).
+            val (confidence, capFactor) = WifiFollowingScorer.cappedConfidence(scored, history?.ssid, analysis, evidence)
             // The evidence is kept after a report (it used to be cleared, so a network that
             // went on following started from nothing). Re-reported at most every
             // FOLLOWING_REPORT_COOLDOWN_MS, or at once when it is rated higher; the service

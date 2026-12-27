@@ -917,7 +917,7 @@ A position counts as a place only when it can carry the evidence (`trustedPlaces
 
 A network with a factory car-hotspot name (`MBUX`, `myGMC`, `Kia_...`, `Hotspot...` and similar, `CAR_HOTSPOT_SSID_PATTERNS`) is held back until it has stayed with the user for 30 minutes (heard through at least half of that time) or disappeared and come back: a car in the same traffic shares the user's path by construction. Access points the phone has joined are skipped (the user's own travel router, car or tethering peer); what a joined network does is covered by the joined-network checks. A reported network is re-reported at most every 10 minutes, or at once at a higher rating, which refreshes the stored row.
 
-The reported confidence level follows the following-confidence score: 85+ CRITICAL, 70+ HIGH, otherwise MEDIUM (nothing below 60 is reported). CRITICAL is held at HIGH while all the evidence comes from one unbroken ride or from a fast road.
+The reported confidence level follows the following-confidence score: 85+ CRITICAL, 70+ HIGH, otherwise MEDIUM (nothing below 60 is reported). CRITICAL is held at HIGH while all the evidence comes from one unbroken ride or from a fast road. A car's own hotspot (a factory car-hotspot name, or a `DIRECT-xy-Car` group) is held at MEDIUM while both are true (`carInTrafficCapApplies`): it is rated higher once it stays an hour, through a stop or through 3 turns. A strong, steady signal is never held at MEDIUM.
 
 #### Place Memory
 
