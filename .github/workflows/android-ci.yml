@@ -160,7 +160,7 @@ jobs:
         run: ./gradlew assembleoemDebug --stacktrace --build-cache
 
       - name: Upload Debug APK (oem)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: app-oem-debug
           path: app/build/outputs/apk/oem/debug/*.apk
@@ -246,7 +246,7 @@ jobs:
         run: ./gradlew testoemDebugUnitTest --stacktrace --build-cache
 
       - name: Upload Test Results (oem)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         if: always()
         with:
           name: test-results-oem
@@ -337,7 +337,7 @@ jobs:
         run: ./gradlew assemblesideloadDebug --stacktrace --build-cache
 
       - name: Upload Debug APK (sideload)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: app-sideload-debug
           path: app/build/outputs/apk/sideload/debug/*.apk
@@ -423,7 +423,7 @@ jobs:
         run: ./gradlew testsideloadDebugUnitTest --stacktrace --build-cache
 
       - name: Upload Test Results (sideload)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         if: always()
         with:
           name: test-results-sideload
@@ -514,7 +514,7 @@ jobs:
         run: ./gradlew assemblesystemDebug --stacktrace --build-cache
 
       - name: Upload Debug APK (system)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: app-system-debug
           path: app/build/outputs/apk/system/debug/*.apk
@@ -600,7 +600,7 @@ jobs:
         run: ./gradlew testsystemDebugUnitTest --stacktrace --build-cache
 
       - name: Upload Test Results (system)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         if: always()
         with:
           name: test-results-system
@@ -765,7 +765,7 @@ jobs:
             > app/build/outputs/apk/release-renamed/signing-oem.txt
 
       - name: Upload Release APK (oem)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: app-oem-release
           path: |
@@ -1021,7 +1021,7 @@ jobs:
             app/build/outputs/apk/release-renamed/update-sideload.json
 
       - name: Upload Release APK (sideload)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: app-sideload-release
           path: |
@@ -1272,7 +1272,7 @@ jobs:
             > app/build/outputs/apk/release-renamed/signing-system.txt
 
       - name: Upload Release APK (system)
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: app-system-release
           path: |
@@ -1610,7 +1610,7 @@ jobs:
         continue-on-error: true
 
       - name: Upload Lint Results
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         if: always()
         with:
           name: lint-results
